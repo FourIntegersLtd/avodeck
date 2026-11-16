@@ -88,7 +88,9 @@ def test_the_entries_of_an_issue_are_found(key: str) -> None:
     missed = [i for i in wanted if got[i] == "none"]
     recall = 1 - len(missed) / len(wanted)
     piles = Counter(got.values())
-    print(f"recall {key}: {recall:.3f} ({len(wanted) - len(missed)}/{len(wanted)}), piles {dict(piles)}, missed {missed}")
+    print(
+        f"recall {key}: {recall:.3f} ({len(wanted) - len(missed)}/{len(wanted)}), piles {dict(piles)}, missed {missed}"
+    )
     assert recall >= RECALL_FLOOR, f"{key}: recall {recall:.3f}, missed {missed}"
 
 
