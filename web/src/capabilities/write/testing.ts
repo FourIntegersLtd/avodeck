@@ -31,6 +31,10 @@ export function chip(over: Partial<Schemas["Chip"]> = {}): Schemas["Chip"] {
   return { fact_id: FACT_1, page_id: PAGE_1, page_no: 118, kind: "symptom", value: "Bleeding for 3 weeks", event_date: "2024-05-15", quote_verbatim: "bleeding for three weeks", fact_version: 2, ...over };
 }
 
+export function suggestedFact(over: Partial<Schemas["SuggestedFact"]> = {}): Schemas["SuggestedFact"] {
+  return { fact_id: FACT_3, page_id: PAGE_2, page_no: 214, kind: "symptom", value: "Weight loss of a stone", event_date: "2024-08-08", word_ids: ["p214-w3", "p214-w4"], fact_version: 3, needs_check: true, ...over };
+}
+
 export function pointOut(over: Partial<Schemas["PointOut"]> = {}): Schemas["PointOut"] {
   return { id: "b1111111-1111-4111-8111-111111111111", side: "supports_claim", status: "suggested", origin: "ai", reason: null, dismissed_reason: null, flagged: false, version: 1, fact: pointFact(), ...over };
 }
@@ -91,6 +95,8 @@ export function workspace(run: PackRun, over: Partial<Schemas["Workspace"]> = {}
     checks: checksFor(over.opinion?.lint),
     not_run: [],
     question: header(run),
+    suggested: [],
+    can_check: true,
     ...over,
   };
 }
