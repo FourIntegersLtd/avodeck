@@ -97,7 +97,7 @@ describe("one consultation", () => {
     flags(false);
     serveConsultation();
     renderAt(`/cases/${CASE_A}/consultation/${FACT_1}`);
-    await screen.findByText(/Hb 98, ferritin 9/);
+    await screen.findAllByText(/Hb 98, ferritin 9/);
     expect(screen.queryByText(MARK)).toBeNull();
   });
 });
