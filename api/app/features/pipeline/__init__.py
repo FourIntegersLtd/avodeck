@@ -23,6 +23,7 @@ from app.core.contracts.pipeline import (
 )
 from app.core.jobs import RESUMABLE_PAUSES
 from app.features.pipeline import date_repair, record_gaps_reader, repo, wiring
+from app.features.pipeline.focus_job import SCORE_FOCUS, score_focus
 from app.features.pipeline.router import pipeline_router
 from app.features.pipeline.service import (
     EXTRACT_ENTRIES,
@@ -74,6 +75,7 @@ def register(registry: jobs.JobRegistry) -> None:
     registry.kind(REPROCESS_CASE)(reprocess_case)
     registry.kind(REPAIR_FACT_DATES)(repair_fact_dates)
     registry.kind(EXTRACT_ENTRIES)(extract_entries)
+    registry.kind(SCORE_FOCUS)(score_focus)
     registry.kind(RETRY_UNREAD_PAGES)(retry_unread_pages)
     registry.schedule(PURGE_QUARANTINED)(purge_quarantined)
 

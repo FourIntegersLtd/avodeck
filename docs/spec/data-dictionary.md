@@ -686,6 +686,15 @@ A joint expert is one with two or more current instructing parties; no separate 
 | date_basis | Whether the date is plainly printed, read with a century, taken from the line above, or needs the expert to check it |
 | extraction_version | Which version of the reading produced it |
 
+### entry_focus_scores
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry that was sorted |
+| focus_version_id | Which confirmed list of issues it was sorted against |
+| band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown), unreadable (could not be read) or none |
+| score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
+| matched | The ids of the listed words that were found (ids only, never text) |
+
 ### instructing_party_requests
 | Field | In plain words |
 |---|---|
