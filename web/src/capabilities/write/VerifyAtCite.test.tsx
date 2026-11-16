@@ -90,7 +90,7 @@ describe("with verify_at_cite on", () => {
     const { user } = renderAt(url);
     const box = await openBox(user);
     await user.click(within(box).getByRole("button", { name: CONFIRM }));
-    const area = await screen.findByLabelText("Your opinion, in your own words");
+    const area = await screen.findByLabelText("Your opinion on this question");
     await waitFor(() => expect((area as HTMLTextAreaElement).value).toContain("[[cite:1]]"));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.tab(); // leaving the box saves
@@ -116,7 +116,7 @@ describe("with verify_at_cite on", () => {
     await waitFor(() => expect(order[0]).toContain('"action":"edit"'));
     expect(order[0]).toContain('"new_value":"Weight loss of two stone"');
     expect(order[0]).toContain('"word_ids":["p214-w3","p214-w4"]');
-    const area = await screen.findByLabelText("Your opinion, in your own words");
+    const area = await screen.findByLabelText("Your opinion on this question");
     await waitFor(() => expect((area as HTMLTextAreaElement).value).toContain("[[cite:1]]"));
   });
 
@@ -130,7 +130,7 @@ describe("with verify_at_cite on", () => {
     await user.click(within(box).getByRole("button", { name: "Not right" }));
     await waitFor(() => expect(order[0]).toContain('"action":"not_right"'));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect((screen.getByLabelText("Your opinion, in your own words") as HTMLTextAreaElement).value).toBe("");
+    expect((screen.getByLabelText("Your opinion on this question") as HTMLTextAreaElement).value).toBe("");
     expect(order).toHaveLength(1);
   });
 
@@ -143,7 +143,7 @@ describe("with verify_at_cite on", () => {
     const box = await openBox(user);
     await user.click(within(box).getByRole("button", { name: CONFIRM }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("The words on the page do not show this");
-    expect((screen.getByLabelText("Your opinion, in your own words") as HTMLTextAreaElement).value).toBe("");
+    expect((screen.getByLabelText("Your opinion on this question") as HTMLTextAreaElement).value).toBe("");
   });
 
   test("someone who may not check a finding sees it and a plain message, and no button to confirm", async () => {
