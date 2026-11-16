@@ -695,6 +695,16 @@ A joint expert is one with two or more current instructing parties; no separate 
 | score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
 | matched | The ids of the listed words that were found (ids only, never text) |
 
+### focus_spot_checks
+| Field | In plain words |
+|---|---|
+| focus_version_id | Which confirmed list of issues the check was made for |
+| seed | The number that chose the entries, kept so the same ones show again |
+| entry_ids | The entries drawn from the "not matched" group (ids only) |
+| answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
+| created_by | Who asked for the draw |
+| answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw) |
+
 ### instructing_party_requests
 | Field | In plain words |
 |---|---|
