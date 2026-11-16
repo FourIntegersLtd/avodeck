@@ -46,3 +46,14 @@ All 33 screens and the design system: https://claude.ai/artifact/5MC899UqoP9mjRt
 **Note:** the canvas shows the launch packs' labels (England and Wales, general practice): "solicitor", "GP", "joint statement", "trial bundle". In code these are pack keys (`instructing_party`, `clinician`, `expert_meeting_document`, `court_bundle`); never copy the canvas words into components.
 
 **Behaviour changes shown on existing boards (October 2026):** sign-in backup code (01); registration body and multiple specialties, link to account (02); organisation filter, badges and messages bell on Today (03); "Who is this case for?", joint instructing parties, parties to the claim, patient status (04); conflict check across all organisations (05); instruction versions (06); exhibits and stop preparing (07); possible wrong-patient pages, exhibits, non-English page, later deliveries (08); note on set-aside pages (08b); turn page, clearer copy, not this patient (09, 10); earlier versions of an opinion (15); "no fact changed since cited" check (17); recipients and supplementary report wording (18); issuer, payment status and credit notes (18b); court orders card and trial dates (19); rounds of questions (20); deliveries (21); participants, agenda versions and signed-elsewhere upload (22); court bundle versions (23); trial pack built per hearing (24); pause deletion (26).
+
+## Planned mock-ups (decision 0039)
+
+Simple mock-ups for the focused-review screens, not yet boards on the canvas. Files in `docs/design/screens/`:
+
+| File | Screen | Slice |
+|---|---|---|
+| S06b-IssuesInCase | "Issues in this case" step after "What you've been asked" | C |
+| S09c-Piles | The reader's pile list, with a "Why this is here" chip | B |
+| S15b-CheckAndCite | The "Check and cite" dialog on the writing screen | E |
+| S16b-WhatIReviewed | The "What I reviewed" appendix of the report | F |

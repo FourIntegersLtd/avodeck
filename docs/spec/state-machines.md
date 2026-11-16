@@ -88,6 +88,35 @@ verified/edited ──not right──▶ rejected        rejected ──correct�
 
 Writing (screens 14 and 15) requires a locked question set (409 otherwise). A set locks once (`instruction_versions.locked_at`, `confirm-all`; 409 if already locked or nothing to confirm). A newer letter that adds nothing moves the confirmed questions to the new version and locks it straight away; one that adds a question returns them to suggested with the warning `setup.questions.warning.reopened`. After serving, nothing moves.
 
+## Focus issue (`focus_issues.status`; planned, decision 0039, flag `focus_filter`)
+
+| From → to | Trigger | Guard |
+|---|---|---|
+| suggested → confirmed / edited | Named expert, "Issues in this case" step (screen 06b) | `focus.confirm`; an edited issue keeps `text_verbatim` of the letter and stores the expert's words beside it |
+| suggested / confirmed / edited → removed | Named expert | `focus.confirm`; a removed issue can be added again as a new issue of origin `expert` |
+| (new) → confirmed | Named expert adds an issue in their own words (origin `expert`) | `focus.confirm` |
+
+A focus version is written from the issues that are confirmed or edited (`POST /cases/{case_id}/focus/confirm`; 409 `no_issues` if there are none). A version is never edited: any later change to an issue or a word is a new version, and the earlier version, its scores and its spot check stay for the report.
+
+## Focus term (`focus_terms.status`; planned, decision 0039, flags `focus_filter` and `focus_ai_terms`)
+
+| From → to | Trigger | Guard |
+|---|---|---|
+| suggested → accepted / removed | Named expert ticks or unticks the word (pack words start ticked on screen; model-suggested words start unticked) | `focus.confirm`; an unticked word is never used for sorting |
+| accepted → removed | Named expert | `focus.confirm`; makes a new focus version |
+| (new) → accepted | Named expert adds a word of their own (origin `expert`), or adds one from a spot-check mark | `focus.confirm`; the word makes a new focus version and queues `score_focus` |
+
+A term is a search word, never a fact, and is never cited.
+
+## Spot check item (`focus_spot_checks.marked`; planned, decision 0039, flag `focus_filter`)
+
+| From → to | Trigger | Guard |
+|---|---|---|
+| unmarked → relevant / not_relevant | Named expert, reader (screen 09c) | `focus.spot_check`; the draw is seeded and made once per focus version |
+| relevant ↔ not_relevant | Named expert changes their mind | Until the report built from this version is served |
+
+A "relevant" mark may add a word (focus term, origin `expert`), which makes a new focus version, re-scores the entries, and starts a new sample for that version. The final check `spot_check_done` passes when every item of the current version's sample is marked (or the not-matched pile is empty).
+
 ## Second reading (`second_readings.status`)
 
 queued → done / refused / failed (the `second_reading` job, T-10, ADR 0030). A new request by the named expert or assistant puts any status back to queued (the old lines are cleared). `refused` means the picture could not be masked safely and nothing was sent; the reason is a code (`low_confidence`, `doubtful_word`, `identifier_unmatched`, `page_changed` and others). `failed` carries `invalid_output` or `unexpected_error`. A job writes only for the request it read. A busy model leaves the row queued and the job pauses.

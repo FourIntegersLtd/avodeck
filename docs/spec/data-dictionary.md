@@ -1342,3 +1342,51 @@ Also: `court_bundles.missing_told_at` (when the expert told the instructing part
 |---|---|
 | fact_id / question_id / why | A new fact that might affect an answer, and why |
 | seen_at | When the expert looked at it |
+
+### focus_issues
+Planned (decision 0039, flag `focus_filter`; not built).
+| Field | In plain words |
+|---|---|
+| instruction_version_id | Which letter the issue was taken from |
+| number | Its order in the list of issues |
+| text_verbatim | The exact words of the issue in the letter (sealed), or the expert's own words if they added it |
+| source_word_ids[] | Where those words are in the letter, as proof |
+| origin | `letter` (found by the computer, checked against the letter) or `expert` (the doctor added it) |
+| status | `suggested`, `confirmed`, `edited` or `removed` |
+
+### focus_terms
+Planned (decision 0039, flags `focus_filter` and `focus_ai_terms`; not built).
+| Field | In plain words |
+|---|---|
+| issue_id | The issue this word helps find records for |
+| term | A word or short phrase to search for (never a fact about the patient) |
+| origin | `pack` (the specialty's own list), `ai` (suggested by the model, short words only) or `expert` |
+| topic_key | The pack topic it came from, if any |
+| status | `suggested`, `accepted` or `removed`; only accepted words are used |
+
+### focus_versions
+Planned (decision 0039, flag `focus_filter`; not built).
+| Field | In plain words |
+|---|---|
+| version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |
+| issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
+| confirmed_by / confirmed_at | The named expert and when they confirmed it |
+
+### entry_focus_scores
+Planned (decision 0039, flag `focus_filter`; not built).
+| Field | In plain words |
+|---|---|
+| entry_id / focus_version_id | One record entry, scored for one focus version |
+| band | The pile: `match`, `possible`, `always`, `unreadable` or `none` (shown to the expert as "Matches your issues", "Might be about your issues", "Always worth a look", "Couldn't be read reliably", "Doesn't match your issues") |
+| score | A number used to order entries inside a pile; never shown as a percentage |
+| matched | Why the entry is in its pile: the word's id, the page and the word ids on it. No page text is stored here |
+
+### focus_spot_checks
+Planned (decision 0039, flag `focus_filter`; not built).
+| Field | In plain words |
+|---|---|
+| focus_version_id / entry_id | An entry in the "doesn't match" pile that the expert is asked to look at |
+| seed | The number the random draw was made from, so the same version gives the same sample |
+| marked | `relevant`, `not_relevant` or empty until the expert decides |
+| marked_by / marked_at | Who decided and when |
+| term_added_id | The word the expert added because of this mark, if any |
