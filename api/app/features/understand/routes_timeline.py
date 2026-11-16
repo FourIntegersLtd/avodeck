@@ -136,6 +136,7 @@ async def timeline(
             event_date=fact.event_date,
             available_at=fact.available_at,
             status=fact.status,
+            checked=fact.status in repo.CHECKED,
             question_ids=links.get(fact.fact_id, []),
             has_finding=fact.fact_id in flagged,
             summary=repo.summary_of(fact),

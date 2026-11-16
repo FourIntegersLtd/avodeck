@@ -7274,6 +7274,11 @@ export interface components {
             availability_basis?: ("software_label" | "dated_evidence" | "not_known" | "expert_set" | "expert_unknown") | null;
             /** Available At */
             available_at: string | null;
+            /**
+             * Checked
+             * @default true
+             */
+            checked: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -7325,6 +7330,11 @@ export interface components {
             availability_basis?: ("software_label" | "dated_evidence" | "not_known" | "expert_set" | "expert_unknown") | null;
             /** Available At */
             available_at: string | null;
+            /**
+             * Checked
+             * @default true
+             */
+            checked: boolean;
             /** Date Basis */
             date_basis?: string | null;
             /** Event Date */

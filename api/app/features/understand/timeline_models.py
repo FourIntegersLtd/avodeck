@@ -20,6 +20,8 @@ class Event(BaseModel):
     event_date: date | None
     available_at: date | None
     status: str
+    checked: bool = True
+    """The server's word on whether the expert has checked this (`verified` or `edited`); the screen never works it out."""
     question_ids: list[uuid.UUID]
     has_finding: bool
     summary: str | None = None
