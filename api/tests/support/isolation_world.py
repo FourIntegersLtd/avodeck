@@ -111,6 +111,8 @@ KINDS_SOUGHT: dict[str, str] = {
     "relevant_fact": "select id from app.relevant_facts where case_id = %(case)s limit 1",
     "assumption": "select id from app.assumptions where case_id = %(case)s limit 1",
     "instruction_version": "select id from app.instruction_versions where case_id = %(case)s limit 1",
+    "focus_issue": "select id from app.focus_issues where case_id = %(case)s limit 1",
+    "focus_term": "select id from app.focus_terms where case_id = %(case)s limit 1",
 }
 
 # Plain-text columns that can carry a name or a label; each gets the marker. Many of these rows are locked by a
@@ -262,7 +264,8 @@ def build_isolation_world(admin: psycopg.Connection, seed: Seed) -> IsolationWor
     seed.support_staff(staff)
     # The staff routes sit behind a feature flag that answers 404 while it is off. With the flag on for everyone
     # who is tested, a 404 for a non-staff person can only come from the staff check.
+    # The issues in play (`focus_filter`) answer 404 while the flag is off, so it is on too.
     for person in (*victim.people.values(), *attacker.people.values(), outsider, staff):
-        for key in SUPPORT_FLAGS:
+        for key in (*SUPPORT_FLAGS, "focus_filter"):
             seed.flag(key, "person", person)
     return IsolationWorld(victim=victim, attacker=attacker, outsider=outsider, staff=staff, stamped=stamped)

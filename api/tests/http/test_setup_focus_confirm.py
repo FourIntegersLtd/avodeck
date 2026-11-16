@@ -1,0 +1,209 @@
+"""Screen 06b: confirming the issues in play (decision 0039, flag `focus_filter`).
+
+`POST /cases/{id}/focus/confirm` records a numbered focus version from the issues that are not removed and the
+words that are ticked, then queues the scoring of the records against it (`score_focus`, owned by the pipeline
+slice; the queue is a no-op until that slice registers it). A suggested issue and a pack word the expert left
+ticked are confirmed with it; a word the model suggested is used only if the expert ticked it. Confirming the same
+thing again changes nothing. Only the named expert confirms (`question.confirm`, no step-up); a confirmed version
+is never edited, so a later change is a new version (state-machines.md).
+"""
+
+# ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import psycopg
+import pytest
+
+from app.core.contracts.focus import SCORE_FOCUS, accepted_terms, current_focus_version
+from app.features.setup import focus
+from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
+    app,
+    crypto,
+    storage,
+    url,
+    world,
+)
+from tests.support.db import ClientFor
+from tests.support.focus import add_focus_issue, add_focus_term
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def focus_on(seed: Any, world: dict[str, uuid.UUID]) -> Iterator[None]:
+    seed.flag("focus_filter", "person", world["expert"])
+    yield
+
+
+def arrange(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> dict[str, uuid.UUID]:
+    """A letter issue left suggested, an issue of the expert's own, one removed issue, and words of each kind."""
+    case = world["case"]
+    letter = add_focus_issue(admin, case, number=1, text="She alleges that the diagnosis was delayed.")
+    own = add_focus_issue(admin, case, number=2, origin="expert", text="Whether the follow-up was arranged")
+    gone = add_focus_issue(admin, case, number=3, status="removed", text="Whether the notes were complete")
+    return {
+        "letter": letter,
+        "own": own,
+        "gone": gone,
+        "pack": add_focus_term(admin, case, letter, "fever", origin="pack", topic="sepsis"),
+        "ai_ticked": add_focus_term(admin, case, letter, "bowel symptoms", origin="ai", status="accepted"),
+        "ai_unticked": add_focus_term(admin, case, letter, "colonoscopy", origin="ai", status="suggested"),
+        "expert": add_focus_term(admin, case, own, "review letter", origin="expert"),
+        "removed_issue_word": add_focus_term(admin, case, gone, "notes", origin="expert"),
+        "unticked_pack": add_focus_term(admin, case, letter, "rigors", origin="pack", topic="sepsis", status="removed"),
+    }
+
+
+async def test_confirming_records_a_version_of_the_issues_and_ticked_words(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    rows = arrange(admin, world)
+    client = await client_for(world["expert"])  # no step-up: this is not a risky action
+    done = await client.post(url(world, "focus/confirm"))
+    assert done.status_code == 200
+    out = done.json()
+    assert (out["version"], out["issues"], out["words"], out["changed"]) == (1, 2, 3, True)
+    assert out["scoring_queued"] is True  # the pipeline slice registers the `score_focus` kind
+    status: dict[Any, Any] = dict(
+        admin.execute("select id, status from app.focus_issues where case_id = %s", (world["case"],)).fetchall()
+    )
+    assert (status[rows["letter"]], status[rows["own"]], status[rows["gone"]]) == ("confirmed", "confirmed", "removed")
+    terms: dict[Any, Any] = dict(
+        admin.execute("select id, status from app.focus_terms where case_id = %s", (world["case"],)).fetchall()
+    )
+    assert terms[rows["pack"]] == "accepted" and terms[rows["ai_ticked"]] == "accepted"
+    assert terms[rows["ai_unticked"]] == "suggested" and terms[rows["unticked_pack"]] == "removed"
+    version = admin.execute(
+        "select version, snapshot, confirmed_by from app.focus_versions where case_id = %s", (world["case"],)
+    ).fetchone()
+    assert version is not None and version[0] == 1 and version[2] == world["expert"]
+    snap = version[1]
+    assert [i["number"] for i in snap["issues"]] == [1, 2]
+    assert snap["issues"][0]["text"] == "She alleges that the diagnosis was delayed."
+    assert sorted(t["term"] for t in snap["terms"]) == ["bowel symptoms", "fever", "review letter"]
+    assert {t["term"]: t["pack_topic_key"] for t in snap["terms"]}["fever"] == "sepsis"
+    audit = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'focus.confirmed'", (world["case"],)
+    ).fetchone()
+    assert audit == (1,)
+
+
+async def test_the_confirmed_focus_is_what_the_other_slices_read(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection, api_db: Any
+) -> None:
+    from tests.support.db import scope_for
+
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    await client.post(url(world, "focus/confirm"))
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        current = await current_focus_version(conn, world["case"])
+        found = await accepted_terms(conn, world["case"])
+    assert current is not None and current.version == 1
+    by_term = {t.term: t for t in found}
+    assert set(by_term) == {"bowel symptoms", "fever", "review letter"}
+    assert by_term["fever"].topic_key == "sepsis" and by_term["review letter"].topic_key is None
+    shown = (await client.get(url(world, "focus"))).json()
+    assert shown["version"] == 1
+
+
+async def test_confirming_again_changes_nothing_and_a_change_makes_a_new_version(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    rows = arrange(admin, world)
+    client = await client_for(world["expert"])
+    first = (await client.post(url(world, "focus/confirm"))).json()
+    again = (await client.post(url(world, "focus/confirm"))).json()
+    assert (again["version"], again["changed"], again["scoring_queued"]) == (1, False, False)
+    count = admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert count == (1,) and first["version"] == 1
+    off = await client.patch(
+        url(world, f"focus/terms/{rows['pack']}"), json={"ticked": False}, headers={"if-match": '"2"'}
+    )
+    assert off.status_code == 200
+    third = (await client.post(url(world, "focus/confirm"))).json()
+    assert (third["version"], third["changed"], third["words"]) == (2, True, 2)
+    versions = admin.execute(
+        "select version from app.focus_versions where case_id = %s order by version", (world["case"],)
+    ).fetchall()
+    assert versions == [(1,), (2,)]  # the first version is kept as it was
+    first_snapshot = admin.execute(
+        "select snapshot from app.focus_versions where case_id = %s and version = 1", (world["case"],)
+    ).fetchone()
+    assert first_snapshot is not None and len(first_snapshot[0]["terms"]) == 3
+
+
+async def test_confirming_queues_the_scoring_when_the_pipeline_has_registered_it(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    focus_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    out = (await client.post(url(world, "focus/confirm"))).json()
+    assert out["scoring_queued"] is True
+    queued = admin.execute(
+        "select count(*) from app.jobs where case_id = %s and kind = %s", (world["case"], SCORE_FOCUS)
+    ).fetchone()
+    assert queued == (1,)
+    again = (await client.post(url(world, "focus/confirm"))).json()
+    assert again["scoring_queued"] is False  # nothing changed, so nothing to score again
+    assert admin.execute("select count(*) from app.jobs where case_id = %s", (world["case"],)).fetchone() == (1,)
+
+
+async def test_there_is_nothing_to_confirm_without_an_issue(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    client = await client_for(world["expert"])
+    refused = await client.post(url(world, "focus/confirm"))
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "no_issues"
+    add_focus_issue(admin, world["case"], status="removed")
+    assert (await client.post(url(world, "focus/confirm"))).json()["error"]["code"] == "no_issues"
+    assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (
+        0,
+    )
+
+
+async def test_only_the_named_expert_confirms(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    arrange(admin, world)
+    for person, status in (("assistant", 403), ("viewer", 403), ("outsider", 404)):
+        client = await client_for(world[person])
+        assert (await client.post(url(world, "focus/confirm"))).status_code == status, person
+    assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (
+        0,
+    )
+
+
+async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    focus_on: None,
+    admin: psycopg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two confirms (a double tap, or two tabs) both read 'no version yet'; the second must not fail with a server
+    error when the first wins. It is told nothing changed."""
+    add_focus_issue(admin, world["case"], origin="expert", text="Whether the follow-up was arranged")
+    real = focus.add_pack_terms
+
+    async def slow(*args: Any, **kwargs: Any) -> int:
+        await asyncio.sleep(0.2)  # every request is past its first read before any of them records its version
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(focus, "add_pack_terms", slow)
+    client = await client_for(world["expert"])
+    done = await asyncio.gather(*(client.post(url(world, "focus/confirm")) for _ in range(4)))
+    assert [d.status_code for d in done] == [200, 200, 200, 200]
+    assert sorted(d.json()["changed"] for d in done) == [False, False, False, True]
+    assert {d.json()["version"] for d in done} == {1}
+    versions = admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert versions == (1,)
