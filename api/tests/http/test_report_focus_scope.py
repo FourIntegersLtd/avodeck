@@ -1,0 +1,404 @@
+"""Slice F, review scope and the final check for a focused review (decision 0039, flag `focus_filter`).
+
+For a case with a confirmed focus version (and the flag on) the final check swaps `all_pages_read` for
+`review_scope_stated` (the built report's "What I reviewed" appendix agrees with the read log and the confirmed
+issues) and `spot_check_done` (every item of the current sample is marked), and the built report gains that
+appendix, ending with what the AI did. A case with no confirmed version, or the flag off, is exactly as before.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterator
+from typing import Any
+
+import psycopg
+import pytest
+from fastapi import FastAPI
+
+from app.core.ai.bedrock import ModelRequest, ModelResponse
+from app.core.ai.kit import AiKit
+from app.core.db import Database
+from app.core.jobs import JobContext
+from app.core.storage import CaseFileStorage
+from app.features.report.jobs import build_report, final_check
+from app.features.report.services import ReportServices, configure
+from tests.fixtures.report.focus import confirm_focus, draw_sample, make_stand_in, remove_stand_in
+from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready
+from tests.support.ai import CELL_ENV, cell
+from tests.support.db import ClientFor
+from tests.support.files import local_storage
+from tests.support.packs import BOTH, Combo
+from tests.support.seed import Seed
+
+pytestmark = pytest.mark.anyio
+
+CORE_WITHOUT_READ = [
+    "report_built",
+    "draft_current",
+    "questions_locked",
+    "citations_resolve",
+    "facts_unchanged_since_cited",
+    "quotes_verbatim",
+    "findings_decided",
+    "dates_cited",
+    "no_provisional_opinions",
+    "sections_written",
+    "lint_dismissals_explained",
+    "conflicts_declared",
+    "expert_details_complete",
+    "signature_ready",
+    "declaration_acknowledged",
+    "age_consistent",
+]
+SCOPE = "review_scope"
+AI_STATEMENT = (
+    "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on the page. "
+    "It sorted the records using the issues and words above. It wrote none of my opinion. "
+    "I checked every fact I cite against the page."
+)
+
+
+class Answering:
+    def __init__(self) -> None:
+        self.endpoint = CELL_ENV["BEDROCK_ENDPOINT"]
+
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        return ModelResponse(output={"issues": []}, input_tokens=100, output_tokens=10)
+
+
+@pytest.fixture(params=BOTH, ids=["launch", "fixture"])
+def combo(request: pytest.FixtureRequest) -> Combo:
+    combo: Combo = request.param
+    return combo
+
+
+@pytest.fixture
+def reads() -> Reads:
+    return Reads()
+
+
+@pytest.fixture
+async def storage(auth_env: dict[str, str]) -> AsyncIterator[CaseFileStorage]:
+    store = await local_storage(auth_env)
+    yield store
+    await store.aclose()
+
+
+@pytest.fixture
+def app(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads, storage: CaseFileStorage) -> FastAPI:
+    return app_for(api_db, auth_env, combo, reads, storage)
+
+
+@pytest.fixture(autouse=True)
+def model(reads: Reads, storage: CaseFileStorage) -> Iterator[None]:
+    configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), Answering())))
+    yield
+    configure(None)
+
+
+@pytest.fixture
+async def aconn(admin_dsn: str) -> AsyncIterator[psycopg.AsyncConnection]:
+    async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as c:
+        yield c
+
+
+@pytest.fixture
+async def worker_db(worker_dsn: str) -> AsyncIterator[Database]:
+    database = Database(worker_dsn, max_size=2)
+    await database.open()
+    yield database
+    await database.close()
+
+
+@pytest.fixture
+def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
+    return build(seed, admin, combo, reads)
+
+
+@pytest.fixture
+def flag_on(admin: psycopg.Connection) -> Iterator[None]:
+    """`focus_filter` on for the cell (the worker reads cell and global flags only)."""
+    admin.execute("insert into app.feature_flags (key, scope, enabled) values ('focus_filter', 'cell', true)")
+    yield
+    admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
+
+
+@pytest.fixture
+def spot_table(admin: psycopg.Connection) -> Iterator[None]:
+    made = make_stand_in(admin)
+    yield
+    remove_stand_in(admin, made)
+
+
+async def build_now(client_for: ClientFor, worker_db: Database, w: World) -> None:
+    queued = await (await client_for(w.expert)).post(w.url("report/build"))
+    assert queued.status_code == 202, queued.text
+    await build_report(JobContext(worker_db, uuid.UUID(queued.json()["job_id"]), w.case, "build_report", 1))
+
+
+async def check_now(client_for: ClientFor, worker_db: Database, w: World) -> Any:
+    client = await client_for(w.expert)
+    queued = await client.post(w.url("report/final-check"))
+    assert queued.status_code == 202, queued.text
+    await final_check(JobContext(worker_db, uuid.UUID(queued.json()["job_id"]), w.case, "final_check", 1))
+    async with worker_db.job(w.case) as conn:
+        job = queued.json()["job_id"]
+        await conn.execute("update app.jobs set status = 'running' where id = %s", (job,))
+        await conn.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (job,))
+    latest = await client.get(w.url("report/final-check/latest"))
+    assert latest.status_code == 200, latest.text
+    return latest.json()
+
+
+def keys(run: dict[str, Any]) -> list[str]:
+    return [r["key"] for r in run["results"] if r["source"] == "core"]
+
+
+def failed(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {r["key"]: r for r in run["results"] if r["outcome"] == "failed"}
+
+
+async def appendix(client_for: ClientFor, w: World) -> list[str]:
+    found = await (await client_for(w.expert)).get(w.url("report/paragraphs"), params={"section": SCOPE})
+    assert found.status_code == 200, found.text
+    return [p["text"] for p in found.json()["paragraphs"]]
+
+
+async def ready(seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, w: World, reads: Reads) -> None:
+    await make_ready(seed, admin, aconn, w, reads, read_all=False, body=CLEAN)
+
+
+# the final check -----------------------------------------------------------------------------------------------
+
+
+async def test_a_case_with_no_confirmed_focus_keeps_all_pages_read_exactly(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert "all_pages_read" in keys(run)
+    assert SCOPE + "_stated" not in keys(run) and "spot_check_done" not in keys(run)
+    assert failed(run)["all_pages_read"]["fix"] == {"screen": "S09", "item": "3"}
+
+
+async def test_with_the_flag_off_a_confirmed_focus_changes_nothing(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    confirm_focus(admin, world.case, world.expert)
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert "all_pages_read" in keys(run) and "review_scope_stated" not in keys(run)
+    assert failed(run)["all_pages_read"]["fix"] == {"screen": "S09", "item": "3"}
+    assert (await (await client_for(world.expert)).get(world.url("report/paragraphs"), params={"section": SCOPE})).json()[
+        "paragraphs"
+    ] == []
+    sections = (await (await client_for(world.expert)).get(world.url("report"))).json()["sections"]
+    assert SCOPE not in [s["key"] for s in sections]
+
+
+@pytest.mark.usefixtures("flag_on", "spot_table")
+async def test_a_confirmed_focus_replaces_all_pages_read_in_its_place_and_an_unread_page_no_longer_fails(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant", "not_relevant"])
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    swapped = CORE_WITHOUT_READ[:6] + ["review_scope_stated", "spot_check_done"] + CORE_WITHOUT_READ[6:]
+    assert keys(run) == swapped
+    assert failed(run) == {}
+    assert run["passed"] is True
+
+
+@pytest.mark.usefixtures("flag_on", "spot_table")
+@pytest.mark.parametrize(
+    ("marks", "problem"),
+    [
+        ([], "no sample drawn yet"),
+        (["not_relevant", None], "one item not marked yet"),
+    ],
+    ids=["nothing_drawn", "one_unmarked"],
+)
+async def test_the_spot_check_must_be_drawn_and_every_item_marked(
+    marks: list[str | None],
+    problem: str,
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, marks)
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    problems = failed(run)
+    assert set(problems) == {"spot_check_done"}, problem
+    assert problems["spot_check_done"]["fix"] == {"screen": "S09", "item": "spot_check"}
+    assert run["passed"] is False
+
+
+@pytest.mark.usefixtures("flag_on", "spot_table")
+async def test_a_spot_check_of_an_earlier_focus_version_does_not_count(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, uuid.uuid4(), world.expert, ["not_relevant"])  # drawn for some other version
+    await build_now(client_for, worker_db, world)
+
+    assert set(failed(await check_now(client_for, worker_db, world))) == {"spot_check_done"}
+
+
+@pytest.mark.usefixtures("flag_on", "spot_table")
+async def test_the_appendix_must_agree_with_the_read_log_so_a_page_read_after_the_build_fails_it(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    await build_now(client_for, worker_db, world)
+    reads.rows.add((world.case, world.pages[2], 3, world.expert))
+    run = await check_now(client_for, worker_db, world)
+
+    assert set(failed(run)) == {"review_scope_stated"}
+    assert failed(run)["review_scope_stated"]["fix"] == {"screen": "S16", "item": "build"}
+
+
+@pytest.mark.usefixtures("flag_on", "spot_table")
+async def test_a_report_built_before_the_focus_was_confirmed_has_no_appendix_and_fails_it(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    await build_now(client_for, worker_db, world)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    run = await check_now(client_for, worker_db, world)
+
+    assert set(failed(run)) == {"review_scope_stated"}
+
+
+# the appendix ---------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("flag_on", "spot_table")
+async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words_the_spot_check_and_the_ai(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    for n in (4, 5, 6, 9):  # more pages in the bundle that the expert never opened
+        seed.page(world.case, world.document, n)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant", "not_relevant", "relevant"])
+    await build_now(client_for, worker_db, world)
+
+    assert await appendix(client_for, world) == [
+        "I received 7 pages. I read 2 pages in full. I did not open 5 pages; their page numbers are listed at the end"
+        " of this appendix.",
+        "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
+        "I looked at 3 entries chosen at random from the records that did not match my issues. "
+        "I marked 1 as relevant and 2 as not relevant.",
+        AI_STATEMENT,
+        "Pages not opened: 3-6, 9",
+    ]
+    sections = (await (await client_for(world.expert)).get(world.url("report"))).json()["sections"]
+    scope = [s for s in sections if s["key"] == SCOPE]
+    assert len(scope) == 1 and scope[0]["generated"] is True and scope[0]["written"] is False
+
+
+@pytest.mark.usefixtures("flag_on", "spot_table")
+async def test_the_appendix_claims_a_full_read_only_when_every_page_was_read_and_says_when_no_sample_was_checked(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    confirm_focus(admin, world.case, world.expert)
+    await build_now(client_for, worker_db, world)
+
+    assert await appendix(client_for, world) == [
+        "I received 3 pages and read all of them in full.",
+        "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
+        "I have not yet checked a sample of the records that did not match my issues.",
+        AI_STATEMENT,
+    ]
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_the_appendix_holds_no_record_words_in_the_stored_results_and_is_built_by_the_worker_only(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    confirm_focus(admin, world.case, world.expert)
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    stored = admin.execute(
+        "select results::text from app.final_check_runs where case_id = %s", (world.case,)
+    ).fetchone()
+    assert stored is not None and "ferritin" not in stored[0] and "acted on" not in stored[0]
+    assert run["current"] is True
