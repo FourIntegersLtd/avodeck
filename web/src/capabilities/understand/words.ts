@@ -12,6 +12,7 @@ const WORDS = {
   "common.guidance_changed": "The guidance list has changed since this case first showed it ({{codes}}). Check again to use the new list.",
   "common.pages_list": "{{list}}",
   "common.no_date": "No date",
+  "common.not_checked_yet": "Not checked yet",
   "common.save": "Save",
   "common.cancel": "Cancel",
   "common.saved_error": "That did not save. Your work is safe. Please try again.",

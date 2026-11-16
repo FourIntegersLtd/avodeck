@@ -12,7 +12,7 @@ import { SeriesBars, seriesFacts, seriesRows } from "./SeriesBars";
 import { useCardMotion } from "./useCardMotion";
 import { TimelineFooter } from "./TimelineFooter";
 import { DateMarkIcon, LaneIcon } from "./laneIcons";
-import { axisIso, kindWord, longDate, useKindWord } from "./shared";
+import { axisIso, kindWord, longDate, NotCheckedTag, useKindWord, useNotChecked } from "./shared";
 import { axisMarks, dayMs, foldChips, groupByDay, layoutLane, levelFor, type Level, type StoryGroup } from "./storyLayout";
 import { w, type WordKey } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
@@ -86,6 +86,8 @@ function GroupCard({ group, x, row, numbers, selected, onOpen }: { group: StoryG
   const mark = dateMark(group.events);
   const chips = group.questionIds.flatMap((id) => (numbers?.[id] === undefined ? [] : [{ id, n: numbers[id]! }]));
   const highlight = useHighlightAttrs(group.questionIds);
+  const notChecked = useNotChecked();
+  const unchecked = group.events.some(notChecked);
   // The name is the words on the card, led by a fuller label for screen readers.
   return (
     <button
@@ -113,6 +115,8 @@ function GroupCard({ group, x, row, numbers, selected, onOpen }: { group: StoryG
           )}
         </span>
         <small>
+          {unchecked && <NotCheckedTag />}
+          {unchecked && (many > 1 || lead.summary) && " · "}
           {many > 1 && <span>{w("timeline.lane_count", { count: many })}</span>}
           {many > 1 && lead.summary && " · "}
           {(lead.summary || many === 1) && <span>{lead.summary || word(lead.kind)}</span>}

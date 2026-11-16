@@ -6,7 +6,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { LinkButton, Notice, PageRef, PageViewer, StatusMark } from "../../foundation/ui";
 import { useHighlight } from "./highlight";
 import { QuestionToggle } from "./QuestionChip";
-import { axisIso, entryHref, statusOf, useKindWord } from "./shared";
+import { axisIso, entryHref, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
 import { pageImage } from "../../foundation/lib/pageImageCache";
 import { dateMark, entryLabel, entryName } from "./TimelineBoard";
 import { w } from "./words";
@@ -64,6 +64,7 @@ export function TimelineInspector({
   onClose: () => void;
 }) {
   const word = useKindWord();
+  const notChecked = useNotChecked();
   const heading = useRef<HTMLHeadingElement>(null);
   const at = order.findIndex((e) => e.fact_id === current.fact_id);
   const earlier = at > 0 ? order[at - 1] : undefined;
@@ -105,7 +106,7 @@ export function TimelineInspector({
         <h3 ref={heading} tabIndex={-1}>{entryLabel(current, word)}</h3>
         <p className="av-story-panel__status">
           <StatusMark status={statusOf(current.status)} />
-          <span>{t(`ui.status.${statusOf(current.status)}`)}</span>
+          {notChecked(current) ? <NotCheckedTag /> : <span>{t(`ui.status.${statusOf(current.status)}`)}</span>}
           {current.has_finding && (
             <>
               <StatusMark status="look" />

@@ -67,8 +67,6 @@ _BASE = (
     " where f.case_id = %s and f.status <> 'rejected'"
     " and (f.status in ('verified', 'edited') or f.page_id = any(%s::uuid[]))"
 )
-CHECKED = frozenset({"verified", "edited"})
-"""The statuses that mean the expert has checked a fact."""
 _LINKED = "exists (select 1 from app.fact_question_links l where l.fact_id = s.fact_id and l.status = 'confirmed'"
 _FLAGGED = (
     "exists (select 1 from app.findings x where x.case_id = %s and x.status = 'open'"
