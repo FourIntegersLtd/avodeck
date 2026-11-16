@@ -176,7 +176,7 @@ async def test_the_model_suggests_words_for_an_issue_the_pack_does_not_cover(
     bedrock = serve(
         storage,
         crypto,
-        [response({"terms": ["bowel symptoms", "Weight loss", "weight loss", "", "colonoscopy", "  rectal   bleeding "]})],
+        [response({"terms": ["bowel symptoms", "Weight loss", "weight loss", "  ", "colonoscopy", "  rectal   bleeding "]})],
     )
     client = await client_for(world["expert"])
     issue = add_focus_issue(admin, world["case"], origin="expert", text=UNCOVERED)
@@ -215,7 +215,7 @@ async def test_the_pack_covers_the_issue_so_the_model_is_not_asked(
     client = await client_for(world["expert"])
     issue = (await client.post(url(world, "focus/issues"), json={"text": WORDING})).json()
     refused = await client.post(url(world, "focus/suggest-terms"), json={"issue_id": issue["id"]})
-    assert refused.status_code == 409 and refused.json()["code"] == "topic_covered"
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "topic_covered"
     assert bedrock.requests == []
 
 

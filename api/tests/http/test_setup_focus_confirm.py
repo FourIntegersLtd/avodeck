@@ -64,7 +64,7 @@ def arrange(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> dict[str,
         "gone": gone,
         "pack": add_focus_term(admin, case, letter, "fever", origin="pack", topic="sepsis"),
         "ai_ticked": add_focus_term(admin, case, letter, "bowel symptoms", origin="ai", status="accepted"),
-        "ai_unticked": add_focus_term(admin, case, letter, "colonoscopy", origin="ai"),
+        "ai_unticked": add_focus_term(admin, case, letter, "colonoscopy", origin="ai", status="suggested"),
         "expert": add_focus_term(admin, case, own, "review letter", origin="expert"),
         "removed_issue_word": add_focus_term(admin, case, gone, "notes", origin="expert"),
         "unticked_pack": add_focus_term(admin, case, letter, "rigors", origin="pack", topic="sepsis", status="removed"),
@@ -169,9 +169,9 @@ async def test_there_is_nothing_to_confirm_without_an_issue(
 ) -> None:
     client = await client_for(world["expert"])
     refused = await client.post(url(world, "focus/confirm"))
-    assert refused.status_code == 409 and refused.json()["code"] == "no_issues"
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "no_issues"
     add_focus_issue(admin, world["case"], status="removed")
-    assert (await client.post(url(world, "focus/confirm"))).json()["code"] == "no_issues"
+    assert (await client.post(url(world, "focus/confirm"))).json()["error"]["code"] == "no_issues"
     assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (0,)
 
 
