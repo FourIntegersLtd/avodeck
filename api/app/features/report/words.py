@@ -7,6 +7,7 @@ No court, party or profession word appears here (rule 11); those come from the p
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Final
 
@@ -50,6 +51,22 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "invoice_bank_iban": "IBAN",
         "invoice_bank_bic": "SWIFT/BIC",
         "spot_check_watermark": "Spot check {ref}",
+        "page_one": "{n} page",
+        "page_other": "{n} pages",
+        "entry_one": "{n} entry",
+        "entry_other": "{n} entries",
+        "scope_records": "I received {total}. I read {read} in full. I did not open {unopened}; their page numbers are"
+        " listed at the end of this appendix.",
+        "scope_all_read": "I received {total} and read all of them in full.",
+        "scope_issue": "Issue {number}: {text} (words used: {words})",
+        "scope_issue_no_words": "Issue {number}: {text} (no words used)",
+        "scope_spot": "I looked at {drawn} chosen at random from the records that did not match my issues. I marked"
+        " {relevant} as relevant and {not_relevant} as not relevant.",
+        "scope_spot_none": "I have not yet checked a sample of the records that did not match my issues.",
+        "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
+        " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
+        " every fact I cite against the page.",
+        "scope_unopened": "Pages not opened: {pages}",
     },
 }
 
@@ -104,6 +121,25 @@ def word(language: str, key: str, **values: object) -> str:
     return table[key].format(**values)
 
 
+def counted(language: str, noun: str, n: int) -> str:
+    """ "1 page", "3 pages": a count with its noun (`page` or `entry`)."""
+    return word(language, f"{noun}_one" if n == 1 else f"{noun}_other", n=n)
+
+
+def page_ranges(numbers: Sequence[int]) -> str:
+    """Page numbers as the expert would list them: "3-6, 9"."""
+    runs: list[list[int]] = []
+    for n in sorted(set(numbers)):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+_LABELS: Final[dict[str, str]] = {"review_scope": "What I reviewed"}
+
+
 def section_label(key: str) -> str:
     """A section's key in plain words, for a section the expert's template has no heading for."""
-    return key.replace("_", " ").capitalize()
+    return _LABELS.get(key) or key.replace("_", " ").capitalize()

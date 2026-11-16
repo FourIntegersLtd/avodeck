@@ -23,7 +23,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core.contracts import ai_calls, opinions, profile, questions
+from app.core import flags
+from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.citations import Citation, differs
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
@@ -31,7 +32,7 @@ from app.core.contracts.reading import PageReadLog
 from app.core.crypto import CaseCrypto
 from app.core.packs import MergedPack
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
-from app.features.report.words import word
+from app.features.report.words import counted, page_ranges, word
 
 OPINION = "opinion"
 DECLARATIONS = "declarations"
@@ -39,7 +40,9 @@ METHODOLOGY = "methodology"
 CHRONOLOGY = "chronology"
 DOCUMENTS_LIST = "documents_list"
 REFERENCES = "references"
-GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS_LIST})
+REVIEW_SCOPE = "review_scope"
+FOCUS_FLAG = "focus_filter"
+GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS_LIST, REVIEW_SCOPE})
 SECTION_PURPOSE = "report_section_text"
 PARAGRAPH_PURPOSE = "report_paragraph"
 VALUE_PURPOSE = "report_citation_value"
@@ -220,12 +223,83 @@ async def assemble(
         else:
             paragraphs = []
         blocks.append(Block(key, paragraphs))
+    scope = await review_scope(conn, case_id, reads, language)
+    if scope is not None:
+        blocks.append(Block(REVIEW_SCOPE, scope))
     if style == "paragraph":
         listed = [c for b in blocks for p in b.paragraphs for c in p.cites]
         if listed:
             refs = [Para(word(language, "reference", n=c.cite_no, page=c.page_no)) for c in listed]
             blocks.append(Block(REFERENCES, refs))
     return Assembly(style=style, language=language, blocks=blocks)
+
+
+async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
+    """The confirmed focus version the "What I reviewed" appendix is about: only with the `focus_filter` flag on
+    and a confirmed version (decision 0039); otherwise None and the report is as it always was."""
+    if not await flags.is_enabled(conn, FOCUS_FLAG):
+        return None
+    return await focus.current_focus_version(conn, case_id)
+
+
+async def review_scope(
+    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, language: str
+) -> list[Para] | None:
+    """What the expert reviewed, in words: the records read in full and those not opened (page numbers only), the
+    issues and words used, the spot check, and what the AI did. None when the appendix does not apply. It holds
+    the expert's own issue words, which they confirmed, and no record text."""
+    version = await review_scope_active(conn, case_id)
+    if version is None:
+        return None
+    states = await page_states(conn, case_id)
+    pages = {pid: s for pid, s in states.items() if not s.set_aside}
+    cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    read: set[uuid.UUID] = set()
+    if reads is not None and row is not None:
+        read = await reads.read_page_ids(conn, case_id, row[0]) & set(pages)
+    unopened = sorted(s.no for pid, s in pages.items() if pid not in read)
+    total = counted(language, "page", len(pages))
+    if unopened:
+        out = [
+            Para(
+                word(
+                    language,
+                    "scope_records",
+                    total=total,
+                    read=counted(language, "page", len(read)),
+                    unopened=counted(language, "page", len(unopened)),
+                )
+            )
+        ]
+    else:
+        out = [Para(word(language, "scope_all_read", total=total))]
+    terms = await focus.accepted_terms(conn, case_id, version.version)
+    for issue in await focus.focus_issues(conn, case_id, version.version):
+        used = list(dict.fromkeys(t.term for t in terms if t.issue_id == issue.id))
+        if used:
+            out.append(Para(word(language, "scope_issue", number=issue.number, text=issue.text, words=", ".join(used))))
+        else:
+            out.append(Para(word(language, "scope_issue_no_words", number=issue.number, text=issue.text)))
+    spot = await focus.spot_check_outcome(conn, case_id)
+    if spot.done:
+        out.append(
+            Para(
+                word(
+                    language,
+                    "scope_spot",
+                    drawn=counted(language, "entry", spot.drawn),
+                    relevant=spot.relevant,
+                    not_relevant=spot.not_relevant,
+                )
+            )
+        )
+    else:
+        out.append(Para(word(language, "scope_spot_none")))
+    out.append(Para(word(language, "scope_ai")))
+    if unopened:
+        out.append(Para(word(language, "scope_unopened", pages=page_ranges(unopened))))
+    return out
 
 
 async def _opinions(

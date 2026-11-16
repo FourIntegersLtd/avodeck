@@ -10,7 +10,7 @@ import { errorAction, errorMessage, type ErrorAction } from "../../foundation/li
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, apiOrigin, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, DictationBox, LinkButton, LoadError, Loading, Notice, PageViewer, SegmentedControl, StaleChoice, Updating, useBusy } from "../../foundation/ui";
-import { downloadPath, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { downloadPath, REVIEW_SCOPE, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
 import { w } from "./words";
 
 type Report = Schemas["ReportOut"];
@@ -201,6 +201,7 @@ function Paper({ caseId, data, section, number, onSaved }: { caseId: string; dat
       <section className="rp-paper av-busy-dim" aria-label={w("report.paper")} aria-live="polite" aria-busy={updating}>
         {updating && <Updating label={w("report.updating")} />}
         <h2 className="rp-paper__heading">{`${number}. ${name}`}</h2>
+        {section.key === REVIEW_SCOPE && <p className="rp-paper__note">{w("report.scope.intro")}</p>}
         {found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : found.data.paragraphs.length === 0 ? (
           <p className="rp-paper__empty">{w("report.section.empty")}</p>
         ) : (
@@ -214,9 +215,11 @@ function Paper({ caseId, data, section, number, onSaved }: { caseId: string; dat
       </section>
       <div className="rp-under">
         <span className="av-badge">{section.written ? w("report.section.written") : section.generated ? w("report.section.generated") : w("report.section.todo")}</span>
-        <Button variant="secondary" aria-label={`${section.written ? w("report.section.edit") : w("report.section.write")} ${name}`} onClick={() => setEditing(!editing)}>
-          {section.written ? w("report.section.edit") : w("report.section.write")}
-        </Button>
+        {section.key !== REVIEW_SCOPE && (
+          <Button variant="secondary" aria-label={`${section.written ? w("report.section.edit") : w("report.section.write")} ${name}`} onClick={() => setEditing(!editing)}>
+            {section.written ? w("report.section.edit") : w("report.section.write")}
+          </Button>
+        )}
       </div>
       {editing && <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} />}
       {data.version && <Preview caseId={caseId} pages={data.version.page_count ?? 1} />}
