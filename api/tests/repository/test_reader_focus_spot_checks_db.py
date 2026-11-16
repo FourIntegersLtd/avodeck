@@ -149,5 +149,7 @@ async def test_only_the_named_expert_writes_and_case_viewers_read(
 
 def test_the_action_belongs_to_the_named_expert_alone(admin: psycopg.Connection) -> None:
     for role in ("named_expert", "co_expert", "supervisor", "assistant", "viewer"):
-        row = admin.execute("select app.case_action_allowed('focus.spot_check', %s, 'owner', 'team')", (role,)).fetchone()
+        row = admin.execute(
+            "select app.case_action_allowed('focus.spot_check', %s, 'owner', 'team')", (role,)
+        ).fetchone()
         assert row == (role == "named_expert",), role

@@ -17,7 +17,6 @@ import json
 import uuid
 from typing import Any
 
-import httpx
 import psycopg
 import pytest
 from fastapi import FastAPI
@@ -64,7 +63,9 @@ def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
     kinds = {1: "consultation", 2: "letter", 3: "consultation", 4: "note", 5: "consultation"}
     entries = {n: add_entry(admin, case, pages[n], 1, kind=kinds[n]) for n in pages}
     for n, band in zip(pages, BANDS, strict=True):
-        matched = [{"term_id": str(term), "page_id": str(pages[n]), "word_ids": ["w1", "w2"]}] if band == "match" else []
+        matched = (
+            [{"term_id": str(term), "page_id": str(pages[n]), "word_ids": ["w1", "w2"]}] if band == "match" else []
+        )
         admin.execute(
             "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched)"
             " values (%s, %s, %s, %s, 1, %s)",
@@ -124,7 +125,9 @@ async def test_the_response_carries_no_page_text_only_ids_and_numbers(client_for
 async def test_with_the_flag_off_the_routes_are_not_there(
     client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
 ) -> None:
-    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter' and scope_id = %s", (world["expert"],))
+    admin.execute(
+        "update app.feature_flags set enabled = false where key = 'focus_filter' and scope_id = %s", (world["expert"],)
+    )
     client = await client_for(world["expert"])
     assert (await client.get(f"{base(world)}/entries")).status_code == 404
     entry = world["entries"][1]
@@ -174,8 +177,12 @@ async def test_an_assistants_read_is_logged_but_does_not_count_for_citing(
     client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["assistant"])
-    assert (await client.post(f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5})).status_code == 200
-    rows = admin.execute("select person_id, counts_for_citing from app.page_reads where page_id = %s", (world["pages"][1],)).fetchall()
+    assert (
+        await client.post(f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5})
+    ).status_code == 200
+    rows = admin.execute(
+        "select person_id, counts_for_citing from app.page_reads where page_id = %s", (world["pages"][1],)
+    ).fetchall()
     assert rows == [(world["assistant"], False)]
 
 
@@ -183,7 +190,9 @@ async def test_an_unknown_entry_and_another_cases_entry_are_404(
     client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["expert"])
-    assert (await client.post(f"{base(world)}/entries/{uuid.uuid4()}/read", json={"dwell_seconds": 5})).status_code == 404
+    assert (
+        await client.post(f"{base(world)}/entries/{uuid.uuid4()}/read", json={"dwell_seconds": 5})
+    ).status_code == 404
     other_expert = seed.person()
     other = seed.case(seed.org(members={other_expert: "owner"}), other_expert, status="active")
     foreign = add_entry(admin, other, seed.page(other, seed.document(other), 1), 1)
@@ -216,6 +225,7 @@ async def test_while_scoring_runs_or_after_it_failed_the_reader_falls_back_to_pa
     client = await client_for(world["expert"])
     waiting = (await client.get(f"{base(world)}/entries")).json()
     assert waiting["status"] == "scoring" and waiting["entries"] == []
+    admin.execute("update app.jobs set status = 'running' where id = %s", (job,))  # a job fails only after it ran
     admin.execute("update app.jobs set status = 'failed' where id = %s", (job,))
     failed = (await client.get(f"{base(world)}/entries")).json()
     assert failed["status"] == "failed" and failed["entries"] == [] and failed["focus_version"] == 1

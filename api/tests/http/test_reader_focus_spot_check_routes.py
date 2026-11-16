@@ -76,7 +76,14 @@ def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
         )
     for person in (expert, assistant, viewer, stranger):
         seed.flag("focus_filter", "person", person)
-    return {"case": case, "expert": expert, "assistant": assistant, "viewer": viewer, "stranger": stranger, "entries": entries}
+    return {
+        "case": case,
+        "expert": expert,
+        "assistant": assistant,
+        "viewer": viewer,
+        "stranger": stranger,
+        "entries": entries,
+    }
 
 
 def url(w: dict[str, Any], tail: str = "") -> str:
@@ -96,7 +103,12 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
     client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["expert"])
-    assert (await client.get(url(world))).json() == {"drawn": False, "answered": False, "focus_version": 1, "entries": []}
+    assert (await client.get(url(world))).json() == {
+        "drawn": False,
+        "answered": False,
+        "focus_version": 1,
+        "entries": [],
+    }
     made = (await client.post(url(world))).json()
     assert made["drawn"] is True and made["answered"] is False and len(made["entries"]) == 5
     drawn = {e["id"] for e in made["entries"]}
@@ -107,7 +119,9 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
     again = (await client.post(url(world))).json()
     assert {e["id"] for e in again["entries"]} == drawn
     assert (await client.get(url(world))).json()["entries"] == made["entries"]
-    rows = admin.execute("select count(*), min(seed) is not null from app.focus_spot_checks where case_id = %s", (world["case"],)).fetchone()
+    rows = admin.execute(
+        "select count(*), min(seed) is not null from app.focus_spot_checks where case_id = %s", (world["case"],)
+    ).fetchone()
     assert rows == (1, True)
 
 
@@ -140,7 +154,9 @@ async def test_the_expert_answers_each_entry_once_and_a_relevant_one_offers_a_wo
     assert last is not None and last.json()["answered"] is True
 
 
-async def test_an_entry_that_was_not_drawn_is_404_and_a_bad_answer_is_422(client_for: Any, world: dict[str, Any]) -> None:
+async def test_an_entry_that_was_not_drawn_is_404_and_a_bad_answer_is_422(
+    client_for: Any, world: dict[str, Any]
+) -> None:
     client = await client_for(world["expert"])
     await client.post(url(world))
     not_drawn = world["entries"]["match"][0]
@@ -157,7 +173,9 @@ async def test_only_the_named_expert_answers_or_adds_a_word(
     for who, status in (("assistant", 403), ("viewer", 403), ("stranger", 404)):
         client = await client_for(world[who])
         assert (await client.post(url(world))).status_code == status, who
-        assert (await client.put(url(world, f"/answers/{drawn}"), json={"answer": "relevant"})).status_code == status, who
+        assert (await client.put(url(world, f"/answers/{drawn}"), json={"answer": "relevant"})).status_code == status, (
+            who
+        )
         assert (await client.post(url(world, "/add-word"), json={"term": "ferritin"})).status_code == status, who
     assert added == []
     assert (await (await client_for(world["viewer"])).get(url(world))).status_code == 200  # viewers may look
@@ -183,7 +201,9 @@ async def test_adding_a_word_says_not_available_until_setup_provides_it(client_f
 async def test_with_the_flag_off_the_routes_are_not_there(
     client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
-    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter' and scope_id = %s", (world["expert"],))
+    admin.execute(
+        "update app.feature_flags set enabled = false where key = 'focus_filter' and scope_id = %s", (world["expert"],)
+    )
     client = await client_for(world["expert"])
     assert (await client.get(url(world))).status_code == 404
     assert (await client.post(url(world))).status_code == 404
