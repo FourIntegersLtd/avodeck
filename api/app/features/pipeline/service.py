@@ -72,6 +72,7 @@ from app.features.pipeline import (
     dates,
     duplicates,
     extract,
+    focus_job,
     gaps,
     language,
     missing,
@@ -1720,6 +1721,7 @@ async def _run_steps(ctx: JobContext, services: PipelineServices, steps: Sequenc
 async def _finish(ctx: JobContext, services: PipelineServices) -> None:
     await run_step(ctx, services, "embed")
     await _ready(ctx, services)
+    await focus_job.queue_scoring(ctx)
     await ctx.progress(100, step=STEPS[-1])
 
 
@@ -1833,6 +1835,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
     await _run_steps(ctx, services, STEPS[3:])
     await run_step(ctx, services, "embed")  # the children embedded their pages; this catches any left
     await _ready(ctx, services)
+    await focus_job.queue_scoring(ctx)
     async with ctx.transaction() as conn:
         await repo.finish_run(conn, ctx.job_id)
     await ctx.progress(100, step=STEPS[-1])
@@ -1930,6 +1933,7 @@ async def extract_entries(ctx: JobContext) -> None:
 
     await bounded(waiting, one, stop=_stop(ctx))
     await ctx.progress(100, step="entries", step_done=len(waiting), step_total=len(waiting))
+    await focus_job.queue_scoring(ctx)
 
 
 async def repair_fact_dates(ctx: JobContext) -> None:
