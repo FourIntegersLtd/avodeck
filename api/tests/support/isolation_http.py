@@ -77,6 +77,8 @@ _KIND_BY_SEGMENT: dict[tuple[str, str], str] = {
     ("instructions", "version_id"): "instruction_version",
     ("fact-links", "link_id"): "fact_link",
     ("links", "link_id"): "case_link",
+    ("entries", "entry_id"): "entry",
+    ("answers", "entry_id"): "entry",
 }
 _LITERALS = {"n": "1", "question_no": "1", "version_no": "1", "key": "zz_section"}
 _NO_OBJECT = ("account_id", "code", "token")  # staff-only account ids, public reference codes, bearer tokens
