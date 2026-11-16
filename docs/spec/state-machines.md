@@ -93,7 +93,8 @@ Writing (screens 14 and 15) requires a locked question set (409 otherwise). A se
 | From → to | Trigger | Guard |
 |---|---|---|
 | suggested → confirmed / edited | Named expert, "Issues in this case" step (screen 06b) | `question.confirm`; an edited issue keeps `text_verbatim` of the letter and stores the expert's words beside it |
-| suggested / confirmed / edited → removed | Named expert | `question.confirm`; a removed issue can be added again as a new issue of origin `expert` |
+| suggested / confirmed / edited → removed | Named expert | `question.confirm`; audited (`focus.issue_changed`) |
+| removed → confirmed / edited | Named expert puts the issue back (the same issue, not a new one; migration 0077 allows it) | `question.confirm`; audited; a reworded issue gets the pack words of its new wording, and the pack words of the old wording stay removed (an expert's own words stay as they are) |
 | (new) → confirmed | Named expert adds an issue in their own words (origin `expert`) | `question.confirm` |
 
 A focus version is written from the issues that are confirmed or edited (`POST /cases/{case_id}/focus/confirm`; 409 `no_issues` if there are none). A version is never edited: any later change to an issue or a word is a new version, and the earlier version, its scores and its spot check stay for the report.
@@ -104,9 +105,10 @@ A focus version is written from the issues that are confirmed or edited (`POST /
 |---|---|---|
 | suggested → accepted / removed | Named expert ticks or unticks the word (pack words start ticked on screen; model-suggested words start unticked) | `question.confirm`; an unticked word is never used for sorting |
 | accepted → removed | Named expert | `question.confirm`; makes a new focus version |
+| removed → accepted | Named expert adds the same word again (the word is put back, not a second row: one row per issue and word) | `question.confirm`; makes a new focus version |
 | (new) → accepted | Named expert adds a word of their own (origin `expert`), or adds one from a spot-check mark | `question.confirm`; the word makes a new focus version and queues `score_focus` |
 
-A term is a search word, never a fact, and is never cited.
+Every issue and word change is audited with ids only (`focus.issue_changed`, `focus.term_changed`; no wording). A term is a search word, never a fact, and is never cited.
 
 ## Spot check item (`focus_spot_checks.marked`; planned, decision 0039, flag `focus_filter`)
 

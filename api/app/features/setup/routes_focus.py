@@ -265,10 +265,11 @@ async def update_issue(
         raise stale()
     pack = await _pack(request, conn, case_id)
     if body.remove is not True:
+        wording = body.text or row["confirmed_text"] or row["text_verbatim"]
+        if body.text is not None:
+            await focus.retire_pack_terms(conn, issue_id, pack, wording)  # the old wording's words go
         # the issue is now the expert's to use: the pack's words for its wording come with it (none are added twice)
-        await focus.add_pack_terms(
-            conn, case_id, issue_id, pack, body.text or row["confirmed_text"] or row["text_verbatim"]
-        )
+        await focus.add_pack_terms(conn, case_id, issue_id, pack, wording)
     await audit.record(conn, action="focus.issue_changed", target=f"focus_issue:{issue_id}", case_id=case_id)
     out = await _one(conn, case_id, pack, issue_id)
     response.headers["etag"] = etag(out.version)
@@ -302,6 +303,7 @@ async def add_term(
         term_id = existing["id"]
     else:
         raise conflict("This word is already there.")
+    await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
     out = _term(await _term_row(conn, case_id, term_id))
     response.headers["etag"] = etag(out.version)
     return out
@@ -328,6 +330,7 @@ async def tick_term(
         )
         if await cur.fetchone() is None:
             raise stale()
+        await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
         row = await _term_row(conn, case_id, term_id)
     out = _term(row)
     response.headers["etag"] = etag(out.version)
@@ -372,11 +375,17 @@ async def suggest_terms(
             async with conn.cursor() as cur:
                 await cur.execute("select term from app.focus_terms where issue_id = %s", (body.issue_id,))
                 have = [str(r[0]) for r in await cur.fetchall()]
+            added = 0
             for word in focus.clean_model_words(out["terms"], have=have, names=who.names):
-                await conn.execute(
+                cur3 = await conn.execute(
                     "insert into app.focus_terms (case_id, issue_id, term, origin, created_at)"
-                    " values (%s, %s, %s, 'ai', clock_timestamp()) on conflict do nothing",
+                    " values (%s, %s, %s, 'ai', clock_timestamp()) on conflict do nothing returning id",
                     (case_id, body.issue_id, word),
+                )
+                added += 1 if await cur3.fetchone() else 0
+            if added:  # the issue's id only: the words are never written to the trail (rule 6)
+                await audit.record(
+                    conn, action="focus.term_changed", target=f"focus_issue:{body.issue_id}", case_id=case_id
                 )
     return FocusSuggestedOut(unavailable=unavailable, issue=await _one(conn, case_id, pack, body.issue_id))
 
@@ -385,7 +394,11 @@ async def suggest_terms(
 async def confirm_focus(
     case_id: uuid.UUID, access: Confirm, _on: On, request: Request, conn: DbConn
 ) -> FocusConfirmedOut:
-    """Record the issues and ticked words as the next focus version, unless they are what the last version holds."""
+    """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
+
+    Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
+    or another tab, then sees the version the first recorded and answers that nothing changed."""
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
     cur = await conn.execute(
         "select count(*) from app.focus_issues where case_id = %s and status <> 'removed'", (case_id,)
     )

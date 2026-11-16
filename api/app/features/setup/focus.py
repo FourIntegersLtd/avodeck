@@ -82,3 +82,16 @@ async def add_pack_terms(
         )
         added += 1 if await cur.fetchone() else 0
     return added
+
+
+async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str) -> int:
+    """After an issue is reworded: the pack's words that the new wording does not bring in go back to unticked
+    (removed), so confirming does not search for them. Words the expert or the model added, and a word the new
+    wording still brings in, stay as they were. Words belong to one issue, so no other issue is touched."""
+    keep = [word.lower() for _, word in pack_terms(pack, wording)]
+    cur = await conn.execute(
+        "update app.focus_terms set status = 'removed' where issue_id = %s and origin = 'pack'"
+        " and status in ('suggested', 'accepted') and lower(term) <> all(%s::text[]) returning id",
+        (issue_id, keep),
+    )
+    return len(await cur.fetchall())
