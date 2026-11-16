@@ -27,7 +27,9 @@ from app.features.report.assemble import (
     GENERATED,
     OPINION,
     PARAGRAPH_PURPOSE,
+    REVIEW_SCOPE,
     methodology,
+    review_scope_active,
     section_keys,
     template_order,
 )
@@ -173,6 +175,8 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     written = {r[0] for r in await cur.fetchall()}
     template = await profile.report_template(conn, case_id)
     order = template_order(section_keys(pack), template)
+    if await review_scope_active(conn, case_id) is not None:
+        order.append(REVIEW_SCOPE)  # generated from the read log; the expert cannot write in it
     _, addressed, _, _ = await _settings(conn, case_id)
     asked = {q.id for q in await questions.confirmed_questions(conn, case_id)}
     answered = len(asked & {o.question_id for o in await opinions.latest_opinions(conn, case_id, crypto)})

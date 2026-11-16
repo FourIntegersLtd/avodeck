@@ -5,7 +5,9 @@ import { DEFAULT_LOCALE, formatDay } from "../../foundation/i18n/dates";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useSession } from "../../foundation/lib/session";
+import { w } from "./words";
 
+export const REVIEW_SCOPE = "review_scope";
 export const versionTag = (version: number | string) => `"${version}"`;
 
 const WAIT_LIMIT_MS = 120_000;
@@ -56,5 +58,6 @@ export function downloadPath(caseId: string, versionId: string, format: "docx" |
 export function useSectionName(): (key: string) => string {
   const { pack } = useCaseFrame();
   const entries = [...pack.report_sections, ...(pack.report_appendices ?? [])] as Array<{ key: string; label?: string }>;
-  return (key) => entries.find((e) => e.key === key)?.label ?? humanise(key);
+  // The review-scope appendix is not the pack's list: Avodeck builds it from what the expert read (decision 0039).
+  return (key) => entries.find((e) => e.key === key)?.label ?? (key === REVIEW_SCOPE ? w("report.section.review_scope") : humanise(key));
 }
