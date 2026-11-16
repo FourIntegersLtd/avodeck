@@ -134,7 +134,7 @@ class SuggestRequest(BaseModel):
 _ISSUE = (
     "select id, number, text_verbatim, confirmed_text, origin, status, version, source_word_ids from app.focus_issues"
 )
-_TERM = "select id, issue_id, term, origin, status, pack_topic_key, version from app.focus_terms"
+_TERM = "select id, issue_id, term, origin, status, pack_topic_key, retired, version from app.focus_terms"
 
 
 def _term(row: dict[str, Any]) -> FocusTermOut:
@@ -250,6 +250,11 @@ async def update_issue(
     row = await _issue_row(conn, case_id, issue_id)
     if row["version"] != if_match:
         raise stale()
+    if body.text is None and not body.remove and row["status"] == "edited":
+        # already in play: the guard has no edited -> confirmed step, and there is nothing to record
+        out = await _one(conn, case_id, await _pack(request, conn, case_id), issue_id)
+        response.headers["etag"] = etag(out.version)
+        return out
     args: tuple[str, ...] = ()
     if body.text is not None:
         sql, args = "confirmed_text = %s, status = 'edited'", (body.text,)
@@ -299,7 +304,9 @@ async def add_term(
         assert new is not None
         term_id = new[0]
     elif existing["status"] == "removed":
-        await conn.execute("update app.focus_terms set status = 'accepted' where id = %s", (existing["id"],))
+        await conn.execute(
+            "update app.focus_terms set status = 'accepted', retired = false where id = %s", (existing["id"],)
+        )
         term_id = existing["id"]
     else:
         raise conflict("This word is already there.")
@@ -323,9 +330,9 @@ async def tick_term(
     row = await _term_row(conn, case_id, term_id)
     if row["version"] != if_match:
         raise stale()
-    if _term(row).ticked != body.ticked:
+    if _term(row).ticked != body.ticked or row["retired"]:  # a tick or untick is the expert's own choice
         cur = await conn.execute(
-            "update app.focus_terms set status = %s where id = %s and version = %s returning id",
+            "update app.focus_terms set status = %s, retired = false where id = %s and version = %s returning id",
             ("accepted" if body.ticked else "removed", term_id, if_match),
         )
         if await cur.fetchone() is None:
@@ -351,6 +358,8 @@ async def suggest_terms(
     """T-06c runs here, not as a job: it reads one issue's wording (no records) and answers in seconds. When the
     model cannot answer the expert is told and adds words by hand; nothing is added."""
     issue = await _issue_row(conn, case_id, body.issue_id)
+    if issue["status"] == "removed":
+        raise conflict("This issue has been removed.")
     pack = await _pack(request, conn, case_id)
     wording = issue["confirmed_text"] or issue["text_verbatim"]
     if pack.focus_topics_for(wording):
@@ -441,6 +450,9 @@ async def confirm_focus(
             (case_id,),
         )
         last = await cur2.fetchone()
+    # a word two topics share is stored under the first that brought it: the version names the topic the issue's
+    # wording brings it in under now
+    topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
     snapshot = {
         "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
         "terms": [
@@ -448,7 +460,9 @@ async def confirm_focus(
                 "id": str(t["id"]),
                 "issue_id": str(t["issue_id"]),
                 "term": t["term"],
-                "pack_topic_key": t["pack_topic_key"],
+                "pack_topic_key": topic_now[t["issue_id"]].get(t["term"].lower(), t["pack_topic_key"])
+                if t["pack_topic_key"]
+                else None,
             }
             for t in terms
         ],

@@ -72,12 +72,16 @@ async def add_pack_terms(
     conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, pack: MergedPack, wording: str
 ) -> int:
     """Insert the pack's words for the issue's wording as suggested words (the expert can untick any). A word is
-    never added twice to an issue (any case), so this can be repeated after the wording changes."""
+    never added twice to an issue (any case), so this can be repeated after the wording changes. A word an earlier
+    reword took away (`retired`) comes back, ticked, when the wording brings it in again; one the expert unticked
+    stays unticked."""
     added = 0
     for topic, word in pack_terms(pack, wording):
         cur = await conn.execute(
             "insert into app.focus_terms (case_id, issue_id, term, origin, pack_topic_key, created_at)"
-            " values (%s, %s, %s, 'pack', %s, clock_timestamp()) on conflict do nothing returning id",
+            " values (%s, %s, %s, 'pack', %s, clock_timestamp())"
+            " on conflict (issue_id, lower(term)) do update set status = 'accepted', retired = false"
+            " where app.focus_terms.retired and app.focus_terms.status = 'removed' returning id",
             (case_id, issue_id, word, topic),
         )
         added += 1 if await cur.fetchone() else 0
@@ -86,11 +90,12 @@ async def add_pack_terms(
 
 async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str) -> int:
     """After an issue is reworded: the pack's words that the new wording does not bring in go back to unticked
-    (removed), so confirming does not search for them. Words the expert or the model added, and a word the new
+    (removed, and marked `retired` so rewording back can tell them from words the expert unticked), so
+    confirming does not search for them. Words the expert or the model added, and a word the new
     wording still brings in, stay as they were. Words belong to one issue, so no other issue is touched."""
     keep = [word.lower() for _, word in pack_terms(pack, wording)]
     cur = await conn.execute(
-        "update app.focus_terms set status = 'removed' where issue_id = %s and origin = 'pack'"
+        "update app.focus_terms set status = 'removed', retired = true where issue_id = %s and origin = 'pack'"
         " and status in ('suggested', 'accepted') and lower(term) <> all(%s::text[]) returning id",
         (issue_id, keep),
     )
