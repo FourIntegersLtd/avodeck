@@ -9,8 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Pile = Literal["match", "possible", "always", "unreadable", "none"]
-ScoringState = Literal["none", "idle", "scoring", "failed", "ready"]
+Pile = Literal["match", "possible", "always", "unreadable", "none", "unsorted"]
+ScoringState = Literal["none", "idle", "scoring", "failed", "partial", "ready"]
 Answer = Literal["relevant", "not_relevant"]
 
 
@@ -62,6 +62,7 @@ class SpotEntry(BaseModel):
     first_page: int
     last_page: int
     answer: Answer | None
+    read: bool
 
 
 class FocusSpotCheckOut(BaseModel):

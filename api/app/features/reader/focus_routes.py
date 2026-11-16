@@ -11,6 +11,7 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import Depends, Query
+from psycopg.errors import CheckViolation
 
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.focus import accepted_terms, entry_bands, scoring_status
@@ -57,38 +58,47 @@ async def list_piles(
     cursor: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> PileList:
-    status = await scoring_status(conn, case_id)
+    status: str = await scoring_status(conn, case_id)
     bands = await entry_bands(conn, case_id)
     terms = [FocusTermOut(id=t.id, term=t.term) for t in await accepted_terms(conn, case_id)]
-    rows = bands.rows if status == "ready" else []  # until the sorting is ready the reader shows page order
+    waiting: list[uuid.UUID] = []
+    if status == "ready" and bands.focus_version_id is not None:
+        waiting = await repo.unsorted_entries(conn, case_id, bands.focus_version_id)
+        if waiting:
+            status = "partial"  # some entries have no score yet: they are shown as their own group, never in no pile
+    ready = status in ("ready", "partial")  # until the sorting is ready the reader shows page order
+    scored = [r for r in bands.rows if pile is None or r.band == pile] if ready else []
     if pile is not None:
-        rows = sorted((r for r in rows if r.band == pile), key=lambda r: -r.score)  # stable: page order inside a score
-    shown = rows[cursor : cursor + limit]
-    more = cursor + limit < len(rows)
-    meta = await _entry_rows(conn, case_id, scope.person_id, [r.entry_id for r in shown])
-    page_nos = await _page_numbers(conn, case_id, {m.page_id for r in shown for m in r.matched})
+        scored.sort(key=lambda r: -r.score)  # stable: page order inside a score
+    listed: list[tuple[uuid.UUID, str, tuple[Any, ...]]] = [(r.entry_id, r.band, r.matched) for r in scored]
+    if ready and pile in (None, "unsorted"):
+        listed += [(entry_id, "unsorted", ()) for entry_id in waiting]
+    shown = listed[cursor : cursor + limit]
+    more = cursor + limit < len(listed)
+    meta = await _entry_rows(conn, case_id, scope.person_id, [entry_id for entry_id, _, _ in shown])
+    page_nos = await _page_numbers(conn, case_id, {m.page_id for _, _, matched in shown for m in matched})
     entries = [
         PileEntry(
-            id=r.entry_id,
-            kind=meta[r.entry_id]["kind"],
-            event_date=meta[r.entry_id]["event_date"],
-            band=r.band,  # type: ignore[arg-type]
-            first_page=meta[r.entry_id]["page"],
-            last_page=meta[r.entry_id]["page"],
-            read=meta[r.entry_id]["read"],
+            id=entry_id,
+            kind=meta[entry_id]["kind"],
+            event_date=meta[entry_id]["event_date"],
+            band=band,  # type: ignore[arg-type]
+            first_page=meta[entry_id]["page"],
+            last_page=meta[entry_id]["page"],
+            read=meta[entry_id]["read"],
             matched=[
                 MatchedOut(term_id=m.term_id, page_no=page_nos[m.page_id], word_ids=list(m.word_ids))
-                for m in r.matched
+                for m in matched
                 if m.page_id in page_nos
             ],
         )
-        for r in shown
-        if r.entry_id in meta
+        for entry_id, band, matched in shown
+        if entry_id in meta
     ]
     return PileList(
-        status=status,
+        status=status,  # type: ignore[arg-type]
         focus_version=bands.version,
-        counts=bands.counts,
+        counts={**bands.counts, "unsorted": len(waiting)},
         terms=terms,
         entries=entries,
         next_cursor=cursor + limit if more else None,
@@ -139,20 +149,22 @@ async def read_entry(
         raise ApiError("conflict", "This page has no picture to read yet.", 409)
     if await repo.has_read(conn, case_id, page_no, scope.person_id):
         return EntryReadOut(entry_id=entry_id, pages_read=[], read=True)
-    await repo.record_read(conn, case_id, page_id, scope.person_id, body.dwell_seconds)
-    return EntryReadOut(entry_id=entry_id, pages_read=[page_no], read=True)
+    if not await repo.was_served(conn, page_id, scope.person_id):  # nobody reads a page they never opened (rule 3)
+        raise ApiError("not_seen", "Please open the page before saying you have read it.", 409)
+    added = await repo.record_read_once(conn, case_id, page_id, scope.person_id, body.dwell_seconds, via="entry")
+    return EntryReadOut(entry_id=entry_id, pages_read=[page_no] if added else [], read=True)
 
 
 # The spot check ------------------------------------------------------------------------------------------------
 
 
 async def _spot_view(
-    conn: DbConn, case_id: uuid.UUID, version: int | None, draw: dict[str, Any] | None
+    conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, version: int | None, draw: dict[str, Any] | None
 ) -> FocusSpotCheckOut:
     if draw is None:
         return FocusSpotCheckOut(drawn=False, answered=False, focus_version=version, entries=[])
     answers: dict[str, str] = draw["answers"]
-    rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"])
+    rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"], person_id)
     entries = [
         SpotEntry(
             id=r["id"],
@@ -161,6 +173,7 @@ async def _spot_view(
             first_page=r["page"],
             last_page=r["page"],
             answer=answers.get(str(r["id"])),  # type: ignore[arg-type]
+            read=r["read"],
         )
         for r in rows
     ]
@@ -170,12 +183,12 @@ async def _spot_view(
 
 
 @router.get("/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged)
-async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn) -> FocusSpotCheckOut:
+async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn, scope: CurrentScope) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     draw = (
         None if bands.focus_version_id is None else await focus_spot_check.find(conn, case_id, bands.focus_version_id)
     )
-    return await _spot_view(conn, case_id, bands.version, draw)
+    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
 @router.post("/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged)
@@ -185,17 +198,19 @@ async def draw_spot_check(
     bands = await entry_bands(conn, case_id)
     if bands.focus_version_id is None or not bands.rows:
         raise ApiError("not_ready", "The records have not been sorted yet.", 409)
+    if await repo.unsorted_entries(conn, case_id, bands.focus_version_id):  # the draw waits, so it can include them
+        raise ApiError("not_ready", "The records have not all been sorted yet.", 409)
     draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)
     if draw is None:
         none_pile = [r.entry_id for r in bands.rows if r.band == "none"]
         await focus_spot_check.create(conn, case_id, bands.focus_version_id, scope.person_id, none_pile)
         draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)
-    return await _spot_view(conn, case_id, bands.version, draw)
+    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
 @router.put("/focus/spot-check/answers/{entry_id}", response_model=SpotAnswerOut, dependencies=Flagged)
 async def answer_spot_check(
-    case_id: uuid.UUID, entry_id: uuid.UUID, body: SpotAnswerIn, access: SpotCheck, conn: DbConn
+    case_id: uuid.UUID, entry_id: uuid.UUID, body: SpotAnswerIn, access: SpotCheck, conn: DbConn, scope: CurrentScope
 ) -> SpotAnswerOut:
     bands = await entry_bands(conn, case_id)
     draw = (
@@ -205,12 +220,19 @@ async def answer_spot_check(
         raise _not_found()
     given = draw["answers"].get(str(entry_id))
     if given is None:
-        await focus_spot_check.record_answer(conn, draw["id"], entry_id, body.answer)
+        drawn = await focus_spot_check.entries(conn, case_id, [entry_id], scope.person_id)
+        if not drawn or not drawn[0]["read"]:  # an entry is judged only by someone who has read its page
+            raise ApiError("not_read", "Please read the page before answering.", 409)
+        try:
+            await focus_spot_check.record_answer(conn, draw["id"], entry_id, body.answer)
+        except CheckViolation:  # another answer landed at the same moment: the first one is kept
+            raise ApiError("conflict", "That answer has been given and is kept as it was.", 409) from None
         draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)  # type: ignore[arg-type]
     elif given != body.answer:
         raise ApiError("conflict", "That answer has been given and is kept as it was.", 409)
-    view = await _spot_view(conn, case_id, bands.version, draw)
-    return SpotAnswerOut(**view.model_dump(), offer_add_word=body.answer == "relevant")
+    view = await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
+    offer = body.answer == "relevant" and focus_words.can_add_focus_word()
+    return SpotAnswerOut(**view.model_dump(), offer_add_word=offer)
 
 
 @router.post("/focus/spot-check/add-word", response_model=AddWordOut, dependencies=Flagged)

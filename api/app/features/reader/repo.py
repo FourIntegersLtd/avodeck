@@ -46,6 +46,60 @@ async def record_read(
     )
 
 
+_READ_ONCE_LOCK = 7410203  # one reader of one page at a time (the log's own per-case lock is taken after this one)
+
+
+async def record_read_once(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    page_id: uuid.UUID,
+    person_id: uuid.UUID,
+    dwell_seconds: int,
+    via: str = "page",
+) -> bool:
+    """Append a read only when this person has none for the page, also when two requests race: the second waits
+    for the first to commit, then finds its row. True when a row was added."""
+    await conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_READ_ONCE_LOCK, f"{page_id}:{person_id}"))
+    cur = await conn.execute(
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via)"
+        " select %s, %s, %s, %s, %s"
+        " where not exists (select 1 from app.page_reads where page_id = %s and person_id = %s)"
+        " returning 1",
+        (case_id, page_id, person_id, dwell_seconds, via, page_id, person_id),
+    )
+    return await cur.fetchone() is not None
+
+
+async def record_served(conn: AsyncConnection, page_id: uuid.UUID, person_id: uuid.UUID) -> None:
+    """Note that this person was sent the page's picture at full size (the first time only)."""
+    await conn.execute(
+        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s) on conflict do nothing",
+        (page_id, person_id),
+    )
+
+
+async def was_served(conn: AsyncConnection, page_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+    cur = await conn.execute(
+        "select exists (select 1 from app.page_pictures_served where page_id = %s and person_id = %s)",
+        (page_id, person_id),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def unsorted_entries(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> list[uuid.UUID]:
+    """Entries with no score for the focus version, in page order: made after the sorting (a split) or not yet reached.
+    Entries of a quarantined page are left out, as the scoring leaves them out."""
+    cur = await conn.execute(
+        "select e.id from app.record_entries e join app.pages p on p.id = e.page_id"
+        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined"
+        " and not exists (select 1 from app.entry_focus_scores s where s.entry_id = e.id and s.focus_version_id = %s)"
+        " order by p.bundle_page_no, e.first_n",
+        (case_id, focus_version_id),
+    )
+    return [row[0] for row in await cur.fetchall()]
+
+
 async def has_read(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_id: uuid.UUID) -> bool:
     cur = await conn.execute(
         "select exists (select 1 from app.page_reads r join app.pages p on p.id = r.page_id"

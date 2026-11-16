@@ -203,6 +203,7 @@ async def page_image(
         raise _not_found()
     path = r["image_path"]
     key = await crypto.key(conn, case_id)
+    page_id = r["id"]
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
     try:
         sealed = await storage.get(path)
@@ -211,6 +212,9 @@ async def page_image(
     picture = await crypto.open_with(key, case_id, sealed, purpose=path)
     if size == "small":
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
+    else:  # a thumbnail is not the page seen: reading an entry needs the page itself to have been sent
+        async with request.app.state.database.request(scope) as fresh:
+            await repo.record_served(fresh, page_id, scope.person_id)
     return Response(picture, media_type="image/jpeg", headers={"cache-control": "private, no-store"})
 
 

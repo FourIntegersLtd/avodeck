@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
 import uuid
@@ -27,6 +28,7 @@ from typing import Any
 import psycopg
 import pytest
 from fastapi import FastAPI
+from PIL import Image
 
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
@@ -64,6 +66,13 @@ async def aconn(admin_dsn: str) -> AsyncIterator[psycopg.AsyncConnection]:
         yield c
 
 
+def _jpeg() -> bytes:
+    """A real small picture (the thumbnail route decodes it)."""
+    out = io.BytesIO()
+    Image.new("RGB", (40, 60), "white").save(out, "JPEG")
+    return out.getvalue()
+
+
 @pytest.fixture
 def serve(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, storage: CaseFileStorage, client_for: Any) -> Any:
     """Send a person the page's picture through the real route (what opening the page does)."""
@@ -72,7 +81,7 @@ def serve(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, storage: Ca
         page = w["pages"][n]
         path = page_image_path(w["case"], page)
         admin.execute("update app.pages set image_path = %s where id = %s", (path, page))
-        await storage.put(path, await CRYPTO.encrypt(aconn, w["case"], b"\xff\xd8\xff picture", purpose=path))
+        await storage.put(path, await CRYPTO.encrypt(aconn, w["case"], _jpeg(), purpose=path))
         got = await (await client_for(person)).get(f"/v1/cases/{w['case']}/pages/{n}/image")
         assert got.status_code == 200
 
@@ -370,7 +379,7 @@ async def test_a_pile_lists_the_highest_score_first_and_ties_in_page_order(
     # pages 7 and 8 tie at 5.0 (page order), then 6 at 2.0, then the original page 1 at 1.0
     assert [x["id"] for x in match["entries"]] == [str(e[7]), str(e[8]), str(e[6]), str(world["entries"][1])]
     none = (await client.get(f"{base(world)}/entries", params={"pile": "none"})).json()
-    assert [x["id"] for x in none["entries"]] == [str(e[10]), str(e[11]), str(world["entries"][5]), str(e[9])]
+    assert [x["id"] for x in none["entries"]] == [str(world["entries"][5]), str(e[10]), str(e[11]), str(e[9])]
     assert match["counts"]["match"] == 4 and match["counts"]["none"] == 4
     paged = (await client.get(f"{base(world)}/entries", params={"pile": "match", "limit": 3, "cursor": 1})).json()
     assert [x["id"] for x in paged["entries"]] == [str(e[8]), str(e[6]), str(world["entries"][1])]

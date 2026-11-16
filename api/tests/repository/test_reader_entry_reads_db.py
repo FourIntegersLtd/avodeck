@@ -67,7 +67,9 @@ async def test_the_picture_served_is_kept_once_for_each_person_and_page(
         assert await repo.was_served(conn, world["page_id"], world["expert"]) is True
     async with api_db.request(scope_for(world["assistant"])) as conn:
         assert await repo.was_served(conn, world["page_id"], world["assistant"]) is False
-    count = admin.execute("select count(*) from app.page_pictures_served").fetchone()
+    count = admin.execute(
+        "select count(*) from app.page_pictures_served where page_id = %s", (world["page_id"],)
+    ).fetchone()
     assert count == (1,)
 
 
@@ -91,7 +93,7 @@ async def test_each_person_sees_only_their_own_row_and_adds_only_their_own(
 async def test_nobody_changes_or_deletes_a_served_row(api_db: Database, world: dict[str, Any]) -> None:
     async with api_db.request(scope_for(world["expert"])) as conn:
         await repo.record_served(conn, world["page_id"], world["expert"])
-    for sql in ("update app.page_pictures_served set first_at = now()", "delete from app.page_pictures_served"):
+    for sql in ("update app.page_pictures_served set created_at = now()", "delete from app.page_pictures_served"):
         async with api_db.request(scope_for(world["expert"])) as conn:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 await conn.execute(sql)

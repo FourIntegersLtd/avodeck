@@ -54,18 +54,22 @@ async def create(
     )
 
 
-async def entries(conn: AsyncConnection, case_id: uuid.UUID, entry_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+async def entries(
+    conn: AsyncConnection, case_id: uuid.UUID, entry_ids: list[uuid.UUID], person_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """The drawn entries in page order, each with whether `person_id` has read its page."""
     cur = await conn.execute(
-        "select e.id, e.kind, e.event_date, p.bundle_page_no from app.record_entries e"
-        " join app.pages p on p.id = e.page_id"
+        "select e.id, e.kind, e.event_date, p.bundle_page_no,"
+        " exists (select 1 from app.page_reads r where r.page_id = p.id and r.person_id = %s)"
+        " from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s)"
         " and e.id = any(%s)"
         " order by p.bundle_page_no, e.first_n",
-        (case_id, entry_ids),
+        (person_id, case_id, entry_ids),
     )
     out: list[dict[str, Any]] = []
-    for entry_id, kind, event_date, page_no in await cur.fetchall():
-        out.append({"id": entry_id, "kind": kind, "event_date": event_date, "page": page_no})
+    for entry_id, kind, event_date, page_no, read in await cur.fetchall():
+        out.append({"id": entry_id, "kind": kind, "event_date": event_date, "page": page_no, "read": bool(read)})
     return out
 
 
