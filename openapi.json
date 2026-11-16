@@ -5394,7 +5394,6 @@
             "title": "Available At"
           },
           "checked": {
-            "default": true,
             "title": "Checked",
             "type": "boolean"
           },
@@ -5461,7 +5460,8 @@
           "page_no",
           "event_date",
           "available_at",
-          "status"
+          "status",
+          "checked"
         ],
         "title": "Entry",
         "type": "object"
@@ -5578,7 +5578,6 @@
             "title": "Available At"
           },
           "checked": {
-            "default": true,
             "title": "Checked",
             "type": "boolean"
           },
@@ -5696,6 +5695,7 @@
           "event_date",
           "available_at",
           "status",
+          "checked",
           "question_ids",
           "has_finding"
         ],
