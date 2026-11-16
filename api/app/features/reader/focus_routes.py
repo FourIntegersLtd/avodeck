@@ -24,6 +24,7 @@ from app.features.reader.focus_schemas import (
     AddWordOut,
     EntryReadIn,
     EntryReadOut,
+    FocusSpotCheckOut,
     FocusTermOut,
     MatchedOut,
     Pile,
@@ -31,7 +32,6 @@ from app.features.reader.focus_schemas import (
     PileList,
     SpotAnswerIn,
     SpotAnswerOut,
-    SpotCheckOut,
     SpotEntry,
 )
 from app.features.reader.router import router
@@ -148,9 +148,9 @@ async def read_entry(
 
 async def _spot_view(
     conn: DbConn, case_id: uuid.UUID, version: int | None, draw: dict[str, Any] | None
-) -> SpotCheckOut:
+) -> FocusSpotCheckOut:
     if draw is None:
-        return SpotCheckOut(drawn=False, answered=False, focus_version=version, entries=[])
+        return FocusSpotCheckOut(drawn=False, answered=False, focus_version=version, entries=[])
     answers: dict[str, str] = draw["answers"]
     rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"])
     entries = [
@@ -164,13 +164,13 @@ async def _spot_view(
         )
         for r in rows
     ]
-    return SpotCheckOut(
+    return FocusSpotCheckOut(
         drawn=True, answered=all(e.answer is not None for e in entries), focus_version=version, entries=entries
     )
 
 
-@router.get("/focus/spot-check", response_model=SpotCheckOut, dependencies=Flagged)
-async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn) -> SpotCheckOut:
+@router.get("/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged)
+async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     draw = (
         None if bands.focus_version_id is None else await focus_spot_check.find(conn, case_id, bands.focus_version_id)
@@ -178,8 +178,10 @@ async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn) -> Spo
     return await _spot_view(conn, case_id, bands.version, draw)
 
 
-@router.post("/focus/spot-check", response_model=SpotCheckOut, dependencies=Flagged)
-async def draw_spot_check(case_id: uuid.UUID, access: SpotCheck, conn: DbConn, scope: CurrentScope) -> SpotCheckOut:
+@router.post("/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged)
+async def draw_spot_check(
+    case_id: uuid.UUID, access: SpotCheck, conn: DbConn, scope: CurrentScope
+) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     if bands.focus_version_id is None or not bands.rows:
         raise ApiError("not_ready", "The records have not been sorted yet.", 409)

@@ -21,6 +21,7 @@ class FakeObserver {
 beforeEach(() => {
   forgetPages();
   vi.stubGlobal("IntersectionObserver", FakeObserver);
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:page"), revokeObjectURL: vi.fn() }));
   Element.prototype.scrollIntoView = vi.fn();
 });
 
