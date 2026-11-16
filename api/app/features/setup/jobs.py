@@ -31,7 +31,9 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core import flags
 from app.core.ai import pii, provenance
+from app.core.ai.kit import AiKit, InvalidOutput
 from app.core.contracts.case_identity import Identity, identity_for
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
@@ -44,6 +46,7 @@ from app.features.setup.services import current
 
 logger = logging.getLogger("app.setup")
 
+FOCUS_FLAG = "focus_filter"
 PARTY_NAME = "party_name"
 PREFILL_VALUE = "prefill_value"
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -174,6 +177,7 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
             names=who.names,
             dates_of_birth=who.dates_of_birth,
         )
+    issues, rejected_i = await _issues_in_play(ctx, kit, pack, letter, who)
     questions, rejected_q = checked_items(letter, out["questions"])
     assumptions, rejected_a = checked_items(letter, out["assumptions"])
     outside = set(pack.outside_expertise_question_types())
@@ -231,6 +235,7 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
                 ),
             )
             number += 1
+        await _save_issues(conn, ctx.case_id, issues)
         number = await _next_number(conn, "assumptions", ctx.case_id)
         for _, found in sorted(new_a, key=lambda a: a[1].start):
             await conn.execute(
@@ -261,6 +266,50 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
     await ctx.step(f"save_questions_{version_no}", save)
     if rejected_q or rejected_a:
         logger.info("T-06 refused %d suggestions on case %s", len(rejected_q) + len(rejected_a), ctx.case_id)
+    if rejected_i:
+        logger.info("T-06b refused %d suggestions on case %s", rejected_i, ctx.case_id)
+
+
+async def _issues_in_play(
+    ctx: JobContext, kit: AiKit, pack: MergedPack, letter: Letter, who: Identity
+) -> tuple[list[Found], int]:
+    """The issues the letter states (T-06b, flag `focus_filter`): checked spans of the letter in reading order, and
+    how many were refused. A bad answer gives none and never stops the questions."""
+    async with ctx.transaction() as conn:
+        if not await flags.is_enabled(conn, FOCUS_FLAG):
+            return [], 0
+    try:
+        async with ctx.transaction() as conn:
+            out = await kit.run(
+                conn,
+                ai_tasks.t06b(pack),
+                pack=pack,
+                text=letter.prompt_text(),
+                case_id=ctx.case_id,
+                names=who.names,
+                dates_of_birth=who.dates_of_birth,
+            )
+    except InvalidOutput:
+        return [], 0
+    accepted, rejected = checked_items(letter, out["issues"])
+    return [found for _, found in sorted(accepted, key=lambda a: a[1].start)], len(rejected)
+
+
+async def _save_issues(conn: AsyncConnection, case_id: uuid.UUID, issues: list[Found]) -> None:
+    """Insert the issues not on the case yet as suggested. Their pack words are added when the expert confirms
+    the issue or its wording (routes_focus), not here."""
+    known = await _known(conn, "focus_issues", case_id)
+    number = await _next_number(conn, "focus_issues", case_id)
+    for found in issues:
+        if found.text in known:
+            continue
+        await conn.execute(
+            "insert into app.focus_issues (case_id, number, text_verbatim, source_word_ids, origin, status)"
+            " values (%s, %s, %s, %s, 'letter', 'suggested')",
+            (case_id, number, found.text, found.word_ids),
+        )
+        known.add(found.text)
+        number += 1
 
 
 async def _ever_served(conn: AsyncConnection, case_id: uuid.UUID) -> bool:

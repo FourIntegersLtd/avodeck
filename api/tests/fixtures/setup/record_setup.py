@@ -119,6 +119,20 @@ def item(
     return out
 
 
+# The issues the letter states (T-06b): a sentence of the allegation and question (c), as the letter words them.
+ISSUES = [
+    "She alleges that the diagnosis was delayed.",
+    "Would a reasonably competent general practitioner have referred Mrs Ashworth on the urgent suspected cancer"
+    " pathway, and if so by what date?",
+]
+ISSUE_PARAPHRASE = "The claimant says the diagnosis came late."
+
+
+def issue(letter: Letter, text: str) -> dict[str, object]:
+    ids = find_run(letter, text)
+    return {"text_verbatim": " ".join(letter.masked[i] for i in ids), "word_ids": ids, "reason": "stated issue"}
+
+
 PREFILL = [
     ("instructing_party_name", "Harland & Price LLP", "Harland & Price LLP", "letterhead"),
     ("instructing_party_type", "lawyer", "Solicitors", "letterhead"),
@@ -224,11 +238,31 @@ def main() -> None:
             schema=task.schema,
         )
         output = {"questions": questions, "assumptions": assumptions}
+        found_issues = [issue(letter, text) for text in ISSUES] if name == "letter" else []
+        issues_task = ai_tasks.t06b(pack)
+        issues_request = ModelRequest(
+            model_id=model_for(settings, issues_task.model),
+            system=issues_task.system,
+            context=pack.prompt_context(issues_task.task_id),
+            text=request.text,
+            schema=issues_task.schema,
+        )
+        model.record(
+            issues_request,
+            ModelResponse(output={"issues": found_issues}, input_tokens=2400, output_tokens=200),
+            f"{name}-t06b",
+        )
         model.record(request, ModelResponse(output=output, input_tokens=2400, output_tokens=600), f"{name}-t06")
         if name == "letter":
             reworded = {**output, "questions": [{**questions[0], "text_verbatim": PARAPHRASE}, *questions[1:]]}
             paraphrased_model.record(
                 request, ModelResponse(output=reworded, input_tokens=2400, output_tokens=600), f"{name}-t06"
+            )
+            reworded_issues = [{**found_issues[0], "text_verbatim": ISSUE_PARAPHRASE}, *found_issues[1:]]
+            paraphrased_model.record(
+                issues_request,
+                ModelResponse(output={"issues": reworded_issues}, input_tokens=2400, output_tokens=200),
+                f"{name}-t06b",
             )
             prefill = ai_tasks.t04(pack)
             t04 = ModelRequest(

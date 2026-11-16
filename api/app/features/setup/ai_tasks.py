@@ -23,6 +23,8 @@ WORD_IDS = {"type": "array", "minItems": 1, "maxItems": 400, "items": {"type": "
 # from the letter's layout), so a little too long must not make the whole output invalid.
 T02_MAX_HEADINGS = 200  # the most headings sent to T-02 (and suggestions taken back)
 T02_MAX_INDEX = 200_000  # the highest paragraph index sent: a template has fewer paragraphs than this
+T06B_MAX_ISSUES = 20  # the most issues taken from one letter
+T06C_MAX_TERMS = 12  # the most words taken for one issue
 PARA_REF = {"type": ["string", "null"], "maxLength": 80}
 OTHER_SECTION = "other"
 PREFILL_FIELDS = ("instructing_party_name", "instructing_party_type", "party_role", "due_date", "court_track")
@@ -73,6 +75,41 @@ def t06(pack: MergedPack) -> AiTask:
         },
     }
     return AiTask(task_id="T-06", prompt_version=version, model="sonnet", system=system, schema=schema)
+
+
+def t06b(pack: MergedPack) -> AiTask:
+    """The issues in play: sentences of the letter, copied, with their word ids and a short label (rule 1)."""
+    version, system = prompt("t06b")
+    issue = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["text_verbatim", "word_ids", "reason"],
+        "properties": {
+            "text_verbatim": {"type": "string", "minLength": 1, "maxLength": 3000},
+            "word_ids": WORD_IDS,
+            "reason": REASON,
+        },
+    }
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["issues"],
+        "properties": {"issues": {"type": "array", "maxItems": T06B_MAX_ISSUES, "items": issue}},
+    }
+    return AiTask(task_id="T-06b", prompt_version=version, model="sonnet", system=system, schema=schema)
+
+
+def t06c(pack: MergedPack) -> AiTask:
+    """Search words for one issue the pack does not cover: a short list of short words and nothing else."""
+    version, system = prompt("t06c")
+    word = {"type": "string", "minLength": 1, "maxLength": 60}
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["terms"],
+        "properties": {"terms": {"type": "array", "maxItems": T06C_MAX_TERMS, "items": word}},
+    }
+    return AiTask(task_id="T-06c", prompt_version=version, model="sonnet", system=system, schema=schema)
 
 
 def t04(pack: MergedPack) -> AiTask:
