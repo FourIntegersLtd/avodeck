@@ -7816,6 +7816,17 @@ export interface components {
             /** Flagged */
             flagged: boolean;
         };
+        /** FocusSpotCheckOut */
+        FocusSpotCheckOut: {
+            /** Answered */
+            answered: boolean;
+            /** Drawn */
+            drawn: boolean;
+            /** Entries */
+            entries: components["schemas"]["SpotEntry"][];
+            /** Focus Version */
+            focus_version: number | null;
+        };
         /** FocusTermOut */
         FocusTermOut: {
             /**
@@ -12209,7 +12220,52 @@ export interface components {
         /** SpotCheckList */
         SpotCheckList: {
             /** Spot Checks */
-            spot_checks: components["schemas"]["app__features__report__routes_spot_checks__SpotCheckOut"][];
+            spot_checks: components["schemas"]["SpotCheckOut"][];
+        };
+        /** SpotCheckOut */
+        SpotCheckOut: {
+            /**
+             * Agree Count
+             * @default 0
+             */
+            agree_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Fact Count */
+            fact_count: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Locked */
+            locked: boolean;
+            /** Opened At */
+            opened_at: string | null;
+            /**
+             * Report Version Id
+             * Format: uuid
+             */
+            report_version_id: string;
+            /** Responded At */
+            responded_at: string | null;
+            /** Responses */
+            responses: components["schemas"]["SpotCheckAnswer"][];
+            /** Reviewer Email */
+            reviewer_email: string;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** SpotCheckStarted */
         SpotCheckStarted: {
@@ -13793,17 +13849,6 @@ export interface components {
             /** Until */
             until: string | null;
         };
-        /** SpotCheckOut */
-        app__features__reader__focus_schemas__SpotCheckOut: {
-            /** Answered */
-            answered: boolean;
-            /** Drawn */
-            drawn: boolean;
-            /** Entries */
-            entries: components["schemas"]["SpotEntry"][];
-            /** Focus Version */
-            focus_version: number | null;
-        };
         /**
          * Box
          * @description A place on the page as a share of the page (0 to 1).
@@ -13830,51 +13875,6 @@ export interface components {
              * @constant
              */
             declaration_confirmed: true;
-        };
-        /** SpotCheckOut */
-        app__features__report__routes_spot_checks__SpotCheckOut: {
-            /**
-             * Agree Count
-             * @default 0
-             */
-            agree_count: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-            /** Fact Count */
-            fact_count: number;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Locked */
-            locked: boolean;
-            /** Opened At */
-            opened_at: string | null;
-            /**
-             * Report Version Id
-             * Format: uuid
-             */
-            report_version_id: string;
-            /** Responded At */
-            responded_at: string | null;
-            /** Responses */
-            responses: components["schemas"]["SpotCheckAnswer"][];
-            /** Reviewer Email */
-            reviewer_email: string;
-            /**
-             * Total
-             * @default 0
-             */
-            total: number;
         };
         /** Hold */
         app__features__setup__routes_case__Hold: {
@@ -17413,7 +17413,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__features__reader__focus_schemas__SpotCheckOut"];
+                    "application/json": components["schemas"]["FocusSpotCheckOut"];
                 };
             };
             /** @description Validation Error */
@@ -17453,7 +17453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__features__reader__focus_schemas__SpotCheckOut"];
+                    "application/json": components["schemas"]["FocusSpotCheckOut"];
                 };
             };
             /** @description Validation Error */
