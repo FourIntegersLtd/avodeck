@@ -1,43 +1,19 @@
-"""Arrange a confirmed focus and a spot-check sample for slice F's tests (decision 0039, flag `focus_filter`).
+"""Arrange a confirmed focus and a spot-check draw for slice F's tests (decision 0039, flag `focus_filter`).
 
-The sample's table (`app.focus_spot_checks`, migration 0231) is built in another slice's pull request, so this
-helper tolerates it being absent: until it exists it makes a minimal stand-in with the columns the data
-dictionary names, and `remove_stand_in` drops that again. Once the real table exists, rows go into it as they are.
+Rows go into the real tables: `focus_spot_checks` (migration 0231) holds ONE row for each (case, focus version), with
+the entries drawn from the not-matched pile and the expert's answer for each.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Sequence
 
 import psycopg
 
+from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
-
-STAND_IN = (
-    "create table app.focus_spot_checks (id uuid primary key default gen_random_uuid(), case_id uuid not null,"
-    " focus_version_id uuid not null, entry_id uuid not null default gen_random_uuid(), seed integer not null"
-    " default 1, marked text, marked_by uuid, marked_at timestamptz)"
-)
-
-
-def table_exists(admin: psycopg.Connection) -> bool:
-    row = admin.execute("select to_regclass('app.focus_spot_checks')").fetchone()
-    return row is not None and row[0] is not None
-
-
-def make_stand_in(admin: psycopg.Connection) -> bool:
-    """Create the stand-in table when the real one is not there; True when this call made it."""
-    if table_exists(admin):
-        return False
-    admin.execute(STAND_IN)
-    admin.execute("grant select on app.focus_spot_checks to app_api, app_worker")
-    return True
-
-
-def remove_stand_in(admin: psycopg.Connection, made: bool) -> None:
-    if made:
-        admin.execute("drop table if exists app.focus_spot_checks")
 
 
 def confirm_focus(
@@ -54,13 +30,38 @@ def confirm_focus(
 
 
 def draw_sample(
-    admin: psycopg.Connection, case: uuid.UUID, version: uuid.UUID, expert: uuid.UUID, marks: Sequence[str | None]
+    admin: psycopg.Connection,
+    case: uuid.UUID,
+    version: uuid.UUID,
+    expert: uuid.UUID,
+    marks: Sequence[str | None],
+    *,
+    entries: Sequence[uuid.UUID] | None = None,
 ) -> None:
-    """A sample of the not-matched pile with each item's mark (`relevant`, `not_relevant` or None); the table must
-    exist (`make_stand_in` first)."""
-    for mark in marks:
+    """The draw for a version: one entry for each mark (`relevant`, `not_relevant` or None for not yet answered).
+
+    `marks=[]` is the draw of an empty not-matched pile (no entries, answered at once, F134). Pass `entries` to draw
+    real entries (as many as there are marks); otherwise the ids are not tied to any entry."""
+    ids = list(entries) if entries is not None else [uuid.uuid4() for _ in marks]
+    assert len(ids) == len(marks)
+    answers = {str(i): m for i, m in zip(ids, marks, strict=True) if m}
+    admin.execute(
+        "insert into app.focus_spot_checks"
+        " (case_id, focus_version_id, seed, entry_ids, answers, created_by, answered_at)"
+        " values (%s, %s, 1, %s, %s, %s, case when %s then now() end)",
+        (case, version, ids, json.dumps(answers), expert, len(answers) == len(ids)),
+    )
+
+
+def score_none_pile(
+    admin: psycopg.Connection, case: uuid.UUID, version: uuid.UUID, page: uuid.UUID, count: int
+) -> list[uuid.UUID]:
+    """`count` entries on `page`, all scored into the not-matched pile for `version`; returns their ids."""
+    found = [add_entry(admin, case, page, n) for n in range(1, count + 1)]
+    for entry in found:
         admin.execute(
-            "insert into app.focus_spot_checks (case_id, focus_version_id, marked, marked_by, marked_at)"
-            " values (%s, %s, %s, %s, case when %s::text is null then null else now() end)",
-            (case, version, mark, expert if mark else None, mark),
+            "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched)"
+            " values (%s, %s, %s, 'none', 0, '[]'::jsonb)",
+            (entry, case, version),
         )
+    return found
