@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading: your records in piles</title>
+<!-- Mock-up for decision 0039 (planned, flag focus_filter). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#F6F7F5;font-family:'Atkinson Hyperlegible',system-ui,sans-serif;color:#16201B;font-size:17px;line-height:1.5}
+.pile{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:0 18px;border-radius:12px;border:2px solid #DDE3DF;background:#fff;font-size:18px;font-weight:700;text-decoration:none;color:#16201B;box-sizing:border-box}
+.pile.on{border-color:#1E6B4E;background:#E6F2EC;color:#0F3D2C}
+.count{padding:2px 12px;border-radius:999px;background:#16201B;color:#fff;font-size:17px}
+.row{background:#fff;border:1px solid #DDE3DF;border-radius:18px;padding:18px 22px;display:flex;flex-direction:column;gap:10px}
+.why{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 14px;border-radius:999px;background:#FFF3B0;font-size:17px;font-weight:700}
+.btn{font-family:inherit;font-size:18px;font-weight:700;min-height:52px;padding:0 26px;border-radius:12px;border:0;background:#1E6B4E;color:#fff}
+.btn2{font-family:inherit;font-size:17px;font-weight:700;min-height:52px;padding:0 20px;border-radius:12px;border:2px solid #1E6B4E;background:#fff;color:#1E6B4E}
+.mono{font-family:'IBM Plex Mono',monospace;font-size:15px;color:#4F5953}
+mark{background:#FFF3B0;padding:0 3px;border-radius:3px}
+</style>
+</head>
+<body>
+<header style="background:#fff;border-bottom:1px solid #DDE3DF;padding:12px 40px;min-height:80px;box-sizing:border-box;display:flex;align-items:center;gap:24px;flex-wrap:wrap">
+  <span style="font-size:19px;font-weight:700;color:#0F3D2C">Avodeck</span>
+  <span style="width:1px;height:32px;background:#DDE3DF"></span>
+  <div style="display:flex;flex-direction:column;line-height:1.3"><span style="font-size:19px;font-weight:700">Mrs A</span><span style="font-size:17px;color:#4F5953">Delayed colorectal referral · due 30 Nov</span></div>
+  <span style="margin-left:auto;font-size:17px;color:#4F5953"><b style="color:#16201B">312 of 2,140 pages</b> you've read</span>
+</header>
+
+<main style="padding:32px 40px 40px;display:flex;gap:32px;flex-wrap:wrap;align-items:flex-start;max-width:1280px;margin:0 auto">
+  <nav aria-label="Piles" style="flex:0 1 320px;display:flex;flex-direction:column;gap:10px">
+    <h1 style="margin:0 0 6px;font-size:30px">Your records</h1>
+    <a class="pile on" href="#"><span>Matches your issues</span><span class="count">48</span></a>
+    <a class="pile" href="#"><span>Might be about your issues</span><span class="count">131</span></a>
+    <a class="pile" href="#"><span>Always worth a look</span><span class="count">36</span></a>
+    <a class="pile" href="#"><span>Couldn't be read reliably</span><span class="count">22</span></a>
+    <a class="pile" href="#"><span>Doesn't match your issues</span><span class="count">1,903</span></a>
+    <a class="pile" href="#" style="margin-top:10px;border-style:dashed"><span>Show all in page order</span></a>
+    <p style="margin:6px 0 0;color:#4F5953;font-size:17px">Nothing is hidden. These piles only decide what to read first.</p>
+  </nav>
+
+  <section style="flex:1 1 560px;min-width:0;display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <div><h2 style="margin:0;font-size:26px">Matches your issues</h2><span style="color:#4F5953">48 entries, newest first</span></div>
+      <button class="btn2" type="button">Have a quick look at a few we didn't match</button>
+    </div>
+
+    <article class="row">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Consultation · 19 Feb 2024</b><span class="mono">pages 412 to 413</span><span class="why" title="Why this is here">Why this is here: <mark>anaemia</mark>, issue 1</span></div>
+      <span style="font-family:Georgia,serif;font-size:18px">… bloods back, <mark>Hb</mark> 98, <mark>ferritin</mark> low, query <mark>iron deficiency</mark>, advised to repeat in 6 weeks …</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" type="button">Read this entry</button><button class="btn2" type="button">Open page 412</button></div>
+    </article>
+
+    <article class="row">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Letter from the hospital · 2 Apr 2024</b><span class="mono">page 455</span><span class="why">Why this is here: <mark>colonoscopy</mark>, issue 2</span></div>
+      <span style="color:#4F5953">You haven't read this page yet. When you've read it, you'll see what we found on it.</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" type="button">Read this entry</button><button class="btn2" type="button">Open page 455</button></div>
+    </article>
+
+    <article class="row" style="border:2px solid #B45309">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Handwritten note · date unclear</b><span class="mono">page 1,207</span><span class="why" style="background:#FDF1E3">Couldn't be read reliably</span></div>
+      <span>The computer couldn't read this page well. Please look at the picture.</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn2" type="button">Go to Pages we couldn't read</button></div>
+    </article>
+  </section>
+</main>
+</body>
+</html>

@@ -70,6 +70,17 @@ Slice F uses existing actions: adjusting time and giving the time estimate are `
 After the named expert leaves the organisation, they keep every named-expert action on their named cases; the organisation keeps its "not on case" column.
 
 A deleted case (status `deleted`, the tombstone `app.purge_case()` leaves) answers only `case.view_certificate`, for the same people as above (the named expert and organisation owners/admins). Every other action on it, and the certificate for anyone else, is 404, exactly as for a case that never existed (`DELETED_CASE_ACTIONS` in `core/auth/access.py`; `app.case_access(case_id, action)` and `app.can_access_case()` in migration 0018). Lists and Today never show it.
+## Planned actions: focused review (decision 0039, flag `focus_filter`; not built)
+
+These actions are not in the Case actions matrix above yet. When built, they move into it (with a test for every cell) in the same pull request. Seeing the issues and the piles uses actions already in the matrix: `case.view_content` for `GET /cases/{case_id}/focus`, `page.read` for the piles and for reading an entry.
+
+| Action | Who | Notes |
+|---|---|---|
+| `focus.confirm` (add, edit, confirm or remove an issue or a word; confirm the focus version) | Named expert only | Everyone else 403 if they can see the case. Row-level security repeats it (a trigger on `focus_issues`, `focus_terms` and `focus_versions`). An organisation owner or admin not on the case sees nothing of it. |
+| `focus.spot_check` (see the sample and mark an item relevant or not relevant) | Named expert only | A "relevant" mark that adds a word is also `focus.confirm`, and makes a new focus version. |
+
+Reading an entry (`POST /cases/{case_id}/entries/{entry_id}/read`) is `page.read` and records each page of its span as read for the person, so a co-expert's or assistant's read counts for citing only where it does today (`counts_for_citing`, only the named expert's own reads).
+
 ## Checks the database repeats (rule 9, ADR 0013)
 
 Row-level security lets a person update a row; triggers then check each change against the action it is, for the person `app.person_id` names:
