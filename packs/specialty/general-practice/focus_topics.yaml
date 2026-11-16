@@ -9,6 +9,8 @@
 #   fact_kinds     the fact kinds (facts.yaml) where the topic's words are most likely to be recorded
 #   label          i18n key for the topic's name (web/src/foundation/i18n/en-GB.json)
 #
+# search_words: what the model's related-words prompt (T-06c) is told for an issue no topic covers. `records` is what
+#   the records are called, `kinds` the kinds of word a record uses. The prompt itself names neither.
 # always_show: records the focus never hides (letters, referrals, statements, and anything within days_around_index of
 #   the index event). unreadable: a page read below min_ocr_confidence is always shown, never hidden by the focus.
 topics:
@@ -180,6 +182,10 @@ topics:
     terms: ["cervical screening", "smear test", smear, "abnormal result", "HPV positive", "HPV test", "cervical cytology", colposcopy, "recall letter", "inadequate sample", "invited for screening", "postcoital bleeding", "intermenstrual bleeding", "cervical cancer", "screening history"]
     abbreviations: [CIN, HPV, LBC, CSP, CCT]
     fact_kinds: [result, letter, consultation, referral, task]
+
+search_words:
+  records: "a patient's records"
+  kinds: "symptoms, tests, treatments, referrals and the usual short forms for them"
 
 always_show:
   entry_kinds: [letter, referral]

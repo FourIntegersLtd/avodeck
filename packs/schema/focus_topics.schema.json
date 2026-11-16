@@ -21,6 +21,15 @@
         "required": ["key", "label", "triggers", "terms"]
       }
     },
+    "search_words": {
+      "type": "object",
+      "properties": {
+        "records": {"type": "string", "pattern": "\\S", "description": "What the records are, in the pack's own words (the related-words prompt calls them this)."},
+        "kinds": {"type": "string", "pattern": "\\S", "description": "The kinds of word a record uses for an issue, in the pack's own words."}
+      },
+      "additionalProperties": false,
+      "required": ["records", "kinds"]
+    },
     "always_show": {
       "type": "object",
       "properties": {
