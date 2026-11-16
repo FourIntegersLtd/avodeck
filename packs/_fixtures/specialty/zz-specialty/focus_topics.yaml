@@ -17,6 +17,10 @@ topics:
     triggers: ["zz gamma", zzgamma]
     terms: [gammaterm]
 
+search_words:
+  records: "a zz client's session notes"
+  kinds: "zz measures, zz sittings and the usual zz short forms for them"
+
 always_show:
   entry_kinds: [zz_message]
   source_types: [letters, zz_account]

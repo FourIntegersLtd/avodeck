@@ -22,6 +22,21 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
 from app.core import packs
+from app.core.jobs import JobRegistry, registry
+
+SCORE_FOCUS = "score_focus"
+
+
+async def queue_focus_scoring(
+    conn: AsyncConnection, case_id: uuid.UUID, jobs: JobRegistry = registry
+) -> uuid.UUID | None:
+    """Queue the scoring of the case's newest confirmed focus, on the caller's connection (the request's transaction).
+
+    Slice C calls this when the expert confirms the issues; it cannot import the pipeline slice, which owns and
+    registers the `score_focus` kind. Returns the job id, or None when no slice has registered that kind."""
+    if SCORE_FOCUS not in jobs.kinds:
+        return None
+    return await jobs.enqueue(conn, case_id, SCORE_FOCUS)
 
 
 class FocusVersion(BaseModel):

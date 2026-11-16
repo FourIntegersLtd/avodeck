@@ -88,25 +88,28 @@ verified/edited ──not right──▶ rejected        rejected ──correct�
 
 Writing (screens 14 and 15) requires a locked question set (409 otherwise). A set locks once (`instruction_versions.locked_at`, `confirm-all`; 409 if already locked or nothing to confirm). A newer letter that adds nothing moves the confirmed questions to the new version and locks it straight away; one that adds a question returns them to suggested with the warning `setup.questions.warning.reopened`. After serving, nothing moves.
 
-## Focus issue (`focus_issues.status`; planned, decision 0039, flag `focus_filter`)
+## Focus issue (`focus_issues.status`; decision 0039, flag `focus_filter`)
 
 | From → to | Trigger | Guard |
 |---|---|---|
-| suggested → confirmed / edited | Named expert, "Issues in this case" step (screen 06b) | `focus.confirm`; an edited issue keeps `text_verbatim` of the letter and stores the expert's words beside it |
-| suggested / confirmed / edited → removed | Named expert | `focus.confirm`; a removed issue can be added again as a new issue of origin `expert` |
-| (new) → confirmed | Named expert adds an issue in their own words (origin `expert`) | `focus.confirm` |
+| suggested → confirmed / edited | Named expert, "Issues in this case" step (screen 06b) | `question.confirm`; an edited issue keeps `text_verbatim` of the letter and stores the expert's words beside it |
+| suggested / confirmed / edited → removed | Named expert | `question.confirm`; audited (`focus.issue_changed`) |
+| removed → confirmed / edited | Named expert puts the issue back (the same issue, not a new one; migration 0077 allows it) | `question.confirm`; audited; a reworded issue gets the pack words of its new wording, and the pack words of the old wording are removed and marked `retired` (`focus_terms.retired`, migration 0082); rewording back brings the retired words back ticked, while a word the expert unticked stays unticked (any tick or untick clears `retired`). An expert's own words stay as they are |
+| edited → confirmed ("confirm" on an edited issue) | Named expert | Not a move: the guard has no such step, and an edited issue is already in play, so the route answers 200 with the issue as it is (same version), records nothing and changes no word |
+| (new) → confirmed | Named expert adds an issue in their own words (origin `expert`) | `question.confirm` |
 
 A focus version is written from the issues that are confirmed or edited (`POST /cases/{case_id}/focus/confirm`; 409 `no_issues` if there are none). A version is never edited: any later change to an issue or a word is a new version, and the earlier version, its scores and its spot check stay for the report.
 
-## Focus term (`focus_terms.status`; planned, decision 0039, flags `focus_filter` and `focus_ai_terms`)
+## Focus term (`focus_terms.status`; decision 0039, flags `focus_filter` and `focus_ai_terms`)
 
 | From → to | Trigger | Guard |
 |---|---|---|
-| suggested → accepted / removed | Named expert ticks or unticks the word (pack words start ticked on screen; model-suggested words start unticked) | `focus.confirm`; an unticked word is never used for sorting |
-| accepted → removed | Named expert | `focus.confirm`; makes a new focus version |
-| (new) → accepted | Named expert adds a word of their own (origin `expert`), or adds one from a spot-check mark | `focus.confirm`; the word makes a new focus version and queues `score_focus` |
+| suggested → accepted / removed | Named expert ticks or unticks the word (pack words start ticked on screen; model-suggested words start unticked) | `question.confirm`; an unticked word is never used for sorting |
+| accepted → removed | Named expert | `question.confirm`; makes a new focus version |
+| removed → accepted | Named expert adds the same word again, or ticks it (the word is put back, not a second row: one row per issue and word) | `question.confirm`; makes a new focus version |
+| (new) → accepted | Named expert adds a word of their own (origin `expert`), or adds one from a spot-check mark | `question.confirm`; the word makes a new focus version and queues `score_focus` |
 
-A term is a search word, never a fact, and is never cited.
+Every issue and word change is audited with ids only (`focus.issue_changed`, `focus.term_changed`; no wording). A term is a search word, never a fact, and is never cited.
 
 ## Spot check item (`focus_spot_checks.marked`; planned, decision 0039, flag `focus_filter`)
 

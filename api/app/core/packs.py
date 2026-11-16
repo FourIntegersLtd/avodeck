@@ -700,6 +700,12 @@ class MergedPack:
         data = self._files.get("focus_topics.yaml", {}).get("unreadable", {})
         return {"min_ocr_confidence": float(data.get("min_ocr_confidence", 0.0))}
 
+    def focus_search_words(self) -> dict[str, str]:
+        """What the records are and which kinds of word an issue is looked for by, for the related-words prompt
+        (T-06c). A pack that says nothing gets a neutral 'the records' and no kinds."""
+        data = self._files.get("focus_topics.yaml", {}).get("search_words", {})
+        return {"records": str(data.get("records", "the records")), "kinds": str(data.get("kinds", ""))}
+
     def focus_topics_for(self, issue_text: str) -> list[dict[str, Any]]:
         """The topics an issue's words select, in pack order."""
         return match_focus_topics(self.focus_topics(), issue_text)
@@ -879,6 +885,10 @@ class MergedPack:
                 "question_types": [q["key"] for q in self.question_types()],
                 "outside_expertise_question_types": self.outside_expertise_question_types(),
             }
+        if task == "T-06b":  # issues in play: the wording only
+            return base
+        if task == "T-06c":  # related words: the wording, and what the records are and what words they use
+            return {**base, "search_words": self.focus_search_words()}
         if task == "T-04":
             return {
                 **base,

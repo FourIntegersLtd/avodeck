@@ -1471,6 +1471,7 @@
             "case_details",
             "conflicts",
             "questions",
+            "issues",
             "preparing",
             "bundle_ready",
             "ask_instructing_party"

@@ -6468,6 +6468,230 @@
         "title": "FlagOut",
         "type": "object"
       },
+      "FocusConfirmedOut": {
+        "properties": {
+          "changed": {
+            "description": "False when nothing differs from the last confirmed version.",
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "issues": {
+            "title": "Issues",
+            "type": "integer"
+          },
+          "scoring_queued": {
+            "title": "Scoring Queued",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "words": {
+            "title": "Words",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "issues",
+          "words",
+          "changed",
+          "scoring_queued"
+        ],
+        "title": "FocusConfirmedOut",
+        "type": "object"
+      },
+      "FocusIssueOut": {
+        "properties": {
+          "confirmed_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Text"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "origin": {
+            "description": "'letter' (found in the letter), 'ai' or 'expert' (added by the expert).",
+            "title": "Origin",
+            "type": "string"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first page of the letter the issue is on; none if added.",
+            "title": "Page"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/FocusTermOut"
+            },
+            "title": "Terms",
+            "type": "array"
+          },
+          "text_verbatim": {
+            "title": "Text Verbatim",
+            "type": "string"
+          },
+          "topic_covered": {
+            "description": "The pack has words for this issue's wording.",
+            "title": "Topic Covered",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "text_verbatim",
+          "confirmed_text",
+          "origin",
+          "status",
+          "version",
+          "topic_covered",
+          "terms"
+        ],
+        "title": "FocusIssueOut",
+        "type": "object"
+      },
+      "FocusOut": {
+        "properties": {
+          "ai_terms_available": {
+            "description": "The expert may ask for suggested words for an uncovered issue.",
+            "title": "Ai Terms Available",
+            "type": "boolean"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/FocusIssueOut"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "reading": {
+            "description": "A letter is still being read, so issues may still appear.",
+            "title": "Reading",
+            "type": "boolean"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest confirmed focus version, or none.",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "issues",
+          "version",
+          "reading",
+          "ai_terms_available"
+        ],
+        "title": "FocusOut",
+        "type": "object"
+      },
+      "FocusSuggestedOut": {
+        "properties": {
+          "issue": {
+            "$ref": "#/components/schemas/FocusIssueOut"
+          },
+          "unavailable": {
+            "description": "The model could not answer just now; nothing was added.",
+            "title": "Unavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "unavailable",
+          "issue"
+        ],
+        "title": "FocusSuggestedOut",
+        "type": "object"
+      },
+      "FocusTermOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Who put the word there: 'pack', 'ai' or 'expert'.",
+            "title": "Origin",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          },
+          "ticked": {
+            "description": "Whether the word will be used: accepted, or a pack word not yet unticked.",
+            "title": "Ticked",
+            "type": "boolean"
+          },
+          "topic_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pack topic a pack word came from.",
+            "title": "Topic Key"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "term",
+          "origin",
+          "status",
+          "ticked",
+          "version"
+        ],
+        "title": "FocusTermOut",
+        "type": "object"
+      },
       "ForeignPage": {
         "properties": {
           "language": {
@@ -7849,6 +8073,49 @@
           "invoices"
         ],
         "title": "InvoicesOut",
+        "type": "object"
+      },
+      "IssueUpdate": {
+        "additionalProperties": false,
+        "description": "Exactly one change: accept the issue (also brings a removed one back), reword it, or remove it.",
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          },
+          "remove": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 3000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "IssueUpdate",
         "type": "object"
       },
       "ItemChange": {
@@ -10488,6 +10755,22 @@
         "title": "NewHearing",
         "type": "object"
       },
+      "NewIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "maxLength": 3000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "NewIssue",
+        "type": "object"
+      },
       "NewOpposingReport": {
         "properties": {
           "document_id": {
@@ -10656,6 +10939,22 @@
           "pages"
         ],
         "title": "NewSinceServed",
+        "type": "object"
+      },
+      "NewTerm": {
+        "additionalProperties": false,
+        "properties": {
+          "term": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term"
+        ],
+        "title": "NewTerm",
         "type": "object"
       },
       "Note": {
@@ -18669,6 +18968,21 @@
         "title": "SubjectKeyIn",
         "type": "object"
       },
+      "SuggestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "issue_id": {
+            "format": "uuid",
+            "title": "Issue Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue_id"
+        ],
+        "title": "SuggestRequest",
+        "type": "object"
+      },
       "Suggestion": {
         "properties": {
           "decided_at": {
@@ -20555,6 +20869,20 @@
           "created_at"
         ],
         "title": "Template",
+        "type": "object"
+      },
+      "TermUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "ticked": {
+            "title": "Ticked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ticked"
+        ],
+        "title": "TermUpdate",
         "type": "object"
       },
       "TheirParagraph": {
@@ -27828,6 +28156,491 @@
         "summary": "Decide",
         "tags": [
           "understand"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus": {
+      "get": {
+        "operationId": "get_focus_v1_cases__case_id__focus_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Get Focus",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/confirm": {
+      "post": {
+        "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.\n\nConfirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap\nor another tab, then sees the version the first recorded and answers that nothing changed.",
+        "operationId": "confirm_focus_v1_cases__case_id__focus_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusConfirmedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Confirm Focus",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/issues": {
+      "post": {
+        "operationId": "add_issue_v1_cases__case_id__focus_issues_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewIssue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusIssueOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Add Issue",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/issues/{issue_id}": {
+      "patch": {
+        "operationId": "update_issue_v1_cases__case_id__focus_issues__issue_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusIssueOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Update Issue",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/issues/{issue_id}/terms": {
+      "post": {
+        "operationId": "add_term_v1_cases__case_id__focus_issues__issue_id__terms_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Issue Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTerm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusTermOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Add Term",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/suggest-terms": {
+      "post": {
+        "description": "T-06c runs here, not as a job: it reads one issue's wording (no records) and answers in seconds. When the\nmodel cannot answer the expert is told and adds words by hand; nothing is added.",
+        "operationId": "suggest_terms_v1_cases__case_id__focus_suggest_terms_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusSuggestedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Suggest Terms",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/terms/{term_id}": {
+      "patch": {
+        "operationId": "tick_term_v1_cases__case_id__focus_terms__term_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusTermOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Tick Term",
+        "tags": [
+          "setup"
         ]
       }
     },
