@@ -55,18 +55,24 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "page_other": "{n} pages",
         "entry_one": "{n} entry",
         "entry_other": "{n} entries",
-        "scope_records": "I received {total}. I read {read} in full. I did not open {unopened}; their page numbers are"
-        " listed at the end of this appendix.",
+        "scope_records": "I received {total}. I read {read} in full.",
+        "scope_not_opened": " I did not open {unopened}; their page numbers are listed at the end of this appendix.",
+        "scope_not_readable": " I could not read {unreadable}; their page numbers are listed at the end of this"
+        " appendix.",
         "scope_all_read": "I received {total} and read all of them in full.",
         "scope_issue": "Issue {number}: {text} (words used: {words})",
         "scope_issue_no_words": "Issue {number}: {text} (no words used)",
         "scope_spot": "I looked at {drawn} chosen at random from the records that did not match my issues. I marked"
         " {relevant} as relevant and {not_relevant} as not relevant.",
+        "scope_spot_whole": "I looked at the whole pile of {drawn} that did not match my issues. I marked {relevant}"
+        " as relevant and {not_relevant} as not relevant.",
+        "scope_spot_nothing": "There was nothing in the records that did not match my issues to sample.",
         "scope_spot_none": "I have not yet checked a sample of the records that did not match my issues.",
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
         " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
         " every fact I cite against the page.",
         "scope_unopened": "Pages not opened: {pages}",
+        "scope_unreadable": "Pages that could not be read: {pages}",
     },
 }
 

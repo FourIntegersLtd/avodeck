@@ -258,20 +258,17 @@ async def review_scope(
     read: set[uuid.UUID] = set()
     if reads is not None and row is not None:
         read = await reads.read_page_ids(conn, case_id, row[0]) & set(pages)
-    unopened = sorted(s.no for pid, s in pages.items() if pid not in read)
+    # A page that cannot be read and has no typing is its own kind of page: "could not read", not "did not open".
+    unreadable = sorted(s.no for pid, s in pages.items() if pid not in read and s.untyped)
+    unopened = sorted(s.no for pid, s in pages.items() if pid not in read and not s.untyped)
     total = counted(language, "page", len(pages))
-    if unopened:
-        out = [
-            Para(
-                word(
-                    language,
-                    "scope_records",
-                    total=total,
-                    read=counted(language, "page", len(read)),
-                    unopened=counted(language, "page", len(unopened)),
-                )
-            )
-        ]
+    if unopened or unreadable:
+        head = word(language, "scope_records", total=total, read=counted(language, "page", len(read)))
+        if unopened:
+            head += word(language, "scope_not_opened", unopened=counted(language, "page", len(unopened)))
+        if unreadable:
+            head += word(language, "scope_not_readable", unreadable=counted(language, "page", len(unreadable)))
+        out = [Para(head)]
     else:
         out = [Para(word(language, "scope_all_read", total=total))]
     terms = await focus.accepted_terms(conn, case_id, version.version)
@@ -281,25 +278,34 @@ async def review_scope(
             out.append(Para(word(language, "scope_issue", number=issue.number, text=issue.text, words=", ".join(used))))
         else:
             out.append(Para(word(language, "scope_issue_no_words", number=issue.number, text=issue.text)))
-    spot = await focus.spot_check_outcome(conn, case_id)
-    if spot.done:
-        out.append(
-            Para(
-                word(
-                    language,
-                    "scope_spot",
-                    drawn=counted(language, "entry", spot.drawn),
-                    relevant=spot.relevant,
-                    not_relevant=spot.not_relevant,
-                )
-            )
-        )
-    else:
-        out.append(Para(word(language, "scope_spot_none")))
+    out.append(Para(await _spot_check_line(conn, case_id, version, language)))
     out.append(Para(word(language, "scope_ai")))
     if unopened:
         out.append(Para(word(language, "scope_unopened", pages=page_ranges(unopened))))
+    if unreadable:
+        out.append(Para(word(language, "scope_unreadable", pages=page_ranges(unreadable))))
     return out
+
+
+async def _spot_check_line(
+    conn: AsyncConnection, case_id: uuid.UUID, version: focus.FocusVersion, language: str
+) -> str:
+    """What the spot check of the not-matched pile says: not yet done, nothing to sample, the whole pile (it was no
+    bigger than the sample) or a sample chosen at random."""
+    spot = await focus.spot_check_outcome(conn, case_id)
+    if not spot.done:
+        return word(language, "scope_spot_none")
+    if spot.drawn == 0:
+        return word(language, "scope_spot_nothing")
+    pile = (await focus.entry_bands(conn, case_id, version.version)).counts["none"]
+    key = "scope_spot_whole" if spot.drawn == pile else "scope_spot"
+    return word(
+        language,
+        key,
+        drawn=counted(language, "entry", spot.drawn),
+        relevant=spot.relevant,
+        not_relevant=spot.not_relevant,
+    )
 
 
 async def _opinions(

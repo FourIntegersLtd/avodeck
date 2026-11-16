@@ -394,10 +394,17 @@ async def _all_pages_read(i: Inputs, r: Result) -> Result:
 
 async def _review_scope_stated(i: Inputs, r: Result) -> Result:
     """The built report's "What I reviewed" appendix says what the read log and the focus say now, word for word:
-    a page read, a spot-check mark or a new focus version since the build means the report must be built again."""
+    a page read, a spot-check mark or a new focus version since the build means the report must be built again.
+    It also keeps the unreadable-page and records-still-processing guards of `all_pages_read`."""
     stored = [p.text for p in i.paragraphs if p.section == REVIEW_SCOPE]
     now = await review_scope(i.conn, i.case_id, i.reads, i.pack.language)
-    return r.failing([] if now is not None and stored == [p.text for p in now] else [fix("S16", "build")])
+    fixes = [] if now is not None and stored == [p.text for p in now] else [fix("S16", "build")]
+    # The page gate's other two guards stay (PV-15): a page that cannot be read and has no typing, and records that
+    # are still being processed, block signing here as they do in `all_pages_read`.
+    fixes += [fix("S10", no) for no in i.completeness.untyped]
+    if i.completeness.processing_open:
+        fixes.append(fix("S07", "processing"))
+    return r.failing(fixes)
 
 
 async def _spot_check_done(i: Inputs, r: Result) -> Result:
