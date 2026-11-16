@@ -14,11 +14,13 @@ export const setupCaseRoutes: RouteObject[] = [
   { path: "details", ...lazyScreen(() => import("./NewCase"), ({ CaseDetails }) => <CaseDetails />), handle: { screen: "new_case" } },
   { path: "conflicts", ...lazyScreen(() => import("./Conflicts"), ({ Conflicts }) => <Conflicts />), handle: { screen: "conflicts" } },
   { path: "questions", ...lazyScreen(() => import("./Questions"), ({ Questions }) => <Questions />), handle: { screen: "questions" } },
+  { path: "issues", ...lazyScreen(() => import("./Issues"), ({ Issues }) => <Issues />), handle: { screen: "issues" } },
 ];
 
 const profile = () => "/profile";
 const details = ({ caseId }: { caseId: string }) => `/cases/${caseId}/details`;
 const conflicts = ({ caseId }: { caseId: string }) => `/cases/${caseId}/conflicts`;
+const issues = ({ caseId }: { caseId: string }) => `/cases/${caseId}/issues`;
 const questions = ({ caseId }: { caseId: string }) => `/cases/${caseId}/questions`;
 
 registerScreen("S02", profile);
@@ -30,3 +32,5 @@ registerScreen("S05", conflicts);
 registerScreen("conflicts", conflicts);
 registerScreen("S06", questions);
 registerScreen("questions", questions);
+registerScreen("S06b", issues);
+registerScreen("issues", issues);
