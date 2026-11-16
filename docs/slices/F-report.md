@@ -151,3 +151,10 @@ Writing opinions (E), supplementary reports after serving (G, though it reuses `
 
 ## Definition of done
 Root checklist, plus: on staging the synthetic case builds, passes the final check once the planted problems are fixed, signs, locks and is marked served, and the hashes verify on download.
+
+## Review scope, AI statement and final checks (decision 0039; planned, flag `focus_filter`)
+
+Pull request 7 of the plan. No new table (this slice's range is full); everything is built from the read log and the focus version.
+- A pack-driven appendix in `report/assemble.py` (mock-up `S16b-WhatIReviewed`): records read in full (from `page_reads`), records not opened, the issues and words used (the focus version), the spot-check result, and an AI-use statement. Wording comes from the jurisdiction pack and i18n keys; section keys in `report_sections.yaml`.
+- Final checks (`report/checks.py`, pack `final_checks.yaml`): for a case with a confirmed focus version, `all_pages_read` is replaced by `review_scope_stated` (the appendix is present and agrees with the read log) and `spot_check_done` (every item of the current sample marked, or nothing to sample). A case without a focus version keeps `all_pages_read` and its audit 16 PV-15 rules unchanged.
+- The report never says every page was read unless every page was.
