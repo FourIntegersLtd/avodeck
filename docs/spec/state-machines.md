@@ -115,7 +115,7 @@ A term is a search word, never a fact, and is never cited.
 | unmarked → relevant / not_relevant | Named expert, reader (screen 09c) | `focus.spot_check`; the draw is seeded and made once per focus version |
 | relevant ↔ not_relevant | Named expert changes their mind | Until the report built from this version is served |
 
-A "relevant" mark may add a word (focus term, origin `expert`), which makes a new focus version, re-scores the entries, and starts a new sample for that version. The final check `spot_check_done` passes when every item of the current version's sample is marked (or the not-matched pile is empty).
+A "relevant" mark may add a word (focus term, origin `expert`), which makes a new focus version, re-scores the entries, and starts a new sample for that version. The final check `spot_check_done` passes when a sample was drawn for the current version and every item of it is marked (built; an empty not-matched pile is told apart from a sample not drawn once slice B's table exists, F134).
 
 ## Second reading (`second_readings.status`)
 
