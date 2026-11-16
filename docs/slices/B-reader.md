@@ -127,3 +127,11 @@ OCR and extraction (A), the timeline and links (D), points against (E), Gmail se
 
 ## Definition of done
 Root checklist, plus: on staging, a test expert reads the synthetic bundle and verifies facts, and the page-read log exports as CSV with a valid hash chain.
+
+## Focused review and check when you cite: reader part (decision 0039; planned, flags `focus_filter` and `verify_at_cite`)
+
+Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks` (migration 0231).
+- Endpoints: `GET /v1/cases/{id}/entries?pile=` (counts per pile, matched word ids and the term, no facts, no page text); `POST /v1/cases/{id}/entries/{entry_id}/read` records every page of the entry's span through the existing log (`reader/log.py`), so the 423 gate and its guards are untouched; `GET /v1/cases/{id}/focus/spot-check`; `PATCH /v1/cases/{id}/focus/spot-check/{item_id}` `{marked, add_term?}`.
+- Web (screen 09c mock-up `S09c-Piles`): a pile navigator beside `PageStrip.tsx`; matched words highlighted with the word named in a "Why this is here" chip; "Couldn't be read reliably" links to the existing `CouldntRead.tsx` flow; "Show all in page order" is always one tap away. Live updates when re-scoring finishes arrive over the existing SSE channel (no polling).
+- Spot check: a seeded random draw from the `none` pile; the named expert marks each relevant or not; "relevant" offers to add a word, which makes a new focus version.
+- With `verify_at_cite` on: findings show as highlights after the page is read (`FactList.tsx`, `FactCard.tsx`, `Highlights.tsx`); the correct, edit and not-right actions stay but nothing queues or blocks.

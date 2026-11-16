@@ -10,7 +10,7 @@
 
 ## 1. What we're building and the rules that never bend
 
-Avodeck is a records-review engine for expert witnesses. A bundle of records goes in; every page is numbered and read; facts are pulled out, each tied to the exact words on its page; the expert checks them, arranges them on a timeline and against their questions, and writes their own conclusions with page references; a compliant report comes out with a full audit trail. It then supports the court stage (written questions, expert meetings, re-paginated court bundles, the witness box).
+Avodeck is a records-review engine for expert witnesses. A bundle of records goes in; every page is numbered and read by the computer; facts are pulled out, each tied to the exact words on its page; the records are sorted against the issues in the instruction letter (nothing is hidden), the expert reads what matters to those issues and checks each fact when they cite it (decision 0039, planned behind the flags `focus_filter` and `verify_at_cite`; until then the expert reads every page and checks every suggestion), arranges the facts on a timeline and against their questions, and writes their own conclusions with page references; a compliant report comes out with a full audit trail. It then supports the court stage (written questions, expert meetings, re-paginated court bundles, the witness box).
 
 **Launch configuration:** England and Wales · clinical negligence, breach of duty · general practice. Everything else (other specialties, causation and prognosis, personal injury, other countries) is added later as packs, not rewrites (section 3).
 
@@ -263,6 +263,9 @@ One instruction: who it's for, who's involved, what was asked.
 | `instruction_extractions` | One record per letter read by `extract_questions`: counts kept and refused, whether it reopened the set. Counts only. Slice C. | instruction_version_id, case_id, job_id, questions, assumptions, rejected, reopened, model_task, prompt_version |
 | `prefill_suggestions` | Case details T-04 suggested from the letter, each citing its words, waiting for the expert to accept or dismiss. Never applied to the case by the server. Slice C. | case_id, instruction_version_id, field, value (encrypted), word_ids[], status (suggested/accepted/dismissed), decided_by, decided_at, model_task, prompt_version |
 | `prefill_runs` | One record per `prefill_case` run: suggestions kept and refused. Counts only. Slice C. | case_id, job_id, kept, rejected |
+| `focus_issues` | **Planned (decision 0039, flag `focus_filter`; not built).** The issues in play in the case: each taken word for word from the instruction letter (or added by the expert), confirmed or edited by the named expert. Foundation creates the table (migration 0077); slice C fills it. | case_id, instruction_version_id, number, text_verbatim (encrypted), source_word_ids[], origin (letter/expert), status (suggested/confirmed/edited/removed) |
+| `focus_terms` | **Planned (decision 0039, flag `focus_filter`; not built).** The search words that widen an issue: from the specialty pack's `focus_topics.yaml`, suggested by the model (T-06c, flag `focus_ai_terms`) or typed by the expert, each accepted or removed by the named expert. Words, never facts. Foundation creates the table (migration 0078); slice C fills it. | case_id, issue_id, term, origin (pack/ai/expert), topic_key, status (suggested/accepted/removed) |
+| `focus_versions` | **Planned (decision 0039, flag `focus_filter`; not built).** The confirmed set of issues and accepted words at the moment the named expert confirmed it, numbered in order; each change of words makes a new version. Never edited. Foundation creates the table (migration 0079); slice C writes it through `POST /cases/{case_id}/focus/confirm`. | case_id, version_no, issue_ids[], term_ids[], confirmed_by, confirmed_at |
 
 ### 4.4 Bundle
 
@@ -304,6 +307,8 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `instructing_party_requests` | Emails asking the instructing party for missing or clearer records, and when they were sent. | case_id, items, body_text, sent_via, sent_at, message_id, follow_up_on, quarantined_page_ids |
 | `pipeline_job_retries` | How many times a person has put one failed processing job back with "Try again" (at most 5 in its life). Numbers and ids only. | job_id, retries, created_at, updated_at |
 | `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by |
+| `entry_focus_scores` | **Planned (decision 0039, flag `focus_filter`; not built).** Which pile each record entry belongs to for a focus version, and why: match, possible, always shown, could not be read reliably, or not matched. Holds term ids, page numbers and word ids, never text (rule 6). Written by the `score_focus` job. Slice A (migration 0148). | case_id, entry_id, focus_version_id, band, score, matched (term id, page, word ids), scored_at |
+| `focus_spot_checks` | **Planned (decision 0039, flag `focus_filter`; not built).** The sample drawn from the not-matched pile for the named expert to check, and what they marked (relevant or not relevant, and any word added). A seeded draw, so the same version gives the same sample. Slice B (migration 0231). | case_id, focus_version_id, entry_id, seed, marked (relevant/not_relevant/null), marked_by, marked_at, term_added_id |
 
 ### 4.5 Understand
 
@@ -542,6 +547,13 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | PATCH | `/cases/{case_id}/assumptions/{a_id}` | Confirm / edit | |
 | POST | `/cases/{case_id}/questions/confirm-all` | Lock the question set | Required before writing |
 | POST | `/cases/{case_id}/questions/read-again` | Queue `extract_questions` again after a failed reading (202 + job; 409 if nothing is waiting to be read or a reading is under way) | `case.upload` |
+| GET | `/cases/{case_id}/focus` | **Planned (decision 0039, flag `focus_filter`).** The issues in play, their words and the current focus version | `case.view_content` |
+| POST | `/cases/{case_id}/focus/issues` | Add an issue in the expert's own words | `focus.confirm` |
+| PATCH | `/cases/{case_id}/focus/issues/{issue_id}` | Confirm, edit or remove an issue (`text_verbatim` of a letter issue is kept) | `focus.confirm` |
+| POST | `/cases/{case_id}/focus/issues/{issue_id}/terms` | Add a word of the expert's own | `focus.confirm` |
+| PATCH | `/cases/{case_id}/focus/terms/{term_id}` | Accept or remove a word | `focus.confirm` |
+| POST | `/cases/{case_id}/focus/suggest-terms` | T-06c: ask for related words for an issue the pack does not cover (202 + job; flag `focus_ai_terms`; the pack's words and the expert's own only if the model is unavailable) | `focus.confirm` |
+| POST | `/cases/{case_id}/focus/confirm` | Write a focus version from the confirmed issues and accepted words, and queue `score_focus` | `focus.confirm`; named expert only |
 | POST | `/cases/{case_id}/instructing-party-notes/draft` | Template note (e.g. outside expertise), wording from the pack | Returns text to edit |
 
 **07 Preparing your bundle**
@@ -589,6 +601,10 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/my-notes` | The person's own bookmarks and notes, in page order | B; `page.read` |
 | GET | `/cases/{case_id}/pages/{page_no}/thumbnail` | Small image streamed by the API | |
 | POST | `/cases/{case_id}/pages/{page_no}/read` | Record read `{dwell_seconds}` → appends to hash-chained log | Unlocks suggestions |
+| GET | `/cases/{case_id}/entries?pile=&cursor=` | **Planned (decision 0039, flag `focus_filter`).** The record entries in one pile (match, possible, always, unreadable, none), with counts per pile and the matched word ids and the term that matched; no facts, no text of the page | `page.read`; 404 if no focus version |
+| POST | `/cases/{case_id}/entries/{entry_id}/read` | Record every page of the entry's span as read through the existing page read log (one action per entry; each page still gets its own `page_reads` row) | `page.read`; unlocks the facts of those pages (rule 3) |
+| GET | `/cases/{case_id}/focus/spot-check` | The sample drawn from the not-matched pile for the current focus version (drawn once, seeded) | `focus.spot_check` |
+| PATCH | `/cases/{case_id}/focus/spot-check/{item_id}` | Mark an item relevant or not relevant; relevant may add a word, which makes a new focus version and re-scores | `focus.spot_check`; named expert only |
 | GET | `/cases/{case_id}/pages/{page_no}/facts` | Suggested + verified facts with bounding boxes | **423** until the page is read |
 | GET | `/cases/{case_id}/pages/{page_no}/words` | The page's words (`word_id`, text, box as a share of the page; null for typed words), for choosing the words a changed fact cites, and `reading` (the page as one text, the expert's corrections in place) to start a type-out from | **423** until the page is read; `private, no-store` |
 | POST | `/cases/{case_id}/facts/{fact_id}/verify` | `{action: correct|not_right|edit, new_value?, word_ids?, reason?, fields?, event_date?, corrected_words?}` | If-Match; append-only history; edit must be in the cited words (422 `invalid`), with `corrected_words {word_ids, text}` in place of the computer's reading of those words (decision 0018); a "Please check" change needs chosen words (422 `words_needed`); `fields` only the pack kind's fields and types (422 `invalid_fields`) |
@@ -989,6 +1005,8 @@ Later, once confirmed as London in-region: Claude Haiku 5.5 can replace M3 for s
 | 04 New case | T-04 Prefill from letter (optional) | M1 → M3 | Letter uploaded | LOI OCR text | `{instructing_party_name, instructing_party_type, party_role, due_date, court_track?, word_ids per field}` (allowed values from the packs) | Expert confirms each field |
 | 05 Conflicts | — | No AI | — | — | — | — |
 | 06 Questions | T-06 Question and assumption extraction | M1 → M3 | LOI OCR done | LOI OCR text with word IDs | `questions[{number, text_verbatim, word_ids, para_ref, type: (from the case-type pack's question types), outside_expertise: bool, reason}]`, `assumptions[{text_verbatim, word_ids}]` | Exact-substring check; expert confirms each |
+| 06 Questions | T-06b Issues in play (planned, decision 0039, flag `focus_filter`) | M1 → M3 | In the `extract_questions` job | LOI OCR text with word IDs | `issues[{text_verbatim, word_ids, para_ref}]` | Exact-substring check by `letter.verify()`; expert confirms, edits or removes each issue |
+| 06 Questions | T-06c Related words (planned, decision 0039, flag `focus_ai_terms`) | M3 | Expert asks for words for an issue the pack's `focus_topics.yaml` does not cover | The issue wording only, identifiers stripped | `terms[]` (short search words only; no prose, no reason) | Expert ticks each word; a word is a search word, never a fact |
 | 07 Preparing | T-07a OCR | M1 | Each page | Page image | Words, polygons, confidence, handwriting flag, tables | Low confidence → screen 10 |
 | 07 Preparing | T-07b Per-page extraction | M3 (batch) | After OCR + M9 | Up to `extraction_batch_size` pages' words with IDs (page-keyed) + previous page header | `source_type`, `printed_dates[]`, `facts[{kind: (generated from the pack's fact-kind registry; at launch consultation, phone_consultation, home_visit, result, prescription, referral, letter, examination, safety_netting, missed_appointment, task), clinician_role, fields (schema per kind from the pack), value, word_ids}]`, `references_out[{described_document, date, word_ids}]`, `availability_evidence[{kind: received|filed|seen|sent_to_clinician, date, word_ids}]`, `actions_requested_of_clinician[{text, word_ids}]` | Value-in-span check; dates normalised by code; nothing shown until the page is read |
 | 07 Preparing | T-07c Missing documents | M7 + M3 | All pages extracted | `references_out` list + document inventory | `{reference_id, matched_page | null, confidence}` | Unmatched → missing list; expert confirms |
@@ -1014,7 +1032,7 @@ Later, once confirmed as London in-region: Claude Haiku 5.5 can replace M3 for s
 | 20 Written questions | T-20b Classify and link | M7 → M3 | After extraction | Question + served-report paragraphs | `{question_id, classification: (from the jurisdiction pack, e.g. clarifies|goes_beyond), paragraph_ids[], reason}` | Expert decides (legal judgement) |
 | 20 Written questions | T-DICT | M6 | Mic | Audio | Transcript | Expert edits |
 | 21 New material | New pages | T-07a/b/c | Upload | New pages | As screen 07 | Blind read applies |
-| 21 New material | T-21a May matter | M7 → M3 | New pages extracted | New facts + questions | `{fact_id, question_id, why}` | Expert reads every page anyway |
+| 21 New material | T-21a May matter | M7 → M3 | New pages extracted | New facts + questions | `{fact_id, question_id, why}` | Expert reads the page before the suggestion shows (rule 3) |
 | 21 New material | T-21b Other expert's claims | M2 → M3 | Report uploaded | Report text | `claims[{text_verbatim, word_ids, cited_page, cited_value}]` | Expert reviews |
 | 21 New material | T-21c Verify claims | Code, then M4 | After T-21b | Claim + text of cited page (+ nearby pages from M7) | `{status: matches|wrong_page|wrong_value|not_on_page|contradicted, evidence_word_ids}` | Code checks page and value first; M4 only for the rest; both quotes shown |
 | 21 New material | T-21d Compare positions | M3 | After T-21b | Expert's paragraphs + other expert's paragraphs per question | `{question_id, own_paragraph_ids, their_paragraph_ids}` | Verbatim side by side, no summary |
@@ -1288,12 +1306,19 @@ Section 4 says what is stored; this section says how it behaves: who can do what
 - **Reprocessing.** A new OCR or AI model never reprocesses existing cases automatically. The expert may opt in per case; verified facts never change, and new suggestions are labelled with their model version.
 - **No redaction of source records.** The bundle is evidence and is kept as received. The reader shows every page exactly as received, identifiers included (the expert needs them, e.g. to spot another patient's page). Identifiers are removed only from what leaves the expert's view: AI calls, logs, emails, and colleague spot-check crops.
 - **Bundle versions.** Each batch of appended records forms a new bundle version (v1, v2…). The index and summary show what each version added.
+- **Focused review (decision 0039; planned, flag `focus_filter`).** When the named expert confirms the issues in play, each record entry is put in one pile: match, possible, always shown, could not be read reliably, not matched. The pack's `focus_topics.yaml` widens each issue into related words; abbreviations are matched as whole words and one-letter slips are tolerated in longer words.
+  - Nothing is hidden. Page order and search stay one tap away, and every pile says why an entry is in it.
+  - "Always shown" and "could not be read reliably" come from the pack's rules, not from the issues, so a registration page, an allergy list or a handwritten page is never put in "not matched" by default.
+  - One "read" action on an entry records each page of its span in `page_reads`; a fact is still 423 until its page is recorded read (rule 3).
+  - If scoring fails the reader falls back to page order with a notice (failure mode F132). A new focus version re-scores; earlier scores stay for the report.
+  - The named expert checks a seeded sample from the not-matched pile (`focus_spot_checks`); marking one relevant can add a word, which makes a new version.
 
 ### 10.4 Facts and citations
 
 - **Stable identity.** A fact keeps its ID for life. Re-extraction adds new suggested facts and supersedes earlier **unverified** suggestions from the same page; verified facts are never superseded automatically.
 - **Citations snapshot the fact.** A citation stores the fact's value and version at the time of citing. If the fact later changes or is rejected, the citation shows "changed since cited" and the final check fails until the expert reviews it.
 - **Duplicates.** Facts on a page set aside as a duplicate appear only on the original.
+- **Check when you cite (decision 0039; planned, flag `verify_at_cite`).** Findings show as highlights after the page is read. The expert checks a fact at the moment they cite it, in a dialog that shows the value beside the page picture and its source words; confirming calls the existing verify route, then cites. A suggested fact on a read page may be offered for citing and is marked "not checked" until then; a fact on an unread page is never offered; the server still returns `not_citable` for anything unverified (rule 2). Unchecked facts on the timeline and in lists carry the same visible mark. With the flag off, nothing changes.
 
 ### 10.5 Writing
 
@@ -1315,6 +1340,7 @@ Section 4 says what is stored; this section says how it behaves: who can do what
 - **Templates and signatures** may change between versions; snapshots keep the old ones.
 - **A report stands only on pages still in the records (audit 16, PV-14, PV-15).** A citation to a page that is set aside (a confirmed copy, quarantined or replaced) or unreadable with no typing by the expert is not rendered (`[?]`), is not recorded, and fails the final check, which names the page. This holds for opinions and for the expert's own sections, and signing repeats it (409 `citation_problems`). The final check's `all_pages_read` also fails while a page that cannot be read has no typing, a page's reading failed, or processing of the records is still going (a job queued, running, or paused for the worker to resume; a job that failed for good does not count, its unread pages are caught by the page checks); a page set aside is not counted as unread. A draft is always built: the methodology appendix says how many pages were set aside, what was unreadable, whether processing was open and whether a file stated more pages than were found (a shortfall is shown, not blocking). The chronology lists undated entries (counted) and marks a date the expert entered.
 - **Section history.** Each saved body of a report section is kept (`report_section_versions`) and the save is audited as `report.section_saved` (no words).
+- **What I reviewed (decision 0039; planned, flag `focus_filter`).** For a case with a confirmed focus version the report gains a review-scope appendix: the records read in full (from `page_reads`), the records not opened, the issues and words used (the focus version) and the spot-check result, followed by an AI-use statement. The wording comes from the jurisdiction pack and i18n keys, not from code. The final check `all_pages_read` is replaced for such a case by `review_scope_stated` (the appendix is present and agrees with the read log) and `spot_check_done` (the sample was drawn and every item marked); a case without a focus version keeps `all_pages_read` as it is. The report never says every page was read unless every page was.
 - **Rows of a locked version.** The paragraphs, citations, snapshots and build row of a locked, served or withdrawn version cannot be changed or deleted (409 `locked`); only the case purge removes them.
 
 ### 10.7 Court
@@ -1372,6 +1398,7 @@ Section 4 says what is stored; this section says how it behaves: who can do what
 - **Drift.** Weekly rejection rates per AI task per pack combination; an alert fires when the rate rises 5 points above baseline.
 - **No training on customer data.** Verification outcomes are used only as aggregate quality measures.
 - **Fail closed.** No fallback to another region or provider.
+- **Search words from the model (decision 0039; planned, flag `focus_ai_terms`).** T-06c returns a short list of search words for one issue, from the issue wording only after identifier stripping. No prose, no reasons, no opinion. The expert ticks each word; an unticked word is never used; a word is never a fact and is never cited. If the model is unavailable the pack's words and the expert's own are used.
 
 ### 10.11 Packs
 

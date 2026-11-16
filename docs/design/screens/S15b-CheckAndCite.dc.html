@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check and cite</title>
+<!-- Mock-up for decision 0039 (planned, flag verify_at_cite). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#F6F7F5;font-family:'Atkinson Hyperlegible',system-ui,sans-serif;color:#16201B;font-size:17px;line-height:1.5}
+.btn{font-family:inherit;font-size:19px;font-weight:700;min-height:56px;padding:0 30px;border-radius:12px;border:0;background:#1E6B4E;color:#fff}
+.btn2{font-family:inherit;font-size:17px;font-weight:700;min-height:52px;padding:0 22px;border-radius:12px;border:2px solid #1E6B4E;background:#fff;color:#1E6B4E}
+.mono{font-family:'IBM Plex Mono',monospace;font-size:15px;color:#4F5953}
+mark{background:#FFF3B0;padding:0 3px;border-radius:3px;outline:2px solid #E0B800}
+.tag{display:inline-block;padding:3px 12px;border-radius:999px;background:#FDF1E3;color:#8A4A06;font-weight:700;font-size:17px}
+</style>
+</head>
+<body>
+<div style="min-height:900px;background:rgba(22,32,27,0.45);padding:40px;box-sizing:border-box;display:flex;align-items:flex-start;justify-content:center">
+  <div role="dialog" aria-modal="true" aria-labelledby="t" style="width:100%;max-width:980px;background:#fff;border-radius:22px;box-shadow:0 20px 60px rgba(15,61,44,0.3);padding:32px 36px;display:flex;flex-direction:column;gap:20px">
+    <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap">
+      <div><h1 id="t" style="margin:0;font-size:30px">Check and cite</h1><p style="margin:4px 0 0;color:#4F5953;font-size:18px">Look at the words on the page. If they say this, check it and we'll add it to your opinion on Q1.</p></div>
+      <span class="tag">Not checked yet</span>
+    </div>
+
+    <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch">
+      <section aria-label="What we found" style="flex:1 1 300px;background:#F6F7F5;border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:10px">
+        <span class="mono">What we found · Blood result · page 412</span>
+        <span style="font-size:24px;font-weight:700">Haemoglobin 98 g/L</span>
+        <span style="font-size:18px">Date: 19 Feb 2024</span>
+        <span class="mono">Checked against the words on the page</span>
+      </section>
+
+      <section aria-label="The page" style="flex:1 1 440px;background:#fff;border:1px solid #DDE3DF;border-radius:16px;padding:20px 24px;font-family:Georgia,'Times New Roman',serif;font-size:18px;line-height:1.7;display:flex;flex-direction:column;gap:6px">
+        <span class="mono" style="font-family:'IBM Plex Mono',monospace">Page 412 · picture and its words</span>
+        <span>Bloods 19/02/24: <mark>Hb 98 g/L</mark> (low). MCV 71. Ferritin 4. Advise repeat 6/52, review with results.</span>
+        <button class="btn2" type="button" style="align-self:flex-start;margin-top:6px">Open the whole page</button>
+      </section>
+    </div>
+
+    <p style="margin:0;font-size:18px"><b>Does the page say this?</b> You are the one who checks. If the value is not right, change it, or choose different words on the page.</p>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+      <button class="btn" type="button">Check and cite</button>
+      <button class="btn2" type="button">Change what it says</button>
+      <button class="btn2" type="button">Not right</button>
+      <button class="btn2" type="button" style="margin-left:auto;border-color:#C9D1CC;color:#4F5953">Not now</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>
