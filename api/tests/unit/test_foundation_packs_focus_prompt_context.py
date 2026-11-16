@@ -50,6 +50,6 @@ def test_a_pack_that_gives_no_search_words_still_loads(tmp_path: Path) -> None:
     """The file's `search_words` is optional: the template then gets a neutral 'the records' and no kinds."""
     launch, fixture = copy_packs(tmp_path)
     path = fixture / "specialty" / "zz-specialty" / "focus_topics.yaml"
-    path.write_text(re.sub(r"(?ms)^search_words:.*?(?=^\S)", "", path.read_text() + "\nend: true\n"))
+    path.write_text(re.sub(r"(?ms)^search_words:.*?(?=^\S|\Z)", "", path.read_text()))
     pack = packs.load_library(launch, fixture).combine(*FIXTURE.codes)
     assert pack.prompt_context("T-06c")["search_words"] == {"records": "the records", "kinds": ""}
