@@ -339,3 +339,28 @@ describe("after the report is served (rule 8)", () => {
     expect(await screen.findByRole("link", { name: M["report.report.served_link"]! })).toHaveAttribute("href", `/cases/${CASE_A}/correct-report`);
   });
 });
+
+describe("the review-scope appendix (decision 0039)", () => {
+  const scope = { key: "review_scope", written: false, generated: true };
+
+  test("is listed by its plain heading, with a line saying to check it, and cannot be written in", async () => {
+    const base = reportOut("launch");
+    serve("launch", {
+      report: reportOut("launch", { sections: [...base.sections, scope] }),
+      paragraphs: [{ para_no: 1, section: "review_scope", text: "I received 7 pages and read all of them in full.", question_id: null }],
+    });
+    const { user } = renderAt(url);
+    await user.click(await screen.findByRole("button", { name: M["report.report.section.review_scope"]! }));
+    expect(await screen.findByText(M["report.report.scope.intro"]!)).toBeInTheDocument();
+    expect(await screen.findByText("I received 7 pages and read all of them in full.")).toBeInTheDocument();
+    expect(screen.getByText(M["report.report.section.generated"]!)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: new RegExp(`^(${M["report.report.section.write"]}|${M["report.report.section.edit"]}) `) })).toBeNull();
+  });
+
+  test("a report without it shows no such section", async () => {
+    serve("launch");
+    renderAt(url);
+    await screen.findByRole("heading", { level: 1, name: M["report.report.title"] });
+    expect(screen.queryByText(M["report.report.section.review_scope"]!)).toBeNull();
+  });
+});
