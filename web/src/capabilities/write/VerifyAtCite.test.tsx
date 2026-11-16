@@ -9,7 +9,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { FACT_3, ok, opinionOut, PAGE_2, Q1, serve, suggestedFact, workspace } from "./testing";
+import { chip, FACT_3, ok, opinionOut, PAGE_2, Q1, serve, suggestedFact, workspace } from "./testing";
 
 const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
 const CONFIRM = "Yes, this is right — use it";
@@ -157,6 +157,68 @@ describe("with verify_at_cite on", () => {
     expect(within(box).queryByRole("button", { name: CONFIRM })).not.toBeInTheDocument();
     expect(within(box).queryByRole("button", { name: "Not right" })).not.toBeInTheDocument();
     expect(within(box).getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+});
+
+/** The workspace as the server answers it: the first time as given, every time after as `later`. Counts the asks. */
+function workspaceThen(first: ReturnType<typeof workspace>, later: ReturnType<typeof workspace>) {
+  const asked = { count: 0 };
+  server.use(
+    http.get("/v1/cases/:caseId/questions/:q/workspace", () => {
+      asked.count += 1;
+      return json(asked.count === 1 ? first : later);
+    }),
+  );
+  return asked;
+}
+
+describe("after a check the workspace is read again", () => {
+  const checkedNow = chip({ fact_id: FACT_3, page_id: PAGE_2, page_no: 214, value: "Weight loss of a stone", quote_verbatim: "Weight loss", fact_version: 4 });
+
+  test("the checked finding is then among the checked facts, so a changed citation can be cited again", async () => {
+    flag(true);
+    serve("launch", {});
+    const asked = workspaceThen(withFinding(), workspace("launch", { suggested: [], chips: [chip(), checkedNow] }));
+    reader([]);
+    const { user } = renderAt(url);
+    const box = await openBox(user);
+    await user.click(within(box).getByRole("button", { name: CONFIRM }));
+    await waitFor(() => expect(asked.count).toBe(2));
+    expect(await screen.findByRole("button", { name: /Weight loss of a stone/ })).toBeInTheDocument(); // a checked fact now
+  });
+
+  test("it is read again even when the save after the check fails", async () => {
+    flag(true);
+    serve("launch", {});
+    const asked = workspaceThen(withFinding(), workspace("launch", { suggested: [], chips: [chip(), checkedNow] }));
+    const order: string[] = [];
+    reader(order);
+    server.use(http.put("/v1/cases/:caseId/questions/:q/opinion", () => HttpResponse.json({ error: { code: "internal", message: "x", fields: [] } }, { status: 500 })));
+    const { user } = renderAt(url);
+    const box = await openBox(user);
+    await user.click(within(box).getByRole("button", { name: CONFIRM }));
+    await waitFor(() => expect(order[0]).toContain('"action":"correct"'));
+    await waitFor(() => expect(asked.count).toBe(2));
+    expect(await screen.findByRole("button", { name: /Weight loss of a stone/ })).toBeInTheDocument(); // checked, not lost from view
+  });
+
+  test("a finding that changed under the expert (412) is read again, and opening it again sends the new version", async () => {
+    flag(true);
+    serve("launch", {});
+    const asked = workspaceThen(withFinding(), workspace("launch", { suggested: [suggestedFact({ fact_version: 5 })] }));
+    const order: string[] = [];
+    reader(order, { status: 412 });
+    const { user } = renderAt(url);
+    const box = await openBox(user);
+    await user.click(within(box).getByRole("button", { name: CONFIRM }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("changed since you opened it");
+    await waitFor(() => expect(asked.count).toBe(2));
+    await user.click(within(box).getByRole("button", { name: "Close" }));
+    const again = await openBox(user);
+    await user.click(within(again).getByRole("button", { name: CONFIRM }));
+    await waitFor(() => expect(order).toHaveLength(2));
+    expect(order[0]).toContain('if-match="3"');
+    expect(order[1]).toContain('if-match="5"');
   });
 });
 
