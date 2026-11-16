@@ -386,3 +386,21 @@ async def test_the_related_words_request_carries_the_cases_pack_wording(
         "records": written["records"],
         "kinds": written["kinds"],
     }
+
+
+async def test_a_removed_issue_is_not_asked_about(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    ai_terms_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    admin: psycopg.Connection,
+) -> None:
+    """Like adding a word: an issue that has been removed is not worked on (409), and the model is not asked."""
+    bedrock = serve(storage, crypto, [response({"terms": ["bowel symptoms"]})])
+    client = await client_for(world["expert"])
+    issue = add_focus_issue(admin, world["case"], origin="expert", text=UNCOVERED, status="removed")
+    sent = await client.post(url(world, "focus/suggest-terms"), json={"issue_id": str(issue)})
+    assert sent.status_code == 409
+    assert bedrock.requests == []
+    assert term_audits(admin, world) == []

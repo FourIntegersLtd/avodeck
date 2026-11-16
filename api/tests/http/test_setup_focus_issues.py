@@ -374,3 +374,101 @@ async def test_rewording_an_issue_swaps_the_pack_words_for_the_new_wording(
     confirmed = {t["term"].lower() for t in snapshot[0]["terms"]}
     assert not confirmed & {w.lower() for w in only_a}
     assert confirmed >= {w.lower() for w in _words(TOPIC_B)} | {"my own word", "model word"}
+
+
+async def _term_version(client: Any, world: dict[str, uuid.UUID], issue: str, word: str) -> tuple[str, int]:
+    got = await client.get(url(world, "focus"))
+    term = next(
+        t for i in got.json()["issues"] if i["id"] == issue for t in i["terms"] if t["term"].lower() == word.lower()
+    )
+    return term["id"], term["version"]
+
+
+async def test_rewording_back_to_an_earlier_wording_brings_its_pack_words_back(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """A word the new wording took away comes back with the old wording; a word the expert unticked stays unticked."""
+    client = await client_for(world["expert"])
+    wording_a = f"Whether {TOPIC_A['triggers'][0]} was seen"
+    wording_b = f"Whether {TOPIC_B['triggers'][0]} was seen"
+    first = (await client.post(url(world, "focus/issues"), json={"text": wording_a})).json()
+    issue = first["id"]
+    kept_by_b = {w.lower() for w in _words(TOPIC_B)}
+    only_a = [w for w in _words(TOPIC_A) if w.lower() not in kept_by_b]
+    assert len(only_a) >= 2
+    unticked, *retired = only_a
+    term_id, term_version = await _term_version(client, world, issue, unticked)
+    ticked_off = await client.patch(
+        url(world, f"focus/terms/{term_id}"), json={"ticked": False}, headers={"if-match": f'"{term_version}"'}
+    )
+    assert ticked_off.status_code == 200
+
+    async def reword(text: str) -> Any:
+        got = await client.get(url(world, "focus"))
+        version = next(i for i in got.json()["issues"] if i["id"] == issue)["version"]
+        return await client.patch(
+            url(world, f"focus/issues/{issue}"), json={"text": text}, headers={"if-match": f'"{version}"'}
+        )
+
+    assert (await reword(wording_b)).status_code == 200
+    back = await reword(wording_a)
+    assert back.status_code == 200
+    by_word = {t["term"].lower(): t for t in back.json()["terms"]}
+    assert all(by_word[w.lower()]["ticked"] is True for w in retired)  # taken away and given back
+    assert by_word[unticked.lower()]["ticked"] is False  # the expert's own choice is kept
+    done = await client.post(url(world, "focus/confirm"))
+    assert done.status_code == 200
+    snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert snapshot is not None
+    confirmed = {t["term"].lower() for t in snapshot[0]["terms"]}
+    assert {w.lower() for w in retired} <= confirmed and unticked.lower() not in confirmed
+
+
+async def test_confirming_an_edited_issue_changes_nothing(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """An edited issue is already in play (the guard has no edited -> confirmed step): the answer is the issue as it
+    is, with its version, and nothing is recorded."""
+    client = await client_for(world["expert"])
+    issue = add_focus_issue(admin, world["case"], text=ISSUES[0])
+    path = url(world, f"focus/issues/{issue}")
+    edited = await client.patch(
+        path, json={"text": "Whether the cancer was diagnosed late"}, headers={"if-match": '"1"'}
+    )
+    assert edited.json()["status"] == "edited" and edited.headers["etag"] == '"2"'
+    before = admin.execute("select count(*) from app.audit_log where case_id = %s", (world["case"],)).fetchone()
+    again = await client.patch(path, json={"confirm": True}, headers={"if-match": '"2"'})
+    assert again.status_code == 200
+    assert again.json()["status"] == "edited" and again.headers["etag"] == '"2"'
+    assert admin.execute("select count(*) from app.audit_log where case_id = %s", (world["case"],)).fetchone() == before
+
+
+async def test_a_word_two_topics_share_is_filed_under_the_topic_of_the_current_wording(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """The word is stored once, under the first topic that brought it. The version records the topic the issue's
+    wording brings it in under now."""
+    topics = {t["key"]: t for t in LAUNCH.raw("specialty", "focus_topics.yaml")["topics"]}
+    first, second = topics["sepsis"], topics["child_fever_illness"]
+    shared = {w.lower() for w in _words(first)} & {w.lower() for w in _words(second)}
+    assert shared, "the test needs two topics that share a word"
+    word = next(iter(shared))
+    client = await client_for(world["expert"])
+    both = f"Whether {first['triggers'][0]} or {second['triggers'][0]} was seen"
+    made = (await client.post(url(world, "focus/issues"), json={"text": both})).json()
+    stored = admin.execute(
+        "select pack_topic_key from app.focus_terms where issue_id = %s and lower(term) = %s", (made["id"], word)
+    ).fetchone()
+    assert stored == ("sepsis",)
+    got = await client.get(url(world, "focus"))
+    version = next(i for i in got.json()["issues"] if i["id"] == made["id"])["version"]
+    only_second = f"Whether {second['triggers'][0]} was seen"
+    patched = await client.patch(
+        url(world, f"focus/issues/{made['id']}"), json={"text": only_second}, headers={"if-match": f'"{version}"'}
+    )
+    assert patched.status_code == 200
+    assert (await client.post(url(world, "focus/confirm"))).status_code == 200
+    snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert snapshot is not None
+    keys = {t["term"].lower(): t["pack_topic_key"] for t in snapshot[0]["terms"]}
+    assert keys[word] == "child_fever_illness"
