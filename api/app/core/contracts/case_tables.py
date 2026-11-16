@@ -62,6 +62,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "focus_issues",
         "focus_terms",
         "focus_versions",
+        "entry_focus_scores",
         "record_entries",
         "record_gaps",
         "report_versions",
@@ -235,6 +236,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "page_replacements",
     "missing_items",
     "record_gaps",
+    "entry_focus_scores",  # decision 0039: scores reference their entry and focus version
     "record_entries",
     "document_parts",
     "document_scans",
