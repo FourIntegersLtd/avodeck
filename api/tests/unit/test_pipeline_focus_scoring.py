@@ -268,3 +268,34 @@ def test_one_question_per_issue_is_the_issues_terms_in_order() -> None:
         term("gamma", abbreviations=("GG",)),
     ]
     assert focus.issue_queries(terms) == {ISSUE: "alpha, gamma", other: "beta"}
+
+
+# Short forms belong to the topic ------------------------------------------------------------------------------
+
+
+def topic_terms(*texts: str, abbreviations: tuple[str, ...] = ("AB",)) -> list[AcceptedTerm]:
+    return [term(text, abbreviations=abbreviations) for text in texts]
+
+
+def test_a_short_form_is_recorded_against_the_first_term_of_the_topic_that_has_no_hit_of_its_own() -> None:
+    first, second = topic_terms("alpha beta", "gamma")
+    scored = focus.score_entry(entry("alpha beta ab"), [first, second], RULES)
+    assert [(h.term_id, h.word_ids) for h in scored.matched] == [
+        (first.id, ("w1", "w2")),
+        (second.id, ("w3",)),
+    ], "the first term found its own words, so the short form goes to the second"
+    again = focus.score_entry(entry("gamma ab"), [first, second], RULES)
+    assert [(h.term_id, h.word_ids) for h in again.matched] == [(first.id, ("w2",)), (second.id, ("w1",))]
+
+
+def test_a_short_form_adds_nothing_when_every_term_of_the_topic_found_its_own_words() -> None:
+    first, second = topic_terms("alpha beta", "gamma")
+    scored = focus.score_entry(entry("alpha beta gamma ab"), [first, second], RULES)
+    assert {h.term_id for h in scored.matched} == {first.id, second.id}
+    assert all("w4" not in h.word_ids for h in scored.matched)
+
+
+def test_a_short_form_alone_is_one_hit_however_many_terms_the_topic_has() -> None:
+    first, second, third = topic_terms("alpha beta", "gamma", "delta")
+    scored = focus.score_entry(entry("ab and ab"), [first, second, third], RULES)
+    assert [(h.term_id, h.word_ids) for h in scored.matched] == [(first.id, ("w1",))]

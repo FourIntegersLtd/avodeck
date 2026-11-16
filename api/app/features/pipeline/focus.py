@@ -182,30 +182,34 @@ def _hits(entry: Entry, terms: Sequence[AcceptedTerm]) -> tuple[Hit, ...]:
     where: dict[str, list[int]] = {}
     for at, token in enumerate(tokens):
         where.setdefault(token, []).append(at)
-    hits: list[Hit] = []
-    counted: set[Hashable] = set()
-    short_forms_done: set[tuple[Any, str]] = set()
-    for term in terms:
-        if term.id in counted:
-            continue
+    unique = list({t.id: t for t in terms}.values())
+    found: dict[Hashable, tuple[int, int]] = {}  # term id -> (first token, tokens in the match)
+    for term in unique:
         phrase = tuple(normalise(term.term).split())
-        found = _find(phrase, tokens, where, fuzzy=True)
-        length = len(phrase)
-        # A short form belongs to the topic, so it is looked for once per topic and recorded against the first term of
-        # the topic that has no hit of its own.
-        for short in term.abbreviations:
+        first = _find(phrase, tokens, where, fuzzy=True)
+        if first is not None:
+            found[term.id] = (first, len(phrase))
+    # A short form belongs to the topic (the terms that share a topic key; a term with none is a topic of its own). It
+    # is looked for once per topic and recorded as a hit on the first term of the topic that has no hit of its own:
+    # terms that found their own words already stand for the topic, so a short form then adds nothing.
+    topics: dict[Hashable, list[AcceptedTerm]] = {}
+    for term in unique:
+        topics.setdefault(term.topic_key if term.topic_key is not None else term.id, []).append(term)
+    for group in topics.values():
+        target = next((t for t in group if t.id not in found), None)
+        if target is None:
+            continue
+        for short in dict.fromkeys(a for t in group for a in t.abbreviations):
             form = tuple(normalise(short).split())
-            key = (term.topic_key if term.topic_key is not None else term.id, " ".join(form))
-            if not form or key in short_forms_done:
-                continue
-            short_forms_done.add(key)
-            if found is None:
-                found = _find(form, tokens, where, fuzzy=False)
-                length = len(form)
-        if found is not None:
-            counted.add(term.id)
-            hits.append(Hit(term_id=term.id, page_id=entry.page_id, word_ids=_words_of(owners, found, length)))
-    return tuple(hits)
+            start = _find(form, tokens, where, fuzzy=False) if form else None
+            if start is not None:
+                found[target.id] = (start, len(form))
+                break
+    return tuple(
+        Hit(term_id=t.id, page_id=entry.page_id, word_ids=_words_of(owners, *found[t.id]))
+        for t in unique
+        if t.id in found
+    )
 
 
 def _unreadable(entry: Entry, rules: Rules) -> bool:
