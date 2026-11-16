@@ -29,9 +29,6 @@ pytestmark = pytest.mark.anyio
 CRYPTO = CaseCrypto(LocalKeyProvider.generate())
 
 
-CRYPTO = CaseCrypto(LocalKeyProvider.generate())
-
-
 @pytest.fixture
 def app(api_db: Database, auth_env: dict[str, str]) -> FastAPI:
     from tests.support.files import build_app

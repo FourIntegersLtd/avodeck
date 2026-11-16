@@ -213,7 +213,8 @@ describe("after a check the workspace is read again", () => {
     await user.click(within(box).getByRole("button", { name: CONFIRM }));
     expect(await within(box).findByRole("alert")).toHaveTextContent("changed since you opened it");
     await waitFor(() => expect(asked.count).toBe(2));
-    await user.click(within(box).getByRole("button", { name: "Close" }));
+    await user.keyboard("{Escape}"); // the box says to close it and look again
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     const again = await openBox(user);
     await user.click(within(again).getByRole("button", { name: CONFIRM }));
     await waitFor(() => expect(order).toHaveLength(2));
