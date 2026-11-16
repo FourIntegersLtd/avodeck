@@ -108,6 +108,8 @@ A focus version is written from the issues that are confirmed or edited (`POST /
 
 A term is a search word, never a fact, and is never cited.
 
+Sorting status shown by the reader: scoring -> ready, or partial while some entries have no score for the current version (they sit in the group "Not sorted yet" until the next scoring pass), or failed.
+
 ## Spot check item (`focus_spot_checks.marked`; planned, decision 0039, flag `focus_filter`)
 
 | From → to | Trigger | Guard |
