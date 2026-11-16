@@ -42,6 +42,21 @@ QUESTION_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
     "edited": frozenset(),
 }
 
+# Focus (decision 0039, migrations 0077-0078): the issues in play for a case and the words that find them in the
+# records. Nothing is deleted: removing is a status, and the expert can bring a removed one back.
+FOCUS_ISSUE_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
+    "suggested": frozenset({"confirmed", "edited", "removed"}),
+    "confirmed": frozenset({"edited", "removed"}),
+    "edited": frozenset({"removed"}),
+    "removed": frozenset({"confirmed", "edited"}),
+}
+
+FOCUS_TERM_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
+    "suggested": frozenset({"accepted", "removed"}),
+    "accepted": frozenset({"removed"}),
+    "removed": frozenset({"accepted"}),
+}
+
 # Locking, serving and withdrawing carry more than a status (fingerprint, reason): slice F does them;
 # the database trigger (migration 0008) holds the same edges.
 REPORT_VERSION_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
@@ -92,3 +107,11 @@ async def change_fact_status(conn: AsyncConnection, fact_id: uuid.UUID, target: 
 
 async def change_question_status(conn: AsyncConnection, question_id: uuid.UUID, target: str) -> None:
     await _change(conn, "questions", question_id, target, QUESTION_STATUS_TRANSITIONS)
+
+
+async def change_focus_issue_status(conn: AsyncConnection, issue_id: uuid.UUID, target: str) -> None:
+    await _change(conn, "focus_issues", issue_id, target, FOCUS_ISSUE_STATUS_TRANSITIONS)
+
+
+async def change_focus_term_status(conn: AsyncConnection, term_id: uuid.UUID, target: str) -> None:
+    await _change(conn, "focus_terms", term_id, target, FOCUS_TERM_STATUS_TRANSITIONS)

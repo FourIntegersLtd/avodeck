@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Focus topics",
+  "description": "Topics that sort a case's records against the issues the expert confirms (decision 0039). An index of where words appear, never a judgement.",
+  "type": "object",
+  "properties": {
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "enabled": {"type": "boolean"},
+          "label": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$", "description": "An i18n key, never display text."},
+          "triggers": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "Words in an issue that select the topic."},
+          "terms": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "Words and phrases to look for on a page."},
+          "abbreviations": {"type": "array", "items": {"type": "string", "pattern": "\\S"}},
+          "fact_kinds": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "description": "Fact kinds of the specialty where the topic's words are likely to be recorded."}
+        },
+        "additionalProperties": false,
+        "required": ["key", "label", "triggers", "terms"]
+      }
+    },
+    "always_show": {
+      "type": "object",
+      "properties": {
+        "entry_kinds": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "description": "Record entry kinds the focus never hides."},
+        "source_types": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "description": "Source types the focus never hides."},
+        "days_around_index": {"type": "integer", "minimum": 0, "description": "Records this many days either side of the index event are never hidden."}
+      },
+      "additionalProperties": false,
+      "required": ["entry_kinds", "source_types", "days_around_index"]
+    },
+    "unreadable": {
+      "type": "object",
+      "properties": {
+        "min_ocr_confidence": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "A page read with less confidence than this is always shown."}
+      },
+      "additionalProperties": false,
+      "required": ["min_ocr_confidence"]
+    }
+  },
+  "additionalProperties": false,
+  "required": ["topics", "always_show", "unreadable"]
+}

@@ -56,6 +56,7 @@ OPTIONAL: dict[str, frozenset[str]] = {
     "specialty": frozenset(
         {"checks.yaml", "final_checks.yaml", "vocabulary.yaml"}
         | {"entries.yaml", "specialties.yaml", "result_groups.yaml", "reading_prompts.yaml", "transcript.yaml"}
+        | {"focus_topics.yaml"}
     ),
     "overlay": frozenset(
         {"records.yaml", "guidelines.yaml", "vocabulary.yaml", "speech_phrases.yaml", "drug_monitoring.yaml"}
@@ -66,7 +67,7 @@ OPTIONAL: dict[str, frozenset[str]] = {
 REGISTRIES = frozenset(
     {"fact_kinds", "source_types", "lanes", "checks", "sections", "appendices", "question_types", "steps"}
     | {"required_contents", "types", "deadlines", "sources"}
-    | {"entry_kinds", "author_roles", "specialties", "result_groups", "term_groups"}
+    | {"entry_kinds", "author_roles", "specialties", "result_groups", "term_groups", "topics"}
 )
 _SCREEN_ONLY_VOCABULARY = frozenset(
     {
@@ -206,6 +207,25 @@ def _normalise(data: Any, rel: str) -> Any:
             normalised.append(entry)
         out[name] = normalised
     return out
+
+
+def _focus_words(text: str) -> str:
+    """Lower-case words of `text` joined by one space: spacing, hyphens and punctuation do not matter."""
+    return " ".join(re.findall(r"[^\W_]+", text.lower()))
+
+
+def match_focus_topics(topics: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """The topics (in the order given, each once) with a trigger that appears in `text` as whole words, ignoring
+    case, spacing and hyphens. A trigger inside a longer word does not match."""
+    haystack = f" {_focus_words(text)} "
+    found = []
+    for topic in topics:
+        for trigger in topic.get("triggers", []):
+            words = _focus_words(str(trigger))
+            if words and f" {words} " in haystack:
+                found.append(topic)
+                break
+    return found
 
 
 def _union(earlier: list[Any], later: list[Any]) -> list[Any]:
@@ -658,6 +678,32 @@ class MergedPack:
         """Word groups that point the reader at places in the record (`reading_prompts.yaml`): an index only."""
         return self._registry("reading_prompts.yaml", "term_groups")
 
+    def focus_topics(self) -> list[dict[str, Any]]:
+        """Topics for focused review (`focus_topics.yaml`, decision 0039): label, triggers, terms, abbreviations and
+        fact kinds (the last two empty when the file gives none); [] when the pack has none."""
+        return [
+            {**t, "abbreviations": t.get("abbreviations", []), "fact_kinds": t.get("fact_kinds", [])}
+            for t in self._registry("focus_topics.yaml", "topics")
+        ]
+
+    def focus_always_show(self) -> dict[str, Any]:
+        """Records the focus never hides: entry kinds, source types and days either side of the index event."""
+        data = self._files.get("focus_topics.yaml", {}).get("always_show", {})
+        return {
+            "entry_kinds": list(data.get("entry_kinds", [])),
+            "source_types": list(data.get("source_types", [])),
+            "days_around_index": int(data.get("days_around_index", 0)),
+        }
+
+    def focus_unreadable(self) -> dict[str, Any]:
+        """The OCR confidence below which a page is always shown, whatever the focus."""
+        data = self._files.get("focus_topics.yaml", {}).get("unreadable", {})
+        return {"min_ocr_confidence": float(data.get("min_ocr_confidence", 0.0))}
+
+    def focus_topics_for(self, issue_text: str) -> list[dict[str, Any]]:
+        """The topics an issue's words select, in pack order."""
+        return match_focus_topics(self.focus_topics(), issue_text)
+
     def transcript_sections(self) -> list[dict[str, Any]]:
         """How the transcript file groups entries (`transcript.yaml`), in order; [] when the pack has none."""
         return self._registry("transcript.yaml", "sections")
@@ -729,6 +775,21 @@ class MergedPack:
                         f"{label}: transcript.yaml: section '{section['key']}' names source '{source}', "
                         "which is not a source type"
                     )
+        entry_keys = {k["key"] for k in self.entry_kinds()}
+        for topic in self.focus_topics():
+            for kind in topic["fact_kinds"]:
+                if kind not in kinds:
+                    raise PackError(
+                        f"{label}: focus_topics.yaml: topic '{topic['key']}' names fact kind '{kind}', "
+                        "which is not a fact kind"
+                    )
+        always = self.focus_always_show()
+        for entry_kind in always["entry_kinds"]:
+            if entry_kind not in entry_keys:
+                raise PackError(f"{label}: focus_topics.yaml: always_show names '{entry_kind}', not an entry kind")
+        for source in always["source_types"]:
+            if source not in source_keys:
+                raise PackError(f"{label}: focus_topics.yaml: always_show names '{source}', not a source type")
         sources = {s["key"] for s in self.guideline_sources()}
         for version in self.guidelines():
             if version["source"] not in sources:
