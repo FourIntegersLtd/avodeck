@@ -879,6 +879,8 @@ class MergedPack:
                 "question_types": [q["key"] for q in self.question_types()],
                 "outside_expertise_question_types": self.outside_expertise_question_types(),
             }
+        if task in ("T-06b", "T-06c"):  # issues in play and related words: the wording only
+            return base
         if task == "T-04":
             return {
                 **base,
