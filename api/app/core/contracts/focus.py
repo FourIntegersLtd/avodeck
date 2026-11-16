@@ -9,9 +9,10 @@ the reader and the report read what was confirmed through these functions:
   named), each with the abbreviations and fact kinds of its pack topic, read from the case's packs (rule 11).
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
 - `spot_check_outcome(conn, case_id)`: the current version's spot check, as the report states it: done or not,
-  how many entries were drawn and how many were marked relevant and not relevant. Not done (nothing drawn) when
-  the case has no confirmed version, no sample was drawn, or the sample's table (slice B, `focus_spot_checks`)
-  does not exist yet.
+  how many entries were drawn and how many were marked relevant and not relevant. Read from the one
+  `focus_spot_checks` row of (case, current version). Done means that row exists and every drawn entry has an answer
+  (a draw of no entries, from an empty not-matched pile, is done). Not done when the case has no confirmed version or
+  no row yet (the sorting is not finished).
 
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready.
@@ -149,27 +150,27 @@ async def focus_issues(conn: AsyncConnection, case_id: uuid.UUID, version: int |
 
 
 async def spot_check_outcome(conn: AsyncConnection, case_id: uuid.UUID) -> SpotCheckOutcome:
-    """The current version's spot check: done when a sample was drawn and every item of it is marked.
+    """The current version's spot check, from its one `focus_spot_checks` row (migration 0231).
 
-    Not done when the case has no confirmed version, nothing was drawn, or `app.focus_spot_checks` does not exist
-    (it is built in another slice's migration), so a report can be built before that table lands."""
+    `drawn` is the number of drawn entries; `relevant` and `not_relevant` count the answers. Done when the row exists
+    and every drawn entry is answered: a draw of no entries counts as done (an empty pile has nothing to sample, F134).
+    Not done when the case has no confirmed version or no draw row exists yet (the sorting is not finished, F132)."""
     current = await current_focus_version(conn, case_id)
     if current is None:
         return SpotCheckOutcome(done=False)
-    cur = await conn.execute("select to_regclass('app.focus_spot_checks') is not null")
-    exists = await cur.fetchone()
-    if exists is None or not exists[0]:
-        return SpotCheckOutcome(done=False)
     cur = await conn.execute(
-        "select count(*)::int, count(*) filter (where marked = 'relevant')::int,"
-        " count(*) filter (where marked = 'not_relevant')::int from app.focus_spot_checks"
-        " where case_id = %s and focus_version_id = %s",
+        "select cardinality(entry_ids), count(*) filter (where a.value = 'relevant'),"
+        " count(*) filter (where a.value = 'not_relevant')"
+        " from app.focus_spot_checks c left join lateral jsonb_each_text(c.answers) a on true"
+        " where c.case_id = %s and c.focus_version_id = %s group by c.id",
         (case_id, current.id),
     )
     row = await cur.fetchone()
-    drawn, relevant, not_relevant = (row[0], row[1], row[2]) if row is not None else (0, 0, 0)
+    if row is None:
+        return SpotCheckOutcome(done=False)
+    drawn, relevant, not_relevant = int(row[0]), int(row[1]), int(row[2])
     return SpotCheckOutcome(
-        done=drawn > 0 and relevant + not_relevant == drawn, drawn=drawn, relevant=relevant, not_relevant=not_relevant
+        done=relevant + not_relevant == drawn, drawn=drawn, relevant=relevant, not_relevant=not_relevant
     )
 
 
