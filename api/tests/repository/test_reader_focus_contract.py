@@ -77,6 +77,21 @@ async def test_the_bands_of_the_current_version_with_counts(
     assert older.version == 1 and older.counts["none"] == 1
 
 
+async def test_entries_of_a_quarantined_page_are_in_no_pile(
+    api_db: Database, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
+) -> None:
+    version = add_focus_version(admin, world["case"], 1, world["expert"])
+    score(admin, world, version, world["entries"][0], "none")
+    held = seed.page(world["case"], seed.document(world["case"]), 8)
+    hidden = add_entry(admin, world["case"], held, 1)
+    score(admin, world, version, hidden, "none")
+    admin.execute("update app.pages set quarantined = true where id = %s", (held,))
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        got = await entry_bands(conn, world["case"])
+    assert got.counts["none"] == 1
+    assert [r.entry_id for r in got.rows] == [world["entries"][0]]
+
+
 async def test_a_case_with_no_focus_or_no_access_has_no_bands(
     api_db: Database, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:

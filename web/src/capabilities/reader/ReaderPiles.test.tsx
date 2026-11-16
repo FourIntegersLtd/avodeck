@@ -118,6 +118,26 @@ describe("Reading an entry on its page", () => {
     expect(api.entryReads).toHaveLength(1);
   });
 
+  test("an entry that no longer exists (split after the sorting) falls back to reading the page", async () => {
+    const api = mockReader(launchPack, { flags: { focus_filter: true }, entryReadRefused: { status: 404, code: "not_found" } });
+    const { user } = renderAt(AT);
+    await user.click(await screen.findByRole("button", { name: "I've read this" }));
+    await waitFor(() => expect(api.reads).toHaveLength(1));
+    expect(await screen.findByRole("button", { name: "Next page" })).toBeInTheDocument();
+  });
+
+  test("the button waits for the page picture, so the server has sent it before the entry is read", async () => {
+    let show = () => {};
+    const api = mockReader(launchPack, { flags: { focus_filter: true }, holdImage: new Promise<void>((resolve) => (show = resolve)) });
+    const { user } = renderAt(AT);
+    const button = await screen.findByRole("button", { name: "I've read this" });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(api.entryReads).toEqual([]);
+    show();
+    await waitFor(() => expect(screen.getByRole("button", { name: "I've read this" })).toBeEnabled());
+  });
+
   test("without an entry in the address the page's button reads the page as it always did", async () => {
     const api = mockReader(launchPack, { flags: { focus_filter: true } });
     const { user } = renderAt(`/cases/${CASE_ID}/read/118`);

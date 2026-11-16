@@ -88,6 +88,10 @@ export interface ReaderOpts {
   terms?: Array<{ id: string; term: string }>;
   /** Holds the answer to "I've read this" for an entry until it is called (to test the screen while it waits). */
   holdEntryRead?: Promise<void>;
+  /** Holds the full-size picture until it is called (to test the screen before the picture is shown). */
+  holdImage?: Promise<void>;
+  /** The entry read is refused with this status and code (default: it works). */
+  entryReadRefused?: { status: number; code: string };
 }
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
@@ -169,8 +173,9 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json(kept);
     }),
     http.get(`${c}/progress`, () => json(opts.progress ?? { read: 3, total: 10, seconds_left: 300 })),
-    http.get(`${c}/pages/:n/image`, ({ request }) => {
+    http.get(`${c}/pages/:n/image`, async ({ request }) => {
       if (new URL(request.url).searchParams.get("size") === "small") api.smallImages += 1;
+      else await opts.holdImage;
       return new HttpResponse(JPEG, { headers: { "Content-Type": "image/jpeg" } });
     }),
     http.put(`${c}/pages/:n/turn`, async ({ params, request }) => {
@@ -222,6 +227,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     http.post(`${c}/entries/:id/read`, async ({ params, request }) => {
       api.entryReads.push({ id: String(params.id), body: (await request.json()) as { dwell_seconds: number } });
       await opts.holdEntryRead;
+      if (opts.entryReadRefused) return apiError(opts.entryReadRefused.status, opts.entryReadRefused.code);
       api.read = true;
       return json({ entry_id: params.id, pages_read: [pageNo], read: true });
     }),

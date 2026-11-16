@@ -280,6 +280,16 @@ async def test_two_different_answers_at_the_same_moment_give_409_not_500(
     assert row == ({drawn[0]: "relevant"},)
 
 
+async def test_an_entry_of_a_quarantined_page_is_never_drawn(
+    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    held = world["entries"]["none"][:6]
+    for entry in held:
+        admin.execute("update app.pages set quarantined = true where id = %s", (world["page_of"][entry],))
+    made = (await (await client_for(world["expert"])).post(url(world))).json()
+    assert {e["id"] for e in made["entries"]} == {str(e) for e in world["entries"]["none"][6:]}
+
+
 async def test_the_draw_waits_while_entries_have_no_score_and_then_can_include_them(
     client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
 ) -> None:

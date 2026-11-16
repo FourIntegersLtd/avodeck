@@ -412,3 +412,56 @@ async def test_with_every_entry_scored_the_status_is_ready_and_nothing_is_unsort
 ) -> None:
     got = (await (await client_for(world["expert"])).get(f"{base(world)}/entries", params={"pile": "unsorted"})).json()
     assert got["status"] == "ready" and got["entries"] == [] and got["counts"]["unsorted"] == 0
+
+
+async def test_a_quarantined_page_is_in_no_pile_and_its_entry_cannot_be_read(
+    client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
+) -> None:
+    held = _scored(admin, seed, world, 6, "none")
+    admin.execute("update app.pages set quarantined = true where id = %s", (world["pages"][6],))
+    client = await client_for(world["expert"])
+    got = (await client.get(f"{base(world)}/entries")).json()
+    assert got["counts"]["none"] == 1 and got["status"] == "ready"
+    listed = (await client.get(f"{base(world)}/entries", params={"pile": "none"})).json()
+    assert str(held) not in {e["id"] for e in listed["entries"]}
+    refused = await client.post(f"{base(world)}/entries/{held}/read", json={"dwell_seconds": 30})
+    assert refused.status_code == 404
+    assert admin.execute("select count(*) from app.page_reads where page_id = %s", (world["pages"][6],)).fetchone() == (0,)
+
+
+def _served_rows(admin: psycopg.Connection, page: uuid.UUID) -> Any:
+    return admin.execute("select count(*) from app.page_pictures_served where page_id = %s", (page,)).fetchone()
+
+
+async def test_a_picture_that_could_not_be_fetched_writes_no_served_row(
+    client_for: Any, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, world: dict[str, Any]
+) -> None:
+    await CRYPTO.encrypt(aconn, world["case"], b"x", purpose="key")  # the case has its key; the picture is missing
+    page = world["pages"][1]
+    admin.execute(
+        "update app.pages set image_path = %s where id = %s", (page_image_path(world["case"], page), page)
+    )  # nothing stored there
+    got = await (await client_for(world["expert"])).get(f"{base(world)}/pages/1/image")
+    assert got.status_code == 404
+    assert _served_rows(admin, page) == (0,)
+
+
+async def test_with_the_flag_off_a_picture_writes_no_served_row(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    admin.execute(
+        "update app.feature_flags set enabled = false where key = 'focus_filter' and scope_id = %s", (world["expert"],)
+    )
+    await serve(world, world["expert"], 1)  # asserts the picture came back
+    assert _served_rows(admin, world["pages"][1]) == (0,)
+
+
+async def test_a_failed_served_row_never_turns_a_good_picture_into_an_error(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.features.reader.repo.record_served", broken)
+    await serve(world, world["expert"], 1)  # asserts a 200 with the picture
+    assert _served_rows(admin, world["pages"][1]) == (0,)
