@@ -83,11 +83,11 @@ async def test_confirming_records_a_version_of_the_issues_and_ticked_words(
     out = done.json()
     assert (out["version"], out["issues"], out["words"], out["changed"]) == (1, 2, 3, True)
     assert out["scoring_queued"] is False  # the pipeline slice has not registered the kind here
-    status = dict(
+    status: dict[Any, Any] = dict(
         admin.execute("select id, status from app.focus_issues where case_id = %s", (world["case"],)).fetchall()
     )
     assert (status[rows["letter"]], status[rows["own"]], status[rows["gone"]]) == ("confirmed", "confirmed", "removed")
-    terms = dict(
+    terms: dict[Any, Any] = dict(
         admin.execute("select id, status from app.focus_terms where case_id = %s", (world["case"],)).fetchall()
     )
     assert terms[rows["pack"]] == "accepted" and terms[rows["ai_ticked"]] == "accepted"

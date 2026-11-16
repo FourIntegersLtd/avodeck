@@ -210,7 +210,7 @@ async def test_issues_that_cannot_be_read_do_not_stop_the_questions(
     store = FixtureStore(FIXTURES / "recordings")
     configure(
         SetupServices(
-            kit=AiKit(settings, _BrokenIssues(RecordedBedrock(settings, store))),  # type: ignore[arg-type]
+            kit=AiKit(settings, _BrokenIssues(RecordedBedrock(settings, store))),
             ocr=RecordedOcr(settings, store),
             storage=storage,
             crypto=crypto,
