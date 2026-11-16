@@ -6538,6 +6538,44 @@
         "title": "FlagOut",
         "type": "object"
       },
+      "FocusSpotCheckOut": {
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "drawn": {
+            "title": "Drawn",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SpotEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "focus_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Version"
+          }
+        },
+        "required": [
+          "drawn",
+          "answered",
+          "focus_version",
+          "entries"
+        ],
+        "title": "FocusSpotCheckOut",
+        "type": "object"
+      },
       "FocusTermOut": {
         "properties": {
           "id": {
@@ -18610,7 +18648,7 @@
         "properties": {
           "spot_checks": {
             "items": {
-              "$ref": "#/components/schemas/app__features__report__routes_spot_checks__SpotCheckOut"
+              "$ref": "#/components/schemas/SpotCheckOut"
             },
             "title": "Spot Checks",
             "type": "array"
@@ -18620,6 +18658,97 @@
           "spot_checks"
         ],
         "title": "SpotCheckList",
+        "type": "object"
+      },
+      "SpotCheckOut": {
+        "properties": {
+          "agree_count": {
+            "default": 0,
+            "title": "Agree Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fact_count": {
+            "title": "Fact Count",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened At"
+          },
+          "report_version_id": {
+            "format": "uuid",
+            "title": "Report Version Id",
+            "type": "string"
+          },
+          "responded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responded At"
+          },
+          "responses": {
+            "items": {
+              "$ref": "#/components/schemas/SpotCheckAnswer"
+            },
+            "title": "Responses",
+            "type": "array"
+          },
+          "reviewer_email": {
+            "title": "Reviewer Email",
+            "type": "string"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "report_version_id",
+          "reviewer_email",
+          "fact_count",
+          "created_at",
+          "expires_at",
+          "opened_at",
+          "responded_at",
+          "locked",
+          "responses"
+        ],
+        "title": "SpotCheckOut",
         "type": "object"
       },
       "SpotCheckStarted": {
@@ -22875,44 +23004,6 @@
         "title": "Hold",
         "type": "object"
       },
-      "app__features__reader__focus_schemas__SpotCheckOut": {
-        "properties": {
-          "answered": {
-            "title": "Answered",
-            "type": "boolean"
-          },
-          "drawn": {
-            "title": "Drawn",
-            "type": "boolean"
-          },
-          "entries": {
-            "items": {
-              "$ref": "#/components/schemas/SpotEntry"
-            },
-            "title": "Entries",
-            "type": "array"
-          },
-          "focus_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Focus Version"
-          }
-        },
-        "required": [
-          "drawn",
-          "answered",
-          "focus_version",
-          "entries"
-        ],
-        "title": "SpotCheckOut",
-        "type": "object"
-      },
       "app__features__reader__schemas__Box": {
         "description": "A place on the page as a share of the page (0 to 1).",
         "properties": {
@@ -22970,97 +23061,6 @@
           "declaration_confirmed"
         ],
         "title": "SignIn",
-        "type": "object"
-      },
-      "app__features__report__routes_spot_checks__SpotCheckOut": {
-        "properties": {
-          "agree_count": {
-            "default": 0,
-            "title": "Agree Count",
-            "type": "integer"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "expires_at": {
-            "format": "date-time",
-            "title": "Expires At",
-            "type": "string"
-          },
-          "fact_count": {
-            "title": "Fact Count",
-            "type": "integer"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "locked": {
-            "title": "Locked",
-            "type": "boolean"
-          },
-          "opened_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Opened At"
-          },
-          "report_version_id": {
-            "format": "uuid",
-            "title": "Report Version Id",
-            "type": "string"
-          },
-          "responded_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Responded At"
-          },
-          "responses": {
-            "items": {
-              "$ref": "#/components/schemas/SpotCheckAnswer"
-            },
-            "title": "Responses",
-            "type": "array"
-          },
-          "reviewer_email": {
-            "title": "Reviewer Email",
-            "type": "string"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "report_version_id",
-          "reviewer_email",
-          "fact_count",
-          "created_at",
-          "expires_at",
-          "opened_at",
-          "responded_at",
-          "locked",
-          "responses"
-        ],
-        "title": "SpotCheckOut",
         "type": "object"
       },
       "app__features__setup__routes_case__Hold": {
@@ -28430,7 +28430,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__features__reader__focus_schemas__SpotCheckOut"
+                  "$ref": "#/components/schemas/FocusSpotCheckOut"
                 }
               }
             },
@@ -28481,7 +28481,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__features__reader__focus_schemas__SpotCheckOut"
+                  "$ref": "#/components/schemas/FocusSpotCheckOut"
                 }
               }
             },
