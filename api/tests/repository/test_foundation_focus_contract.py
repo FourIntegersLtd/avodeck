@@ -13,8 +13,8 @@ import uuid
 
 import psycopg
 import pytest
-from app.core.contracts.focus import accepted_terms, current_focus_version, has_confirmed_focus
 
+from app.core.contracts.focus import accepted_terms, current_focus_version, has_confirmed_focus
 from app.core.db import Database
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version

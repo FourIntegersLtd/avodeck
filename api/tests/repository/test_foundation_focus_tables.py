@@ -289,7 +289,8 @@ def test_deleting_the_case_leaves_no_focus_rows(
     issue = add_focus_issue(admin, world["case"])
     add_focus_term(admin, world["case"], issue, "codeine")
     add_focus_version(admin, world["case"], 1, world["expert"])
-    admin.execute("update app.cases set status = 'served' where id = %s", (world["case"],))
+    for step in ("processing", "active", "served"):  # the case state machine allows no jump from draft
+        admin.execute("update app.cases set status = %s where id = %s", (step, world["case"]))
     admin.execute(
         "insert into app.case_keys (case_id, wrapped_key, key_ref) values (%s, %s, 'zz-key')"
         " on conflict (case_id) do nothing",

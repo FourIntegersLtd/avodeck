@@ -1,0 +1,190 @@
+# Topics for focused review (decision 0039). When the expert confirms the issues in a case, the words of each issue
+# select the topics below; the topic's `terms` and `abbreviations` are the words the records are searched for, an
+# index of where words appear and never a judgement about what they mean. The expert sees every term, accepts or
+# removes it, and adds their own.
+#
+#   triggers       words in an issue that select the topic (matched as whole words, any case, hyphens as spaces)
+#   terms          words and phrases to look for on a page (drugs, tests, symptoms, procedures)
+#   abbreviations  short forms a page may use instead (shown to the expert with the terms)
+#   fact_kinds     the fact kinds (facts.yaml) where the topic's words are most likely to be recorded
+#   label          i18n key for the topic's name (web/src/foundation/i18n/en-GB.json)
+#
+# always_show: records the focus never hides (letters, referrals, statements, and anything within days_around_index of
+#   the index event). unreadable: a page read below min_ocr_confidence is always shown, never hidden by the focus.
+topics:
+  - key: sepsis
+    label: focus.topic.sepsis
+    triggers: [sepsis, septicaemia, septic, "blood poisoning"]
+    terms: [sepsis, septicaemia, "septic shock", fever, pyrexia, rigors, tachycardia, hypotension, "blood cultures", lactate, "intravenous antibiotics", "red flag sepsis", "NEWS score", "febrile", "mottled skin"]
+    abbreviations: [NEWS, NEWS2, IV, BP, HR, RR, CRP, WCC]
+    fact_kinds: [consultation, phone_consultation, home_visit, result, examination, prescription, referral]
+  - key: opiate_dependence
+    label: focus.topic.opiate_dependence
+    triggers: ["opiate dependence", "opioid dependence", "opiate addiction", "opiate use", "opioid use", "opiates", "opioids", "analgesic dependence"]
+    terms: [codeine, co-codamol, dihydrocodeine, tramadol, morphine, oxycodone, fentanyl, buprenorphine, methadone, naloxone, heroin, "drug misuse", "substance misuse", dependence, addiction, "opioid dependence", "controlled drug", "dose escalation", withdrawal, "drug and alcohol service", "pain clinic"]
+    abbreviations: [MST, IVDU, OST, CD, DDS, "co-codamol 30/500"]
+    fact_kinds: [prescription, consultation, phone_consultation, referral, letter]
+  - key: ischaemic_heart_disease
+    label: focus.topic.ischaemic_heart_disease
+    triggers: ["ischaemic heart disease", "ischemic heart disease", "coronary artery disease", "heart disease", "angina", "heart attack", "myocardial infarction", "cardiovascular risk", "cholesterol"]
+    terms: [cholesterol, angina, "family history", statin, atorvastatin, simvastatin, "chest pain", "chest tightness", ECG, troponin, "myocardial infarction", "heart attack", "cardiovascular risk", "blood pressure", smoking, "lipid profile", aspirin, GTN, "exercise tolerance"]
+    abbreviations: [QRISK, IHD, CHD, MI, ACS, NSTEMI, STEMI, CVD, TC, HDL, LDL, BP]
+    fact_kinds: [consultation, prescription, result, examination, referral]
+  - key: endometriosis
+    label: focus.topic.endometriosis
+    triggers: [endometriosis, "pelvic pain", dysmenorrhoea, "painful periods", "heavy periods"]
+    terms: [endometriosis, dysmenorrhoea, "painful periods", "pelvic pain", dyspareunia, menorrhagia, "heavy periods", "irregular bleeding", "pelvic ultrasound", laparoscopy, "gynaecology referral", "combined oral contraceptive", mefenamic, "subfertility", "bowel symptoms"]
+    abbreviations: [COC, PID, TVUS, LNG-IUS, IBS]
+    fact_kinds: [consultation, referral, result, prescription, letter]
+  - key: cauda_equina
+    label: focus.topic.cauda_equina
+    triggers: ["cauda equina", "back pain", "spinal cord compression", "saddle numbness"]
+    terms: ["cauda equina", "back pain", "saddle numbness", "saddle anaesthesia", "urinary retention", incontinence, "bladder symptoms", "bowel symptoms", "leg weakness", sciatica, "perianal sensation", "anal tone", "MRI spine", "urgent MRI", "red flags"]
+    abbreviations: [CES, MRI, PR, LBP, SLR]
+    fact_kinds: [consultation, phone_consultation, examination, referral, safety_netting]
+  - key: diabetes
+    label: focus.topic.diabetes
+    triggers: [diabetes, diabetic, hyperglycaemia, hypoglycaemia, ketoacidosis, "blood sugar", "blood glucose"]
+    terms: [diabetes, diabetic, HbA1c, glucose, "blood sugar", metformin, insulin, gliclazide, hypoglycaemia, hyperglycaemia, ketones, ketoacidosis, polyuria, polydipsia, "foot check", retinopathy, "diabetic eye screening", "urine albumin"]
+    abbreviations: [DKA, T1DM, T2DM, DM, HbA1c, BM, BG, DESP, ACR]
+    fact_kinds: [result, prescription, consultation, referral, examination]
+  - key: pulmonary_embolism
+    label: focus.topic.pulmonary_embolism
+    triggers: ["pulmonary embolism", "pulmonary embolus", "blood clot in the lung", "breathlessness"]
+    terms: ["pulmonary embolism", "pulmonary embolus", breathlessness, "shortness of breath", "pleuritic chest pain", haemoptysis, "D-dimer", "CTPA", tachycardia, "oxygen saturation", "Wells score", "leg swelling", "long haul flight", immobility]
+    abbreviations: [PE, DVT, VTE, SOB, SOBOE, CTPA, SpO2, "O2 sats"]
+    fact_kinds: [consultation, phone_consultation, examination, result, referral, safety_netting]
+  - key: deep_vein_thrombosis
+    label: focus.topic.deep_vein_thrombosis
+    triggers: ["deep vein thrombosis", "deep venous thrombosis", "leg clot", "calf swelling", "venous thromboembolism"]
+    terms: ["deep vein thrombosis", "calf swelling", "calf pain", "unilateral leg swelling", "D-dimer", "Doppler ultrasound", "leg ultrasound", "Wells score", anticoagulant, apixaban, rivaroxaban, "low molecular weight heparin", "oral contraceptive pill"]
+    abbreviations: [DVT, VTE, DOAC, LMWH, COC, USS]
+    fact_kinds: [consultation, examination, result, prescription, referral]
+  - key: stroke_tia
+    label: focus.topic.stroke_tia
+    triggers: [stroke, "transient ischaemic attack", "transient ischemic attack", TIA, "mini stroke", "facial droop"]
+    terms: [stroke, "transient ischaemic attack", "facial droop", "arm weakness", "slurred speech", dysphasia, "visual loss", "atrial fibrillation", "ABCD2", "FAST", "carotid", "CT head", clopidogrel, "TIA clinic", "irregular pulse"]
+    abbreviations: [TIA, CVA, AF, FAST, ABCD2, CT]
+    fact_kinds: [consultation, phone_consultation, examination, referral, result, prescription]
+  - key: meningitis
+    label: focus.topic.meningitis
+    triggers: [meningitis, meningococcal, "non blanching rash", "stiff neck", "neck stiffness"]
+    terms: [meningitis, meningococcal, "non-blanching rash", "stiff neck", "neck stiffness", photophobia, "severe headache", drowsiness, "Kernig", "Brudzinski", "benzylpenicillin", "lumbar puncture", "glass test", "purpuric rash", "999 call"]
+    abbreviations: [LP, CSF, BP, GCS, IM]
+    fact_kinds: [consultation, phone_consultation, home_visit, examination, prescription, referral, safety_netting]
+  - key: ectopic_pregnancy
+    label: focus.topic.ectopic_pregnancy
+    triggers: ["ectopic pregnancy", ectopic, "early pregnancy", "pregnancy of unknown location", "miscarriage"]
+    terms: ["ectopic pregnancy", "pregnancy test", "positive pregnancy test", "early pregnancy assessment", "lower abdominal pain", "vaginal bleeding", "shoulder tip pain", "last menstrual period", "beta hCG", "pelvic ultrasound", "early pregnancy unit", collapse, "methotrexate", miscarriage]
+    abbreviations: [LMP, EPAU, hCG, PUL, USS, TVUS, PV]
+    fact_kinds: [consultation, phone_consultation, examination, result, referral]
+  - key: anticoagulation_monitoring
+    label: focus.topic.anticoagulation_monitoring
+    triggers: [anticoagulation, warfarin, "INR", "blood thinner", "anticoagulant", "monitoring of warfarin"]
+    terms: [warfarin, INR, "international normalised ratio", anticoagulation, anticoagulant, "anticoagulation clinic", "dose adjustment", apixaban, rivaroxaban, edoxaban, dabigatran, bleeding, bruising, "target range", "missed dose", "interacting drug"]
+    abbreviations: [INR, DOAC, NOAC, AF, TTR, "INR clinic"]
+    fact_kinds: [result, prescription, consultation, letter, referral]
+  - key: safeguarding
+    label: focus.topic.safeguarding
+    triggers: [safeguarding, "child protection", "domestic abuse", "domestic violence", "vulnerable adult", neglect, "non accidental injury"]
+    terms: [safeguarding, "child protection", "domestic abuse", "domestic violence", "non-accidental injury", "vulnerable adult", neglect, "social services", "multi-agency", "health visitor", "bruising", "unexplained injury", "child in need", "police referral", "safeguarding lead", "was not brought"]
+    abbreviations: [CP, DV, DA, NAI, CIN, MASH, MARAC, HV]
+    fact_kinds: [consultation, letter, referral, task, missed_appointment]
+  - key: suicide_risk
+    label: focus.topic.suicide_risk
+    triggers: ["suicide risk", suicide, suicidal, "self harm", "self-harm", overdose, "risk of harm"]
+    terms: [suicide, suicidal, "suicidal thoughts", "suicidal ideation", "self-harm", overdose, "risk assessment", "crisis team", "safety plan", "mental health team", "low mood", hopelessness, "intent", "protective factors", "section 136", "urgent mental health referral"]
+    abbreviations: [SI, DSH, CMHT, CRHT, PHQ-9, "PHQ9", MHA]
+    fact_kinds: [consultation, phone_consultation, referral, prescription, safety_netting, letter]
+  - key: depression_anxiety
+    label: focus.topic.depression_anxiety
+    triggers: [depression, anxiety, "low mood", "mental health", "antidepressant", "panic attacks"]
+    terms: [depression, anxiety, "low mood", "panic attacks", sertraline, citalopram, fluoxetine, mirtazapine, antidepressant, counselling, "talking therapy", "PHQ-9", "GAD-7", "sleep disturbance", "fit note", "improving access to psychological therapies"]
+    abbreviations: [PHQ-9, PHQ9, GAD-7, GAD7, IAPT, CBT, SSRI, CMHT]
+    fact_kinds: [consultation, phone_consultation, prescription, referral, letter]
+  - key: cancer_referral
+    label: focus.topic.cancer_referral
+    triggers: ["cancer referral", "suspected cancer", "urgent referral", "two week wait", "2 week wait", "delay in diagnosis of cancer", "cancer"]
+    terms: ["two week wait", "2 week wait", "suspected cancer", "urgent referral", "weight loss", lump, "rectal bleeding", "change in bowel habit", haemoptysis, "persistent cough", dysphagia, "iron deficiency", "raised PSA", biopsy, "red flag symptoms", "cancer pathway"]
+    abbreviations: [2WW, TWW, USC, PSA, FIT, CT, MRI, CA125]
+    fact_kinds: [consultation, referral, result, letter, safety_netting]
+  - key: asthma_copd
+    label: focus.topic.asthma_copd
+    triggers: [asthma, COPD, "chronic obstructive pulmonary disease", "wheeze", "inhaler"]
+    terms: [asthma, COPD, wheeze, breathlessness, inhaler, salbutamol, "peak flow", spirometry, "oral steroids", prednisolone, exacerbation, "nebuliser", "oxygen saturation", "annual review", "rescue pack", "smoking cessation"]
+    abbreviations: [PEFR, PEF, FEV1, FVC, SABA, ICS, LABA, SpO2, AECOPD]
+    fact_kinds: [consultation, prescription, examination, result, referral]
+  - key: hypertension
+    label: focus.topic.hypertension
+    triggers: [hypertension, "high blood pressure", "raised blood pressure", "blood pressure"]
+    terms: [hypertension, "high blood pressure", "raised blood pressure", "blood pressure", "ambulatory blood pressure", "home blood pressure", amlodipine, ramipril, bendroflumethiazide, "renal function", "urea and electrolytes", headache, "target blood pressure"]
+    abbreviations: [BP, ABPM, HBPM, ACEi, ARB, U&E, "U+E"]
+    fact_kinds: [consultation, examination, result, prescription]
+  - key: heart_failure
+    label: focus.topic.heart_failure
+    triggers: ["heart failure", "cardiac failure", "fluid overload", "ankle swelling", "breathless on lying flat"]
+    terms: ["heart failure", "ankle swelling", "breathlessness", orthopnoea, "fluid overload", furosemide, bisoprolol, "BNP", "NT-proBNP", echocardiogram, "daily weights", "ejection fraction", "crackles", "raised JVP", "diuretic"]
+    abbreviations: [HF, HFrEF, HFpEF, BNP, "NT-proBNP", ECHO, LVSD, JVP]
+    fact_kinds: [consultation, examination, result, prescription, referral]
+  - key: appendicitis
+    label: focus.topic.appendicitis
+    triggers: [appendicitis, "appendix", "right iliac fossa pain", "acute abdomen", "abdominal pain"]
+    terms: [appendicitis, "right iliac fossa", "abdominal pain", vomiting, "loss of appetite", guarding, rebound, tenderness, peritonism, "raised white cell count", "surgical referral", "CT abdomen", "ultrasound abdomen", "migrating pain"]
+    abbreviations: [RIF, WCC, CRP, USS, CT, "PR exam"]
+    fact_kinds: [consultation, phone_consultation, examination, result, referral, safety_netting]
+  - key: aortic_aneurysm_dissection
+    label: focus.topic.aortic_aneurysm_dissection
+    triggers: ["aortic aneurysm", "aortic dissection", "aneurysm", "ruptured aorta", "tearing chest pain"]
+    terms: ["aortic aneurysm", "aortic dissection", "abdominal aortic aneurysm", "tearing pain", "back pain", "pulsatile mass", "blood pressure difference", "collapse", "CT aorta", "ultrasound aorta", "vascular surgery", "Marfan", "screening"]
+    abbreviations: [AAA, CTA, USS, BP, "vascular"]
+    fact_kinds: [consultation, examination, result, referral, letter]
+  - key: testicular_torsion
+    label: focus.topic.testicular_torsion
+    triggers: ["testicular torsion", torsion, "testicular pain", "scrotal pain", "acute scrotum"]
+    terms: ["testicular torsion", "testicular pain", "scrotal pain", "scrotal swelling", "acute scrotum", "abdominal pain", vomiting, "high-riding testis", "absent cremasteric reflex", "urgent surgical referral", "scrotal exploration", orchidopexy, "scrotal ultrasound"]
+    abbreviations: [USS, "A&E", ED, "PRN"]
+    fact_kinds: [consultation, phone_consultation, examination, referral, safety_netting]
+  - key: pre_eclampsia
+    label: focus.topic.pre_eclampsia
+    triggers: ["pre-eclampsia", "pre eclampsia", preeclampsia, "pregnancy hypertension", "raised blood pressure in pregnancy"]
+    terms: ["pre-eclampsia", proteinuria, "raised blood pressure", "swollen hands", "swollen face", headache, "visual disturbance", "epigastric pain", "urine dipstick", "blood pressure in pregnancy", "antenatal clinic", "day assessment unit", labetalol, aspirin, "midwife"]
+    abbreviations: [PET, BP, ANC, DAU, "PIH", "protein +"]
+    fact_kinds: [consultation, examination, result, referral, letter, prescription]
+  - key: child_fever_illness
+    label: focus.topic.child_fever_illness
+    triggers: ["febrile child", "child fever", "fever in a child", "unwell child", "poorly child", "infant"]
+    terms: [fever, "febrile child", "unwell child", "traffic light", "reduced feeding", "reduced wet nappies", drowsy, "cold hands and feet", "non-blanching rash", "paracetamol", "ibuprofen", "capillary refill", "respiratory rate", "safety net", "paediatric assessment unit"]
+    abbreviations: [CRT, RR, HR, PAU, "A&E", "traffic light"]
+    fact_kinds: [consultation, phone_consultation, home_visit, examination, safety_netting, referral]
+  - key: osteoporosis_fracture
+    label: focus.topic.osteoporosis_fracture
+    triggers: [osteoporosis, "fragility fracture", "broken hip", "hip fracture", fracture, "bone density"]
+    terms: [osteoporosis, "fragility fracture", fracture, "hip fracture", "bone density", "DEXA scan", "vitamin D", calcium, alendronate, "falls risk", "long-term steroids", "height loss", "wrist fracture", "vertebral fracture", "bisphosphonate"]
+    abbreviations: [DEXA, DXA, BMD, FRAX, NOF, "#NOF", Ca]
+    fact_kinds: [consultation, result, prescription, referral, letter]
+  - key: epilepsy_seizure
+    label: focus.topic.epilepsy_seizure
+    triggers: [epilepsy, seizure, seizures, convulsion, "blackout"]
+    terms: [epilepsy, seizure, seizures, fit, convulsion, blackout, "tonic clonic", "loss of consciousness", "first fit", "driving advice", DVLA, carbamazepine, lamotrigine, levetiracetam, sodium valproate, "EEG", "neurology referral", "first seizure clinic"]
+    abbreviations: [EEG, DVLA, AED, ASM, LOC, GTCS, TLOC]
+    fact_kinds: [consultation, prescription, referral, letter, safety_netting]
+  - key: thyroid_disease
+    label: focus.topic.thyroid_disease
+    triggers: [thyroid, hypothyroidism, hyperthyroidism, thyrotoxicosis, "underactive thyroid", "overactive thyroid"]
+    terms: [thyroid, hypothyroidism, hyperthyroidism, thyrotoxicosis, TSH, "free T4", levothyroxine, carbimazole, "thyroid function tests", fatigue, "weight gain", "weight loss", palpitations, "goitre", "heat intolerance"]
+    abbreviations: [TFT, TFTs, TSH, FT4, FT3, T4]
+    fact_kinds: [result, prescription, consultation, referral]
+  - key: cervical_screening
+    label: focus.topic.cervical_screening
+    triggers: ["cervical screening", "smear test", "cervical cancer", "abnormal smear", "colposcopy"]
+    terms: ["cervical screening", "smear test", smear, "abnormal result", "HPV positive", "HPV test", "cervical cytology", colposcopy, "recall letter", "inadequate sample", "invited for screening", "postcoital bleeding", "intermenstrual bleeding", "cervical cancer", "screening history"]
+    abbreviations: [CIN, HPV, LBC, CSP, CCT]
+    fact_kinds: [result, letter, consultation, referral, task]
+
+always_show:
+  entry_kinds: [letter, referral]
+  source_types: [letters, witness_statement]
+  days_around_index: 14
+
+unreadable:
+  min_ocr_confidence: 0.6
