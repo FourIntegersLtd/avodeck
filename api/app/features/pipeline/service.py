@@ -1960,10 +1960,11 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         by_page.setdefault(entry_row.page_id, ([], []))[1].append(entry_row)
     done = 0
     repaired = 0
+    split = 0
     total = len(rows) + len(entry_rows)
 
     async def one_page(item: tuple[uuid.UUID, tuple[list[repo.UndatedFact], list[repo.UndatedEntry]]]) -> None:
-        nonlocal done, repaired
+        nonlocal done, repaired, split
         page_id, (facts, undated) = item
         async with ctx.transaction() as conn:
             stored = await repo.words_of(conn, page_id)
@@ -2057,11 +2058,14 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     ],
                 )
                 repaired += 1
+                split += len(pieces) > 1
         done += len(facts) + len(undated)
         if done == total or done % 50 == 0:
             await ctx.progress(min(99, 100 * done // total), step="repair")
 
     await bounded(list(by_page.items()), one_page, DB_CONCURRENCY, _stop(ctx))
+    if split:  # the pieces of a split card have no pile yet, and the kept piece holds word ids that moved
+        await focus_job.queue_scoring(ctx)
     await ctx.progress(100, step="repair")
 
 

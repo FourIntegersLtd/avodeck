@@ -143,7 +143,8 @@ async def test_a_run_that_fails_part_way_leaves_no_scores_and_the_version_is_not
         assert not half.complete and half.rows == []
 
         monkeypatch.setattr(h.crypto, "decrypt", real)
-        await run(h)
+        again = await h.enqueue("score_focus")  # the failed job stays in the list, so look at the new one
+        assert (await h.drain())[again] == "done"
         async with api_db.request(scope_for(h.expert)) as conn:
             whole = await focus_repo.entry_bands(conn, h.case_id, version)
         assert whole.complete and sum(whole.counts.values()) == 3

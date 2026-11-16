@@ -7,7 +7,11 @@ embedding signal (a page close to an issue is `possible`) is used only when the 
 vectors come from the same model; otherwise the words alone decide.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus) and by `queue_scoring` when a
-bundle finishes and the case already has a confirmed focus. Rerunning is safe: rows are updated in place.
+bundle finishes, or entries are split, and the case already has a confirmed focus. One job waits per case: queueing
+again while one is still waiting returns it. Rerunning is safe: rows are updated in place.
+
+The scores are written in one transaction at the end, and only if the version scored is still the newest. A run that
+fails part way therefore leaves no half-finished piles, and the embedder is asked with no transaction open.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from psycopg import AsyncConnection
 
 from app.core import flags
 from app.core.ai import embed, pii
-from app.core.contracts.focus import AcceptedTerm, accepted_terms, current_focus_version
+from app.core.contracts.focus import accepted_terms, current_focus_version
 from app.core.jobs import JobContext
 from app.features.pipeline import focus, focus_repo, paths, repo
 from app.features.pipeline.wiring import PipelineServices, current, registry
@@ -40,6 +44,21 @@ async def enqueue_focus_scoring(
     confirms the issues, on the caller's connection."""
     if not await flags.is_enabled(conn, FLAG):
         return None
+    return await _queue_once(conn, case_id)
+
+
+async def _queue_once(conn: AsyncConnection, case_id: uuid.UUID) -> uuid.UUID:
+    """The case's waiting scoring job, or a new one. A job that is waiting reads the newest version when it starts, so
+    a second request while one waits has nothing to add; a running job may have read an older version, so it does not
+    count."""
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
+    cur = await conn.execute(
+        "select id from app.jobs where case_id = %s and kind = %s and status = 'queued' order by created_at limit 1",
+        (case_id, SCORE_FOCUS),
+    )
+    waiting = await cur.fetchone()
+    if waiting is not None:
+        return uuid.UUID(str(waiting[0]))
     return await registry().enqueue(conn, case_id, SCORE_FOCUS)
 
 
@@ -50,7 +69,7 @@ async def queue_scoring(ctx: JobContext) -> None:
         async with ctx.transaction() as conn:
             if not await flags.is_enabled(conn, FLAG) or await current_focus_version(conn, ctx.case_id) is None:
                 return
-            await registry().enqueue(conn, ctx.case_id, SCORE_FOCUS)
+            await _queue_once(conn, ctx.case_id)
     except Exception as exc:
         log.warning("could not queue focus scoring for case %s: %s", ctx.case_id, type(exc).__name__)
 
@@ -68,22 +87,27 @@ async def score_focus(ctx: JobContext) -> None:
         who = await services.identity(conn, ctx.case_id)
         entries = await focus_repo.entries_to_score(conn, ctx.case_id)
         facts = await focus_repo.fact_words(conn, ctx.case_id)
-        similarity = await _similarities(conn, ctx.case_id, services, pack, who, terms)
+        queries = focus.issue_queries(terms)
+        vectors = await focus_repo.page_vectors(conn, ctx.case_id, services.embedder.model) if queries else {}
+    similarity = await _similarities(vectors, queries, services, pack, who, ctx.case_id)  # no transaction is open
     rules = focus.Rules.from_pack(pack)
     by_page: dict[uuid.UUID, list[focus_repo.EntryRow]] = {}
     for row in entries:
         by_page.setdefault(row.page_id, []).append(row)
     pages = list(by_page)
+    scored: list[focus.Scored] = []
     for start in range(0, len(pages), PAGES_PER_TRANSACTION):
-        scored: list[focus.Scored] = []
         async with ctx.transaction() as conn:
             for page_id in pages[start : start + PAGES_PER_TRANSACTION]:
                 words = await _open_words(conn, ctx.case_id, services, page_id)
                 for row in by_page[page_id]:
                     entry = _entry(row, words, facts.get(page_id, ()))
                     scored.append(focus.score_entry(entry, terms, rules, similarity=similarity.get(page_id)))
-            await focus_repo.store_scores(conn, ctx.case_id, version.id, scored)
         await ctx.progress(min(99, 100 * (start + PAGES_PER_TRANSACTION) // max(1, len(pages))), step="focus")
+    async with ctx.transaction() as conn:
+        latest = await current_focus_version(conn, ctx.case_id)
+        if latest is not None and latest.id == version.id:  # else a newer version has its own job
+            await focus_repo.store_scores(conn, ctx.case_id, version.id, scored)
     await ctx.progress(100, step="focus")
 
 
@@ -128,28 +152,23 @@ def _entry(
 
 
 async def _similarities(
-    conn: AsyncConnection,
-    case_id: uuid.UUID,
+    vectors: dict[uuid.UUID, tuple[float, ...]],
+    queries: dict[Any, str],
     services: PipelineServices,
     pack: Any,
     who: Any,
-    terms: list[AcceptedTerm],
+    case_id: uuid.UUID,
 ) -> dict[uuid.UUID, float]:
     """How close each page is to the nearest issue, from the stored page vectors and one question per issue (its
     accepted terms, identifiers stripped first, rule 7). {} when there is nothing to compare, or when the embedder
-    does not answer: the words alone decide then. Never raises."""
-    queries = focus.issue_queries(terms)
-    embedder = services.embedder
-    if not queries:
-        return {}
-    vectors = await focus_repo.page_vectors(conn, case_id, embedder.model)
-    if not vectors:
+    does not answer: the words alone decide then. Never raises, and uses no database connection."""
+    if not queries or not vectors:
         return {}
     try:
         stripped = [
             pii.strip(text, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth) for text in queries.values()
         ]
-        questions = await embed.embed_batches(embedder, stripped, queries=True)
+        questions = await embed.embed_batches(services.embedder, stripped, queries=True)
     except Exception as exc:
         log.warning("focus similarity left out for case %s: %s", case_id, type(exc).__name__)
         return {}
