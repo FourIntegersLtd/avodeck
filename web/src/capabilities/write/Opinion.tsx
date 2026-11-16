@@ -136,17 +136,20 @@ function Loader({ caseId, chosen }: { caseId: string; chosen: Chosen }) {
         <Loading />
       </div>
     );
-  return <Editor caseId={caseId} chosen={chosen} space={found.data} />;
+  return <Editor caseId={caseId} chosen={chosen} space={found.data} reload={found.reload} />;
 }
 
 function Editor({
   caseId,
   chosen,
   space,
+  reload,
 }: {
   caseId: string;
   chosen: Chosen;
   space: Workspace;
+  /** Reads the workspace again; the open opinion stays as it is. */
+  reload: () => void;
 }) {
   const questionId = chosen.current.id;
   const question = chosen.current;
@@ -360,6 +363,7 @@ function Editor({
   const cited = (fact: Checked, from: Finding) => {
     setDone((d) => [...d, from.fact_id]);
     setFinding(null);
+    reload(); // the checked fact now has a chip, whether or not the save below works
     insert({ fact_id: fact.id, page_id: from.page_id, quote_verbatim: fact.value ?? from.value, fact_version: fact.version });
     void save();
   };
@@ -510,6 +514,7 @@ function Editor({
               finding={finding}
               canCheck={space.can_check ?? false}
               onChecked={cited}
+              onStale={reload}
               onSetAside={(f) => {
                 setDone((d) => [...d, f.fact_id]);
                 setFinding(null);

@@ -9,6 +9,7 @@ import { pageImage } from "../../foundation/lib/pageImageCache";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Dialog, Notice, PageRef, PageViewer, pageViewAlt, TextField } from "../../foundation/ui";
+import { versionTag } from "./shared";
 import { w } from "./words";
 
 export type Finding = Schemas["SuggestedFact"];
@@ -23,6 +24,8 @@ interface Props {
   onChecked: (fact: Checked, finding: Finding) => void;
   /** The finding was set aside as not right. */
   onSetAside: (finding: Finding) => void;
+  /** The finding changed since the workspace was read (412): read the workspace again so reopening sends the new version. */
+  onStale: () => void;
   onClose: () => void;
 }
 
@@ -32,7 +35,7 @@ function refusal(err: unknown): string {
   return errorMessage(err, {});
 }
 
-export function CheckAndCite({ caseId, finding, canCheck, onChecked, onSetAside, onClose }: Props) {
+export function CheckAndCite({ caseId, finding, canCheck, onChecked, onSetAside, onStale, onClose }: Props) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(finding.value);
   const [busy, setBusy] = useState(false);
@@ -52,12 +55,13 @@ export function CheckAndCite({ caseId, finding, canCheck, onChecked, onSetAside,
       const fact = await unwrap(
         api.POST("/v1/cases/{case_id}/facts/{fact_id}/verify", {
           params: { path: { case_id: caseId, fact_id: finding.fact_id } },
-          headers: ifMatch(`"${finding.fact_version}"`),
+          headers: ifMatch(versionTag(finding.fact_version)),
           body,
         }),
       );
       then(fact);
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 412 || err.code === "stale")) onStale();
       setError(refusal(err));
       setBusy(false);
     }
@@ -118,7 +122,8 @@ export function CheckAndCite({ caseId, finding, canCheck, onChecked, onSetAside,
           </>
         ) : editing ? (
           <>
-            <TextField label={w("check.field")} name="new_value" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+            {/* A finding is short; the server accepts up to 2000 (VerifyIn.new_value, api/app/features/reader/schemas.py). */}
+            <TextField label={w("check.field")} name="new_value" value={text} maxLength={500}onChange={(e) => setText(e.target.value)} />
             <div className="av-write-actions">
               <Button busy={busy} onClick={change}>
                 {w("check.save_change")}

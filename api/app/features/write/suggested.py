@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from app.core import flags
 from app.core.contracts.fact_flags import RECHECK
-from app.core.contracts.reading import PageReadLog
+from app.core.contracts.reading import PageReadLog, page_read_log
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.http import DbConn
 
@@ -79,5 +79,6 @@ async def suggested_facts(request: Request, conn: DbConn, case_id: uuid.UUID) ->
     if person == named:
         return offered
     # Anyone else sees a suggestion only on a page they have read themselves (rule 3).
-    own = {p: await reads.has_read(conn, case_id, p, person) for p in {s.page_no for s in offered}}
-    return [s for s in offered if own[s.page_no]]
+    # One read of the case's read log (core contract), filtered here: not one query per offered page.
+    own = {e.page_no for e in await page_read_log(conn, case_id) if e.person_id == person}
+    return [s for s in offered if s.page_no in own]
