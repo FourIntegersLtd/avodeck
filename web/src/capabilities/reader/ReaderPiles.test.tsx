@@ -41,16 +41,35 @@ describe("The way into the groups", () => {
   });
 });
 
-describe("The words that matched, on the page", () => {
-  const AT = `/cases/${CASE_ID}/read/118?match=p118w1a,p118w1b&term=anaemia`;
+const TERM = "11111111-1111-4111-8111-111111111111";
+const ENTRY = "00000000-0000-4000-8000-000000000001";
+const TERMS = [{ id: TERM, term: "anaemia" }];
 
-  test("are marked once the page is read, and the term is named", async () => {
-    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true } });
+describe("The words that matched, on the page", () => {
+  const AT = `/cases/${CASE_ID}/read/118?match=p118w1a,p118w1b&term_id=${TERM}`;
+
+  test("are marked once the page is read, and the term is named from the expert's own list", async () => {
+    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, terms: TERMS });
     renderAt(AT);
     expect(await screen.findByTestId("match-mark-0")).toBeInTheDocument();
     expect(screen.getByTestId("match-mark-1")).toBeInTheDocument();
     expect(screen.queryByTestId("match-mark-2")).toBeNull();
-    expect(screen.getByText("Marked on this page: words that match \"anaemia\"")).toBeVisible();
+    expect(await screen.findByText("Marked on this page: words that match \"anaemia\"")).toBeVisible();
+  });
+
+  test("a word put in the address is never shown or used: only term ids are looked up", async () => {
+    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, terms: TERMS });
+    renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a&term=planted`);
+    expect(await screen.findByTestId("match-mark-0")).toBeInTheDocument();
+    expect(screen.queryByText(/planted/)).toBeNull();
+    expect(screen.getByText("Marked on this page: the words that matched")).toBeVisible();
+  });
+
+  test("an unknown term id names nothing and still marks the words", async () => {
+    mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, terms: TERMS });
+    renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a&term_id=22222222-2222-4222-8222-222222222222`);
+    expect(await screen.findByTestId("match-mark-0")).toBeInTheDocument();
+    expect(screen.getByText("Marked on this page: the words that matched")).toBeVisible();
   });
 
   test("are not marked before the page is read (its words are not shown yet)", async () => {
@@ -62,9 +81,56 @@ describe("The words that matched, on the page", () => {
   });
 
   test("are not marked when the flag is off", async () => {
-    mockReader(launchPack, { alreadyRead: true });
+    const api = mockReader(launchPack, { alreadyRead: true });
     renderAt(AT);
     await screen.findByRole("link", { name: "Read by transcript" });
     expect(screen.queryByTestId("match-mark-0")).toBeNull();
+    expect(api.entryLists).toEqual([]);
+  });
+});
+
+describe("Reading an entry on its page", () => {
+  const AT = `/cases/${CASE_ID}/read/118?entry=${ENTRY}`;
+
+  test("from a group the page's button is 'I've read this' and reads the entry, then opens the suggestions", async () => {
+    const api = mockReader(launchPack, { flags: { focus_filter: true } });
+    const { user } = renderAt(AT);
+    await user.click(await screen.findByRole("button", { name: "I've read this" }));
+    await waitFor(() => expect(api.entryReads).toHaveLength(1));
+    expect(api.entryReads[0]!.id).toBe(ENTRY);
+    expect(typeof api.entryReads[0]!.body.dwell_seconds).toBe("number");
+    expect(api.reads).toEqual([]); // not the page's own read: the server logs this one as an entry read
+    expect(await screen.findByRole("button", { name: "Next page" })).toBeInTheDocument();
+    await waitFor(() => expect(api.factRequests).toBeGreaterThan(1));
+  });
+
+  test("while it is being saved the button waits, so one tap logs one read", async () => {
+    let release = () => {};
+    const api = mockReader(launchPack, { flags: { focus_filter: true }, holdEntryRead: new Promise<void>((resolve) => (release = resolve)) });
+    const { user } = renderAt(AT);
+    const button = await screen.findByRole("button", { name: "I've read this" });
+    await user.click(button);
+    await waitFor(() => expect(api.entryReads).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "I've read this" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "I've read this" }));
+    release();
+    await screen.findByRole("button", { name: "Next page" });
+    expect(api.entryReads).toHaveLength(1);
+  });
+
+  test("without an entry in the address the page's button reads the page as it always did", async () => {
+    const api = mockReader(launchPack, { flags: { focus_filter: true } });
+    const { user } = renderAt(`/cases/${CASE_ID}/read/118`);
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    await waitFor(() => expect(api.reads).toHaveLength(1));
+    expect(api.entryReads).toEqual([]);
+  });
+
+  test("with the flag off an entry in the address is ignored", async () => {
+    const api = mockReader(launchPack);
+    const { user } = renderAt(AT);
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
+    await waitFor(() => expect(api.reads).toHaveLength(1));
+    expect(api.entryReads).toEqual([]);
   });
 });

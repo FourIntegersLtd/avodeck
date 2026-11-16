@@ -5,16 +5,23 @@
   of the pile with the words that matched as term id, page number and word ids. Never page text. When the scoring
   has not finished or failed it says so and lists no entries: the reader falls back to page order.
 - `POST /v1/cases/{id}/entries/{entry_id}/read` `{dwell_seconds}`: records the entry's page as read through the
-  page read log, so the blind-read gate (423 on facts) opens exactly as for "Mark as read". Reading again adds
-  nothing. A page lost to the parser has no picture to read: 409.
+  page read log (`via = 'entry'`), so the blind-read gate (423 on facts) opens exactly as for "Mark as read". It needs
+  the page's picture to have been sent to this person first (409 `not_seen`): nobody reads a page they never opened.
+  Reading again, or at the same moment twice, adds nothing. A page lost to the parser has no picture to read: 409.
+- Entries with no score for the current version (new, or split after the sorting) are in the visible group
+  `unsorted`, never in no pile, and the status is then `partial`, not `ready`; entries of a quarantined page are not
+  counted (the scoring leaves them out too).
 - With the flag off every route is 404 and the reader is as it was. Anyone who cannot see the case gets 404;
   `page.read` is needed to read.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import psycopg
@@ -23,8 +30,10 @@ from fastapi import FastAPI
 
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
+from app.core.storage import CaseFileStorage
+from app.features.pipeline.paths import page_image_path
 from tests.repository.test_pipeline_record_entries import add_entry
-from tests.support.files import build_app
+from tests.support.files import build_app, local_storage
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
 from tests.support.seed import Seed
 
@@ -32,11 +41,42 @@ pytestmark = pytest.mark.anyio
 
 CRYPTO = CaseCrypto(LocalKeyProvider.generate())
 BANDS = ("match", "possible", "always", "unreadable", "none")
+GROUPS = (*BANDS, "unsorted")
 
 
 @pytest.fixture
-def app(api_db: Database, auth_env: dict[str, str]) -> FastAPI:
-    return build_app(api_db, auth_env, crypto=CRYPTO)
+async def storage(auth_env: dict[str, str]) -> AsyncIterator[CaseFileStorage]:
+    store = await local_storage(auth_env)
+    try:
+        yield store
+    finally:
+        await store.aclose()
+
+
+@pytest.fixture
+def app(api_db: Database, auth_env: dict[str, str], storage: CaseFileStorage) -> FastAPI:
+    return build_app(api_db, auth_env, storage=storage, crypto=CRYPTO)
+
+
+@pytest.fixture
+async def aconn(admin_dsn: str) -> AsyncIterator[psycopg.AsyncConnection]:
+    async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as c:
+        yield c
+
+
+@pytest.fixture
+def serve(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, storage: CaseFileStorage, client_for: Any) -> Any:
+    """Send a person the page's picture through the real route (what opening the page does)."""
+
+    async def _serve(w: dict[str, Any], person: uuid.UUID, n: int) -> None:
+        page = w["pages"][n]
+        path = page_image_path(w["case"], page)
+        admin.execute("update app.pages set image_path = %s where id = %s", (path, page))
+        await storage.put(path, await CRYPTO.encrypt(aconn, w["case"], b"\xff\xd8\xff picture", purpose=path))
+        got = await (await client_for(person)).get(f"/v1/cases/{w['case']}/pages/{n}/image")
+        assert got.status_code == 200
+
+    return _serve
 
 
 @pytest.fixture
@@ -94,7 +134,7 @@ async def test_the_piles_with_counts_terms_and_matched_word_ids(client_for: Any,
     client = await client_for(world["expert"])
     got = (await client.get(f"{base(world)}/entries")).json()
     assert got["status"] == "ready" and got["focus_version"] == 1
-    assert got["counts"] == dict.fromkeys(BANDS, 1)
+    assert got["counts"] == {**dict.fromkeys(BANDS, 1), "unsorted": 0}
     assert got["terms"] == [{"id": str(world["term"]), "term": "anaemia"}]
     assert [e["band"] for e in got["entries"]] == list(BANDS)
     first = got["entries"][0]
@@ -108,7 +148,10 @@ async def test_one_pile_at_a_time_and_a_page_of_entries(client_for: Any, world: 
     client = await client_for(world["expert"])
     none = (await client.get(f"{base(world)}/entries", params={"pile": "none"})).json()
     assert [e["id"] for e in none["entries"]] == [str(world["entries"][5])]
-    assert none["counts"] == dict.fromkeys(BANDS, 1)  # counts are for the whole bundle, not the pile shown
+    assert none["counts"] == {
+        **dict.fromkeys(BANDS, 1),
+        "unsorted": 0,
+    }  # counts are for the whole bundle, not the pile shown
     paged = (await client.get(f"{base(world)}/entries", params={"limit": 2})).json()
     assert len(paged["entries"]) == 2 and paged["next_cursor"] == 2
     rest = (await client.get(f"{base(world)}/entries", params={"limit": 2, "cursor": 2})).json()
@@ -119,7 +162,16 @@ async def test_one_pile_at_a_time_and_a_page_of_entries(client_for: Any, world: 
 async def test_the_response_carries_no_page_text_only_ids_and_numbers(client_for: Any, world: dict[str, Any]) -> None:
     client = await client_for(world["expert"])
     got = (await client.get(f"{base(world)}/entries")).json()
-    assert set(got["entries"][0]) == {"id", "kind", "event_date", "band", "first_page", "last_page", "read", "matched"}
+    assert set(got) == {"status", "focus_version", "counts", "terms", "entries", "next_cursor"}
+    assert all(set(t) == {"id", "term"} for t in got["terms"])  # the expert's own words, never the page's
+    assert {t["term"] for t in got["terms"]} == {"anaemia"}
+    for entry in got["entries"]:
+        assert set(entry) == {"id", "kind", "event_date", "band", "first_page", "last_page", "read", "matched"}
+        for m in entry["matched"]:
+            assert set(m) == {"term_id", "page_no", "word_ids"}
+            assert uuid.UUID(m["term_id"]) and isinstance(m["page_no"], int)
+            assert all(re.fullmatch(r"w\d+", word_id) for word_id in m["word_ids"])  # ids, not words
+    assert any(e["matched"] for e in got["entries"])
 
 
 async def test_with_the_flag_off_the_routes_are_not_there(
@@ -144,11 +196,12 @@ async def test_a_stranger_gets_404_and_a_viewer_may_look_but_not_read(client_for
     assert (await viewer.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 5})).status_code == 403
 
 
-async def test_reading_an_entry_logs_its_page_and_opens_the_blind_read_gate(
-    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+async def test_reading_an_entry_logs_its_page_as_an_entry_read_and_opens_the_blind_read_gate(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["expert"])
     assert (await client.get(f"{base(world)}/pages/1/facts")).status_code == 423
+    await serve(world, world["expert"], 1)
     entry = world["entries"][1]
     done = await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 40})
     assert done.status_code == 200
@@ -158,7 +211,7 @@ async def test_reading_an_entry_logs_its_page_and_opens_the_blind_read_gate(
         "select person_id, dwell_seconds, via, counts_for_citing from app.page_reads where page_id = %s",
         (world["pages"][1],),
     ).fetchall()
-    assert rows == [(world["expert"], 40, "page", True)]
+    assert rows == [(world["expert"], 40, "entry", True)]
     listed = (await client.get(f"{base(world)}/entries", params={"pile": "match"})).json()
     assert listed["entries"][0]["read"] is True
     again = await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 10})
@@ -167,23 +220,75 @@ async def test_reading_an_entry_logs_its_page_and_opens_the_blind_read_gate(
     assert count == (1,)
 
 
-async def test_facts_stay_locked_on_pages_of_entries_not_read(client_for: Any, world: dict[str, Any]) -> None:
+async def test_an_entry_cannot_be_read_before_its_page_picture_was_sent_to_that_person(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
     client = await client_for(world["expert"])
+    entry = world["entries"][1]
+    refused = await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 40})
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "not_seen"
+    assert admin.execute("select count(*) from app.page_reads where case_id = %s", (world["case"],)).fetchone() == (0,)
+    assert (await client.get(f"{base(world)}/pages/1/facts")).status_code == 423
+    # somebody else's sight of the page does not count
+    await serve(world, world["assistant"], 1)
+    refused = await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 40})
+    assert refused.status_code == 409
+    # nor does a thumbnail of it
+    small = await client.get(f"{base(world)}/pages/1/image", params={"size": "small"})
+    assert small.status_code == 200
+    assert (await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 40})).status_code == 409
+    await serve(world, world["expert"], 1)
+    assert (await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 40})).status_code == 200
+
+
+async def test_reading_an_entry_at_the_same_moment_twice_logs_one_read(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    client = await client_for(world["expert"])
+    await serve(world, world["expert"], 1)
+    entry = world["entries"][1]
+    first, second = await asyncio.gather(
+        client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 5}),
+        client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 6}),
+    )
+    assert (first.status_code, second.status_code) == (200, 200)
+    count = admin.execute("select count(*) from app.page_reads where page_id = %s", (world["pages"][1],)).fetchone()
+    assert count == (1,)
+
+
+async def test_an_entry_read_adds_no_second_row_to_a_page_already_marked_read(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    client = await client_for(world["expert"])
+    assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    await serve(world, world["expert"], 1)
+    got = await client.post(f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5})
+    assert got.status_code == 200 and got.json()["pages_read"] == []
+    rows = admin.execute("select via from app.page_reads where page_id = %s", (world["pages"][1],)).fetchall()
+    assert rows == [("page",)]
+
+
+async def test_facts_stay_locked_on_pages_of_entries_not_read(
+    client_for: Any, serve: Any, world: dict[str, Any]
+) -> None:
+    client = await client_for(world["expert"])
+    await serve(world, world["expert"], 1)
     await client.post(f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5})
     assert (await client.get(f"{base(world)}/pages/2/facts")).status_code == 423
 
 
 async def test_an_assistants_read_is_logged_but_does_not_count_for_citing(
-    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["assistant"])
+    await serve(world, world["assistant"], 1)
     assert (
         await client.post(f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5})
     ).status_code == 200
     rows = admin.execute(
-        "select person_id, counts_for_citing from app.page_reads where page_id = %s", (world["pages"][1],)
+        "select person_id, counts_for_citing, via from app.page_reads where page_id = %s", (world["pages"][1],)
     ).fetchall()
-    assert rows == [(world["assistant"], False)]
+    assert rows == [(world["assistant"], False, "entry")]
 
 
 async def test_an_unknown_entry_and_another_cases_entry_are_404(
@@ -214,7 +319,7 @@ async def test_a_case_with_no_confirmed_focus_says_so(
     other = seed.case(seed.org(members={world["expert"]: "owner"}), world["expert"], status="active")
     got = (await (await client_for(world["expert"])).get(f"/v1/cases/{other}/entries")).json()
     assert got["status"] == "none" and got["entries"] == [] and got["focus_version"] is None
-    assert got["counts"] == dict.fromkeys(BANDS, 0)
+    assert got["counts"] == dict.fromkeys(GROUPS, 0)
 
 
 async def test_while_scoring_runs_or_after_it_failed_the_reader_falls_back_to_page_order(
@@ -230,3 +335,71 @@ async def test_while_scoring_runs_or_after_it_failed_the_reader_falls_back_to_pa
     failed = (await client.get(f"{base(world)}/entries")).json()
     assert failed["status"] == "failed" and failed["entries"] == [] and failed["focus_version"] == 1
     assert (await client.get(f"{base(world)}/pages")).status_code == 200  # page order is untouched
+
+
+def _scored(
+    admin: psycopg.Connection, seed: Seed, w: dict[str, Any], n: int, band: str | None, score: float = 1.0
+) -> uuid.UUID:
+    """One more page with one entry; scored into `band` (no score row at all when `band` is None)."""
+    page = seed.page(w["case"], seed.document(w["case"]), n)
+    entry = add_entry(admin, w["case"], page, 1)
+    if band is not None:
+        admin.execute(
+            "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched)"
+            " values (%s, %s, %s, %s, %s, '[]')",
+            (entry, w["case"], w["version"], band, score),
+        )
+    w["pages"][n], w["entries"][n] = page, entry
+    return entry
+
+
+async def test_a_pile_lists_the_highest_score_first_and_ties_in_page_order(
+    client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
+) -> None:
+    rows = (
+        (8, "match", 5.0),
+        (7, "match", 5.0),
+        (6, "match", 2.0),
+        (10, "none", 0.9),
+        (9, "none", 0.5),
+        (11, "none", 0.9),
+    )
+    e = {n: _scored(admin, seed, world, n, band, score) for n, band, score in rows}
+    client = await client_for(world["expert"])
+    match = (await client.get(f"{base(world)}/entries", params={"pile": "match"})).json()
+    # pages 7 and 8 tie at 5.0 (page order), then 6 at 2.0, then the original page 1 at 1.0
+    assert [x["id"] for x in match["entries"]] == [str(e[7]), str(e[8]), str(e[6]), str(world["entries"][1])]
+    none = (await client.get(f"{base(world)}/entries", params={"pile": "none"})).json()
+    assert [x["id"] for x in none["entries"]] == [str(e[10]), str(e[11]), str(world["entries"][5]), str(e[9])]
+    assert match["counts"]["match"] == 4 and match["counts"]["none"] == 4
+    paged = (await client.get(f"{base(world)}/entries", params={"pile": "match", "limit": 3, "cursor": 1})).json()
+    assert [x["id"] for x in paged["entries"]] == [str(e[8]), str(e[6]), str(world["entries"][1])]
+    assert paged["next_cursor"] is None
+
+
+async def test_entries_with_no_score_are_in_a_visible_group_and_the_status_is_not_ready(
+    client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
+) -> None:
+    fresh = _scored(admin, seed, world, 6, None)  # an entry made after the sorting (a split)
+    lost = _scored(admin, seed, world, 7, None)
+    admin.execute("update app.pages set quarantined = true where id = %s", (world["pages"][7],))  # left out on purpose
+    client = await client_for(world["expert"])
+    got = (await client.get(f"{base(world)}/entries")).json()
+    assert got["status"] == "partial"
+    assert got["counts"] == {**dict.fromkeys(BANDS, 1), "unsorted": 1}
+    assert str(lost) not in {e["id"] for e in got["entries"]}
+    waiting = (await client.get(f"{base(world)}/entries", params={"pile": "unsorted"})).json()
+    assert [(e["id"], e["band"], e["matched"]) for e in waiting["entries"]] == [(str(fresh), "unsorted", [])]
+    # every entry that is read is in exactly one group
+    seen: list[str] = []
+    for pile in GROUPS:
+        listed = (await client.get(f"{base(world)}/entries", params={"pile": pile})).json()
+        seen += [e["id"] for e in listed["entries"]]
+    assert sorted(seen) == sorted(str(x) for n, x in world["entries"].items() if n != 7)
+
+
+async def test_with_every_entry_scored_the_status_is_ready_and_nothing_is_unsorted(
+    client_for: Any, world: dict[str, Any]
+) -> None:
+    got = (await (await client_for(world["expert"])).get(f"{base(world)}/entries", params={"pile": "unsorted"})).json()
+    assert got["status"] == "ready" and got["entries"] == [] and got["counts"]["unsorted"] == 0
