@@ -84,7 +84,7 @@ function mockPiles(pack: Schemas["CasePack"], state: Partial<Piles> = {}): { log
         focus_version: 1,
         counts: { ...COUNTS, unsorted: now.unsorted ?? 0 },
         terms: [{ id: TERM, term: "anaemia" }],
-        entries: now.status === "ready" ? (now.entries[pile] ?? []) : [],
+        entries: now.status === "ready" || now.status === "partial" ? (now.entries[pile] ?? []) : [],
         next_cursor: null,
       });
     }),

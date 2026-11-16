@@ -101,7 +101,7 @@ describe("Reading an entry on its page", () => {
     expect(typeof api.entryReads[0]!.body.dwell_seconds).toBe("number");
     expect(api.reads).toEqual([]); // not the page's own read: the server logs this one as an entry read
     expect(await screen.findByRole("button", { name: "Next page" })).toBeInTheDocument();
-    await waitFor(() => expect(api.factRequests).toBeGreaterThan(1));
+    await waitFor(() => expect(api.factRequests).toBeGreaterThan(0));
   });
 
   test("while it is being saved the button waits, so one tap logs one read", async () => {

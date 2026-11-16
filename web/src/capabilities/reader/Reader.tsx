@@ -130,6 +130,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const queue = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId))).catch(() => null), [caseId]);
   const [read, setRead] = useState(false);
   const focused = useFlag("focus_filter");
+  const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
   const matched = useMatchMarks(caseId, pageNo, read);
   const [facts, setFacts] = useState<Fact[] | null>(null);
   const [counts, setCounts] = useState<{ done: number; total: number; highlights: Schemas["Highlight"][] }>({ done: 0, total: 0, highlights: [] });
@@ -216,12 +217,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     setBusy(true);
     setNotice(null);
     try {
-      await unwrap(
-        api.POST("/v1/cases/{case_id}/pages/{page_no}/read", {
-          params: { path: { case_id: caseId, page_no: pageNo } },
-          body: { dwell_seconds: Math.max(0, Math.round((Date.now() - opened.current) / 1000)) },
-        }),
-      );
+      const dwell_seconds = Math.max(0, Math.round((Date.now() - opened.current) / 1000));
+      if (entryId) {
+        await unwrap(api.POST("/v1/cases/{case_id}/entries/{entry_id}/read", { params: { path: { case_id: caseId, entry_id: entryId } }, body: { dwell_seconds } }));
+      } else {
+        await unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: caseId, page_no: pageNo } }, body: { dwell_seconds } }));
+      }
       setRead(true);
       noteRead(caseId, pageNo);
       await loadFacts();
@@ -975,7 +976,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         ) : (
           <Button disabled={busy} onClick={() => void markRead()}>
             <TickIcon />
-            {w("read.mark_read")}
+            {w(entryId ? "piles.read" : "read.mark_read")}
           </Button>
         )}
       </footer>

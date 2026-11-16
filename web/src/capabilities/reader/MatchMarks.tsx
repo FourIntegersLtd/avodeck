@@ -1,6 +1,7 @@
 // The words that matched, marked on the page when the expert comes from the groups (decision 0039, flag
-// `focus_filter`). The address carries the word ids and the term; the boxes come from the page's words, which the server
-// gives only once the page has been read (rule 3), so nothing is marked before that.
+// `focus_filter`). The address carries the word ids and the term ids (never the expert's own words: rule 6); the term is
+// named from the groups' own list of terms, and the boxes come from the page's words, which the server gives only once
+// the page has been read (rule 3), so nothing is marked before that.
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useFlag } from "../../foundation/lib/flags";
@@ -12,12 +13,30 @@ export interface Matched {
   boxes: Box[];
 }
 
-/** The boxes of the words named in `?match=`, once the page is read; the term named in `?term=`. */
+/** The boxes of the words named in `?match=`, once the page is read; the terms named by the ids in `?term_id=`. */
 export function useMatchMarks(caseId: string, pageNo: number, read: boolean): Matched {
   const [params] = useSearchParams();
   const on = useFlag("focus_filter");
   const ids = (params.get("match") ?? "").split(",").filter(Boolean).join(",");
+  const termIds = (params.get("term_id") ?? "").split(",").filter(Boolean).join(",");
   const [boxes, setBoxes] = useState<Box[]>([]);
+  const [term, setTerm] = useState<string | null>(null);
+  useEffect(() => {
+    setTerm(null);
+    if (!on || !termIds || !ids) return;
+    let current = true;
+    unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { limit: 1 } } }))
+      .then(({ terms }) => {
+        if (!current) return;
+        const wanted = new Set(termIds.split(","));
+        const names = terms.filter((t) => wanted.has(t.id)).map((t) => t.term);
+        setTerm(names.length ? names.join(", ") : null);
+      })
+      .catch(() => undefined); // the words are named only when the list says so
+    return () => {
+      current = false;
+    };
+  }, [on, termIds, ids, caseId]);
   useEffect(() => {
     setBoxes([]);
     if (!on || !read || !ids) return;
@@ -33,7 +52,7 @@ export function useMatchMarks(caseId: string, pageNo: number, read: boolean): Ma
       current = false;
     };
   }, [on, read, ids, caseId, pageNo]);
-  return { term: params.get("term"), boxes };
+  return { term, boxes };
 }
 
 export function MatchMarks({ boxes }: { boxes: Box[] }) {
