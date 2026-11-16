@@ -78,6 +78,8 @@ export interface ReaderOpts {
   needsCheck?: boolean;
   /** What another reading answers once asked for (default: queued). */
   secondReading?: Schemas["SecondReadingOut"];
+  /** The feature flags the server says are on for this person (default none: the focused-review work ships off). */
+  flags?: Record<string, boolean>;
 }
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
@@ -114,6 +116,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   signedIn({ pack });
   server.use(
     http.get(c, () => json(theCase())),
+    http.get("/v1/feature-flags", () => json({ flags: opts.flags ?? {} })),
     http.post(`${c}/pages/:n/second-reading`, ({ params, request }) => {
       api.secondReadingAsks.push({ page: Number(params.n), query: new URL(request.url).search });
       asked = true;
