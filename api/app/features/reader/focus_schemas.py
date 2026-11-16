@@ -64,7 +64,7 @@ class SpotEntry(BaseModel):
     answer: Answer | None
 
 
-class SpotCheckOut(BaseModel):
+class FocusSpotCheckOut(BaseModel):
     drawn: bool
     answered: bool
     focus_version: int | None
@@ -75,7 +75,7 @@ class SpotAnswerIn(BaseModel):
     answer: Answer
 
 
-class SpotAnswerOut(SpotCheckOut):
+class SpotAnswerOut(FocusSpotCheckOut):
     offer_add_word: bool
 
 

@@ -16,6 +16,8 @@ import { FactList } from "./FactList";
 import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./splitPane";
 import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights } from "./Highlights";
+import { MatchMarks, useMatchMarks } from "./MatchMarks";
+import { useFlag } from "../../foundation/lib/flags";
 import { MyNotes } from "./MyNotes";
 import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
@@ -127,6 +129,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   );
   const queue = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId))).catch(() => null), [caseId]);
   const [read, setRead] = useState(false);
+  const focused = useFlag("focus_filter");
+  const matched = useMatchMarks(caseId, pageNo, read);
   const [facts, setFacts] = useState<Fact[] | null>(null);
   const [counts, setCounts] = useState<{ done: number; total: number; highlights: Schemas["Highlight"][] }>({ done: 0, total: 0, highlights: [] });
   const [reassigned, setReassigned] = useState(false);
@@ -649,6 +653,11 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       <Link className="rd-hard" to={`/cases/${caseId}/read/transcript`}>
         {w("transcript.by_transcript")}
       </Link>
+      {focused && (
+        <Link className="rd-hard" to={`/cases/${caseId}/read/piles`}>
+          {w("piles.link")}
+        </Link>
+      )}
       {hard > 0 && (
         <Link className="rd-hard" to={`/cases/${caseId}/read/couldnt-read`}>
           {w("read.couldnt_read", { count: hard })}
@@ -899,6 +908,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               <PageImage caseId={caseId} pageNo={pageNo} turn={turn} view={view} filter={filter} onZoom={zoomBy} onScale={setScale}>
                 <Highlights highlights={counts.highlights} focus={focus} />
                 <SearchMarks result={found} pageNo={pageNo} />
+                <MatchMarks boxes={matched.boxes} />
                 {editing && pageWords && <WordToggles words={pageWords} chosen={editing.words} onToggle={toggleWord} />}
               </PageImage>
             )}
@@ -915,6 +925,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         <aside className="rd-side" aria-label={w("read.found")}>
           {notice && <Notice tone="error">{notice}</Notice>}
           {info && !notice && <Notice tone="success">{info}</Notice>}
+          {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
           {facts === null ? (
             <div className="rd-blind">

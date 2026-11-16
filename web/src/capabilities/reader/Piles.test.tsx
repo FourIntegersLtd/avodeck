@@ -35,7 +35,7 @@ const COUNTS = { match: 2, possible: 1, always: 1, unreadable: 3, none: 6 };
 interface Piles {
   status: Schemas["PileList"]["status"];
   entries: Record<string, Entry[]>;
-  spot: Schemas["SpotCheckOut"];
+  spot: Schemas["FocusSpotCheckOut"];
   addStatus?: number;
 }
 interface Log {
@@ -46,7 +46,7 @@ interface Log {
   adds: Array<Record<string, unknown>>;
 }
 
-const NO_SPOT: Schemas["SpotCheckOut"] = { drawn: false, answered: false, focus_version: 1, entries: [] };
+const NO_SPOT: Schemas["FocusSpotCheckOut"] = { drawn: false, answered: false, focus_version: 1, entries: [] };
 const spotEntry = (n: number, answer: "relevant" | "not_relevant" | null = null) => ({
   id: id(n),
   kind: "note",
