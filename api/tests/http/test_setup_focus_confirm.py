@@ -83,9 +83,13 @@ async def test_confirming_records_a_version_of_the_issues_and_ticked_words(
     out = done.json()
     assert (out["version"], out["issues"], out["words"], out["changed"]) == (1, 2, 3, True)
     assert out["scoring_queued"] is False  # the pipeline slice has not registered the kind here
-    status = dict(admin.execute("select id, status from app.focus_issues where case_id = %s", (world["case"],)).fetchall())
+    status = dict(
+        admin.execute("select id, status from app.focus_issues where case_id = %s", (world["case"],)).fetchall()
+    )
     assert (status[rows["letter"]], status[rows["own"]], status[rows["gone"]]) == ("confirmed", "confirmed", "removed")
-    terms = dict(admin.execute("select id, status from app.focus_terms where case_id = %s", (world["case"],)).fetchall())
+    terms = dict(
+        admin.execute("select id, status from app.focus_terms where case_id = %s", (world["case"],)).fetchall()
+    )
     assert terms[rows["pack"]] == "accepted" and terms[rows["ai_ticked"]] == "accepted"
     assert terms[rows["ai_unticked"]] == "suggested" and terms[rows["unticked_pack"]] == "removed"
     version = admin.execute(
@@ -159,7 +163,9 @@ async def test_confirming_queues_the_scoring_when_the_pipeline_has_registered_it
     client = await client_for(world["expert"])
     out = (await client.post(url(world, "focus/confirm"))).json()
     assert out["scoring_queued"] is True
-    queued = admin.execute("select count(*) from app.jobs where case_id = %s and kind = %s", (world["case"], SCORE_FOCUS)).fetchone()
+    queued = admin.execute(
+        "select count(*) from app.jobs where case_id = %s and kind = %s", (world["case"], SCORE_FOCUS)
+    ).fetchone()
     assert queued == (1,)
     again = (await client.post(url(world, "focus/confirm"))).json()
     assert again["scoring_queued"] is False  # nothing changed, so nothing to score again
@@ -174,7 +180,9 @@ async def test_there_is_nothing_to_confirm_without_an_issue(
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "no_issues"
     add_focus_issue(admin, world["case"], status="removed")
     assert (await client.post(url(world, "focus/confirm"))).json()["error"]["code"] == "no_issues"
-    assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (0,)
+    assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (
+        0,
+    )
 
 
 async def test_only_the_named_expert_confirms(
@@ -184,7 +192,9 @@ async def test_only_the_named_expert_confirms(
     for person, status in (("assistant", 403), ("viewer", 403), ("outsider", 404)):
         client = await client_for(world[person])
         assert (await client.post(url(world, "focus/confirm"))).status_code == status, person
-    assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (0,)
+    assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (
+        0,
+    )
 
 
 async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(

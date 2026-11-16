@@ -56,7 +56,9 @@ def ai_terms_on(seed: Any, world: dict[str, uuid.UUID], focus_on: None) -> None:
     seed.flag("focus_ai_terms", "person", world["expert"])
 
 
-def serve(storage: CaseFileStorage, crypto: CaseCrypto, script: list[Any] | None, *, model: bool = True) -> ScriptedBedrock:
+def serve(
+    storage: CaseFileStorage, crypto: CaseCrypto, script: list[Any] | None, *, model: bool = True
+) -> ScriptedBedrock:
     """Answer from a script (or, with `model=False`, with no model at all)."""
     bedrock = ScriptedBedrock(script or [response({"terms": []})])
     configure(
@@ -170,13 +172,21 @@ async def test_only_the_named_expert_changes_words(
 
 
 async def test_the_model_suggests_words_for_an_issue_the_pack_does_not_cover(
-    client_for: ClientFor, world: dict[str, uuid.UUID], ai_terms_on: None, storage: CaseFileStorage, crypto: CaseCrypto,
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    ai_terms_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
     admin: psycopg.Connection,
 ) -> None:
     bedrock = serve(
         storage,
         crypto,
-        [response({"terms": ["bowel symptoms", "Weight loss", "weight loss", "  ", "colonoscopy", "  rectal   bleeding "]})],
+        [
+            response(
+                {"terms": ["bowel symptoms", "Weight loss", "weight loss", "  ", "colonoscopy", "  rectal   bleeding "]}
+            )
+        ],
     )
     client = await client_for(world["expert"])
     issue = add_focus_issue(admin, world["case"], origin="expert", text=UNCOVERED)
@@ -196,7 +206,11 @@ async def test_the_model_suggests_words_for_an_issue_the_pack_does_not_cover(
 
 
 async def test_what_the_model_sees_has_no_identifier(
-    client_for: ClientFor, world: dict[str, uuid.UUID], ai_terms_on: None, storage: CaseFileStorage, crypto: CaseCrypto,
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    ai_terms_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
     admin: psycopg.Connection,
 ) -> None:
     bedrock = serve(storage, crypto, [response({"terms": ["Ashworth clinic", "referral", "Margaret"]})])
@@ -220,7 +234,11 @@ async def test_the_pack_covers_the_issue_so_the_model_is_not_asked(
 
 
 async def test_without_the_flag_there_is_no_suggestion(
-    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, storage: CaseFileStorage, crypto: CaseCrypto,
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    focus_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
     admin: psycopg.Connection,
 ) -> None:
     bedrock = serve(storage, crypto, None)
@@ -234,8 +252,13 @@ async def test_without_the_flag_there_is_no_suggestion(
 
 @pytest.mark.parametrize("failure", ["bad_answer", "no_model"])
 async def test_when_the_model_cannot_answer_the_expert_keeps_the_pack_words_and_their_own(
-    client_for: ClientFor, world: dict[str, uuid.UUID], ai_terms_on: None, storage: CaseFileStorage, crypto: CaseCrypto,
-    admin: psycopg.Connection, failure: str,
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    ai_terms_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    admin: psycopg.Connection,
+    failure: str,
 ) -> None:
     serve(storage, crypto, [response({"terms": "not a list"})], model=failure != "no_model")
     client = await client_for(world["expert"])
@@ -251,7 +274,11 @@ async def test_when_the_model_cannot_answer_the_expert_keeps_the_pack_words_and_
 
 
 async def test_only_the_named_expert_asks_for_suggested_words(
-    client_for: ClientFor, world: dict[str, uuid.UUID], ai_terms_on: None, storage: CaseFileStorage, crypto: CaseCrypto,
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    ai_terms_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
     admin: psycopg.Connection,
 ) -> None:
     bedrock = serve(storage, crypto, None)

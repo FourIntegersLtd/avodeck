@@ -25,7 +25,11 @@ def topics(combo: Combo) -> list[dict[str, object]]:
     return [t for t in combo.raw("specialty", "focus_topics.yaml")["topics"] if t.get("enabled", True)]
 
 
-ISSUE = {"text_verbatim": "She alleges that the diagnosis was delayed.", "word_ids": ["p1w1", "p1w2"], "reason": "alleged"}
+ISSUE = {
+    "text_verbatim": "She alleges that the diagnosis was delayed.",
+    "word_ids": ["p1w1", "p1w2"],
+    "reason": "alleged",
+}
 
 
 @pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)

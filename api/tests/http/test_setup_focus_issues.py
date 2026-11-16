@@ -61,8 +61,10 @@ ISSUES = [
 
 @pytest.fixture
 def focus_on(admin: psycopg.Connection) -> Iterator[None]:
-    """The flag on for the cell: the worker sees only global and cell flags. Removed afterwards so no other test sees it."""
-    admin.execute("insert into app.feature_flags (key, scope, scope_id, enabled) values ('focus_filter', 'cell', null, true)")
+    """The flag on for the cell. Removed afterwards so no other test sees it."""
+    admin.execute(
+        "insert into app.feature_flags (key, scope, scope_id, enabled) values ('focus_filter', 'cell', null, true)"
+    )
     yield
     admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
 
@@ -157,7 +159,9 @@ async def test_with_the_flag_off_the_letter_is_read_for_questions_only(
     assert len(model.requests) == 1
     assert issue_rows(admin, world) == []
     for method, tail in (("get", "focus"), ("post", "focus/issues"), ("post", "focus/confirm")):
-        response = await getattr(client, method)(url(world, tail), **({"json": {"text": "x"}} if method == "post" else {}))
+        response = await getattr(client, method)(
+            url(world, tail), **({"json": {"text": "x"}} if method == "post" else {})
+        )
         assert response.status_code == 404, tail
 
 
@@ -299,7 +303,13 @@ async def test_an_issue_change_needs_the_latest_version_and_one_clear_request(
     path = url(world, f"focus/issues/{issue}")
     assert (await client.patch(path, json={"confirm": True})).status_code == 428
     assert (await client.patch(path, json={"confirm": True}, headers={"if-match": '"7"'})).status_code == 412
-    for bad in ({}, {"confirm": True, "remove": True}, {"text": "a", "confirm": True}, {"text": ""}, {"confirm": False}):
+    for bad in (
+        {},
+        {"confirm": True, "remove": True},
+        {"text": "a", "confirm": True},
+        {"text": ""},
+        {"confirm": False},
+    ):
         assert (await client.patch(path, json=bad, headers={"if-match": '"1"'})).status_code == 422, bad
     missing = url(world, f"focus/issues/{uuid.uuid4()}")
     assert (await client.patch(missing, json={"confirm": True}, headers={"if-match": '"1"'})).status_code == 404
