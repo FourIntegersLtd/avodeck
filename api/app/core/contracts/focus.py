@@ -1,12 +1,16 @@
 """A case's confirmed focus (decision 0039): the issues the expert confirmed and the words that find them.
 
 Slice C records issues and terms and the expert confirms them as a numbered version (`focus_versions`, append-only);
-the reader and the report read what was confirmed through these three functions:
+the reader and the report read what was confirmed through these functions:
 
 - `current_focus_version(conn, case_id)`: the newest confirmed version, or None.
 - `has_confirmed_focus(conn, case_id)`: whether the case has one. A case without it keeps reading every page.
 - `accepted_terms(conn, case_id, version=None)`: the terms the expert accepted in a version (the current one unless
   named), each with the abbreviations and fact kinds of its pack topic, read from the case's packs (rule 11).
+
+- `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
+  counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready.
+  Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
 They run on the caller's connection under row-level security: someone who cannot see the case's content gets
 None, False and []. The words are the case's own, so nothing here is logged.
@@ -16,7 +20,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
@@ -107,3 +111,110 @@ async def _topics_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> dict[st
     except packs.PackError:
         return {}
     return {str(t["key"]): t for t in pack.focus_topics()}
+
+
+BANDS = ("match", "possible", "always", "unreadable", "none")
+SCORE_FOCUS = "score_focus"
+ScoringStatus = Literal["none", "idle", "scoring", "failed", "ready"]
+
+
+class MatchedWords(BaseModel):
+    """Words that put an entry in a pile: the term, the page and the word ids (never the words themselves)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    term_id: uuid.UUID
+    page_id: uuid.UUID
+    word_ids: tuple[str, ...]
+
+
+class EntryPile(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    entry_id: uuid.UUID
+    band: str
+    score: float
+    matched: tuple[MatchedWords, ...] = ()
+
+
+class EntryBands(BaseModel):
+    """The piles of one focus version: a count for each band (zero when empty) and every scored entry in page order.
+    `version` is None when the case has no such version."""
+
+    model_config = ConfigDict(frozen=True)
+
+    version: int | None = None
+    focus_version_id: uuid.UUID | None = None
+    counts: dict[str, int] = {band: 0 for band in BANDS}
+    rows: list[EntryPile] = []
+
+
+async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> EntryBands:
+    """The piles for `version` (default the current one), read from `entry_focus_scores` (slice A writes it).
+
+    Ids, bands and numbers only. Runs on the caller's connection under row-level security: someone who cannot see
+    the case's content gets no version and no rows."""
+    if version is None:
+        found = await current_focus_version(conn, case_id)
+    else:
+        cur = await conn.execute(
+            "select id, case_id, version, confirmed_by, created_at from app.focus_versions"
+            " where case_id = %s and version = %s",
+            (case_id, version),
+        )
+        row = await cur.fetchone()
+        found = (
+            None
+            if row is None
+            else FocusVersion(id=row[0], case_id=row[1], version=row[2], confirmed_by=row[3], confirmed_at=row[4])
+        )
+    if found is None:
+        return EntryBands()
+    cur = await conn.execute(
+        "select s.entry_id, s.band, s.score, s.matched from app.entry_focus_scores s"
+        " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
+        " where s.case_id = %s and s.focus_version_id = %s order by p.bundle_page_no, e.first_n",
+        (case_id, found.id),
+    )
+    rows: list[EntryPile] = []
+    counts = {band: 0 for band in BANDS}
+    for entry_id, band, score, matched in await cur.fetchall():
+        counts[band] += 1
+        rows.append(
+            EntryPile(
+                entry_id=entry_id,
+                band=band,
+                score=float(score),
+                matched=tuple(
+                    MatchedWords(
+                        term_id=m["term_id"], page_id=m["page_id"], word_ids=tuple(str(w) for w in m["word_ids"])
+                    )
+                    for m in matched
+                ),
+            )
+        )
+    return EntryBands(version=found.version, focus_version_id=found.id, counts=counts, rows=rows)
+
+
+async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringStatus:
+    """Where the sorting of the case's records stands: `none` (no confirmed focus), `ready` (the current version has
+    scores), `scoring` (the scoring job is waiting, running or paused), `failed` (the newest job failed and the version
+    has no scores) or `idle` (confirmed, nothing queued, no scores). The reader shows page order for all but `ready`."""
+    found = await current_focus_version(conn, case_id)
+    if found is None:
+        return "none"
+    cur = await conn.execute(
+        "select exists (select 1 from app.entry_focus_scores where case_id = %s and focus_version_id = %s)",
+        (case_id, found.id),
+    )
+    scored = await cur.fetchone()
+    if scored is not None and scored[0]:
+        return "ready"
+    cur = await conn.execute(
+        "select status from app.jobs where case_id = %s and kind = %s order by created_at desc limit 1",
+        (case_id, SCORE_FOCUS),
+    )
+    job = await cur.fetchone()
+    if job is not None and job[0] in ("queued", "running", "paused"):
+        return "scoring"
+    return "failed" if job is not None and job[0] == "failed" else "idle"
