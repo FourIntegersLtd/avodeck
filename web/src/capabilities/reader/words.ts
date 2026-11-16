@@ -106,6 +106,8 @@ const WORDS = {
   "read.keys.next": "next page",
   "read.keys.more": "Also: R mark as read · 3 change a detail · J and K change page · [ hide or show the pages",
   "read.checked_of": "{{done}} of {{total}} checked",
+  "read.not_checked_yet": "Not checked yet",
+  "read.cite_note": "You can check any finding now. Otherwise we ask when you use it in your report.",
   "read.read_count": "{{read}} of {{total}} read",
   "read.to_go": "· {{left}} to go",
   "fact.fix_one_line": "Wrong spelling or one line? Use Change a detail, not Not right.",
