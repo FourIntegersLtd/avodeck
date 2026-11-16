@@ -83,7 +83,10 @@ async def test_a_version_with_no_sample_is_not_done(
 @pytest.mark.parametrize(
     ("marks", "expected"),
     [
-        (["relevant", "not_relevant", "not_relevant"], SpotCheckOutcome(done=True, drawn=3, relevant=1, not_relevant=2)),
+        (
+            ["relevant", "not_relevant", "not_relevant"],
+            SpotCheckOutcome(done=True, drawn=3, relevant=1, not_relevant=2),
+        ),
         (["not_relevant", None], SpotCheckOutcome(done=False, drawn=2, relevant=0, not_relevant=1)),
     ],
     ids=["all_marked", "one_waiting"],

@@ -9,7 +9,7 @@ appendix, ending with what the AI did. A case with no confirmed version, or the 
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import psycopg
@@ -207,9 +207,9 @@ async def test_with_the_flag_off_a_confirmed_focus_changes_nothing(
 
     assert "all_pages_read" in keys(run) and "review_scope_stated" not in keys(run)
     assert failed(run)["all_pages_read"]["fix"] == {"screen": "S09", "item": "3"}
-    assert (await (await client_for(world.expert)).get(world.url("report/paragraphs"), params={"section": SCOPE})).json()[
-        "paragraphs"
-    ] == []
+    assert (
+        await (await client_for(world.expert)).get(world.url("report/paragraphs"), params={"section": SCOPE})
+    ).json()["paragraphs"] == []
     sections = (await (await client_for(world.expert)).get(world.url("report"))).json()["sections"]
     assert SCOPE not in [s["key"] for s in sections]
 

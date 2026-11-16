@@ -22,7 +22,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.ai.kit import AiKit, InvalidOutput
-from app.core.contracts import opinions, profile, questions
+from app.core.contracts import focus, opinions, profile, questions
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
 from app.core.contracts.facts import Fact, citable_facts
@@ -36,7 +36,10 @@ from app.features.report.assemble import (
     OPINION,
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
+    REVIEW_SCOPE,
     VALUE_PURPOSE,
+    review_scope,
+    review_scope_active,
     section_texts,
     writable_keys,
 )
@@ -191,6 +194,7 @@ class Inputs:
     acknowledged: str | None
     court_track: str | None
     named_expert: uuid.UUID
+    focused: bool = False  # the review-scope checks replace `all_pages_read` (flag `focus_filter`, confirmed focus)
 
     def where(self, paragraph: Paragraph) -> dict[str, str]:
         if paragraph.question_id is not None:
@@ -296,6 +300,7 @@ async def gather(
         acknowledged=acknowledged,
         court_track=track,
         named_expert=expert,
+        focused=await review_scope_active(conn, case_id) is not None,
     )
 
 
@@ -385,6 +390,23 @@ async def _all_pages_read(i: Inputs, r: Result) -> Result:
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
     return r.counted(len(pages) - len(unread), "page", len(pages)).failing(fixes)
+
+
+async def _review_scope_stated(i: Inputs, r: Result) -> Result:
+    """The built report's "What I reviewed" appendix says what the read log and the focus say now, word for word:
+    a page read, a spot-check mark or a new focus version since the build means the report must be built again."""
+    stored = [p.text for p in i.paragraphs if p.section == REVIEW_SCOPE]
+    now = await review_scope(i.conn, i.case_id, i.reads, i.pack.language)
+    return r.failing([] if now is not None and stored == [p.text for p in now] else [fix("S16", "build")])
+
+
+async def _spot_check_done(i: Inputs, r: Result) -> Result:
+    """A sample of the records that did not match the issues was drawn for the current focus and the expert marked
+    every item in it."""
+    outcome = await focus.spot_check_outcome(i.conn, i.case_id)
+    return r.counted(outcome.relevant + outcome.not_relevant, "entry", outcome.drawn).failing(
+        [] if outcome.done else [fix("S09", "spot_check")]
+    )
 
 
 async def _findings_decided(i: Inputs, r: Result) -> Result:
@@ -542,6 +564,8 @@ CORE_CHECKS: dict[str, Check] = {
     "facts_unchanged_since_cited": _facts_unchanged,
     "quotes_verbatim": _quotes_verbatim,
     "all_pages_read": _all_pages_read,
+    "review_scope_stated": _review_scope_stated,
+    "spot_check_done": _spot_check_done,
     "findings_decided": _findings_decided,
     "dates_cited": _dates_cited,
     "no_provisional_opinions": _no_provisional,
@@ -563,8 +587,18 @@ PACK_CHECKS: dict[str, Check] = {
 }
 
 
+def core_keys(focused: bool) -> list[str]:
+    """The core checks in order; with a confirmed focus the two review-scope checks stand in `all_pages_read`'s place
+    (the expert reviews the records the issues point to, not every page)."""
+    if not focused:
+        return list(CORE)
+    return [
+        k for key in CORE for k in (("review_scope_stated", "spot_check_done") if key == "all_pages_read" else (key,))
+    ]
+
+
 async def run_checks(i: Inputs) -> list[Result]:
-    results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in CORE]
+    results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in core_keys(i.focused)]
     for entry in i.pack.final_checks():
         key = str(entry["key"])
         result = Result(
