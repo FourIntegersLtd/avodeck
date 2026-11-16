@@ -35,6 +35,7 @@ import {
   KindBadge,
   type Chosen,
 } from "./shared";
+import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
 import { w } from "./words";
 
 type Workspace = Schemas["Workspace"];
@@ -49,6 +50,7 @@ type Fields = {
 };
 type Status = "saved" | "unsaved" | "saving" | "failed" | "stopped";
 const MARKER = /\[\[cite:(\d+)\]\]/g;
+const VERIFY_AT_CITE = "verify_at_cite";
 
 /** Drop the citations whose marker is gone from the text and renumber the rest in their order. */
 export function prune(body: string, refs: Citation[]): { body: string; refs: Citation[] } {
@@ -174,6 +176,16 @@ function Editor({
   const [changedRefs, setChangedRefs] = useState<number[]>(
     space.opinion?.changed_citations ?? [],
   );
+
+  // Flag `verify_at_cite`: findings not checked yet are offered too and checked when they are cited. If the
+  // flags cannot be read the picker is as it was.
+  const flags = useResource(
+    () => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false),
+    [],
+  );
+  const [finding, setFinding] = useState<Finding | null>(null);
+  const [done, setDone] = useState<string[]>([]);
+  const unchecked = flags.data === true ? (space.suggested ?? []).filter((s) => !done.includes(s.fact_id)) : [];
 
   const latest = useRef(fields);
   latest.current = fields;
@@ -308,7 +320,7 @@ function Editor({
     if (unsaved) await lintAgain();
   };
 
-  const insert = (chip: Schemas["Chip"]) => {
+  const insert = (chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "quote_verbatim" | "fact_version">) => {
     const area = box.current?.querySelector("textarea");
     const at =
       area && area.selectionStart != null
@@ -343,6 +355,14 @@ function Editor({
       cursor.current = null;
     }
   });
+
+  /** The finding is checked (by the reader's route): cite it as the server now has it. */
+  const cited = (fact: Checked, from: Finding) => {
+    setDone((d) => [...d, from.fact_id]);
+    setFinding(null);
+    insert({ fact_id: fact.id, page_id: from.page_id, quote_verbatim: fact.value ?? from.value, fact_version: fact.version });
+    void save();
+  };
 
   const chipFor = (n: number) =>
     space.chips.find((c) => c.fact_id === latest.current.refs[n - 1]?.fact_id);
@@ -472,6 +492,31 @@ function Editor({
               </button>
             ))}
           </section>
+          {unchecked.length > 0 && (
+            <section className="av-card" aria-labelledby="unchecked-title" data-chips>
+              <h3 id="unchecked-title">{w("opinion.unchecked")}</h3>
+              <p className="av-muted">{w("opinion.unchecked_hint")}</p>
+              {unchecked.map((f) => (
+                <button key={f.fact_id} type="button" className="av-write-chip" onClick={() => setFinding(f)}>
+                  <span>{f.value}</span>
+                  <PageRef page={f.page_no} />
+                </button>
+              ))}
+            </section>
+          )}
+          {finding && (
+            <CheckAndCite
+              caseId={caseId}
+              finding={finding}
+              canCheck={space.can_check ?? false}
+              onChecked={cited}
+              onSetAside={(f) => {
+                setDone((d) => [...d, f.fact_id]);
+                setFinding(null);
+              }}
+              onClose={() => setFinding(null)}
+            />
+          )}
           {space.guidance.length > 0 && space.guidance_on && (
             <section
               className="av-card av-stack"
