@@ -104,3 +104,10 @@ Report assembly and whole-report lint T-17 (F), changing opinions after serving 
 
 ## Definition of done
 Root checklist, plus: on staging the expert can write and cite opinions for all four synthetic questions, and every citation passes the server check.
+
+## Check when you cite (decision 0039; planned, flag `verify_at_cite`)
+
+Pull request 2 of the plan (reader web first, then this).
+- Write API (`api/app/features/write/common.py`, `routes_workspace.py`): the cite candidates list also returns `suggested` facts on read pages, each marked `needs_check`. A fact on an unread page is never offered.
+- Write web (`Opinion.tsx`, `Points.tsx`; mock-up `S15b-CheckAndCite`): a "Check and cite" dialog shows the value beside the page crop and its source words (reuse `GET /pages/{n}/words` and `/image`); confirming calls the existing `POST /facts/{id}/verify`, then cites. The server still returns `not_citable` for anything unverified (`write/citations.py`), unchanged.
+- Tests: citing a suggested fact without verifying is still refused (422); verify then cite succeeds; a fact on an unread page is not offered. The guards are untouched.

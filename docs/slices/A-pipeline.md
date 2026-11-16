@@ -280,3 +280,11 @@ Not in this design: moving hashing or T-07c into batches (measure the tail first
 - Re-reading a page keeps the first sealed raw answer (`first_answer`) beside the latest one.
 - `GET /bundle/sorted` gives each page `source_type_status` (`suggested` when there is a label). Left for later: a way for the expert to confirm or correct a page's source label (screen S08 and the understand slice's own-record availability, which reads `pages.source_type`).
 - T-07b and T-07c schemas are bounded (`maxItems`, `maximum`, a closed `fields` shape); prompts say the page words are material, never instructions; prompt versions 2026-11-10.1.
+
+## Focused review: scoring and the recall gate (decision 0039; planned, flag `focus_filter`)
+
+Pull request 4 of the plan. Table owned: `entry_focus_scores` (migration 0148: entry, focus version, band `match|possible|always|unreadable|none`, score, `matched` as word id plus page plus word ids, never text).
+- Job `score_focus`, registered like the other kinds, queued when a focus version is confirmed and when ingest finishes; a new version re-scores. If it fails the reader falls back to page order (failure mode F132).
+- Signals: (1) word match on the OCR words: normalised, an abbreviation as a whole token, one edit of tolerance for words of six letters or more; (2) the fact kinds a topic names; (3) similarity of `page_embeddings` to the issue and words (`embed_queries`, `reranker_from_env`), which can only raise an entry to `possible`; (4) the pack's `always_show` rules, and pages with low `ocr_confidence`, `handwriting` or `unreadable` go to `unreadable`. No `none` for a page the computer could not read.
+- Recall gate, no live model: `expected/focus.json` in `evals/gb-eaw/clin-neg-breach/general-practice/` (issue to the entries a clinician would call relevant, with planted hard cases: an abbreviation, a misspelling, one old line, a handwritten page). `api/tests/repository/test_pipeline_focus_recall.py` requires at least 95 percent of expected entries outside `none` and reports the size of the top piles.
+- Stop rule: if recall is under 90 percent after tuning lists and matching, the filter is not built further (reader and report parts stay unbuilt) and the misses are reported.

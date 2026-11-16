@@ -256,3 +256,11 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - [x] Only one case-changing job runs per case at a time; interactive jobs run before batch
 - [x] Temporary passwords (ADR 0024, migration 0036): `people.must_change_password`, enforced in `SessionRoute` (403 `password_change_required` except session, me, MFA steps, sign-out and `POST /v1/auth/password/change`; guard `test_foundation_password_change.py`); the S01 shell's "Choose your own password" screen. Support routes need no fresh MFA (ADR 0023).
 - [x] Document processing (audit 13): `core/sandbox.py` runs parsers in a child process (time, memory, empty environment; `SandboxError.code`); `core/request_body.read_capped`; `case_files.scratch_file` and `sweep_scratch()` at worker start; `DocumentLimits` and `SandboxSettings` in `core/config.py`; OCR answers checked and capped (`malformed_response`, `response_too_large`); blocking `pip-audit` with `.github/pip-audit-ignore.txt`
+
+## Focused review: foundation part (decision 0039; planned, flag `focus_filter`)
+
+Pull request 3 of the plan. Test first; the fixture twin proves rule 11.
+- Optional specialty pack file `focus_topics.yaml`, registered in `api/app/core/packs.py` beside `reading_prompts.yaml`, accessor `focus_topics()`: `topics: [{key, label, triggers[], terms[], abbreviations[], fact_kinds[]}]`, `always_show: {entry_kinds[], source_types[], days_around_index}`, `unreadable: {min_ocr_confidence}`. Launch content for `packs/specialty/general-practice/` (about 25 topics) and a fixture twin in `packs/_fixtures/specialty/zz-specialty/`; labels pass `test_foundation_pack_labels.py`.
+- Migrations 0077 to 0079 (foundation range; C's is full): `focus_issues`, `focus_terms`, `focus_versions`, with RLS as other case tables, purge order and `down/` files. Actions `focus.confirm` and `focus.spot_check` in `permissions.md` (planned section) move into the matrix with their tests.
+- `api/app/core/contracts/focus.py`: read functions for other slices (confirmed terms, current version, bands for a case). Contracts only grow.
+- Flags `verify_at_cite`, `focus_filter`, `focus_ai_terms` in `core/flags.py`, all off by default.

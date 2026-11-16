@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import psycopg
 
 from tests.support.contracts import add_fact, add_question, add_report_version
+from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
 from tests.support.seed import Seed
 
 
@@ -63,6 +64,13 @@ def _reports(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, i
 def _questions(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
     add_question(admin, w.case)
     return {"questions": 1}
+
+
+def _focus_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    issue = add_focus_issue(admin, w.case)
+    add_focus_term(admin, w.case, issue, "a term")
+    add_focus_version(admin, w.case, 1, w.expert)
+    return {"focus_issues": 1, "focus_terms": 1, "focus_versions": 1}
 
 
 def _people_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
@@ -675,6 +683,7 @@ SEEDERS = (
     _jobs,
     _reports,
     _questions,
+    _focus_rows,
     _people_rows,
     _legal_holds,
     _deletion_certificates,
