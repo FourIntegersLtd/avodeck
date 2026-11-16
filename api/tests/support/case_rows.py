@@ -224,6 +224,12 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " values (%s, %s, 'zz_kind', 1, 1, 'zz')",
         (bundle_id, page),
     )
+    admin.execute(  # the focus version `_focus_rows` seeded, scored for the entry just made
+        "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score)"
+        " select e.id, %s, v.id, 'none', 0 from app.record_entries e, app.focus_versions v"
+        " where e.page_id = %s and v.case_id = %s",
+        (w.case, page, w.case),
+    )
     admin.execute(
         "insert into app.document_parts (bundle_id, parent_document_id, document_id, part_no, media_type)"
         " values (%s, %s, %s, 1, 'application/pdf')",
@@ -267,6 +273,7 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "missing_items": 1,
         "record_gaps": 1,
         "record_entries": 1,
+        "entry_focus_scores": 1,
         "document_parts": 1,
         "document_scans": 1,
         "exhibits": 1,
