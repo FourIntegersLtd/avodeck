@@ -1,0 +1,283 @@
+"""Screen 06b: the issues in play (decision 0039, flag `focus_filter`; architecture 5.2 and 6.3 T-06b).
+
+The `extract_questions` job also reads the letter for the issues the expert will have to answer (T-06b, only while
+the flag is on). Like a question, an issue is kept only when its words are exactly the letter's words (rules 1 and
+2), with the page they came from; the model's own wording never reaches the screen. Only the named expert adds,
+edits, confirms or removes an issue (`question.confirm`, rule 9); anyone who can see the case's content reads them.
+With the flag off the routes answer 404 and the job makes no second model call. Nothing from the letter is printed
+(rule 6).
+"""
+
+# ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import psycopg
+import pytest
+
+from app.core.ai.bedrock import ModelRequest, ModelResponse, RecordedBedrock
+from app.core.ai.kit import AiKit
+from app.core.ai.ocr import RecordedOcr
+from app.core.ai.recordings import FixtureStore
+from app.core.crypto import CaseCrypto
+from app.core.db import Database
+from app.core.packs import default_library
+from app.core.storage import CaseFileStorage
+from app.features.setup.services import SetupServices, configure
+from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
+    FIXTURES,
+    IDENTIFIERS,
+    PARTY,
+    PARTY_ROLE,
+    add_letter,
+    app,
+    crypto,
+    model,
+    run_job,
+    services,
+    storage,
+    url,
+    worker_db,
+    world,
+)
+from tests.support.ai import cell
+from tests.support.db import ClientFor
+from tests.support.focus import add_focus_issue
+
+pytestmark = pytest.mark.anyio
+
+ISSUES = [
+    "She alleges that the diagnosis was delayed.",
+    "Would a reasonably competent general practitioner have referred Mrs Ashworth on the urgent suspected cancer"
+    " pathway, and if so by what date?",
+]
+
+
+@pytest.fixture
+def focus_on(admin: psycopg.Connection) -> Iterator[None]:
+    """The flag on for the cell: the worker sees only global and cell flags. Removed afterwards so no other test sees it."""
+    admin.execute("insert into app.feature_flags (key, scope, scope_id, enabled) values ('focus_filter', 'cell', null, true)")
+    yield
+    admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
+
+
+def issue_rows(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> list[tuple[Any, ...]]:
+    return admin.execute(
+        "select number, text_verbatim, origin, status from app.focus_issues where case_id = %s order by number",
+        (world["case"],),
+    ).fetchall()
+
+
+# --- reading the letter ----------------------------------------------------------------------------------------
+
+
+async def test_the_letter_gives_its_issues_in_its_own_words(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    focus_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    client = await client_for(world["expert"])
+    await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
+    added = await add_letter(client, world)
+    await run_job(worker_db, world, added["job_id"])
+    await run_job(worker_db, world, added["job_id"])  # a retried job adds nothing
+    got = (await client.get(url(world, "focus"))).json()
+    assert [i["text_verbatim"] for i in got["issues"]] == ISSUES
+    assert [i["number"] for i in got["issues"]] == [1, 2]
+    assert {(i["origin"], i["status"]) for i in got["issues"]} == {("letter", "suggested")}
+    assert all(i["page"] == 1 and i["confirmed_text"] is None and i["terms"] == [] for i in got["issues"])
+    assert got["version"] is None and got["reading"] is False
+    assert len(model.requests) == 2  # the questions, then the issues
+    # the identifiers are out before the model sees the letter (rule 7)
+    assert not [i for i in IDENTIFIERS if any(i in r.text for r in model.requests)]
+    # a retry of the job does not ask the model again for a letter that was read
+    assert len(issue_rows(admin, world)) == 2
+
+
+async def test_with_the_flag_off_the_letter_is_read_for_questions_only(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    admin: psycopg.Connection,
+) -> None:
+    client = await client_for(world["expert"])
+    await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
+    added = await add_letter(client, world)
+    await run_job(worker_db, world, added["job_id"])
+    assert len(model.requests) == 1
+    assert issue_rows(admin, world) == []
+    for method, tail in (("get", "focus"), ("post", "focus/issues"), ("post", "focus/confirm")):
+        response = await getattr(client, method)(url(world, tail), **({"json": {"text": "x"}} if method == "post" else {}))
+        assert response.status_code == 404, tail
+
+
+async def test_a_reworded_issue_is_refused(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    focus_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    services(storage, crypto, root="recordings-paraphrased")  # its first issue is reworded
+    try:
+        client = await client_for(world["expert"])
+        await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
+        added = await add_letter(client, world)
+        await run_job(worker_db, world, added["job_id"])
+        assert [r[1] for r in issue_rows(admin, world)] == ISSUES[1:]
+    finally:
+        configure(None)
+
+
+class _BrokenIssues:
+    """The recorded model, except that its answer to the issues task never matches the schema."""
+
+    def __init__(self, inner: RecordedBedrock) -> None:
+        self.inner, self.endpoint, self.requests = inner, inner.endpoint, inner.requests
+
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        if "issues" in request.schema.get("properties", {}):
+            return ModelResponse(output={"wrong": 1}, input_tokens=10, output_tokens=1)
+        return await self.inner.invoke(request)
+
+
+async def test_issues_that_cannot_be_read_do_not_stop_the_questions(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    focus_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    settings = cell()
+    store = FixtureStore(FIXTURES / "recordings")
+    configure(
+        SetupServices(
+            kit=AiKit(settings, _BrokenIssues(RecordedBedrock(settings, store))),  # type: ignore[arg-type]
+            ocr=RecordedOcr(settings, store),
+            storage=storage,
+            crypto=crypto,
+            packs=default_library(),
+        )
+    )
+    try:
+        client = await client_for(world["expert"])
+        await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
+        added = await add_letter(client, world)
+        await run_job(worker_db, world, added["job_id"])
+        assert issue_rows(admin, world) == []
+        assert len((await client.get(url(world, "questions"))).json()["questions"]) == 4
+    finally:
+        configure(None)
+
+
+async def test_no_letter_text_or_name_reaches_a_log(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    focus_on: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = await client_for(world["expert"])
+    await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
+    added = await add_letter(client, world)
+    await run_job(worker_db, world, added["job_id"])
+    await client.get(url(world, "focus"))
+    assert "delayed" not in caplog.text and "Ashworth" not in caplog.text and "diagnosis" not in caplog.text
+
+
+# --- the issues, their routes and who may change them ----------------------------------------------------------
+
+
+async def test_the_expert_adds_an_issue_in_their_own_words(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None
+) -> None:
+    client = await client_for(world["expert"])
+    first = await client.post(url(world, "focus/issues"), json={"text": "Whether the follow-up was arranged"})
+    assert first.status_code == 201 and first.headers["etag"] == '"1"'
+    issue = first.json()
+    assert (issue["number"], issue["origin"], issue["status"], issue["page"]) == (1, "expert", "confirmed", None)
+    assert issue["text_verbatim"] == "Whether the follow-up was arranged" and issue["confirmed_text"] is None
+    second = await client.post(url(world, "focus/issues"), json={"text": "Whether the notes were complete"})
+    assert second.json()["number"] == 2
+    got = (await client.get(url(world, "focus"))).json()
+    assert [i["number"] for i in got["issues"]] == [1, 2]
+    for bad in ({"text": ""}, {"text": "   "}, {"text": "x" * 3001}, {}, {"text": "ok", "origin": "letter"}):
+        assert (await client.post(url(world, "focus/issues"), json=bad)).status_code == 422, bad
+
+
+async def test_an_issue_is_confirmed_edited_removed_and_brought_back(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    client = await client_for(world["expert"])
+    issue = add_focus_issue(admin, world["case"], text=ISSUES[0])
+    path = url(world, f"focus/issues/{issue}")
+
+    async def patch(body: dict[str, Any], version: int) -> Any:
+        return await client.patch(path, json=body, headers={"if-match": f'"{version}"'})
+
+    confirmed = await patch({"confirm": True}, 1)
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "confirmed"
+    assert confirmed.headers["etag"] == '"2"'
+    edited = await patch({"text": "Whether the cancer was diagnosed late"}, 2)
+    body = edited.json()
+    assert (body["status"], body["confirmed_text"], body["text_verbatim"]) == (
+        "edited",
+        "Whether the cancer was diagnosed late",
+        ISSUES[0],
+    )  # the letter's words stay beside the expert's
+    removed = await patch({"remove": True}, 3)
+    assert removed.json()["status"] == "removed"
+    back = await patch({"confirm": True}, 4)
+    assert back.json()["status"] == "confirmed"
+    audit = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'focus.issue_changed'", (world["case"],)
+    ).fetchone()
+    assert audit == (4,)
+
+
+async def test_an_issue_change_needs_the_latest_version_and_one_clear_request(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    client = await client_for(world["expert"])
+    issue = add_focus_issue(admin, world["case"])
+    path = url(world, f"focus/issues/{issue}")
+    assert (await client.patch(path, json={"confirm": True})).status_code == 428
+    assert (await client.patch(path, json={"confirm": True}, headers={"if-match": '"7"'})).status_code == 412
+    for bad in ({}, {"confirm": True, "remove": True}, {"text": "a", "confirm": True}, {"text": ""}, {"confirm": False}):
+        assert (await client.patch(path, json=bad, headers={"if-match": '"1"'})).status_code == 422, bad
+    missing = url(world, f"focus/issues/{uuid.uuid4()}")
+    assert (await client.patch(missing, json={"confirm": True}, headers={"if-match": '"1"'})).status_code == 404
+
+
+async def test_only_the_named_expert_changes_issues_and_only_people_on_the_case_see_them(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    issue = add_focus_issue(admin, world["case"])
+    path = url(world, f"focus/issues/{issue}")
+    for person in ("assistant", "viewer"):
+        client = await client_for(world[person])
+        assert (await client.get(url(world, "focus"))).status_code == 200, person
+        assert (await client.post(url(world, "focus/issues"), json={"text": "a"})).status_code == 403, person
+        patched = await client.patch(path, json={"confirm": True}, headers={"if-match": '"1"'})
+        assert patched.status_code == 403, person
+    outsider = await client_for(world["outsider"])
+    assert (await outsider.get(url(world, "focus"))).status_code == 404
+    assert (await outsider.post(url(world, "focus/issues"), json={"text": "a"})).status_code == 404
+    assert (await outsider.patch(path, json={"confirm": True}, headers={"if-match": '"1"'})).status_code == 404
+    row = admin.execute("select status from app.focus_issues where id = %s", (issue,)).fetchone()
+    assert row == ("suggested",)
