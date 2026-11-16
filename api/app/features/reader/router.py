@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import uuid
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
@@ -15,7 +16,7 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, Query, Request, Response
 from PIL import Image
 
-from app.core import audit
+from app.core import audit, flags
 from app.core.ai import provenance
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts import served
@@ -66,6 +67,7 @@ from app.features.reader.schemas import (
 )
 from app.features.reader.search_cache import CaseWords
 
+log = logging.getLogger(__name__)
 router = make_router(prefix="/v1/cases/{case_id}", tags=["reader"])
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -203,6 +205,8 @@ async def page_image(
         raise _not_found()
     path = r["image_path"]
     key = await crypto.key(conn, case_id)
+    page_id = r["id"]
+    track_sight = size == "page" and await flags.is_enabled(conn, "focus_filter")  # only the focused review needs it
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
     try:
         sealed = await storage.get(path)
@@ -211,6 +215,12 @@ async def page_image(
     picture = await crypto.open_with(key, case_id, sealed, purpose=path)
     if size == "small":
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
+    elif track_sight:  # a thumbnail is not the page seen: reading an entry needs the page itself to have been sent
+        try:  # a note that could not be written must not cost the expert the picture; they only open the page again
+            async with request.app.state.database.request(scope) as fresh:
+                await repo.record_served(fresh, page_id, scope.person_id)
+        except Exception as error:  # noqa: BLE001
+            log.warning("served note not written (%s)", type(error).__name__)
     return Response(picture, media_type="image/jpeg", headers={"cache-control": "private, no-store"})
 
 
@@ -721,6 +731,7 @@ def _summary(r: dict) -> dict:  # type: ignore[type-arg]
 
 
 from app.features.reader import (  # noqa: E402
+    focus_routes,  # noqa: E402,F401  (adds the piles and spot-check routes)
     second_reading_routes,  # noqa: E402,F401  (adds the second-reading routes)
     transcript_routes,  # noqa: E402,F401  (adds the transcript routes to `router`)
 )

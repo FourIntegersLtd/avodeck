@@ -85,6 +85,34 @@
         "title": "AddQuestion",
         "type": "object"
       },
+      "AddWordIn": {
+        "properties": {
+          "term": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term"
+        ],
+        "title": "AddWordIn",
+        "type": "object"
+      },
+      "AddWordOut": {
+        "properties": {
+          "focus_version": {
+            "title": "Focus Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "focus_version"
+        ],
+        "title": "AddWordOut",
+        "type": "object"
+      },
       "Addition": {
         "additionalProperties": false,
         "properties": {
@@ -5461,6 +5489,48 @@
         "title": "Entry",
         "type": "object"
       },
+      "EntryReadIn": {
+        "properties": {
+          "dwell_seconds": {
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Dwell Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dwell_seconds"
+        ],
+        "title": "EntryReadIn",
+        "type": "object"
+      },
+      "EntryReadOut": {
+        "properties": {
+          "entry_id": {
+            "format": "uuid",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "pages_read": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pages Read",
+            "type": "array"
+          },
+          "read": {
+            "title": "Read",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry_id",
+          "pages_read",
+          "read"
+        ],
+        "title": "EntryReadOut",
+        "type": "object"
+      },
       "EsignOutcome": {
         "properties": {
           "status": {
@@ -6466,6 +6536,63 @@
           "flagged"
         ],
         "title": "FlagOut",
+        "type": "object"
+      },
+      "FocusSpotCheckOut": {
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "drawn": {
+            "title": "Drawn",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SpotEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "focus_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Version"
+          }
+        },
+        "required": [
+          "drawn",
+          "answered",
+          "focus_version",
+          "entries"
+        ],
+        "title": "FocusSpotCheckOut",
+        "type": "object"
+      },
+      "FocusTermOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "term"
+        ],
+        "title": "FocusTermOut",
         "type": "object"
       },
       "ForeignPage": {
@@ -9029,6 +9156,33 @@
           "mapping"
         ],
         "title": "MappingUpdate",
+        "type": "object"
+      },
+      "MatchedOut": {
+        "properties": {
+          "page_no": {
+            "title": "Page No",
+            "type": "integer"
+          },
+          "term_id": {
+            "format": "uuid",
+            "title": "Term Id",
+            "type": "string"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "term_id",
+          "page_no",
+          "word_ids"
+        ],
+        "title": "MatchedOut",
         "type": "object"
       },
       "MayMatter": {
@@ -13625,6 +13779,143 @@
           "created_at"
         ],
         "title": "Person",
+        "type": "object"
+      },
+      "PileEntry": {
+        "properties": {
+          "band": {
+            "enum": [
+              "match",
+              "possible",
+              "always",
+              "unreadable",
+              "none",
+              "unsorted"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "event_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Date"
+          },
+          "first_page": {
+            "title": "First Page",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "integer"
+          },
+          "matched": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedOut"
+            },
+            "title": "Matched",
+            "type": "array"
+          },
+          "read": {
+            "title": "Read",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "event_date",
+          "band",
+          "first_page",
+          "last_page",
+          "read",
+          "matched"
+        ],
+        "title": "PileEntry",
+        "type": "object"
+      },
+      "PileList": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PileEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "focus_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Version"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "status": {
+            "enum": [
+              "none",
+              "idle",
+              "scoring",
+              "failed",
+              "partial",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/FocusTermOut"
+            },
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "focus_version",
+          "counts",
+          "terms",
+          "entries",
+          "next_cursor"
+        ],
+        "title": "PileList",
         "type": "object"
       },
       "Pin": {
@@ -18249,6 +18540,66 @@
         "title": "SplitAsk",
         "type": "object"
       },
+      "SpotAnswerIn": {
+        "properties": {
+          "answer": {
+            "enum": [
+              "relevant",
+              "not_relevant"
+            ],
+            "title": "Answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "SpotAnswerIn",
+        "type": "object"
+      },
+      "SpotAnswerOut": {
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "drawn": {
+            "title": "Drawn",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SpotEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "focus_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Version"
+          },
+          "offer_add_word": {
+            "title": "Offer Add Word",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "drawn",
+          "answered",
+          "focus_version",
+          "entries",
+          "offer_add_word"
+        ],
+        "title": "SpotAnswerOut",
+        "type": "object"
+      },
       "SpotCheckAnswer": {
         "properties": {
           "agrees": {
@@ -18430,6 +18781,69 @@
           "fact_count"
         ],
         "title": "SpotCheckStarted",
+        "type": "object"
+      },
+      "SpotEntry": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "enum": [
+                  "relevant",
+                  "not_relevant"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "event_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Date"
+          },
+          "first_page": {
+            "title": "First Page",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "integer"
+          },
+          "read": {
+            "title": "Read",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "event_date",
+          "first_page",
+          "last_page",
+          "answer",
+          "read"
+        ],
+        "title": "SpotEntry",
         "type": "object"
       },
       "StageTime": {
@@ -25919,6 +26333,179 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/entries": {
+      "get": {
+        "operationId": "list_piles_v1_cases__case_id__entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pile",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "match",
+                    "possible",
+                    "always",
+                    "unreadable",
+                    "none",
+                    "unsorted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pile"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Cursor",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PileList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "List Piles",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/entries/{entry_id}/read": {
+      "post": {
+        "operationId": "read_entry_v1_cases__case_id__entries__entry_id__read_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryReadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryReadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Read Entry",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/events": {
       "get": {
         "operationId": "case_events_v1_cases__case_id__events_get",
@@ -27828,6 +28415,246 @@
         "summary": "Decide",
         "tags": [
           "understand"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/spot-check": {
+      "get": {
+        "operationId": "read_spot_check_v1_cases__case_id__focus_spot_check_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusSpotCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Read Spot Check",
+        "tags": [
+          "reader"
+        ]
+      },
+      "post": {
+        "operationId": "draw_spot_check_v1_cases__case_id__focus_spot_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusSpotCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Draw Spot Check",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/spot-check/add-word": {
+      "post": {
+        "operationId": "add_word_v1_cases__case_id__focus_spot_check_add_word_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddWordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddWordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Add Word",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/spot-check/answers/{entry_id}": {
+      "put": {
+        "operationId": "answer_spot_check_v1_cases__case_id__focus_spot_check_answers__entry_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpotAnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotAnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Answer Spot Check",
+        "tags": [
+          "reader"
         ]
       }
     },

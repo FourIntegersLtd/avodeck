@@ -556,7 +556,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | seq | Its place in the case's list of reads |
 | at / dwell_seconds | When, and how long they spent on it |
 | counts_for_citing | Whether it was the named expert's read (only those let a fact be cited) |
-| via | How the page was read: `page` (on its own screen) or `transcript` (by reading its entries, 0215) |
+| via | How the page was read: `page` (on its own screen), `transcript` (by reading its entries, 0215) or `entry` ("I've read this" on a group entry, after its picture was shown, 0233) |
 | prev_hash / hash | Links to the previous entry so any tampering is obvious |
 
 ### second_readings
@@ -694,6 +694,22 @@ A joint expert is one with two or more current instructing parties; no separate 
 | band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown), unreadable (could not be read) or none |
 | score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
 | matched | The ids of the listed words that were found (ids only, never text) |
+
+### page_pictures_served
+| Field | In plain words |
+|---|---|
+| page_id / person_id | Which page, and the person it was sent to (full size; thumbnails do not count) |
+| created_at | When it was first sent. Needed before "I've read this" on a group entry is accepted (0233) |
+
+### focus_spot_checks
+| Field | In plain words |
+|---|---|
+| focus_version_id | Which confirmed list of issues the check was made for |
+| seed | The number that chose the entries, kept so the same ones show again |
+| entry_ids | The entries drawn from the "not matched" group (ids only) |
+| answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
+| created_by | Who asked for the draw |
+| answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw) |
 
 ### instructing_party_requests
 | Field | In plain words |
