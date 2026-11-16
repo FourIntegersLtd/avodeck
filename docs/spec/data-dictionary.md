@@ -1363,6 +1363,7 @@ Decision 0039, flags `focus_filter` and `focus_ai_terms`.
 | origin | `pack` (the specialty's own list), `ai` (suggested by the model, short words only) or `expert` |
 | topic_key | The pack topic it came from, if any |
 | status | `suggested`, `accepted` or `removed`; only accepted words are used |
+| retired | True when a pack word is unticked because the expert reworded the issue (not because they unticked it); rewording back brings such a word back. Cleared by any tick or untick |
 
 ### focus_versions
 Decision 0039, flag `focus_filter`.
