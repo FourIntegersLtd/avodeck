@@ -426,7 +426,9 @@ async def test_a_quarantined_page_is_in_no_pile_and_its_entry_cannot_be_read(
     assert str(held) not in {e["id"] for e in listed["entries"]}
     refused = await client.post(f"{base(world)}/entries/{held}/read", json={"dwell_seconds": 30})
     assert refused.status_code == 404
-    assert admin.execute("select count(*) from app.page_reads where page_id = %s", (world["pages"][6],)).fetchone() == (0,)
+    assert admin.execute("select count(*) from app.page_reads where page_id = %s", (world["pages"][6],)).fetchone() == (
+        0,
+    )
 
 
 def _served_rows(admin: psycopg.Connection, page: uuid.UUID) -> Any:

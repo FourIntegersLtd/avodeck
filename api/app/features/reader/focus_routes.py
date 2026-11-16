@@ -138,7 +138,7 @@ async def read_entry(
     cur = await conn.execute(
         "select p.id, p.bundle_page_no, p.unreadable, p.image_path from app.record_entries e"
         " join app.pages p on p.id = e.page_id"
-        " where e.id = %s and e.bundle_id = (select bundle_id from app.cases where id = %s)",
+        " where e.id = %s and e.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined",
         (entry_id, case_id),
     )
     row = await cur.fetchone()

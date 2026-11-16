@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
+import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -132,6 +133,18 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const focused = useFlag("focus_filter");
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
   const matched = useMatchMarks(caseId, pageNo, read);
+  // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
+  const [pictureHere, setPictureHere] = useState(false);
+  useEffect(() => {
+    setPictureHere(false);
+    if (!entryId) return;
+    let live = true;
+    const done = () => live && setPictureHere(true);
+    pageImage(caseId, pageNo).then(done, done);
+    return () => {
+      live = false;
+    };
+  }, [caseId, pageNo, entryId]);
   const [facts, setFacts] = useState<Fact[] | null>(null);
   const [counts, setCounts] = useState<{ done: number; total: number; highlights: Schemas["Highlight"][] }>({ done: 0, total: 0, highlights: [] });
   const [reassigned, setReassigned] = useState(false);
@@ -213,15 +226,21 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [moving, setMoving] = useState<MoveDraft | null>(null);
 
   async function markRead() {
-    if (busy || read) return;
+    if (busy || read || (entryId && !pictureHere)) return;
     setBusy(true);
     setNotice(null);
     try {
       const dwell_seconds = Math.max(0, Math.round((Date.now() - opened.current) / 1000));
+      const readPage = () => unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: caseId, page_no: pageNo } }, body: { dwell_seconds } }));
       if (entryId) {
-        await unwrap(api.POST("/v1/cases/{case_id}/entries/{entry_id}/read", { params: { path: { case_id: caseId, entry_id: entryId } }, body: { dwell_seconds } }));
+        try {
+          await unwrap(api.POST("/v1/cases/{case_id}/entries/{entry_id}/read", { params: { path: { case_id: caseId, entry_id: entryId } }, body: { dwell_seconds } }));
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+          await readPage(); // the entry was replaced after the sorting (split): the page can still be read
+        }
       } else {
-        await unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: caseId, page_no: pageNo } }, body: { dwell_seconds } }));
+        await readPage();
       }
       setRead(true);
       noteRead(caseId, pageNo);
@@ -974,7 +993,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             {w("read.next")}
           </Button>
         ) : (
-          <Button disabled={busy} onClick={() => void markRead()}>
+          <Button disabled={busy || (entryId !== null && !pictureHere)} onClick={() => void markRead()}>
             <TickIcon />
             {w(entryId ? "piles.read" : "read.mark_read")}
           </Button>

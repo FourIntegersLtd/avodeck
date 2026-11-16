@@ -173,7 +173,7 @@ async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, version: int | 
     cur = await conn.execute(
         "select s.entry_id, s.band, s.score, s.matched from app.entry_focus_scores s"
         " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
-        " where s.case_id = %s and s.focus_version_id = %s order by p.bundle_page_no, e.first_n",
+        " where s.case_id = %s and s.focus_version_id = %s and not p.quarantined order by p.bundle_page_no, e.first_n",
         (case_id, found.id),
     )
     rows: list[EntryPile] = []
