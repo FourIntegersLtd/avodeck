@@ -12,6 +12,7 @@ is never edited, so a later change is a new version (state-machines.md).
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -21,6 +22,7 @@ import pytest
 
 from app.core.contracts.focus import SCORE_FOCUS, accepted_terms, current_focus_version
 from app.core.jobs import registry
+from app.features.setup import focus
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
     crypto,
@@ -183,3 +185,29 @@ async def test_only_the_named_expert_confirms(
         client = await client_for(world[person])
         assert (await client.post(url(world, "focus/confirm"))).status_code == status, person
     assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (0,)
+
+
+async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    focus_on: None,
+    admin: psycopg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two confirms (a double tap, or two tabs) both read 'no version yet'; the second must not fail with a server
+    error when the first wins. It is told nothing changed."""
+    add_focus_issue(admin, world["case"], origin="expert", text="Whether the follow-up was arranged")
+    real = focus.add_pack_terms
+
+    async def slow(*args: Any, **kwargs: Any) -> int:
+        await asyncio.sleep(0.2)  # every request is past its first read before any of them records its version
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(focus, "add_pack_terms", slow)
+    client = await client_for(world["expert"])
+    done = await asyncio.gather(*(client.post(url(world, "focus/confirm")) for _ in range(4)))
+    assert [d.status_code for d in done] == [200, 200, 200, 200]
+    assert sorted(d.json()["changed"] for d in done) == [False, False, False, True]
+    assert {d.json()["version"] for d in done} == {1}
+    versions = admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert versions == (1,)

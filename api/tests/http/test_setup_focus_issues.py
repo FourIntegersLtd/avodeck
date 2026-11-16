@@ -47,7 +47,8 @@ from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures an
 )
 from tests.support.ai import cell
 from tests.support.db import ClientFor
-from tests.support.focus import add_focus_issue
+from tests.support.focus import add_focus_issue, add_focus_term
+from tests.support.packs import LAUNCH
 
 pytestmark = pytest.mark.anyio
 
@@ -100,6 +101,46 @@ async def test_the_letter_gives_its_issues_in_its_own_words(
     assert not [i for i in IDENTIFIERS if any(i in r.text for r in model.requests)]
     # a retry of the job does not ask the model again for a letter that was read
     assert len(issue_rows(admin, world)) == 2
+
+
+@pytest.mark.parametrize("scope", ["person", "organisation"])
+async def test_a_flag_set_for_the_expert_or_their_organisation_runs_the_issues_step_in_the_worker(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    seed: Any,
+    admin: psycopg.Connection,
+    scope: str,
+) -> None:
+    """The routes show the Issues step for the signed-in person's flag; the job reads the same flag for the case's
+    named expert, so a flag that is not cell-wide still finds the issues."""
+    org = admin.execute("select organisation_id from app.cases where id = %s", (world["case"],)).fetchone()
+    assert org is not None
+    seed.flag("focus_filter", scope, world["expert"] if scope == "person" else org[0])
+    client = await client_for(world["expert"])
+    await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
+    added = await add_letter(client, world)
+    await run_job(worker_db, world, added["job_id"])
+    got = (await client.get(url(world, "focus"))).json()
+    assert [i["text_verbatim"] for i in got["issues"]] == ISSUES
+    assert len(model.requests) == 2
+
+
+async def test_a_flag_set_for_someone_else_does_not_run_the_issues_step(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    seed: Any,
+    admin: psycopg.Connection,
+) -> None:
+    seed.flag("focus_filter", "person", world["assistant"])  # not the named expert
+    client = await client_for(world["expert"])
+    await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
+    added = await add_letter(client, world)
+    await run_job(worker_db, world, added["job_id"])
+    assert len(model.requests) == 1 and issue_rows(admin, world) == []
 
 
 async def test_with_the_flag_off_the_letter_is_read_for_questions_only(
@@ -281,3 +322,45 @@ async def test_only_the_named_expert_changes_issues_and_only_people_on_the_case_
     assert (await outsider.patch(path, json={"confirm": True}, headers={"if-match": '"1"'})).status_code == 404
     row = admin.execute("select status from app.focus_issues where id = %s", (issue,)).fetchone()
     assert row == ("suggested",)
+
+
+TOPIC_A, TOPIC_B = LAUNCH.raw("specialty", "focus_topics.yaml")["topics"][:2]
+
+
+def _words(topic: dict[str, Any]) -> list[str]:
+    return list(dict.fromkeys(str(t) for t in topic["terms"]))
+
+
+async def test_rewording_an_issue_swaps_the_pack_words_for_the_new_wording(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """The pack's words for the old wording go back to unticked, so confirming does not search for them; the
+    new wording's words come in; the expert's own and the model's ticked words stay as they were."""
+    client = await client_for(world["expert"])
+    first = (
+        await client.post(url(world, "focus/issues"), json={"text": f"Whether {TOPIC_A['triggers'][0]} was seen"})
+    ).json()
+    issue = uuid.UUID(first["id"])
+    add_focus_term(admin, world["case"], issue, "my own word", origin="expert")
+    add_focus_term(admin, world["case"], issue, "model word", origin="ai", status="accepted")
+    kept_by_b = {w.lower() for w in _words(TOPIC_B)}
+    only_a = [w for w in _words(TOPIC_A) if w.lower() not in kept_by_b]
+    assert only_a, "the two topics share every word; the test needs two different topics"
+    got = await client.get(url(world, "focus"))
+    version = next(i for i in got.json()["issues"] if i["id"] == first["id"])["version"]
+    wording = f"Whether {TOPIC_B['triggers'][0]} was seen"
+    patched = await client.patch(
+        url(world, f"focus/issues/{issue}"), json={"text": wording}, headers={"if-match": f'"{version}"'}
+    )
+    assert patched.status_code == 200
+    by_word = {t["term"].lower(): t for t in patched.json()["terms"]}
+    assert all(by_word[w.lower()]["ticked"] is False and by_word[w.lower()]["status"] == "removed" for w in only_a)
+    assert all(by_word[w.lower()]["ticked"] is True for w in _words(TOPIC_B))
+    assert by_word["my own word"]["ticked"] is True and by_word["model word"]["ticked"] is True
+    done = await client.post(url(world, "focus/confirm"))
+    assert done.status_code == 200
+    snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert snapshot is not None
+    confirmed = {t["term"].lower() for t in snapshot[0]["terms"]}
+    assert not confirmed & {w.lower() for w in only_a}
+    assert confirmed >= {w.lower() for w in _words(TOPIC_B)} | {"my own word", "model word"}

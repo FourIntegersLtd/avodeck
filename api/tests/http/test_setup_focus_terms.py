@@ -20,7 +20,7 @@ import pytest
 
 from app.core.ai.kit import AiKit
 from app.core.crypto import CaseCrypto
-from app.core.packs import default_library
+from app.core.packs import default_library, load_library
 from app.core.storage import CaseFileStorage
 from app.features.setup.services import SetupServices, configure
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
@@ -35,7 +35,7 @@ from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures an
 from tests.support.ai import ScriptedBedrock, cell, response
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_issue, add_focus_term
-from tests.support.packs import LAUNCH
+from tests.support.packs import BOTH, FIXTURE_ROOT, LAUNCH, LAUNCH_ROOT, Combo
 
 pytestmark = pytest.mark.anyio
 
@@ -261,3 +261,101 @@ async def test_only_the_named_expert_asks_for_suggested_words(
         sent = await client.post(url(world, "focus/suggest-terms"), json={"issue_id": str(issue)})
         assert sent.status_code == status, person
     assert bedrock.requests == []
+
+
+# --- every change to a word is recorded (the same audit trail issue changes have) ---------------------------------
+
+
+def term_audits(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> list[str]:
+    rows = admin.execute(
+        "select target from app.audit_log where case_id = %s and action = 'focus.term_changed' order by seq",
+        (world["case"],),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+async def test_adding_ticking_and_bringing_back_a_word_are_each_recorded(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    client = await client_for(world["expert"])
+    issue = add_focus_issue(admin, world["case"], origin="expert", text=UNCOVERED)
+    gone = add_focus_term(admin, world["case"], issue, "colonoscopy", origin="expert", status="removed")
+    base = url(world, f"focus/issues/{issue}/terms")
+    added = (await client.post(base, json={"term": "weight loss"})).json()
+    assert len(term_audits(admin, world)) == 1
+    assert (await client.post(base, json={"term": "Weight Loss"})).status_code == 409  # refused: nothing changed
+    path = url(world, f"focus/terms/{added['id']}")
+    await client.patch(path, json={"ticked": False}, headers={"if-match": '"1"'})
+    await client.patch(path, json={"ticked": False}, headers={"if-match": '"2"'})  # already unticked: no change
+    await client.patch(path, json={"ticked": True}, headers={"if-match": '"2"'})
+    assert (await client.post(base, json={"term": "Colonoscopy"})).status_code == 201  # a removed word returns
+    audits = term_audits(admin, world)
+    assert audits == [f"focus_term:{added['id']}"] * 3 + [f"focus_term:{gone}"]
+    assert not [a for a in audits if "weight" in a.lower() or "colonoscopy" in a.lower()]  # ids only (rule 6)
+
+
+async def test_a_stale_tick_is_refused_and_not_recorded(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    client = await client_for(world["expert"])
+    issue = add_focus_issue(admin, world["case"], origin="expert", text=UNCOVERED)
+    term = add_focus_term(admin, world["case"], issue, "a word", origin="expert")
+    path = url(world, f"focus/terms/{term}")
+    assert (await client.patch(path, json={"ticked": False}, headers={"if-match": '"9"'})).status_code == 412
+    assert term_audits(admin, world) == []
+
+
+async def test_suggested_words_are_recorded_once_and_a_failed_ask_is_not(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    ai_terms_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    admin: psycopg.Connection,
+) -> None:
+    issue = add_focus_issue(admin, world["case"], origin="expert", text=UNCOVERED)
+    client = await client_for(world["expert"])
+    serve(storage, crypto, [response({"terms": ["bowel symptoms", "colonoscopy"]})])
+    assert (await client.post(url(world, "focus/suggest-terms"), json={"issue_id": str(issue)})).status_code == 200
+    assert term_audits(admin, world) == [f"focus_issue:{issue}"]  # one entry for the ask, no words in it
+    serve(storage, crypto, [response({"terms": "not a list"})])
+    assert (await client.post(url(world, "focus/suggest-terms"), json={"issue_id": str(issue)})).json()["unavailable"]
+    assert len(term_audits(admin, world)) == 1
+
+
+# --- T-06c carries the case's own pack wording, not words fixed in the template (rule 11) ---------------------------
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)
+async def test_the_related_words_request_carries_the_cases_pack_wording(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    ai_terms_on: None,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    admin: psycopg.Connection,
+    seed: Any,
+    combo: Combo,
+) -> None:
+    bedrock = ScriptedBedrock([response({"terms": ["a word"]})])
+    configure(
+        SetupServices(
+            kit=AiKit(cell(), bedrock),
+            ocr=None,
+            storage=storage,
+            crypto=crypto,
+            packs=load_library(LAUNCH_ROOT, FIXTURE_ROOT),
+        )
+    )
+    org = admin.execute("select organisation_id from app.cases where id = %s", (world["case"],)).fetchone()
+    assert org is not None
+    case = world["case"] if combo is LAUNCH else seed.case(org[0], world["expert"], status="active")
+    issue = add_focus_issue(admin, case, origin="expert", text=UNCOVERED)
+    client = await client_for(world["expert"])
+    sent = await client.post(f"/v1/cases/{case}/focus/suggest-terms", json={"issue_id": str(issue)})
+    assert sent.status_code == 200
+    written = combo.raw("specialty", "focus_topics.yaml")["search_words"]
+    assert dict(bedrock.requests[0].context["search_words"]) == {
+        "records": written["records"],
+        "kinds": written["kinds"],
+    }

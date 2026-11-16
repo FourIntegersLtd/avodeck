@@ -63,6 +63,19 @@ def test_the_prompts_ask_for_no_opinion_and_no_prose() -> None:
 
 
 @pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)
+def test_the_related_words_prompt_names_no_pack_wording_and_points_at_the_context(combo: Combo) -> None:
+    """Rule 11: what the records are and what kinds of word they use are the pack's (`search_words`), never the
+    template's."""
+    _, body = ai_tasks.prompt("t06c")
+    written = combo.raw("specialty", "focus_topics.yaml")["search_words"]
+    for phrase in (written["records"], written["kinds"]):
+        assert phrase.lower() not in body.lower()
+    assert "search_words" in body
+    for word in ("patient", "symptom", "treatment", "referral"):
+        assert word not in body.lower()
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)
 def test_pack_words_for_an_issue_come_from_the_topics_its_wording_triggers(
     library: packs.PackLibrary, combo: Combo
 ) -> None:
