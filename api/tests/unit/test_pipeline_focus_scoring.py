@@ -26,7 +26,9 @@ from tests.support.packs import FIXTURE, LAUNCH, Combo
 
 ISSUE = uuid.uuid4()
 PAGE = uuid.uuid4()
-RULES = focus.Rules(always_kinds=frozenset({"letter"}), always_source_types=frozenset({"letters"}), min_ocr_confidence=0.6)
+RULES = focus.Rules(
+    always_kinds=frozenset({"letter"}), always_source_types=frozenset({"letters"}), min_ocr_confidence=0.6
+)
 
 
 def term(text: str, *, abbreviations: tuple[str, ...] = (), fact_kinds: tuple[str, ...] = ()) -> AcceptedTerm:
@@ -96,7 +98,13 @@ def test_a_term_matches_only_as_a_whole_word_in_any_case_with_punctuation_around
 
 def test_a_term_of_several_words_matches_those_words_in_a_row_and_records_their_word_ids() -> None:
     needle = term("chest pain")
-    scored = focus.score_entry(entry("Seen with chest pain today", ), [needle], RULES)
+    scored = focus.score_entry(
+        entry(
+            "Seen with chest pain today",
+        ),
+        [needle],
+        RULES,
+    )
     assert scored.band == "match"
     assert scored.matched == (focus.Hit(term_id=needle.id, page_id=PAGE, word_ids=("w3", "w4")),)
     assert band("pain in the chest", needle) == "none"
@@ -256,7 +264,7 @@ def test_one_question_per_issue_is_the_issues_terms_in_order() -> None:
     other = uuid.uuid4()
     terms = [
         term("alpha"),
-        dataclasses.replace(term("beta"), issue_id=other),
+        term("beta").model_copy(update={"issue_id": other}),
         term("gamma", abbreviations=("GG",)),
     ]
     assert focus.issue_queries(terms) == {ISSUE: "alpha, gamma", other: "beta"}

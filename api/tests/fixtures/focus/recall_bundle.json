@@ -72,7 +72,7 @@
     {"id": "d05", "kind": "appointment_booking", "text": "Booked for a review with the practice nurse on Thursday morning.", "fact_kinds": [], "expect": []},
     {"id": "d06", "kind": "administrative_task", "text": "Fit note printed and posted to the patient.", "fact_kinds": ["task"], "expect": []},
     {"id": "d07", "kind": "consultation", "text": "Sore knee after gardening, advised rest and ibuprofen gel.", "fact_kinds": ["consultation"], "expect": []},
-    {"id": "d08", "kind": "consultation", "text": "Hay fever worse this spring, started a daily antihistamine.", "fact_kinds": ["consultation", "prescription"], "expect": []},
+    {"id": "d08", "kind": "consultation", "text": "Hay fever worse this spring, started a daily antihistamine.", "fact_kinds": ["consultation", "prescription"], "expect": [], "confuser": true},
     {"id": "d09", "kind": "registration", "text": "Registered with the practice, new patient check booked.", "fact_kinds": [], "expect": []},
     {"id": "d10", "kind": "consultation", "text": "Ear wax, syringing advised, hearing otherwise normal.", "fact_kinds": ["consultation"], "expect": []},
     {"id": "d11", "kind": "consultation", "text": "Verruca on the left foot, salicylic acid advised.", "fact_kinds": ["consultation"], "expect": []},

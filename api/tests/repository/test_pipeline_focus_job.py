@@ -1,6 +1,6 @@
 """Slice A: the `score_focus` job sorts each record entry into a pile for the confirmed focus (decision 0039).
 
-- It runs only while the `focus_filter` flag is on and the case has a confirmed focus version; otherwise it writes nothing.
+- It runs only while the `focus_filter` flag is on and the case has a confirmed focus version; else it writes nothing.
 - It reads each entry's words (decrypted in the worker), scores them with `pipeline/focus.py` and stores one row per
   (entry, version): the band, a score and the ids of the words found. Never text (rule 6). Rerunning changes nothing
   but what changed; a new version scores again beside the old one.
@@ -138,7 +138,9 @@ async def run(h: Any) -> None:
     assert set((await h.drain()).values()) == {"done"}
 
 
-def stored(admin: psycopg.Connection, case: uuid.UUID, version: uuid.UUID | None = None) -> dict[uuid.UUID, tuple[Any, ...]]:
+def stored(
+    admin: psycopg.Connection, case: uuid.UUID, version: uuid.UUID | None = None
+) -> dict[uuid.UUID, tuple[Any, ...]]:
     rows = admin.execute(
         "select entry_id, band, score, matched, focus_version_id from app.entry_focus_scores where case_id = %s"
         " and (%s::uuid is null or focus_version_id = %s)",
@@ -177,7 +179,12 @@ def open_harness(
 
 @pytest.mark.usefixtures("focus_on")
 async def test_each_entry_lands_in_its_pile_and_the_row_holds_ids_and_no_text(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         rows = Rows(admin, seed, h)
@@ -205,7 +212,12 @@ async def test_each_entry_lands_in_its_pile_and_the_row_holds_ids_and_no_text(
 
 @pytest.mark.usefixtures("focus_on")
 async def test_an_unreadable_entry_keeps_the_words_that_were_found_in_it(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         rows = Rows(admin, seed, h)
@@ -217,7 +229,12 @@ async def test_an_unreadable_entry_keeps_the_words_that_were_found_in_it(
 
 
 async def test_the_job_writes_nothing_while_the_flag_is_off(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         await Rows(admin, seed, h).entry("chest pain")
@@ -228,7 +245,12 @@ async def test_the_job_writes_nothing_while_the_flag_is_off(
 
 @pytest.mark.usefixtures("focus_on")
 async def test_the_job_writes_nothing_for_a_case_with_no_confirmed_focus(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         await Rows(admin, seed, h).entry("chest pain")
@@ -238,7 +260,12 @@ async def test_the_job_writes_nothing_for_a_case_with_no_confirmed_focus(
 
 @pytest.mark.usefixtures("focus_on")
 async def test_running_again_updates_the_rows_in_place(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         rows = Rows(admin, seed, h)
@@ -249,8 +276,11 @@ async def test_running_again_updates_the_rows_in_place(
         assert first[faint][0] == "unreadable"
         await run(h)
         assert stored(admin, h.case_id) == first, "nothing changed, so nothing changes"
-        admin.execute("update app.pages set ocr_confidence = 0.9 where bundle_id = (select bundle_id from app.cases"
-                      " where id = %s)", (h.case_id,))
+        admin.execute(
+            "update app.pages set ocr_confidence = 0.9 where bundle_id = (select bundle_id from app.cases"
+            " where id = %s)",
+            (h.case_id,),
+        )
         await run(h)
         again = stored(admin, h.case_id)
         assert len(again) == 1 and again[faint][0] == "none"
@@ -258,7 +288,12 @@ async def test_running_again_updates_the_rows_in_place(
 
 @pytest.mark.usefixtures("focus_on")
 async def test_a_new_version_is_scored_beside_the_old_one(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         entry, _ = await Rows(admin, seed, h).entry("Seen with chest pain today")
@@ -278,7 +313,12 @@ async def test_a_new_version_is_scored_beside_the_old_one(
 
 @pytest.mark.usefixtures("focus_on")
 async def test_the_piles_are_counted_for_people_who_may_see_the_case_only(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         rows = Rows(admin, seed, h)
@@ -331,7 +371,12 @@ async def test_a_similar_page_is_possible_only_when_the_embedder_and_the_vector_
 
 @pytest.mark.usefixtures("focus_on")
 async def test_confirming_a_focus_queues_one_scoring_job(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         version = add_focus_version(admin, h.case_id, 1, h.expert, snapshot("zebra"))
@@ -343,7 +388,12 @@ async def test_confirming_a_focus_queues_one_scoring_job(
 
 
 async def test_nothing_is_queued_while_the_flag_is_off(
-    admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         version = add_focus_version(admin, h.case_id, 1, h.expert, snapshot("zebra"))
@@ -361,7 +411,13 @@ def bundle_for(h: Any) -> Any:
 
 @pytest.mark.usefixtures("focus_on")
 async def test_finishing_a_bundle_scores_its_entries_when_the_case_has_a_confirmed_focus(
-    tmp_path: Any, admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    tmp_path: Any,
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     document, bedrock = bundle_for(None)
     async with await opened(tmp_path, bedrock, admin, api_db, worker_dsn, auth_env, seed, storage) as h:
@@ -376,7 +432,13 @@ async def test_finishing_a_bundle_scores_its_entries_when_the_case_has_a_confirm
 
 @pytest.mark.usefixtures("focus_on")
 async def test_a_bundle_with_no_confirmed_focus_queues_no_scoring(
-    tmp_path: Any, admin: psycopg.Connection, api_db: Database, worker_dsn: str, auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage
+    tmp_path: Any,
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
 ) -> None:
     document, bedrock = bundle_for(None)
     async with await opened(tmp_path, bedrock, admin, api_db, worker_dsn, auth_env, seed, storage) as h:
@@ -412,5 +474,7 @@ async def test_a_failure_to_queue_scoring_never_fails_the_bundle_and_logs_no_tex
         with caplog.at_level(logging.DEBUG):
             await h.upload(document)
             assert set((await h.drain()).values()) == {"done"}
-        assert "score_focus" not in [r[0] for r in admin.execute("select kind from app.jobs where case_id = %s", (h.case_id,))]
+        assert "score_focus" not in [
+            r[0] for r in admin.execute("select kind from app.jobs where case_id = %s", (h.case_id,))
+        ]
         assert "chest pain" not in caplog.text and "nurse" not in caplog.text

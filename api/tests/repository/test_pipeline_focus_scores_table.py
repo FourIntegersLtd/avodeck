@@ -147,7 +147,9 @@ def test_the_worker_writes_only_inside_a_job_on_the_same_case(
             conn.execute(insert, (w["entry"], w["case"], w["version"]))  # a job on another case
         conn.execute("select set_config('app.job_case_id', %s, false)", (str(w["case"]),))
         conn.execute(insert, (w["entry"], w["case"], w["version"]))
-        conn.execute("update app.entry_focus_scores set band = 'possible', score = 0.7 where case_id = %s", (w["case"],))
+        conn.execute(
+            "update app.entry_focus_scores set band = 'possible', score = 0.7 where case_id = %s", (w["case"],)
+        )
     assert admin.execute("select band from app.entry_focus_scores where case_id = %s", (w["case"],)).fetchone() == (
         "possible",
     )
@@ -184,7 +186,5 @@ def test_deleting_the_case_leaves_no_scores(admin: psycopg.Connection, worker_ds
 
 
 def test_the_scoring_job_needs_the_read_action_and_is_a_bulk_kind(admin: psycopg.Connection) -> None:
-    row = admin.execute(
-        "select action, interactive from app.job_kind_actions where kind = 'score_focus'"
-    ).fetchone()
+    row = admin.execute("select action, interactive from app.job_kind_actions where kind = 'score_focus'").fetchone()
     assert row == ("page.read", False)
