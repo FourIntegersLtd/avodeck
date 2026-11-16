@@ -13789,7 +13789,8 @@
               "possible",
               "always",
               "unreadable",
-              "none"
+              "none",
+              "unsorted"
             ],
             "title": "Band",
             "type": "string"
@@ -13892,6 +13893,7 @@
               "idle",
               "scoring",
               "failed",
+              "partial",
               "ready"
             ],
             "title": "Status",
@@ -18826,6 +18828,10 @@
           "last_page": {
             "title": "Last Page",
             "type": "integer"
+          },
+          "read": {
+            "title": "Read",
+            "type": "boolean"
           }
         },
         "required": [
@@ -18834,7 +18840,8 @@
           "event_date",
           "first_page",
           "last_page",
-          "answer"
+          "answer",
+          "read"
         ],
         "title": "SpotEntry",
         "type": "object"
@@ -26352,7 +26359,8 @@
                     "possible",
                     "always",
                     "unreadable",
-                    "none"
+                    "none",
+                    "unsorted"
                   ],
                   "type": "string"
                 },

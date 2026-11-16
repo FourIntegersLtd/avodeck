@@ -10471,7 +10471,7 @@ export interface components {
              * Band
              * @enum {string}
              */
-            band: "match" | "possible" | "always" | "unreadable" | "none";
+            band: "match" | "possible" | "always" | "unreadable" | "none" | "unsorted";
             /** Event Date */
             event_date: string | null;
             /** First Page */
@@ -10506,7 +10506,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "none" | "idle" | "scoring" | "failed" | "ready";
+            status: "none" | "idle" | "scoring" | "failed" | "partial" | "ready";
             /** Terms */
             terms: components["schemas"]["FocusTermOut"][];
         };
@@ -12301,6 +12301,8 @@ export interface components {
             kind: string;
             /** Last Page */
             last_page: number;
+            /** Read */
+            read: boolean;
         };
         /** StageTime */
         StageTime: {
@@ -16051,7 +16053,7 @@ export interface operations {
     list_piles_v1_cases__case_id__entries_get: {
         parameters: {
             query?: {
-                pile?: ("match" | "possible" | "always" | "unreadable" | "none") | null;
+                pile?: ("match" | "possible" | "always" | "unreadable" | "none" | "unsorted") | null;
                 cursor?: number;
                 limit?: number;
             };
