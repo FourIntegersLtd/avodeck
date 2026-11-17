@@ -12,6 +12,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
+import anyio
 import psycopg
 import pytest
 from fastapi import FastAPI
@@ -249,6 +250,47 @@ async def test_signing_still_goes_through_when_nothing_about_the_scope_changed(
     await passed_check(seed, admin, aconn, world, reads, storage, steps)
     resp = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)
     assert resp.status_code == 200, resp.text
+
+
+async def test_a_focus_version_confirmed_while_signing_waits_cannot_be_sealed_over(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    storage: CaseFileStorage,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    """Confirm holds `focus_confirm:<case>` while it records a version; sign takes the same lock before it re-checks,
+    so it waits for that confirm and then sees the new version instead of sealing over the old one."""
+    first = await passed_check(seed, admin, aconn, world, reads, storage, steps)
+    row = admin.execute("select snapshot from app.focus_versions where id = %s", (first,)).fetchone()
+    assert row is not None
+    snapshot = row[0]
+    snapshot["terms"].append(
+        {"id": str(uuid.uuid4()), "issue_id": snapshot["issues"][0]["id"], "term": "creatinine", "pack_topic_key": None}
+    )
+    client = await client_for(world.expert)
+    results: list[Any] = []
+
+    async def sign() -> None:
+        results.append(await client.post(world.url("report/sign"), json=SIGN))
+
+    async with anyio.create_task_group() as tg:
+        async with aconn.transaction():
+            await aconn.execute(
+                "select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (world.case,)
+            )
+            tg.start_soon(sign)
+            await anyio.sleep(1.0)
+            assert results == []  # sign is waiting for the confirm, not racing it
+            add_focus_version(admin, world.case, 2, world.expert, json.loads(json.dumps(snapshot)))
+        # the confirm's transaction ends here, releasing the lock
+    assert len(results) == 1
+    assert results[0].status_code == 409 and code(results[0]) == "final_check_needed", results[0].text
+    assert unsigned(admin, world)
 
 
 # a sealed report shows exactly the appendix it was sealed with ---------------------------------------------------
