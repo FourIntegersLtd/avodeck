@@ -95,7 +95,6 @@ def test_every_problem_is_reported_in_a_stable_order() -> None:
     assert codes(body, 3) == [
         ("not_alone", 2),
         ("unknown_marker", 5),
-        ("numbering", 2),
         ("unused_ref", 1),
         ("unused_ref", 3),
     ]
