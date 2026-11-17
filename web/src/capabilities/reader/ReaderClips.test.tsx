@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
+import { unwrap } from "../../foundation/platform-client";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetView } from "./viewer";
 import { forgetClipImages } from "./clips";
@@ -12,15 +13,33 @@ import { CASE_ID } from "./testData";
 import { mockReader, withPointerEvents } from "./testing";
 import "./index";
 
-beforeEach(() => {
+beforeEach(async () => {
   withPointerEvents();
   forgetPages();
   forgetView();
   forgetClipImages();
+  await Promise.resolve(); // the release of the last test's pictures settles before this test's mock is counted
+  await Promise.resolve();
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:clip"), revokeObjectURL: vi.fn() }));
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 0, top: 0, width: 1000, height: 2000, right: 1000, bottom: 2000, x: 0, y: 0, toJSON: () => ({}) }));
 });
 afterEach(() => vi.restoreAllMocks());
+
+/** Every picture gets its own object URL, so a clip picture's release can be told from the page's. */
+function uniqueUrls() {
+  let n = 0;
+  vi.mocked(URL.createObjectURL).mockImplementation(() => `blob:picture-${++n}`);
+}
+
+/** The object URL of the first clip picture on the tray, once it has arrived. */
+async function thumbUrl(): Promise<string> {
+  let url = "";
+  await waitFor(() => {
+    url = screen.getByRole("img", { name: "Clip from page 118" }).getAttribute("src") ?? "";
+    expect(url).not.toBe("");
+  });
+  return url;
+}
 
 const PATH = `/cases/${CASE_ID}/read/118`;
 const clip = (n: number, page: number, label = ""): Schemas["ClipOut"] => ({
@@ -101,6 +120,59 @@ describe.each([
     expect(parseFloat(mark.style.top)).toBeCloseTo(10, 6);
     expect(parseFloat(mark.style.width)).toBeCloseTo(20, 6);
     expect(parseFloat(mark.style.height)).toBeCloseTo(50, 6);
+  });
+
+  test("leaving the case releases the clip pictures", async () => {
+    uniqueUrls();
+    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    const { unmount } = renderAt(PATH);
+    const url = await thumbUrl();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(url);
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+  });
+
+  test("the session ending releases the clip pictures", async () => {
+    uniqueUrls();
+    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    renderAt(PATH);
+    const url = await thumbUrl();
+    const ended = { response: new Response(null, { status: 401 }), error: { error: { code: "session_expired" } } };
+    await unwrap(Promise.resolve(ended)).catch(() => undefined);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+  });
+
+  test("the tray asks for the list again when the window gets focus back", async () => {
+    const api = mockReader(pack, { flags: { clips: true } });
+    renderAt(PATH);
+    await screen.findByRole("region", { name: "Clips" });
+    const before = api.clipLists;
+    fireEvent.focus(window);
+    await waitFor(() => expect(api.clipLists).toBe(before + 1));
+  });
+
+  test("the tray asks again when the tab becomes visible, and not when it is hidden", async () => {
+    const api = mockReader(pack, { flags: { clips: true } });
+    renderAt(PATH);
+    await screen.findByRole("region", { name: "Clips" });
+    const before = api.clipLists;
+    const state = vi.spyOn(document, "visibilityState", "get");
+    state.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    state.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(api.clipLists).toBe(before + 1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.clipLists).toBe(before + 1);
+  });
+
+  test("with the flag off, coming back to the window asks nothing", async () => {
+    const api = mockReader(pack, {});
+    renderAt(PATH);
+    await screen.findByRole("toolbar", { name: "Page view" });
+    fireEvent.focus(window);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.clipLists).toBe(0);
   });
 
   test("saving a clip does not mark the page as read", async () => {
