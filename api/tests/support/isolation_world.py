@@ -24,7 +24,7 @@ from tests.support.seed import Seed
 ORG_ROLES = ("owner", "admin", "expert", "assistant", "viewer")
 # Flags in front of the staff-only routes (`routes_support.py` custody transfers; `core/routes/support.py` job resume
 # and requeue) and of the focused-review routes (`features/reader/focus_routes.py`, decision 0039: 404 while off).
-SUPPORT_FLAGS = ("support_custody_transfer", "support_job_resume", "support_job_requeue", "focus_filter")
+SUPPORT_FLAGS = ("support_custody_transfer", "support_job_resume", "support_job_requeue", "focus_filter", "clips")
 
 
 @dataclass(frozen=True)
@@ -113,6 +113,7 @@ KINDS_SOUGHT: dict[str, str] = {
     "instruction_version": "select id from app.instruction_versions where case_id = %(case)s limit 1",
     "focus_issue": "select id from app.focus_issues where case_id = %(case)s limit 1",
     "focus_term": "select id from app.focus_terms where case_id = %(case)s limit 1",
+    "clip": "select id from app.clips where case_id = %(case)s limit 1",
     "entry": f"select id from app.record_entries where bundle_id = {_bundle(uuid.UUID(int=0))} order by created_at limit 1",  # noqa: E501
 }
 
@@ -265,7 +266,7 @@ def build_isolation_world(admin: psycopg.Connection, seed: Seed) -> IsolationWor
     seed.support_staff(staff)
     # The staff routes sit behind a feature flag that answers 404 while it is off. With the flag on for everyone
     # who is tested, a 404 for a non-staff person can only come from the staff check.
-    # The issues in play (`focus_filter`) answer 404 while the flag is off, so it is on too.
+    # The issues in play (`focus_filter`) and the clips (`clips`) answer 404 while the flag is off, so both are on too.
     for person in (*victim.people.values(), *attacker.people.values(), outsider, staff):
         for key in SUPPORT_FLAGS:
             seed.flag(key, "person", person)

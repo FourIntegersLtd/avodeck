@@ -54,6 +54,7 @@ _KIND_BY_SEGMENT: dict[tuple[str, str], str] = {
     ("assumptions", "assumption_id"): "assumption",
     ("issues", "issue_id"): "focus_issue",
     ("terms", "term_id"): "focus_term",
+    ("clips", "clip_id"): "clip",
     ("court-bundles", "bundle_id"): "court_bundle",
     ("concordance", "row_id"): "concordance",
     ("expert-meetings", "meeting_id"): "meeting",
