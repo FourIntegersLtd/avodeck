@@ -315,3 +315,65 @@ async def test_a_signed_report_not_yet_served_keeps_its_sealed_appendix_when_the
     admin.execute("delete from app.feature_flags where id = %s", (flag,))
 
     assert await shown(client_for, world) == (True, True, sealed)
+
+
+# the appendix counts truthfully ---------------------------------------------------------------------------------
+
+
+async def scope_text(client_for: ClientFor, world: World) -> list[str]:
+    return (await shown(client_for, world))[2]
+
+
+async def test_a_page_read_through_an_entry_and_later_page_by_page_counts_as_read_in_full(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    page = seed.page(world.case, world.document, 4)
+    reads.rows.add((world.case, page, 4, world.expert))
+    read_via_entry(admin, world.case, page, world.expert)
+    admin.execute(
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via) values (%s, %s, %s, 20, 'page')",
+        (world.case, page, world.expert),
+    )
+    confirm_focus(admin, world.case, world.expert)
+    await steps["build"]()
+
+    assert (await scope_text(client_for, world))[0] == "I received 4 pages and read all of them in full."
+
+
+@pytest.mark.parametrize("unopened", [False, True], ids=["all_read", "some_unopened"])
+async def test_the_appendix_states_the_pages_received_and_the_pages_set_aside(
+    unopened: bool,
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    copy = seed.page(world.case, world.document, 4)
+    admin.execute("update app.pages set quarantined = true where id = %s", (copy,))
+    if unopened:
+        seed.page(world.case, world.document, 5)
+    confirm_focus(admin, world.case, world.expert)
+    await steps["build"]()
+
+    head = (await scope_text(client_for, world))[0]
+    aside = "Set aside (copies, removed or replaced) and not counted below: 1 page."
+    if unopened:
+        assert head == (
+            f"I received 5 pages. {aside} I read 3 pages in full. I did not open 1 page; its page number is listed"
+            " at the end of this appendix."
+        )
+    else:
+        assert head == f"I received 4 pages. {aside} I read in full every page that was not set aside."
