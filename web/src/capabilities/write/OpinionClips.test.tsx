@@ -59,11 +59,11 @@ function saveStub(sent: ReturnType<typeof serve>["sent"], record: ReturnType<typ
     await record(request);
     if (fail) return fail();
     const body = sent.at(-1)!.body as { body: string; citation_refs: []; clip_refs?: [] };
-    return ok(opinionOut({ body: body.body, citation_refs: body.citation_refs, clip_refs: body.clip_refs ?? [], version: 2 } as never), 2);
+    return ok(opinionOut({ body: body.body, citation_refs: body.citation_refs, clip_refs: body.clip_refs ?? [], version: 2 }), 2);
   }));
 }
 
-const saved = { body: BODY, clip_refs: [{ clip_id: CLIP_1, caption: "The drug list" }] } as never;
+const saved: Parameters<typeof opinionOut>[0] = { body: BODY, clip_refs: [{ clip_id: CLIP_1, caption: "The drug list" }] };
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("with the flag off there is no clips panel, no request for clips, and one box for the opinion", async () => {
@@ -111,7 +111,8 @@ test("Add to report places the clip and the next save sends clip_refs with the m
   renderAt(url);
   const panel = await screen.findByRole("region", { name: "Clips" });
   const add = await within(panel).findByRole("button", { name: /Add to report: Blood test/ });
-  expect(add.className).toMatch(/av-btn/);
+  expect(add.className).toMatch(/av-button/);
+  fireEvent.focus(screen.getByLabelText(M["write.opinion.editor"]!)); // the click path places it where the caret was last
   fireEvent.click(add);
   expect(await screen.findByRole("figure")).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
@@ -136,6 +137,7 @@ test("a fact chip puts its marker at the caret in whichever box was last used, a
   const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
   saveStub(sent, record);
   const { user } = renderAt(url);
+  await screen.findByRole("figure"); // the flag has been read: the text is now in two boxes
   const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
   const second = boxes[1] as HTMLTextAreaElement;
   await user.click(second);
@@ -180,6 +182,7 @@ test("a save the server refuses over a clip says so in plain words and stops, na
   saveStub(sent, record, () => apiError(409, "clip_unknown", { clip: 1 }) as unknown as Response);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderAt(url);
+  await screen.findByRole("figure"); // the flag has been read: the text is now in two boxes
   const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
   fireEvent.change(boxes[0]!, { target: { value: "First paragraph, changed." } });
   await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
@@ -190,7 +193,7 @@ test("a save the server refuses over a clip says so in plain words and stops, na
 });
 
 test("the screen shows the checks for the words only: a clip line never appears as a flagged sentence", async () => {
-  setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: { ...saved, lint: [] } as never });
+  setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: { ...saved, lint: [] } });
   renderAt(url);
   await screen.findByRole("figure");
   expect(document.body.textContent).not.toContain("[[clip:");
