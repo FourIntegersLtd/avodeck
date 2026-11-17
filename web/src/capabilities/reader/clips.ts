@@ -104,13 +104,12 @@ export async function removeClip(caseId: string, clipId: string): Promise<void> 
   await unwrap(api.DELETE("/v1/cases/{case_id}/clips/{clip_id}", { params: { path: { case_id: caseId, clip_id: clipId } } }));
 }
 
-/** The case's clips, newest first; nothing is asked of the server while the flag is off. */
-export function useClips(caseId: string, on: boolean) {
-  const found = useResource(() => (on ? unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId))).then((r) => r.clips) : Promise.resolve([] as Clip[])), [caseId, on]);
+/** The case's clips, newest first. */
+export function useClips(caseId: string) {
+  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId))).then((r) => r.clips), [caseId]);
   // Another tab or a colleague may have changed the list: ask again when this window is looked at again (events, no timer).
   const { reload } = found;
   useEffect(() => {
-    if (!on) return;
     const again = () => {
       if (document.visibilityState !== "hidden") reload();
     };
@@ -120,7 +119,7 @@ export function useClips(caseId: string, on: boolean) {
       window.removeEventListener("focus", again);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [on, reload]);
+  }, [reload]);
   return { clips: found.data ?? [], reload, loading: found.loading, error: found.error };
 }
 

@@ -1,4 +1,4 @@
-"""Slice B routes: clips (decision 0040), behind the flag `clips` (404 while it is off).
+"""Slice B routes: clips (decision 0040). Always on: nothing reads a feature flag.
 
 A clip is a picture of part of a page, cut on the server from the stored page and kept sealed for the report. The
 browser sends only where (four fractions of the page as shown), the turn the page was shown in, and an optional
@@ -23,7 +23,6 @@ from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.document_words import page_pdf_path
 from app.core.crypto import CaseCrypto, CaseKeyDestroyed, CaseKeyMissing, CiphertextInvalid
 from app.core.errors import ApiError
-from app.core.flags import require_flag
 from app.core.http import CurrentScope, DbConn, release_connection
 from app.core.storage import CaseFileStorage, StorageError
 from app.features.reader import clips_repo
@@ -33,10 +32,8 @@ from app.features.reader.router import router
 
 log = logging.getLogger(__name__)
 
-FLAG = "clips"
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
 Read = Annotated[CaseAccess, Depends(require_case_access("page.read"))]
-Flagged = [Depends(require_flag(FLAG))]
 NO_STORE = {"cache-control": "private, no-store"}
 
 
@@ -64,7 +61,7 @@ async def _open_if_there(
     return await crypto.open_with(key, case_id, sealed, purpose=path)
 
 
-@router.post("/pages/{page_no}/clips", response_model=ClipOut, status_code=201, dependencies=Flagged)
+@router.post("/pages/{page_no}/clips", response_model=ClipOut, status_code=201)
 async def add_clip(
     case_id: uuid.UUID,
     page_no: int,
@@ -133,7 +130,7 @@ async def add_clip(
     return made
 
 
-@router.get("/clips", response_model=ClipList, dependencies=Flagged)
+@router.get("/clips", response_model=ClipList)
 async def list_clips(
     case_id: uuid.UUID,
     access: View,
@@ -147,7 +144,7 @@ async def list_clips(
     return ClipList(clips=await clips_repo.listing(conn, crypto, case_id, include_removed=include_removed))
 
 
-@router.get("/clips/{clip_id}/image", response_class=Response, dependencies=Flagged)
+@router.get("/clips/{clip_id}/image", response_class=Response)
 async def clip_image(case_id: uuid.UUID, clip_id: uuid.UUID, access: View, request: Request, conn: DbConn) -> Response:
     storage, crypto = _stores(request)
     found = await clips_repo.picture_of(conn, case_id, clip_id)  # also for a removed clip
@@ -170,7 +167,7 @@ async def clip_image(case_id: uuid.UUID, clip_id: uuid.UUID, access: View, reque
     return Response(picture, media_type="image/jpeg", headers=NO_STORE)
 
 
-@router.patch("/clips/{clip_id}", response_model=ClipOut, dependencies=Flagged)
+@router.patch("/clips/{clip_id}", response_model=ClipOut)
 async def rename_clip(
     case_id: uuid.UUID,
     clip_id: uuid.UUID,
@@ -190,7 +187,7 @@ async def rename_clip(
     return found
 
 
-@router.delete("/clips/{clip_id}", status_code=204, response_class=Response, dependencies=Flagged)
+@router.delete("/clips/{clip_id}", status_code=204, response_class=Response)
 async def remove_clip(case_id: uuid.UUID, clip_id: uuid.UUID, access: Read, conn: DbConn) -> Response:
     """Hides the clip from lists; the picture stays, so a figure already placed from it still shows."""
     if await clips_repo.remove(conn, case_id, clip_id) == "missing":
