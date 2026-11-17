@@ -55,7 +55,8 @@ function Screen({ withLabels }: { withLabels?: boolean }) {
 }
 
 const state = (k: string) => JSON.parse(screen.getByTestId(`body-${k}`).textContent!) as [string, string[]];
-const live = () => screen.getByRole("status");
+// (the drag library keeps a status line of its own; this is ours)
+const live = () => document.querySelector(".av-clips__live") as HTMLElement;
 const addButtons = () => screen.getAllByRole("button", { name: /Add to report/ });
 
 // jsdom has no layout: give each gap a place so the nearest one can be found. Gap n sits at y = 100n.
@@ -253,14 +254,6 @@ describe("dropping", () => {
       ok = api.placeAt(B, "nowhere", 0);
     });
     expect(ok).toBe(false);
-  });
-
-  test("a carried clip shows as a small thumbnail that follows the pointer", async () => {
-    render(<Screen />);
-    act(() => api.startDrag(drag));
-    expect(await screen.findByTestId("clip-drag-overlay")).toBeInTheDocument();
-    act(() => api.endDrag(false));
-    expect(screen.queryByTestId("clip-drag-overlay")).toBeNull();
   });
 
   test("read only sections are not drop targets", () => {

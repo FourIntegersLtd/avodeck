@@ -91,7 +91,7 @@ describe("ProseWithFigures with clips", () => {
   });
 
   test("each figure has Move up, Move down, Remove and Open page, all on the 52px design-system button", () => {
-    render(<Editor start={body} startRefs={refs} />);
+    render(<Editor start={body} startRefs={refs} onOpenPage={() => {}} />);
     const first = screen.getAllByRole("figure")[0]!;
     for (const name of ["Move up", "Move down", "Remove", "Open page"]) {
       const button = within(first).getByRole("button", { name });
