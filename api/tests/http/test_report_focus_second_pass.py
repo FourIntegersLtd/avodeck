@@ -249,3 +249,69 @@ async def test_signing_still_goes_through_when_nothing_about_the_scope_changed(
     await passed_check(seed, admin, aconn, world, reads, storage, steps)
     resp = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)
     assert resp.status_code == 200, resp.text
+
+
+# a sealed report shows exactly the appendix it was sealed with ---------------------------------------------------
+
+
+def seal(admin: psycopg.Connection, world: World, *, served: bool) -> None:
+    latest = admin.execute(
+        "select id from app.report_versions where case_id = %s order by version_no desc limit 1", (world.case,)
+    ).fetchone()
+    assert latest is not None
+    admin.execute("update app.report_versions set status = 'locked', sha256 = %s where id = %s", ("c" * 64, latest[0]))
+    if served:
+        admin.execute("update app.report_versions set status = 'served' where id = %s", (latest[0],))
+
+
+async def shown(client_for: ClientFor, world: World) -> tuple[bool, bool, list[str]]:
+    """Whether the appendix is among the sections, among all the paragraphs, and its own paragraphs' text."""
+    client = await client_for(world.expert)
+    sections = [s["key"] for s in (await client.get(world.url("report"))).json()["sections"]]
+    every = (await client.get(world.url("report/paragraphs"))).json()["paragraphs"]
+    own = (await client.get(world.url("report/paragraphs"), params={"section": SCOPE})).json()["paragraphs"]
+    return SCOPE in sections, SCOPE in {p["section"] for p in every}, [p["text"] for p in own]
+
+
+@pytest.mark.parametrize("served", [False, True], ids=["signed", "served"])
+async def test_a_sealed_report_with_no_appendix_does_not_gain_an_empty_one_when_the_flag_is_turned_on(
+    served: bool,
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    await steps["build"]()  # flag off: built with no appendix
+    seal(admin, world, served=served)
+    admin.execute("insert into app.feature_flags (key, scope, enabled) values ('focus_filter', 'cell', true)")
+    try:
+        confirm_focus(admin, world.case, world.expert)
+        assert await shown(client_for, world) == (False, False, [])
+    finally:
+        admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
+
+
+async def test_a_signed_report_not_yet_served_keeps_its_sealed_appendix_when_the_flag_is_turned_off(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, [])
+    await steps["build"]()
+    sealed = (await shown(client_for, world))[2]
+    assert len(sealed) > 0
+    seal(admin, world, served=False)
+    admin.execute("delete from app.feature_flags where id = %s", (flag,))
+
+    assert await shown(client_for, world) == (True, True, sealed)
