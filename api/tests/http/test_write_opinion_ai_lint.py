@@ -266,7 +266,6 @@ async def test_clip_marker_lines_never_reach_the_model_and_do_not_move_the_sente
     client_for: ClientFor, world: World, seed: Seed, admin: psycopg.Connection, model: Callable[..., Answering]
 ) -> None:
     """A clip is a picture, not words: only the sentences are sent, numbered as the checks number them."""
-    seed.flag("clips", "person", world.expert)
     ids = [uuid.uuid4(), uuid.uuid4()]
     for clip_id in ids:
         admin.execute(

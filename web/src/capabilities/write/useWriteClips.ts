@@ -1,5 +1,5 @@
-// The expert's saved clips for the opinion screen (decision 0040, flag `clips`): the list and the pictures, both
-// through FastAPI (rule 4; the browser never sees a storage link). Nothing is asked while `enabled` is false.
+// The expert's saved clips for the opinion screen (decision 0040): the list and the pictures, both through
+// FastAPI (rule 4; the browser never sees a storage link).
 // The pictures become object URLs made here and revoked when the screen goes.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, unwrap } from "../../foundation/platform-client";
@@ -15,12 +15,11 @@ export interface WriteClips {
   loadImage: LoadClipImage;
 }
 
-export function useWriteClips(caseId: string, enabled: boolean): WriteClips {
+export function useWriteClips(caseId: string): WriteClips {
   const [found, setFound] = useState<{ all: ClipInfo[]; tray: ClipInfo[]; loaded: boolean }>({ all: [], tray: [], loaded: false });
   const urls = useRef(new Map<string, Promise<string>>());
 
   useEffect(() => {
-    if (!enabled) return;
     let current = true;
     let asked = 0;
     const fetchList = () => {
@@ -52,7 +51,7 @@ export function useWriteClips(caseId: string, enabled: boolean): WriteClips {
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", back);
     };
-  }, [caseId, enabled]);
+  }, [caseId]);
 
   // Object URLs live as long as the screen and are revoked with it.
   useEffect(() => {

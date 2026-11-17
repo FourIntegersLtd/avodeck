@@ -1,11 +1,11 @@
-"""Clips placed in an opinion (decision 0040, flag `clips`, migration 0512).
+"""Clips placed in an opinion (decision 0040, always on, migration 0512).
 
 The text keeps a marker `[[clip:n]]` alone on its line; `clip_refs` (saved with the text, kept with every version)
 says which clip is the n-th. A save is refused with 409 when the markers and refs disagree (`clip_markers`, with the
 fixed `reason` and the `marker`, as a citation problem names its marker) or names a clip that is not one of this
 case's (`clip_unknown`, with the `clip` position). Removed clips are still the case's. Only the named expert saves.
-With the flag off the opinion is as it was: `clip_refs` sent are ignored and the ones kept stay as saved; the
-markers are plain text. Citing is unchanged by clip markers in the text.
+Nothing reads a feature flag: with no `clips` flag row, or one set to enabled=false, clips are saved and checked
+the same. Citing is unchanged by clip markers in the text.
 """
 
 from __future__ import annotations
@@ -54,13 +54,6 @@ def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> 
     return build(seed, admin, combo, reads)
 
 
-@pytest.fixture
-def flag(seed: Seed, world: World, admin: psycopg.Connection) -> Iterator[uuid.UUID]:
-    """The flag on for the named expert (a person flag, so no test leaves it on for the next)."""
-    flag_id = seed.flag("clips", "person", world.expert)
-    yield flag_id
-
-
 def add_clip(admin: psycopg.Connection, case: uuid.UUID, page: uuid.UUID, person: uuid.UUID) -> uuid.UUID:
     clip_id = uuid.uuid4()
     admin.execute(ADD, (clip_id, case, page, f"cases/{case}/clips/{clip_id}.jpg", "a" * 64, person))
@@ -88,7 +81,7 @@ async def save(client: Any, w: World, etag: str, sending: dict[str, Any]) -> Any
 
 
 async def test_clips_are_saved_with_the_text_and_read_back_everywhere_it_is_read(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
+    client_for: ClientFor, world: World, clips: list[uuid.UUID]
 ) -> None:
     client = await client_for(world.expert)
     saved = await save(
@@ -103,24 +96,20 @@ async def test_clips_are_saved_with_the_text_and_read_back_everywhere_it_is_read
     assert [v["clip_refs"] for v in versions.json()["versions"]] == [want]
 
 
-async def test_an_opinion_with_no_clips_returns_an_empty_list(
-    client_for: ClientFor, world: World, flag: uuid.UUID
-) -> None:
+async def test_an_opinion_with_no_clips_returns_an_empty_list(client_for: ClientFor, world: World) -> None:
     client = await client_for(world.expert)
     saved = await save(client, world, '"0"', payload("Just words."))
     assert saved.status_code == 200 and saved.json()["clip_refs"] == []
 
 
-async def test_a_clip_placed_twice_is_allowed(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
-) -> None:
+async def test_a_clip_placed_twice_is_allowed(client_for: ClientFor, world: World, clips: list[uuid.UUID]) -> None:
     client = await client_for(world.expert)
     saved = await save(client, world, '"0"', payload("A.\n[[clip:1]]\nB.\n[[clip:2]]", refs(clips[0], clips[0])))
     assert saved.status_code == 200, saved.text
 
 
 async def test_a_clip_of_another_case_or_no_clip_at_all_is_refused_409_clip_unknown(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID], seed: Seed, admin: psycopg.Connection
+    client_for: ClientFor, world: World, clips: list[uuid.UUID], seed: Seed, admin: psycopg.Connection
 ) -> None:
     stranger = seed.person()
     elsewhere = seed.case(seed.org(kind="personal", members={stranger: "owner"}), stranger, status="active")
@@ -136,7 +125,7 @@ async def test_a_clip_of_another_case_or_no_clip_at_all_is_refused_409_clip_unkn
 
 
 async def test_a_removed_clip_can_still_be_placed(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID], admin: psycopg.Connection
+    client_for: ClientFor, world: World, clips: list[uuid.UUID], admin: psycopg.Connection
 ) -> None:
     admin.execute("update app.clips set removed_at = now() where id = %s", (clips[0],))
     client = await client_for(world.expert)
@@ -157,7 +146,6 @@ async def test_a_removed_clip_can_still_be_placed(
 async def test_markers_and_refs_that_disagree_are_refused_409_clip_markers(
     client_for: ClientFor,
     world: World,
-    flag: uuid.UUID,
     clips: list[uuid.UUID],
     body: str,
     count: int,
@@ -174,7 +162,7 @@ async def test_markers_and_refs_that_disagree_are_refused_409_clip_markers(
 
 
 async def test_the_409_clip_markers_lists_every_problem_as_the_report_does_and_keeps_the_first_as_reason_and_marker(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
+    client_for: ClientFor, world: World, clips: list[uuid.UUID]
 ) -> None:
     client = await client_for(world.expert)
     refused = await save(client, world, '"0"', payload("A. [[clip:1]] B.\n[[clip:3]]\nC.", refs(*clips)))
@@ -190,7 +178,7 @@ async def test_the_409_clip_markers_lists_every_problem_as_the_report_does_and_k
 
 
 async def test_a_version_keeps_the_clips_it_was_saved_with_and_restoring_brings_them_back(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
+    client_for: ClientFor, world: World, clips: list[uuid.UUID]
 ) -> None:
     client = await client_for(world.expert)
     first = await save(client, world, '"0"', payload(clip_refs=refs(*clips)))
@@ -214,42 +202,34 @@ async def test_a_version_keeps_the_clips_it_was_saved_with_and_restoring_brings_
 
 
 async def test_only_the_named_expert_places_clips(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID], seed: Seed
+    client_for: ClientFor, world: World, clips: list[uuid.UUID], seed: Seed
 ) -> None:
     for person in (world.co_expert, world.supervisor, world.assistant, world.viewer):
-        seed.flag("clips", "person", person)
         refused = await save(await client_for(person), world, '"0"', payload(clip_refs=refs(*clips)))
         assert refused.status_code == 403, refused.text
     outsider = await save(await client_for(world.outsider), world, '"0"', payload(clip_refs=refs(*clips)))
     assert outsider.status_code == 404
 
 
-async def test_with_the_flag_off_clips_sent_are_ignored_and_markers_are_plain_text(
-    client_for: ClientFor, world: World, clips: list[uuid.UUID]
+@pytest.mark.parametrize("flag_row", [None, False], ids=["no flag row", "flag row enabled=false"])
+async def test_clips_are_saved_and_checked_whatever_the_flag_table_says(
+    client_for: ClientFor, world: World, clips: list[uuid.UUID], seed: Seed, flag_row: bool | None
 ) -> None:
+    """Nothing reads the old `clips` flag: with no row, or a row set off, clips are kept and still validated."""
+    if flag_row is not None:
+        seed.flag("clips", "person", world.expert, enabled=flag_row)
     client = await client_for(world.expert)
     saved = await save(client, world, '"0"', payload(clip_refs=refs(*clips)))
     assert saved.status_code == 200, saved.text
-    assert saved.json()["body"] == BODY and saved.json()["clip_refs"] == []
-    # no clip is checked either: an unknown id does not matter while the flag is off
-    again = await save(client, world, saved.headers["ETag"], payload(clip_refs=refs(uuid.uuid4())))
-    assert again.status_code == 200 and again.json()["clip_refs"] == []
-
-
-async def test_turning_the_flag_off_keeps_the_clips_already_saved(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID], admin: psycopg.Connection
-) -> None:
-    client = await client_for(world.expert)
-    first = await save(client, world, '"0"', payload(clip_refs=refs(*clips)))
-    assert first.status_code == 200
-    admin.execute("delete from app.feature_flags where id = %s", (flag,))
-    second = await save(client, world, first.headers["ETag"], payload(BODY + " More."))
-    assert second.status_code == 200, second.text
-    assert [r["clip_id"] for r in second.json()["clip_refs"]] == [str(c) for c in clips]
+    assert saved.json()["body"] == BODY and [r["clip_id"] for r in saved.json()["clip_refs"]] == [str(c) for c in clips]
+    unknown = await save(client, world, saved.headers["ETag"], payload(clip_refs=refs(clips[0], uuid.uuid4())))
+    assert unknown.status_code == 409 and unknown.json()["error"]["code"] == "clip_unknown", unknown.text
+    bad = await save(client, world, saved.headers["ETag"], payload("No markers here.", refs(*clips)))
+    assert bad.status_code == 409 and bad.json()["error"]["code"] == "clip_markers", bad.text
 
 
 async def test_citing_is_unchanged_by_clip_markers_in_the_text(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
+    client_for: ClientFor, world: World, clips: list[uuid.UUID]
 ) -> None:
     client = await client_for(world.expert)
     cite = {"fact_id": str(world.verified), "page_id": str(world.read_page), "quote_verbatim": PLAN}
@@ -272,7 +252,7 @@ async def test_citing_is_unchanged_by_clip_markers_in_the_text(
 
 
 async def test_the_pattern_check_does_not_read_a_clip_marker_as_a_fact(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
+    client_for: ClientFor, world: World, clips: list[uuid.UUID]
 ) -> None:
     client = await client_for(world.expert)
     saved = await save(
