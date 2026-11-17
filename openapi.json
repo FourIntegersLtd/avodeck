@@ -6667,6 +6667,19 @@
             "title": "Ai Terms Available",
             "type": "boolean"
           },
+          "index_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The date of the event the case is about, as the expert gave it (none if not); it takes effect with the next confirm.",
+            "title": "Index Date"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/FocusIssueOut"
@@ -6698,6 +6711,7 @@
           }
         },
         "required": [
+          "index_date",
           "issues",
           "version",
           "reading",
@@ -7370,6 +7384,50 @@
           "url"
         ],
         "title": "InForce",
+        "type": "object"
+      },
+      "IndexDateIn": {
+        "additionalProperties": false,
+        "description": "Sent in full: a date, or null to clear it (a body without the key is refused, so a clear is always said).",
+        "properties": {
+          "index_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Date"
+          }
+        },
+        "required": [
+          "index_date"
+        ],
+        "title": "IndexDateIn",
+        "type": "object"
+      },
+      "IndexDateOut": {
+        "properties": {
+          "index_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Date"
+          }
+        },
+        "required": [
+          "index_date"
+        ],
+        "title": "IndexDateOut",
         "type": "object"
       },
       "InstructingParties": {
@@ -28943,6 +29001,70 @@
           }
         },
         "summary": "Confirm Focus",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/index-date": {
+      "put": {
+        "description": "Give, change or clear the date of the event the case is about. It waits for the next confirm, like a word.",
+        "operationId": "set_index_date_v1_cases__case_id__focus_index_date_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexDateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexDateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Set Index Date",
         "tags": [
           "setup"
         ]
