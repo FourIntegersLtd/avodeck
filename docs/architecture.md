@@ -684,7 +684,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | Method | Path | Does | Notes |
 |---|---|---|---|
 | GET | `/cases/{case_id}/questions/{q_id}/workspace` | Verified facts as chips, guidance on the day, points summary, current text | |
-| PUT | `/cases/{case_id}/questions/{q_id}/opinion` | Save text, citation objects, `clip_refs` (flag `clips`), view, provisional flag; 409 `clip_markers` (with `reason` and `marker`) or `clip_unknown` (with `clip`, its place in the list) when flag `clips` is on | Autosave |
+| PUT | `/cases/{case_id}/questions/{q_id}/opinion` | Save text, citation objects, `clip_refs` (flag `clips`), view, provisional flag; 409 `clip_markers` (with `reason` and `marker` of the first problem, and `problems`, every one as `{code, marker}`) or `clip_unknown` (with `clip`, its place in the list) when flag `clips` is on | Autosave |
 | POST | `/cases/{case_id}/questions/{q_id}/opinion/lint` | T-15a | Real-time, <2 s |
 | PATCH | `/cases/{case_id}/lint-issues/{issue_id}` | Dismiss with reason | |
 
@@ -1332,7 +1332,7 @@ Section 4 says what is stored; this section says how it behaves: who can do what
   - A removed clip is hidden from the list but keeps its picture; deleting the case removes the clips and their pictures with it (purge order, 9015).
   - The name and the picture are never logged (rule 6).
   - **Clips in an opinion (slice E).** A clip is placed between the paragraphs of an opinion by a `[[clip:n]]` marker alone on its own line; `n` is the place of the clip in `opinions.clip_refs` (`{clip_id, caption?}`), numbered from 1 in order of first appearance. Each saved version keeps its own `clip_refs` (`opinion_versions.clip_refs`, append-only as before).
-  - With flag `clips` on, a save is refused with 409 `clip_markers` (`reason` is `not_alone`, `unknown_marker`, `numbering` or `unused_ref`, with the `marker`) or 409 `clip_unknown` (a clip of another case or no clip; only its place is returned, never an id). With the flag off, `clip_refs` sent are ignored, the saved ones are kept, no clip check runs and a marker is plain text. Only the named expert writes (rule 9).
+  - With flag `clips` on, a save is refused with 409 `clip_markers` (`reason` is `not_alone`, `unknown_marker`, `numbering` or `unused_ref`, with the `marker` of the first problem, and `problems`, every one as `{code, marker}`; S15 says each in plain words) or 409 `clip_unknown` (a clip of another case or no clip; only its place is returned, never an id). With the flag off, `clip_refs` sent are ignored, the saved ones are kept, no clip check runs and a marker is plain text. Only the named expert writes (rule 9).
   - Lint, the word count and the T-14b draft line skip marker lines; the AI never receives a clip, its picture or its marker (rules 1 and 7). `[[cite:n]]` is unchanged. `latest_opinions` hands slice F `clip_refs` beside `citation_refs`.
 
 ### 10.4 Facts and citations
