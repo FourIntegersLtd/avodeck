@@ -568,3 +568,63 @@ async def test_the_name_and_the_picture_never_reach_the_logs(
         await client.get(f"{base(world)}/clips")
         await client.delete(f"{base(world)}/clips/{made['id']}")
     assert "Drug list" not in caplog.text
+
+
+@pytest.mark.parametrize("as_pdf", [False, True])
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
+async def test_the_clip_is_cut_in_the_turn_the_box_was_drawn_in_not_the_one_stored_for_the_page(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+    turn: int,
+    as_pdf: bool,
+) -> None:
+    # The shared page turn (one row for everyone on the case) is a different one from what the expert was looking at,
+    # e.g. an assistant turned the page meanwhile, or the expert's own save of the turn had not landed.
+    await give_page(world, 12, storage, aconn, admin, as_pdf=as_pdf, turn=(turn + 90) % 360)
+    client = await client_for(world["expert"])
+    seen = quarters().rotate(-turn, expand=True)  # clockwise by `turn`, computed on its own
+    for region, expected_box in (
+        (box(0.0, 0.0, 0.5, 0.5), (0, 0, seen.width // 2, seen.height // 2)),
+        (box(0.5, 0.5, 1.0, 1.0), (seen.width // 2, seen.height // 2, seen.width, seen.height)),
+    ):
+        made = (await clip(client, world, 12, region, turn=turn)).json()
+        assert made["rotation"] == turn
+        got = picture_of(await client.get(f"{base(world)}/clips/{made['id']}/image"))
+        assert same_picture(got, seen.crop(expected_box))
+
+
+async def test_a_clip_without_a_turn_is_cut_in_the_stored_page_turn_as_before(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    await give_page(world, 12, storage, aconn, admin, turn=180)
+    client = await client_for(world["expert"])
+    made = (await clip(client, world, 12, box(0.0, 0.0, 0.5, 0.5))).json()
+    assert made["rotation"] == 180
+    got = picture_of(await client.get(f"{base(world)}/clips/{made['id']}/image"))
+    assert same_picture(got, quarters().rotate(180).crop((0, 0, 200, 300)))
+
+
+@pytest.mark.parametrize("bad", [45, 360, -90, 91, "90", None, 90.5])
+async def test_a_turn_that_is_not_a_quarter_turn_is_refused(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+    bad: Any,
+) -> None:
+    await give_page(world, 12, storage, aconn, admin)
+    client = await client_for(world["expert"])
+    refused = await clip(client, world, 12, box(0, 0, 0.5, 0.5), turn=bad)
+    if bad is None:  # `null` is the same as leaving it out
+        assert refused.status_code == 201
+    else:
+        assert refused.status_code == 422, refused.text
+    assert len((await client.get(f"{base(world)}/clips")).json()["clips"]) == (1 if bad is None else 0)

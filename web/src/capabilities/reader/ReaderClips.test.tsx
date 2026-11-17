@@ -75,10 +75,32 @@ describe.each([
     await user.type(screen.getByRole("textbox", { name: "Name (optional)" }), "Blood test");
     await user.click(screen.getByRole("button", { name: "Save clip" }));
     await waitFor(() => expect(api.clipPosts).toHaveLength(1));
-    expect(api.clipPosts[0]).toEqual({ page: 118, body: { region: { x0: 0.1, y0: 0.2, x1: 0.6, y1: 0.4 }, label: "Blood test" } });
+    expect(api.clipPosts[0]).toEqual({ page: 118, body: { region: { x0: 0.1, y0: 0.2, x1: 0.6, y1: 0.4 }, label: "Blood test", turn: 0 } });
     const tray = await screen.findByRole("region", { name: "Clips" });
     expect(await within(tray).findByText("Blood test")).toBeInTheDocument();
     expect(screen.getByTestId("clip-surface")).toBeInTheDocument(); // still ready for the next clip
+  });
+
+  test("a clip is saved with the turn the page is shown in, not the one last saved for the page", async () => {
+    const api = mockReader(pack, { flags: { clips: true } });
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Turn page" }));
+    await user.click(await screen.findByRole("button", { name: "Clip" }));
+    const surface = screen.getByTestId("clip-surface");
+    fireEvent.pointerDown(surface, { clientX: 100, clientY: 400, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(surface, { clientX: 600, clientY: 800, pointerId: 1 });
+    fireEvent.pointerUp(surface, { clientX: 600, clientY: 800, pointerId: 1 });
+    await user.click(screen.getByRole("button", { name: "Save clip" }));
+    await waitFor(() => expect(api.clipPosts).toHaveLength(1));
+    expect(api.clipPosts[0]!.body.turn).toBe(90);
+    await user.click(screen.getByRole("button", { name: "Turn page" })); // and turned again later: the mark follows the page
+    await waitFor(() => expect(screen.getAllByTestId("clip-mark")).toHaveLength(1));
+    const mark = screen.getByTestId("clip-mark");
+    // Drawn 90 turned as x 0.1-0.6, y 0.2-0.4; shown 180 turned (90 more) it lies at x 0.6-0.8, y 0.1-0.6.
+    expect(mark.style.left).toBe("60%");
+    expect(mark.style.top).toBe("10%");
+    expect(mark.style.width).toBe("20%");
+    expect(mark.style.height).toBe("50%");
   });
 
   test("saving a clip does not mark the page as read", async () => {
