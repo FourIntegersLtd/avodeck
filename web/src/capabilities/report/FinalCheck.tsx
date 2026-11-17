@@ -23,7 +23,7 @@ const ERRORS = { not_built: "report.check.no_build" };
 /** A check's name: the pack's text, else the pack's word for a fact kind of that name, else the key in plain words. */
 function useResultName() {
   const { pack } = useCaseFrame();
-  return (r: Result) => r.text ?? kindWord(pack, r.key);
+  return (r: Result) => r.text ?? (t(`report.check.name.${r.key}`, {}, "") || kindWord(pack, r.key));
 }
 const UNITS = ["fact", "quote", "page", "question", "guideline"] as const;
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know). */
