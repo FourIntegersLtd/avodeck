@@ -77,7 +77,7 @@ async def fact_words(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUI
     """For each page, the kind and word ids of each fact read on it (so an entry's fact kinds are the kinds whose
     words fall inside the entry)."""
     cur = await conn.execute(
-        "select page_id, kind, word_ids from app.facts where case_id = %s and status <> 'withdrawn'", (case_id,)
+        "select page_id, kind, word_ids from app.facts where case_id = %s and status <> 'rejected'", (case_id,)
     )
     out: dict[uuid.UUID, list[tuple[str, frozenset[str]]]] = {}
     for page_id, kind, word_ids in await cur.fetchall():
