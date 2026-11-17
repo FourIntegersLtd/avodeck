@@ -29,7 +29,17 @@ from app.core.storage import CaseFileStorage
 from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import build_report
 from app.features.report.services import ReportServices, configure
-from tests.fixtures.report.clips import BLUE, add_clip, figure_line, jpeg, ref, spoil
+from tests.fixtures.report.clips import (
+    BLUE,
+    add_clip,
+    caption,
+    figure_line,
+    figure_words,
+    is_caption,
+    jpeg,
+    ref,
+    spoil,
+)
 from tests.fixtures.report.world import (
     CRYPTO,
     Reads,
@@ -187,10 +197,10 @@ async def test_a_placed_clip_prints_as_a_numbered_figure_with_its_caption_in_wor
     assert order[start : start + 6] == [
         "Before the picture.",
         "<picture>",
-        "Figure 1: The plan (p.1)",
+        caption(world.combo, 1, 1, "The plan"),
         "Between.",
         "<picture>",
-        "Figure 2 (p.2)",
+        caption(world.combo, 2, 2),
     ]
     assert order[start + 6] == "After."
     assert len(docx.Document(io.BytesIO(docx_bytes)).inline_shapes) == 2
@@ -198,7 +208,7 @@ async def test_a_placed_clip_prints_as_a_numbered_figure_with_its_caption_in_wor
     pdf_bytes = await latest(admin, storage, aconn, world, "pdf")
     assert pdf_pictures(pdf_bytes) == 2
     text = pdf_text(pdf_bytes)
-    assert "Figure 1: The plan (p.1)" in text and "Figure 2 (p.2)" in text
+    assert caption(world.combo, 1, 1, "The plan") in text and caption(world.combo, 2, 2) in text
 
 
 async def test_the_picture_stays_with_its_caption_in_word_and_pdf(
@@ -222,7 +232,10 @@ async def test_the_picture_stays_with_its_caption_in_word_and_pdf(
         with_picture = [n for n, page in enumerate(pdf.pages) if len(page.images)]
     reader = pypdfium2.PdfDocument(await latest(admin, storage, aconn, world, "pdf"))
     try:
-        assert "Figure 1: The plan" in reader[with_picture[0]].get_textpage().get_text_range()
+        assert (
+            figure_words(world.combo)["figure_caption"].format(n=1, caption="The plan")
+            in reader[with_picture[0]].get_textpage().get_text_range()
+        )
     finally:
         reader.close()
 
@@ -256,8 +269,8 @@ async def test_figures_are_numbered_in_document_order_across_sections_and_citati
     )
     await build_now(client_for, worker_db, admin, world)
     text = reading_order(await latest(admin, storage, aconn, world, "docx"))
-    captions = [t for t in text if t.startswith("Figure ")]
-    assert captions == ["Figure 1 (p.1)", "Figure 2 (p.2)"], "one run of numbers, not one per section"
+    captions = [t for t in text if is_caption(world.combo, t)]
+    assert captions == [caption(world.combo, 1, 1), caption(world.combo, 2, 2)], "one run of numbers, not one per section"
     assert any("[p.1]" in t for t in text) and any("[p.2]" in t for t in text)
     cites = admin.execute(
         "select c.cite_no from app.citations c join app.report_versions v on v.id = c.report_version_id"
@@ -283,7 +296,7 @@ async def test_a_report_without_clips_is_built_as_before(
     await build_now(client_for, worker_db, admin, world)
     without_flag = reading_order(await latest(admin, storage, aconn, world, "docx"))
     assert with_flag == without_flag
-    assert not any(t.startswith("Figure ") or t == "<picture>" for t in with_flag)
+    assert not any(is_caption(world.combo, t) or t == "<picture>" for t in with_flag)
     assert len(docx.Document(io.BytesIO(await latest(admin, storage, aconn, world, "docx"))).inline_shapes) == 0
     built = admin.execute(
         "select clips from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
@@ -353,7 +366,7 @@ async def test_a_marker_with_no_clip_and_a_picture_that_cannot_be_used_print_a_q
     order = reading_order(data)
     assert order.count("[?]") == 3, "each marker that cannot be used prints a question mark, not a picture"
     assert len(docx.Document(io.BytesIO(data)).inline_shapes) == 1, "only the picture that is what was saved"
-    assert "Figure 1 (p.2)" in order, "the one figure that printed is Figure 1: numbers count printed figures"
+    assert caption(world.combo, 1, 2) in order, "the one figure that printed is Figure 1: numbers count printed figures"
     built = admin.execute(
         "select clips from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
         " where v.case_id = %s",
@@ -456,5 +469,5 @@ async def test_a_figure_prints_in_the_expert_s_own_template_too(
     await build_now(client_for, worker_db, admin, world)
     data = await latest(admin, storage, aconn, world, "docx")
     assert len(docx.Document(io.BytesIO(data)).inline_shapes) == 1
-    assert "Figure 1: The plan (p.1)" in reading_order(data)
+    assert caption(world.combo, 1, 1, "The plan") in reading_order(data)
     assert any(tag == f"section:{key}" for _, _, tag in body_paragraphs(data)), "inside the section's own control"
