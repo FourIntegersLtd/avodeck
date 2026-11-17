@@ -26,11 +26,11 @@ import pytest
 from fastapi import FastAPI
 from PIL import Image, ImageChops, ImageStat
 
+from app.core.contracts.document_words import page_pdf_path
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.storage import CaseFileStorage, StorageError
 from app.features.pipeline.paths import page_image_path
-from app.core.contracts.document_words import page_pdf_path
 from tests.support.files import build_app, local_storage
 from tests.support.seed import Seed
 
@@ -234,10 +234,7 @@ async def test_everything_is_404_while_the_flag_is_off(
     await give_page(world, 12, storage, aconn, admin)
     made = (await clip(await client_for(world["expert"]), world, 12, box(0, 0, 0.5, 0.5))).json()
     one = f"{base(world)}/clips/{made['id']}"
-    admin.execute(
-        "insert into app.case_members (case_id, person_id, role, added_by) values (%s, %s, 'assistant', %s)",
-        (world["case"], world["other"], world["expert"]),
-    )
+    world["seed"].case_member(world["case"], world["other"], "assistant", added_by=world["expert"])
     off = await client_for(world["other"])
     assert (await clip(off, world, 12, box(0, 0, 0.5, 0.5))).status_code == 404
     assert (await off.get(f"{base(world)}/clips")).status_code == 404
@@ -329,7 +326,9 @@ async def test_a_turned_page_is_cut_as_the_expert_saw_it(
     ):
         made = (await clip(client, world, 12, region)).json()
         assert made["rotation"] == 90
-        assert same_picture(picture_of(await client.get(f"{base(world)}/clips/{made['id']}/image")), seen.crop(expected_box))
+        assert same_picture(
+            picture_of(await client.get(f"{base(world)}/clips/{made['id']}/image")), seen.crop(expected_box)
+        )
 
 
 async def test_the_page_pdf_is_cut_again_at_print_sharpness(
@@ -503,7 +502,12 @@ async def test_the_name_is_sealed_and_the_picture_too(
     assert path == f"cases/{world['case']}/clips/{made['id']}.jpg"
     stored = await storage.get(path)
     assert not stored.startswith(b"\xff\xd8")  # not a plain JPEG at rest
-    assert hashlib.sha256(await CRYPTO.open_with(await CRYPTO.key(aconn, world["case"]), world["case"], stored, purpose=path)).hexdigest() == sha
+    assert (
+        hashlib.sha256(
+            await CRYPTO.open_with(await CRYPTO.key(aconn, world["case"]), world["case"], stored, purpose=path)
+        ).hexdigest()
+        == sha
+    )
     await client.patch(f"{base(world)}/clips/{made['id']}", json={"label": "Another name"})
     (again,) = admin.execute("select label from app.clips where id = %s", (made["id"],)).fetchone()  # type: ignore[misc]
     assert b"Another name" not in bytes(again)
@@ -525,7 +529,10 @@ async def test_another_cases_clip_is_not_found_here(
     assert (await stranger.get(f"{own}/clips/{made['id']}/image")).status_code == 404
     assert (await stranger.patch(f"{own}/clips/{made['id']}", json={"label": "x"})).status_code == 404
     assert (await stranger.delete(f"{own}/clips/{made['id']}")).status_code == 404
-    assert admin.execute("select removed_at, label from app.clips where id = %s", (made["id"],)).fetchone() == (None, None)
+    assert admin.execute("select removed_at, label from app.clips where id = %s", (made["id"],)).fetchone() == (
+        None,
+        None,
+    )
 
 
 async def test_clipping_is_not_reading(
@@ -538,7 +545,9 @@ async def test_clipping_is_not_reading(
     await give_page(world, 12, storage, aconn, admin)
     client = await client_for(world["expert"])
     assert (await clip(client, world, 12, box(0, 0, 0.5, 0.5))).status_code == 201
-    assert admin.execute("select count(*) from app.page_reads where person_id = %s", (world["expert"],)).fetchone() == (0,)
+    assert admin.execute("select count(*) from app.page_reads where person_id = %s", (world["expert"],)).fetchone() == (
+        0,
+    )
     facts = await client.get(f"{base(world)}/pages/12/facts")
     assert facts.status_code == 423 and facts.json()["error"]["code"] == "blind_read"
 
