@@ -78,11 +78,13 @@ class Figure:
 
 @dataclass
 class Unresolved:
-    """A clip marker that printed `[?]`: where it is and its number, never the text."""
+    """A clip marker that printed `[?]`: where it is and its number, never the text. `reason` is `off` when the flag
+    `clips` was off at the build (the line must be deleted or clips switched on), else `missing`."""
 
     section: str
     marker: int
     question_id: uuid.UUID | None = None
+    reason: str = "missing"
 
 
 @dataclass
@@ -193,8 +195,9 @@ def opinion_clip_refs(opinion: object) -> list[ClipRef]:
 class _Citer:
     """Turns a saved text into paragraphs: citation markers become page references, and (with `clips`, the usable
     clips of the case by id: the flag is on) a `[[clip:n]]` alone on its line becomes a figure. Figure numbers run on
-    through every text rendered by one citer, so through the whole report. Without `clips` the text is left as it
-    was before clips existed."""
+    through every text rendered by one citer, so through the whole report. Without `clips` (the flag is off) such a
+    line is never printed as a marker: it prints `[?]` and is recorded as unresolved, so a signed report cannot hold
+    a raw marker."""
 
     def __init__(
         self,
@@ -223,7 +226,7 @@ class _Citer:
     ) -> list[Para]:
         out: list[Para] = []
         for chunk in [c.strip() for c in re.split(r"\n\s*\n", body) if c.strip()]:
-            if self.clips is not None and _CLIP_LINE.search(chunk):
+            if _CLIP_LINE.search(chunk):
                 out.extend(self._with_figures(chunk, refs, question_id, clip_refs, section))
             else:
                 out.append(self._para(chunk, refs, question_id))
@@ -237,7 +240,6 @@ class _Citer:
         clip_refs: Sequence[ClipRef],
         section: str,
     ) -> list[Para]:
-        assert self.clips is not None
         out: list[Para] = []
         text: list[str] = []
 
@@ -255,9 +257,10 @@ class _Citer:
             flush()
             n = int(alone.group(1))
             ref = clip_refs[n - 1] if 0 < n <= len(clip_refs) else None
-            row = self.clips.get(ref.clip_id) if ref is not None else None
+            row = self.clips.get(ref.clip_id) if ref is not None and self.clips is not None else None
             if ref is None or row is None:
-                self.unresolved.append(Unresolved(section, n, question_id))
+                reason = "off" if self.clips is None else "missing"
+                self.unresolved.append(Unresolved(section, n, question_id, reason))
                 out.append(Para("[?]", question_id, section=section))
                 continue
             label = word(

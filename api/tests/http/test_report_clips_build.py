@@ -364,7 +364,10 @@ async def test_a_marker_with_no_clip_and_a_picture_that_cannot_be_used_print_a_q
     assert sorted((u["section"], u["marker"]) for u in built[0]["unresolved"]) == sorted(
         [(first, 1), (first, 2), (second, 1)]
     )
-    assert all(set(u) == {"section", "question_id", "marker"} for u in built[0]["unresolved"]), "places, never words"
+    assert all(
+        set(u) == {"section", "question_id", "marker", "reason"} and u["reason"] == "missing"
+        for u in built[0]["unresolved"]
+    ), "places and a reason code, never words"
 
 
 async def test_the_build_records_each_figure_with_what_signing_will_check(
@@ -391,6 +394,7 @@ async def test_the_build_records_each_figure_with_what_signing_will_check(
 
     assert figure == {
         "n": 1,
+        "para_no": 1,  # the paragraph the figure's line is stored as, so no caption reaches an AI task (0040)
         "clip_id": str(one),
         "sha256": hashlib.sha256(picture).hexdigest(),
         "page_id": str(world.pages[1]),

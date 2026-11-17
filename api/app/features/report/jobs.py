@@ -104,24 +104,35 @@ async def _store_rows(
 
 def build_clips(assembly: Assembly) -> dict[str, list[dict[str, object]]]:
     """What the draft printed of clips, for signing and the final check: each figure's number, clip, picture hash,
-    page, region and place, and each marker that printed `[?]` (section key and number). No caption, no words."""
+    page, region, place and `para_no` (the number `_store_rows` gives its paragraph, so a figure's line is never sent
+    to a model), and each marker that printed `[?]` (section key and number). No caption, no words."""
     figures: list[dict[str, object]] = []
-    for para in assembly.figures():
-        f = para.figure
-        assert f is not None
-        figures.append(
-            {
-                "n": f.number,
-                "clip_id": str(f.clip_id),
-                "sha256": f.sha256,
-                "page_id": str(f.page_id),
-                "region": f.region,
-                "section": para.section,
-                "question_id": str(para.question_id) if para.question_id else None,
-            }
-        )
+    para_no = 0
+    for block in assembly.blocks:
+        for para in block.paragraphs:
+            para_no += 1
+            if para.figure is None:
+                continue
+            f = para.figure
+            figures.append(
+                {
+                    "n": f.number,
+                    "para_no": para_no,
+                    "clip_id": str(f.clip_id),
+                    "sha256": f.sha256,
+                    "page_id": str(f.page_id),
+                    "region": f.region,
+                    "section": para.section,
+                    "question_id": str(para.question_id) if para.question_id else None,
+                }
+            )
     unresolved: list[dict[str, object]] = [
-        {"section": u.section, "question_id": str(u.question_id) if u.question_id else None, "marker": u.marker}
+        {
+            "section": u.section,
+            "question_id": str(u.question_id) if u.question_id else None,
+            "marker": u.marker,
+            "reason": u.reason,
+        }
         for u in assembly.unresolved
     ]
     return {"figures": figures, "unresolved": unresolved}
