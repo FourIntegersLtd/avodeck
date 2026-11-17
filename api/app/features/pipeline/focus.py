@@ -7,7 +7,10 @@ An entry lands in one of five piles for the confirmed focus; nothing is ever hid
 - `match`       a term or a short form of its topic is on the entry, as whole words (a phrase as words in a row).
                 Case, spacing, hyphens and accents are folded; one edit is forgiven in a single term word of six or more
                 letters. Negation is not read: "no chest pain" matches, and a person decides what it means.
-- `always`      the pack says this kind of entry or source type is always shown.
+- `always`      the pack says this kind of entry or source type is always shown, or the entry's own date is within the
+                pack's `days_around_index` days of the index date the expert gave (inclusive; one date per entry,
+                `record_entries.event_date`). The reason is a short key: `entry_kind`, `source_type` or `index_window`.
+                No index date, no window in the pack (0) or no entry date: the window rule does nothing.
 - `possible`    no word matched, but the page's meaning is close to an issue (`similarity` from the embedding signal;
                 it needs less when a fact of the topic's kinds was read on the entry). It never makes a `match`.
 - `none`        nothing found. Still on the page, still readable by the expert.
@@ -22,6 +25,7 @@ import math
 import unicodedata
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any
 
@@ -33,6 +37,7 @@ MIN_FUZZY_LENGTH = 6  # letters a single term word needs before one edit is forg
 
 MATCH, POSSIBLE, ALWAYS, UNREADABLE, NONE = "match", "possible", "always", "unreadable", "none"
 BANDS = (MATCH, POSSIBLE, ALWAYS, UNREADABLE, NONE)
+ENTRY_KIND, SOURCE_TYPE, INDEX_WINDOW = "entry_kind", "source_type", "index_window"  # why an entry is `always`
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,7 @@ class Rules:
     always_kinds: frozenset[str]
     always_source_types: frozenset[str]
     min_ocr_confidence: float
+    days_around_index: int = 0  # 0: the pack has no window around the index date
 
     @classmethod
     def from_pack(cls, pack: Any) -> Rules:
@@ -50,6 +56,7 @@ class Rules:
             always_kinds=frozenset(always["entry_kinds"]),
             always_source_types=frozenset(always["source_types"]),
             min_ocr_confidence=float(pack.focus_unreadable()["min_ocr_confidence"]),
+            days_around_index=int(always.get("days_around_index", 0)),
         )
 
 
@@ -73,6 +80,7 @@ class Entry:
     unreadable: bool
     words: tuple[Word, ...]
     fact_kinds: tuple[str, ...] = ()
+    event_date: date | None = None  # the date printed in the entry (`record_entries.event_date`)
 
     def __repr__(self) -> str:
         return f"Entry({self.entry_id})"
@@ -91,6 +99,7 @@ class Scored:
     band: str
     score: float
     matched: tuple[Hit, ...]
+    reason: str | None = None  # why an `always` entry is shown: a key, never text or a date
 
 
 # Folding -----------------------------------------------------------------------------------------------
@@ -217,21 +226,37 @@ def _unreadable(entry: Entry, rules: Rules) -> bool:
     return low or entry.handwriting or entry.unreadable
 
 
+def _always_reason(entry: Entry, rules: Rules, index_date: date | None) -> str | None:
+    if entry.kind in rules.always_kinds:
+        return ENTRY_KIND
+    if entry.source_type is not None and entry.source_type in rules.always_source_types:
+        return SOURCE_TYPE
+    if index_date is not None and entry.event_date is not None and rules.days_around_index > 0:
+        if abs(entry.event_date - index_date) <= timedelta(days=rules.days_around_index):
+            return INDEX_WINDOW
+    return None
+
+
 def score_entry(
-    entry: Entry, terms: Sequence[AcceptedTerm], rules: Rules, *, similarity: float | None = None
+    entry: Entry,
+    terms: Sequence[AcceptedTerm],
+    rules: Rules,
+    *,
+    similarity: float | None = None,
+    index_date: date | None = None,
 ) -> Scored:
     """The pile for one entry and a score for ordering inside it. `similarity` is the page's closeness to an issue from
-    the embedding signal (None when there is none): it only raises `none` to `possible`."""
+    the embedding signal (None when there is none): it only raises `none` to `possible`. `index_date` is the date of
+    the event the case is about (None when the expert gave none): an entry dated in the pack's window of it is
+    `always`."""
     hits = _hits(entry, terms)
     found = 1.0 - 0.5 ** len(hits)  # more distinct terms score higher, never above 1
     if _unreadable(entry, rules):
         return Scored(entry.entry_id, UNREADABLE, found, hits)
     if hits:
         return Scored(entry.entry_id, MATCH, found, hits)
-    if entry.kind in rules.always_kinds or (
-        entry.source_type is not None and entry.source_type in rules.always_source_types
-    ):
-        return Scored(entry.entry_id, ALWAYS, 0.0, ())
+    if (reason := _always_reason(entry, rules, index_date)) is not None:
+        return Scored(entry.entry_id, ALWAYS, 0.0, (), reason)
     if similarity is not None:
         topic_kinds = {k for t in terms for k in t.fact_kinds}
         needed = SIMILARITY_WITH_KIND if topic_kinds & set(entry.fact_kinds) else SIMILARITY_POSSIBLE

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -28,6 +29,7 @@ class EntryRow:
     ocr_confidence: float | None
     handwriting: bool
     unreadable: bool
+    event_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -60,12 +62,14 @@ async def entries_to_score(conn: AsyncConnection, case_id: uuid.UUID) -> list[En
     """Every entry of the case's bundle on a page that is part of the reading set, in page order."""
     cur = await conn.execute(
         "select e.id, e.page_id, e.kind, e.first_n, e.last_n, p.source_type, p.ocr_confidence, p.handwriting,"
-        " p.unreadable from app.record_entries e join app.pages p on p.id = e.page_id"
+        " p.unreadable, e.event_date from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined"
         " order by p.bundle_page_no, e.first_n",
         (case_id,),
     )
-    return [EntryRow(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7]), bool(r[8])) for r in await cur.fetchall()]
+    return [
+        EntryRow(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7]), bool(r[8]), r[9]) for r in await cur.fetchall()
+    ]
 
 
 async def sealed_words(conn: AsyncConnection, page_id: uuid.UUID) -> list[SealedWord]:

@@ -691,7 +691,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | entry_id | The record entry that was sorted |
 | focus_version_id | Which confirmed list of issues it was sorted against |
-| band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown), unreadable (could not be read) or none |
+| band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown, or an entry dated within the pack's days either side of the index date the expert gave), unreadable (could not be read) or none |
 | score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
 | matched | The ids of the listed words that were found (ids only, never text) |
 

@@ -24,7 +24,12 @@ from psycopg import AsyncConnection
 
 from app.core import flags
 from app.core.ai import embed, pii
-from app.core.contracts.focus import accepted_terms, current_focus_version, queue_focus_scoring
+from app.core.contracts.focus import (
+    accepted_terms,
+    current_focus_version,
+    focus_index_date,
+    queue_focus_scoring,
+)
 from app.core.jobs import JobContext
 from app.features.pipeline import focus, focus_repo, paths, repo
 from app.features.pipeline.wiring import PipelineServices, current, registry
@@ -68,6 +73,7 @@ async def score_focus(ctx: JobContext) -> None:
         if version is None:
             return
         terms = await accepted_terms(conn, ctx.case_id, version.version)
+        index_date = await focus_index_date(conn, ctx.case_id, version.version)
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
         entries = await focus_repo.entries_to_score(conn, ctx.case_id)
@@ -87,7 +93,11 @@ async def score_focus(ctx: JobContext) -> None:
                 words = await _open_words(conn, ctx.case_id, services, page_id)
                 for row in by_page[page_id]:
                     entry = _entry(row, words, facts.get(page_id, ()))
-                    scored.append(focus.score_entry(entry, terms, rules, similarity=similarity.get(page_id)))
+                    scored.append(
+                        focus.score_entry(
+                            entry, terms, rules, similarity=similarity.get(page_id), index_date=index_date
+                        )
+                    )
         await ctx.progress(min(99, 100 * (start + PAGES_PER_TRANSACTION) // max(1, len(pages))), step="focus")
     async with ctx.transaction() as conn:
         latest = await current_focus_version(conn, ctx.case_id)
@@ -133,6 +143,7 @@ def _entry(
         unreadable=row.unreadable,
         words=inside,
         fact_kinds=kinds,
+        event_date=row.event_date,
     )
 
 
