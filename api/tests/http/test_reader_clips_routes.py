@@ -628,3 +628,58 @@ async def test_a_turn_that_is_not_a_quarter_turn_is_refused(
     else:
         assert refused.status_code == 422, refused.text
     assert len((await client.get(f"{base(world)}/clips")).json()["clips"]) == (1 if bad is None else 0)
+
+
+async def _made_clip(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> tuple[Any, dict[str, Any], str]:
+    await give_page(world, 12, storage, aconn, admin)
+    client = await client_for(world["expert"])
+    made = (await clip(client, world, 12, box(0, 0, 0.5, 0.5))).json()
+    return client, made, f"cases/{world['case']}/clips/{made['id']}.jpg"
+
+
+async def test_a_picture_that_is_not_the_one_kept_is_not_served(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    client, made, path = await _made_clip(client_for, storage, aconn, admin, world)
+    other = jpeg(Image.new("RGB", (50, 50), BLUE))  # sealed correctly, but not the picture that was cut
+    await storage.put(path, await CRYPTO.encrypt(aconn, world["case"], other, purpose=path))
+    shown = await client.get(f"{base(world)}/clips/{made['id']}/image")
+    assert shown.status_code == 404 and shown.json()["error"]["code"] == "not_found"
+    assert not shown.content.startswith(b"\xff\xd8")
+
+
+async def test_a_picture_that_cannot_be_opened_is_not_found_not_a_server_error(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    client, made, path = await _made_clip(client_for, storage, aconn, admin, world)
+    await storage.put(path, b"not a sealed picture")
+    shown = await client.get(f"{base(world)}/clips/{made['id']}/image")
+    assert shown.status_code == 404 and shown.json()["error"]["code"] == "not_found"
+
+
+async def test_a_case_with_no_key_gives_not_found_not_a_server_error(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    client, made, _ = await _made_clip(client_for, storage, aconn, admin, world)
+    admin.execute("delete from app.case_keys where case_id = %s", (world["case"],))
+    CRYPTO.forget(world["case"])
+    shown = await client.get(f"{base(world)}/clips/{made['id']}/image")
+    assert shown.status_code == 404 and shown.json()["error"]["code"] == "not_found"
