@@ -1,6 +1,6 @@
-// S15 Your opinion with the `clips` flag (decision 0040): the expert's saved clips sit beside the text, can be placed
-// between paragraphs, and are saved with the opinion as `clip_refs`. With the flag off the screen is as it was and
-// nothing is asked of the clips routes. The browser asks only FastAPI for the pictures (rule 4).
+// S15 Your opinion with clips (decision 0040, always on): the expert's saved clips sit beside the text, can be placed
+// between paragraphs, and are saved with the opinion as `clip_refs`. Nothing reads a feature flag. The browser asks
+// only FastAPI for the pictures (rule 4).
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
@@ -30,12 +30,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The screen under a pack, the flag set as asked, and the clips routes counting what they are asked. */
+/** The screen under a pack, the flags answer as asked (none by default: clips need no flag), and the clips routes counting what they are asked. */
 function setup(run: PackRun, opts: { flag?: boolean; clips?: ReturnType<typeof clip>[]; opinion?: Parameters<typeof opinionOut>[0] } = {}) {
   const base = serve(run, { workspace: workspace(run, { opinion: opinion(opts.opinion) }) });
   const asked = { lists: 0, images: [] as string[], includeRemoved: [] as (string | null)[] };
   server.use(
-    http.get("/v1/feature-flags", () => json({ flags: { clips: opts.flag ?? true } })),
+    http.get("/v1/feature-flags", () => json({ flags: opts.flag === undefined ? {} : { clips: opts.flag } })),
     http.get("/v1/cases/:caseId/clips", ({ request }) => {
       asked.lists += 1;
       asked.includeRemoved.push(new URL(request.url).searchParams.get("include_removed"));
@@ -66,18 +66,16 @@ function saveStub(sent: ReturnType<typeof serve>["sent"], record: ReturnType<typ
 const saved: Parameters<typeof opinionOut>[0] = { body: BODY, clip_refs: [{ clip_id: CLIP_1, caption: "The drug list" }] };
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
-  test("with the flag off there is no clips panel, no request for clips, and one box for the opinion", async () => {
-    const { asked } = setup(run, { flag: false, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: BODY } });
+  test.each([undefined, false])("with the flags saying %s a panel lists the clips and the clips are asked for", async (flag) => {
+    const { asked } = setup(run, { flag, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: BODY } });
     renderAt(url);
-    const box = await screen.findByLabelText(M["write.opinion.editor"]!);
-    expect((box as HTMLTextAreaElement).value).toBe(BODY); // a marker is only words with the flag off
-    expect(screen.queryByRole("region", { name: "Clips" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("figure")).not.toBeInTheDocument();
-    expect(asked.lists).toBe(0);
-    expect(asked.images).toEqual([]);
+    const panel = await screen.findByRole("region", { name: "Clips" });
+    expect(await within(panel).findByText("Blood test")).toBeInTheDocument();
+    expect(await screen.findByRole("figure")).toBeInTheDocument(); // the marker is a picture, not words
+    expect(asked.lists).toBeGreaterThan(0);
   });
 
-  test("with the flag on a panel lists the clips, and an opinion with a clip shows it between its two paragraphs", async () => {
+  test("a panel lists the clips, and an opinion with a clip shows it between its two paragraphs", async () => {
     const { asked } = setup(run, { clips: [clip(CLIP_1, 118, "Blood test"), clip(CLIP_2, 40, "Letter")], opinion: saved });
     const { container } = renderAt(url);
     const panel = await screen.findByRole("region", { name: "Clips" });
@@ -122,22 +120,22 @@ test("Add to report places the clip and the next save sends clip_refs with the m
   expect(body.body).toMatch(/^One paragraph\.\n+\[\[clip:1\]\]\n*/);
 });
 
-test("with the flag off a save carries no clip_refs at all", async () => {
-  const { sent, record } = setup("launch", { flag: false, opinion: { body: "Start", version: 4 } });
+test.each([undefined, false])("with the flags saying %s a save carries clip_refs", async (flag) => {
+  const { sent, record } = setup("launch", { flag, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: "Start", version: 4 } });
   saveStub(sent, record);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderAt(url);
   fireEvent.change(await screen.findByLabelText(M["write.opinion.editor"]!), { target: { value: "Start more" } });
   await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
   await waitFor(() => expect(sent).toHaveLength(1));
-  expect(Object.keys(sent[0]!.body as object)).not.toContain("clip_refs");
+  expect(sent[0]!.body).toMatchObject({ clip_refs: [] });
 });
 
 test("a fact chip puts its marker at the caret in whichever box was last used, and the clip stays in place", async () => {
   const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
   saveStub(sent, record);
   const { user } = renderAt(url);
-  await screen.findByRole("figure"); // the flag has been read: the text is now in two boxes
+  await screen.findByRole("figure"); // the clips have been read: the text is now in two boxes
   const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
   const second = boxes[1] as HTMLTextAreaElement;
   await user.click(second);
@@ -221,15 +219,14 @@ describe("a clip made in the reader in another tab", () => {
     expect(screen.getByText("Blood test")).toBeInTheDocument();
   });
 
-  test("nothing is asked on return when the flag is off, or after the screen has gone", async () => {
-    const { asked } = setup("launch", { flag: false, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: "One paragraph." } });
+  test("nothing is asked on return after the screen has gone", async () => {
+    const { asked } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: "One paragraph." } });
     const { unmount } = renderAt(url);
-    await screen.findByLabelText(M["write.opinion.editor"]!);
-    act(() => void window.dispatchEvent(new Event("focus")));
-    expect(asked.lists).toBe(0);
+    await onList("Blood test");
     unmount();
+    const before = asked.lists;
     act(() => void window.dispatchEvent(new Event("focus")));
-    expect(asked.lists).toBe(0);
+    expect(asked.lists).toBe(before);
   });
 });
 
@@ -238,7 +235,7 @@ test("a save the server refuses over a clip says so in plain words and stops, na
   saveStub(sent, record, () => apiError(409, "clip_unknown", { clip: 1 }) as unknown as Response);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderAt(url);
-  await screen.findByRole("figure"); // the flag has been read: the text is now in two boxes
+  await screen.findByRole("figure"); // the clips have been read: the text is now in two boxes
   const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
   fireEvent.change(boxes[0]!, { target: { value: "First paragraph, changed." } });
   await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
