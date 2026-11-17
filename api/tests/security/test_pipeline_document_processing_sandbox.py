@@ -8,6 +8,7 @@ is processed and the job does not fail. Nothing printed or asserted on is patien
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -17,7 +18,7 @@ import pytest
 from app.core import sandbox
 from app.core.ai.ocr import OcrPage, OcrResult, OcrWord, word_id
 from app.core.config import SandboxSettings
-from app.features.pipeline import parsing, wiring
+from app.features.pipeline import parsing, service, wiring
 from tests.repository.test_pipeline_support import Harness
 from tests.security import test_foundation_file_lifecycle_validation as lifecycle
 from tests.support import pipeline_parse_stand_ins as stand_in
@@ -104,6 +105,35 @@ async def test_a_page_that_cannot_be_cut_or_pictured_is_unreadable_and_the_next_
         assert page["unreadable"] is False and words_of(h, page["id"]) > 0, "control: the other pages are read"
         assert page["image_path"] is not None
     assert middle["image_path"] is None, "the page has no stand-in picture, so a later run cuts it again"
+
+
+async def test_a_page_that_hung_is_not_cut_again_when_an_earlier_page_is_started_after_it(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pages start in any order (each first asks whether the expert stopped the job). When the bad page is asked for
+    first, its cut times out, and it must then stay out of every later window: cutting it again beside the page
+    that started last is a third timeout, which marks the document damaged and loses that healthy page."""
+    real_stop = service._stop
+
+    def first_page_waits(ctx: Any, scope: Any = None) -> Any:
+        asked, first = real_stop(ctx, scope), [True]
+
+        async def delayed() -> bool:
+            if first:  # only the first page to ask is held back, so the others go first
+                first.clear()
+                await asyncio.sleep(1.0)
+            return await asked()
+
+        return delayed
+
+    monkeypatch.setattr(service, "_stop", first_page_waits)
+    monkeypatch.setattr(parsing, "cut_pages", stand_in.cut_hang)
+    doc = await run(h, three_pages(f"{stand_in.MARK} two"), "three.pdf")
+    first, middle, last = page_rows(h)
+    assert middle["unreadable"] is True and words_of(h, middle["id"]) == 0
+    for page in (first, last):
+        assert page["unreadable"] is False and words_of(h, page["id"]) > 0, "control: the other pages are read"
+    assert state(h, doc)["unreadable_reason"] is None, "a page that hangs is not a damaged document"
 
 
 class AnswersOnePage:
