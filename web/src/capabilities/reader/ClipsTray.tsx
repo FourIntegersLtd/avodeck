@@ -65,7 +65,7 @@ export function ClipsTray({ caseId, clips, reload, onOpen }: Props) {
             const who = named ? { name: clip.label } : { page: clip.page_no };
             return (
               <li key={clip.id} className="rd-cliptray__item">
-                <Button variant="secondary" className="rd-cliptray__open" aria-label={named ? w("clips.open_named", { page: clip.page_no, name: clip.label }) : w("clips.open", { page: clip.page_no })} onClick={() => onOpen(clip)}>
+                <Button variant="secondary" className="rd-cliptray__open" aria-label={w("clips.open", { ref: w("read.page_ref", { page: clip.page_no }), name: named ? clip.label : w("clips.unnamed") })} onClick={() => onOpen(clip)}>
                   <Thumb caseId={caseId} clip={clip} />
                   <span className="rd-cliptray__text">
                     <span className="rd-ref">{w("read.page_ref", { page: clip.page_no })}</span>
