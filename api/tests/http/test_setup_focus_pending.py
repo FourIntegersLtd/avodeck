@@ -151,9 +151,13 @@ def jobs(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> list[str]:
 def move_job(admin: psycopg.Connection, world: dict[str, uuid.UUID], state: str) -> None:
     """The newest scoring job reaches `state` through the allowed steps (queued, running, then the end state)."""
     if state != "queued":
-        admin.execute("update app.jobs set status = 'running' where case_id = %s and kind = %s", (world["case"], SCORE_FOCUS))
+        admin.execute(
+            "update app.jobs set status = 'running' where case_id = %s and kind = %s", (world["case"], SCORE_FOCUS)
+        )
     if state not in ("queued", "running"):
-        admin.execute("update app.jobs set status = %s where case_id = %s and kind = %s", (state, world["case"], SCORE_FOCUS))
+        admin.execute(
+            "update app.jobs set status = %s where case_id = %s and kind = %s", (state, world["case"], SCORE_FOCUS)
+        )
 
 
 @pytest.mark.parametrize("ended", ["failed", "done"])
@@ -198,7 +202,9 @@ async def test_typing_a_word_the_model_suggested_ticks_it(
     assert typed.status_code == 201
     assert (typed.json()["id"], typed.json()["status"], typed.json()["ticked"]) == (str(suggested), "accepted", True)
     # a word that is ticked already is still refused as a repeat
-    assert (await client.post(url(world, f"focus/issues/{issue}/terms"), json={"term": "colonoscopy"})).status_code == 409
+    assert (
+        await client.post(url(world, f"focus/issues/{issue}/terms"), json={"term": "colonoscopy"})
+    ).status_code == 409
 
 
 # --- two issues added at the same moment ------------------------------------------------------------------------

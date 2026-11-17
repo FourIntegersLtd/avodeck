@@ -33,7 +33,8 @@ from psycopg import AsyncConnection
 
 from app.core import flags
 from app.core.ai import pii, provenance
-from app.core.ai.kit import AiKit, InvalidOutput
+from app.core.ai.bedrock import ModelRequestRefused
+from app.core.ai.kit import InvalidOutput
 from app.core.contracts.case_identity import Identity, identity_for
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
@@ -146,6 +147,8 @@ async def _case_pack(conn: AsyncConnection, case_id: uuid.UUID) -> MergedPack:
 async def extract_questions(ctx: JobContext) -> None:
     async with ctx.transaction() as conn:
         letters = await unread_letters(conn, ctx.case_id)
+        # a letter this job already read for questions whose issues are still to be asked (the job paused on them)
+        letters += await letters_awaiting_issues(conn, ctx.case_id, ctx.job_id)
     for version_id, version_no, prefix in letters:
         await _extract_one(ctx, version_id, version_no, prefix)
     async with ctx.transaction() as conn:
@@ -167,7 +170,15 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
     letter = await read_letter(ctx, pack, prefix, who)
     await ctx.progress(40, step="questions")
     task = ai_tasks.t06(pack)
-    async with ctx.transaction() as conn:
+    refused = {"questions": 0, "issues": 0}  # how many suggestions the checks refused, when the step ran
+
+    async def save(conn: AsyncConnection) -> None:
+        cur = await conn.execute(
+            "select 1 from app.instruction_extractions where instruction_version_id = %s", (version_id,)
+        )
+        if await cur.fetchone() is not None:
+            return
+        # asked inside the step, so a job that resumes after a pause on the issues never asks (or pays) again
         out = await kit.run(
             conn,
             task,
@@ -177,18 +188,11 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
             names=who.names,
             dates_of_birth=who.dates_of_birth,
         )
-    issues, rejected_i = await _issues_in_play(ctx, kit, pack, letter, who)
-    questions, rejected_q = checked_items(letter, out["questions"])
-    assumptions, rejected_a = checked_items(letter, out["assumptions"])
-    outside = set(pack.outside_expertise_question_types())
-    outside_parts = pack.outside_expertise_parts() or None
-
-    async def save(conn: AsyncConnection) -> None:
-        cur = await conn.execute(
-            "select 1 from app.instruction_extractions where instruction_version_id = %s", (version_id,)
-        )
-        if await cur.fetchone() is not None:
-            return
+        questions, rejected_q = checked_items(letter, out["questions"])
+        assumptions, rejected_a = checked_items(letter, out["assumptions"])
+        refused["questions"] = len(rejected_q) + len(rejected_a)
+        outside = set(pack.outside_expertise_question_types())
+        outside_parts = pack.outside_expertise_parts() or None
         served = await _ever_served(conn, ctx.case_id)
         known_q = await _known(conn, "questions", ctx.case_id)
         known_a = await _known(conn, "assumptions", ctx.case_id)
@@ -235,7 +239,6 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
                 ),
             )
             number += 1
-        await _save_issues(conn, ctx.case_id, issues)
         number = await _next_number(conn, "assumptions", ctx.case_id)
         for _, found in sorted(new_a, key=lambda a: a[1].start):
             await conn.execute(
@@ -256,7 +259,7 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
                 ctx.job_id,
                 len(new_q),
                 len(new_a),
-                len(rejected_q) + len(rejected_a),
+                refused["questions"],
                 reopened,
                 task.task_id,
                 task.prompt_version,
@@ -264,23 +267,16 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
         )
 
     await ctx.step(f"save_questions_{version_no}", save)
-    if rejected_q or rejected_a:
-        logger.info("T-06 refused %d suggestions on case %s", len(rejected_q) + len(rejected_a), ctx.case_id)
-    if rejected_i:
-        logger.info("T-06b refused %d suggestions on case %s", rejected_i, ctx.case_id)
+    if refused["questions"]:
+        logger.info("T-06 refused %d suggestions on case %s", refused["questions"], ctx.case_id)
 
-
-async def _issues_in_play(
-    ctx: JobContext, kit: AiKit, pack: MergedPack, letter: Letter, who: Identity
-) -> tuple[list[Found], int]:
-    """The issues the letter states (T-06b, flag `focus_filter`): checked spans of the letter in reading order, and
-    how many were refused. A bad answer gives none and never stops the questions."""
-    async with ctx.transaction() as conn:
+    async def save_issues(conn: AsyncConnection) -> None:
+        # the issues (T-06b, flag `focus_filter`) come after the questions are saved and in a step of their own: a
+        # refusal means no issues, and a pause stops the job with the questions already kept
         if not await flags.is_enabled(conn, FOCUS_FLAG):
-            return [], 0
-    try:
-        async with ctx.transaction() as conn:
-            out = await kit.run(
+            return
+        try:
+            answer = await kit.run(
                 conn,
                 ai_tasks.t06b(pack),
                 pack=pack,
@@ -289,10 +285,33 @@ async def _issues_in_play(
                 names=who.names,
                 dates_of_birth=who.dates_of_birth,
             )
-    except InvalidOutput:
-        return [], 0
-    accepted, rejected = checked_items(letter, out["issues"])
-    return [found for _, found in sorted(accepted, key=lambda a: a[1].start)], len(rejected)
+        except (InvalidOutput, ModelRequestRefused):
+            logger.info("T-06b gave no issues on case %s", ctx.case_id)  # the answer or its reason is never printed
+            return
+        accepted, rejected = checked_items(letter, answer["issues"])
+        refused["issues"] = len(rejected)
+        await _save_issues(conn, ctx.case_id, [found for _, found in sorted(accepted, key=lambda a: a[1].start)])
+
+    await ctx.step(f"save_issues_{version_no}", save_issues)
+    if refused["issues"]:
+        logger.info("T-06b refused %d suggestions on case %s", refused["issues"], ctx.case_id)
+
+
+async def letters_awaiting_issues(
+    conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID
+) -> list[tuple[uuid.UUID, int, str]]:
+    """Letters this job has read for questions but not yet for issues (it paused on them): they are no longer
+    unread, yet the job must come back to them."""
+    cur = await conn.execute(
+        f"select v.id, v.version_no, d.storage_path from {_LETTERS} and v.case_id = %s"  # noqa: S608
+        " and d.storage_path is not null and exists (select 1 from app.instruction_extractions e"
+        " where e.instruction_version_id = v.id and e.job_id = %s)"
+        " and not exists (select 1 from app.job_steps s"
+        " where s.job_id = %s and s.step = 'save_issues_' || v.version_no)"
+        " order by v.version_no",
+        (case_id, job_id, job_id),
+    )
+    return [(r[0], int(r[1]), str(r[2])) for r in await cur.fetchall()]
 
 
 async def _save_issues(conn: AsyncConnection, case_id: uuid.UUID, issues: list[Found]) -> None:

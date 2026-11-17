@@ -142,9 +142,9 @@ async def test_a_paused_issues_call_pauses_after_the_questions_are_saved_and_res
         bedrock.trouble = None  # the service is back: the same job runs again
         await run_job(worker_db, world, added["job_id"])
         assert bedrock.questions_asked == 1  # the questions were not asked for, or paid for, a second time
-        assert [r[1] for r in issue_rows(admin, world)] == ISSUES[1:]
+        assert [r[1] for r in issue_rows(admin, world)] == ISSUES
         assert len((await client.get(url(world, "questions"))).json()["questions"]) == 4
         await run_job(worker_db, world, added["job_id"])
-        assert (bedrock.questions_asked, bedrock.issues_asked) == (1, 3)  # paused once, answered once, then done
+        assert (bedrock.questions_asked, bedrock.issues_asked) == (1, 2)  # paused once, answered once, then done
     finally:
         configure(None)
