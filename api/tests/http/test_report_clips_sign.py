@@ -52,6 +52,18 @@ class Answering:
         return ModelResponse(output={"issues": []}, input_tokens=100, output_tokens=10)
 
 
+class Recording:
+    """An answering model that keeps what it was sent."""
+
+    def __init__(self) -> None:
+        self.endpoint = CELL_ENV["BEDROCK_ENDPOINT"]
+        self.texts: list[str] = []
+
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        self.texts.append(request.text)
+        return ModelResponse(output={"issues": []}, input_tokens=100, output_tokens=10)
+
+
 @pytest.fixture(params=BOTH, ids=["launch", "fixture"])
 def combo(request: pytest.FixtureRequest) -> Combo:
     combo: Combo = request.param
@@ -263,6 +275,76 @@ async def test_a_clip_from_a_page_not_yet_read_is_a_warning_that_does_not_block(
     again = await steps["check"]()
     assert by_key(again)["clips_read"]["outcome"] == "passed" and again["warned"] == []
     assert again["passed"] is True
+
+
+async def test_with_the_flag_off_a_marker_left_in_the_text_blocks_the_report_and_signing(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    storage: CaseFileStorage,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+) -> None:
+    # Clips were placed, then the flag went off: the text keeps its marker line. A signed court report must never
+    # carry it, so the final check fails and tells the expert what to do; nothing is counted as a picture that opened.
+    await prepare(seed, admin, aconn, storage, world, reads)
+    clip = await add_clip(admin, aconn, storage, world, page=2)
+    key = await place(aconn, world, [ref(clip, "The plan")])
+    admin.execute("update app.feature_flags set enabled = false where key = 'clips' and scope = 'person'")
+    await steps["build"]()
+    run = await steps["check"]()
+    row = by_key(run)["clips_resolve"]
+    assert row["outcome"] == "failed" and row["code"] == "clips_off"
+    assert row["fix"] == {"screen": "S16", "item": key}
+    assert (row["checked"], row["total"]) == (0, 1), "a marker that printed nothing is not a picture that opened"
+    assert run["passed"] is False and run["ready"] is False
+    signed = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)
+    assert signed.status_code == 409 and code(signed) == "final_check_failed"
+
+
+async def test_pictures_that_opened_are_counted_without_the_markers_that_did_not(
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    storage: CaseFileStorage,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+) -> None:
+    await prepare(seed, admin, aconn, storage, world, reads)
+    good = await add_clip(admin, aconn, storage, world, page=2)
+    lost = await add_clip(admin, aconn, storage, world, page=2)
+    await spoil(storage, aconn, world, lost, None)
+    await place(aconn, world, [ref(good), ref(lost)])
+    await steps["build"]()
+    row = by_key(await steps["check"]())["clips_resolve"]
+    assert (row["checked"], row["total"]) == (1, 2)
+
+
+async def test_an_expert_figure_caption_never_reaches_a_model(
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    storage: CaseFileStorage,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+) -> None:
+    # Decision 0040 section 3 (rule 1): no clip, label or caption goes to any AI task. The figure's caption is built
+    # into the report as an ordinary paragraph, so the tone check must leave it out.
+    spy = Recording()
+    configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), spy)))
+    await prepare(seed, admin, aconn, storage, world, reads)
+    clip = await add_clip(admin, aconn, storage, world, page=2)
+    await place(aconn, world, [ref(clip, "Zebra caption words")])
+    await steps["build"]()
+    await steps["check"]()
+    assert spy.texts, "the tone check ran over the expert's own text"
+    sent = "\n".join(spy.texts)
+    assert "Noted as set out." in sent, "the expert's own words around the figure still go"
+    assert "Zebra" not in sent and "Figure" not in sent and "Exhibit" not in sent
 
 
 # Signing

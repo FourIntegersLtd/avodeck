@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import uuid
 from typing import Any
 
@@ -17,6 +18,7 @@ from psycopg import AsyncConnection
 
 from app.core.storage import CaseFileStorage
 from tests.fixtures.report.world import CRYPTO, World
+from tests.support.packs import Combo
 
 RED = (200, 30, 30)
 BLUE = (30, 30, 200)
@@ -31,6 +33,27 @@ def jpeg(width: int = 300, height: int = 150, colour: tuple[int, int, int] = RED
     out = io.BytesIO()
     image.save(out, format="JPEG", quality=90)
     return out.getvalue()
+
+
+def figure_words(combo: Combo) -> dict[str, str]:
+    """How the combination's jurisdiction pack words a figure (`report.yaml`, `figure_wording`), read as written."""
+    return dict(combo.raw("jurisdiction", "report.yaml")["figure_wording"])
+
+
+def fill(template: str, **values: object) -> str:
+    """The wording's <word> places filled in one pass (the same rule the report uses)."""
+    return re.sub(r"<([a-z]+)>", lambda m: str(values[m.group(1)]), template)
+
+
+def caption(combo: Combo, n: int, page: int, text: str | None = None) -> str:
+    """The line a figure prints under its picture, built from the pack's own wording, never written in a test."""
+    words = figure_words(combo)
+    label = fill(words["figure_caption"], n=n, caption=text) if text else fill(words["figure"], n=n)
+    return fill(words["figure_page"], label=label, page=page)
+
+
+def is_caption(combo: Combo, line: str) -> bool:
+    return line.startswith(figure_words(combo)["figure"].split("<n>")[0])
 
 
 def image_path(case: uuid.UUID, clip: uuid.UUID) -> str:

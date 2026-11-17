@@ -37,3 +37,13 @@ test("a picture that cannot be opened fails the check, names the screen to fix a
   expect(within(row).getByText(M["report.check.explain.clips_resolve"]!)).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: M["report.check.sign"]! })).toBeNull();
 });
+
+test("with pictures switched off and a picture line left in, the check says to delete the line or ask for pictures to be switched on", async () => {
+  const off = checkResult({ key: "clips_resolve", outcome: "failed", code: "clips_off", count: 1, text: null, explain: null, fix: { screen: "S16", item: "findings" }, fixes: [{ screen: "S16", item: "findings" }] });
+  serve("launch", { check: finalCheck({ passed: false, results: [checkResult(), off] }) });
+  renderAt(url);
+  const row = await screen.findByRole("listitem", { name: M["report.check.name.clips_resolve"]! });
+  expect(within(row).getByText(M["report.check.explain.clips_resolve.clips_off"]!)).toBeInTheDocument();
+  expect(within(row).queryByText(M["report.check.explain.clips_resolve"]!)).toBeNull();
+  expect(screen.queryByRole("link", { name: M["report.check.sign"]! })).toBeNull();
+});

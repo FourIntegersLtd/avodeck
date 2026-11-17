@@ -266,6 +266,21 @@ function SectionEditor({ caseId, sectionKey, onClose, onSaved, clips }: { caseId
 
 const MARKER = /\[\[cite:(\d+)\]\]/g;
 const SHOWN_MARKER = /⟦(\d+)⟧/g;
+const CLIP_PROBLEMS = ["not_alone", "unknown_marker", "unused_ref", "numbering"] as const;
+/** One plain sentence per kind of picture problem the server names (each kind once, the first picture it found), then
+ * "save again". A kind this screen does not know is left out; with none known the first sentence still says what to do. */
+function clipProblemWords(problems: unknown): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const p of Array.isArray(problems) ? (problems as Array<{ code?: unknown; marker?: unknown }>) : []) {
+    const code = CLIP_PROBLEMS.find((c) => c === p.code);
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    lines.push(w(`report.section.clip_markers.${code}`, { number: Number(p.marker ?? 0) }));
+  }
+  return [...lines, w("report.section.clip_markers.then_save")].join(" ");
+}
+
 const CLIP_MARKER = /\[\[clip:(\d+)\]\]/g;
 type Cite = Schemas["Citation"];
 const toRefs = (refs: Schemas["SectionText"]["clip_refs"]): ClipRef[] => (refs ?? []).map((r) => (r.caption ? { clip_id: r.clip_id, caption: r.caption } : { clip_id: r.clip_id }));
@@ -332,11 +347,9 @@ function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: str
         const n = Number(err.extra.citation ?? 0);
         setProblem({ message: n > 0 ? w("report.section.cite_refused", { number: n }) : w("report.section.cite_invalid"), action: null, cite: n > 0 ? n : null });
       } else if (err instanceof ApiError && err.code === "clip_markers") {
-        setProblem({ message: w("report.section.clip_markers"), action: null, cite: null });
+        setProblem({ message: clipProblemWords(err.extra.problems), action: null, cite: null });
       } else if (err instanceof ApiError && err.code === "clip_unknown") {
         setProblem({ message: w("report.section.clip_unknown", { number: Number(err.extra.clip ?? 0) }), action: null, cite: null });
-      } else if (err instanceof ApiError && err.code === "clips_unavailable") {
-        setProblem({ message: w("report.section.clips_unavailable"), action: null, cite: null });
       } else if (err instanceof ApiError && err.status === 422) {
         setProblem({ message: w("report.section.cite_invalid"), action: null, cite: null });
       } else {
