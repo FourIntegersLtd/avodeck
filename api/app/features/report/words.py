@@ -78,6 +78,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
         " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
         " every fact I cite against the page.",
+        "section_review_scope": "What I reviewed",
         "scope_unopened": "Pages not opened: {pages}",
         "scope_opened_not_read": "Pages opened but not read: {pages}",
         "scope_unreadable": "Pages that could not be read: {pages}",
@@ -156,9 +157,8 @@ def page_ranges(numbers: Sequence[int]) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
 
 
-_LABELS: Final[dict[str, str]] = {"review_scope": "What I reviewed"}
-
-
-def section_label(key: str) -> str:
-    """A section's key in plain words, for a section the expert's template has no heading for."""
-    return _LABELS.get(key) or key.replace("_", " ").capitalize()
+def section_label(key: str, language: str = "en") -> str:
+    """A section's heading for a section the expert's template has no heading for: the per-language words table's
+    `section_<key>` when it has one, else the key in plain words."""
+    table = _WORDS.get(language.split("-")[0].lower(), _WORDS["en"])
+    return table.get(f"section_{key}") or key.replace("_", " ").capitalize()

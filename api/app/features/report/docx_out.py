@@ -142,7 +142,7 @@ def _in_template(assembly: Assembly, data: bytes, template: ReportTemplate) -> b
     return _write(
         document,
         assembly,
-        lambda key: kept[key] if key in kept else _relabel(sample, section_label(key)),
+        lambda key: kept[key] if key in kept else _relabel(sample, section_label(key, assembly.language)),
         lambda key: styles.get(key, default_body),
     )
 
@@ -155,7 +155,9 @@ def _standard(assembly: Assembly) -> bytes:
             body.remove(child)
     heading = document.styles["Heading 1"].style_id
     normal = document.styles["Normal"].style_id
-    return _write(document, assembly, lambda key: _paragraph(section_label(key), heading), lambda key: normal)
+    return _write(
+        document, assembly, lambda key: _paragraph(section_label(key, assembly.language), heading), lambda key: normal
+    )
 
 
 def render_docx(assembly: Assembly, data: bytes | None, template: ReportTemplate | None) -> tuple[bytes, bool]:
