@@ -96,11 +96,15 @@ def test_a_figure_marker_inside_a_line_of_text_is_left_alone() -> None:
     assert [p.text for p in out] == ["See [[clip:1]] here."] and figures(out) == []
 
 
-def test_with_clips_off_the_text_is_left_exactly_as_it_is() -> None:
+def test_with_clips_off_a_marker_alone_on_its_line_is_never_printed_as_a_marker() -> None:
+    # A signed court report must never carry a raw `[[clip:n]]`: with the flag off the line is unresolved, not text.
     off = _Citer("page", [], {})  # no clip lookup: the flag is off
-    out = off.render("Before.\n[[clip:1]]\nAfter.", [], clip_refs=[ClipRef(clip_id=uuid.uuid4())])
-    assert [p.text for p in out] == ["Before. [[clip:1]] After."], "as it always was"
-    assert off.unresolved == []
+    out = off.render(
+        "Before.\n[[clip:1]]\nAfter.", [], clip_refs=[ClipRef(clip_id=uuid.uuid4())], section="history"
+    )
+    assert [p.text for p in out] == ["Before.", "[?]", "After."]
+    assert [(u.section, u.marker, u.reason) for u in off.unresolved] == [("history", 1, "off")]
+    assert figures(out) == []
 
 
 def test_a_citation_marker_beside_a_figure_still_numbers_as_before() -> None:

@@ -293,7 +293,7 @@ async def test_a_report_without_clips_is_built_as_before(
     assert [b[0] for b in built] == [{"figures": [], "unresolved": []}] * 2
 
 
-async def test_with_the_flag_off_nothing_about_clips_is_looked_up_and_the_text_is_left_as_it_is(
+async def test_with_the_flag_off_no_picture_is_looked_up_and_no_marker_is_printed(
     client_for: ClientFor,
     worker_db: Database,
     admin: psycopg.Connection,
@@ -301,6 +301,9 @@ async def test_with_the_flag_off_nothing_about_clips_is_looked_up_and_the_text_i
     storage: CaseFileStorage,
     world: World,
 ) -> None:
+    # The first version of this test expected the marker to stay in the text "as it always did". That is wrong: a
+    # signed court report must never contain a raw `[[clip:n]]`, so the line is recorded as unresolved (which blocks
+    # signing at the final check) and prints `[?]`, with no picture looked up.
     key, _ = two_sections(world.combo)
     one = await add_clip(admin, aconn, storage, world)
     await put_section(client_for, world, key, f"Words.\n{figure_line(1)}", [ref(one)])
@@ -308,8 +311,19 @@ async def test_with_the_flag_off_nothing_about_clips_is_looked_up_and_the_text_i
     await build_now(client_for, worker_db, admin, world)
     data = await latest(admin, storage, aconn, world, "docx")
     assert len(docx.Document(io.BytesIO(data)).inline_shapes) == 0
-    assert any(figure_line(1) in text for text in reading_order(data)), "the marker stays in the text, as it always did"
-    assert pdf_pictures(await latest(admin, storage, aconn, world, "pdf")) == 0
+    text = reading_order(data)
+    assert not any("[[clip:" in t for t in text), "no raw marker in the Word file"
+    assert "[?]" in text
+    pdf = await latest(admin, storage, aconn, world, "pdf")
+    assert pdf_pictures(pdf) == 0 and "[[clip:" not in pdf_text(pdf), "no raw marker in the PDF"
+    built = admin.execute(
+        "select clips from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
+        " where v.case_id = %s",
+        (world.case,),
+    ).fetchone()
+    assert built is not None
+    assert built[0]["figures"] == []
+    assert [(u["section"], u["marker"], u["reason"]) for u in built[0]["unresolved"]] == [(key, 1, "off")]
 
 
 async def test_a_marker_with_no_clip_and_a_picture_that_cannot_be_used_print_a_question_mark_and_are_recorded(
