@@ -210,7 +210,11 @@ export function Piles() {
   );
   const [more, setMore] = useState<{ entries: Entry[]; next: number | null } | null>(null);
   const [changed, setChanged] = useState(0);
-  useEffect(() => setMore(null), [list.data]);
+  const [moreProblem, setMoreProblem] = useState<string | null>(null);
+  useEffect(() => {
+    setMore(null);
+    setMoreProblem(null);
+  }, [list.data]);
   useOnCaseChange(on ? caseId : null, () => {
     list.reload();
     setChanged((n) => n + 1);
@@ -229,8 +233,13 @@ export function Piles() {
 
   async function showMore() {
     if (next === null) return;
-    const page = await unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile, cursor: next } } }));
-    setMore({ entries: [...(more?.entries ?? []), ...page.entries], next: page.next_cursor });
+    setMoreProblem(null);
+    try {
+      const page = await unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile, cursor: next } } }));
+      setMore({ entries: [...(more?.entries ?? []), ...page.entries], next: page.next_cursor });
+    } catch (error) {
+      setMoreProblem(errorMessage(error));
+    }
   }
   const notice: WordKey | null =
     data.status === "scoring" ? "piles.scoring" : data.status === "failed" ? "piles.failed" : data.status === "none" ? "piles.not_chosen" : data.status === "idle" ? "piles.not_started" : null;
@@ -253,7 +262,7 @@ export function Piles() {
               <Link
                 key={p}
                 className="rd-pile-tab"
-                to={p === "unreadable" ? `/cases/${caseId}/read/couldnt-read` : `/cases/${caseId}/read/piles?pile=${p}`}
+                to={`/cases/${caseId}/read/piles?pile=${p}`}
                 aria-current={p === pile ? "page" : undefined}
               >
                 <span>{w(`piles.group_${p}` as WordKey)}</span> <span className="rd-pile-tab__count">{count(data.counts[p] ?? 0, locale)}</span>
@@ -270,10 +279,16 @@ export function Piles() {
               ))}
             </ul>
           )}
+          {moreProblem && <Notice tone="error">{moreProblem}</Notice>}
           {next !== null && (
             <Button variant="secondary" onClick={showMore}>
               {w("piles.more")}
             </Button>
+          )}
+          {pile === "unreadable" && (
+            <LinkButton variant="secondary" to={`/cases/${caseId}/read/couldnt-read`}>
+              {w("piles.couldnt_read_flow")}
+            </LinkButton>
           )}
           {pile === "none" && <SpotCheck caseId={caseId} locale={locale} onChanged={changed} canAnswer={canSpotCheck} />}
         </>

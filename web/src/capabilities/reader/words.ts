@@ -288,6 +288,7 @@ const WORDS = {
   "piles.is_read": "You've read this",
   "piles.empty": "Nothing in this group.",
   "piles.more": "Show more",
+  "piles.couldnt_read_flow": "Pages we couldn't read",
   "piles.scoring": "We're sorting your records by what matters. You can read in page order meanwhile.",
   "piles.failed": "We couldn't sort your records this time. You can read them in page order.",
   "piles.not_chosen": "No words have been chosen yet, so your records are in page order.",
