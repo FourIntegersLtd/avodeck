@@ -294,4 +294,4 @@ async def test_clip_marker_lines_never_reach_the_model_and_do_not_move_the_sente
     [request] = answering.requests
     assert "[[clip" not in request.text
     assert f"sentence\t1\tThe delay {CAUSED} to worsen." in request.text.splitlines()
-    assert [(i["sentence_index"], i["type"]) for i in got.json()["lint"]] == [(1, "outside_expertise")]
+    assert [(i["sentence_index"], i["type"]) for i in got.json()["issues"]] == [(1, "outside_expertise")]

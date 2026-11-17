@@ -31,9 +31,11 @@ def world(seed: Seed, admin: Any) -> dict[str, Any]:
     case = seed.case(seed.org(kind="personal", members={expert: "owner"}), expert, status="active")
     elsewhere = seed.case(seed.org(kind="personal", members={stranger: "owner"}), stranger, status="active")
 
+    pages = iter(range(1, 10))
+
     def clip(case_id: uuid.UUID, person: uuid.UUID) -> uuid.UUID:
         clip_id = uuid.uuid4()
-        page = seed.page(case_id, seed.document(case_id), 1)
+        page = seed.page(case_id, seed.document(case_id), next(pages))
         admin.execute(ADD, (clip_id, case_id, page, f"cases/{case_id}/clips/{clip_id}.jpg", "a" * 64, person))
         return clip_id
 
