@@ -167,3 +167,20 @@ test("a check or warning named after a fact kind uses the pack's word for it", a
   renderAt(url);
   expect(await screen.findByText(kind.label)).toBeInTheDocument();
 });
+
+test("the review-scope checks have plain names and explanations, and the spot check leads to the reader", async () => {
+  const fix = { screen: "S09", item: "spot_check" };
+  serve("launch", {
+    check: finalCheck({
+      passed: false,
+      results: [
+        checkResult({ key: "review_scope_stated", text: null }),
+        checkResult({ key: "spot_check_done", text: null, outcome: "failed", count: 1, fix, fixes: [fix] }),
+      ],
+    }),
+  });
+  renderAt(url);
+  expect(await screen.findByText(M["report.check.name.spot_check_done"]!)).toBeInTheDocument();
+  expect(screen.getByText(M["report.check.explain.spot_check_done"]!)).toBeInTheDocument();
+  expect(screen.getByText(M["report.check.name.review_scope_stated"]!)).toBeInTheDocument();
+});

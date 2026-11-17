@@ -7,6 +7,12 @@ the reader and the report read what was confirmed through these functions:
 - `has_confirmed_focus(conn, case_id)`: whether the case has one. A case without it keeps reading every page.
 - `accepted_terms(conn, case_id, version=None)`: the terms the expert accepted in a version (the current one unless
   named), each with the abbreviations and fact kinds of its pack topic, read from the case's packs (rule 11).
+- `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
+- `spot_check_outcome(conn, case_id)`: the current version's spot check, as the report states it: done or not,
+  how many entries were drawn and how many were marked relevant and not relevant. Read from the one
+  `focus_spot_checks` row of (case, current version). Done means that row exists and every drawn entry has an answer
+  (a draw of no entries, from an empty not-matched pile, is done). Not done when the case has no confirmed version or
+  no row yet (the sorting is not finished).
 
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready.
@@ -67,6 +73,27 @@ class AcceptedTerm(BaseModel):
     fact_kinds: tuple[str, ...] = ()
 
 
+class FocusIssue(BaseModel):
+    """An issue as confirmed in a version: its number in the instruction letter's order and the letter's words."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: uuid.UUID
+    number: int
+    text: str
+
+
+class SpotCheckOutcome(BaseModel):
+    """The spot check of the records that did not match the issues, for the current focus version."""
+
+    model_config = ConfigDict(frozen=True)
+
+    done: bool
+    drawn: int = 0
+    relevant: int = 0
+    not_relevant: int = 0
+
+
 async def current_focus_version(conn: AsyncConnection, case_id: uuid.UUID) -> FocusVersion | None:
     cur = await conn.execute(
         "select id, case_id, version, confirmed_by, created_at from app.focus_versions"
@@ -113,6 +140,53 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
             )
         )
     return found
+
+
+async def focus_issues(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[FocusIssue]:
+    """The issues confirmed in `version` (default: the current one), in number order.
+
+    [] when the case has no such version or the caller cannot see it."""
+    if version is None:
+        cur = await conn.execute(
+            "select snapshot from app.focus_versions where case_id = %s order by version desc limit 1", (case_id,)
+        )
+    else:
+        cur = await conn.execute(
+            "select snapshot from app.focus_versions where case_id = %s and version = %s", (case_id, version)
+        )
+    row = await cur.fetchone()
+    if row is None:
+        return []
+    found = [
+        FocusIssue(id=item["id"], number=int(item["number"]), text=str(item["text"]))
+        for item in row[0].get("issues", [])
+    ]
+    return sorted(found, key=lambda i: i.number)
+
+
+async def spot_check_outcome(conn: AsyncConnection, case_id: uuid.UUID) -> SpotCheckOutcome:
+    """The current version's spot check, from its one `focus_spot_checks` row (migration 0231).
+
+    `drawn` is the number of drawn entries; `relevant` and `not_relevant` count the answers. Done when the row exists
+    and every drawn entry is answered: a draw of no entries counts as done (an empty pile has nothing to sample, F134).
+    Not done when the case has no confirmed version or no draw row exists yet (the sorting is not finished, F132)."""
+    current = await current_focus_version(conn, case_id)
+    if current is None:
+        return SpotCheckOutcome(done=False)
+    cur = await conn.execute(
+        "select cardinality(entry_ids), count(*) filter (where a.value = 'relevant'),"
+        " count(*) filter (where a.value = 'not_relevant')"
+        " from app.focus_spot_checks c left join lateral jsonb_each_text(c.answers) a on true"
+        " where c.case_id = %s and c.focus_version_id = %s group by c.id",
+        (case_id, current.id),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return SpotCheckOutcome(done=False)
+    drawn, relevant, not_relevant = int(row[0]), int(row[1]), int(row[2])
+    return SpotCheckOutcome(
+        done=relevant + not_relevant == drawn, drawn=drawn, relevant=relevant, not_relevant=not_relevant
+    )
 
 
 async def _topics_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, dict[str, Any]]:

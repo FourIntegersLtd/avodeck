@@ -74,7 +74,7 @@ class PageReadEntry:
     seq: int = 0
     prev_hash: str = ""
     hash: str = ""
-    via: str = "page"  # how the page was read: "page" (marked read) or "transcript" (seen in the transcript)
+    via: str = "page"  # how the page was read: "page" (marked read), "transcript" (seen in the transcript) or "entry"
 
 
 async def page_read_log(conn: AsyncConnection, case_id: uuid.UUID) -> list[PageReadEntry]:
@@ -91,6 +91,28 @@ async def page_read_log(conn: AsyncConnection, case_id: uuid.UUID) -> list[PageR
         PageReadEntry(int(n), person, at, int(dwell), bool(counts), int(seq), str(prev), str(digest), str(via))
         for n, person, at, dwell, counts, seq, prev, digest, via in await cur.fetchall()
     ]
+
+
+async def entry_read_page_ids(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
+    """The case's pages `person_id` read from a group of entries (`page_reads.via = 'entry'`, flag `focus_filter`):
+    read for the part the entry shows, not page by page. Only reads that count for citing (the named expert's)."""
+    cur = await conn.execute(
+        "select distinct page_id from app.page_reads"
+        " where case_id = %s and person_id = %s and counts_for_citing and via = 'entry'",
+        (case_id, person_id),
+    )
+    return {r[0] for r in await cur.fetchall()}
+
+
+async def served_page_ids(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
+    """The case's pages whose picture was sent to `person_id` at full size (`page_pictures_served`): the pages they
+    opened. Runs on the caller's connection, so a person sees their own openings and the worker those of its case."""
+    cur = await conn.execute(
+        "select s.page_id from app.page_pictures_served s join app.pages p on p.id = s.page_id"
+        " where s.person_id = %s and p.bundle_id = (select bundle_id from app.cases where id = %s)",
+        (person_id, case_id),
+    )
+    return {r[0] for r in await cur.fetchall()}
 
 
 async def verification_counts(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, int]:
