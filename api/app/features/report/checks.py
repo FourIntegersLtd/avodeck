@@ -438,8 +438,10 @@ async def _clips_resolve(i: Inputs, r: Result) -> Result:
     """Every clip marker the draft printed names a clip whose picture can still be opened and is the one printed
     (decision 0040). A marker that printed `[?]`, or a picture that is gone or changed, blocks signing; the result
     holds the place to fix, never a clip id."""
-    fixes = [_clip_place(u) for u in i.clips.get("unresolved", [])]
+    unresolved = i.clips.get("unresolved", [])
+    fixes = [_clip_place(u) for u in unresolved]
     figures = i.clips.get("figures", [])
+    opened = 0
     for f in figures:
         try:
             if i.storage is None:
@@ -447,11 +449,13 @@ async def _clips_resolve(i: Inputs, r: Result) -> Result:
             picture = await clip_image(i.conn, i.case_id, uuid.UUID(f["clip_id"]), storage=i.storage, crypto=i.crypto)
             if picture.sha256 != f["sha256"]:
                 raise ClipUnavailable
+            opened += 1
         except ClipUnavailable:
             fixes.append(_clip_place(f))
-    return r.counted(len(figures) - len(fixes), "figure", len(figures) + len(i.clips.get("unresolved", []))).failing(
-        fixes
-    )
+    result = r.counted(opened, "figure", len(figures) + len(unresolved)).failing(fixes)
+    if any(u.get("reason") == "off" for u in unresolved):
+        result.code = "clips_off"  # the flag is off: the expert deletes the line or asks for pictures to be switched on
+    return result
 
 
 async def _clips_read(i: Inputs, r: Result) -> Result:
@@ -712,8 +716,11 @@ def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
     """The expert's own paragraphs: opinions (without each question's heading line) and written sections."""
     own = set(writable_keys(i.pack))
     seen: set[uuid.UUID] = set()
+    figure_lines = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
     out = []
     for p in i.paragraphs:
+        if p.para_no in figure_lines:
+            continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
         if p.section == OPINION and p.question_id is not None and p.question_id not in seen:
             seen.add(p.question_id)  # "Question n: ..." is the instructing party's wording
             continue

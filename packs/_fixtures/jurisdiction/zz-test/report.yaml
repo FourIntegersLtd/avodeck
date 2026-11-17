@@ -1,4 +1,8 @@
 rule_ref: "Rule Z"
 page_limit: {zz_track: 7}
+figure_wording:
+  figure: "Exhibit <n>"
+  figure_caption: "Exhibit <n> - <caption>"
+  figure_page: "<label> [leaf <page>]"
 required_contents:
   - {key: qualifications, text_key: zz.qualifications}

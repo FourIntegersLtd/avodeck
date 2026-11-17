@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -78,11 +78,13 @@ class Figure:
 
 @dataclass
 class Unresolved:
-    """A clip marker that printed `[?]`: where it is and its number, never the text."""
+    """A clip marker that printed `[?]`: where it is and its number, never the text. `reason` is `off` when the flag
+    `clips` was off at the build (the line must be deleted or clips switched on), else `missing`."""
 
     section: str
     marker: int
     question_id: uuid.UUID | None = None
+    reason: str = "missing"
 
 
 @dataclass
@@ -190,11 +192,21 @@ def opinion_clip_refs(opinion: object) -> list[ClipRef]:
     return [r if isinstance(r, ClipRef) else ClipRef.model_validate(r) for r in found]
 
 
+_FIGURE_WORD = re.compile(r"<([a-z]+)>")
+
+
+def _fill_figure(template: str, **values: object) -> str:
+    """The pack's figure wording with its <n>, <caption>, <label> and <page> words filled (in one pass, so the
+    expert's own caption is never read as another word)."""
+    return _FIGURE_WORD.sub(lambda m: str(values.get(m.group(1), m.group(0))), template)
+
+
 class _Citer:
     """Turns a saved text into paragraphs: citation markers become page references, and (with `clips`, the usable
     clips of the case by id: the flag is on) a `[[clip:n]]` alone on its line becomes a figure. Figure numbers run on
-    through every text rendered by one citer, so through the whole report. Without `clips` the text is left as it
-    was before clips existed."""
+    through every text rendered by one citer, so through the whole report. Without `clips` (the flag is off) such a
+    line is never printed as a marker: it prints `[?]` and is recorded as unresolved, so a signed report cannot hold
+    a raw marker."""
 
     def __init__(
         self,
@@ -202,13 +214,13 @@ class _Citer:
         citable: Sequence[Fact],
         page_nos: dict[uuid.UUID, int],
         clips: dict[uuid.UUID, ClipRow] | None = None,
-        language: str = "en",
+        figure_wording: Mapping[str, str] | None = None,
     ) -> None:
         self.style = style
         self.citable = {f.id: f for f in citable}
         self.page_nos = page_nos
         self.clips = clips
-        self.language = language
+        self.figure_wording = figure_wording
         self.next_no = 1
         self.next_figure = 1
         self.unresolved: list[Unresolved] = []
@@ -223,7 +235,7 @@ class _Citer:
     ) -> list[Para]:
         out: list[Para] = []
         for chunk in [c.strip() for c in re.split(r"\n\s*\n", body) if c.strip()]:
-            if self.clips is not None and _CLIP_LINE.search(chunk):
+            if _CLIP_LINE.search(chunk):
                 out.extend(self._with_figures(chunk, refs, question_id, clip_refs, section))
             else:
                 out.append(self._para(chunk, refs, question_id))
@@ -237,7 +249,6 @@ class _Citer:
         clip_refs: Sequence[ClipRef],
         section: str,
     ) -> list[Para]:
-        assert self.clips is not None
         out: list[Para] = []
         text: list[str] = []
 
@@ -255,14 +266,17 @@ class _Citer:
             flush()
             n = int(alone.group(1))
             ref = clip_refs[n - 1] if 0 < n <= len(clip_refs) else None
-            row = self.clips.get(ref.clip_id) if ref is not None else None
+            row = self.clips.get(ref.clip_id) if ref is not None and self.clips is not None else None
             if ref is None or row is None:
-                self.unresolved.append(Unresolved(section, n, question_id))
+                reason = "off" if self.clips is None else "missing"
+                self.unresolved.append(Unresolved(section, n, question_id, reason))
                 out.append(Para("[?]", question_id, section=section))
                 continue
-            label = word(
-                self.language,
-                "figure_caption" if ref.caption else "figure",
+            wording = self.figure_wording
+            if wording is None:  # the pack says how a figure is named (rule 11); there is no default in code
+                raise ValueError("a figure cannot be printed without the pack's figure wording")
+            label = _fill_figure(
+                wording["figure_caption"] if ref.caption else wording["figure"],
                 n=self.next_figure,
                 caption=ref.caption,
             )
@@ -270,7 +284,7 @@ class _Citer:
             self.next_figure += 1
             out.append(
                 Para(
-                    word(self.language, "figure_page", label=label, page=row.page_no),
+                    _fill_figure(wording["figure_page"], label=label, page=row.page_no),
                     question_id,
                     figure=figure,
                     section=section,
@@ -367,7 +381,7 @@ async def assemble(
         every = [r.clip_id for refs in placed.values() for r in refs]
         every += [r.clip_id for o in found for r in opinion_clip_refs(o)]
         usable, pictures = await _usable_clips(conn, case_id, every, storage, crypto)
-    citer = _Citer(style, citable, page_nos, usable, language)
+    citer = _Citer(style, citable, page_nos, usable, pack.figure_wording())
     blocks: list[Block] = []
     for key in template_order(section_keys(pack), template):
         if key == OPINION:

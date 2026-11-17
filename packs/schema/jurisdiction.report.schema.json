@@ -18,6 +18,30 @@
         "minimum": 1
       }
     },
+    "figure_wording": {
+      "description": "How a clip printed in the report is named under its picture: <n> the figure number, <caption> the expert's caption, <label> the first line, <page> the bundle page.",
+      "type": "object",
+      "properties": {
+        "figure": {
+          "type": "string",
+          "pattern": "^(?=.*<n>)[^<>]*(<n>[^<>]*)*$"
+        },
+        "figure_caption": {
+          "type": "string",
+          "pattern": "^(?=.*<n>)(?=.*<caption>)[^<>]*(<(n|caption)>[^<>]*)*$"
+        },
+        "figure_page": {
+          "type": "string",
+          "pattern": "^(?=.*<label>)(?=.*<page>)[^<>]*(<(label|page)>[^<>]*)*$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "figure",
+        "figure_caption",
+        "figure_page"
+      ]
+    },
     "required_contents": {
       "type": "array",
       "items": {
@@ -49,6 +73,7 @@
   "additionalProperties": false,
   "required": [
     "rule_ref",
+    "figure_wording",
     "required_contents"
   ]
 }

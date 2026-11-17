@@ -1,8 +1,8 @@
 """Slice F, clips in the expert's own report sections (decision 0040, screen 16): a section is saved with `clip_refs`
 beside `citations`; every `[[clip:n]]` is alone on its line and names the n-th ref, and every ref names a clip of
 this case (409 `clip_markers` with the problems, 409 `clip_unknown` with the position of the ref). A removed clip
-still counts: the figure keeps its picture. Behind the flag `clips`: with it off, refs are refused (409
-`clips_unavailable`) and a section without refs is saved exactly as before.
+still counts: the figure keeps its picture. Behind the flag `clips`: with it off, the refs sent are ignored and the
+ones stored stay, as slice E does for an opinion.
 """
 
 from __future__ import annotations
@@ -209,26 +209,49 @@ async def test_the_second_save_still_needs_if_match_with_clips(
     assert again.status_code == 200 and again.json()["version"] == 2
 
 
-async def test_with_the_flag_off_refs_are_refused_and_a_plain_save_is_as_before(
+async def test_with_the_flag_off_a_save_keeps_the_stored_refs_and_ignores_the_ones_sent(
     client_for: ClientFor,
-    seed: Seed,
     admin: psycopg.Connection,
     aconn: psycopg.AsyncConnection,
     storage: CaseFileStorage,
     world: World,
 ) -> None:
+    """Slice E does the same for an opinion: with the flag off the pictures placed earlier are not lost by a save
+    (the screen sends none, or whatever it last read), and sending refs is not an error."""
     key = writable(world.combo)
     one = await add_clip(admin, aconn, storage, world)
-    admin.execute("update app.feature_flags set enabled = false where key = 'clips' and scope = 'person'")
+    other = await add_clip(admin, aconn, storage, world, page=1)
     client = await client_for(world.expert)
-    refused = await client.put(
+    first = await client.put(
         world.url(f"report/sections/{key}"), json={"body": body_with(1), "citations": [], "clip_refs": [ref(one)]}
     )
-    assert refused.status_code == 409 and refused.json()["error"]["code"] == "clips_unavailable"
+    assert first.status_code == 200, first.text
+    admin.execute("update app.feature_flags set enabled = false where key = 'clips' and scope = 'person'")
+    for sent in ([], [ref(other)]):
+        etag = (await client.get(world.url(f"report/sections/{key}"))).headers["etag"]
+        saved = await client.put(
+            world.url(f"report/sections/{key}"),
+            json={"body": body_with(1) + "\nMore words.", "citations": [], "clip_refs": sent},
+            headers={"If-Match": etag},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["clip_refs"] == [ref(one)], "the stored refs stay, what was sent is ignored"
+        stored = admin.execute(
+            "select clip_refs from app.report_section_texts where case_id = %s and section = %s", (world.case, key)
+        ).fetchone()
+        assert stored is not None and [r["clip_id"] for r in stored[0]] == [str(one)]
+
+
+async def test_with_the_flag_off_a_new_section_has_no_refs_and_marker_words_are_saved_as_typed(
+    client_for: ClientFor, admin: psycopg.Connection, world: World
+) -> None:
+    key = writable(world.combo)
+    admin.execute("update app.feature_flags set enabled = false where key = 'clips' and scope = 'person'")
+    client = await client_for(world.expert)
     plain = await client.put(
         world.url(f"report/sections/{key}"), json={"body": "Words with [[clip:1]] typed in.", "citations": []}
     )
-    assert plain.status_code == 200, "no refs and the flag off: nothing about clips is looked at"
+    assert plain.status_code == 200
     assert plain.json()["clip_refs"] == []
 
 
