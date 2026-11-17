@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ClipDraw } from "./ClipDraw";
+import { withPointerEvents } from "./testing";
 import "./index";
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -29,7 +30,7 @@ function drag(el: Element, from: [number, number], to: [number, number]) {
   release(el, ...to);
 }
 
-beforeEach(() => undefined);
+beforeEach(withPointerEvents);
 afterEach(() => vi.restoreAllMocks());
 
 describe("drawing a clip", () => {
@@ -157,7 +158,7 @@ describe("changing the box", () => {
     release(surface, 150, 750);
     await userEvent.setup().click(screen.getByRole("button", { name: "Save clip" }));
     const [box] = onSave.mock.calls[0] as [Record<string, number>];
-    expect(box.x1 - box.x0).toBeCloseTo(0.02, 6);
+    expect(box.x1! - box.x0!).toBeCloseTo(0.02, 6);
   });
 
   test("Escape throws the box away, and Escape again leaves the tool", () => {

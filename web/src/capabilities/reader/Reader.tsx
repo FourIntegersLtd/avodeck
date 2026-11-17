@@ -20,6 +20,9 @@ import { Highlights } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFlag } from "../../foundation/lib/flags";
 import { MyNotes } from "./MyNotes";
+import { ClipDraw, ClipMarks } from "./ClipDraw";
+import { ClipsTray } from "./ClipsTray";
+import { saveClip, useClips, type Clip, type Rect } from "./clips";
 import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
 import { noteRead, useBundlePages } from "./bundlePages";
@@ -27,7 +30,7 @@ import { loadSearch, loadTools, saveSearch, saveTools, type SearchResult, type T
 import { loadStripHidden, loadView, saveStripHidden, saveView } from "./viewer";
 import { inPageOrder, TypedWordToggles, WordToggles, type PageWord } from "./WordPicker";
 import { w } from "./words";
-import { ChevronIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, ViewIcon } from "./icons";
+import { ChevronIcon, ClipIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, ViewIcon } from "./icons";
 
 
 type Fact = Schemas["FactOut"];
@@ -140,6 +143,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const cite = flags.data === true;
   const [read, setRead] = useState(false);
   const focused = useFlag("focus_filter");
+  // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
+  const clipsOn = useFlag("clips");
+  const [clipping, setClipping] = useState(false);
+  const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
+  const clipList = useClips(caseId, clipsOn);
+  const openClip = clipsOn ? searchParams.get("clip") : null; // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
   const matched = useMatchMarks(caseId, pageNo, read);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
@@ -508,6 +517,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       .catch((error: unknown) => setNotice(errorMessage(error)));
   }
 
+  const saveClipHere = async (box: Rect, label: string) => {
+    await saveClip(caseId, pageNo, box, label);
+    clipList.reload();
+  };
+  const openClipFrom = (clip: Clip) => navigate(`/cases/${caseId}/read/${clip.page_no}?clip=${clip.id}`);
+
   const turnPage = (by: number) => showTurn(turnBy(turn, by), false);
   function undoTurn() {
     const before = turnsBefore[turnsBefore.length - 1];
@@ -833,6 +848,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             <FindIcon />
             {w("read.find")}
           </Button>
+          {clipsOn && (
+            <Button variant="secondary" className="rd-tool" aria-pressed={clipping} onClick={() => setClipping((on) => !on)}>
+              <ClipIcon />
+              {w("clips.button")}
+            </Button>
+          )}
           {filter && (
             <Button variant="secondary" className="rd-tool rd-view__chip" aria-expanded={clearer} aria-controls="rd-clearer" onClick={() => setClearer(true)}>
               <SlidersIcon />
@@ -850,6 +871,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </p>
         )}
       </div>
+      {clipsOn && clipping && <div ref={setClipBar} />}
       {find.open && (
         <div
           id="rd-find"
@@ -935,7 +957,24 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
                 />
               </PageImage>
             ) : (
-              <PageImage caseId={caseId} pageNo={pageNo} turn={turn} view={view} filter={filter} onZoom={zoomBy} onScale={setScale}>
+              <PageImage
+                caseId={caseId}
+                pageNo={pageNo}
+                turn={turn}
+                view={view}
+                filter={filter}
+                onZoom={zoomBy}
+                onScale={setScale}
+                panning={!clipping}
+                overlay={
+                  clipsOn ? (
+                    <>
+                      <ClipMarks clips={clipList.clips} pageNo={pageNo} turn={turn} open={openClip} />
+                      {clipping && <ClipDraw key={pageNo} onSave={saveClipHere} onDone={() => setClipping(false)} barHost={clipBar} />}
+                    </>
+                  ) : undefined
+                }
+              >
                 <Highlights highlights={counts.highlights} focus={focusedFact?.id ?? null} />
                 <SearchMarks result={found} pageNo={pageNo} />
                 <MatchMarks boxes={matched.boxes} />
@@ -979,6 +1018,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               )}
             </>
           )}
+          {clipsOn && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />}
           {canNote ? <MyNotes caseId={caseId} pageNo={pageNo} trailing={hardLink} /> : hardLink && <div className="rd-notes"><div className="rd-notes__line">{hardLink}</div></div>}
         </aside>
       </div>

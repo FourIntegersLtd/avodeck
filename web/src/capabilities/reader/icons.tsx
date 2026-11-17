@@ -16,6 +16,12 @@ export const TurnIcon = () => (
     <path d="M21 3v6h-6" />
   </Icon>
 );
+export const ClipIcon = () => (
+  <Icon>
+    <path d="M6 3v13a2 2 0 0 0 2 2h13" />
+    <path d="M3 6h13a2 2 0 0 1 2 2v13" />
+  </Icon>
+);
 export const FindIcon = () => (
   <Icon>
     <circle cx="11" cy="11" r="6" />

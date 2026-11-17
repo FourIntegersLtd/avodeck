@@ -18,18 +18,24 @@ interface Props {
   onZoom?: (points: number) => void;
   /** The page's drawn width as a share of the space's width, in percent, when known. */
   onScale?: (percent: number) => void;
+  /** Drawn over the page as it is shown (not turned with it): the clip tool and its marks. */
+  overlay?: ReactNode;
+  /** False while a tool uses the pointer (clipping): dragging then does not move the page about. Default true. */
+  panning?: boolean;
   children?: ReactNode;
 }
 
 const NATURAL = { width: 1000, height: 1400 };
 
-export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoom: 100 }, filter, onZoom, onScale, children }: Props) {
+export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoom: 100 }, filter, onZoom, onScale, overlay, panning = true, children }: Props) {
   const [src, setSrc] = useState<string | null>(() => peekPage(caseId, pageNo));
   const [natural, setNatural] = useState(NATURAL);
   const [space, setSpace] = useState({ width: 0, height: 0 });
   const paperRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(onZoom);
   zoomRef.current = onZoom;
+  const panRef = useRef(panning);
+  panRef.current = panning;
 
   useEffect(() => {
     let live = true;
@@ -79,7 +85,7 @@ export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoo
         spread = apart();
         return;
       }
-      if (e.button !== 0 || (e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
+      if (!panRef.current || e.button !== 0 || (e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
       drag = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
       el.classList.add("rd-paper--dragging");
     };
@@ -150,6 +156,7 @@ export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoo
           )}
           {src && children}
         </div>
+        {overlay}
       </div>
     </div>
   );
