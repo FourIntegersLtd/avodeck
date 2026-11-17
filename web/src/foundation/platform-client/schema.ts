@@ -8010,6 +8010,11 @@ export interface components {
             /** Issues */
             issues: components["schemas"]["FocusIssueOut"][];
             /**
+             * Pending Changes
+             * @description What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, and only a confirm puts them in force.
+             */
+            pending_changes: boolean;
+            /**
              * Reading
              * @description A letter is still being read, so issues may still appear.
              */

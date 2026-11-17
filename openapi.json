@@ -6674,6 +6674,11 @@
             "title": "Issues",
             "type": "array"
           },
+          "pending_changes": {
+            "description": "What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, and only a confirm puts them in force.",
+            "title": "Pending Changes",
+            "type": "boolean"
+          },
           "reading": {
             "description": "A letter is still being read, so issues may still appear.",
             "title": "Reading",
@@ -6696,7 +6701,8 @@
           "issues",
           "version",
           "reading",
-          "ai_terms_available"
+          "ai_terms_available",
+          "pending_changes"
         ],
         "title": "FocusOut",
         "type": "object"
