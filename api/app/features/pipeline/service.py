@@ -340,7 +340,8 @@ class _Source:
         self.files: contextlib.AsyncExitStack | None = None  # holds the scratch file while the document is open
         self.path: Path | None = None
         self.cut_pages: dict[int, bytes] = {}
-        self.failed: dict[int, str] = {}  # page -> the code its cut failed with
+        self.failed: dict[int, str] = {}  # page -> the code its cut failed with, until its page asks
+        self.lost: set[int] = set()  # pages whose cut failed and was reported: never cut again in a later window
         self.timeouts = 0  # cuts of this document that timed out
         self.abandoned = False  # too many timed out: nothing more is cut from this document
 
@@ -368,7 +369,7 @@ class _Source:
 
     async def _fetch(self, index: int) -> None:
         path = await self._file()
-        window = [i for i in self.wanted if i >= index][:WINDOW] or [index]
+        window = [i for i in self.wanted if i >= index and i not in self.lost][:WINDOW] or [index]
         if self.abandoned:
             self.failed.update(dict.fromkeys(window, "timed_out"))
             return
@@ -410,6 +411,7 @@ class _Source:
             if index not in self.cut_pages and index not in self.failed:
                 await self._fetch(index)
             if index in self.failed:
+                self.lost.add(index)  # pages start in any order: a later page's window must not cut this one again
                 raise sandbox.SandboxError(self.failed.pop(index))
             return self.cut_pages.pop(index)
 
