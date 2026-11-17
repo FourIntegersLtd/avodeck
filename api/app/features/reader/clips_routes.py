@@ -12,6 +12,7 @@ picture is removed again if the row cannot be added.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import uuid
 from typing import Annotated
@@ -20,7 +21,7 @@ from fastapi import Depends, Request, Response
 
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.document_words import page_pdf_path
-from app.core.crypto import CaseCrypto, CaseKeyMissing
+from app.core.crypto import CaseCrypto, CaseKeyDestroyed, CaseKeyMissing, CiphertextInvalid
 from app.core.errors import ApiError
 from app.core.flags import require_flag
 from app.core.http import CurrentScope, DbConn, release_connection
@@ -149,16 +150,23 @@ async def list_clips(
 @router.get("/clips/{clip_id}/image", response_class=Response, dependencies=Flagged)
 async def clip_image(case_id: uuid.UUID, clip_id: uuid.UUID, access: View, request: Request, conn: DbConn) -> Response:
     storage, crypto = _stores(request)
-    path = await clips_repo.picture_path(conn, case_id, clip_id)  # also for a removed clip
-    if path is None:
+    found = await clips_repo.picture_of(conn, case_id, clip_id)  # also for a removed clip
+    if found is None:
         raise _not_found()
-    key = await crypto.key(conn, case_id)
+    path, sha256 = found
+    try:
+        key = await crypto.key(conn, case_id)
+    except (CaseKeyMissing, CaseKeyDestroyed):  # no key, so no picture that can be opened: the same as a missing one
+        raise _not_found() from None
     await release_connection(request)
     try:
         sealed = await storage.get(path)
-    except StorageError:
+        picture = await crypto.open_with(key, case_id, sealed, purpose=path)
+    except (StorageError, CiphertextInvalid):  # not there, or not what was sealed
         raise _not_found() from None
-    picture = await crypto.open_with(key, case_id, sealed, purpose=path)
+    if hashlib.sha256(picture).hexdigest() != sha256:  # a changed picture is never shown (the report refuses it too)
+        log.warning("a clip picture does not match its hash")
+        raise _not_found()
     return Response(picture, media_type="image/jpeg", headers=NO_STORE)
 
 
