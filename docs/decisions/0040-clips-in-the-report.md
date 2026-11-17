@@ -26,7 +26,7 @@ A clip is not a fact, so rule 2 ("every extracted value cites OCR words, only ve
 7. **Removing a clip** sets `removed_at`, which hides it from the Clips list. Figures already placed stay until the expert takes them out of the text.
 8. **Placing.** A clip is placed with a marker `[[clip:n]]` alone on its own line. `n` maps one to one onto `clip_refs[n-1]`, numbered 1 to k in the order the markers first appear, as `[[cite:n]]` does for citations. The shared contract `core/contracts/clips.py` checks this (`not_alone`, `unknown_marker`, `unused_ref`, `numbering`).
 9. **Served reports (rule 8).** The ids and sha256 of every placed clip are added to the signing snapshot, so a served report's figures are locked with the rest. Changing a clip's label or removing it afterwards changes nothing in a served report.
-10. **Flag `clips`**, off by default, seeded by migration 0083. Staff turn it on per person, organisation or cell.
+10. **Flag `clips`**, off by default, seeded by migration 0085. Staff turn it on per person, organisation or cell.
 11. **Logs (rule 6).** Nothing about a clip's label or bytes is logged.
 
 ## Not decided here
