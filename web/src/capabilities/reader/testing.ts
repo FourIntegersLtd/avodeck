@@ -38,7 +38,7 @@ export interface ReaderApi {
   /** Every request for the groups (`GET /entries`), as its query string. */
   entryLists: string[];
   read: boolean;
-  /** Clips: every list request, and every clip made, renamed or removed (`clips` flag). */
+  /** Clips: every list request, and every clip made, renamed or removed. */
   clipLists: number;
   clipPosts: Array<{ page: number; body: { region: Record<string, number>; label?: string | null; turn?: number } }>;
   clipRenames: Array<{ id: string; label: string }>;
