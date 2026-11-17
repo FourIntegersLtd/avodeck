@@ -200,14 +200,18 @@ async def _current_draw(conn: DbConn, case_id: uuid.UUID, bands: EntryBands) -> 
     return await focus_spot_check.keep_drawable(conn, case_id, draw, none_pile)
 
 
-@router.get("/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True)
+@router.get(
+    "/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True
+)
 async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn, scope: CurrentScope) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
     return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
-@router.post("/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True)
+@router.post(
+    "/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True
+)
 async def draw_spot_check(
     case_id: uuid.UUID, access: SpotCheck, conn: DbConn, scope: CurrentScope
 ) -> FocusSpotCheckOut:
@@ -225,7 +229,12 @@ async def draw_spot_check(
     return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
-@router.put("/focus/spot-check/answers/{entry_id}", response_model=SpotAnswerOut, dependencies=Flagged, response_model_exclude_unset=True)
+@router.put(
+    "/focus/spot-check/answers/{entry_id}",
+    response_model=SpotAnswerOut,
+    dependencies=Flagged,
+    response_model_exclude_unset=True,
+)
 async def answer_spot_check(
     case_id: uuid.UUID, entry_id: uuid.UUID, body: SpotAnswerIn, access: SpotCheck, conn: DbConn, scope: CurrentScope
 ) -> SpotAnswerOut:

@@ -1,5 +1,5 @@
-"""`focus_index_date` (core/contracts/focus.py): the date of the event the case is about, as the expert gave it when they
-confirmed a focus version (decision 0039, always-shown window). Setup writes it into the version snapshot as the
+"""`focus_index_date` (core/contracts/focus.py): the date of the event the case is about, as the expert gave it when
+they confirmed a focus version (decision 0039, always-shown window). Setup writes it into the version snapshot as the
 top-level key `index_date` (`YYYY-MM-DD`); the scorer reads it here. A missing key, null or a value that is not a date
 gives None, never an error: older versions have no key.
 """

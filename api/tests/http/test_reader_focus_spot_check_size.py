@@ -20,7 +20,6 @@ from app.core.contracts.focus import SpotCheckOutcome
 from app.core.db import Database
 from tests.http.test_reader_focus_spot_check_repair import finish, outcome, stored
 from tests.http.test_reader_focus_spot_check_routes import app, read_pages, url, world  # noqa: F401
-from tests.support.db import scope_for
 
 pytestmark = pytest.mark.anyio
 
