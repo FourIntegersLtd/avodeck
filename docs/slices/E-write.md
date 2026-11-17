@@ -15,11 +15,11 @@ For each question, the expert sees the facts for and against, notes what other r
 - `PUT /v1/cases/{id}/questions/{q_id}/range-note`
 - `POST /v1/cases/{id}/witness-statements/{doc_id}/compare` → 202; `PATCH /v1/cases/{id}/witness-claims/{claim_id}`
 - `GET /v1/cases/{id}/questions/{q_id}/workspace`
-- `PUT /v1/cases/{id}/questions/{q_id}/opinion` (autosave; `body`, `citation_refs`, `view`, `provisional`)
+- `PUT /v1/cases/{id}/questions/{q_id}/opinion` (autosave; `body`, `citation_refs`, `clip_refs`, `view`, `provisional`)
 - `POST /v1/cases/{id}/questions/{q_id}/opinion/lint`; `PATCH /v1/cases/{id}/lint-issues/{issue_id}`
 
 ## Tables owned
-`points` (side: supports_claim / supports_clinician / neutral; labels from the pack), `range_notes`, `relevant_facts` (T-14b suggestions, dismissible), `witness_claims`, `witness_comparisons` (one per compare request), `opinions` (body, citation_refs, view, provisional, test_text), `lint_issues` (keyed by `opinion_id` here; F adds `paragraph_id` rows for the whole report).
+`points` (side: supports_claim / supports_clinician / neutral; labels from the pack), `range_notes`, `relevant_facts` (T-14b suggestions, dismissible), `witness_claims`, `witness_comparisons` (one per compare request), `opinions` (body, citation_refs, clip_refs, view, provisional, test_text), `lint_issues` (keyed by `opinion_id` here; F adds `paragraph_id` rows for the whole report).
 
 ## Citation rule (the heart of this slice)
 A citation is a structured object `{fact_id, quote_verbatim, page_id}` stored in `citation_refs`, with a marker in `body`. The server accepts it only if:
@@ -92,6 +92,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - [x] Comparing a document that is not a statement source type (pack `statement: true`) gets 422 `not_a_statement`; only statement pages go to T-14c
 - [x] Known dates of birth go to `pii.strip` before every Claude call (none stored yet, so the port defaults to none)
 - [x] `opinion_versions` is append-only in the database (AV409), except the case purge
+- [x] Clips between paragraphs (flag `clips`, migration 0512): `clip_refs` saved and restored with each version; `[[clip:n]]` alone on its line; 409 `clip_markers` / `clip_unknown`; flag off ignores them and keeps the saved ones; lint, word count and T-14b skip marker lines; `latest_opinions` returns `clip_refs` to slice F; S15 shows the clips tray and figures (`useWriteClips`)
 - [x] Stale points can be kept; claims show the expert's verdict (else the suggested one) and a stale label
 
 - [x] Board details that need server data (S14 and S15): `short_title` on `write-progress` (first clause of the question, 40 characters; derived in slice E, slice C can replace it); `question {number, short_title, kind, kind_label_key, para_ref}` on the points and workspace responses (the label key comes from the case type's question types; the screen falls back to the humanised kind); `range_note.dictated_on` (the day the note was first written, from `range_notes.created_at`, no new column); `sentence_start` / `sentence_end` on each lint warning, with the saved text shown read-only and the flagged sentence marked

@@ -340,8 +340,8 @@ The expert's own reasoning and words.
 | `relevant_facts` | Checked facts the draft does not use yet that may bear on it (T-14b), until used or dismissed. | case_id, question_id, fact_id, why_relevant, status |
 | `witness_claims` | Statements in a witness statement compared with the records. | case_id, document_id, text_verbatim, word_ids[], verdict, fact_ids[], status |
 | `witness_comparisons` | Each request to compare a witness statement with the records (T-14c job). | case_id, document_id, job_id, status, claims |
-| `opinions` | The expert's own words answering each question, with citations to checked facts. | case_id, question_id, body, citation_refs, view, provisional, test_text, updated_at, etag |
-| `opinion_versions` | Every saved version of an opinion, so earlier wording can be seen or restored. | opinion_id, version_no, body, citation_refs, test_text, saved_at, saved_by |
+| `opinions` | The expert's own words answering each question, with citations to checked facts. | case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, updated_at, etag |
+| `opinion_versions` | Every saved version of an opinion, so earlier wording can be seen or restored. | opinion_id, version_no, body, citation_refs, clip_refs, test_text, saved_at, saved_by |
 | `lint_issues` | Gentle warnings about wording (uncited facts, loaded words, outside expertise) and why the expert dismissed them. | case_id, opinion_id or paragraph_id, sentence_index, type, words, dismissed_reason |
 | `opinion_lint_checks` | Whether the model check ran on the saved text of an opinion, readable by everyone who may view it (so a check that could not run never shows as passed). | opinion_id, opinion_version, model_answered |
 
@@ -684,7 +684,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | Method | Path | Does | Notes |
 |---|---|---|---|
 | GET | `/cases/{case_id}/questions/{q_id}/workspace` | Verified facts as chips, guidance on the day, points summary, current text | |
-| PUT | `/cases/{case_id}/questions/{q_id}/opinion` | Save text, citation objects, view, provisional flag | Autosave |
+| PUT | `/cases/{case_id}/questions/{q_id}/opinion` | Save text, citation objects, `clip_refs` (flag `clips`), view, provisional flag; 409 `clip_markers` (with `reason` and `marker`) or `clip_unknown` (with `clip`, its place in the list) when flag `clips` is on | Autosave |
 | POST | `/cases/{case_id}/questions/{q_id}/opinion/lint` | T-15a | Real-time, <2 s |
 | PATCH | `/cases/{case_id}/lint-issues/{issue_id}` | Dismiss with reason | |
 
@@ -1331,6 +1331,9 @@ Section 4 says what is stored; this section says how it behaves: who can do what
   - Cutting records no read and shows no suggestion (rule 3 is untouched); it needs `page.read` to make, rename or remove and `case.view_content` to list or see.
   - A removed clip is hidden from the list but keeps its picture; deleting the case removes the clips and their pictures with it (purge order, 9015).
   - The name and the picture are never logged (rule 6).
+  - **Clips in an opinion (slice E).** A clip is placed between the paragraphs of an opinion by a `[[clip:n]]` marker alone on its own line; `n` is the place of the clip in `opinions.clip_refs` (`{clip_id, caption?}`), numbered from 1 in order of first appearance. Each saved version keeps its own `clip_refs` (`opinion_versions.clip_refs`, append-only as before).
+  - With flag `clips` on, a save is refused with 409 `clip_markers` (`reason` is `not_alone`, `unknown_marker`, `numbering` or `unused_ref`, with the `marker`) or 409 `clip_unknown` (a clip of another case or no clip; only its place is returned, never an id). With the flag off, `clip_refs` sent are ignored, the saved ones are kept, no clip check runs and a marker is plain text. Only the named expert writes (rule 9).
+  - Lint, the word count and the T-14b draft line skip marker lines; the AI never receives a clip, its picture or its marker (rules 1 and 7). `[[cite:n]]` is unchanged. `latest_opinions` hands slice F `clip_refs` beside `citation_refs`.
 
 ### 10.4 Facts and citations
 
