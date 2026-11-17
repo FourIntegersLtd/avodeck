@@ -37,6 +37,11 @@ export interface ReaderApi {
   /** Every request for the groups (`GET /entries`), as its query string. */
   entryLists: string[];
   read: boolean;
+  /** Clips: every list request, and every clip made, renamed or removed (`clips` flag). */
+  clipLists: number;
+  clipPosts: Array<{ page: number; body: { region: Record<string, number>; label?: string | null } }>;
+  clipRenames: Array<{ id: string; label: string }>;
+  clipRemoves: string[];
   verifyStatus?: number;
   verifyCode?: string;
   putStatus?: number;
@@ -90,6 +95,8 @@ export interface ReaderOpts {
   holdEntryRead?: Promise<void>;
   /** Holds the full-size picture until it is called (to test the screen before the picture is shown). */
   holdImage?: Promise<void>;
+  /** The case's clips when it opens (default none). */
+  clips?: Array<Schemas["ClipOut"]>;
   /** The entry read is refused with this status and code (default: it works). */
   entryReadRefused?: { status: number; code: string };
 }
@@ -120,7 +127,12 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     entryLists: [],
     facts: opts.facts ?? [fact(1), fact(2)],
     read: opts.alreadyRead ?? false,
+    clipLists: 0,
+    clipPosts: [],
+    clipRenames: [],
+    clipRemoves: [],
   };
+  let clips = [...(opts.clips ?? [])];
   let turn = opts.turn ?? 0;
   let asked = false;
   const listed = (n: number) => ({ page_no: n, page_id: pageId(n), source_type: null, read: (opts.readPages ?? []).includes(n), in_period: null, unreadable: false, duplicate_of_page_no: null, turn: 0 });
@@ -297,6 +309,29 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       api.replaces.push({ pageId: String(params.id), body });
       queue = queue.map((p) => (p.page_id === params.id ? { ...p, has_clearer_copy: true, done: true } : p));
       return json({ page_id: params.id, document_id: body.document_id, new_page_id: null, new_page_no: null });
+    }),
+    http.get(`${c}/clips`, () => {
+      api.clipLists += 1;
+      return json({ clips: clips.filter((x) => !x.removed_at) });
+    }),
+    http.post(`${c}/pages/:n/clips`, async ({ params, request }) => {
+      const body = (await request.json()) as { region: Schemas["Region"]; label?: string | null };
+      api.clipPosts.push({ page: Number(params.n), body });
+      const made = { id: `c0000000-0000-4000-8000-00000000000${clips.length + 1}`, page_no: Number(params.n), region: body.region, rotation: 0, label: body.label ?? "", width_px: 900, height_px: 400, sha256: "a".repeat(64), created_by: "p", created_at: "2026-11-17T10:00:00Z", removed_at: null };
+      clips = [made, ...clips];
+      return json(made, 201);
+    }),
+    http.get(`${c}/clips/:id/image`, () => new HttpResponse(JPEG, { headers: { "content-type": "image/jpeg" } })),
+    http.patch(`${c}/clips/:id`, async ({ params, request }) => {
+      const body = (await request.json()) as { label: string };
+      api.clipRenames.push({ id: String(params.id), label: body.label });
+      clips = clips.map((x) => (x.id === params.id ? { ...x, label: body.label } : x));
+      return json(clips.find((x) => x.id === params.id));
+    }),
+    http.delete(`${c}/clips/:id`, ({ params }) => {
+      api.clipRemoves.push(String(params.id));
+      clips = clips.map((x) => (x.id === params.id ? { ...x, removed_at: "2026-11-17T11:00:00Z" } : x));
+      return new HttpResponse(null, { status: 204 });
     }),
   );
   return api;
