@@ -196,3 +196,20 @@ async def test_the_latest_opinion_on_each_question_opens_in_question_order(
 
     async with api_db.request(scope_for(world["outsider"])) as conn:
         assert await opinions.latest_opinions(conn, case, CRYPTO) == []
+
+
+async def test_the_latest_opinion_carries_the_clips_placed_in_it(
+    api_db: Database, aconn: psycopg.AsyncConnection, world: dict[str, uuid.UUID]
+) -> None:
+    """`clip_refs` sits next to `citations` for slice F (decision 0040); an opinion with none has an empty list."""
+    case = world["case"]
+    clip = uuid.uuid4()
+    await save_opinion(aconn, case, world["q2"], "Zz no figures.", [])
+    opinion = await save_opinion(aconn, case, world["q1"], "Zz words.\n[[clip:1]]\nZz more.", [])
+    await aconn.execute(
+        "update app.opinions set clip_refs = %s where id = %s",
+        (Jsonb([{"clip_id": str(clip), "caption": "Drug list"}]), opinion),
+    )
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        found = await opinions.latest_opinions(conn, case, CRYPTO)
+    assert [[(r.clip_id, r.caption) for r in o.clip_refs] for o in found] == [[(clip, "Drug list")], []]

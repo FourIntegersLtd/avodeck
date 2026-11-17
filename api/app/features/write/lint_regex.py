@@ -4,6 +4,10 @@ Sentence by sentence it flags a date or number with no citation marker in the sa
 (`uncited_fact`, from the first to the last word with a digit) and the case-type pack's loaded phrases
 (`loaded_language`, whole words, any case, quoted as written). It only flags; it never offers other words
 (rule 1).
+
+A clip placed in the text (decision 0040) is a marker `[[clip:n]]` alone on its line. It is a picture, not words:
+those lines are blanked (same length, so every position stays where it was in the saved text) before the text is
+cut into sentences, so a clip's number is never read as a fact and never moves the sentence numbers.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from functools import lru_cache
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _MARKER = re.compile(r"\[\[cite:\d+\]\]")
+_CLIP_LINE = re.compile(r"^[ \t]*\[\[clip:\d+\]\][ \t]*$", re.MULTILINE)
 _WORD = re.compile(r"\S+")
 _EDGE = ".,;:!?()[]\"'"
 _MONTHS = {m.casefold() for m in (*calendar.month_name, *calendar.month_abbr) if m}
@@ -28,13 +33,24 @@ class Issue:
     words: str
 
 
+def _blanked(body: str) -> str:
+    """The text with each clip marker line turned to spaces of the same length."""
+    return _CLIP_LINE.sub(lambda m: " " * len(m.group(0)), body)
+
+
+def without_clip_lines(body: str) -> str:
+    """The text without its clip marker lines: what any reader of the words (the model's draft) is given."""
+    return "\n".join(line for line in body.splitlines() if not _CLIP_LINE.fullmatch(line))
+
+
 def sentences(body: str) -> list[str]:
     """The opinion's sentences, in order; the index of each is what an issue points at."""
-    return [s for s in _SENTENCE_END.split(body.strip()) if s.strip()]
+    return [s for s in _SENTENCE_END.split(_blanked(body).strip()) if s.strip()]
 
 
 def sentence_spans(body: str) -> list[tuple[int, int]]:
     """Where each sentence of `sentences(body)` sits in `body` (start, end), so the screen can mark it."""
+    body = _blanked(body)
     lead = len(body) - len(body.lstrip())
     text = body.strip()
     spans: list[tuple[int, int]] = []
