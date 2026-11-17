@@ -137,6 +137,7 @@ export function serve(run: PackRun, opts: { points?: Schemas["Points"]; workspac
     }),
     http.get("/v1/cases/:caseId/questions/:q/opinion/lint", () => json({ issues: [], open_issues: [], checks: checksFor() })),
     http.get("/v1/cases/:caseId/questions/:q/points", () => json(opts.points ?? pointsBody(run))),
+    http.get("/v1/cases/:caseId/clips", () => json({ clips: [] })), // S15 always asks for the case's clips (decision 0040)
     http.get("/v1/cases/:caseId/write-progress", () => json(opts.progress ?? progress())),
     http.get("/v1/cases/:caseId/questions/:q/workspace", () => json(opts.workspace ?? workspace(run))),
   );
