@@ -77,6 +77,53 @@ test("with the flag on the clips panel lists the clips beside the sections, asks
   expect(await screen.findByRole("region", { name: "Clips" })).toBeInTheDocument();
 });
 
+const seeing = (state: "visible" | "hidden") => Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+
+test("the clip list is asked again when the tab becomes visible or the window gets focus, and not while hidden", async () => {
+  const { asked } = serveClips("Words.", []);
+  flagsOn("clips");
+  renderAt(url);
+  await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2));
+  await new Promise((r) => setTimeout(r, 50));
+  const first = asked.length;
+  seeing("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(asked.length).toBe(first);
+  seeing("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(asked.length).toBeGreaterThan(first));
+  const second = asked.length;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(asked.length).toBeGreaterThan(second));
+});
+
+test("a clip added on the reading screen shows on the panel when you come back to this tab", async () => {
+  const added = clipOut(C2, 7, "New scan");
+  const clips = [clipOut(C1, 118, "Blood test")];
+  serveClips("Words.", []);
+  server.use(http.get("/v1/cases/:caseId/clips", () => json({ clips })));
+  flagsOn("clips");
+  renderAt(url);
+  const panel = await screen.findByRole("region", { name: "Clips" });
+  expect(await within(panel).findByText("Blood test")).toBeInTheDocument();
+  clips.push(added);
+  seeing("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(await within(panel).findByText("New scan")).toBeInTheDocument();
+});
+
+test("the picture object URLs made for the screen are revoked when the screen goes", async () => {
+  serveClips("A.\n\n[[clip:1]]\n\nB.", [{ clip_id: C1 }]);
+  flagsOn("clips");
+  const { user, unmount } = renderAt(url);
+  await openEditor(user);
+  expect(await within(await screen.findByRole("figure")).findByRole("img", { name: "Blood test" })).toHaveAttribute("src", "blob:clip");
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  unmount();
+  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:clip"));
+});
+
 test("a picture sits between two text boxes, its caption is saved with the section, and the body stays one string", async () => {
   const body = "First.\n\n[[clip:1]]\n\nSecond.";
   const { sent } = serveClips(body, [{ clip_id: C1, caption: "The result" }]);
