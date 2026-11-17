@@ -203,7 +203,9 @@ async def test_the_second_save_still_needs_if_match_with_clips(
     assert (await client.put(world.url(f"report/sections/{key}"), json=payload)).status_code == 428
     stale = await client.put(world.url(f"report/sections/{key}"), json=payload, headers={"If-Match": '"9"'})
     assert stale.status_code == 412
-    again = await client.put(world.url(f"report/sections/{key}"), json=payload, headers={"If-Match": first.headers["etag"]})
+    again = await client.put(
+        world.url(f"report/sections/{key}"), json=payload, headers={"If-Match": first.headers["etag"]}
+    )
     assert again.status_code == 200 and again.json()["version"] == 2
 
 
@@ -240,5 +242,9 @@ async def test_only_the_named_expert_places_clips(
     key = writable(world.combo)
     one = await add_clip(admin, aconn, storage, world)
     payload = {"body": body_with(1), "citations": [], "clip_refs": [ref(one)]}
-    assert (await (await client_for(world.assistant)).put(world.url(f"report/sections/{key}"), json=payload)).status_code == 403
-    assert (await (await client_for(world.outsider)).put(world.url(f"report/sections/{key}"), json=payload)).status_code == 404
+    assert (
+        await (await client_for(world.assistant)).put(world.url(f"report/sections/{key}"), json=payload)
+    ).status_code == 403
+    assert (
+        await (await client_for(world.outsider)).put(world.url(f"report/sections/{key}"), json=payload)
+    ).status_code == 404

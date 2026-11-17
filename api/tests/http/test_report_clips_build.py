@@ -174,7 +174,9 @@ async def test_a_placed_clip_prints_as_a_numbered_figure_with_its_caption_in_wor
 ) -> None:
     key, _ = two_sections(world.combo)
     one = await add_clip(admin, aconn, storage, world)
-    two = await add_clip(admin, aconn, storage, world, page=1)
+    two = await add_clip(
+        admin, aconn, storage, world, page=1, picture=jpeg(colour=BLUE)
+    )  # PDF keeps one copy of equal pictures
     body = f"Before the picture.\n{figure_line(1)}\nBetween.\n\n{figure_line(2)}\nAfter."
     await put_section(client_for, world, key, body, [ref(one, "The plan"), ref(two)])
     await build_now(client_for, worker_db, admin, world)
@@ -282,9 +284,7 @@ async def test_a_report_without_clips_is_built_as_before(
     without_flag = reading_order(await latest(admin, storage, aconn, world, "docx"))
     assert with_flag == without_flag
     assert not any(t.startswith("Figure ") or t == "<picture>" for t in with_flag)
-    assert (
-        len(docx.Document(io.BytesIO(await latest(admin, storage, aconn, world, "docx"))).inline_shapes) == 0
-    )
+    assert len(docx.Document(io.BytesIO(await latest(admin, storage, aconn, world, "docx"))).inline_shapes) == 0
     built = admin.execute(
         "select clips from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
         " where v.case_id = %s order by v.version_no",
@@ -308,7 +308,7 @@ async def test_with_the_flag_off_nothing_about_clips_is_looked_up_and_the_text_i
     await build_now(client_for, worker_db, admin, world)
     data = await latest(admin, storage, aconn, world, "docx")
     assert len(docx.Document(io.BytesIO(data)).inline_shapes) == 0
-    assert figure_line(1) in reading_order(data)
+    assert any(figure_line(1) in text for text in reading_order(data)), "the marker stays in the text, as it always did"
     assert pdf_pictures(await latest(admin, storage, aconn, world, "pdf")) == 0
 
 

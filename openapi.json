@@ -3238,6 +3238,34 @@
         "title": "ClipOut",
         "type": "object"
       },
+      "ClipRef": {
+        "additionalProperties": false,
+        "description": "The n-th clip placed in a body of text. `caption` is a short label the expert may add.",
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "clip_id": {
+            "format": "uuid",
+            "title": "Clip Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clip_id"
+        ],
+        "title": "ClipRef",
+        "type": "object"
+      },
       "ClipRename": {
         "additionalProperties": false,
         "description": "Only the name changes; the page, region and picture are fixed once saved.",
@@ -6424,6 +6452,19 @@
             },
             "title": "Results",
             "type": "array"
+          },
+          "warned": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CheckResult"
+            },
+            "title": "Warned",
+            "type": "array"
+          },
+          "warned_count": {
+            "default": 0,
+            "title": "Warned Count",
+            "type": "integer"
           },
           "warnings": {
             "items": {
@@ -17661,6 +17702,14 @@
             "maxItems": 500,
             "title": "Citations",
             "type": "array"
+          },
+          "clip_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ClipRef"
+            },
+            "maxItems": 100,
+            "title": "Clip Refs",
+            "type": "array"
           }
         },
         "required": [
@@ -17797,6 +17846,13 @@
               "$ref": "#/components/schemas/Citation"
             },
             "title": "Citations",
+            "type": "array"
+          },
+          "clip_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ClipRef"
+            },
+            "title": "Clip Refs",
             "type": "array"
           },
           "key": {

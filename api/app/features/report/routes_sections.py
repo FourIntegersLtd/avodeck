@@ -6,6 +6,11 @@ Words are sealed under the case key; every saved body is kept with who and when 
 opinion shape, every `[[cite:n]]` marker matches one citation and every citation must be a citable fact's own
 words (409 `not_citable`, rule 2). The first save needs no If-Match; later saves name the version they replace
 (428 without, 412 if stale).
+
+Clips (decision 0040, flag `clips`): a section also carries `clip_refs`; every `[[clip:n]]` is alone on its line and
+names the n-th ref, every ref is a clip of this case (409 `clip_markers` with the problems as codes and numbers, 409
+`clip_unknown` with the position of the first ref that is not). Removed clips can still be placed and kept. With the
+flag off, refs are refused (409 `clips_unavailable`) and a save without them is looked at no differently than before.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
 from app.core.contracts.citations import Citation, markers, quote_within
+from app.core.contracts.clips import ClipRef, clip_problems, known_clips
 from app.core.contracts.facts import citable_facts
 from app.core.errors import ApiError
 from app.core.http import DbConn, etag, stale
@@ -34,6 +40,7 @@ class SectionText(BaseModel):
     key: str
     body: str
     citations: list[Citation]
+    clip_refs: list[ClipRef] = Field(default_factory=list)
     version: int
 
 
@@ -42,6 +49,7 @@ class SectionIn(BaseModel):
 
     body: str = Field(max_length=50_000)
     citations: list[Citation] = Field(default_factory=list, max_length=500)
+    clip_refs: list[ClipRef] = Field(default_factory=list, max_length=100)
 
 
 @router.get("/cases/{case_id}/report/sections/{key}", response_model=SectionText)
@@ -49,7 +57,8 @@ async def section(
     case_id: uuid.UUID, key: str, access: View, conn: DbConn, crypto: Crypto, response: Response
 ) -> SectionText:
     cur = await conn.execute(
-        "select body, citation_refs, version from app.report_section_texts where case_id = %s and section = %s",
+        "select body, citation_refs, version, clip_refs from app.report_section_texts"
+        " where case_id = %s and section = %s",
         (case_id, key),
     )
     row = await cur.fetchone()
@@ -57,7 +66,13 @@ async def section(
         raise not_found()
     body = (await crypto.decrypt(conn, case_id, bytes(row[0]), purpose=SECTION_PURPOSE)).decode()
     response.headers["ETag"] = etag(row[2])
-    return SectionText(key=key, body=body, citations=[Citation.model_validate(c) for c in row[1]], version=row[2])
+    return SectionText(
+        key=key,
+        body=body,
+        citations=[Citation.model_validate(c) for c in row[1]],
+        clip_refs=[ClipRef.model_validate(c) for c in row[3]],
+        version=row[2],
+    )
 
 
 @router.put("/cases/{case_id}/report/sections/{key}", response_model=SectionText)
@@ -84,6 +99,7 @@ async def save_section(
             raise ApiError(
                 "not_citable", "Only checked facts on pages you have read can be cited.", 409, citation=position
             )
+    await _check_clips(conn, case_id, saving)
     cur = await conn.execute(
         "select version from app.report_section_texts where case_id = %s and section = %s for update", (case_id, key)
     )
@@ -96,22 +112,49 @@ async def save_section(
             raise stale()
     sealed = await crypto.encrypt(conn, case_id, saving.body.encode(), purpose=SECTION_PURPOSE)
     refs = Jsonb([c.model_dump(mode="json") for c in saving.citations])
+    clips = Jsonb([c.model_dump(mode="json") for c in saving.clip_refs])
     if row is None:
         cur = await conn.execute(
-            "insert into app.report_section_texts (case_id, section, body, citation_refs) values (%s, %s, %s, %s)"
-            " returning version",
-            (case_id, key, sealed, refs),
+            "insert into app.report_section_texts (case_id, section, body, citation_refs, clip_refs)"
+            " values (%s, %s, %s, %s, %s) returning version",
+            (case_id, key, sealed, refs, clips),
         )
     else:
         cur = await conn.execute(
-            "update app.report_section_texts set body = %s, citation_refs = %s, version = version + 1,"
+            "update app.report_section_texts set body = %s, citation_refs = %s, clip_refs = %s, version = version + 1,"
             " updated_by = app.current_person_id(), updated_at = now() where case_id = %s and section = %s"
             " returning version",
-            (sealed, refs, case_id, key),
+            (sealed, refs, clips, case_id, key),
         )
     saved = await cur.fetchone()
     assert saved is not None
     # Every saved body is kept by a trigger (`report_section_versions`); the save itself is audited, without words.
     await audit.record(conn, action="report.section_saved", target=f"report_section:{key}:{saved[0]}", case_id=case_id)
     response.headers["ETag"] = etag(saved[0])
-    return SectionText(key=key, body=saving.body, citations=saving.citations, version=saved[0])
+    return SectionText(
+        key=key, body=saving.body, citations=saving.citations, clip_refs=saving.clip_refs, version=saved[0]
+    )
+
+
+async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: SectionIn) -> None:
+    """Markers and refs agree, and every ref is a clip of this case. Looks at nothing when the flag is off and there
+    are no refs, so a section is saved exactly as before."""
+    cur = await conn.execute("select app.case_expert_flag(%s, 'clips')", (case_id,))
+    flag = await cur.fetchone()
+    on = bool(flag and flag[0])
+    if not on:
+        if saving.clip_refs:
+            raise ApiError("clips_unavailable", "Pictures from the records are not switched on for you.", 409)
+        return
+    problems = clip_problems(saving.body, saving.clip_refs)
+    if problems:
+        raise ApiError(
+            "clip_markers",
+            "The pictures placed in the text and the pictures listed do not match.",
+            409,
+            problems=[p.model_dump() for p in problems],
+        )
+    found = await known_clips(conn, case_id, [r.clip_id for r in saving.clip_refs])
+    for position, ref in enumerate(saving.clip_refs, start=1):
+        if ref.clip_id not in found:
+            raise ApiError("clip_unknown", "That picture is not from this case.", 409, clip=position)

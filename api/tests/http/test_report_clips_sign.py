@@ -131,9 +131,7 @@ def steps(
     return {"build": build_now, "check": check_now}
 
 
-async def place(
-    aconn: psycopg.AsyncConnection, w: World, refs: list[dict[str, Any]], *, key: str | None = None
-) -> str:
+async def place(aconn: psycopg.AsyncConnection, w: World, refs: list[dict[str, Any]], *, key: str | None = None) -> str:
     """Put the clips in the first written section as the save route leaves them (one figure per ref)."""
     section = key or writable_keys(default_library().combine(*w.combo.codes))[0]
     body = "Noted as set out.\n" + "\n".join(figure_line(n) for n in range(1, len(refs) + 1))
@@ -306,9 +304,7 @@ async def test_signing_freezes_the_figures_the_report_was_signed_with(
     assert [f["clip_id"] for f in figures] == [str(one), str(two)]
     stored = {
         r[0]: (r[1], r[2])
-        for r in admin.execute(
-            "select id, sha256, page_id from app.clips where case_id = %s", (w.case,)
-        ).fetchall()
+        for r in admin.execute("select id, sha256, page_id from app.clips where case_id = %s", (w.case,)).fetchall()
     }
     for figure in figures:
         assert {"sha256", "page_id", "region"} <= set(figure)

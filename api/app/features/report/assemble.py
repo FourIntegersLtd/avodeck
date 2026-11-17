@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -25,11 +25,13 @@ from psycopg import AsyncConnection
 
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.citations import Citation, differs
+from app.core.contracts.clips import ClipImage, ClipRef, ClipRow, ClipUnavailable, clip_image, clip_rows
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog, entry_read_page_ids, page_read_log, served_page_ids
 from app.core.crypto import CaseCrypto
 from app.core.packs import MergedPack
+from app.core.storage import CaseFileStorage
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.words import by_number, counted, page_ranges, word
 
@@ -48,6 +50,8 @@ VALUE_PURPOSE = "report_citation_value"
 QUOTE_PURPOSE = "report_citation_quote"
 
 _MARKER = re.compile(r"\[\[cite:(\d+)\]\]")
+_CLIP_LINE = re.compile(r"\[\[clip:(\d+)\]\]")
+CLIPS_FLAG = "clips"
 
 
 @dataclass
@@ -59,10 +63,35 @@ class Cited:
 
 
 @dataclass
+class Figure:
+    """A clip printed as a figure (decision 0040): numbered through the whole report, with the page it came from and
+    the expert's own caption. The picture's bytes are in `Assembly.pictures` under `clip_id`."""
+
+    number: int
+    clip_id: uuid.UUID
+    page_no: int
+    sha256: str
+    page_id: uuid.UUID
+    region: list[float]
+    caption: str | None = None
+
+
+@dataclass
+class Unresolved:
+    """A clip marker that printed `[?]`: where it is and its number, never the text."""
+
+    section: str
+    marker: int
+    question_id: uuid.UUID | None = None
+
+
+@dataclass
 class Para:
     text: str
     question_id: uuid.UUID | None = None
     cites: list[Cited] = field(default_factory=list)
+    figure: Figure | None = None
+    section: str = ""
 
 
 @dataclass
@@ -77,6 +106,11 @@ class Assembly:
     style: str
     language: str
     blocks: list[Block]
+    pictures: dict[uuid.UUID, ClipImage] = field(default_factory=dict)
+    unresolved: list[Unresolved] = field(default_factory=list)
+
+    def figures(self) -> list[Para]:
+        return [p for b in self.blocks for p in b.paragraphs if p.figure is not None]
 
     def citations(self) -> list[Cited]:
         return [c for b in self.blocks for p in b.paragraphs for c in p.cites]
@@ -149,32 +183,118 @@ def _day(value: date | datetime, pack: MergedPack) -> str:
     return "/".join(parts[c] for c in order if c in parts) if set(order) >= {"D", "M", "Y"} else d.isoformat()
 
 
+def opinion_clip_refs(opinion: object) -> list[ClipRef]:
+    """The clips placed in an opinion's text. Slice E saves them as `clip_refs` next to `citations`; an opinion that
+    has no such field (today's) has none."""
+    found = getattr(opinion, "clip_refs", None) or []
+    return [r if isinstance(r, ClipRef) else ClipRef.model_validate(r) for r in found]
+
+
 class _Citer:
-    def __init__(self, style: str, citable: Sequence[Fact], page_nos: dict[uuid.UUID, int]) -> None:
+    """Turns a saved text into paragraphs: citation markers become page references, and (with `clips`, the usable
+    clips of the case by id: the flag is on) a `[[clip:n]]` alone on its line becomes a figure. Figure numbers run on
+    through every text rendered by one citer, so through the whole report. Without `clips` the text is left as it
+    was before clips existed."""
+
+    def __init__(
+        self,
+        style: str,
+        citable: Sequence[Fact],
+        page_nos: dict[uuid.UUID, int],
+        clips: dict[uuid.UUID, ClipRow] | None = None,
+        language: str = "en",
+    ) -> None:
         self.style = style
         self.citable = {f.id: f for f in citable}
         self.page_nos = page_nos
+        self.clips = clips
+        self.language = language
         self.next_no = 1
+        self.next_figure = 1
+        self.unresolved: list[Unresolved] = []
 
-    def render(self, body: str, refs: Sequence[Citation], question_id: uuid.UUID | None = None) -> list[Para]:
+    def render(
+        self,
+        body: str,
+        refs: Sequence[Citation],
+        question_id: uuid.UUID | None = None,
+        clip_refs: Sequence[ClipRef] = (),
+        section: str = "",
+    ) -> list[Para]:
         out: list[Para] = []
         for chunk in [c.strip() for c in re.split(r"\n\s*\n", body) if c.strip()]:
-            para = Para(text="", question_id=question_id)
-
-            def replace(match: re.Match[str], para: Para = para) -> str:
-                n = int(match.group(1))
-                citation = refs[n - 1] if 0 < n <= len(refs) else None
-                fact = self.citable.get(citation.fact_id) if citation is not None else None
-                if citation is None or fact is None or differs(citation, fact) or fact.page_id not in self.page_nos:
-                    return "[?]"
-                cited = Cited(self.next_no, fact, citation.quote_verbatim, self.page_nos[fact.page_id])
-                self.next_no += 1
-                para.cites.append(cited)
-                return f"[p.{cited.page_no}]" if self.style == "page" else f"[{cited.cite_no}]"
-
-            para.text = _MARKER.sub(replace, " ".join(chunk.split()))
-            out.append(para)
+            if self.clips is not None and _CLIP_LINE.search(chunk):
+                out.extend(self._with_figures(chunk, refs, question_id, clip_refs, section))
+            else:
+                out.append(self._para(chunk, refs, question_id))
         return out
+
+    def _with_figures(
+        self,
+        chunk: str,
+        refs: Sequence[Citation],
+        question_id: uuid.UUID | None,
+        clip_refs: Sequence[ClipRef],
+        section: str,
+    ) -> list[Para]:
+        assert self.clips is not None
+        out: list[Para] = []
+        text: list[str] = []
+
+        def flush() -> None:
+            if text:
+                out.append(self._para("\n".join(text), refs, question_id))
+                text.clear()
+
+        for line in chunk.splitlines():
+            alone = _CLIP_LINE.fullmatch(line.strip())
+            if alone is None:
+                if line.strip():
+                    text.append(line)
+                continue
+            flush()
+            n = int(alone.group(1))
+            ref = clip_refs[n - 1] if 0 < n <= len(clip_refs) else None
+            row = self.clips.get(ref.clip_id) if ref is not None else None
+            if ref is None or row is None:
+                self.unresolved.append(Unresolved(section, n, question_id))
+                out.append(Para("[?]", question_id, section=section))
+                continue
+            label = word(
+                self.language,
+                "figure_caption" if ref.caption else "figure",
+                n=self.next_figure,
+                caption=ref.caption,
+            )
+            figure = Figure(self.next_figure, row.id, row.page_no, row.sha256, row.page_id, row.region, ref.caption)
+            self.next_figure += 1
+            out.append(
+                Para(
+                    word(self.language, "figure_page", label=label, page=row.page_no),
+                    question_id,
+                    figure=figure,
+                    section=section,
+                )
+            )
+        flush()
+        return out
+
+    def _para(self, chunk: str, refs: Sequence[Citation], question_id: uuid.UUID | None) -> Para:
+        para = Para(text="", question_id=question_id)
+
+        def replace(match: re.Match[str]) -> str:
+            n = int(match.group(1))
+            citation = refs[n - 1] if 0 < n <= len(refs) else None
+            fact = self.citable.get(citation.fact_id) if citation is not None else None
+            if citation is None or fact is None or differs(citation, fact) or fact.page_id not in self.page_nos:
+                return "[?]"
+            cited = Cited(self.next_no, fact, citation.quote_verbatim, self.page_nos[fact.page_id])
+            self.next_no += 1
+            para.cites.append(cited)
+            return f"[p.{cited.page_no}]" if self.style == "page" else f"[{cited.cite_no}]"
+
+        para.text = _MARKER.sub(replace, " ".join(chunk.split()))
+        return para
 
 
 async def section_texts(
@@ -190,6 +310,40 @@ async def section_texts(
     return out
 
 
+async def section_clips(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, list[ClipRef]]:
+    """The clips the expert placed in each of their own sections (decision 0040)."""
+    cur = await conn.execute("select section, clip_refs from app.report_section_texts where case_id = %s", (case_id,))
+    return {str(key): [ClipRef.model_validate(r) for r in refs] for key, refs in await cur.fetchall()}
+
+
+async def clips_on(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """The flag `clips` for the case's named expert (their own, their organisations', the cell's or global)."""
+    cur = await conn.execute("select app.case_expert_flag(%s, %s)", (case_id, CLIPS_FLAG))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def _usable_clips(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    ids: Iterable[uuid.UUID],
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+) -> tuple[dict[uuid.UUID, ClipRow], dict[uuid.UUID, ClipImage]]:
+    """The clips whose pictures can be opened and still match their hash. Any other prints `[?]`: never a wrong
+    picture (decision 0040)."""
+    rows = await clip_rows(conn, case_id, ids)
+    usable: dict[uuid.UUID, ClipRow] = {}
+    pictures: dict[uuid.UUID, ClipImage] = {}
+    for clip_id, row in rows.items():
+        try:
+            pictures[clip_id] = await clip_image(conn, case_id, clip_id, storage=storage, crypto=crypto, row=row)
+        except ClipUnavailable:
+            continue
+        usable[clip_id] = row
+    return usable, pictures
+
+
 async def assemble(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -198,16 +352,26 @@ async def assemble(
     crypto: CaseCrypto,
     template: profile.ReportTemplate | None,
     style: str,
+    storage: CaseFileStorage | None = None,
 ) -> Assembly:
     language = pack.language
     page_nos = usable_pages(await page_states(conn, case_id))  # a citation to any other page is `[?]` (PV-14)
     citable = await citable_facts(conn, case_id, reads)
-    citer = _Citer(style, citable, page_nos)
     texts = await section_texts(conn, case_id, crypto)
+    found = await opinions.latest_opinions(conn, case_id, crypto) if OPINION in section_keys(pack) else []
+    pictures: dict[uuid.UUID, ClipImage] = {}
+    usable: dict[uuid.UUID, ClipRow] | None = None
+    placed: dict[str, list[ClipRef]] = {}
+    if storage is not None and await clips_on(conn, case_id):
+        placed = await section_clips(conn, case_id)
+        every = [r.clip_id for refs in placed.values() for r in refs]
+        every += [r.clip_id for o in found for r in opinion_clip_refs(o)]
+        usable, pictures = await _usable_clips(conn, case_id, every, storage, crypto)
+    citer = _Citer(style, citable, page_nos, usable, language)
     blocks: list[Block] = []
     for key in template_order(section_keys(pack), template):
         if key == OPINION:
-            paragraphs = await _opinions(conn, case_id, crypto, citer, language)
+            paragraphs = await _opinions(conn, case_id, found, citer, language)
         elif key == DECLARATIONS:
             blocks.append(Block(key, await _declarations(conn, case_id, pack), locked=True))
             continue
@@ -218,7 +382,7 @@ async def assemble(
         elif key == DOCUMENTS_LIST:
             paragraphs = await _documents(conn, case_id, language)
         elif key in texts:
-            paragraphs = citer.render(*texts[key])
+            paragraphs = citer.render(*texts[key], clip_refs=placed.get(key, ()), section=key)
         else:
             paragraphs = []
         blocks.append(Block(key, paragraphs))
@@ -230,7 +394,7 @@ async def assemble(
         if listed:
             refs = [Para(word(language, "reference", n=c.cite_no, page=c.page_no)) for c in listed]
             blocks.append(Block(REFERENCES, refs))
-    return Assembly(style=style, language=language, blocks=blocks)
+    return Assembly(style=style, language=language, blocks=blocks, pictures=pictures, unresolved=citer.unresolved)
 
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
@@ -374,16 +538,20 @@ async def _spot_check_line(
 
 
 async def _opinions(
-    conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto, citer: _Citer, language: str
+    conn: AsyncConnection, case_id: uuid.UUID, found: Sequence[opinions.OpinionText], citer: _Citer, language: str
 ) -> list[Para]:
     asked = {q.id: q for q in await questions.confirmed_questions(conn, case_id)}
     out: list[Para] = []
-    for opinion in await opinions.latest_opinions(conn, case_id, crypto):
+    for opinion in found:
         question = asked.get(opinion.question_id)
         if question is None:
             continue
         out.append(Para(f"{word(language, 'question', n=question.number)}: {question.wording}", question.id))
-        out.extend(citer.render(opinion.body, opinion.citations, question.id))
+        out.extend(
+            citer.render(
+                opinion.body, opinion.citations, question.id, clip_refs=opinion_clip_refs(opinion), section=OPINION
+            )
+        )
     return out
 
 

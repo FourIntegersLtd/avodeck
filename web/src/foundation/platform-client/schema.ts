@@ -6785,6 +6785,19 @@ export interface components {
             width_px: number;
         };
         /**
+         * ClipRef
+         * @description The n-th clip placed in a body of text. `caption` is a short label the expert may add.
+         */
+        ClipRef: {
+            /** Caption */
+            caption?: string | null;
+            /**
+             * Clip Id
+             * Format: uuid
+             */
+            clip_id: string;
+        };
+        /**
          * ClipRename
          * @description Only the name changes; the page, region and picture are fixed once saved.
          */
@@ -8003,6 +8016,16 @@ export interface components {
             report_version_id: string;
             /** Results */
             results: components["schemas"]["CheckResult"][];
+            /**
+             * Warned
+             * @default []
+             */
+            warned: components["schemas"]["CheckResult"][];
+            /**
+             * Warned Count
+             * @default 0
+             */
+            warned_count: number;
             /** Warnings */
             warnings: components["schemas"]["Warning"][];
             /** Warnings Status */
@@ -12133,6 +12156,8 @@ export interface components {
             body: string;
             /** Citations */
             citations?: components["schemas"]["Citation"][];
+            /** Clip Refs */
+            clip_refs?: components["schemas"]["ClipRef"][];
         };
         /** SectionOut */
         SectionOut: {
@@ -12182,6 +12207,8 @@ export interface components {
             body: string;
             /** Citations */
             citations: components["schemas"]["Citation"][];
+            /** Clip Refs */
+            clip_refs?: components["schemas"]["ClipRef"][];
             /** Key */
             key: string;
             /** Version */

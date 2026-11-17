@@ -9,12 +9,17 @@ only, never the text (rule 6). A clip is not a fact: rule 2's check does not app
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Literal
 
+from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.crypto import CaseCrypto
+from app.core.storage import CaseFileStorage
 
 _MARKER = re.compile(r"\[\[clip:(\d+)\]\]")
 
@@ -38,6 +43,40 @@ class ClipProblem(BaseModel):
 
     code: ClipProblemCode
     marker: int
+
+
+class ClipRow(BaseModel):
+    """What a report needs to know about a clip: where it came from and the stored picture's hash and size. Never the
+    label. `removed` clips are included: a figure keeps its picture."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: uuid.UUID
+    page_id: uuid.UUID
+    page_no: int
+    region: list[float]
+    sha256: str
+    width_px: int
+    height_px: int
+    removed: bool
+    image_path: str = Field(default="", exclude=True)
+
+
+class ClipImage(BaseModel):
+    """A clip's picture, opened and checked against its stored hash."""
+
+    model_config = ConfigDict(frozen=True)
+
+    jpeg: bytes
+    sha256: str
+    page_no: int
+    width_px: int
+    height_px: int
+
+
+class ClipUnavailable(Exception):
+    """The clip is not of this case, or its picture is missing, cannot be opened or no longer matches its hash.
+    Carries no clip id, path or words (rule 6)."""
 
 
 def markers(body: str) -> list[int]:
@@ -75,4 +114,76 @@ def clip_problems(body: str, refs: Sequence[ClipRef]) -> list[ClipProblem]:
     return problems
 
 
-__all__ = ["ClipProblem", "ClipProblemCode", "ClipRef", "clip_problems", "markers"]
+async def clip_rows(
+    conn: AsyncConnection, case_id: uuid.UUID, clip_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, ClipRow]:
+    """The given clips that belong to the case, removed ones included. Works for the API (as the person, who must be
+    able to view the case's content) and for the case's own worker job; the worker has no grant on the clips table, so
+    this goes through `app.clip_rows` (migration 0614), which answers for nobody else."""
+    ids = list(dict.fromkeys(clip_ids))
+    if not ids:
+        return {}
+    cur = await conn.execute(
+        "select id, page_id, page_no, region, image_path, sha256, width_px, height_px, removed"
+        " from app.clip_rows(%s, %s::uuid[])",
+        (case_id, ids),
+    )
+    return {
+        r[0]: ClipRow(
+            id=r[0],
+            page_id=r[1],
+            page_no=r[2],
+            region=[float(x) for x in r[3]],
+            image_path=r[4],
+            sha256=r[5],
+            width_px=r[6],
+            height_px=r[7],
+            removed=r[8],
+        )
+        for r in await cur.fetchall()
+    }
+
+
+async def known_clips(conn: AsyncConnection, case_id: uuid.UUID, clip_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of the ids are clips of this case (removed ones included); anything else is simply not in the answer."""
+    return set(await clip_rows(conn, case_id, clip_ids))
+
+
+async def clip_image(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    clip_id: uuid.UUID,
+    *,
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    row: ClipRow | None = None,
+) -> ClipImage:
+    """The clip's picture, opened from the sealed store and checked against the stored hash. Fails closed with
+    `ClipUnavailable`: it never returns other bytes. Pass `row` when the caller already has it (same case)."""
+    found = row if row is not None else (await clip_rows(conn, case_id, [clip_id])).get(clip_id)
+    if found is None or not found.image_path:
+        raise ClipUnavailable
+    try:
+        data = await crypto.decrypt(conn, case_id, await storage.get(found.image_path), purpose=found.image_path)
+    except Exception as exc:  # noqa: BLE001 - missing, unsealed or unopenable all mean the same: do not print it
+        raise ClipUnavailable from exc
+    if hashlib.sha256(data).hexdigest() != found.sha256:
+        raise ClipUnavailable
+    return ClipImage(
+        jpeg=data, sha256=found.sha256, page_no=found.page_no, width_px=found.width_px, height_px=found.height_px
+    )
+
+
+__all__ = [
+    "ClipImage",
+    "ClipProblem",
+    "ClipProblemCode",
+    "ClipRef",
+    "ClipRow",
+    "ClipUnavailable",
+    "clip_image",
+    "clip_problems",
+    "clip_rows",
+    "known_clips",
+    "markers",
+]

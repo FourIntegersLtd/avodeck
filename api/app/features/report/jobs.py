@@ -102,6 +102,31 @@ async def _store_rows(
                 )
 
 
+def build_clips(assembly: Assembly) -> dict[str, list[dict[str, object]]]:
+    """What the draft printed of clips, for signing and the final check: each figure's number, clip, picture hash,
+    page, region and place, and each marker that printed `[?]` (section key and number). No caption, no words."""
+    figures: list[dict[str, object]] = []
+    for para in assembly.figures():
+        f = para.figure
+        assert f is not None
+        figures.append(
+            {
+                "n": f.number,
+                "clip_id": str(f.clip_id),
+                "sha256": f.sha256,
+                "page_id": str(f.page_id),
+                "region": f.region,
+                "section": para.section,
+                "question_id": str(para.question_id) if para.question_id else None,
+            }
+        )
+    unresolved: list[dict[str, object]] = [
+        {"section": u.section, "question_id": str(u.question_id) if u.question_id else None, "marker": u.marker}
+        for u in assembly.unresolved
+    ]
+    return {"figures": figures, "unresolved": unresolved}
+
+
 async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | None) -> uuid.UUID:
     """Build a new draft of the case's report on the job's connection; returns its version id."""
     services = current()
@@ -112,7 +137,7 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     style = str(row[0]) if row else "page"
     template = await profile.report_template(conn, case_id)
     data = await _template_file(storage, crypto, template) if template is not None else None
-    assembly = await assemble(conn, case_id, pack, services.reads, crypto, template, style)
+    assembly = await assemble(conn, case_id, pack, services.reads, crypto, template, style, storage)
     docx_bytes, fallback = render_docx(assembly, data, template)
     headings: dict[str, str] = {}
     if template is not None and not fallback:
@@ -140,7 +165,7 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     await _store_rows(conn, crypto, case_id, version_id, assembly)
     await conn.execute(
         "insert into app.report_builds (report_version_id, case_id, job_id, citation_style, template_id,"
-        " template_fallback, page_count, pack_versions) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+        " template_fallback, page_count, pack_versions, clips) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             version_id,
             case_id,
@@ -150,6 +175,7 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             fallback,
             pages,
             Jsonb(pack.versions),
+            Jsonb(build_clips(assembly)),
         ),
     )
     return version_id
@@ -181,7 +207,7 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     if version_id is None:
         return None
     pack = await pack_for(conn, services.packs, case_id)
-    inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id)
+    inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
     results = await run_checks(inputs)
     warnings, status = await tone_warnings(inputs, services.kit)
     cur = await conn.execute(
