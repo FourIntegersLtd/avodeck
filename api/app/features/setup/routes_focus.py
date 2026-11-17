@@ -212,6 +212,18 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
         return await cur.fetchone()
 
 
+def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin
+    has none on its words; that alone is no difference (the origin of the word is not something the expert changed)."""
+    if len(old["terms"]) != len(new["terms"]):
+        return False
+    terms = [
+        {k: v for k, v in n.items() if k != "origin"} if "origin" not in o else n
+        for o, n in zip(old["terms"], new["terms"], strict=True)
+    ]
+    return old == {**new, "terms": terms}
+
+
 async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: bool) -> dict[str, Any]:
     """What a version records: the issues not removed and the words ticked, in number order.
 
@@ -246,13 +258,21 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: boo
         if t["status"] == "accepted" or (preview and (waiting or brought_back)):
             topic = by_pack.get(t["term"].lower(), t["pack_topic_key"]) if t["pack_topic_key"] else None
             kept.append(
-                {"id": str(t["id"]), "issue_id": str(t["issue_id"]), "term": t["term"], "pack_topic_key": topic}
+                {
+                    "id": str(t["id"]),
+                    "issue_id": str(t["issue_id"]),
+                    "term": t["term"],
+                    "pack_topic_key": topic,
+                    "origin": t["origin"],
+                }
             )
     if preview:
         for i in issues:
             for word, topic in topic_now[i["id"]].items():
                 if word not in have.get(i["id"], set()):
-                    kept.append({"id": None, "issue_id": str(i["id"]), "term": word, "pack_topic_key": topic})
+                    kept.append(
+                        {"id": None, "issue_id": str(i["id"]), "term": word, "pack_topic_key": topic, "origin": "pack"}
+                    )
     return {
         "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
         "terms": kept,
@@ -272,7 +292,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
-        pending_changes=bool(snapshot["issues"]) and (last is None or last["snapshot"] != snapshot),
+        pending_changes=bool(snapshot["issues"]) and (last is None or not _same(last["snapshot"], snapshot)),
     )
 
 
@@ -495,7 +515,7 @@ async def confirm_focus(
     snapshot = await _snapshot(conn, case_id, pack, preview=False)
     last = await _last_version(conn, case_id)
     issues, terms = snapshot["issues"], snapshot["terms"]
-    if last is not None and last["snapshot"] == snapshot:
+    if last is not None and _same(last["snapshot"], snapshot):
         # nothing new to record, but scoring that failed or never started is tried again (one waiting job at most)
         retry = await scoring_status(conn, case_id) in ("failed", "idle")
         queued = retry and await queue_focus_scoring(conn, case_id) is not None
