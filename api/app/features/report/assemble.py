@@ -27,7 +27,7 @@ from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.citations import Citation, differs
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
-from app.core.contracts.reading import PageReadLog, entry_read_page_ids, served_page_ids
+from app.core.contracts.reading import PageReadLog, entry_read_page_ids, page_read_log, served_page_ids
 from app.core.crypto import CaseCrypto
 from app.core.packs import MergedPack
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
@@ -266,6 +266,14 @@ async def review_scope(
         expert = row[0]
         read = await reads.read_page_ids(conn, case_id, expert) & set(pages)
         via_entry = await entry_read_page_ids(conn, case_id, expert) & read
+        # a page read through an entry and later read page by page (or in the transcript) was read in full
+        number = {s.no: pid for pid, s in pages.items()}
+        whole = {
+            number[r.page_no]
+            for r in await page_read_log(conn, case_id)
+            if r.person_id == expert and r.counts_for_citing and r.via != "entry" and r.page_no in number
+        }
+        via_entry -= whole
         served = await served_page_ids(conn, case_id, expert)
     full = read - via_entry
     # A page that cannot be read and has no typing is its own kind of page: "could not read", not "did not open".
@@ -273,9 +281,13 @@ async def review_scope(
     unread = {pid: s for pid, s in pages.items() if pid not in read and not s.untyped}
     opened_unread = sorted(s.no for pid, s in unread.items() if pid in served)
     unopened = sorted(s.no for pid, s in unread.items() if pid not in served)
-    total = counted(language, "page", len(pages))
+    # The pages received are every page of the bundle: those set aside (copies, removed or replaced) are stated, not
+    # left out, so the count matches the bundle the expert was sent.
+    aside = len(states) - len(pages)
+    total = counted(language, "page", len(states))
+    set_aside = word(language, "scope_set_aside", n=counted(language, "page", aside)) if aside else ""
     if via_entry or opened_unread or unopened or unreadable:
-        head = word(language, "scope_records", total=total, read=counted(language, "page", len(full)))
+        head = word(language, "scope_records", total=total, aside=set_aside, read=counted(language, "page", len(full)))
         if via_entry:
             head += word(language, "scope_via_entry", via=counted(language, "page", len(via_entry)))
         if opened_unread:
@@ -302,7 +314,11 @@ async def review_scope(
             )
         out = [Para(head)]
     else:
-        out = [Para(word(language, "scope_all_read", total=total))]
+        out = (
+            [Para(word(language, "scope_all_read_aside", total=total, aside=set_aside))]
+            if aside
+            else [Para(word(language, "scope_all_read", total=total))]
+        )
     terms = await focus.accepted_terms(conn, case_id, version.version)
     for issue in await focus.focus_issues(conn, case_id, version.version):
         used = list(dict.fromkeys(t.term for t in terms if t.issue_id == issue.id))
@@ -312,6 +328,9 @@ async def review_scope(
             out.append(Para(word(language, "scope_issue_no_words", number=issue.number, text=issue.text)))
     out.append(Para(await _spot_check_line(conn, case_id, version, language)))
     out.append(Para(word(language, "scope_ai")))
+    # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept
+    if any(t.origin == "ai" for t in terms):
+        out.append(Para(word(language, "scope_ai_terms")))
     if opened_unread:
         out.append(Para(word(language, "scope_opened_not_read", pages=page_ranges(opened_unread))))
     if unopened:

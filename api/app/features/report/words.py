@@ -55,7 +55,9 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "page_other": "{n} pages",
         "entry_one": "{n} entry",
         "entry_other": "{n} entries",
-        "scope_records": "I received {total}. I read {read} in full.",
+        "scope_records": "I received {total}.{aside} I read {read} in full.",
+        "scope_set_aside": " Set aside (copies, removed or replaced) and not counted below: {n}.",
+        "scope_all_read_aside": "I received {total}.{aside} I read in full every page that was not set aside.",
         "scope_via_entry": " I read {via} through the entries that matched my issues, not page by page.",
         "scope_opened_unread": " I opened {opened} but did not read {them}; {listed}.",
         "scope_not_opened": " I did not open {unopened}; {listed}.",
@@ -76,6 +78,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
         " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
         " every fact I cite against the page.",
+        "scope_ai_terms": "Some of the words above were suggested by Avodeck. I accepted each one.",
+        "section_review_scope": "What I reviewed",
         "scope_unopened": "Pages not opened: {pages}",
         "scope_opened_not_read": "Pages opened but not read: {pages}",
         "scope_unreadable": "Pages that could not be read: {pages}",
@@ -154,9 +158,8 @@ def page_ranges(numbers: Sequence[int]) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
 
 
-_LABELS: Final[dict[str, str]] = {"review_scope": "What I reviewed"}
-
-
-def section_label(key: str) -> str:
-    """A section's key in plain words, for a section the expert's template has no heading for."""
-    return _LABELS.get(key) or key.replace("_", " ").capitalize()
+def section_label(key: str, language: str = "en") -> str:
+    """A section's heading for a section the expert's template has no heading for: the per-language words table's
+    `section_<key>` when it has one, else the key in plain words."""
+    table = _WORDS.get(language.split("-")[0].lower(), _WORDS["en"])
+    return table.get(f"section_{key}") or key.replace("_", " ").capitalize()

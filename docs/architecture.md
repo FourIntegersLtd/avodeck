@@ -266,6 +266,7 @@ One instruction: who it's for, who's involved, what was asked.
 | `focus_issues` | **Decision 0039, flag `focus_filter`.** The issues in play in the case: each taken word for word from the instruction letter (or added by the expert), confirmed or edited by the named expert. Foundation creates the table (migration 0077); slice C fills it. | case_id, instruction_version_id, number, text_verbatim (encrypted), source_word_ids[], origin (letter/expert), status (suggested/confirmed/edited/removed) |
 | `focus_terms` | **Decision 0039, flag `focus_filter`.** The search words that widen an issue: from the specialty pack's `focus_topics.yaml`, suggested by the model (T-06c, flag `focus_ai_terms`) or typed by the expert, each accepted or removed by the named expert. Words, never facts. Foundation creates the table (migration 0078); slice C fills it. | case_id, issue_id, term, origin (pack/ai/expert), topic_key, status (suggested/accepted/removed) |
 | `focus_versions` | **Decision 0039, flag `focus_filter`.** The confirmed set of issues and accepted words at the moment the named expert confirmed it, numbered in order; each change of words makes a new version. Never edited. Foundation creates the table (migration 0079); slice C writes it through `POST /cases/{case_id}/focus/confirm`. | case_id, version_no, issue_ids[], term_ids[], confirmed_by, confirmed_at |
+| `focus_settings` | **Decision 0039, flag `focus_filter`.** One row per case, made when the expert gives the date of the event the case is about (optional; empty means none). Slice C writes it (migration 0391) through `PUT /cases/{case_id}/focus/index-date`; confirming writes it into the version's snapshot (`index_date`), so a change waits for a confirm like any other. | case_id, index_date, created_at, updated_at |
 
 ### 4.4 Bundle
 
@@ -310,8 +311,6 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `instructing_party_requests` | Emails asking the instructing party for missing or clearer records, and when they were sent. | case_id, items, body_text, sent_via, sent_at, message_id, follow_up_on, quarantined_page_ids |
 | `pipeline_job_retries` | How many times a person has put one failed processing job back with "Try again" (at most 5 in its life). Numbers and ids only. | job_id, retries, created_at, updated_at |
 | `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by |
-| `entry_focus_scores` | **Planned (decision 0039, flag `focus_filter`; not built).** Which pile each record entry belongs to for a focus version, and why: match, possible, always shown, could not be read reliably, or not matched. Holds term ids, page numbers and word ids, never text (rule 6). Written by the `score_focus` job. Slice A (migration 0148). | case_id, entry_id, focus_version_id, band, score, matched (term id, page, word ids), scored_at |
-| `focus_spot_checks` | **Planned (decision 0039, flag `focus_filter`; not built).** The sample drawn from the not-matched pile for the named expert to check, and what they marked (relevant or not relevant, and any word added). A seeded draw, so the same version gives the same sample. Slice B (migration 0231). | case_id, focus_version_id, entry_id, seed, marked (relevant/not_relevant/null), marked_by, marked_at, term_added_id |
 
 ### 4.5 Understand
 
@@ -557,6 +556,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | PATCH | `/cases/{case_id}/focus/terms/{term_id}` | Accept or remove a word | `question.confirm` |
 | POST | `/cases/{case_id}/focus/suggest-terms` | T-06c: ask for related words for an issue the pack does not cover (answered at once, 200; flag `focus_ai_terms`; 409 `topic_covered` when the pack has words; `unavailable: true` and no change if the model cannot answer) | `question.confirm` |
 | POST | `/cases/{case_id}/focus/confirm` | Write a focus version from the confirmed issues and accepted words, and queue `score_focus` | `question.confirm`; named expert only |
+| PUT | `/cases/{case_id}/focus/index-date` | Set or clear the date of the event the case is about (not in the case's timezone's future; 422 `invalid`); waits for the next confirm | `question.confirm`; named expert only; 404 while `focus_filter` is off |
 | POST | `/cases/{case_id}/instructing-party-notes/draft` | Template note (e.g. outside expertise), wording from the pack | Returns text to edit |
 
 **07 Preparing your bundle**
@@ -616,7 +616,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/progress` | Pages read / total, time estimate | |
 | GET | `/cases/{case_id}/entries` | `?pile=match|possible|always|unreadable|none&cursor&limit`: with flag `focus_filter`, the entries of one pile in score order with the count of every pile, the confirmed words (id and word) and, for each entry, the matched words as term id, page number and word ids (never text). While the sorting runs or has failed it says so and lists no entries: the reader shows page order. Entries with no score for the current version are the group `unsorted` ("Not sorted yet") and the status is `partial`, so every entry is in one group | B; `case.view_content`; 404 with the flag off |
 | POST | `/cases/{case_id}/entries/{entry_id}/read` | `{dwell_seconds}`: records the entry's page in the page read log, exactly as "Mark as read" (the 423 on facts opens the same way); reading again adds nothing; a page lost to the parser 409; a set-aside (quarantined) page 404; 409 `not_seen` until the page's full-size picture was sent to this person; logged with `via = 'entry'`, one row however many taps | B; `page.read`; flag `focus_filter` |
-| GET / POST | `/cases/{case_id}/focus/spot-check` | The spot check of the not matched pile: read the draw, or make it (five entries, seeded; kept for the focus version so asking again shows the same ones) | B; GET `case.view_content`, POST `focus.spot_check` (named expert); flag `focus_filter` |
+| GET / POST | `/cases/{case_id}/focus/spot-check` | The spot check of the not matched pile: read the draw, or make it (five entries, seeded; kept for the focus version so asking again shows the same ones; the view carries `intended_size` and `drawn_size` once drawn, so a check cut short by set-aside pages is visible) | B; GET `case.view_content`, POST `focus.spot_check` (named expert); flag `focus_filter` |
 | PUT | `/cases/{case_id}/focus/spot-check/answers/{entry_id}` | `{answer: relevant|not_relevant}` for a drawn entry; the same answer again is kept, a different one 409; `relevant` offers to add a word | B; `focus.spot_check`; flag `focus_filter` |
 | POST | `/cases/{case_id}/focus/spot-check/add-word` | `{term}`: asks the setup slice to add the word and sort again; 503 `not_available` until that slice registers `reader.add_focus_word` | B; `focus.spot_check`; flag `focus_filter` |
 
@@ -707,7 +707,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 
 | Method | Path | Does | Notes |
 |---|---|---|---|
-| POST | `/cases/{case_id}/report/sign` | Apply signature + full name, confirm the pack's declarations, lock, hash | 🔒 409 if final check not passed |
+| POST | `/cases/{case_id}/report/sign` | Apply signature + full name, confirm the pack's declarations, lock, hash | 🔒 409 `final_check_needed` if the final check has not passed or what was reviewed changed since it, 409 `citation_problems` if a citation no longer stands |
 | GET | `/cases/{case_id}/report/versions/{v}/download?format=docx|pdf` | File streamed by the API | Logged in `audit_log` |
 | POST | `/cases/{case_id}/report/versions/{v}/serve` | Mark served `{served_on, sent_via}`; creates deadlines | 🔒 |
 

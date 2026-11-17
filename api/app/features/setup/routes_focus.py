@@ -10,8 +10,11 @@ here (`question.confirm`; no step-up, nothing risky happens). With the flag off 
 
 from __future__ import annotations
 
+import re
 import uuid
+from datetime import date, datetime
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Request, Response
 from psycopg.rows import dict_row
@@ -22,7 +25,7 @@ from app.core import audit, flags
 from app.core.ai.kit import InvalidOutput
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.case_identity import identity_for
-from app.core.contracts.focus import queue_focus_scoring
+from app.core.contracts.focus import queue_focus_scoring, scoring_status
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.features.setup import ai_tasks, focus, services
@@ -71,10 +74,18 @@ class FocusIssueOut(BaseModel):
 
 
 class FocusOut(BaseModel):
+    index_date: date | None = Field(
+        description="The date of the event the case is about, as the expert gave it (none if not); it takes effect"
+        " with the next confirm."
+    )
     issues: list[FocusIssueOut]
     version: int | None = Field(description="The newest confirmed focus version, or none.")
     reading: bool = Field(description="A letter is still being read, so issues may still appear.")
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
+    pending_changes: bool = Field(
+        description="What a confirm would record now differs from the newest confirmed version (or there is none yet):"
+        " issues or words changed since, and only a confirm puts them in force."
+    )
 
 
 class FocusSuggestedOut(BaseModel):
@@ -88,6 +99,30 @@ class FocusConfirmedOut(BaseModel):
     words: int
     changed: bool = Field(description="False when nothing differs from the last confirmed version.")
     scoring_queued: bool
+
+
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _iso_date(value: object) -> object:
+    """A clear (null) or exactly `YYYY-MM-DD`; anything else is refused (never echoed back)."""
+    if value is None:
+        return None
+    if isinstance(value, str) and _ISO_DATE.match(value):
+        return date.fromisoformat(value)  # a ValueError (2025-02-30) is a 422
+    raise ValueError("a date as YYYY-MM-DD, or null")
+
+
+class IndexDateIn(BaseModel):
+    """Sent in full: a date, or null to clear it (a body without the key is refused, so a clear is always said)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index_date: Annotated[date | None, BeforeValidator(_iso_date)]
+
+
+class IndexDateOut(BaseModel):
+    index_date: date | None
 
 
 class NewIssue(BaseModel):
@@ -199,20 +234,125 @@ async def _term_row(conn: DbConn, case_id: uuid.UUID, term_id: uuid.UUID) -> dic
     return row
 
 
+async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | None:
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "select version, snapshot from app.focus_versions where case_id = %s order by version desc limit 1",
+            (case_id,),
+        )
+        return await cur.fetchone()
+
+
+def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin
+    has none on its words; that alone is no difference (the origin of the word is not something the expert changed)."""
+    if len(old["terms"]) != len(new["terms"]):
+        return False
+    terms = [
+        {k: v for k, v in n.items() if k != "origin"} if "origin" not in o else n
+        for o, n in zip(old["terms"], new["terms"], strict=True)
+    ]
+    return old == {**new, "terms": terms}
+
+
+async def _index_date(conn: DbConn, case_id: uuid.UUID) -> date | None:
+    cur = await conn.execute("select index_date from app.focus_settings where case_id = %s", (case_id,))
+    row = await cur.fetchone()
+    return row[0] if row else None
+
+
+async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: bool) -> dict[str, Any]:
+    """What a version records: the issues not removed and the words ticked, in number order.
+
+    `preview` reads what a confirm would record without writing anything: a pack word waiting to be added to an issue
+    (or brought back by a reword) and a pack word still ticked by default count as ticked, as the confirm makes them.
+    A word that would be added new has no id yet, so it makes the preview differ from every stored version."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "select id, number, coalesce(confirmed_text, text_verbatim) as text from app.focus_issues"
+            " where case_id = %s and status <> 'removed' order by number",
+            (case_id,),
+        )
+        issues = await cur.fetchall()
+        await cur.execute(
+            "select t.id, t.issue_id, t.term, t.origin, t.status, t.retired, t.pack_topic_key from app.focus_terms t"
+            " join app.focus_issues i on i.id = t.issue_id"
+            " where t.case_id = %s and i.status <> 'removed'"
+            " order by i.number, t.created_at, t.id",
+            (case_id,),
+        )
+        rows = await cur.fetchall()
+    # a word two topics share is stored under the first that brought it: the version names the topic the issue's
+    # wording brings it in under now
+    topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
+    kept: list[dict[str, Any]] = []
+    have: dict[uuid.UUID, set[str]] = {}
+    for t in rows:
+        have.setdefault(t["issue_id"], set()).add(t["term"].lower())
+        by_pack = topic_now[t["issue_id"]]
+        brought_back = t["retired"] and t["status"] == "removed" and t["term"].lower() in by_pack
+        waiting = t["origin"] == "pack" and t["status"] == "suggested"
+        if t["status"] == "accepted" or (preview and (waiting or brought_back)):
+            topic = by_pack.get(t["term"].lower(), t["pack_topic_key"]) if t["pack_topic_key"] else None
+            kept.append(
+                {
+                    "id": str(t["id"]),
+                    "issue_id": str(t["issue_id"]),
+                    "term": t["term"],
+                    "pack_topic_key": topic,
+                    "origin": t["origin"],
+                }
+            )
+    if preview:
+        for i in issues:
+            for word, topic in topic_now[i["id"]].items():
+                if word not in have.get(i["id"], set()):
+                    kept.append(
+                        {"id": None, "issue_id": str(i["id"]), "term": word, "pack_topic_key": topic, "origin": "pack"}
+                    )
+    snapshot: dict[str, Any] = {
+        "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
+        "terms": kept,
+    }
+    index_date = await _index_date(conn, case_id)
+    if index_date is not None:  # left out when there is none, so a case without one equals its older versions
+        snapshot["index_date"] = index_date.isoformat()
+    return snapshot
+
+
 @router.get("/cases/{case_id}/focus", response_model=FocusOut)
 async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: Request, conn: DbConn) -> FocusOut:
     pack = await _pack(request, conn, case_id)
     latest = await _latest(conn, case_id)
-    cur = await conn.execute("select max(version) from app.focus_versions where case_id = %s", (case_id,))
-    row = await cur.fetchone()
+    last = await _last_version(conn, case_id)
     unread = bool(latest and latest["unread"])
     reading = unread and not bool(latest and (latest["failed"] or latest["blocked"]))
+    snapshot = await _snapshot(conn, case_id, pack, preview=True)
     return FocusOut(
+        index_date=await _index_date(conn, case_id),
         issues=await _issues(conn, case_id, pack),
-        version=int(row[0]) if row and row[0] is not None else None,
+        version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
+        pending_changes=bool(snapshot["issues"]) and (last is None or not _same(last["snapshot"], snapshot)),
     )
+
+
+@router.put("/cases/{case_id}/focus/index-date", response_model=IndexDateOut)
+async def set_index_date(
+    case_id: uuid.UUID, body: IndexDateIn, access: Confirm, _on: On, request: Request, conn: DbConn
+) -> IndexDateOut:
+    """Give, change or clear the date of the event the case is about. It waits for the next confirm, like a word."""
+    pack = await _pack(request, conn, case_id)
+    if body.index_date is not None and body.index_date > datetime.now(ZoneInfo(pack.timezone)).date():
+        raise ApiError("invalid", "The date cannot be in the future.", 422)
+    await conn.execute(
+        "insert into app.focus_settings (case_id, index_date) values (%s, %s)"
+        " on conflict (case_id) do update set index_date = excluded.index_date",
+        (case_id, body.index_date),
+    )
+    await audit.record(conn, action="focus.index_date_changed", target=f"focus_settings:{case_id}", case_id=case_id)
+    return IndexDateOut(index_date=body.index_date)
 
 
 @router.post("/cases/{case_id}/focus/issues", response_model=FocusIssueOut, status_code=201)
@@ -220,6 +360,7 @@ async def add_issue(
     case_id: uuid.UUID, body: NewIssue, access: Confirm, _on: On, request: Request, response: Response, conn: DbConn
 ) -> FocusIssueOut:
     pack = await _pack(request, conn, case_id)
+    await focus.lock_numbering(conn, case_id)
     cur = await conn.execute(
         "insert into app.focus_issues (case_id, number, text_verbatim, source_word_ids, origin, status)"
         " values (%s, (select coalesce(max(number), 0) + 1 from app.focus_issues where case_id = %s), %s, '{}',"
@@ -303,7 +444,7 @@ async def add_term(
         new = await cur2.fetchone()
         assert new is not None
         term_id = new[0]
-    elif existing["status"] == "removed":
+    elif not _term(existing).ticked:  # unticked by the expert, or suggested by the model and never ticked
         await conn.execute(
             "update app.focus_terms set status = 'accepted', retired = false where id = %s", (existing["id"],)
         )
@@ -430,46 +571,15 @@ async def confirm_focus(
         " and status = 'suggested' and issue_id in (select id from app.focus_issues where status <> 'removed')",
         (case_id,),
     )
-    async with conn.cursor(row_factory=dict_row) as cur2:
-        await cur2.execute(
-            "select id, number, coalesce(confirmed_text, text_verbatim) as text from app.focus_issues"
-            " where case_id = %s and status <> 'removed' order by number",
-            (case_id,),
-        )
-        issues = await cur2.fetchall()
-        await cur2.execute(
-            "select t.id, t.issue_id, t.term, t.pack_topic_key from app.focus_terms t"
-            " join app.focus_issues i on i.id = t.issue_id"
-            " where t.case_id = %s and t.status = 'accepted' and i.status <> 'removed'"
-            " order by i.number, t.created_at, t.id",
-            (case_id,),
-        )
-        terms = await cur2.fetchall()
-        await cur2.execute(
-            "select version, snapshot from app.focus_versions where case_id = %s order by version desc limit 1",
-            (case_id,),
-        )
-        last = await cur2.fetchone()
-    # a word two topics share is stored under the first that brought it: the version names the topic the issue's
-    # wording brings it in under now
-    topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
-    snapshot = {
-        "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
-        "terms": [
-            {
-                "id": str(t["id"]),
-                "issue_id": str(t["issue_id"]),
-                "term": t["term"],
-                "pack_topic_key": topic_now[t["issue_id"]].get(t["term"].lower(), t["pack_topic_key"])
-                if t["pack_topic_key"]
-                else None,
-            }
-            for t in terms
-        ],
-    }
-    if last is not None and last["snapshot"] == snapshot:
+    snapshot = await _snapshot(conn, case_id, pack, preview=False)
+    last = await _last_version(conn, case_id)
+    issues, terms = snapshot["issues"], snapshot["terms"]
+    if last is not None and _same(last["snapshot"], snapshot):
+        # nothing new to record, but scoring that failed or never started is tried again (one waiting job at most)
+        retry = await scoring_status(conn, case_id) in ("failed", "idle")
+        queued = retry and await queue_focus_scoring(conn, case_id) is not None
         return FocusConfirmedOut(
-            version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=False
+            version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=queued
         )
     number = (last["version"] if last else 0) + 1
     await conn.execute(

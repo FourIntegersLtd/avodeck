@@ -691,7 +691,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | entry_id | The record entry that was sorted |
 | focus_version_id | Which confirmed list of issues it was sorted against |
-| band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown), unreadable (could not be read) or none |
+| band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown, or an entry dated within the pack's days either side of the index date the expert gave), unreadable (could not be read) or none |
 | score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
 | matched | The ids of the listed words that were found (ids only, never text) |
 
@@ -706,10 +706,10 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | focus_version_id | Which confirmed list of issues the check was made for |
 | seed | The number that chose the entries, kept so the same ones show again |
-| entry_ids | The entries drawn from the "not matched" group (ids only) |
+| entry_ids | The entries drawn from the "not matched" group (ids only). It changes only to repair the draw: an entry still to answer that can be read is never dropped, and an entry added is one of this case's, not sorted into another group (the database refuses anything else) |
 | answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
 | created_by | Who asked for the draw |
-| answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw) |
+| answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw; emptied again if the draw grows back and has entries to answer) |
 
 ### instructing_party_requests
 | Field | In plain words |
@@ -1397,22 +1397,12 @@ Decision 0039, flag `focus_filter`.
 | version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
+| snapshot | The issues, the words (each with where it came from: `pack`, `ai` or `expert`) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
 
-### entry_focus_scores
-Planned (decision 0039, flag `focus_filter`; not built).
+### focus_settings
+Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | Field | In plain words |
 |---|---|
-| entry_id / focus_version_id | One record entry, scored for one focus version |
-| band | The pile: `match`, `possible`, `always`, `unreadable` or `none` (shown to the expert as "Matches your issues", "Might be about your issues", "Always worth a look", "Couldn't be read reliably", "Doesn't match your issues") |
-| score | A number used to order entries inside a pile; never shown as a percentage |
-| matched | Why the entry is in its pile: the word's id, the page and the word ids on it. No page text is stored here |
-
-### focus_spot_checks
-Planned (decision 0039, flag `focus_filter`; not built).
-| Field | In plain words |
-|---|---|
-| focus_version_id / entry_id | An entry in the "doesn't match" pile that the expert is asked to look at |
-| seed | The number the random draw was made from, so the same version gives the same sample |
-| marked | `relevant`, `not_relevant` or empty until the expert decides |
-| marked_by / marked_at | Who decided and when |
-| term_added_id | The word the expert added because of this mark, if any |
+| index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only so that records from the days around it (how many days comes from the pack) are always shown to the expert; nothing is hidden |
+| created_at / updated_at | When the date was first given and when it last changed |
+It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.

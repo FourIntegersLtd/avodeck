@@ -304,6 +304,22 @@ async def gather(
     )
 
 
+async def scope_problems(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    reads: PageReadLog | None,
+    version_id: uuid.UUID,
+) -> bool:
+    """Whether the reading checks of the final check would fail now: for a focused review `review_scope_stated` (the
+    built appendix still says what the read log and the confirmed focus say) and `spot_check_done`, otherwise
+    `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no longer true."""
+    i = await gather(conn, case_id, pack, crypto, reads, version_id)
+    keys = ("review_scope_stated", "spot_check_done") if i.focused else ("all_pages_read",)
+    return any([(await CORE_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
+
+
 async def standing_problems(
     conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto, reads: PageReadLog | None
 ) -> bool:

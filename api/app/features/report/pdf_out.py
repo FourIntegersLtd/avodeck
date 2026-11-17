@@ -23,7 +23,9 @@ def render_pdf(assembly: Assembly, headings: dict[str, str]) -> tuple[bytes, int
     styles = getSampleStyleSheet()
     story: list[object] = []
     for block in assembly.blocks:
-        story.append(Paragraph(escape(headings.get(block.key, section_label(block.key))), styles["Heading2"]))
+        story.append(
+            Paragraph(escape(headings.get(block.key, section_label(block.key, assembly.language))), styles["Heading2"])
+        )
         for para in block.paragraphs:
             story.append(Paragraph(escape(para.text), styles["BodyText"]))
         story.append(Spacer(1, 8))

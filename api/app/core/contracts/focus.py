@@ -7,6 +7,9 @@ the reader and the report read what was confirmed through these functions:
 - `has_confirmed_focus(conn, case_id)`: whether the case has one. A case without it keeps reading every page.
 - `accepted_terms(conn, case_id, version=None)`: the terms the expert accepted in a version (the current one unless
   named), each with the abbreviations and fact kinds of its pack topic, read from the case's packs (rule 11).
+- `focus_index_date(conn, case_id, version=None)`: the date of the event the case is about that the expert gave when
+  confirming a version (the current one unless named), or None. Read from the snapshot's `index_date` (`YYYY-MM-DD`);
+  a missing, null or malformed value gives None. The pack's `always_show.days_around_index` is the window around it.
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
 - `spot_check_outcome(conn, case_id)`: the current version's spot check, as the report states it: done or not,
   how many entries were drawn and how many were marked relevant and not relevant. Read from the one
@@ -25,7 +28,7 @@ None, False and []. The words are the case's own, so nothing here is logged.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -43,9 +46,20 @@ async def queue_focus_scoring(
     """Queue the scoring of the case's newest confirmed focus, on the caller's connection (the request's transaction).
 
     Slice C calls this when the expert confirms the issues; it cannot import the pipeline slice, which owns and
-    registers the `score_focus` kind. Returns the job id, or None when no slice has registered that kind."""
+    registers the `score_focus` kind. Returns the job id, or None when no slice has registered that kind. It does not
+    read the `focus_filter` flag: callers gate on it (the confirm route answers 404 while it is off; the pipeline's
+    `enqueue_focus_scoring` checks it). One job waits per case: a job still queued reads the newest version when it
+    starts, so a second request returns it; a job already running may have read an older version, so it does not
+    count and a new one is queued. The reused job's row is locked (`app.lock_queued_job`, migration 0084) until the
+    request commits, so the worker's claim (a plain `update ... where status = 'queued'`, which waits on a row lock)
+    starts only after the new version is visible and its handler reads it."""
     if SCORE_FOCUS not in jobs.kinds:
         return None
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
+    cur = await conn.execute("select app.lock_queued_job(%s, %s)", (case_id, SCORE_FOCUS))
+    waiting = await cur.fetchone()
+    if waiting is not None and waiting[0] is not None:
+        return uuid.UUID(str(waiting[0]))
     return await jobs.enqueue(conn, case_id, SCORE_FOCUS)
 
 
@@ -60,8 +74,10 @@ class FocusVersion(BaseModel):
 
 
 class AcceptedTerm(BaseModel):
-    """One accepted term. `topic_key` is None for the expert's own words; `abbreviations` and `fact_kinds` are the
-    pack topic's (empty for the expert's own words, and for a topic the pack no longer has)."""
+    """One accepted term. `origin` is `pack`, `ai` or `expert` as stored on `focus_terms.origin`: the snapshot's own
+    value, else (a version confirmed before the snapshot carried it) the term row's, else None. `topic_key` is None
+    for the expert's own words; `abbreviations` and `fact_kinds` are the pack topic's (empty for the expert's own
+    words, and for a topic the pack no longer has)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -71,6 +87,7 @@ class AcceptedTerm(BaseModel):
     topic_key: str | None = None
     abbreviations: tuple[str, ...] = ()
     fact_kinds: tuple[str, ...] = ()
+    origin: str | None = None
 
 
 class FocusIssue(BaseModel):
@@ -126,8 +143,17 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
     if row is None:
         return []
     topics = await _topics_for_case(conn, case_id)
+    items = row[0].get("terms", [])
+    stored: dict[str, str] = {}
+    if any("origin" not in item for item in items):
+        # A version confirmed before the snapshot carried each term's origin: read it from the term row, if it remains.
+        cur = await conn.execute(
+            "select id::text, origin from app.focus_terms where case_id = %s and id = any(%s)",
+            (case_id, [uuid.UUID(str(item["id"])) for item in items if "origin" not in item]),
+        )
+        stored = {str(r[0]): str(r[1]) for r in await cur.fetchall()}
     found: list[AcceptedTerm] = []
-    for item in row[0].get("terms", []):
+    for item in items:
         topic = topics.get(item.get("pack_topic_key") or "", {})
         found.append(
             AcceptedTerm(
@@ -135,11 +161,37 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
                 issue_id=item["issue_id"],
                 term=item["term"],
                 topic_key=item.get("pack_topic_key"),
+                origin=item.get("origin") or stored.get(str(item["id"])),
                 abbreviations=tuple(topic.get("abbreviations", ())),
                 fact_kinds=tuple(topic.get("fact_kinds", ())),
             )
         )
     return found
+
+
+async def focus_index_date(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> date | None:
+    """The index date in `version`'s snapshot (default: the current one), or None.
+
+    None when the case has no such version or the caller cannot see it, and when the snapshot has no `index_date`,
+    holds null, or holds anything but a `YYYY-MM-DD` date (older snapshots have no key). Never raises on the value."""
+    if version is None:
+        cur = await conn.execute(
+            "select snapshot from app.focus_versions where case_id = %s order by version desc limit 1", (case_id,)
+        )
+    else:
+        cur = await conn.execute(
+            "select snapshot from app.focus_versions where case_id = %s and version = %s", (case_id, version)
+        )
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    raw = row[0].get("index_date")
+    if not isinstance(raw, str) or len(raw) != 10:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
 
 
 async def focus_issues(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[FocusIssue]:

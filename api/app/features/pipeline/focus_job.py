@@ -24,7 +24,12 @@ from psycopg import AsyncConnection
 
 from app.core import flags
 from app.core.ai import embed, pii
-from app.core.contracts.focus import accepted_terms, current_focus_version
+from app.core.contracts.focus import (
+    accepted_terms,
+    current_focus_version,
+    focus_index_date,
+    queue_focus_scoring,
+)
 from app.core.jobs import JobContext
 from app.features.pipeline import focus, focus_repo, paths, repo
 from app.features.pipeline.wiring import PipelineServices, current, registry
@@ -44,22 +49,7 @@ async def enqueue_focus_scoring(
     confirms the issues, on the caller's connection."""
     if not await flags.is_enabled(conn, FLAG):
         return None
-    return await _queue_once(conn, case_id)
-
-
-async def _queue_once(conn: AsyncConnection, case_id: uuid.UUID) -> uuid.UUID:
-    """The case's waiting scoring job, or a new one. A job that is waiting reads the newest version when it starts, so
-    a second request while one waits has nothing to add; a running job may have read an older version, so it does not
-    count."""
-    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
-    cur = await conn.execute(
-        "select id from app.jobs where case_id = %s and kind = %s and status = 'queued' order by created_at limit 1",
-        (case_id, SCORE_FOCUS),
-    )
-    waiting = await cur.fetchone()
-    if waiting is not None:
-        return uuid.UUID(str(waiting[0]))
-    return await registry().enqueue(conn, case_id, SCORE_FOCUS)
+    return await queue_focus_scoring(conn, case_id, registry())
 
 
 async def queue_scoring(ctx: JobContext) -> None:
@@ -69,7 +59,7 @@ async def queue_scoring(ctx: JobContext) -> None:
         async with ctx.transaction() as conn:
             if not await flags.is_enabled(conn, FLAG) or await current_focus_version(conn, ctx.case_id) is None:
                 return
-            await _queue_once(conn, ctx.case_id)
+            await queue_focus_scoring(conn, ctx.case_id, registry())
     except Exception as exc:
         log.warning("could not queue focus scoring for case %s: %s", ctx.case_id, type(exc).__name__)
 
@@ -83,6 +73,7 @@ async def score_focus(ctx: JobContext) -> None:
         if version is None:
             return
         terms = await accepted_terms(conn, ctx.case_id, version.version)
+        index_date = await focus_index_date(conn, ctx.case_id, version.version)
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
         entries = await focus_repo.entries_to_score(conn, ctx.case_id)
@@ -102,7 +93,11 @@ async def score_focus(ctx: JobContext) -> None:
                 words = await _open_words(conn, ctx.case_id, services, page_id)
                 for row in by_page[page_id]:
                     entry = _entry(row, words, facts.get(page_id, ()))
-                    scored.append(focus.score_entry(entry, terms, rules, similarity=similarity.get(page_id)))
+                    scored.append(
+                        focus.score_entry(
+                            entry, terms, rules, similarity=similarity.get(page_id), index_date=index_date
+                        )
+                    )
         await ctx.progress(min(99, 100 * (start + PAGES_PER_TRANSACTION) // max(1, len(pages))), step="focus")
     async with ctx.transaction() as conn:
         latest = await current_focus_version(conn, ctx.case_id)
@@ -148,6 +143,7 @@ def _entry(
         unreadable=row.unreadable,
         words=inside,
         fact_kinds=kinds,
+        event_date=row.event_date,
     )
 
 

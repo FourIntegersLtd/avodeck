@@ -216,3 +216,122 @@ describe("the way in from the questions", () => {
     expect(next).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
   });
 });
+
+describe("changes made after the first confirm", () => {
+  const CHANGED = focusIssue({ status: "confirmed", terms: [focusTerm(), focusTerm({ id: "e2222222-2222-4222-8222-222222222222", term: "ferritin", origin: "expert", status: "accepted" })] });
+
+  test("are not called confirmed: the screen says there are changes to confirm and Confirm is the main action", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true });
+    renderAt(PATH);
+    expect(await screen.findByText("You have changes that are not confirmed yet. Please confirm so they are used.")).toBeInTheDocument();
+    expect(screen.queryByText(/Your issues are confirmed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm issues" })).toBeEnabled();
+  });
+
+  test("Confirm records them, and only then is the screen done and Continue offered", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true });
+    let confirmed = 0;
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        confirmed += 1;
+        nowFocus({ issues: [CHANGED], version: 2, pending_changes: false });
+        return json({ version: 2, issues: 1, words: 2, changed: true, scoring_queued: true });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(confirmed).toBe(1));
+    expect(await screen.findByRole("link", { name: "Continue" })).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
+    expect(screen.getByText(/Your issues are confirmed/)).toBeInTheDocument();
+    expect(screen.queryByText(/not confirmed yet/)).not.toBeInTheDocument();
+  });
+
+  test("with nothing changed the screen is done as before", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: false });
+    renderAt(PATH);
+    expect(await screen.findByRole("link", { name: "Continue" })).toBeInTheDocument();
+    expect(screen.queryByText(/not confirmed yet/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the date of the event the case is about", () => {
+  test("is one optional date with a plain label and help line, shows the saved date and passes axe", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    const { container } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    expect(field).toHaveValue("2024-02-19");
+    expect(field).toHaveAttribute("type", "date");
+    expect(screen.getByText("Optional. If you give a date, records from the days around it are always shown to you. Nothing is hidden.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/index|incident window/i);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("saving sends the date, and clearing sends null", async () => {
+    shown("launch");
+    const sent: unknown[] = [];
+    server.use(
+      http.put("/v1/cases/:caseId/focus/index-date", async ({ request }) => {
+        const body = (await request.json()) as { index_date: string | null };
+        sent.push(body);
+        nowFocus({ index_date: body.index_date, version: 1, pending_changes: true });
+        return HttpResponse.json(body);
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    const save = screen.getByRole("button", { name: "Save the date" });
+    expect(save).toBeDisabled();
+    await user.type(field, "2024-02-19");
+    await user.click(save);
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }]));
+    await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-19"));
+    await user.clear(screen.getByLabelText("Date of the event the case is about"));
+    await user.click(screen.getByRole("button", { name: "Save the date" }));
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }, { index_date: null }]));
+  });
+
+  test("shows a different saved date after a reload, but never replaces what is being typed", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    server.use(
+      http.patch("/v1/cases/:caseId/focus/terms/:id", () => {
+        nowFocus({ index_date: "2024-03-01" }); // changed elsewhere since the page was loaded
+        return HttpResponse.json(focusTerm({ ticked: false, status: "removed", version: 2 }), { headers: { etag: '"2"' } });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    expect(field).toHaveValue("2024-02-19");
+    await user.click(within(await screen.findByRole("article", { name: "Issue 1" })).getByRole("checkbox", { name: "anaemia" }));
+    await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-03-01"));
+    expect(screen.getByRole("button", { name: "Save the date" })).toBeDisabled();
+  });
+
+  test("a reload that brings the same saved date leaves what is being typed alone", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    server.use(
+      http.patch("/v1/cases/:caseId/focus/terms/:id", () => {
+        nowFocus({ index_date: "2024-02-19", issues: [focusIssue({ terms: [focusTerm({ ticked: false, status: "removed", version: 2 })] })] });
+        return HttpResponse.json(focusTerm({ ticked: false, status: "removed", version: 2 }), { headers: { etag: '"2"' } });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    await user.clear(field);
+    await user.type(field, "2024-02-20");
+    await user.click(within(await screen.findByRole("article", { name: "Issue 1" })).getByRole("checkbox", { name: "anaemia" }));
+    await waitFor(() => expect(screen.getByText("1 issue · 0 words ticked")).toBeInTheDocument());
+    expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-20");
+  });
+
+  test("a date in the future shows a plain message and keeps what was typed", async () => {
+    shown("launch");
+    server.use(http.put("/v1/cases/:caseId/focus/index-date", () => apiError(422, "invalid")));
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    await user.type(field, "2999-01-01");
+    await user.click(screen.getByRole("button", { name: "Save the date" }));
+    expect(await screen.findByText("That date can't be used. It must be a day that has already happened.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2999-01-01");
+  });
+});

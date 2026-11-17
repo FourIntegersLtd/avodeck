@@ -1327,6 +1327,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/focus/index-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Index Date
+         * @description Give, change or clear the date of the event the case is about. It waits for the next confirm, like a word.
+         */
+        put: operations["set_index_date_v1_cases__case_id__focus_index_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/focus/issues": {
         parameters: {
             query?: never;
@@ -8007,8 +8027,18 @@ export interface components {
              * @description The expert may ask for suggested words for an uncovered issue.
              */
             ai_terms_available: boolean;
+            /**
+             * Index Date
+             * @description The date of the event the case is about, as the expert gave it (none if not); it takes effect with the next confirm.
+             */
+            index_date: string | null;
             /** Issues */
             issues: components["schemas"]["FocusIssueOut"][];
+            /**
+             * Pending Changes
+             * @description What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, and only a confirm puts them in force.
+             */
+            pending_changes: boolean;
             /**
              * Reading
              * @description A letter is still being read, so issues may still appear.
@@ -8026,10 +8056,20 @@ export interface components {
             answered: boolean;
             /** Drawn */
             drawn: boolean;
+            /**
+             * Drawn Size
+             * @default 0
+             */
+            drawn_size: number;
             /** Entries */
             entries: components["schemas"]["SpotEntry"][];
             /** Focus Version */
             focus_version: number | null;
+            /**
+             * Intended Size
+             * @default 0
+             */
+            intended_size: number;
         };
         /** FocusSuggestedOut */
         FocusSuggestedOut: {
@@ -8262,6 +8302,19 @@ export interface components {
             url: string | null;
             /** Version Label */
             version_label: string;
+        };
+        /**
+         * IndexDateIn
+         * @description Sent in full: a date, or null to clear it (a body without the key is refused, so a clear is always said).
+         */
+        IndexDateIn: {
+            /** Index Date */
+            index_date: string | null;
+        };
+        /** IndexDateOut */
+        IndexDateOut: {
+            /** Index Date */
+            index_date: string | null;
         };
         /** InstructingParties */
         InstructingParties: {
@@ -12457,10 +12510,20 @@ export interface components {
             answered: boolean;
             /** Drawn */
             drawn: boolean;
+            /**
+             * Drawn Size
+             * @default 0
+             */
+            drawn_size: number;
             /** Entries */
             entries: components["schemas"]["SpotEntry"][];
             /** Focus Version */
             focus_version: number | null;
+            /**
+             * Intended Size
+             * @default 0
+             */
+            intended_size: number;
             /** Offer Add Word */
             offer_add_word: boolean;
         };
@@ -17773,6 +17836,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FocusConfirmedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    set_index_date_v1_cases__case_id__focus_index_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexDateOut"];
                 };
             };
             /** @description Validation Error */

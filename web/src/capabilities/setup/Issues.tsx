@@ -33,7 +33,9 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   const confirming = useBusy();
   const live = focus.issues.filter((i) => i.status !== "removed");
   const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
-  const done = focus.version !== null && live.length > 0 && live.every((i) => i.status !== "suggested");
+  // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
+  const done = focus.version !== null && !focus.pending_changes && live.length > 0 && live.every((i) => i.status !== "suggested");
+  const unconfirmed = focus.version !== null && focus.pending_changes && live.length > 0;
 
   const stale = () => {
     setNotice(sw("issues.changed"));
@@ -72,11 +74,17 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
           <p>{sw("issues.none")}</p>
         </Notice>
       )}
+      {unconfirmed && (
+        <Notice tone="warning">
+          <p>{sw("issues.pending")}</p>
+        </Notice>
+      )}
       {done && (
         <Notice tone="success">
           <p>{sw("issues.confirmed_done")}</p>
         </Notice>
       )}
+      <EventDate caseId={caseId} saved={focus.index_date ?? ""} reload={reload} />
       {focus.issues.map((issue) => (
         <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} reload={reload} onStale={stale} />
       ))}
@@ -96,6 +104,37 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
         )}
       </div>
     </div>
+  );
+}
+
+/** One optional date: when given, the records from the days around it are always shown. Only the server checks it (not in the future). */
+function EventDate({ caseId, saved, reload }: { caseId: string; saved: string; reload: () => void }) {
+  const [value, setValue] = useState(saved);
+  const [seen, setSeen] = useState(saved);
+  if (saved !== seen) {
+    // a reload brought a different saved date: show it (a reload with the same date leaves what is typed alone)
+    setSeen(saved);
+    setValue(saved);
+  }
+  const [error, setError] = useState<string | null>(null);
+  const saving = useBusy();
+  const save = () =>
+    saving.run(async () => {
+      setError(null);
+      try {
+        await unwrap(api.PUT("/v1/cases/{case_id}/focus/index-date", { params: { path: { case_id: caseId } }, body: { index_date: value || null } }));
+        reload();
+      } catch (err) {
+        setError(err instanceof ApiError && err.status === 422 ? sw("issues.date_invalid") : errorMessage(err));
+      }
+    });
+  return (
+    <form className="av-card av-stack av-setup-eventdate" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <TextField label={sw("issues.date_label")} hint={sw("issues.date_hint")} error={error ?? undefined} name="index_date" type="date" value={value} onChange={(e) => setValue(e.currentTarget.value)} />
+      <div>
+        <Button type="submit" variant="secondary" busy={saving.busy} disabled={value === saved}>{sw("issues.date_save")}</Button>
+      </div>
+    </form>
   );
 }
 

@@ -44,9 +44,14 @@ const WORDS = {
   "issues.summary_words_other": "{{count}} words ticked",
   "issues.confirm": "Confirm issues",
   "issues.continue": "Continue",
+  "issues.pending": "You have changes that are not confirmed yet. Please confirm so they are used.",
   "issues.confirmed_done": "Your issues are confirmed. We'll put the records in order for you.",
   "issues.none": "No issues yet. Add one of your own, or read the letter again.",
   "issues.reading": "We're still reading the letter. The issues will appear here.",
+  "issues.date_label": "Date of the event the case is about",
+  "issues.date_hint": "Optional. If you give a date, records from the days around it are always shown to you. Nothing is hidden.",
+  "issues.date_save": "Save the date",
+  "issues.date_invalid": "That date can't be used. It must be a day that has already happened.",
   "issues.changed": "Something changed while you were here. We've shown the latest. Please check it.",
 };
 

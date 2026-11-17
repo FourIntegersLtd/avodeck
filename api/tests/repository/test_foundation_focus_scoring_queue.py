@@ -48,3 +48,34 @@ async def test_it_does_nothing_when_no_slice_registered_the_kind(
         assert await queue_focus_scoring(conn, world["case"], JobRegistry(split_queues=True)) is None
     count = admin.execute("select count(*) from app.jobs where case_id = %s", (world["case"],)).fetchone()
     assert count == (0,)
+
+
+async def test_a_reused_job_is_locked_so_a_worker_cannot_claim_it_before_the_confirm_commits(
+    api_db: Database, worker_dsn: str, world: dict[str, uuid.UUID]
+) -> None:
+    """The second confirm reuses the queued job. Until that transaction commits, the worker's claim of the job must
+    wait: if it won, the handler would read the old version (the new one is not yet visible) and the new version
+    would never be scored."""
+    jobs = JobRegistry(split_queues=True)
+
+    @jobs.kind(SCORE_FOCUS)
+    async def handler(ctx: object) -> None:  # pragma: no cover - never run here
+        return None
+
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        first = await queue_focus_scoring(conn, world["case"], jobs)
+    claim = "update app.jobs set status = 'running' where id = %s and status = 'queued' returning id"
+    worker = Database(worker_dsn, max_size=2)
+    await worker.open()
+    try:
+        async with api_db.request(scope_for(world["expert"])) as conn:
+            assert await queue_focus_scoring(conn, world["case"], jobs) == first  # reused, confirm still open
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                async with worker.job(world["case"]) as claimer:
+                    await claimer.execute("set local lock_timeout = '300ms'")
+                    await claimer.execute(claim, (first,))
+        async with worker.job(world["case"]) as claimer:  # the confirm has committed: the claim goes through
+            cur = await claimer.execute(claim, (first,))
+            assert await cur.fetchone() is not None
+    finally:
+        await worker.close()
