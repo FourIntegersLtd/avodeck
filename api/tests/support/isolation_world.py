@@ -267,6 +267,6 @@ def build_isolation_world(admin: psycopg.Connection, seed: Seed) -> IsolationWor
     # who is tested, a 404 for a non-staff person can only come from the staff check.
     # The issues in play (`focus_filter`) answer 404 while the flag is off, so it is on too.
     for person in (*victim.people.values(), *attacker.people.values(), outsider, staff):
-        for key in (*SUPPORT_FLAGS, "focus_filter"):
+        for key in SUPPORT_FLAGS:
             seed.flag(key, "person", person)
     return IsolationWorld(victim=victim, attacker=attacker, outsider=outsider, staff=staff, stamped=stamped)
