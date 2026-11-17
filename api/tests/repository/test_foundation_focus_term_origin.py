@@ -13,7 +13,7 @@ import pytest
 from app.core.contracts.focus import accepted_terms
 from app.core.db import Database
 from tests.support.db import scope_for
-from tests.support.focus import add_focus_version
+from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -45,3 +45,50 @@ async def test_each_accepted_term_carries_its_origin_and_older_snapshots_give_no
     async with api_db.request(scope_for(expert)) as conn:
         found = await accepted_terms(conn, case)
     assert [(t.term, t.origin) for t in found] == [("one", "pack"), ("two", "ai"), ("three", "expert"), ("old", None)]
+
+
+async def test_a_snapshot_without_origin_takes_the_origin_of_its_term_row(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(kind="team", members={expert: "owner"}), expert)
+    issue = add_focus_issue(admin, case)
+    suggested = add_focus_term(admin, case, issue, "found by the AI", origin="ai")
+    own = add_focus_term(admin, case, issue, "the expert's own", origin="expert")
+    stated = add_focus_term(admin, case, issue, "stated in the snapshot", origin="ai")
+    snapshot = {
+        "issues": [{"id": str(issue), "number": 1, "text": "An issue"}],
+        "terms": [
+            {"id": str(suggested), "issue_id": str(issue), "term": "found by the AI", "pack_topic_key": None},
+            {"id": str(own), "issue_id": str(issue), "term": "the expert's own", "pack_topic_key": None},
+            {
+                "id": str(stated),
+                "issue_id": str(issue),
+                "term": "stated in the snapshot",
+                "pack_topic_key": None,
+                "origin": "expert",  # the snapshot's own origin always wins
+            },
+        ],
+    }
+    add_focus_version(admin, case, 1, expert, snapshot)
+    async with api_db.request(scope_for(expert)) as conn:
+        found = await accepted_terms(conn, case)
+    assert [(t.term, t.origin) for t in found] == [
+        ("found by the AI", "ai"),
+        ("the expert's own", "expert"),
+        ("stated in the snapshot", "expert"),
+    ]
+
+
+async def test_a_snapshot_term_whose_row_is_gone_gives_none(
+    api_db: Database, admin: psycopg.Connection, seed: Seed
+) -> None:
+    expert = seed.person()
+    case = seed.case(seed.org(kind="team", members={expert: "owner"}), expert)
+    issue = add_focus_issue(admin, case)
+    gone = term("gone", issue)
+    add_focus_term(admin, case, issue, "other word", origin="ai")  # a row exists, but not for this id
+    add_focus_version(admin, case, 1, expert, {"issues": [], "terms": [gone]})
+    async with api_db.request(scope_for(expert)) as conn:
+        found = await accepted_terms(conn, case)
+    assert [(t.term, t.origin) for t in found] == [("gone", None)]
