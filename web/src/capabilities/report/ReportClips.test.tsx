@@ -128,20 +128,48 @@ test("Open page on a figure opens the reader at the page the clip was cut from",
   await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_A}/read/118`));
 });
 
+const TEXT = (key: string, number: number) => M[`report.report.section.${key}` as keyof typeof M]!.replace("{{number}}", String(number));
+
 test.each([
-  ["clip_markers", {}, M["report.report.section.clip_markers"]!],
-  ["clip_unknown", { clip: 2 }, M["report.report.section.clip_unknown"]!.replace("{{number}}", "2")],
-  ["clips_unavailable", {}, M["report.report.section.clips_unavailable"]!],
-])("a refused save (%s) is explained in plain words and keeps what you typed", async (code, extra, words) => {
+  ["not_alone", 2],
+  ["unknown_marker", 3],
+  ["unused_ref", 1],
+  ["numbering", 2],
+])("a refused save (clip_markers, %s) says what is wrong with that picture in plain words and keeps what you typed", async (problem, marker) => {
   serveClips("Some words.", []);
-  server.use(http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(409, code, extra)));
+  server.use(http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(409, "clip_markers", { problems: [{ code: problem, marker }] })));
   flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " More.");
   await save(user);
-  expect(await screen.findByText(words)).toBeInTheDocument();
+  expect(await screen.findByText(TEXT(`clip_markers.${problem}`, marker))).toBeInTheDocument();
   expect(screen.getByLabelText(`Your words for ${NAME}`)).toHaveValue("Some words. More.");
+});
+
+test("a refused save with several problems says each of them, each once", async () => {
+  serveClips("Some words.", []);
+  const problems = [{ code: "not_alone", marker: 1 }, { code: "numbering", marker: 2 }, { code: "not_alone", marker: 3 }];
+  server.use(http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(409, "clip_markers", { problems })));
+  flagsOn("clips");
+  const { user } = renderAt(url);
+  await openEditor(user);
+  await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " More.");
+  await save(user);
+  expect(await screen.findByText(TEXT("clip_markers.not_alone", 1), { exact: false })).toBeInTheDocument();
+  expect(screen.getByText(TEXT("clip_markers.numbering", 2), { exact: false })).toBeInTheDocument();
+  expect(screen.queryByText(TEXT("clip_markers.not_alone", 3), { exact: false })).toBeNull();
+});
+
+test("a refused save naming a picture that is not this case's says which one", async () => {
+  serveClips("Some words.", []);
+  server.use(http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(409, "clip_unknown", { clip: 2 })));
+  flagsOn("clips");
+  const { user } = renderAt(url);
+  await openEditor(user);
+  await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " More.");
+  await save(user);
+  expect(await screen.findByText(TEXT("clip_unknown", 2))).toBeInTheDocument();
 });
 
 test("choosing the saved words after a clash also takes the saved pictures", async () => {
