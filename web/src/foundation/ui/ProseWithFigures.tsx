@@ -9,13 +9,12 @@ import { ClipImage } from "./ClipImage";
 import {
   blocks,
   editSegment,
-  hasClipMarker,
   moveClip,
   removeClip,
   segmentStart,
   setCaption,
   splitBody,
-  tidy,
+  stripClipMarkers,
   CAPTION_MAX,
   type ClipRef,
 } from "./clipText";
@@ -92,13 +91,7 @@ export const ProseWithFigures = forwardRef<ProseWithFiguresHandle, ProseWithFigu
 
   const typed = useCallback((index: number, text: string) => {
     const { body: current, clipRefs: refs, onChange: report } = latest.current;
-    const next = editSegment(current, index, text);
-    if (hasClipMarker(text)) {
-      const fixed = tidy(next, refs);
-      report(fixed.body, fixed.refs);
-    } else {
-      report(next, refs);
-    }
+    report(editSegment(current, index, stripClipMarkers(text)), refs);
   }, []);
 
   useImperativeHandle(

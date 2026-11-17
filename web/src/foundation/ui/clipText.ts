@@ -219,6 +219,12 @@ export function hasClipMarker(text: string): boolean {
   return /\[\[clip:\d+\]\]/.test(text);
 }
 
+/** Words typed or pasted by the person, without any clip marker: only `insertClip` makes a marker, so one that comes
+ * in with typed words is taken out (the rest, line endings included, is left as it was). */
+export function stripClipMarkers(text: string): string {
+  return text.replace(MARKER_ANY, "");
+}
+
 /** Renumber a body and refs that may disagree (after a paste, say). */
 export function tidy(body: string, refs: readonly ClipRef[]): Placed {
   return renumber(body, refs);
