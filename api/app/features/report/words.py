@@ -73,6 +73,13 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         " {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_spot_whole": "I looked at the whole pile of {drawn} that did not match my issues. I marked {relevant}"
         " as relevant and {not_relevant} as not relevant.",
+        "scope_spot_short": "I looked at {drawn} from the records that did not match my issues. I marked {relevant}"
+        " as relevant and {not_relevant} as not relevant.",
+        "scope_spot_smaller": " This check was smaller than intended: it was meant to cover {intended}.",
+        "scope_spot_smaller_aside": " This check was smaller than intended: it was meant to cover {intended}, and the"
+        " others are on pages that were set aside.",
+        "scope_spot_all_aside": "I could not check a sample of the records that did not match my issues. The check"
+        " was meant to cover {intended}, and all of them are on pages that were set aside.",
         "scope_spot_nothing": "There was nothing in the records that did not match my issues to sample.",
         "scope_spot_none": "I have not yet checked a sample of the records that did not match my issues.",
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"

@@ -11,6 +11,9 @@ the reader and the report read what was confirmed through these functions:
   confirming a version (the current one unless named), or None. Read from the snapshot's `index_date` (`YYYY-MM-DD`);
   a missing, null or malformed value gives None. The pack's `always_show.days_around_index` is the window around it.
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
+- `spot_check_intended(conn, case_id)`: how many entries that spot check is meant to cover (the sample size
+  `SPOT_CHECK_SAMPLE_SIZE`, or the whole not-matched pile when smaller, pages set aside counted): more than the
+  outcome's `drawn` when pages set aside left too few to draw.
 - `spot_check_outcome(conn, case_id)`: the current version's spot check, as the report states it: done or not,
   how many entries were drawn and how many were marked relevant and not relevant. Read from the one
   `focus_spot_checks` row of (case, current version). Done means that row exists and every drawn entry has an answer
@@ -98,6 +101,9 @@ class FocusIssue(BaseModel):
     id: uuid.UUID
     number: int
     text: str
+
+
+SPOT_CHECK_SAMPLE_SIZE = 5  # entries drawn from the not-matched pile (slice B draws; the report states a short draw)
 
 
 class SpotCheckOutcome(BaseModel):
@@ -239,6 +245,22 @@ async def spot_check_outcome(conn: AsyncConnection, case_id: uuid.UUID) -> SpotC
     return SpotCheckOutcome(
         done=relevant + not_relevant == drawn, drawn=drawn, relevant=relevant, not_relevant=not_relevant
     )
+
+
+async def spot_check_intended(conn: AsyncConnection, case_id: uuid.UUID) -> int:
+    """How many entries the current version's spot check is meant to cover: the sample size, or the whole not-matched
+    pile when it is smaller. The pile here counts entries on pages set aside (the piles a reader sees leave those
+    out), so an outcome whose `drawn` is below this number is a check smaller than intended. 0 with no version."""
+    current = await current_focus_version(conn, case_id)
+    if current is None:
+        return 0
+    cur = await conn.execute(
+        "select count(*) from app.entry_focus_scores s join app.record_entries e on e.id = s.entry_id"
+        " where s.case_id = %s and s.focus_version_id = %s and s.band = 'none'",
+        (case_id, current.id),
+    )
+    row = await cur.fetchone()
+    return min(SPOT_CHECK_SAMPLE_SIZE, int(row[0]) if row else 0)
 
 
 async def _topics_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, dict[str, Any]]:

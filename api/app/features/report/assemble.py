@@ -344,21 +344,31 @@ async def _spot_check_line(
     conn: AsyncConnection, case_id: uuid.UUID, version: focus.FocusVersion, language: str
 ) -> str:
     """What the spot check of the not-matched pile says: not yet done, nothing to sample, the whole pile (it was no
-    bigger than the sample) or a sample chosen at random."""
+    bigger than the sample) or a sample chosen at random. A check smaller than intended says so: the intended
+    size counts entries on pages set aside, the pile read here does not."""
     spot = await focus.spot_check_outcome(conn, case_id)
     if not spot.done:
         return word(language, "scope_spot_none")
-    if spot.drawn == 0:
-        return word(language, "scope_spot_nothing")
     pile = (await focus.entry_bands(conn, case_id, version.version)).counts["none"]
-    key = "scope_spot_whole" if spot.drawn == pile else "scope_spot"
-    return word(
+    meant = await focus.spot_check_intended(conn, case_id)
+    smaller = spot.drawn < meant
+    aside = smaller and spot.drawn == pile  # everything that can still be seen was looked at: the rest is set aside
+    intended = counted(language, "entry", meant)
+    if spot.drawn == 0:
+        if aside:
+            return word(language, "scope_spot_all_aside", intended=intended)
+        return word(language, "scope_spot_none" if smaller else "scope_spot_nothing")
+    key = "scope_spot_short" if aside else "scope_spot_whole" if spot.drawn == pile else "scope_spot"
+    line = word(
         language,
         key,
         drawn=counted(language, "entry", spot.drawn),
         relevant=spot.relevant,
         not_relevant=spot.not_relevant,
     )
+    if not smaller:
+        return line
+    return line + word(language, "scope_spot_smaller_aside" if aside else "scope_spot_smaller", intended=intended)
 
 
 async def _opinions(
