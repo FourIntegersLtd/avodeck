@@ -266,6 +266,7 @@ One instruction: who it's for, who's involved, what was asked.
 | `focus_issues` | **Decision 0039, flag `focus_filter`.** The issues in play in the case: each taken word for word from the instruction letter (or added by the expert), confirmed or edited by the named expert. Foundation creates the table (migration 0077); slice C fills it. | case_id, instruction_version_id, number, text_verbatim (encrypted), source_word_ids[], origin (letter/expert), status (suggested/confirmed/edited/removed) |
 | `focus_terms` | **Decision 0039, flag `focus_filter`.** The search words that widen an issue: from the specialty pack's `focus_topics.yaml`, suggested by the model (T-06c, flag `focus_ai_terms`) or typed by the expert, each accepted or removed by the named expert. Words, never facts. Foundation creates the table (migration 0078); slice C fills it. | case_id, issue_id, term, origin (pack/ai/expert), topic_key, status (suggested/accepted/removed) |
 | `focus_versions` | **Decision 0039, flag `focus_filter`.** The confirmed set of issues and accepted words at the moment the named expert confirmed it, numbered in order; each change of words makes a new version. Never edited. Foundation creates the table (migration 0079); slice C writes it through `POST /cases/{case_id}/focus/confirm`. | case_id, version_no, issue_ids[], term_ids[], confirmed_by, confirmed_at |
+| `focus_settings` | **Decision 0039, flag `focus_filter`.** One row per case, made when the expert gives the date of the event the case is about (optional; empty means none). Slice C writes it (migration 0391) through `PUT /cases/{case_id}/focus/index-date`; confirming writes it into the version's snapshot (`index_date`), so a change waits for a confirm like any other. | case_id, index_date, updated_at |
 
 ### 4.4 Bundle
 
@@ -555,6 +556,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | PATCH | `/cases/{case_id}/focus/terms/{term_id}` | Accept or remove a word | `question.confirm` |
 | POST | `/cases/{case_id}/focus/suggest-terms` | T-06c: ask for related words for an issue the pack does not cover (answered at once, 200; flag `focus_ai_terms`; 409 `topic_covered` when the pack has words; `unavailable: true` and no change if the model cannot answer) | `question.confirm` |
 | POST | `/cases/{case_id}/focus/confirm` | Write a focus version from the confirmed issues and accepted words, and queue `score_focus` | `question.confirm`; named expert only |
+| PUT | `/cases/{case_id}/focus/index-date` | Set or clear the date of the event the case is about (not in the case's timezone's future; 422 `invalid`); waits for the next confirm | `question.confirm`; named expert only; 404 while `focus_filter` is off |
 | POST | `/cases/{case_id}/instructing-party-notes/draft` | Template note (e.g. outside expertise), wording from the pack | Returns text to edit |
 
 **07 Preparing your bundle**

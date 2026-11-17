@@ -1397,3 +1397,12 @@ Decision 0039, flag `focus_filter`.
 | version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
+| snapshot | The issues, the words (each with where it came from: `pack`, `ai` or `expert`) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
+
+### focus_settings
+Decision 0039, flag `focus_filter`. One row per case, made on the first save.
+| Field | In plain words |
+|---|---|
+| index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only to put nearer records first; nothing is hidden |
+| updated_at | When it last changed |
+It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.
