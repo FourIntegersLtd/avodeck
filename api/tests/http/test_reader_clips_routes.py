@@ -568,3 +568,118 @@ async def test_the_name_and_the_picture_never_reach_the_logs(
         await client.get(f"{base(world)}/clips")
         await client.delete(f"{base(world)}/clips/{made['id']}")
     assert "Drug list" not in caplog.text
+
+
+@pytest.mark.parametrize("as_pdf", [False, True])
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
+async def test_the_clip_is_cut_in_the_turn_the_box_was_drawn_in_not_the_one_stored_for_the_page(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+    turn: int,
+    as_pdf: bool,
+) -> None:
+    # The shared page turn (one row for everyone on the case) is a different one from what the expert was looking at,
+    # e.g. an assistant turned the page meanwhile, or the expert's own save of the turn had not landed.
+    await give_page(world, 12, storage, aconn, admin, as_pdf=as_pdf, turn=(turn + 90) % 360)
+    client = await client_for(world["expert"])
+    seen = quarters().rotate(-turn, expand=True)  # clockwise by `turn`, computed on its own
+    for region, expected_box in (
+        (box(0.0, 0.0, 0.5, 0.5), (0, 0, seen.width // 2, seen.height // 2)),
+        (box(0.5, 0.5, 1.0, 1.0), (seen.width // 2, seen.height // 2, seen.width, seen.height)),
+    ):
+        made = (await clip(client, world, 12, region, turn=turn)).json()
+        assert made["rotation"] == turn
+        got = picture_of(await client.get(f"{base(world)}/clips/{made['id']}/image"))
+        assert same_picture(got, seen.crop(expected_box))
+
+
+async def test_a_clip_without_a_turn_is_cut_in_the_stored_page_turn_as_before(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    await give_page(world, 12, storage, aconn, admin, turn=180)
+    client = await client_for(world["expert"])
+    made = (await clip(client, world, 12, box(0.0, 0.0, 0.5, 0.5))).json()
+    assert made["rotation"] == 180
+    got = picture_of(await client.get(f"{base(world)}/clips/{made['id']}/image"))
+    assert same_picture(got, quarters().rotate(180).crop((0, 0, 200, 300)))
+
+
+@pytest.mark.parametrize("bad", [45, 360, -90, 91, "90", None, 90.5])
+async def test_a_turn_that_is_not_a_quarter_turn_is_refused(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+    bad: Any,
+) -> None:
+    await give_page(world, 12, storage, aconn, admin)
+    client = await client_for(world["expert"])
+    refused = await clip(client, world, 12, box(0, 0, 0.5, 0.5), turn=bad)
+    if bad is None:  # `null` is the same as leaving it out
+        assert refused.status_code == 201
+    else:
+        assert refused.status_code == 422, refused.text
+    assert len((await client.get(f"{base(world)}/clips")).json()["clips"]) == (1 if bad is None else 0)
+
+
+async def _made_clip(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> tuple[Any, dict[str, Any], str]:
+    await give_page(world, 12, storage, aconn, admin)
+    client = await client_for(world["expert"])
+    made = (await clip(client, world, 12, box(0, 0, 0.5, 0.5))).json()
+    return client, made, f"cases/{world['case']}/clips/{made['id']}.jpg"
+
+
+async def test_a_picture_that_is_not_the_one_kept_is_not_served(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    client, made, path = await _made_clip(client_for, storage, aconn, admin, world)
+    other = jpeg(Image.new("RGB", (50, 50), BLUE))  # sealed correctly, but not the picture that was cut
+    await storage.put(path, await CRYPTO.encrypt(aconn, world["case"], other, purpose=path))
+    shown = await client.get(f"{base(world)}/clips/{made['id']}/image")
+    assert shown.status_code == 404 and shown.json()["error"]["code"] == "not_found"
+    assert not shown.content.startswith(b"\xff\xd8")
+
+
+async def test_a_picture_that_cannot_be_opened_is_not_found_not_a_server_error(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    client, made, path = await _made_clip(client_for, storage, aconn, admin, world)
+    await storage.put(path, b"not a sealed picture")
+    shown = await client.get(f"{base(world)}/clips/{made['id']}/image")
+    assert shown.status_code == 404 and shown.json()["error"]["code"] == "not_found"
+
+
+async def test_a_case_with_no_key_gives_not_found_not_a_server_error(
+    client_for: Any,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    admin: psycopg.Connection,
+    world: dict[str, Any],
+) -> None:
+    client, made, _ = await _made_clip(client_for, storage, aconn, admin, world)
+    admin.execute("delete from app.case_keys where case_id = %s", (world["case"],))
+    CRYPTO.forget(world["case"])
+    shown = await client.get(f"{base(world)}/clips/{made['id']}/image")
+    assert shown.status_code == 404 and shown.json()["error"]["code"] == "not_found"

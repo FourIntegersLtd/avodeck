@@ -22,7 +22,7 @@ import { useFlag } from "../../foundation/lib/flags";
 import { MyNotes } from "./MyNotes";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
-import { saveClip, useClips, type Clip, type Rect } from "./clips";
+import { forgetClipImages, saveClip, useClips, type Clip, type Rect } from "./clips";
 import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
 import { noteRead, useBundlePages } from "./bundlePages";
@@ -148,6 +148,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [clipping, setClipping] = useState(false);
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
   const clipList = useClips(caseId, clipsOn);
+  useEffect(() => forgetClipImages, [caseId]); // the pictures kept for this case are let go on leaving it
   const openClip = clipsOn ? searchParams.get("clip") : null; // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
   const matched = useMatchMarks(caseId, pageNo, read);
@@ -518,7 +519,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   }
 
   const saveClipHere = async (box: Rect, label: string) => {
-    await saveClip(caseId, pageNo, box, label);
+    await saveClip(caseId, pageNo, box, label, turn);
     clipList.reload();
   };
   const openClipFrom = (clip: Clip) => navigate(`/cases/${caseId}/read/${clip.page_no}?clip=${clip.id}`);

@@ -1,9 +1,9 @@
 """Slice B routes: clips (decision 0040), behind the flag `clips` (404 while it is off).
 
 A clip is a picture of part of a page, cut on the server from the stored page and kept sealed for the report. The
-browser sends only where (four fractions of the page as shown) and an optional name. Clipping is not reading: it
-records no read and shows no suggestion. The name and the picture are never logged (rule 6). Added to the reader
-router.
+browser sends only where (four fractions of the page as shown), the turn the page was shown in, and an optional
+name. Clipping is not reading: it records no read and shows no suggestion. The name and the picture are never logged
+(rule 6). Added to the reader router.
 
 Order of writing, so a row never lacks its picture: the picture is stored first, then the row is added, and the
 picture is removed again if the row cannot be added.
@@ -12,6 +12,7 @@ picture is removed again if the row cannot be added.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import uuid
 from typing import Annotated
@@ -20,7 +21,7 @@ from fastapi import Depends, Request, Response
 
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.document_words import page_pdf_path
-from app.core.crypto import CaseCrypto, CaseKeyMissing
+from app.core.crypto import CaseCrypto, CaseKeyDestroyed, CaseKeyMissing, CiphertextInvalid
 from app.core.errors import ApiError
 from app.core.flags import require_flag
 from app.core.http import CurrentScope, DbConn, release_connection
@@ -87,6 +88,7 @@ async def add_clip(
     pdf = await _open_if_there(storage, crypto, key, case_id, page_pdf_path(case_id, page["id"]))
     picture = await _open_if_there(storage, crypto, key, case_id, page["image_path"])
     region = body.region
+    turn = body.turn if body.turn is not None else page["turn"]  # the box was drawn in this turn, whatever is saved
     try:
         clipped = await asyncio.to_thread(
             make_clip,
@@ -94,7 +96,7 @@ async def add_clip(
             page_pdf=pdf,
             picture=picture,
             stored_rotation=page["rotation"],
-            turn=page["turn"],
+            turn=turn,
         )
     except NothingToCutFrom:
         raise ApiError("conflict", "This page has no picture to clip from yet.", 409) from None
@@ -114,7 +116,7 @@ async def add_clip(
                 case_id=case_id,
                 page_id=page["id"],
                 region=region,
-                rotation=page["turn"],
+                rotation=turn,
                 label=(body.label or "").strip(),
                 sha256=clipped.sha256,
                 width_px=clipped.width,
@@ -148,16 +150,23 @@ async def list_clips(
 @router.get("/clips/{clip_id}/image", response_class=Response, dependencies=Flagged)
 async def clip_image(case_id: uuid.UUID, clip_id: uuid.UUID, access: View, request: Request, conn: DbConn) -> Response:
     storage, crypto = _stores(request)
-    path = await clips_repo.picture_path(conn, case_id, clip_id)  # also for a removed clip
-    if path is None:
+    found = await clips_repo.picture_of(conn, case_id, clip_id)  # also for a removed clip
+    if found is None:
         raise _not_found()
-    key = await crypto.key(conn, case_id)
+    path, sha256 = found
+    try:
+        key = await crypto.key(conn, case_id)
+    except (CaseKeyMissing, CaseKeyDestroyed):  # no key, so no picture that can be opened: the same as a missing one
+        raise _not_found() from None
     await release_connection(request)
     try:
         sealed = await storage.get(path)
-    except StorageError:
+        picture = await crypto.open_with(key, case_id, sealed, purpose=path)
+    except (StorageError, CiphertextInvalid):  # not there, or not what was sealed
         raise _not_found() from None
-    picture = await crypto.open_with(key, case_id, sealed, purpose=path)
+    if hashlib.sha256(picture).hexdigest() != sha256:  # a changed picture is never shown (the report refuses it too)
+        log.warning("a clip picture does not match its hash")
+        raise _not_found()
     return Response(picture, media_type="image/jpeg", headers=NO_STORE)
 
 

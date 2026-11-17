@@ -40,7 +40,7 @@ export interface ReaderApi {
   read: boolean;
   /** Clips: every list request, and every clip made, renamed or removed (`clips` flag). */
   clipLists: number;
-  clipPosts: Array<{ page: number; body: { region: Record<string, number>; label?: string | null } }>;
+  clipPosts: Array<{ page: number; body: { region: Record<string, number>; label?: string | null; turn?: number } }>;
   clipRenames: Array<{ id: string; label: string }>;
   clipRemoves: string[];
   verifyStatus?: number;
@@ -316,9 +316,9 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json({ clips: clips.filter((x) => !x.removed_at) });
     }),
     http.post(`${c}/pages/:n/clips`, async ({ params, request }) => {
-      const body = (await request.json()) as { region: Schemas["Region"]; label?: string | null };
+      const body = (await request.json()) as { region: Schemas["Region"]; label?: string | null; turn?: number };
       api.clipPosts.push({ page: Number(params.n), body });
-      const made = { id: `c0000000-0000-4000-8000-00000000000${clips.length + 1}`, page_no: Number(params.n), region: body.region, rotation: 0, label: body.label ?? "", width_px: 900, height_px: 400, sha256: "a".repeat(64), created_by: "p", created_at: "2026-11-17T10:00:00Z", removed_at: null };
+      const made = { id: `c0000000-0000-4000-8000-00000000000${clips.length + 1}`, page_no: Number(params.n), region: body.region, rotation: (body.turn ?? turn) as 0 | 90 | 180 | 270, label: body.label ?? "", width_px: 900, height_px: 400, sha256: "a".repeat(64), created_by: "p", created_at: "2026-11-17T10:00:00Z", removed_at: null };
       clips = [made, ...clips];
       return json(made, 201);
     }),

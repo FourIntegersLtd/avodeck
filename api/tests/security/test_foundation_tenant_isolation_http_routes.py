@@ -209,6 +209,7 @@ CONTROL_NOT_REACHABLE: dict[str, str] = {
     "/v1/cases/{case_id}/documents/{document_id}/file": _ARTEFACT + "the document's file in storage",
     "/v1/cases/{case_id}/pages/{page_no}/image": _ARTEFACT + "the page image in storage",
     "/v1/cases/{case_id}/pages/{page_no}/thumbnail": _ARTEFACT + "the page thumbnail in storage",
+    "/v1/cases/{case_id}/clips/{clip_id}/image": _ARTEFACT + "the clip's sealed picture in storage (fails closed: 404)",
     "/v1/cases/{case_id}/instructions/{version_id}/pages": _ARTEFACT + "the instruction letter's page images",
     "/v1/cases/{case_id}/instructions/{version_id}/pages/{page_number}": _ARTEFACT + "the letter's page image",
     "/v1/cases/{case_id}/export/{job_id}/download": _ARTEFACT + "an export job's file (the seeded job is not one)",
