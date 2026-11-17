@@ -121,7 +121,9 @@ export function ClipPlacingProvider({ children }: { children: ReactNode }) {
 
   const addToReport = useCallback(
     (clipId: string) => {
-      const key = lastFocused.current;
+      // With one section on the screen there is nowhere else to go: no click in it is needed first.
+      const only = registry.current.size === 1 ? [...registry.current.keys()][0]! : null;
+      const key = lastFocused.current ?? only;
       const reg = key ? registry.current.get(key) : undefined;
       if (!key || !reg || reg.readOnly) {
         announce(t("clips.announce_need_focus"));

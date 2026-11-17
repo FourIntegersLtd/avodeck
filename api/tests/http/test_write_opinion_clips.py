@@ -170,6 +170,23 @@ async def test_markers_and_refs_that_disagree_are_refused_409_clip_markers(
     error = refused.json()["error"]
     assert (error["code"], error["reason"], error["marker"]) == ("clip_markers", reason, marker)
     assert "paragraph" not in refused.text and "A." not in refused.text.replace('"A."', "")
+    assert error["problems"][0] == {"code": reason, "marker": marker}
+
+
+async def test_the_409_clip_markers_lists_every_problem_as_the_report_does_and_keeps_the_first_as_reason_and_marker(
+    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
+) -> None:
+    client = await client_for(world.expert)
+    refused = await save(client, world, '"0"', payload("A. [[clip:1]] B.\n[[clip:3]]\nC.", refs(*clips)))
+    assert refused.status_code == 409, refused.text
+    error = refused.json()["error"]
+    assert error["problems"] == [
+        {"code": "not_alone", "marker": 1},
+        {"code": "unknown_marker", "marker": 3},
+        {"code": "unused_ref", "marker": 2},
+    ]
+    assert (error["reason"], error["marker"]) == ("not_alone", 1)
+    assert "B." not in refused.text and "C." not in refused.text
 
 
 async def test_a_version_keeps_the_clips_it_was_saved_with_and_restoring_brings_them_back(

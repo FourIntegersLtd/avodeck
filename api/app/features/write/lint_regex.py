@@ -20,7 +20,7 @@ from functools import lru_cache
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _MARKER = re.compile(r"\[\[cite:\d+\]\]")
-_CLIP_LINE = re.compile(r"^[ \t]*\[\[clip:\d+\]\][ \t]*$", re.MULTILINE)
+_CLIP_LINE = re.compile(r"^[ \t]*\[\[clip:\d+\]\][ \t\r]*$", re.MULTILINE)  # \r: Windows line endings
 _WORD = re.compile(r"\S+")
 _EDGE = ".,;:!?()[]\"'"
 _MONTHS = {m.casefold() for m in (*calendar.month_name, *calendar.month_abbr) if m}

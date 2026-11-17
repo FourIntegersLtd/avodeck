@@ -22,22 +22,35 @@ export function useWriteClips(caseId: string, enabled: boolean): WriteClips {
   useEffect(() => {
     if (!enabled) return;
     let current = true;
-    unwrap(
-      api.GET("/v1/cases/{case_id}/clips", {
-        params: { path: { case_id: caseId }, query: { include_removed: true } },
-      }),
-    )
-      .then(({ clips }) => {
-        if (!current) return;
-        const info = (c: (typeof clips)[number]): ClipInfo => ({ id: c.id, pageNo: c.page_no, label: c.label ?? undefined });
-        setFound({ all: clips.map(info), tray: clips.filter((c) => !c.removed_at).map(info), loaded: true });
-      })
-      .catch(() => {
-        // The clips are an extra: the opinion is written and saved without them.
-        if (current) setFound((f) => ({ ...f, loaded: true }));
-      });
+    let asked = 0;
+    const fetchList = () => {
+      const mine = ++asked; // an older answer never replaces a newer one
+      unwrap(
+        api.GET("/v1/cases/{case_id}/clips", {
+          params: { path: { case_id: caseId }, query: { include_removed: true } },
+        }),
+      )
+        .then(({ clips }) => {
+          if (!current || mine !== asked) return;
+          const info = (c: (typeof clips)[number]): ClipInfo => ({ id: c.id, pageNo: c.page_no, label: c.label ?? undefined });
+          setFound({ all: clips.map(info), tray: clips.filter((c) => !c.removed_at).map(info), loaded: true });
+        })
+        .catch(() => {
+          // The clips are an extra: the opinion is written and saved without them (and kept as shown on a later miss).
+          if (current && mine === asked) setFound((f) => ({ ...f, loaded: true }));
+        });
+    };
+    fetchList();
+    // A clip made in the reader in another tab shows up when the person comes back to this one: events, no timer.
+    const back = () => {
+      if (document.visibilityState === "visible") fetchList();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
     return () => {
       current = false;
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
     };
   }, [caseId, enabled]);
 
