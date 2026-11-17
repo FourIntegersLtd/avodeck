@@ -1,0 +1,482 @@
+"""Screen 06b: the issues in this case (decision 0039, flag `focus_filter`; architecture 5.2).
+
+The issues in play are sentences of the letter of instruction (T-06b, run with the questions) and issues the
+expert adds. Each carries the words to look for in the records: the pack's words for the topic its wording
+triggers, words the expert adds and, for an issue the pack does not cover, words the model suggests (T-06c, flag
+`focus_ai_terms`) that stay unticked until the expert ticks them. "Confirm" records a numbered focus version of the
+issues and ticked words and queues the scoring of the records against it. Only the named expert changes anything
+here (`question.confirm`; no step-up, nothing risky happens). With the flag off every route is 404.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import Depends, Request, Response
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
+
+from app.core import audit, flags
+from app.core.ai.kit import InvalidOutput
+from app.core.auth.access import CaseAccess, require_case_access
+from app.core.contracts.case_identity import identity_for
+from app.core.contracts.focus import queue_focus_scoring
+from app.core.errors import ApiError, ProcessingPaused
+from app.core.http import DbConn, IfMatch, etag, stale
+from app.features.setup import ai_tasks, focus, services
+from app.features.setup.common import not_found
+from app.features.setup.router import router
+from app.features.setup.routes_case import Crypto, ViewContent, _pack, conflict
+from app.features.setup.routes_questions import _latest
+
+FOCUS = "focus_filter"
+FOCUS_AI = "focus_ai_terms"
+Confirm = Annotated[CaseAccess, Depends(require_case_access("question.confirm"))]
+# The flag is checked after the person's access (a person without the role is told 403, not 404 about the flag).
+On = Annotated[None, Depends(flags.require_flag(FOCUS))]
+AiOn = Annotated[None, Depends(flags.require_flag(FOCUS_AI))]
+
+
+def _collapse(value: object) -> object:
+    return " ".join(value.split()) if isinstance(value, str) else value
+
+
+Wording = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
+Word = Annotated[str, BeforeValidator(_collapse), StringConstraints(min_length=1, max_length=focus.MAX_WORD_LENGTH)]
+
+
+class IssueTermOut(BaseModel):
+    id: uuid.UUID
+    term: str
+    origin: str = Field(description="Who put the word there: 'pack', 'ai' or 'expert'.")
+    status: str
+    topic_key: str | None = Field(default=None, description="The pack topic a pack word came from.")
+    ticked: bool = Field(description="Whether the word will be used: accepted, or a pack word not yet unticked.")
+    version: int
+
+
+class FocusIssueOut(BaseModel):
+    id: uuid.UUID
+    number: int
+    text_verbatim: str
+    confirmed_text: str | None
+    origin: str = Field(description="'letter' (found in the letter), 'ai' or 'expert' (added by the expert).")
+    status: str
+    version: int
+    page: int | None = Field(default=None, description="The first page of the letter the issue is on; none if added.")
+    topic_covered: bool = Field(description="The pack has words for this issue's wording.")
+    terms: list[IssueTermOut]
+
+
+class FocusOut(BaseModel):
+    issues: list[FocusIssueOut]
+    version: int | None = Field(description="The newest confirmed focus version, or none.")
+    reading: bool = Field(description="A letter is still being read, so issues may still appear.")
+    ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
+
+
+class FocusSuggestedOut(BaseModel):
+    unavailable: bool = Field(description="The model could not answer just now; nothing was added.")
+    issue: FocusIssueOut
+
+
+class FocusConfirmedOut(BaseModel):
+    version: int
+    issues: int
+    words: int
+    changed: bool = Field(description="False when nothing differs from the last confirmed version.")
+    scoring_queued: bool
+
+
+class NewIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: Wording
+
+
+class IssueUpdate(BaseModel):
+    """Exactly one change: accept the issue (also brings a removed one back), reword it, or remove it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: bool | None = None
+    text: Wording | None = None
+    remove: bool | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> IssueUpdate:
+        given = [self.confirm is True, self.text is not None, self.remove is True]
+        if sum(given) != 1 or self.confirm is False or self.remove is False:
+            raise ValueError("send one change")
+        return self
+
+
+class NewTerm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    term: Word
+
+
+class TermUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticked: bool
+
+
+class SuggestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    issue_id: uuid.UUID
+
+
+_ISSUE = (
+    "select id, number, text_verbatim, confirmed_text, origin, status, version, source_word_ids from app.focus_issues"
+)
+_TERM = "select id, issue_id, term, origin, status, pack_topic_key, retired, version from app.focus_terms"
+
+
+def _term(row: dict[str, Any]) -> IssueTermOut:
+    ticked = row["status"] == "accepted" or (row["status"] == "suggested" and row["origin"] == "pack")
+    return IssueTermOut(
+        id=row["id"],
+        term=row["term"],
+        origin=row["origin"],
+        status=row["status"],
+        topic_key=row["pack_topic_key"],
+        ticked=ticked,
+        version=row["version"],
+    )
+
+
+async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID | None = None) -> list[FocusIssueOut]:
+    only_sql, args = (" and id = %s", (case_id, only)) if only else ("", (case_id,))
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"{_ISSUE} where case_id = %s{only_sql} order by number, id", args)  # noqa: S608
+        issues = await cur.fetchall()
+        await cur.execute(f"{_TERM} where case_id = %s order by created_at, id", (case_id,))  # noqa: S608
+        terms = await cur.fetchall()
+    by_issue: dict[uuid.UUID, list[IssueTermOut]] = {}
+    for row in terms:
+        by_issue.setdefault(row["issue_id"], []).append(_term(row))
+    return [
+        FocusIssueOut(
+            id=i["id"],
+            number=i["number"],
+            text_verbatim=i["text_verbatim"],
+            confirmed_text=i["confirmed_text"],
+            origin=i["origin"],
+            status=i["status"],
+            version=i["version"],
+            page=focus.page_of(i["source_word_ids"] or []) if i["origin"] != "expert" else None,
+            topic_covered=bool(pack.focus_topics_for(i["confirmed_text"] or i["text_verbatim"])),
+            terms=by_issue.get(i["id"], []),
+        )
+        for i in issues
+    ]
+
+
+async def _issue_row(conn: DbConn, case_id: uuid.UUID, issue_id: uuid.UUID) -> dict[str, Any]:
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"{_ISSUE} where id = %s and case_id = %s", (issue_id, case_id))  # noqa: S608
+        row = await cur.fetchone()
+    if row is None:
+        raise not_found()
+    return row
+
+
+async def _one(conn: DbConn, case_id: uuid.UUID, pack: Any, issue_id: uuid.UUID) -> FocusIssueOut:
+    return (await _issues(conn, case_id, pack, issue_id))[0]
+
+
+async def _term_row(conn: DbConn, case_id: uuid.UUID, term_id: uuid.UUID) -> dict[str, Any]:
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"{_TERM} where id = %s and case_id = %s", (term_id, case_id))  # noqa: S608
+        row = await cur.fetchone()
+    if row is None:
+        raise not_found()
+    return row
+
+
+@router.get("/cases/{case_id}/focus", response_model=FocusOut)
+async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: Request, conn: DbConn) -> FocusOut:
+    pack = await _pack(request, conn, case_id)
+    latest = await _latest(conn, case_id)
+    cur = await conn.execute("select max(version) from app.focus_versions where case_id = %s", (case_id,))
+    row = await cur.fetchone()
+    unread = bool(latest and latest["unread"])
+    reading = unread and not bool(latest and (latest["failed"] or latest["blocked"]))
+    return FocusOut(
+        issues=await _issues(conn, case_id, pack),
+        version=int(row[0]) if row and row[0] is not None else None,
+        reading=reading,
+        ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
+    )
+
+
+@router.post("/cases/{case_id}/focus/issues", response_model=FocusIssueOut, status_code=201)
+async def add_issue(
+    case_id: uuid.UUID, body: NewIssue, access: Confirm, _on: On, request: Request, response: Response, conn: DbConn
+) -> FocusIssueOut:
+    pack = await _pack(request, conn, case_id)
+    cur = await conn.execute(
+        "insert into app.focus_issues (case_id, number, text_verbatim, source_word_ids, origin, status)"
+        " values (%s, (select coalesce(max(number), 0) + 1 from app.focus_issues where case_id = %s), %s, '{}',"
+        " 'expert', 'confirmed') returning id",
+        (case_id, case_id, body.text),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    await focus.add_pack_terms(conn, case_id, row[0], pack, body.text)
+    await audit.record(conn, action="focus.issue_changed", target=f"focus_issue:{row[0]}", case_id=case_id)
+    out = await _one(conn, case_id, pack, row[0])
+    response.headers["etag"] = etag(out.version)
+    return out
+
+
+@router.patch("/cases/{case_id}/focus/issues/{issue_id}", response_model=FocusIssueOut)
+async def update_issue(
+    case_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    body: IssueUpdate,
+    access: Confirm,
+    _on: On,
+    if_match: IfMatch,
+    request: Request,
+    response: Response,
+    conn: DbConn,
+) -> FocusIssueOut:
+    row = await _issue_row(conn, case_id, issue_id)
+    if row["version"] != if_match:
+        raise stale()
+    if body.text is None and not body.remove and row["status"] == "edited":
+        # already in play: the guard has no edited -> confirmed step, and there is nothing to record
+        out = await _one(conn, case_id, await _pack(request, conn, case_id), issue_id)
+        response.headers["etag"] = etag(out.version)
+        return out
+    args: tuple[str, ...] = ()
+    if body.text is not None:
+        sql, args = "confirmed_text = %s, status = 'edited'", (body.text,)
+    elif body.remove:
+        sql = "status = 'removed'"
+    else:
+        sql = "status = 'confirmed'"
+    cur = await conn.execute(
+        f"update app.focus_issues set {sql} where id = %s and version = %s returning id",  # noqa: S608
+        (*args, issue_id, if_match),
+    )
+    if await cur.fetchone() is None:
+        raise stale()
+    pack = await _pack(request, conn, case_id)
+    if body.remove is not True:
+        wording = body.text or row["confirmed_text"] or row["text_verbatim"]
+        if body.text is not None:
+            await focus.retire_pack_terms(conn, issue_id, pack, wording)  # the old wording's words go
+        # the issue is now the expert's to use: the pack's words for its wording come with it (none are added twice)
+        await focus.add_pack_terms(conn, case_id, issue_id, pack, wording)
+    await audit.record(conn, action="focus.issue_changed", target=f"focus_issue:{issue_id}", case_id=case_id)
+    out = await _one(conn, case_id, pack, issue_id)
+    response.headers["etag"] = etag(out.version)
+    return out
+
+
+@router.post("/cases/{case_id}/focus/issues/{issue_id}/terms", response_model=IssueTermOut, status_code=201)
+async def add_term(
+    case_id: uuid.UUID, issue_id: uuid.UUID, body: NewTerm, access: Confirm, _on: On, response: Response, conn: DbConn
+) -> IssueTermOut:
+    issue = await _issue_row(conn, case_id, issue_id)
+    if issue["status"] == "removed":
+        raise conflict("This issue has been removed.")
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"{_TERM} where issue_id = %s and lower(term) = lower(%s)",  # noqa: S608
+            (issue_id, body.term),
+        )
+        existing = await cur.fetchone()
+    if existing is None:
+        cur2 = await conn.execute(
+            "insert into app.focus_terms (case_id, issue_id, term, origin, status, created_at)"
+            " values (%s, %s, %s, 'expert', 'accepted', clock_timestamp()) returning id",
+            (case_id, issue_id, body.term),
+        )
+        new = await cur2.fetchone()
+        assert new is not None
+        term_id = new[0]
+    elif existing["status"] == "removed":
+        await conn.execute(
+            "update app.focus_terms set status = 'accepted', retired = false where id = %s", (existing["id"],)
+        )
+        term_id = existing["id"]
+    else:
+        raise conflict("This word is already there.")
+    await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
+    out = _term(await _term_row(conn, case_id, term_id))
+    response.headers["etag"] = etag(out.version)
+    return out
+
+
+@router.patch("/cases/{case_id}/focus/terms/{term_id}", response_model=IssueTermOut)
+async def tick_term(
+    case_id: uuid.UUID,
+    term_id: uuid.UUID,
+    body: TermUpdate,
+    access: Confirm,
+    _on: On,
+    if_match: IfMatch,
+    response: Response,
+    conn: DbConn,
+) -> IssueTermOut:
+    row = await _term_row(conn, case_id, term_id)
+    if row["version"] != if_match:
+        raise stale()
+    if _term(row).ticked != body.ticked or row["retired"]:  # a tick or untick is the expert's own choice
+        cur = await conn.execute(
+            "update app.focus_terms set status = %s, retired = false where id = %s and version = %s returning id",
+            ("accepted" if body.ticked else "removed", term_id, if_match),
+        )
+        if await cur.fetchone() is None:
+            raise stale()
+        await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
+        row = await _term_row(conn, case_id, term_id)
+    out = _term(row)
+    response.headers["etag"] = etag(out.version)
+    return out
+
+
+@router.post("/cases/{case_id}/focus/suggest-terms", response_model=FocusSuggestedOut)
+async def suggest_terms(
+    case_id: uuid.UUID,
+    body: SuggestRequest,
+    access: Confirm,
+    _on: On,
+    _ai: AiOn,
+    request: Request,
+    crypto: Crypto,
+    conn: DbConn,
+) -> FocusSuggestedOut:
+    """T-06c runs here, not as a job: it reads one issue's wording (no records) and answers in seconds. When the
+    model cannot answer the expert is told and adds words by hand; nothing is added."""
+    issue = await _issue_row(conn, case_id, body.issue_id)
+    if issue["status"] == "removed":
+        raise conflict("This issue has been removed.")
+    pack = await _pack(request, conn, case_id)
+    wording = issue["confirmed_text"] or issue["text_verbatim"]
+    if pack.focus_topics_for(wording):
+        raise ApiError("topic_covered", "The pack already has words for this issue.", 409)
+    kit = services.current().kit
+    unavailable = kit is None
+    if kit is not None:
+        who = await identity_for(conn, crypto, case_id)
+        try:
+            out = await kit.with_retries(0).run(
+                conn,
+                ai_tasks.t06c(pack),
+                pack=pack,
+                text=wording,
+                case_id=case_id,
+                names=who.names,
+                dates_of_birth=who.dates_of_birth,
+            )
+        except (InvalidOutput, ProcessingPaused):
+            unavailable = True
+        else:
+            async with conn.cursor() as cur:
+                await cur.execute("select term from app.focus_terms where issue_id = %s", (body.issue_id,))
+                have = [str(r[0]) for r in await cur.fetchall()]
+            added = 0
+            for word in focus.clean_model_words(out["terms"], have=have, names=who.names):
+                cur3 = await conn.execute(
+                    "insert into app.focus_terms (case_id, issue_id, term, origin, created_at)"
+                    " values (%s, %s, %s, 'ai', clock_timestamp()) on conflict do nothing returning id",
+                    (case_id, body.issue_id, word),
+                )
+                added += 1 if await cur3.fetchone() else 0
+            if added:  # the issue's id only: the words are never written to the trail (rule 6)
+                await audit.record(
+                    conn, action="focus.term_changed", target=f"focus_issue:{body.issue_id}", case_id=case_id
+                )
+    return FocusSuggestedOut(unavailable=unavailable, issue=await _one(conn, case_id, pack, body.issue_id))
+
+
+@router.post("/cases/{case_id}/focus/confirm", response_model=FocusConfirmedOut)
+async def confirm_focus(
+    case_id: uuid.UUID, access: Confirm, _on: On, request: Request, conn: DbConn
+) -> FocusConfirmedOut:
+    """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
+
+    Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
+    or another tab, then sees the version the first recorded and answers that nothing changed."""
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
+    cur = await conn.execute(
+        "select count(*) from app.focus_issues where case_id = %s and status <> 'removed'", (case_id,)
+    )
+    row = await cur.fetchone()
+    if not row or not row[0]:
+        raise ApiError("no_issues", "There is no issue to confirm.", 409)
+    pack = await _pack(request, conn, case_id)
+    async with conn.cursor(row_factory=dict_row) as cur0:
+        await cur0.execute(
+            f"{_ISSUE} where case_id = %s and status <> 'removed' order by number",
+            (case_id,),  # noqa: S608
+        )
+        for kept in await cur0.fetchall():
+            await focus.add_pack_terms(conn, case_id, kept["id"], pack, kept["confirmed_text"] or kept["text_verbatim"])
+    await conn.execute(
+        "update app.focus_issues set status = 'confirmed' where case_id = %s and status = 'suggested'", (case_id,)
+    )
+    await conn.execute(
+        "update app.focus_terms set status = 'accepted' where case_id = %s and origin = 'pack'"
+        " and status = 'suggested' and issue_id in (select id from app.focus_issues where status <> 'removed')",
+        (case_id,),
+    )
+    async with conn.cursor(row_factory=dict_row) as cur2:
+        await cur2.execute(
+            "select id, number, coalesce(confirmed_text, text_verbatim) as text from app.focus_issues"
+            " where case_id = %s and status <> 'removed' order by number",
+            (case_id,),
+        )
+        issues = await cur2.fetchall()
+        await cur2.execute(
+            "select t.id, t.issue_id, t.term, t.pack_topic_key from app.focus_terms t"
+            " join app.focus_issues i on i.id = t.issue_id"
+            " where t.case_id = %s and t.status = 'accepted' and i.status <> 'removed'"
+            " order by i.number, t.created_at, t.id",
+            (case_id,),
+        )
+        terms = await cur2.fetchall()
+        await cur2.execute(
+            "select version, snapshot from app.focus_versions where case_id = %s order by version desc limit 1",
+            (case_id,),
+        )
+        last = await cur2.fetchone()
+    # a word two topics share is stored under the first that brought it: the version names the topic the issue's
+    # wording brings it in under now
+    topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
+    snapshot = {
+        "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
+        "terms": [
+            {
+                "id": str(t["id"]),
+                "issue_id": str(t["issue_id"]),
+                "term": t["term"],
+                "pack_topic_key": topic_now[t["issue_id"]].get(t["term"].lower(), t["pack_topic_key"])
+                if t["pack_topic_key"]
+                else None,
+            }
+            for t in terms
+        ],
+    }
+    if last is not None and last["snapshot"] == snapshot:
+        return FocusConfirmedOut(
+            version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=False
+        )
+    number = (last["version"] if last else 0) + 1
+    await conn.execute(
+        "insert into app.focus_versions (case_id, version, snapshot, confirmed_by)"
+        " values (%s, %s, %s, app.current_person_id())",
+        (case_id, number, Jsonb(snapshot)),
+    )
+    await audit.record(conn, action="focus.confirmed", target=f"focus_version:{case_id}:{number}", case_id=case_id)
+    queued = await queue_focus_scoring(conn, case_id) is not None
+    return FocusConfirmedOut(version=number, issues=len(issues), words=len(terms), changed=True, scoring_queued=queued)

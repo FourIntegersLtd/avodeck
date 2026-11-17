@@ -141,3 +141,10 @@
 @media (max-width: 700px) { .av-setup-two { grid-template-columns: minmax(0, 1fr); } }
 .av-setup-letter__img { width: 100%; height: auto; display: block; border: 1px solid var(--line); }
 .av-setup-letter__caption { position: absolute; top: 4px; left: 4px; background: var(--surface); color: var(--ink-soft); font-size: var(--text-small); padding: 2px 8px; border-radius: 4px; border: 1px solid var(--line); }
+.av-setup-issue__number { margin: 0; font-size: var(--text-large); }
+.av-setup-issue--removed { opacity: 0.75; }
+.av-setup-waiting { color: var(--amber); }
+.av-setup-word { display: inline-flex; padding: 0 var(--space-4); border-radius: 999px; border: 2px solid var(--line); background: var(--surface); }
+.av-setup-word--on { border-color: var(--green); background: var(--mint); }
+.av-setup-addword { align-items: flex-end; }
+.av-setup-issue__actions { flex-wrap: wrap; }

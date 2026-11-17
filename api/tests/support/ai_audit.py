@@ -110,6 +110,8 @@ def all_tasks() -> list[AiTask]:
         serving_tasks.t21d(pack),
         serving_tasks.t21e(pack),
         setup_tasks.t06(pack),
+        setup_tasks.t06b(pack),
+        setup_tasks.t06c(pack),
         setup_tasks.t04(pack),
         setup_tasks.t02(pack),
         understand_tasks.t11(pack),

@@ -111,6 +111,8 @@ KINDS_SOUGHT: dict[str, str] = {
     "relevant_fact": "select id from app.relevant_facts where case_id = %(case)s limit 1",
     "assumption": "select id from app.assumptions where case_id = %(case)s limit 1",
     "instruction_version": "select id from app.instruction_versions where case_id = %(case)s limit 1",
+    "focus_issue": "select id from app.focus_issues where case_id = %(case)s limit 1",
+    "focus_term": "select id from app.focus_terms where case_id = %(case)s limit 1",
     "entry": f"select id from app.record_entries where bundle_id = {_bundle(uuid.UUID(int=0))} order by created_at limit 1",  # noqa: E501
 }
 
@@ -263,6 +265,7 @@ def build_isolation_world(admin: psycopg.Connection, seed: Seed) -> IsolationWor
     seed.support_staff(staff)
     # The staff routes sit behind a feature flag that answers 404 while it is off. With the flag on for everyone
     # who is tested, a 404 for a non-staff person can only come from the staff check.
+    # The issues in play (`focus_filter`) answer 404 while the flag is off, so it is on too.
     for person in (*victim.people.values(), *attacker.people.values(), outsider, staff):
         for key in SUPPORT_FLAGS:
             seed.flag(key, "person", person)
