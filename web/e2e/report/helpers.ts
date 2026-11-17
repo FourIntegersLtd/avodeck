@@ -116,8 +116,8 @@ export async function stubReport(page: Page, pack: Pack, stub: Stub = {}) {
 }
 
 /** axe with colour contrast, buttons at least 52px tall and body text at least 17px. */
-export async function checkScreen(page: Page) {
-  const axe = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+export async function checkScreen(page: Page, opts: { skipRules?: string[] } = {}) {
+  const axe = await new AxeBuilder({ page }).withTags(TAGS).disableRules(opts.skipRules ?? []).analyze();
   expect(axe.violations).toEqual([]);
   const short = await page.evaluate(() =>
     Array.from(document.querySelectorAll<HTMLElement>("button, a.av-button"))

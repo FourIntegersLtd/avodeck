@@ -231,7 +231,7 @@ describe.each([
     for (const button of buttons) {
       const shown = (button.querySelector(".rd-cliptray__text")?.textContent ?? "").replace(/\s+/g, " ").trim();
       expect(shown).not.toBe("");
-      expect(button.getAttribute("aria-label")).toContain(shown.replace(/^(p\.\d+)/, "$1 "));
+      expect(button.getAttribute("aria-label")).toContain(shown);
     }
     expect(within(tray).getByRole("button", { name: "p.40 Untitled clip, open page" })).toBeInTheDocument();
   });

@@ -77,3 +77,11 @@ A conflict appears after serving.
 
 ## S17. Support needs to look (O)
 - Support sees metadata only. The named expert grants 24-hour access to one case; every view appears in the case's audit trail; access ends automatically.
+
+## S18. A picture of the note goes into the signed report (B, E, F)
+Flag `clips` is on. Dr K cuts two clips while reading, one from a page she has turned and one from a page she has not read yet, puts one in an opinion and one in a report section, and signs.
+- The report has exactly two pictures in Word and in the PDF, numbered Figure 1 and Figure 2 in the order they print, each with its page and her own caption.
+- The final check warns about the clip from the unread page and says so no more once she has read it; the warning never stops her.
+- Signing and serving need recent MFA. The signed report lists both clips and their hashes, a served version cannot be changed, and removing a clip afterwards leaves the served report's download as it was.
+- A clip from another case is refused in a section and in an opinion; a case member who may only look cannot make a clip.
+- Tests: `api/tests/http/test_report_clips_end_to_end.py` (server, both pack sets) and `web/e2e/report/clips.spec.ts` (the real mouse drag).

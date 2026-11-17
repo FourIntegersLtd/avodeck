@@ -68,7 +68,7 @@ export function ClipsTray({ caseId, clips, reload, onOpen }: Props) {
                 <Button variant="secondary" className="rd-cliptray__open" aria-label={w("clips.open", { ref: w("read.page_ref", { page: clip.page_no }), name: named ? clip.label : w("clips.unnamed") })} onClick={() => onOpen(clip)}>
                   <Thumb caseId={caseId} clip={clip} />
                   <span className="rd-cliptray__text">
-                    <span className="rd-ref">{w("read.page_ref", { page: clip.page_no })}</span>
+                    <span className="rd-ref">{w("read.page_ref", { page: clip.page_no })}</span>{" "}
                     <span>{named ? clip.label : w("clips.unnamed")}</span>
                   </span>
                 </Button>
