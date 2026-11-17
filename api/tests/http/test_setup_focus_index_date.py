@@ -125,6 +125,14 @@ def scoring_jobs(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> int:
     return int(row[0])
 
 
+def finish_scoring(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> None:
+    for status in ("running", "done"):
+        admin.execute(
+            "update app.jobs set status = %s where case_id = %s and kind = %s and status = %s",
+            (status, world["case"], SCORE_FOCUS, "queued" if status == "running" else "running"),
+        )
+
+
 async def test_a_changed_or_cleared_date_is_pending_until_confirmed_and_then_scores_again(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
@@ -137,6 +145,7 @@ async def test_a_changed_or_cleared_date_is_pending_until_confirmed_and_then_sco
     await client.post(url(world, "focus/confirm"))
     assert await pending() is False
     assert scoring_jobs(admin, world) == 1
+    finish_scoring(admin, world)  # the scoring of version 1 has finished (a waiting job would be reused)
 
     await client.put(url(world, PATH), json={"index_date": EVENT})  # given after the confirm
     assert await pending() is True
@@ -144,11 +153,13 @@ async def test_a_changed_or_cleared_date_is_pending_until_confirmed_and_then_sco
     assert (done["version"], done["changed"]) == (2, True)
     assert await pending() is False
     assert scoring_jobs(admin, world) == 2  # a new scoring was queued, one
+    finish_scoring(admin, world)
 
     await client.put(url(world, PATH), json={"index_date": LATER})  # changed
     assert await pending() is True
     assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 3
     assert scoring_jobs(admin, world) == 3
+    finish_scoring(admin, world)
 
     await client.put(url(world, PATH), json={"index_date": LATER})  # the same again
     assert await pending() is False

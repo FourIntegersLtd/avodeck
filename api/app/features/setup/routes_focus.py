@@ -10,8 +10,11 @@ here (`question.confirm`; no step-up, nothing risky happens). With the flag off 
 
 from __future__ import annotations
 
+import re
 import uuid
+from datetime import date, datetime
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Request, Response
 from psycopg.rows import dict_row
@@ -71,6 +74,10 @@ class FocusIssueOut(BaseModel):
 
 
 class FocusOut(BaseModel):
+    index_date: date | None = Field(
+        description="The date of the event the case is about, as the expert gave it (none if not); it takes effect"
+        " with the next confirm."
+    )
     issues: list[FocusIssueOut]
     version: int | None = Field(description="The newest confirmed focus version, or none.")
     reading: bool = Field(description="A letter is still being read, so issues may still appear.")
@@ -92,6 +99,30 @@ class FocusConfirmedOut(BaseModel):
     words: int
     changed: bool = Field(description="False when nothing differs from the last confirmed version.")
     scoring_queued: bool
+
+
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _iso_date(value: object) -> object:
+    """A clear (null) or exactly `YYYY-MM-DD`; anything else is refused (never echoed back)."""
+    if value is None:
+        return None
+    if isinstance(value, str) and _ISO_DATE.match(value):
+        return date.fromisoformat(value)  # a ValueError (2025-02-30) is a 422
+    raise ValueError("a date as YYYY-MM-DD, or null")
+
+
+class IndexDateIn(BaseModel):
+    """Sent in full: a date, or null to clear it (a body without the key is refused, so a clear is always said)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index_date: Annotated[date | None, BeforeValidator(_iso_date)]
+
+
+class IndexDateOut(BaseModel):
+    index_date: date | None
 
 
 class NewIssue(BaseModel):
@@ -224,6 +255,12 @@ def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     return old == {**new, "terms": terms}
 
 
+async def _index_date(conn: DbConn, case_id: uuid.UUID) -> date | None:
+    cur = await conn.execute("select index_date from app.focus_settings where case_id = %s", (case_id,))
+    row = await cur.fetchone()
+    return row[0] if row else None
+
+
 async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: bool) -> dict[str, Any]:
     """What a version records: the issues not removed and the words ticked, in number order.
 
@@ -273,10 +310,14 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: boo
                     kept.append(
                         {"id": None, "issue_id": str(i["id"]), "term": word, "pack_topic_key": topic, "origin": "pack"}
                     )
-    return {
+    snapshot: dict[str, Any] = {
         "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
         "terms": kept,
     }
+    index_date = await _index_date(conn, case_id)
+    if index_date is not None:  # left out when there is none, so a case without one equals its older versions
+        snapshot["index_date"] = index_date.isoformat()
+    return snapshot
 
 
 @router.get("/cases/{case_id}/focus", response_model=FocusOut)
@@ -288,12 +329,30 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
     reading = unread and not bool(latest and (latest["failed"] or latest["blocked"]))
     snapshot = await _snapshot(conn, case_id, pack, preview=True)
     return FocusOut(
+        index_date=await _index_date(conn, case_id),
         issues=await _issues(conn, case_id, pack),
         version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
         pending_changes=bool(snapshot["issues"]) and (last is None or not _same(last["snapshot"], snapshot)),
     )
+
+
+@router.put("/cases/{case_id}/focus/index-date", response_model=IndexDateOut)
+async def set_index_date(
+    case_id: uuid.UUID, body: IndexDateIn, access: Confirm, _on: On, request: Request, conn: DbConn
+) -> IndexDateOut:
+    """Give, change or clear the date of the event the case is about. It waits for the next confirm, like a word."""
+    pack = await _pack(request, conn, case_id)
+    if body.index_date is not None and body.index_date > datetime.now(ZoneInfo(pack.timezone)).date():
+        raise ApiError("invalid", "The date cannot be in the future.", 422)
+    await conn.execute(
+        "insert into app.focus_settings (case_id, index_date) values (%s, %s)"
+        " on conflict (case_id) do update set index_date = excluded.index_date",
+        (case_id, body.index_date),
+    )
+    await audit.record(conn, action="focus.index_date_changed", target=f"focus_settings:{case_id}", case_id=case_id)
+    return IndexDateOut(index_date=body.index_date)
 
 
 @router.post("/cases/{case_id}/focus/issues", response_model=FocusIssueOut, status_code=201)
