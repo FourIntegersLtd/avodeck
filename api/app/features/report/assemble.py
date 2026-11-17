@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -192,6 +192,15 @@ def opinion_clip_refs(opinion: object) -> list[ClipRef]:
     return [r if isinstance(r, ClipRef) else ClipRef.model_validate(r) for r in found]
 
 
+_FIGURE_WORD = re.compile(r"<([a-z]+)>")
+
+
+def _fill_figure(template: str, **values: object) -> str:
+    """The pack's figure wording with its <n>, <caption>, <label> and <page> words filled (in one pass, so the
+    expert's own caption is never read as another word)."""
+    return _FIGURE_WORD.sub(lambda m: str(values.get(m.group(1), m.group(0))), template)
+
+
 class _Citer:
     """Turns a saved text into paragraphs: citation markers become page references, and (with `clips`, the usable
     clips of the case by id: the flag is on) a `[[clip:n]]` alone on its line becomes a figure. Figure numbers run on
@@ -205,13 +214,13 @@ class _Citer:
         citable: Sequence[Fact],
         page_nos: dict[uuid.UUID, int],
         clips: dict[uuid.UUID, ClipRow] | None = None,
-        language: str = "en",
+        figure_wording: Mapping[str, str] | None = None,
     ) -> None:
         self.style = style
         self.citable = {f.id: f for f in citable}
         self.page_nos = page_nos
         self.clips = clips
-        self.language = language
+        self.figure_wording = figure_wording
         self.next_no = 1
         self.next_figure = 1
         self.unresolved: list[Unresolved] = []
@@ -263,9 +272,11 @@ class _Citer:
                 self.unresolved.append(Unresolved(section, n, question_id, reason))
                 out.append(Para("[?]", question_id, section=section))
                 continue
-            label = word(
-                self.language,
-                "figure_caption" if ref.caption else "figure",
+            wording = self.figure_wording
+            if wording is None:  # the pack says how a figure is named (rule 11); there is no default in code
+                raise ValueError("a figure cannot be printed without the pack's figure wording")
+            label = _fill_figure(
+                wording["figure_caption"] if ref.caption else wording["figure"],
                 n=self.next_figure,
                 caption=ref.caption,
             )
@@ -273,7 +284,7 @@ class _Citer:
             self.next_figure += 1
             out.append(
                 Para(
-                    word(self.language, "figure_page", label=label, page=row.page_no),
+                    _fill_figure(wording["figure_page"], label=label, page=row.page_no),
                     question_id,
                     figure=figure,
                     section=section,
@@ -370,7 +381,7 @@ async def assemble(
         every = [r.clip_id for refs in placed.values() for r in refs]
         every += [r.clip_id for o in found for r in opinion_clip_refs(o)]
         usable, pictures = await _usable_clips(conn, case_id, every, storage, crypto)
-    citer = _Citer(style, citable, page_nos, usable, language)
+    citer = _Citer(style, citable, page_nos, usable, pack.figure_wording())
     blocks: list[Block] = []
     for key in template_order(section_keys(pack), template):
         if key == OPINION:

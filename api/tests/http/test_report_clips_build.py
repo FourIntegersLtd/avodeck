@@ -35,6 +35,7 @@ from tests.fixtures.report.clips import (
     caption,
     figure_line,
     figure_words,
+    fill,
     is_caption,
     jpeg,
     ref,
@@ -233,7 +234,7 @@ async def test_the_picture_stays_with_its_caption_in_word_and_pdf(
     reader = pypdfium2.PdfDocument(await latest(admin, storage, aconn, world, "pdf"))
     try:
         assert (
-            figure_words(world.combo)["figure_caption"].format(n=1, caption="The plan")
+            fill(figure_words(world.combo)["figure_caption"], n=1, caption="The plan")
             in reader[with_picture[0]].get_textpage().get_text_range()
         )
     finally:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import uuid
 from typing import Any
 
@@ -39,15 +40,20 @@ def figure_words(combo: Combo) -> dict[str, str]:
     return dict(combo.raw("jurisdiction", "report.yaml")["figure_wording"])
 
 
+def fill(template: str, **values: object) -> str:
+    """The wording's <word> places filled in one pass (the same rule the report uses)."""
+    return re.sub(r"<([a-z]+)>", lambda m: str(values[m.group(1)]), template)
+
+
 def caption(combo: Combo, n: int, page: int, text: str | None = None) -> str:
     """The line a figure prints under its picture, built from the pack's own wording, never written in a test."""
     words = figure_words(combo)
-    label = words["figure_caption"].format(n=n, caption=text) if text else words["figure"].format(n=n)
-    return words["figure_page"].format(label=label, page=page)
+    label = fill(words["figure_caption"], n=n, caption=text) if text else fill(words["figure"], n=n)
+    return fill(words["figure_page"], label=label, page=page)
 
 
 def is_caption(combo: Combo, line: str) -> bool:
-    return line.startswith(figure_words(combo)["figure"].split("{n}")[0])
+    return line.startswith(figure_words(combo)["figure"].split("<n>")[0])
 
 
 def image_path(case: uuid.UUID, clip: uuid.UUID) -> str:
