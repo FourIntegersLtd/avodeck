@@ -7985,7 +7985,7 @@ export interface components {
             /** Status */
             status: string;
             /** Terms */
-            terms: components["schemas"]["app__features__setup__routes_focus__FocusTermOut"][];
+            terms: components["schemas"]["IssueTermOut"][];
             /** Text Verbatim */
             text_verbatim: string;
             /**
@@ -8035,6 +8035,16 @@ export interface components {
              * @description The model could not answer just now; nothing was added.
              */
             unavailable: boolean;
+        };
+        /** FocusTermOut */
+        FocusTermOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Term */
+            term: string;
         };
         /** ForeignPage */
         ForeignPage: {
@@ -8534,6 +8544,35 @@ export interface components {
         InvoicesOut: {
             /** Invoices */
             invoices: components["schemas"]["InvoiceOut"][];
+        };
+        /** IssueTermOut */
+        IssueTermOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Origin
+             * @description Who put the word there: 'pack', 'ai' or 'expert'.
+             */
+            origin: string;
+            /** Status */
+            status: string;
+            /** Term */
+            term: string;
+            /**
+             * Ticked
+             * @description Whether the word will be used: accepted, or a pack word not yet unticked.
+             */
+            ticked: boolean;
+            /**
+             * Topic Key
+             * @description The pack topic a pack word came from.
+             */
+            topic_key?: string | null;
+            /** Version */
+            version: number;
         };
         /**
          * IssueUpdate
@@ -10729,7 +10768,7 @@ export interface components {
              */
             status: "none" | "idle" | "scoring" | "failed" | "partial" | "ready";
             /** Terms */
-            terms: components["schemas"]["app__features__reader__focus_schemas__FocusTermOut"][];
+            terms: components["schemas"]["FocusTermOut"][];
         };
         /** Pin */
         Pin: {
@@ -14085,16 +14124,6 @@ export interface components {
             /** Until */
             until: string | null;
         };
-        /** FocusTermOut */
-        app__features__reader__focus_schemas__FocusTermOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Term */
-            term: string;
-        };
         /**
          * Box
          * @description A place on the page as a share of the page (0 to 1).
@@ -14131,35 +14160,6 @@ export interface components {
         app__features__setup__routes_conflicts__WithdrawIn: {
             /** Reason */
             reason: string;
-        };
-        /** FocusTermOut */
-        app__features__setup__routes_focus__FocusTermOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Origin
-             * @description Who put the word there: 'pack', 'ai' or 'expert'.
-             */
-            origin: string;
-            /** Status */
-            status: string;
-            /** Term */
-            term: string;
-            /**
-             * Ticked
-             * @description Whether the word will be used: accepted, or a pack word not yet unticked.
-             */
-            ticked: boolean;
-            /**
-             * Topic Key
-             * @description The pack topic a pack word came from.
-             */
-            topic_key?: string | null;
-            /** Version */
-            version: number;
         };
         /** NoteOut */
         app__features__trial__routes_prepared__NoteOut: {
@@ -17864,7 +17864,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__features__setup__routes_focus__FocusTermOut"];
+                    "application/json": components["schemas"]["IssueTermOut"];
                 };
             };
             /** @description Validation Error */
@@ -18124,7 +18124,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__features__setup__routes_focus__FocusTermOut"];
+                    "application/json": components["schemas"]["IssueTermOut"];
                 };
             };
             /** @description Validation Error */

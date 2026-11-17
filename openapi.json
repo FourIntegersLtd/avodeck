@@ -6617,7 +6617,7 @@
           },
           "terms": {
             "items": {
-              "$ref": "#/components/schemas/app__features__setup__routes_focus__FocusTermOut"
+              "$ref": "#/components/schemas/IssueTermOut"
             },
             "title": "Terms",
             "type": "array"
@@ -6745,6 +6745,25 @@
           "issue"
         ],
         "title": "FocusSuggestedOut",
+        "type": "object"
+      },
+      "FocusTermOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "term"
+        ],
+        "title": "FocusTermOut",
         "type": "object"
       },
       "ForeignPage": {
@@ -8128,6 +8147,59 @@
           "invoices"
         ],
         "title": "InvoicesOut",
+        "type": "object"
+      },
+      "IssueTermOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Who put the word there: 'pack', 'ai' or 'expert'.",
+            "title": "Origin",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          },
+          "ticked": {
+            "description": "Whether the word will be used: accepted, or a pack word not yet unticked.",
+            "title": "Ticked",
+            "type": "boolean"
+          },
+          "topic_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pack topic a pack word came from.",
+            "title": "Topic Key"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "term",
+          "origin",
+          "status",
+          "ticked",
+          "version"
+        ],
+        "title": "IssueTermOut",
         "type": "object"
       },
       "IssueUpdate": {
@@ -14128,7 +14200,7 @@
           },
           "terms": {
             "items": {
-              "$ref": "#/components/schemas/app__features__reader__focus_schemas__FocusTermOut"
+              "$ref": "#/components/schemas/FocusTermOut"
             },
             "title": "Terms",
             "type": "array"
@@ -23267,25 +23339,6 @@
         "title": "Hold",
         "type": "object"
       },
-      "app__features__reader__focus_schemas__FocusTermOut": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "term": {
-            "title": "Term",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "term"
-        ],
-        "title": "FocusTermOut",
-        "type": "object"
-      },
       "app__features__reader__schemas__Box": {
         "description": "A place on the page as a share of the page (0 to 1).",
         "properties": {
@@ -23372,59 +23425,6 @@
           "reason"
         ],
         "title": "WithdrawIn",
-        "type": "object"
-      },
-      "app__features__setup__routes_focus__FocusTermOut": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "origin": {
-            "description": "Who put the word there: 'pack', 'ai' or 'expert'.",
-            "title": "Origin",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "term": {
-            "title": "Term",
-            "type": "string"
-          },
-          "ticked": {
-            "description": "Whether the word will be used: accepted, or a pack word not yet unticked.",
-            "title": "Ticked",
-            "type": "boolean"
-          },
-          "topic_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The pack topic a pack word came from.",
-            "title": "Topic Key"
-          },
-          "version": {
-            "title": "Version",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "term",
-          "origin",
-          "status",
-          "ticked",
-          "version"
-        ],
-        "title": "FocusTermOut",
         "type": "object"
       },
       "app__features__trial__routes_prepared__NoteOut": {
@@ -29045,7 +29045,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__features__setup__routes_focus__FocusTermOut"
+                  "$ref": "#/components/schemas/IssueTermOut"
                 }
               }
             },
@@ -29438,7 +29438,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__features__setup__routes_focus__FocusTermOut"
+                  "$ref": "#/components/schemas/IssueTermOut"
                 }
               }
             },

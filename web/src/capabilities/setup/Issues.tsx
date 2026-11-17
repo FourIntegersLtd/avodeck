@@ -14,7 +14,7 @@ import { TextArea, versionTag } from "./shared";
 import { sw } from "./words";
 
 type Issue = Schemas["FocusIssueOut"];
-type Term = Schemas["FocusTermOut"];
+type Term = Schemas["IssueTermOut"];
 
 export function Issues() {
   const { caseId = "" } = useParams();

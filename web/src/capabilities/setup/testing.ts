@@ -97,7 +97,7 @@ export function flagsOn(...keys: string[]): void {
   server.use(http.get("/v1/feature-flags", () => json({ flags: Object.fromEntries(keys.map((k) => [k, true])) })));
 }
 
-export function focusTerm(over: Partial<Schemas["FocusTermOut"]> = {}): Schemas["FocusTermOut"] {
+export function focusTerm(over: Partial<Schemas["IssueTermOut"]> = {}): Schemas["IssueTermOut"] {
   return {
     id: "e1111111-1111-4111-8111-111111111111",
     term: "anaemia",

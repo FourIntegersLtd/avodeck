@@ -47,7 +47,7 @@ Wording = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 Word = Annotated[str, BeforeValidator(_collapse), StringConstraints(min_length=1, max_length=focus.MAX_WORD_LENGTH)]
 
 
-class FocusTermOut(BaseModel):
+class IssueTermOut(BaseModel):
     id: uuid.UUID
     term: str
     origin: str = Field(description="Who put the word there: 'pack', 'ai' or 'expert'.")
@@ -67,7 +67,7 @@ class FocusIssueOut(BaseModel):
     version: int
     page: int | None = Field(default=None, description="The first page of the letter the issue is on; none if added.")
     topic_covered: bool = Field(description="The pack has words for this issue's wording.")
-    terms: list[FocusTermOut]
+    terms: list[IssueTermOut]
 
 
 class FocusOut(BaseModel):
@@ -137,9 +137,9 @@ _ISSUE = (
 _TERM = "select id, issue_id, term, origin, status, pack_topic_key, retired, version from app.focus_terms"
 
 
-def _term(row: dict[str, Any]) -> FocusTermOut:
+def _term(row: dict[str, Any]) -> IssueTermOut:
     ticked = row["status"] == "accepted" or (row["status"] == "suggested" and row["origin"] == "pack")
-    return FocusTermOut(
+    return IssueTermOut(
         id=row["id"],
         term=row["term"],
         origin=row["origin"],
@@ -157,7 +157,7 @@ async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID |
         issues = await cur.fetchall()
         await cur.execute(f"{_TERM} where case_id = %s order by created_at, id", (case_id,))  # noqa: S608
         terms = await cur.fetchall()
-    by_issue: dict[uuid.UUID, list[FocusTermOut]] = {}
+    by_issue: dict[uuid.UUID, list[IssueTermOut]] = {}
     for row in terms:
         by_issue.setdefault(row["issue_id"], []).append(_term(row))
     return [
@@ -281,10 +281,10 @@ async def update_issue(
     return out
 
 
-@router.post("/cases/{case_id}/focus/issues/{issue_id}/terms", response_model=FocusTermOut, status_code=201)
+@router.post("/cases/{case_id}/focus/issues/{issue_id}/terms", response_model=IssueTermOut, status_code=201)
 async def add_term(
     case_id: uuid.UUID, issue_id: uuid.UUID, body: NewTerm, access: Confirm, _on: On, response: Response, conn: DbConn
-) -> FocusTermOut:
+) -> IssueTermOut:
     issue = await _issue_row(conn, case_id, issue_id)
     if issue["status"] == "removed":
         raise conflict("This issue has been removed.")
@@ -316,7 +316,7 @@ async def add_term(
     return out
 
 
-@router.patch("/cases/{case_id}/focus/terms/{term_id}", response_model=FocusTermOut)
+@router.patch("/cases/{case_id}/focus/terms/{term_id}", response_model=IssueTermOut)
 async def tick_term(
     case_id: uuid.UUID,
     term_id: uuid.UUID,
@@ -326,7 +326,7 @@ async def tick_term(
     if_match: IfMatch,
     response: Response,
     conn: DbConn,
-) -> FocusTermOut:
+) -> IssueTermOut:
     row = await _term_row(conn, case_id, term_id)
     if row["version"] != if_match:
         raise stale()
