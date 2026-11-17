@@ -502,6 +502,7 @@ XFAIL_WORKER: dict[str, str] = {}
 OWNER_BLIND: set[str] = {
     "ai_request_slots",
     "bundles",
+    "deferred_work",  # migration 0073: RLS on, every grant revoked from the app roles; only its functions touch it
     "deletion_ledger",  # server-only tables: no select policy for a signed-in person at all
     "job_steps",
     "pipeline_batches",
@@ -673,8 +674,11 @@ INSERTS: dict[str, tuple[str, str | None]] = {
         None,
     ),
     "jobs": (
+        # Migration 0068: `app_api` has no INSERT right on the queue; `app.enqueue_job()` is the only way a job is made
+        # (see `test_a_legitimate_expert_cannot_insert_a_job_row_directly` and test_foundation_jobs_actions.py).
+        # The worker may still insert (`jobs_job`), which the worker control below covers.
         "insert into app.jobs (case_id, kind, requested_by) values (%(case)s, 'process_bundle', %(actor)s)",
-        "expert",
+        None,
     ),
     "uploads": (
         "insert into app.uploads (case_id, person_id, kind, filename, size, sha256, chunk_size, chunk_count,"
@@ -749,6 +753,14 @@ def test_the_attacker_cannot_insert_into_the_victims_tenant(name: str, api: psyc
     statement, _ = INSERTS[name]
     as_person(api, world.attacker.expert)
     out = run(api, statement, _insert_params(world, world.attacker.expert, world.attacker.expert))
+    assert out.error == INSUFFICIENT_PRIVILEGE, out.error
+
+
+def test_a_legitimate_expert_cannot_insert_a_job_row_directly(api: psycopg.Connection, world: World) -> None:
+    """Migration 0068: even the named expert of the case goes through `app.enqueue_job()`, never a bare insert."""
+    statement, _ = INSERTS["jobs"]
+    as_person(api, world.victim.expert)
+    out = run(api, statement, _insert_params(world, world.victim.expert, world.outsider))
     assert out.error == INSUFFICIENT_PRIVILEGE, out.error
 
 

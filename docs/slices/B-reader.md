@@ -90,6 +90,8 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 
 **Extra endpoints:** `POST /v1/cases/{id}/pages/{page_id}/rotate` (kept for clients; screen 09 no longer uses it), `PUT /v1/cases/{id}/pages/{page_no}/turn`, `GET …/pages/{page_no}/image?size=small`, `POST /v1/cases/{id}/facts/{fact_id}/move`.
 
+- Clips (decision 0040, flag `clips`; 404 while off): `POST /v1/cases/{id}/pages/{page_no}/clips` (`page.read`, 201), `GET …/clips` (`case.view_content`, `?include_removed`), `GET …/clips/{clip_id}/image` (JPEG, `private, no-store`), `PATCH …/clips/{clip_id}` (name only), `DELETE …/clips/{clip_id}` (204, hides it). Cutting is server-side (`features/reader/clips_crop.py`, `make_clip`) and records no read.
+
 **Page viewer (approved 2026-10-23, PR1):**
 - [x] Turn left, Turn right, Upside down and Undo turn (keys T, Shift+T, U) turn the page at once; the turn is saved in `page_turns` (display only, nothing is read again); the picture, highlights and word picker turn as one, so they stay over the same words at 90, 180, 270 and after undo
 - [x] Fit width, Whole page, zoom buttons, Ctrl and the wheel, pinch, and drag to move about; the view stays as left on every page for the visit (held in memory; no browser storage)
@@ -138,3 +140,11 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 - Reading from a group: opening a row opens its page; the button there reads the entry (409 `not_seen` if the picture was never sent). Entries without a score row for the current version are the `unsorted` group ("Not sorted yet"), status `partial`; the reader computes this itself because the contract has no completeness field. A set-aside page is in no group, no draw and cannot be read by entry (404); `core/contracts/focus.py` `entry_bands` now leaves it out (a one-line contract fix). If the entry was replaced after the sorting (404) the screen reads the page instead, and the button waits for the page picture. The served note is written only with the flag on and never fails a picture. A word is never put in the address (only `term_id`). The answer to a spot check needs the entry's page read (409 `not_read`); two clashing answers give 409 `conflict`; `offer_add_word` is false until setup registers `reader.add_focus_word`.
 - Spot check: a seeded random draw from the `none` pile; the named expert marks each relevant or not; "relevant" offers to add a word, which makes a new focus version.
 - With `verify_at_cite` on: findings show as highlights after the page is read (`FactList.tsx`, `FactCard.tsx`, `Highlights.tsx`); the correct, edit and not-right actions stay but nothing queues or blocks.
+
+## Clips (decision 0040; flag `clips`)
+
+- [x] Table `clips` (0235) with purge order (9015); sealed picture under `cases/{case_id}/clips/`; only the name and `removed_at` change.
+- [x] Five routes (above), the server-side cut at 300 dpi from the page PDF (else the stored picture), respecting rotation, JPEG q85, long side at most 3600 px.
+- [x] Screen 09: the Clip button, the drawing layer in page fractions (drag, or click two corners, 8 handles, arrow nudge, Shift and arrow resize, Escape), the tray (open with the box outlined, rename, remove) and faint boxes on the page. Other screens fetch a clip's picture with `clipImage(caseId, clipId)` in `web/src/capabilities/reader/clips.ts`.
+- [ ] No `clips.changed` server-sent event: the case has no event stream yet.
+- [ ] Placing a clip in the report is slice F's.

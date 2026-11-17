@@ -360,3 +360,38 @@
 .rd-spot__label { display: grid; gap: 4px; font-weight: 700; }
 .rd-spot__input { min-height: 52px; font-size: 17px; padding: 0 12px; min-width: min(100%, 320px); }
 .rd-hit--match { background: color-mix(in srgb, var(--highlighter) 70%, transparent); outline-color: var(--amber); }
+
+/* Clips (decision 0040): the drawing layer sits over the page as shown; boxes are placed in percent of it. */
+.rd-frame > .rd-clip, .rd-frame > .rd-clipmarks { position: absolute; inset: 0; }
+.rd-clip { z-index: 3; cursor: crosshair; touch-action: none; outline: none; }
+.rd-clip:focus-visible { box-shadow: inset 0 0 0 3px var(--green); }
+.rd-clip__corner { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--green); border: 2px solid var(--surface); pointer-events: none; }
+.rd-clipbox { position: absolute; box-sizing: border-box; border: 3px solid var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); cursor: move; }
+.rd-clipbox__handle { position: absolute; box-sizing: border-box; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; background: var(--surface); border: 3px solid var(--green); }
+.rd-clipbox__handle--nw { left: 0; top: 0; cursor: nwse-resize; }
+.rd-clipbox__handle--n { left: 50%; top: 0; cursor: ns-resize; }
+.rd-clipbox__handle--ne { left: 100%; top: 0; cursor: nesw-resize; }
+.rd-clipbox__handle--e { left: 100%; top: 50%; cursor: ew-resize; }
+.rd-clipbox__handle--se { left: 100%; top: 100%; cursor: nwse-resize; }
+.rd-clipbox__handle--s { left: 50%; top: 100%; cursor: ns-resize; }
+.rd-clipbox__handle--sw { left: 0; top: 100%; cursor: nesw-resize; }
+.rd-clipbox__handle--w { left: 0; top: 50%; cursor: ew-resize; }
+.rd-clipmark { position: absolute; box-sizing: border-box; border: 2px dashed var(--green); background: color-mix(in srgb, var(--green) 8%, transparent); pointer-events: none; z-index: 2; }
+.rd-clipmark--open { border: 4px solid var(--amber-bright); background: color-mix(in srgb, var(--amber-bright) 14%, transparent); }
+.rd-clipbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-4); background: var(--green-tint); border-bottom: 1px solid var(--green-line); }
+.rd-clipbar__hint { margin: 0; flex: 1 1 100%; font-size: 17px; }
+.rd-clipbar__problem { margin: 0; flex: 1 1 100%; font-size: 17px; color: var(--red); font-weight: 600; }
+.rd-clipbar__name { flex: 1 1 14em; min-width: 0; min-height: 52px; font-size: 17px; padding: 0 var(--space-3); box-sizing: border-box; }
+.rd-clipbar .av-button { min-height: 52px; }
+.rd-cliptray { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0 var(--space-4); }
+.rd-cliptray__title { margin: 0; }
+.rd-cliptray__problem { margin: 0; font-size: 17px; color: var(--red); font-weight: 600; }
+.rd-cliptray__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.rd-cliptray__item { display: flex; flex-direction: column; gap: var(--space-2); }
+.rd-cliptray__open { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); text-align: left; height: auto; min-height: 52px; font-size: 17px; }
+.rd-cliptray__thumb { flex: none; width: 96px; max-height: 72px; object-fit: contain; background: var(--surface); border: 1px solid var(--line); border-radius: 3px; }
+.rd-cliptray__thumb--empty { display: inline-block; height: 56px; background: var(--line); }
+.rd-cliptray__text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; font-size: 17px; }
+.rd-cliptray__actions, .rd-cliptray__edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 17px; }
+.rd-cliptray__edit p { margin: 0; flex: 1 1 100%; }
+.rd-cliptray .av-button { min-height: 52px; }

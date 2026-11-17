@@ -237,6 +237,11 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         (w.case, w.expert, page, w.case),
     )
     admin.execute("insert into app.focus_settings (case_id, index_date) values (%s, '2025-01-02')", (w.case,))
+    admin.execute(  # a clip of the page's top left quarter
+        "insert into app.clips (case_id, page_id, region, image_path, sha256, width_px, height_px, created_by)"
+        " values (%s, %s, array[0, 0, 0.5, 0.5], %s, %s, 10, 10, %s)",
+        (w.case, page, f"cases/{w.case}/clips/{uuid.uuid4()}.jpg", "0" * 64, w.expert),
+    )
     admin.execute(
         "insert into app.document_parts (bundle_id, parent_document_id, document_id, part_no, media_type)"
         " values (%s, %s, %s, 1, 'application/pdf')",
@@ -283,6 +288,7 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "entry_focus_scores": 1,
         "focus_spot_checks": 1,
         "focus_settings": 1,
+        "clips": 1,
         "document_parts": 1,
         "document_scans": 1,
         "exhibits": 1,
