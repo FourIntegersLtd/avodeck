@@ -3138,6 +3138,24 @@
           },
           "region": {
             "$ref": "#/components/schemas/Region"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "enum": [
+                  0,
+                  90,
+                  180,
+                  270
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the page was turned (clockwise degrees) where the box was drawn. Left out: the page's saved turn.",
+            "title": "Turn"
           }
         },
         "required": [

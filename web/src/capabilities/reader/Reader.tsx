@@ -518,7 +518,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   }
 
   const saveClipHere = async (box: Rect, label: string) => {
-    await saveClip(caseId, pageNo, box, label);
+    await saveClip(caseId, pageNo, box, label, turn);
     clipList.reload();
   };
   const openClipFrom = (clip: Clip) => navigate(`/cases/${caseId}/read/${clip.page_no}?clip=${clip.id}`);

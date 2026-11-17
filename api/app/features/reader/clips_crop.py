@@ -1,8 +1,8 @@
 """Cutting a clip out of a page (decision 0040): server side only, pure CPU, run on a thread.
 
 The region is four fractions of the page as the expert saw it: the stored picture turned by the viewer's turn
-(`page_turns`, clockwise degrees). It is cut from a 300 dpi render of the page's own PDF when there is one (print
-sharpness), else from the stored page picture (150 dpi). Either way the page's stored rotation (`pages.rotation`,
+(clockwise degrees; the one the box was drawn in, sent with it, not the shared `page_turns` row). It is cut from a
+300 dpi render of the page's own PDF when there is one (print sharpness), else from the stored page picture (150 dpi). Either way the page's stored rotation (`pages.rotation`,
 what the pipeline straightened) and the viewer's turn are applied first, so the clip looks like what was on screen.
 The long side is held to `MAX_SIDE` pixels; the picture is a q85 JPEG whose hash is kept with the clip.
 """

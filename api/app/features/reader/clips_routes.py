@@ -1,7 +1,7 @@
 """Slice B routes: clips (decision 0040), behind the flag `clips` (404 while it is off).
 
 A clip is a picture of part of a page, cut on the server from the stored page and kept sealed for the report. The
-browser sends only where (four fractions of the page as shown) and an optional name. Clipping is not reading: it
+browser sends only where (four fractions of the page as shown), the turn the page was shown in, and an optional name. Clipping is not reading: it
 records no read and shows no suggestion. The name and the picture are never logged (rule 6). Added to the reader
 router.
 
@@ -87,6 +87,7 @@ async def add_clip(
     pdf = await _open_if_there(storage, crypto, key, case_id, page_pdf_path(case_id, page["id"]))
     picture = await _open_if_there(storage, crypto, key, case_id, page["image_path"])
     region = body.region
+    turn = body.turn if body.turn is not None else page["turn"]  # the box was drawn in this turn, whatever is saved
     try:
         clipped = await asyncio.to_thread(
             make_clip,
@@ -94,7 +95,7 @@ async def add_clip(
             page_pdf=pdf,
             picture=picture,
             stored_rotation=page["rotation"],
-            turn=page["turn"],
+            turn=turn,
         )
     except NothingToCutFrom:
         raise ApiError("conflict", "This page has no picture to clip from yet.", 409) from None
@@ -114,7 +115,7 @@ async def add_clip(
                 case_id=case_id,
                 page_id=page["id"],
                 region=region,
-                rotation=page["turn"],
+                rotation=turn,
                 label=(body.label or "").strip(),
                 sha256=clipped.sha256,
                 width_px=clipped.width,

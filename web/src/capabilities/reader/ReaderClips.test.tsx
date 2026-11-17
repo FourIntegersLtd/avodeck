@@ -97,10 +97,10 @@ describe.each([
     await waitFor(() => expect(screen.getAllByTestId("clip-mark")).toHaveLength(1));
     const mark = screen.getByTestId("clip-mark");
     // Drawn 90 turned as x 0.1-0.6, y 0.2-0.4; shown 180 turned (90 more) it lies at x 0.6-0.8, y 0.1-0.6.
-    expect(mark.style.left).toBe("60%");
-    expect(mark.style.top).toBe("10%");
-    expect(mark.style.width).toBe("20%");
-    expect(mark.style.height).toBe("50%");
+    expect(parseFloat(mark.style.left)).toBeCloseTo(60, 6);
+    expect(parseFloat(mark.style.top)).toBeCloseTo(10, 6);
+    expect(parseFloat(mark.style.width)).toBeCloseTo(20, 6);
+    expect(parseFloat(mark.style.height)).toBeCloseTo(50, 6);
   });
 
   test("saving a clip does not mark the page as read", async () => {

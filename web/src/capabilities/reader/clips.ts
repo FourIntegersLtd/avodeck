@@ -85,11 +85,12 @@ export const region = (r: Rect): Rect => ({ x0: round(r.x0), y0: round(r.y0), x1
 
 const pathOf = (caseId: string) => ({ params: { path: { case_id: caseId } } });
 
-export async function saveClip(caseId: string, pageNo: number, box: Rect, label: string): Promise<Clip> {
+/** `turn` is how the page is shown while the box is drawn (clockwise degrees); the server cuts in that turn. */
+export async function saveClip(caseId: string, pageNo: number, box: Rect, label: string, turn: number): Promise<Clip> {
   return unwrap(
     api.POST("/v1/cases/{case_id}/pages/{page_no}/clips", {
       params: { path: { case_id: caseId, page_no: pageNo } },
-      body: { region: region(box), label: label.trim() || null },
+      body: { region: region(box), label: label.trim() || null, turn: turn as 0 | 90 | 180 | 270 },
     }),
   );
 }
