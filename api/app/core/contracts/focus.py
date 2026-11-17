@@ -31,11 +31,10 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
-from app.core import flags, packs
+from app.core import packs
 from app.core.jobs import JobRegistry, registry
 
 SCORE_FOCUS = "score_focus"
-FOCUS_FILTER_FLAG = "focus_filter"
 
 
 async def queue_focus_scoring(
@@ -44,11 +43,12 @@ async def queue_focus_scoring(
     """Queue the scoring of the case's newest confirmed focus, on the caller's connection (the request's transaction).
 
     Slice C calls this when the expert confirms the issues; it cannot import the pipeline slice, which owns and
-    registers the `score_focus` kind. Returns the job id, or None when the `focus_filter` flag is off for the caller
-    or no slice has registered that kind. One job waits per case: a job still queued reads the newest version when it
+    registers the `score_focus` kind. Returns the job id, or None when no slice has registered that kind. It does not
+    read the `focus_filter` flag: callers gate on it (the confirm route answers 404 while it is off; the pipeline's
+    `enqueue_focus_scoring` checks it). One job waits per case: a job still queued reads the newest version when it
     starts, so a second request returns it; a job already running may have read an older version, so it does not
     count and a new one is queued."""
-    if SCORE_FOCUS not in jobs.kinds or not await flags.is_enabled(conn, FOCUS_FILTER_FLAG):
+    if SCORE_FOCUS not in jobs.kinds:
         return None
     await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
     cur = await conn.execute(
@@ -72,8 +72,9 @@ class FocusVersion(BaseModel):
 
 
 class AcceptedTerm(BaseModel):
-    """One accepted term. `topic_key` is None for the expert's own words; `abbreviations` and `fact_kinds` are the
-    pack topic's (empty for the expert's own words, and for a topic the pack no longer has)."""
+    """One accepted term. `origin` is as stored on `focus_terms.origin` (`pack`, `ai` or `expert`), None for a version
+    confirmed before the snapshot carried it. `topic_key` is None for the expert's own words; `abbreviations` and
+    `fact_kinds` are the pack topic's (empty for the expert's own words, and for a topic the pack no longer has)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -83,6 +84,7 @@ class AcceptedTerm(BaseModel):
     topic_key: str | None = None
     abbreviations: tuple[str, ...] = ()
     fact_kinds: tuple[str, ...] = ()
+    origin: str | None = None
 
 
 class FocusIssue(BaseModel):
@@ -147,6 +149,7 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
                 issue_id=item["issue_id"],
                 term=item["term"],
                 topic_key=item.get("pack_topic_key"),
+                origin=item.get("origin"),
                 abbreviations=tuple(topic.get("abbreviations", ())),
                 fact_kinds=tuple(topic.get("fact_kinds", ())),
             )

@@ -42,6 +42,8 @@ async def enqueue_focus_scoring(
     """Queues scoring for a case's focus; None while the `focus_filter` flag is off. The job scores the newest
     confirmed version, so a version confirmed after this call is scored too. Used by the setup slice when the expert
     confirms the issues, on the caller's connection."""
+    if not await flags.is_enabled(conn, FLAG):
+        return None
     return await queue_focus_scoring(conn, case_id, registry())
 
 
