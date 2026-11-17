@@ -31,10 +31,11 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
-from app.core import packs
+from app.core import flags, packs
 from app.core.jobs import JobRegistry, registry
 
 SCORE_FOCUS = "score_focus"
+FOCUS_FILTER_FLAG = "focus_filter"
 
 
 async def queue_focus_scoring(
@@ -43,9 +44,20 @@ async def queue_focus_scoring(
     """Queue the scoring of the case's newest confirmed focus, on the caller's connection (the request's transaction).
 
     Slice C calls this when the expert confirms the issues; it cannot import the pipeline slice, which owns and
-    registers the `score_focus` kind. Returns the job id, or None when no slice has registered that kind."""
-    if SCORE_FOCUS not in jobs.kinds:
+    registers the `score_focus` kind. Returns the job id, or None when the `focus_filter` flag is off for the caller
+    or no slice has registered that kind. One job waits per case: a job still queued reads the newest version when it
+    starts, so a second request returns it; a job already running may have read an older version, so it does not
+    count and a new one is queued."""
+    if SCORE_FOCUS not in jobs.kinds or not await flags.is_enabled(conn, FOCUS_FILTER_FLAG):
         return None
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
+    cur = await conn.execute(
+        "select id from app.jobs where case_id = %s and kind = %s and status = 'queued' order by created_at limit 1",
+        (case_id, SCORE_FOCUS),
+    )
+    waiting = await cur.fetchone()
+    if waiting is not None:
+        return uuid.UUID(str(waiting[0]))
     return await jobs.enqueue(conn, case_id, SCORE_FOCUS)
 
 

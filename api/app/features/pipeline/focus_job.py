@@ -24,7 +24,7 @@ from psycopg import AsyncConnection
 
 from app.core import flags
 from app.core.ai import embed, pii
-from app.core.contracts.focus import accepted_terms, current_focus_version
+from app.core.contracts.focus import accepted_terms, current_focus_version, queue_focus_scoring
 from app.core.jobs import JobContext
 from app.features.pipeline import focus, focus_repo, paths, repo
 from app.features.pipeline.wiring import PipelineServices, current, registry
@@ -42,24 +42,7 @@ async def enqueue_focus_scoring(
     """Queues scoring for a case's focus; None while the `focus_filter` flag is off. The job scores the newest
     confirmed version, so a version confirmed after this call is scored too. Used by the setup slice when the expert
     confirms the issues, on the caller's connection."""
-    if not await flags.is_enabled(conn, FLAG):
-        return None
-    return await _queue_once(conn, case_id)
-
-
-async def _queue_once(conn: AsyncConnection, case_id: uuid.UUID) -> uuid.UUID:
-    """The case's waiting scoring job, or a new one. A job that is waiting reads the newest version when it starts, so
-    a second request while one waits has nothing to add; a running job may have read an older version, so it does not
-    count."""
-    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
-    cur = await conn.execute(
-        "select id from app.jobs where case_id = %s and kind = %s and status = 'queued' order by created_at limit 1",
-        (case_id, SCORE_FOCUS),
-    )
-    waiting = await cur.fetchone()
-    if waiting is not None:
-        return uuid.UUID(str(waiting[0]))
-    return await registry().enqueue(conn, case_id, SCORE_FOCUS)
+    return await queue_focus_scoring(conn, case_id, registry())
 
 
 async def queue_scoring(ctx: JobContext) -> None:
@@ -69,7 +52,7 @@ async def queue_scoring(ctx: JobContext) -> None:
         async with ctx.transaction() as conn:
             if not await flags.is_enabled(conn, FLAG) or await current_focus_version(conn, ctx.case_id) is None:
                 return
-            await _queue_once(conn, ctx.case_id)
+            await queue_focus_scoring(conn, ctx.case_id, registry())
     except Exception as exc:
         log.warning("could not queue focus scoring for case %s: %s", ctx.case_id, type(exc).__name__)
 
