@@ -156,12 +156,12 @@ describe.each([
     expect(within(one).getByRole("link", { name: "Read page 47" })).toHaveAttribute("href", `/cases/${CASE_ID}/read/47?entry=${id(7)}`);
   });
 
-  test("another group is asked for by its address, and the group of pages that could not be read goes to that flow", async () => {
+  test("another group is asked for by its address, and so is the group of pages that could not be read reliably", async () => {
     const { log } = mockPiles(pack);
     renderAt(`${PATH}?pile=none`);
     expect(await screen.findByLabelText("Entry on page 15")).toBeVisible();
     expect(log.lists.some((q) => q.includes("pile=none"))).toBe(true);
-    expect(screen.getByRole("link", { name: /Could not be read reliably/ })).toHaveAttribute("href", `/cases/${CASE_ID}/read/couldnt-read`);
+    expect(screen.getByRole("link", { name: /Could not be read reliably/ })).toHaveAttribute("href", `${PATH}?pile=unreadable`);
     expect(screen.getByRole("link", { name: /Might matter/ })).toHaveAttribute("href", `${PATH}?pile=possible`);
   });
 
@@ -349,5 +349,50 @@ describe("The spot check of the not matched group", () => {
     await user.click(screen.getByRole("button", { name: "Add word" }));
     expect(await screen.findByText("Adding a word isn't available yet.")).toBeVisible();
     expect(log.answers).toHaveLength(1);
+  });
+});
+
+describe("The group of entries that could not be read reliably", () => {
+  const faint = (n: number) => entry(n, { band: "unreadable", matched: [] });
+
+  test("is listed from the server like the others, with a link to the flow for pages we couldn't read beside it", async () => {
+    const { log } = mockPiles(launchPack, { entries: { unreadable: [faint(3), faint(4)] } });
+    const { container } = renderAt(`${PATH}?pile=unreadable`);
+    expect(await screen.findByLabelText("Entry on page 13")).toBeVisible();
+    expect(screen.getByLabelText("Entry on page 14")).toBeVisible();
+    expect(log.lists.some((q) => q.includes("pile=unreadable"))).toBe(true);
+    expect(screen.getByRole("link", { name: /Could not be read reliably/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Pages we couldn't read" })).toHaveAttribute("href", `/cases/${CASE_ID}/read/couldnt-read`);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("the flow link is offered with this group only", async () => {
+    mockPiles(launchPack);
+    renderAt(PATH);
+    expect(await screen.findByLabelText("Entry on page 11")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Pages we couldn't read" })).toBeNull();
+  });
+});
+
+describe("Showing more entries", () => {
+  test("a failure shows the error words and keeps what is listed and the button", async () => {
+    mockPiles(launchPack);
+    let asked = 0;
+    server.use(
+      http.get(`${C}/entries`, ({ request }) => {
+        const query = new URL(request.url).searchParams;
+        if (query.has("cursor")) {
+          asked += 1;
+          return apiError(500, "server_error");
+        }
+        return json({ status: "ready", focus_version: 1, counts: COUNTS, terms: [], entries: [entry(1)], next_cursor: 1 });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Show more" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(asked).toBe(1);
+    expect(screen.getByLabelText("Entry on page 11")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
   });
 });
