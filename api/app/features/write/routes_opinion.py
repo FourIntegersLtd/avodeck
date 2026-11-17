@@ -26,7 +26,6 @@ from app.core.contracts.clips import ClipRef, clip_problems, known_clips
 from app.core.contracts.facts import Fact
 from app.core.contracts.opinions import TEST_TEXT_PURPOSE
 from app.core.errors import ApiError
-from app.core.flags import is_enabled
 from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
@@ -161,24 +160,18 @@ async def _check(
     case_id: uuid.UUID,
     saving: OpinionIn,
     kept: Sequence[Citation],
-    clips_on: bool = False,
 ) -> tuple[MergedPack, list[Fact]]:
     pack = await case_pack(request, conn, case_id)
     if saving.view is not None and saving.view not in {v["code"] for v in pack.opinion_views()}:
         raise invalid("view")
     facts = await citable(request, conn, case_id)
     check_citations(saving.body, saving.citation_refs, facts, kept)
-    if clips_on:
-        await _check_clips(conn, case_id, saving)
+    await _check_clips(conn, case_id, saving)
     return pack, facts
 
 
 def _saved_refs(row: dict[str, Any] | None) -> list[Citation]:
     return [] if row is None else [Citation.model_validate(c) for c in row["citation_refs"]]
-
-
-def _saved_clips(row: dict[str, Any] | None) -> list[ClipRef]:
-    return [] if row is None else [ClipRef.model_validate(c) for c in row["clip_refs"]]
 
 
 async def _relint(
@@ -285,10 +278,7 @@ async def save_opinion(
         raise await _stale(conn, crypto, current, saving)
     saving = saving.model_copy(update={"citation_refs": cleaned_quotes(saving.citation_refs)})
     kept = _saved_refs(current)
-    clips_on = await is_enabled(conn, "clips")
-    if not clips_on:  # flag off: the opinion is as it was; clips sent are ignored and the ones saved stay
-        saving = saving.model_copy(update={"clip_refs": _saved_clips(current)})
-    pack, facts = await _check(request, conn, case_id, saving, kept, clips_on)
+    pack, facts = await _check(request, conn, case_id, saving, kept)
     saving = saving.model_copy(update={"citation_refs": stamp_versions(saving.citation_refs, facts, kept)})
     try:
         async with conn.transaction():
@@ -373,9 +363,7 @@ async def restore_version(
     )
     if current["version"] != if_match:
         raise await _stale(conn, crypto, current, restoring)
-    pack, facts = await _check(
-        request, conn, case_id, restoring, restoring.citation_refs, await is_enabled(conn, "clips")
-    )
+    pack, facts = await _check(request, conn, case_id, restoring, restoring.citation_refs)
     row = await _write(conn, crypto, case_id, current["question_id"], current, restoring, restored_from=version_no)
     response.headers["ETag"] = etag(row["version"])
     return await _relint(conn, crypto, row, restoring.body, pack, facts)
