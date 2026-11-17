@@ -352,13 +352,15 @@ async def _spot_check_line(
     pile = (await focus.entry_bands(conn, case_id, version.version)).counts["none"]
     meant = await focus.spot_check_intended(conn, case_id)
     smaller = spot.drawn < meant
-    aside = smaller and spot.drawn == pile  # everything that can still be seen was looked at: the rest is set aside
+    aside = smaller and pile < meant  # fewer can be seen than the check was meant to cover: pages were set aside
     intended = counted(language, "entry", meant)
     if spot.drawn == 0:
-        if aside:
+        if smaller and pile == 0:
             return word(language, "scope_spot_all_aside", intended=intended)
         return word(language, "scope_spot_none" if smaller else "scope_spot_nothing")
-    key = "scope_spot_short" if aside else "scope_spot_whole" if spot.drawn == pile else "scope_spot"
+    # the whole pile: all that can be seen now, or all there was when a page was set aside after it was looked at
+    whole = spot.drawn == pile or (spot.drawn == meant and meant < focus.SPOT_CHECK_SAMPLE_SIZE)
+    key = "scope_spot_short" if aside else "scope_spot_whole" if whole else "scope_spot"
     line = word(
         language,
         key,

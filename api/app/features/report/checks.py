@@ -429,10 +429,15 @@ async def _review_scope_stated(i: Inputs, r: Result) -> Result:
 
 async def _spot_check_done(i: Inputs, r: Result) -> Result:
     """A sample of the records that did not match the issues was drawn for the current focus and the expert marked
-    every item in it."""
+    every item in it. A draw below its intended size while entries that can be seen are still undrawn is not finished:
+    opening the spot check draws them (a draw short only because pages are set aside is finished, and the appendix
+    says so)."""
     outcome = await focus.spot_check_outcome(i.conn, i.case_id)
+    done = outcome.done
+    if done and outcome.drawn < await focus.spot_check_intended(i.conn, i.case_id):
+        done = (await focus.entry_bands(i.conn, i.case_id)).counts["none"] <= outcome.drawn
     return r.counted(outcome.relevant + outcome.not_relevant, "entry", outcome.drawn).failing(
-        [] if outcome.done else [fix("S09", "spot_check")]
+        [] if done else [fix("S09", "spot_check")]
     )
 
 
