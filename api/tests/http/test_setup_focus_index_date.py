@@ -192,3 +192,15 @@ async def test_the_date_is_not_logged(
     await client.put(url(world, PATH), json={"index_date": "not a date"})
     printed = "\n".join(r.getMessage() for r in caplog.records)
     assert EVENT not in printed and "not a date" not in printed
+
+
+async def test_a_refused_date_is_never_echoed_back_in_the_error(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None
+) -> None:
+    client = await client_for(world["expert"])
+    future = (date.today() + timedelta(days=9)).isoformat()
+    for bad in (future, "2025-02-30", "last spring 1999"):
+        refused = await client.put(url(world, PATH), json={"index_date": bad})
+        assert refused.status_code == 422, bad
+        assert refused.json()["error"]["code"] == "invalid"
+        assert "last spring" not in refused.text and future not in refused.text and "2025-02-30" not in refused.text
