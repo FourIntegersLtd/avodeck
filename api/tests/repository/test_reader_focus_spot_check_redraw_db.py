@@ -23,7 +23,9 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_the_named_expert_can_change_the_drawn_ids_and_others_cannot(
-    api_db: Database, admin: psycopg.Connection, world: dict[str, Any]  # noqa: F811
+    api_db: Database,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
 ) -> None:
     draw = add_draw(admin, world)
     page = admin.execute("select page_id from app.record_entries where id = %s", (world["entries"][0],)).fetchone()
@@ -42,7 +44,9 @@ async def test_the_named_expert_can_change_the_drawn_ids_and_others_cannot(
 
 
 async def test_an_entry_with_an_answer_stays_drawn_and_the_seed_is_fixed(
-    api_db: Database, admin: psycopg.Connection, world: dict[str, Any]  # noqa: F811
+    api_db: Database,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
 ) -> None:
     draw = add_draw(admin, world)
     first, second = world["entries"][:2]

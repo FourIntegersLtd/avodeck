@@ -29,11 +29,53 @@ def draw_entries(ids: list[uuid.UUID], seed: int, size: int = SAMPLE_SIZE) -> li
 
 async def find(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> dict[str, Any] | None:
     cur = await conn.execute(
-        "select id, entry_ids, answers from app.focus_spot_checks where case_id = %s and focus_version_id = %s",
+        "select id, entry_ids, answers, seed from app.focus_spot_checks where case_id = %s and focus_version_id = %s",
         (case_id, focus_version_id),
     )
     row = await cur.fetchone()
-    return None if row is None else {"id": row[0], "entry_ids": list(row[1]), "answers": dict(row[2])}
+    return None if row is None else {"id": row[0], "entry_ids": list(row[1]), "answers": dict(row[2]), "seed": row[3]}
+
+
+async def keep_drawable(
+    conn: AsyncConnection, case_id: uuid.UUID, draw: dict[str, Any], none_pile: list[uuid.UUID]
+) -> dict[str, Any]:
+    """Make the stored draw hold only entries that exist and can be read, so the expert can always finish.
+
+    A drawn entry without an answer that is gone (its page was cut again) or whose page is set aside is replaced by
+    another entry of the pile not drawn yet, by the same seeded method; when the pile has none left the draw shrinks.
+    An entry that has an answer stays drawn, with its answer (the report counts it). Returns the draw as it now is."""
+    ids: list[uuid.UUID] = draw["entry_ids"]
+    live = await live_ids(conn, case_id, ids)
+    dead = [i for i in ids if i not in live and str(i) not in draw["answers"]]
+    if not dead:
+        return draw
+    taken = set(ids)
+    picks = draw_entries([i for i in none_pile if i not in taken], int(draw["seed"]), len(dead))
+    kept = [i for i in ids if i not in dead] + picks
+    cur = await conn.execute(
+        "update app.focus_spot_checks set entry_ids = %s,"
+        " answered_at = case when cardinality(%s::uuid[]) = (select count(*) from jsonb_object_keys(answers))"
+        " then coalesce(answered_at, now()) else answered_at end"
+        " where id = %s and entry_ids = %s",
+        (kept, kept, draw["id"], ids),
+    )
+    if cur.rowcount == 1:
+        return {**draw, "entry_ids": kept}
+    cur = await conn.execute(  # someone else got there first, or this person may not change the draw
+        "select id, entry_ids, answers, seed from app.focus_spot_checks where id = %s", (draw["id"],)
+    )
+    row = await cur.fetchone()
+    return draw if row is None else {"id": row[0], "entry_ids": list(row[1]), "answers": dict(row[2]), "seed": row[3]}
+
+
+async def live_ids(conn: AsyncConnection, case_id: uuid.UUID, entry_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Those of `entry_ids` that still exist and whose page is not set aside."""
+    cur = await conn.execute(
+        "select e.id from app.record_entries e join app.pages p on p.id = e.page_id"
+        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and e.id = any(%s) and not p.quarantined",
+        (case_id, entry_ids),
+    )
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def create(
@@ -63,7 +105,7 @@ async def entries(
         " exists (select 1 from app.page_reads r where r.page_id = p.id and r.person_id = %s)"
         " from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s)"
-        " and e.id = any(%s)"
+        " and e.id = any(%s) and not p.quarantined"
         " order by p.bundle_page_no, e.first_n",
         (person_id, case_id, entry_ids),
     )

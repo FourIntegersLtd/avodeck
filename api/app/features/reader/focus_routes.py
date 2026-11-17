@@ -14,7 +14,7 @@ from fastapi import Depends, Query
 from psycopg.errors import CheckViolation
 
 from app.core.auth.access import CaseAccess, require_case_access
-from app.core.contracts.focus import accepted_terms, entry_bands, scoring_status
+from app.core.contracts.focus import EntryBands, accepted_terms, entry_bands, scoring_status
 from app.core.contracts.pipeline import EntryPointMissing
 from app.core.errors import ApiError
 from app.core.flags import require_flag
@@ -165,6 +165,8 @@ async def _spot_view(
         return FocusSpotCheckOut(drawn=False, answered=False, focus_version=version, entries=[])
     answers: dict[str, str] = draw["answers"]
     rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"], person_id)
+    listed = {r["id"] for r in rows}
+    waiting_for_a_replacement = any(i not in listed and str(i) not in answers for i in draw["entry_ids"])
     entries = [
         SpotEntry(
             id=r["id"],
@@ -178,16 +180,28 @@ async def _spot_view(
         for r in rows
     ]
     return FocusSpotCheckOut(
-        drawn=True, answered=all(e.answer is not None for e in entries), focus_version=version, entries=entries
+        drawn=True,
+        answered=not waiting_for_a_replacement and all(e.answer is not None for e in entries),
+        focus_version=version,
+        entries=entries,
     )
+
+
+async def _current_draw(conn: DbConn, case_id: uuid.UUID, bands: EntryBands) -> dict[str, Any] | None:
+    """The version's draw with any entry that is gone or set aside replaced (so the screen and the report agree)."""
+    if bands.focus_version_id is None:
+        return None
+    draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)
+    if draw is None:
+        return None
+    none_pile = [r.entry_id for r in bands.rows if r.band == "none"]
+    return await focus_spot_check.keep_drawable(conn, case_id, draw, none_pile)
 
 
 @router.get("/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged)
 async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn, scope: CurrentScope) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
-    draw = (
-        None if bands.focus_version_id is None else await focus_spot_check.find(conn, case_id, bands.focus_version_id)
-    )
+    draw = await _current_draw(conn, case_id, bands)
     return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
@@ -205,6 +219,7 @@ async def draw_spot_check(
         none_pile = [r.entry_id for r in bands.rows if r.band == "none"]
         await focus_spot_check.create(conn, case_id, bands.focus_version_id, scope.person_id, none_pile)
         draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)
+    draw = await _current_draw(conn, case_id, bands)
     return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
@@ -213,9 +228,7 @@ async def answer_spot_check(
     case_id: uuid.UUID, entry_id: uuid.UUID, body: SpotAnswerIn, access: SpotCheck, conn: DbConn, scope: CurrentScope
 ) -> SpotAnswerOut:
     bands = await entry_bands(conn, case_id)
-    draw = (
-        None if bands.focus_version_id is None else await focus_spot_check.find(conn, case_id, bands.focus_version_id)
-    )
+    draw = await _current_draw(conn, case_id, bands)
     if draw is None or entry_id not in draw["entry_ids"]:
         raise _not_found()
     given = draw["answers"].get(str(entry_id))

@@ -66,7 +66,10 @@ async def finish(client: Any, admin: psycopg.Connection, w: dict[str, Any], view
 
 
 async def test_a_drawn_entry_that_is_gone_is_replaced_and_the_expert_can_finish(
-    client_for: Any, admin: psycopg.Connection, api_db: Database, world: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    api_db: Database,
+    world: dict[str, Any],  # noqa: F811
 ) -> None:
     client = await client_for(world["expert"])
     first = (await client.post(url(world))).json()
@@ -91,7 +94,10 @@ async def test_a_drawn_entry_that_is_gone_is_replaced_and_the_expert_can_finish(
 
 
 async def test_the_draw_shrinks_when_the_pile_has_nothing_left_to_draw(
-    client_for: Any, admin: psycopg.Connection, api_db: Database, world: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    api_db: Database,
+    world: dict[str, Any],  # noqa: F811
 ) -> None:
     client = await client_for(world["expert"])
     drawn = [e["id"] for e in (await client.post(url(world))).json()["entries"]]
@@ -109,7 +115,10 @@ async def test_the_draw_shrinks_when_the_pile_has_nothing_left_to_draw(
 
 
 async def test_an_answered_entry_that_is_gone_keeps_its_answer_and_is_not_replaced(
-    client_for: Any, admin: psycopg.Connection, api_db: Database, world: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    api_db: Database,
+    world: dict[str, Any],  # noqa: F811
 ) -> None:
     client = await client_for(world["expert"])
     drawn = [e["id"] for e in (await client.post(url(world))).json()["entries"]]
@@ -126,7 +135,10 @@ async def test_an_answered_entry_that_is_gone_keeps_its_answer_and_is_not_replac
 
 
 async def test_a_drawn_entry_whose_page_is_set_aside_is_replaced_like_one_that_is_gone(
-    client_for: Any, admin: psycopg.Connection, api_db: Database, world: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    api_db: Database,
+    world: dict[str, Any],  # noqa: F811
 ) -> None:
     client = await client_for(world["expert"])
     drawn = [e["id"] for e in (await client.post(url(world))).json()["entries"]]
@@ -145,7 +157,9 @@ async def test_a_drawn_entry_whose_page_is_set_aside_is_replaced_like_one_that_i
 
 
 async def test_someone_who_cannot_answer_is_not_shown_a_finished_check_while_a_replacement_is_due(
-    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]  # noqa: F811
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
 ) -> None:
     expert = await client_for(world["expert"])
     drawn = [e["id"] for e in (await expert.post(url(world))).json()["entries"]]
