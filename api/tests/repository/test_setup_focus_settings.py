@@ -38,6 +38,7 @@ def test_one_nullable_date_per_case(admin: psycopg.Connection) -> None:
     ).fetchall()
     assert rows == [
         ("case_id", "uuid", "NO"),
+        ("created_at", "timestamp with time zone", "NO"),
         ("index_date", "date", "YES"),
         ("updated_at", "timestamp with time zone", "NO"),
     ]

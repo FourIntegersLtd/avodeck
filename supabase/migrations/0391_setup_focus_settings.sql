@@ -13,6 +13,7 @@ set role app_migrator;
 create table app.focus_settings (
   case_id uuid primary key references app.cases (id) on delete cascade,
   index_date date,
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 

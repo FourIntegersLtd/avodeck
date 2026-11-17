@@ -1404,5 +1404,5 @@ Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | Field | In plain words |
 |---|---|
 | index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only to put nearer records first; nothing is hidden |
-| updated_at | When it last changed |
+| created_at / updated_at | When the date was first given and when it last changed |
 It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.
