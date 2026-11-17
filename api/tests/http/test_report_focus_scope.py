@@ -861,3 +861,81 @@ async def test_the_contract_says_the_intended_size_counting_entries_on_pages_set
 
     spot = await focus_contract.spot_check_outcome(aconn, world.case)
     assert (await focus_contract.spot_check_intended(aconn, world.case), spot.drawn, spot.done) == (5, 4, False)
+
+
+@pytest.mark.usefixtures("flag_on")
+@pytest.mark.parametrize("drawn", [0, 2], ids=["empty_draw", "short_draw"])
+async def test_a_draw_that_can_still_be_topped_up_is_not_a_finished_spot_check(
+    drawn: int,
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    pile = score_none_pile(admin, world.case, version, world.pages[0], 3)  # three entries that can all be seen
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"] * drawn, entries=pile[:drawn])
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    problems = failed(run)
+    assert set(problems) == {"spot_check_done"}  # opening the spot check draws the entries that are still missing
+    assert problems["spot_check_done"]["fix"] == {"screen": "S09", "item": "spot_check"}
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_a_whole_pile_looked_at_before_one_of_its_pages_was_set_aside_is_not_called_a_random_sample(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    live = score_none_pile(admin, world.case, version, world.pages[0], 2)
+    gone = set_aside_pile(seed, admin, world, version, 1)  # looked at, then its page was set aside
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"] * 3, entries=[*live, *gone])
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert failed(run) == {}
+    assert (await appendix(client_for, world))[2] == (
+        "I looked at the whole pile of 3 entries that did not match my issues. "
+        "I marked 0 as relevant and 3 as not relevant."
+    )
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_a_shrunk_draw_that_keeps_an_answered_entry_on_a_set_aside_page_still_names_the_pages_set_aside(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    live = score_none_pile(admin, world.case, version, world.pages[0], 2)
+    gone = set_aside_pile(seed, admin, world, version, 2)  # a pile of 4; one of the two set aside had an answer
+    draw_sample(
+        admin, world.case, version, world.expert, ["relevant", "not_relevant", "not_relevant"], entries=[gone[0], *live]
+    )
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert failed(run) == {}
+    assert (await appendix(client_for, world))[2] == (
+        "I looked at 3 entries from the records that did not match my issues. "
+        "I marked 1 as relevant and 2 as not relevant. "
+        "This check was smaller than intended: it was meant to cover 4 entries, "
+        "and the others are on pages that were set aside."
+    )
