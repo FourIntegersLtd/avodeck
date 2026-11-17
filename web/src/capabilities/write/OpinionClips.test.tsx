@@ -177,6 +177,62 @@ test("pictures are made from what FastAPI sends, and their object URLs are revok
   });
 });
 
+describe("a clip made in the reader in another tab", () => {
+  const onList = async (label: string) => within(await screen.findByRole("region", { name: "Clips" })).findByText(label);
+  const setVisibility = (state: "visible" | "hidden") =>
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  afterEach(() => setVisibility("visible"));
+
+  test("appears when the tab becomes visible again, without a reload", async () => {
+    const all = [clip(CLIP_1, 118, "Blood test")];
+    const { asked } = setup("launch", { clips: all, opinion: { body: "One paragraph." } });
+    renderAt(url);
+    await onList("Blood test");
+    expect(asked.lists).toBe(1);
+    all.push(clip(CLIP_2, 40, "Letter"));
+    setVisibility("hidden");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(asked.lists).toBe(1); // going away asks nothing
+    setVisibility("visible");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(await onList("Letter")).toBeInTheDocument();
+    expect(asked.lists).toBe(2);
+  });
+
+  test("appears when the window gets focus back", async () => {
+    const all = [clip(CLIP_1, 118, "Blood test")];
+    const { asked } = setup("launch", { clips: all, opinion: { body: "One paragraph." } });
+    renderAt(url);
+    await onList("Blood test");
+    all.push(clip(CLIP_2, 40, "Letter"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await onList("Letter")).toBeInTheDocument();
+    expect(asked.lists).toBe(2);
+  });
+
+  test("a list that cannot be fetched on return leaves the clips already shown", async () => {
+    const all = [clip(CLIP_1, 118, "Blood test")];
+    setup("launch", { clips: all, opinion: { body: "One paragraph." } });
+    renderAt(url);
+    await onList("Blood test");
+    server.use(http.get("/v1/cases/:caseId/clips", () => apiError(500, "internal")));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByText("Blood test")).toBeInTheDocument();
+  });
+
+  test("nothing is asked on return when the flag is off, or after the screen has gone", async () => {
+    const { asked } = setup("launch", { flag: false, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: "One paragraph." } });
+    const { unmount } = renderAt(url);
+    await screen.findByLabelText(M["write.opinion.editor"]!);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(asked.lists).toBe(0);
+    unmount();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(asked.lists).toBe(0);
+  });
+});
+
 test("a save the server refuses over a clip says so in plain words and stops, naming nothing from the text", async () => {
   const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
   saveStub(sent, record, () => apiError(409, "clip_unknown", { clip: 1 }) as unknown as Response);
