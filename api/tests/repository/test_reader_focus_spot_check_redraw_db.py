@@ -31,6 +31,7 @@ async def test_the_named_expert_can_change_the_drawn_ids_and_others_cannot(
     page = admin.execute("select page_id from app.record_entries where id = %s", (world["entries"][0],)).fetchone()
     assert page is not None
     fresh = add_entry(admin, world["case"], page[0], 9)
+    admin.execute("delete from app.record_entries where id = %s", (world["entries"][1],))  # the entry to replace is gone
     new_ids = [world["entries"][0], fresh]
     for person in ("assistant", "viewer", "stranger"):
         async with api_db.request(scope_for(world[person])) as conn:
