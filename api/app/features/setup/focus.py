@@ -68,6 +68,14 @@ def page_of(word_ids: list[str]) -> int | None:
     return int(match.group(1)) if match else None
 
 
+async def lock_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """Issues take their number one at a time per case (a lock held to the end of the transaction), so an add from a
+    double tap or a second tab, or one while the letter job saves issues, never picks a number another has."""
+    await conn.execute(
+        "select pg_advisory_xact_lock(hashtextextended('focus_issue_number:' || %s::text, 0))", (case_id,)
+    )
+
+
 async def add_pack_terms(
     conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, pack: MergedPack, wording: str
 ) -> int:

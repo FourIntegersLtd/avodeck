@@ -40,7 +40,7 @@ from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
-from app.features.setup import ai_tasks
+from app.features.setup import ai_tasks, focus
 from app.features.setup.letter import Found, Letter, checked_items, own_label, short_title
 from app.features.setup.services import current
 
@@ -298,6 +298,7 @@ async def _issues_in_play(
 async def _save_issues(conn: AsyncConnection, case_id: uuid.UUID, issues: list[Found]) -> None:
     """Insert the issues not on the case yet as suggested. Their pack words are added when the expert confirms
     the issue or its wording (routes_focus), not here."""
+    await focus.lock_numbering(conn, case_id)
     known = await _known(conn, "focus_issues", case_id)
     number = await _next_number(conn, "focus_issues", case_id)
     for found in issues:

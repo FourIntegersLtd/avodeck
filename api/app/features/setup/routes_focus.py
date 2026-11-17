@@ -220,6 +220,7 @@ async def add_issue(
     case_id: uuid.UUID, body: NewIssue, access: Confirm, _on: On, request: Request, response: Response, conn: DbConn
 ) -> FocusIssueOut:
     pack = await _pack(request, conn, case_id)
+    await focus.lock_numbering(conn, case_id)
     cur = await conn.execute(
         "insert into app.focus_issues (case_id, number, text_verbatim, source_word_ids, origin, status)"
         " values (%s, (select coalesce(max(number), 0) + 1 from app.focus_issues where case_id = %s), %s, '{}',"
