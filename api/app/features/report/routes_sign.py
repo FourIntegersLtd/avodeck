@@ -111,6 +111,14 @@ async def _signed_name(conn: Any, case_id: uuid.UUID, kind: str, language: str) 
     return word(language, "supplementary" if kind == "supplementary" else "report", n=n)
 
 
+async def _scope_unchanged(
+    conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
+) -> None:
+    """What the "What I reviewed" appendix claims must be true as it is sealed: the reading checks run again."""
+    if await scope_problems(conn, case_id, pack, crypto, reads, version_id):
+        raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
+
+
 @router.post("/cases/{case_id}/report/sign", response_model=SignedOut)
 async def sign_report(
     case_id: uuid.UUID,
@@ -135,9 +143,12 @@ async def sign_report(
     if row is None:
         raise conflict("not_built", "Build the report first.")
     await _final_check_gate(conn, case_id, version_id)
-    # What the "What I reviewed" appendix claims must be true now, as it is sealed: the reading checks run again.
-    if await scope_problems(conn, case_id, pack, crypto, reads, version_id):
-        raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
+    # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
+    # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
+    # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and
+    # page-read writes (reader) do not take it, so the reading checks run once more just before the seal.
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
+    await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
     if await citation_problems(conn, case_id, reads) or await standing_problems(conn, case_id, crypto, reads):
         raise conflict("citation_problems", "A cited fact has changed since the final check.")
     cur = await conn.execute(
@@ -190,6 +201,7 @@ async def sign_report(
             (case_id, version_id, snap_kind, sealed, sha256(plain)),
         )
     name = await _signed_name(conn, case_id, kind, pack.language)
+    await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
     cur = await conn.execute(
         "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
         " sha256 = %s where id = %s returning locked_at, sha256",
