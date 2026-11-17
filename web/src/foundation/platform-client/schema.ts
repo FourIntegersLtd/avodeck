@@ -8056,10 +8056,20 @@ export interface components {
             answered: boolean;
             /** Drawn */
             drawn: boolean;
+            /**
+             * Drawn Size
+             * @default 0
+             */
+            drawn_size: number;
             /** Entries */
             entries: components["schemas"]["SpotEntry"][];
             /** Focus Version */
             focus_version: number | null;
+            /**
+             * Intended Size
+             * @default 0
+             */
+            intended_size: number;
         };
         /** FocusSuggestedOut */
         FocusSuggestedOut: {
@@ -12500,10 +12510,20 @@ export interface components {
             answered: boolean;
             /** Drawn */
             drawn: boolean;
+            /**
+             * Drawn Size
+             * @default 0
+             */
+            drawn_size: number;
             /** Entries */
             entries: components["schemas"]["SpotEntry"][];
             /** Focus Version */
             focus_version: number | null;
+            /**
+             * Intended Size
+             * @default 0
+             */
+            intended_size: number;
             /** Offer Add Word */
             offer_add_word: boolean;
         };

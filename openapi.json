@@ -6731,6 +6731,11 @@
             "title": "Drawn",
             "type": "boolean"
           },
+          "drawn_size": {
+            "default": 0,
+            "title": "Drawn Size",
+            "type": "integer"
+          },
           "entries": {
             "items": {
               "$ref": "#/components/schemas/SpotEntry"
@@ -6748,6 +6753,11 @@
               }
             ],
             "title": "Focus Version"
+          },
+          "intended_size": {
+            "default": 0,
+            "title": "Intended Size",
+            "type": "integer"
           }
         },
         "required": [
@@ -18940,6 +18950,11 @@
             "title": "Drawn",
             "type": "boolean"
           },
+          "drawn_size": {
+            "default": 0,
+            "title": "Drawn Size",
+            "type": "integer"
+          },
           "entries": {
             "items": {
               "$ref": "#/components/schemas/SpotEntry"
@@ -18957,6 +18972,11 @@
               }
             ],
             "title": "Focus Version"
+          },
+          "intended_size": {
+            "default": 0,
+            "title": "Intended Size",
+            "type": "integer"
           },
           "offer_add_word": {
             "title": "Offer Add Word",
