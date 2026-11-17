@@ -238,7 +238,8 @@ async def _write(
         else:
             await cur.execute(
                 "update app.opinions set body = %(body)s, citation_refs = %(refs)s, clip_refs = %(clips)s,"
-                " view = %(view)s, provisional = %(provisional)s, test_text = %(test_text)s, restored_from = %(restored_from)s"
+                " view = %(view)s, provisional = %(provisional)s, test_text = %(test_text)s,"
+                " restored_from = %(restored_from)s"
                 " where id = %(id)s returning *",
                 {**values, "id": current["id"]},
             )

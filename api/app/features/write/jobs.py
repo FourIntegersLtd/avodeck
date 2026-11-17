@@ -162,7 +162,9 @@ async def _relevant(
     if not refs:
         return
     body = (await services.case_crypto().decrypt(conn, ctx.case_id, bytes(opinion[0]), purpose=BODY)).decode()
-    text = "\n".join([f"draft\t{' '.join(without_clip_lines(body).split())}", *(_fact_line(r, f) for r, f in refs.items())])
+    text = "\n".join(
+        [f"draft\t{' '.join(without_clip_lines(body).split())}", *(_fact_line(r, f) for r, f in refs.items())]
+    )
     task = ai_tasks.t14b(pack, list(refs))
     names = await services.party_names().case_names(conn, ctx.case_id)
     births = await services.birth_dates().dates_of_birth(conn, ctx.case_id)

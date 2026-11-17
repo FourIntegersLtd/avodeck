@@ -91,7 +91,9 @@ async def test_clips_are_saved_with_the_text_and_read_back_everywhere_it_is_read
     client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
 ) -> None:
     client = await client_for(world.expert)
-    saved = await save(client, world, '"0"', payload(clip_refs=refs(*clips, caption="The drug list")[:1] + refs(clips[1])))
+    saved = await save(
+        client, world, '"0"', payload(clip_refs=refs(*clips, caption="The drug list")[:1] + refs(clips[1]))
+    )
     assert saved.status_code == 200, saved.text
     want = [{"clip_id": str(clips[0]), "caption": "The drug list"}, {"clip_id": str(clips[1])}]
     assert saved.json()["body"] == BODY and saved.json()["clip_refs"] == want
@@ -109,7 +111,9 @@ async def test_an_opinion_with_no_clips_returns_an_empty_list(
     assert saved.status_code == 200 and saved.json()["clip_refs"] == []
 
 
-async def test_a_clip_placed_twice_is_allowed(client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]) -> None:
+async def test_a_clip_placed_twice_is_allowed(
+    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
+) -> None:
     client = await client_for(world.expert)
     saved = await save(client, world, '"0"', payload("A.\n[[clip:1]]\nB.\n[[clip:2]]", refs(clips[0], clips[0])))
     assert saved.status_code == 200, saved.text
@@ -151,7 +155,14 @@ async def test_a_removed_clip_can_still_be_placed(
     ],
 )
 async def test_markers_and_refs_that_disagree_are_refused_409_clip_markers(
-    client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID], body: str, count: int, reason: str, marker: int
+    client_for: ClientFor,
+    world: World,
+    flag: uuid.UUID,
+    clips: list[uuid.UUID],
+    body: str,
+    count: int,
+    reason: str,
+    marker: int,
 ) -> None:
     client = await client_for(world.expert)
     refused = await save(client, world, '"0"', payload(body, refs(*clips[:count])))
@@ -174,9 +185,13 @@ async def test_a_version_keeps_the_clips_it_was_saved_with_and_restoring_brings_
         (2, []),
         (1, [str(c) for c in clips]),
     ]
-    restored = await client.post(world.url(f"opinions/{opinion}/versions/1/restore"), headers={"If-Match": second.headers["ETag"]})
+    restored = await client.post(
+        world.url(f"opinions/{opinion}/versions/1/restore"), headers={"If-Match": second.headers["ETag"]}
+    )
     assert restored.status_code == 200, restored.text
-    assert restored.json()["body"] == BODY and [r["clip_id"] for r in restored.json()["clip_refs"]] == [str(c) for c in clips]
+    assert restored.json()["body"] == BODY and [r["clip_id"] for r in restored.json()["clip_refs"]] == [
+        str(c) for c in clips
+    ]
     listed = (await client.get(world.url(f"opinions/{opinion}/versions"))).json()["versions"]
     assert [(v["version_no"], v["clip_refs"]) for v in listed] == [(3, refs(*clips)), (2, []), (1, refs(*clips))]
 
@@ -226,9 +241,13 @@ async def test_citing_is_unchanged_by_clip_markers_in_the_text(
     assert saved.status_code == 200, saved.text
     assert [c["fact_id"] for c in saved.json()["citation_refs"]] == [str(world.verified)]
     etag = saved.headers["ETag"]
-    unknown = await save(client, world, etag, payload(body.replace("[[cite:1]]", "[[cite:2]]"), refs(*clips), citation_refs=[cite]))
+    unknown = await save(
+        client, world, etag, payload(body.replace("[[cite:1]]", "[[cite:2]]"), refs(*clips), citation_refs=[cite])
+    )
     assert unknown.status_code == 422 and unknown.json()["error"]["reason"] == "unknown_marker"
-    unused = await save(client, world, etag, payload(body.replace("[[cite:1]]", ""), refs(*clips), citation_refs=[cite]))
+    unused = await save(
+        client, world, etag, payload(body.replace("[[cite:1]]", ""), refs(*clips), citation_refs=[cite])
+    )
     assert unused.status_code == 422 and unused.json()["error"]["reason"] == "unused_citation"
     bad_quote = {**cite, "quote_verbatim": "words that are not in the fact"}
     wrong = await save(client, world, etag, payload(body, refs(*clips), citation_refs=[bad_quote]))
@@ -239,6 +258,10 @@ async def test_the_pattern_check_does_not_read_a_clip_marker_as_a_fact(
     client_for: ClientFor, world: World, flag: uuid.UUID, clips: list[uuid.UUID]
 ) -> None:
     client = await client_for(world.expert)
-    saved = await save(client, world, '"0"', payload("Plain words.\n[[clip:1]]\nSeen on 3 June.\n[[clip:2]]\nEnd.", refs(*clips)))
+    saved = await save(
+        client, world, '"0"', payload("Plain words.\n[[clip:1]]\nSeen on 3 June.\n[[clip:2]]\nEnd.", refs(*clips))
+    )
     assert saved.status_code == 200, saved.text
-    assert [(i["sentence_index"], i["type"], i["words"]) for i in saved.json()["lint"]] == [(1, "uncited_fact", "3 June")]
+    assert [(i["sentence_index"], i["type"], i["words"]) for i in saved.json()["lint"]] == [
+        (1, "uncited_fact", "3 June")
+    ]

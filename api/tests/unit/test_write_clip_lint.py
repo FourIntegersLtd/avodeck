@@ -15,7 +15,9 @@ BODY = "She came in on 15 May 2024 [[cite:1]].\n[[clip:12]]\nThe plan was sensib
 
 def test_a_clip_marker_line_is_not_a_sentence_and_its_number_is_not_a_fact() -> None:
     assert sentences(BODY) == ["She came in on 15 May 2024 [[cite:1]].", "The plan was sensible.", "Obviously."]
-    assert [(i.sentence_index, i.type, i.words) for i in lint(BODY, ["obviously"])] == [(2, "loaded_language", "Obviously")]
+    assert [(i.sentence_index, i.type, i.words) for i in lint(BODY, ["obviously"])] == [
+        (2, "loaded_language", "Obviously")
+    ]
 
 
 def test_the_checks_are_the_same_with_or_without_the_clip_lines() -> None:
