@@ -136,11 +136,18 @@ async def _current(
 
 async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: OpinionIn) -> None:
     """Clips (decision 0040): the markers and `clip_refs` agree (409 `clip_markers`, naming the `reason` and the
-    `marker`), and every ref is a clip of this case, removed ones included (409 `clip_unknown`, naming only its
+    `marker` of the first problem, and `problems` listing every one as `{code, marker}`, the shape the report slice
+    answers), and every ref is a clip of this case, removed ones included (409 `clip_unknown`, naming only its
     position in the list). Never the text or an id."""
-    for problem in clip_problems(saving.body, saving.clip_refs)[:1]:
+    problems = clip_problems(saving.body, saving.clip_refs)
+    if problems:
         raise ApiError(
-            "clip_markers", "The pictures in the text do not match.", 409, reason=problem.code, marker=problem.marker
+            "clip_markers",
+            "The pictures in the text do not match.",
+            409,
+            reason=problems[0].code,
+            marker=problems[0].marker,
+            problems=[p.model_dump() for p in problems],
         )
     known = await known_clips(conn, case_id, [r.clip_id for r in saving.clip_refs])
     for position, ref in enumerate(saving.clip_refs, start=1):

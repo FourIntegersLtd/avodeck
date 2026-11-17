@@ -86,8 +86,21 @@ export function prune(body: string, refs: Citation[]): { body: string; refs: Cit
   };
 }
 
-/** The plain words for a clip the server refused: which one (by its place in the list), and what to do. */
+const CLIP_PROBLEMS = {
+  not_alone: "opinion.clip_problem.not_alone",
+  unknown_marker: "opinion.clip_problem.unknown_marker",
+  numbering: "opinion.clip_problem.numbering",
+  unused_ref: "opinion.clip_problem.unused_ref",
+} as const;
+
+/** The plain words for a clip the server refused: which one (by its place in the list), and what to do. When the
+ * server lists the problems, each one is said on its own; otherwise the general words. */
 function clipRefusal(err: ApiError): string {
+  const listed = Array.isArray(err.extra.problems) ? (err.extra.problems as { code?: unknown; marker?: unknown }[]) : [];
+  const said = listed
+    .filter((p): p is { code: keyof typeof CLIP_PROBLEMS; marker?: unknown } => typeof p.code === "string" && p.code in CLIP_PROBLEMS)
+    .map((p) => w(CLIP_PROBLEMS[p.code], { number: Number(p.marker ?? 0) }));
+  if (said.length > 0) return [...new Set(said)].join(" ");
   return w("opinion.clip_refused", { number: Number(err.extra.clip ?? err.extra.marker ?? 0) });
 }
 

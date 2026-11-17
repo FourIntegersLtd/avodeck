@@ -177,6 +177,62 @@ test("pictures are made from what FastAPI sends, and their object URLs are revok
   });
 });
 
+describe("a clip made in the reader in another tab", () => {
+  const onList = async (label: string) => within(await screen.findByRole("region", { name: "Clips" })).findByText(label);
+  const setVisibility = (state: "visible" | "hidden") =>
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  afterEach(() => setVisibility("visible"));
+
+  test("appears when the tab becomes visible again, without a reload", async () => {
+    const all = [clip(CLIP_1, 118, "Blood test")];
+    const { asked } = setup("launch", { clips: all, opinion: { body: "One paragraph." } });
+    renderAt(url);
+    await onList("Blood test");
+    expect(asked.lists).toBe(1);
+    all.push(clip(CLIP_2, 40, "Letter"));
+    setVisibility("hidden");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(asked.lists).toBe(1); // going away asks nothing
+    setVisibility("visible");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(await onList("Letter")).toBeInTheDocument();
+    expect(asked.lists).toBe(2);
+  });
+
+  test("appears when the window gets focus back", async () => {
+    const all = [clip(CLIP_1, 118, "Blood test")];
+    const { asked } = setup("launch", { clips: all, opinion: { body: "One paragraph." } });
+    renderAt(url);
+    await onList("Blood test");
+    all.push(clip(CLIP_2, 40, "Letter"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await onList("Letter")).toBeInTheDocument();
+    expect(asked.lists).toBe(2);
+  });
+
+  test("a list that cannot be fetched on return leaves the clips already shown", async () => {
+    const all = [clip(CLIP_1, 118, "Blood test")];
+    setup("launch", { clips: all, opinion: { body: "One paragraph." } });
+    renderAt(url);
+    await onList("Blood test");
+    server.use(http.get("/v1/cases/:caseId/clips", () => apiError(500, "internal")));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByText("Blood test")).toBeInTheDocument();
+  });
+
+  test("nothing is asked on return when the flag is off, or after the screen has gone", async () => {
+    const { asked } = setup("launch", { flag: false, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: "One paragraph." } });
+    const { unmount } = renderAt(url);
+    await screen.findByLabelText(M["write.opinion.editor"]!);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(asked.lists).toBe(0);
+    unmount();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(asked.lists).toBe(0);
+  });
+});
+
 test("a save the server refuses over a clip says so in plain words and stops, naming nothing from the text", async () => {
   const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
   saveStub(sent, record, () => apiError(409, "clip_unknown", { clip: 1 }) as unknown as Response);
@@ -190,6 +246,45 @@ test("a save the server refuses over a clip says so in plain words and stops, na
   expect(await screen.findByText(M["write.opinion.clip_refused"]!.replace("{{number}}", "1"))).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
   expect(sent).toHaveLength(1); // not tried again until the text changes
+});
+
+test("a save refused because the clips and the text disagree says what is wrong for each problem listed, in plain words", async () => {
+  const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
+  const problems = [
+    { code: "not_alone", marker: 1 },
+    { code: "unknown_marker", marker: 3 },
+    { code: "numbering", marker: 2 },
+    { code: "unused_ref", marker: 4 },
+  ];
+  saveStub(sent, record, () => apiError(409, "clip_markers", { reason: "not_alone", marker: 1, problems }) as unknown as Response);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  renderAt(url);
+  await screen.findByRole("figure");
+  const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
+  fireEvent.change(boxes[0]!, { target: { value: "First paragraph, changed." } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  const first = M["write.opinion.clip_problem.not_alone"]!.replace("{{number}}", "1");
+  const alert = await screen.findByText((content) => content.includes(first));
+  for (const { code, marker } of problems) {
+    expect(alert.textContent).toContain(M[`write.opinion.clip_problem.${code}`]!.replace("{{number}}", String(marker)));
+  }
+  expect(alert.textContent).not.toContain(M["write.opinion.clip_refused"]!.replace("{{number}}", "1"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
+  expect(sent).toHaveLength(1);
+});
+
+test("a clip_markers refusal with no list of problems still gets the general words", async () => {
+  const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
+  saveStub(sent, record, () => apiError(409, "clip_markers", { reason: "numbering", marker: 2 }) as unknown as Response);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  renderAt(url);
+  await screen.findByRole("figure");
+  const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
+  fireEvent.change(boxes[0]!, { target: { value: "First paragraph, changed." } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(await screen.findByText(M["write.opinion.clip_refused"]!.replace("{{number}}", "2"))).toBeInTheDocument();
 });
 
 test("the screen shows the checks for the words only: a clip line never appears as a flagged sentence", async () => {
