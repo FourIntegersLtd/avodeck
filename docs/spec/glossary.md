@@ -65,5 +65,6 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | How Avodeck was used | AI-use statement, AI disclosure |
 | Clip (a picture of part of a page that you saved) | Snapshot, crop, screenshot, excerpt, region |
 | Clips (the list of your clips) | Clip tray, snippet list, saved regions |
+| Figure (a clip printed in your report, numbered) | Exhibit, image, plate |
 
 **Rules:** short sentences; one main action per screen; say what happens next; never blame the user; no technical codes on screen.
