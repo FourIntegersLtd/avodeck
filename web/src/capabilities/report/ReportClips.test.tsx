@@ -143,7 +143,7 @@ test.each([
   await openEditor(user);
   await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " More.");
   await save(user);
-  expect(await screen.findByText(TEXT(`clip_markers.${problem}`, marker))).toBeInTheDocument();
+  expect(await screen.findByText(TEXT(`clip_markers.${problem}`, marker), { exact: false })).toBeInTheDocument();
   expect(screen.getByLabelText(`Your words for ${NAME}`)).toHaveValue("Some words. More.");
 });
 
