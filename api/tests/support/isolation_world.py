@@ -24,7 +24,7 @@ from tests.support.seed import Seed
 ORG_ROLES = ("owner", "admin", "expert", "assistant", "viewer")
 # Flags in front of the staff-only routes (`routes_support.py` custody transfers; `core/routes/support.py` job resume
 # and requeue) and of the focused-review routes (`features/reader/focus_routes.py`, decision 0039: 404 while off).
-SUPPORT_FLAGS = ("support_custody_transfer", "support_job_resume", "support_job_requeue", "focus_filter", "clips")
+SUPPORT_FLAGS = ("support_custody_transfer", "support_job_resume", "support_job_requeue", "focus_filter")
 
 
 @dataclass(frozen=True)
@@ -266,7 +266,7 @@ def build_isolation_world(admin: psycopg.Connection, seed: Seed) -> IsolationWor
     seed.support_staff(staff)
     # The staff routes sit behind a feature flag that answers 404 while it is off. With the flag on for everyone
     # who is tested, a 404 for a non-staff person can only come from the staff check.
-    # The issues in play (`focus_filter`) and the clips (`clips`) answer 404 while the flag is off, so both are on too.
+    # The issues in play (`focus_filter`) answer 404 while the flag is off, so it is on too.
     for person in (*victim.people.values(), *attacker.people.values(), outsider, staff):
         for key in SUPPORT_FLAGS:
             seed.flag(key, "person", person)
