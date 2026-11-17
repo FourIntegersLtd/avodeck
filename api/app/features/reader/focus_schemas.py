@@ -70,6 +70,10 @@ class FocusSpotCheckOut(BaseModel):
     answered: bool
     focus_version: int | None
     entries: list[SpotEntry]
+    # Set once there is a draw: how many entries it is meant to hold and how many it holds (what the report counts).
+    # `drawn_size` below `intended_size` means the check is smaller than intended (pages set aside).
+    intended_size: int = 0
+    drawn_size: int = 0
 
 
 class SpotAnswerIn(BaseModel):

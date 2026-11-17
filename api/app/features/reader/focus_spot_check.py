@@ -43,19 +43,23 @@ async def keep_drawable(
 
     A drawn entry without an answer that is gone (its page was cut again) or whose page is set aside is replaced by
     another entry of the pile not drawn yet, by the same seeded method; when the pile has none left the draw shrinks.
-    An entry that has an answer stays drawn, with its answer (the report counts it). Returns the draw as it now is."""
+    A draw shorter than the sample (it shrank, and entries became readable again) is topped up the same way, and is
+    then no longer finished while the new entries have no answer. An entry that has an answer stays drawn, with its
+    answer (the report counts it). `none_pile` is the live pile (pages not set aside). Returns the draw as it now is."""
     ids: list[uuid.UUID] = draw["entry_ids"]
     live = await live_ids(conn, case_id, ids)
     dead = [i for i in ids if i not in live and str(i) not in draw["answers"]]
-    if not dead:
-        return draw
+    short = max(0, SAMPLE_SIZE - len(ids))
     taken = set(ids)
-    picks = draw_entries([i for i in none_pile if i not in taken], int(draw["seed"]), len(dead))
+    pool = [i for i in none_pile if i not in taken]
+    if not dead and not (short and pool):
+        return draw
+    picks = draw_entries(pool, int(draw["seed"]), len(dead) + short)
     kept = [i for i in ids if i not in dead] + picks
     cur = await conn.execute(
         "update app.focus_spot_checks set entry_ids = %s,"
         " answered_at = case when cardinality(%s::uuid[]) = (select count(*) from jsonb_object_keys(answers))"
-        " then coalesce(answered_at, now()) else answered_at end"
+        " then coalesce(answered_at, now()) end"
         " where id = %s and entry_ids = %s",
         (kept, kept, draw["id"], ids),
     )
@@ -66,6 +70,19 @@ async def keep_drawable(
     )
     row = await cur.fetchone()
     return draw if row is None else {"id": row[0], "entry_ids": list(row[1]), "answers": dict(row[2]), "seed": row[3]}
+
+
+async def intended_size(conn: AsyncConnection, case_id: uuid.UUID, version: int | None) -> int:
+    """How many entries the draw is meant to hold: the sample size, or the whole pile when it is smaller. The pile
+    counts entries on pages that are set aside, so a draw cut short by setting pages aside still reads as short."""
+    cur = await conn.execute(
+        "select count(*) from app.entry_focus_scores s join app.focus_versions v on v.id = s.focus_version_id"
+        " join app.record_entries e on e.id = s.entry_id"
+        " where s.case_id = %s and v.version = %s and s.band = 'none'",
+        (case_id, version),
+    )
+    row = await cur.fetchone()
+    return min(SAMPLE_SIZE, int(row[0]) if row else 0)
 
 
 async def live_ids(conn: AsyncConnection, case_id: uuid.UUID, entry_ids: list[uuid.UUID]) -> set[uuid.UUID]:
