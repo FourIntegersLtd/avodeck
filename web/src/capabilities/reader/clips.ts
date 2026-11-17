@@ -1,7 +1,8 @@
 // Clips (decision 0040): a picture of part of a page, cut on the server and kept for the report. This file holds the
 // geometry of the box the expert draws (all in fractions 0 to 1 of the page as shown, whatever the zoom or turn), the
 // calls to the server, and the picture of a clip for other screens. The server cuts; the browser only says where.
-import { api, unwrap, type Schemas } from "../../foundation/platform-client";
+import { useEffect } from "react";
+import { api, onSignedOut, unwrap, type Schemas } from "../../foundation/platform-client";
 import { useResource } from "../../foundation/lib/useResource";
 
 export type Clip = Schemas["ClipOut"];
@@ -85,11 +86,12 @@ export const region = (r: Rect): Rect => ({ x0: round(r.x0), y0: round(r.y0), x1
 
 const pathOf = (caseId: string) => ({ params: { path: { case_id: caseId } } });
 
-export async function saveClip(caseId: string, pageNo: number, box: Rect, label: string): Promise<Clip> {
+/** `turn` is how the page is shown while the box is drawn (clockwise degrees); the server cuts in that turn. */
+export async function saveClip(caseId: string, pageNo: number, box: Rect, label: string, turn: number): Promise<Clip> {
   return unwrap(
     api.POST("/v1/cases/{case_id}/pages/{page_no}/clips", {
       params: { path: { case_id: caseId, page_no: pageNo } },
-      body: { region: region(box), label: label.trim() || null },
+      body: { region: region(box), label: label.trim() || null, turn: turn as 0 | 90 | 180 | 270 },
     }),
   );
 }
@@ -105,7 +107,21 @@ export async function removeClip(caseId: string, clipId: string): Promise<void> 
 /** The case's clips, newest first; nothing is asked of the server while the flag is off. */
 export function useClips(caseId: string, on: boolean) {
   const found = useResource(() => (on ? unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId))).then((r) => r.clips) : Promise.resolve([] as Clip[])), [caseId, on]);
-  return { clips: found.data ?? [], reload: found.reload, loading: found.loading, error: found.error };
+  // Another tab or a colleague may have changed the list: ask again when this window is looked at again (events, no timer).
+  const { reload } = found;
+  useEffect(() => {
+    if (!on) return;
+    const again = () => {
+      if (document.visibilityState !== "hidden") reload();
+    };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [on, reload]);
+  return { clips: found.data ?? [], reload, loading: found.loading, error: found.error };
 }
 
 // A clip's picture for any screen (the tray, a figure in the report): the bytes FastAPI streams become an object URL,
@@ -130,3 +146,6 @@ export function forgetClipImages() {
   for (const url of pictures.values()) url.then((made) => URL.revokeObjectURL(made)).catch(() => undefined);
   pictures.clear();
 }
+
+// A session that ends leaves no patient's picture in memory behind it.
+onSignedOut(forgetClipImages);

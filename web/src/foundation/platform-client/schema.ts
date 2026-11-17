@@ -6736,6 +6736,11 @@ export interface components {
             /** Label */
             label?: string | null;
             region: components["schemas"]["Region"];
+            /**
+             * Turn
+             * @description How the page was turned (clockwise degrees) where the box was drawn. Left out: the page's saved turn.
+             */
+            turn?: (0 | 90 | 180 | 270) | null;
         };
         /** ClipList */
         ClipList: {

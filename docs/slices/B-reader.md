@@ -146,5 +146,6 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 - [x] Table `clips` (0235) with purge order (9015); sealed picture under `cases/{case_id}/clips/`; only the name and `removed_at` change.
 - [x] Five routes (above), the server-side cut at 300 dpi from the page PDF (else the stored picture), respecting rotation, JPEG q85, long side at most 3600 px.
 - [x] Screen 09: the Clip button, the drawing layer in page fractions (drag, or click two corners, 8 handles, arrow nudge, Shift and arrow resize, Escape), the tray (open with the box outlined, rename, remove) and faint boxes on the page. Other screens fetch a clip's picture with `clipImage(caseId, clipId)` in `web/src/capabilities/reader/clips.ts`.
+- [x] The cut uses the turn the expert saw (`turn` in the request, stored as `rotation`); an oversize or bomb picture is "nothing to cut from"; one PDFium lock (`app.core.pdf.PDFIUM_LOCK`) for the API process; the image route fails closed (404, F143); the tray refetches on focus and visibility; pictures are let go on leaving the case and on sign-out.
 - [ ] No `clips.changed` server-sent event: the case has no event stream yet.
 - [ ] Placing a clip in the report is slice F's.

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
+import { unwrap } from "../../foundation/platform-client";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetView } from "./viewer";
 import { forgetClipImages } from "./clips";
@@ -12,15 +13,33 @@ import { CASE_ID } from "./testData";
 import { mockReader, withPointerEvents } from "./testing";
 import "./index";
 
-beforeEach(() => {
+beforeEach(async () => {
   withPointerEvents();
   forgetPages();
   forgetView();
   forgetClipImages();
+  await Promise.resolve(); // the release of the last test's pictures settles before this test's mock is counted
+  await Promise.resolve();
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:clip"), revokeObjectURL: vi.fn() }));
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 0, top: 0, width: 1000, height: 2000, right: 1000, bottom: 2000, x: 0, y: 0, toJSON: () => ({}) }));
 });
 afterEach(() => vi.restoreAllMocks());
+
+/** Every picture gets its own object URL, so a clip picture's release can be told from the page's. */
+function uniqueUrls() {
+  let n = 0;
+  vi.mocked(URL.createObjectURL).mockImplementation(() => `blob:picture-${++n}`);
+}
+
+/** The object URL of the first clip picture on the tray, once it has arrived. */
+async function thumbUrl(): Promise<string> {
+  let url = "";
+  await waitFor(() => {
+    url = screen.getByRole("img", { name: "Clip from page 118" }).getAttribute("src") ?? "";
+    expect(url).not.toBe("");
+  });
+  return url;
+}
 
 const PATH = `/cases/${CASE_ID}/read/118`;
 const clip = (n: number, page: number, label = ""): Schemas["ClipOut"] => ({
@@ -75,10 +94,85 @@ describe.each([
     await user.type(screen.getByRole("textbox", { name: "Name (optional)" }), "Blood test");
     await user.click(screen.getByRole("button", { name: "Save clip" }));
     await waitFor(() => expect(api.clipPosts).toHaveLength(1));
-    expect(api.clipPosts[0]).toEqual({ page: 118, body: { region: { x0: 0.1, y0: 0.2, x1: 0.6, y1: 0.4 }, label: "Blood test" } });
+    expect(api.clipPosts[0]).toEqual({ page: 118, body: { region: { x0: 0.1, y0: 0.2, x1: 0.6, y1: 0.4 }, label: "Blood test", turn: 0 } });
     const tray = await screen.findByRole("region", { name: "Clips" });
     expect(await within(tray).findByText("Blood test")).toBeInTheDocument();
     expect(screen.getByTestId("clip-surface")).toBeInTheDocument(); // still ready for the next clip
+  });
+
+  test("a clip is saved with the turn the page is shown in, not the one last saved for the page", async () => {
+    const api = mockReader(pack, { flags: { clips: true } });
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Turn page" }));
+    await user.click(await screen.findByRole("button", { name: "Clip" }));
+    const surface = screen.getByTestId("clip-surface");
+    fireEvent.pointerDown(surface, { clientX: 100, clientY: 400, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(surface, { clientX: 600, clientY: 800, pointerId: 1 });
+    fireEvent.pointerUp(surface, { clientX: 600, clientY: 800, pointerId: 1 });
+    await user.click(screen.getByRole("button", { name: "Save clip" }));
+    await waitFor(() => expect(api.clipPosts).toHaveLength(1));
+    expect(api.clipPosts[0]!.body.turn).toBe(90);
+    await user.click(screen.getByRole("button", { name: "Turn page" })); // and turned again later: the mark follows the page
+    await waitFor(() => expect(screen.getAllByTestId("clip-mark")).toHaveLength(1));
+    const mark = screen.getByTestId("clip-mark");
+    // Drawn 90 turned as x 0.1-0.6, y 0.2-0.4; shown 180 turned (90 more) it lies at x 0.6-0.8, y 0.1-0.6.
+    expect(parseFloat(mark.style.left)).toBeCloseTo(60, 6);
+    expect(parseFloat(mark.style.top)).toBeCloseTo(10, 6);
+    expect(parseFloat(mark.style.width)).toBeCloseTo(20, 6);
+    expect(parseFloat(mark.style.height)).toBeCloseTo(50, 6);
+  });
+
+  test("leaving the case releases the clip pictures", async () => {
+    uniqueUrls();
+    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    const { unmount } = renderAt(PATH);
+    const url = await thumbUrl();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(url);
+    unmount();
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(url));
+  });
+
+  test("the session ending releases the clip pictures", async () => {
+    uniqueUrls();
+    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    renderAt(PATH);
+    const url = await thumbUrl();
+    const ended = { response: new Response(null, { status: 401 }), error: { error: { code: "session_expired" } } };
+    await unwrap(Promise.resolve(ended)).catch(() => undefined);
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(url));
+  });
+
+  test("the tray asks for the list again when the window gets focus back", async () => {
+    const api = mockReader(pack, { flags: { clips: true } });
+    renderAt(PATH);
+    await screen.findByRole("region", { name: "Clips" });
+    const before = api.clipLists;
+    fireEvent.focus(window);
+    await waitFor(() => expect(api.clipLists).toBe(before + 1));
+  });
+
+  test("the tray asks again when the tab becomes visible, and not when it is hidden", async () => {
+    const api = mockReader(pack, { flags: { clips: true } });
+    renderAt(PATH);
+    await screen.findByRole("region", { name: "Clips" });
+    const before = api.clipLists;
+    const state = vi.spyOn(document, "visibilityState", "get");
+    state.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    state.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(api.clipLists).toBe(before + 1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.clipLists).toBe(before + 1);
+  });
+
+  test("with the flag off, coming back to the window asks nothing", async () => {
+    const api = mockReader(pack, {});
+    renderAt(PATH);
+    await screen.findByRole("toolbar", { name: "Page view" });
+    fireEvent.focus(window);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.clipLists).toBe(0);
   });
 
   test("saving a clip does not mark the page as read", async () => {
@@ -117,15 +211,29 @@ describe.each([
   test("opening a clip from another page goes to that page", async () => {
     mockReader(pack, { flags: { clips: true }, clips: [clip(2, 40, "Letter")] });
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Open page 40: Letter" }));
+    await user.click(await screen.findByRole("button", { name: "p.40 Letter, open page" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Go to page" })).toHaveValue("40"));
   });
 
   test("opening a clip on this page outlines it", async () => {
     mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Open page 118: Blood test" }));
+    await user.click(await screen.findByRole("button", { name: "p.118 Blood test, open page" }));
     await waitFor(() => expect(screen.getByTestId("clip-mark")).toHaveClass("rd-clipmark--open"));
+  });
+
+  test("each clip's open button has a name that contains the words shown on it (label in name)", async () => {
+    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test"), clip(2, 40)] });
+    renderAt(PATH);
+    const tray = await screen.findByRole("region", { name: "Clips" });
+    const buttons = await within(tray).findAllByRole("button", { name: /open page$/ });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      const shown = (button.querySelector(".rd-cliptray__text")?.textContent ?? "").replace(/\s+/g, " ").trim();
+      expect(shown).not.toBe("");
+      expect(button.getAttribute("aria-label")).toContain(shown.replace(/^(p\.\d+)/, "$1 "));
+    }
+    expect(within(tray).getByRole("button", { name: "p.40 Untitled clip, open page" })).toBeInTheDocument();
   });
 
   test("a clip can be renamed", async () => {

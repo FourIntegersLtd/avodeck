@@ -323,8 +323,8 @@ const WORDS = {
   "clips.tray_empty": "No clips yet. Press Clip to keep part of a page.",
   "clips.thumb_alt": "Clip from page {{page}}",
   "clips.unnamed": "Untitled clip",
-  "clips.open": "Open page {{page}}",
-  "clips.open_named": "Open page {{page}}: {{name}}",
+  // The name starts with the words shown on the button (page, then the name) so it also holds up for voice control.
+  "clips.open": "{{ref}} {{name}}, open page",
   "clips.rename": "Rename",
   "clips.rename_named": "Rename {{name}}",
   "clips.rename_unnamed": "Rename the clip from page {{page}}",

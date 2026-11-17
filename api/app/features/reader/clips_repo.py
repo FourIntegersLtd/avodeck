@@ -129,11 +129,14 @@ async def listing(
     return await _unsealed(conn, crypto, case_id, await cur.fetchall())
 
 
-async def picture_path(conn: AsyncConnection, case_id: uuid.UUID, clip_id: uuid.UUID) -> str | None:
-    """Where the clip's picture is (also for a removed clip: a figure already placed still needs it)."""
-    cur = await conn.execute("select image_path from app.clips where case_id = %s and id = %s", (case_id, clip_id))
+async def picture_of(conn: AsyncConnection, case_id: uuid.UUID, clip_id: uuid.UUID) -> tuple[str, str] | None:
+    """Where the clip's picture is and the hash it must have (also for a removed clip: a figure already placed still
+    needs it)."""
+    cur = await conn.execute(
+        "select image_path, sha256 from app.clips where case_id = %s and id = %s", (case_id, clip_id)
+    )
     row = await cur.fetchone()
-    return row[0] if row else None
+    return (row[0], row[1]) if row else None
 
 
 async def rename(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, clip_id: uuid.UUID, label: str) -> bool:

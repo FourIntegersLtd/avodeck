@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -34,6 +35,12 @@ class ClipIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     region: Region
     label: str | None = Field(default=None, max_length=LABEL_MAX)
+    turn: Literal[0, 90, 180, 270] | None = Field(
+        default=None,
+        description=(
+            "How the page was turned (clockwise degrees) where the box was drawn. Left out: the page's saved turn."
+        ),
+    )
 
 
 class ClipRename(BaseModel):
