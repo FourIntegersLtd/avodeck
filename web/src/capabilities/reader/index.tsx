@@ -11,12 +11,14 @@ const unreadable = ({ caseId }: { caseId: string }) => `/cases/${caseId}/read/co
 
 registerScreen("S09", read);
 registerScreen("S10", unreadable);
+registerScreen("S09c", ({ caseId }: { caseId: string }) => `/cases/${caseId}/read/piles`);
 registerScreen("reader", read);
 registerScreen("couldnt_read", unreadable);
 
 export const readerCaseRoutes: RouteObject[] = [
   { path: "read", ...lazyScreen(() => import("./Reader"), ({ Reader }) => <Reader />), handle: { screen: "reader" } },
   { path: "read/transcript", ...lazyScreen(() => import("./TranscriptRead"), ({ TranscriptRead }) => <TranscriptRead />), handle: { screen: "reader" } },
+  { path: "read/piles", ...lazyScreen(() => import("./Piles"), ({ Piles }) => <Piles />), handle: { screen: "reader" } },
   { path: "read/:pageNo", ...lazyScreen(() => import("./Reader"), ({ Reader }) => <Reader />), handle: { screen: "reader" } },
   { path: "read/couldnt-read", ...lazyScreen(() => import("./CouldntRead"), ({ CouldntRead }) => <CouldntRead />), handle: { screen: "couldnt_read" } },
 ];

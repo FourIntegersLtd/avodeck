@@ -111,6 +111,8 @@ A focus version is written from the issues that are confirmed or edited (`POST /
 
 Every issue and word change is audited with ids only (`focus.issue_changed`, `focus.term_changed`; no wording). A term is a search word, never a fact, and is never cited.
 
+Sorting status shown by the reader: scoring -> ready, or partial while some entries have no score for the current version (they sit in the group "Not sorted yet" until the next scoring pass), or failed.
+
 ## Spot check item (`focus_spot_checks.marked`; planned, decision 0039, flag `focus_filter`)
 
 | From → to | Trigger | Guard |
@@ -276,6 +278,10 @@ unchecked → matches / wrong_page / wrong_value / not_on_page / contradicted (w
 
 ## Session (`sessions`)
 `aal1` (password only) → `aal2` (authenticator code entered) → revoked. Since ADR 0025 a session lives at `aal1` until the first risky action: every ordinary route works, and step-up routes, the support console and support grants answer 403 `mfa_required` (`mfa_enrolled` false: set up the authenticator; true: enter a code). Enrolling and verifying from `aal1` move it to `aal2` with `mfa_verified_at` now; `aal2` with the code more than 10 minutes old answers step-up routes 403 `step_up_required`. A recovery code signs in at `aal1` with the authenticator removed. Revoked is final: signed out, signed out everywhere, idle (30 minutes), too old (12 hours) or password reset. Entering a code again keeps `aal2` and restarts the 10-minute step-up window; the cookie changes each time.
+
+## Focus spot check (`focus_spot_checks.answered_at`)
+
+open (`answered_at` empty) -> answered (every drawn entry has an answer; `answered_at` set). One draw for each case and focus version, made by the named expert (`focus.spot_check`); asking again shows the same draw. An answer (relevant or not relevant) is never changed or removed, and a draw is never changed; the database refuses both (migration 0231). A draw with no entries to look at is answered at once. A new focus version has a new draw.
 
 ## Deferred work (`deferred_work.status`)
 Pending → done (delivered), failed (the 8th failed try) or expired (past `expires_at`, never sent). Every move is made by a database function and drops the sealed contents; done, failed and expired are final and the row is deleted a week later. A failed try keeps it pending with the next try after 30 seconds doubling to an hour.

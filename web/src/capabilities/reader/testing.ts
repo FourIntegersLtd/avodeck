@@ -32,6 +32,10 @@ export interface ReaderApi {
   noteSaves: Array<{ page: number; body: Record<string, unknown> }>;
   /** Every request for another reading (`POST /pages/{n}/second-reading`), with its query string. */
   secondReadingAsks: Array<{ page: number; query: string }>;
+  /** Every "I've read this" sent for an entry (`POST /entries/{id}/read`), in order. */
+  entryReads: Array<{ id: string; body: { dwell_seconds: number } }>;
+  /** Every request for the groups (`GET /entries`), as its query string. */
+  entryLists: string[];
   read: boolean;
   verifyStatus?: number;
   verifyCode?: string;
@@ -78,6 +82,16 @@ export interface ReaderOpts {
   needsCheck?: boolean;
   /** What another reading answers once asked for (default: queued). */
   secondReading?: Schemas["SecondReadingOut"];
+  /** The feature flags the server says are on for this person (default none: the focused-review work ships off). */
+  flags?: Record<string, boolean>;
+  /** The words the expert chose, as the groups list them (default none). */
+  terms?: Array<{ id: string; term: string }>;
+  /** Holds the answer to "I've read this" for an entry until it is called (to test the screen while it waits). */
+  holdEntryRead?: Promise<void>;
+  /** Holds the full-size picture until it is called (to test the screen before the picture is shown). */
+  holdImage?: Promise<void>;
+  /** The entry read is refused with this status and code (default: it works). */
+  entryReadRefused?: { status: number; code: string };
 }
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
@@ -102,6 +116,8 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     searches: [],
     noteSaves: [],
     secondReadingAsks: [],
+    entryReads: [],
+    entryLists: [],
     facts: opts.facts ?? [fact(1), fact(2)],
     read: opts.alreadyRead ?? false,
   };
@@ -114,6 +130,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   signedIn({ pack });
   server.use(
     http.get(c, () => json(theCase())),
+    http.get("/v1/feature-flags", () => json({ flags: opts.flags ?? {} })),
     http.post(`${c}/pages/:n/second-reading`, ({ params, request }) => {
       api.secondReadingAsks.push({ page: Number(params.n), query: new URL(request.url).search });
       asked = true;
@@ -156,8 +173,9 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json(kept);
     }),
     http.get(`${c}/progress`, () => json(opts.progress ?? { read: 3, total: 10, seconds_left: 300 })),
-    http.get(`${c}/pages/:n/image`, ({ request }) => {
+    http.get(`${c}/pages/:n/image`, async ({ request }) => {
       if (new URL(request.url).searchParams.get("size") === "small") api.smallImages += 1;
+      else await opts.holdImage;
       return new HttpResponse(JPEG, { headers: { "Content-Type": "image/jpeg" } });
     }),
     http.put(`${c}/pages/:n/turn`, async ({ params, request }) => {
@@ -200,6 +218,18 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       api.reads.push({ page: Number(params.n), body: (await request.json()) as { dwell_seconds: number } });
       api.read = true;
       return json({ page_no: Number(params.n), read: true, first_read_at: "2026-10-18T10:00:00Z" });
+    }),
+    http.get(`${c}/entries`, ({ request }) => {
+      api.entryLists.push(new URL(request.url).searchParams.toString());
+      const counts = { match: 0, possible: 0, always: 0, unreadable: 0, none: 0, unsorted: 0 };
+      return json({ status: "ready", focus_version: 1, counts, terms: opts.terms ?? [], entries: [], next_cursor: null });
+    }),
+    http.post(`${c}/entries/:id/read`, async ({ params, request }) => {
+      api.entryReads.push({ id: String(params.id), body: (await request.json()) as { dwell_seconds: number } });
+      await opts.holdEntryRead;
+      if (opts.entryReadRefused) return apiError(opts.entryReadRefused.status, opts.entryReadRefused.code);
+      api.read = true;
+      return json({ entry_id: params.id, pages_read: [pageNo], read: true });
     }),
     http.post(`${c}/facts/:id/verify`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;

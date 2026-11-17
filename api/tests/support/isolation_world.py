@@ -23,8 +23,8 @@ from tests.support.seed import Seed
 
 ORG_ROLES = ("owner", "admin", "expert", "assistant", "viewer")
 # Flags in front of the staff-only routes (`routes_support.py` custody transfers; `core/routes/support.py` job resume
-# and requeue).
-SUPPORT_FLAGS = ("support_custody_transfer", "support_job_resume", "support_job_requeue")
+# and requeue) and of the focused-review routes (`features/reader/focus_routes.py`, decision 0039: 404 while off).
+SUPPORT_FLAGS = ("support_custody_transfer", "support_job_resume", "support_job_requeue", "focus_filter")
 
 
 @dataclass(frozen=True)
@@ -113,6 +113,7 @@ KINDS_SOUGHT: dict[str, str] = {
     "instruction_version": "select id from app.instruction_versions where case_id = %(case)s limit 1",
     "focus_issue": "select id from app.focus_issues where case_id = %(case)s limit 1",
     "focus_term": "select id from app.focus_terms where case_id = %(case)s limit 1",
+    "entry": f"select id from app.record_entries where bundle_id = {_bundle(uuid.UUID(int=0))} order by created_at limit 1",  # noqa: E501
 }
 
 # Plain-text columns that can carry a name or a label; each gets the marker. Many of these rows are locked by a
