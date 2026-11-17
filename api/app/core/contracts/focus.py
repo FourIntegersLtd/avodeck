@@ -50,16 +50,15 @@ async def queue_focus_scoring(
     read the `focus_filter` flag: callers gate on it (the confirm route answers 404 while it is off; the pipeline's
     `enqueue_focus_scoring` checks it). One job waits per case: a job still queued reads the newest version when it
     starts, so a second request returns it; a job already running may have read an older version, so it does not
-    count and a new one is queued."""
+    count and a new one is queued. The reused job's row is locked (`app.lock_queued_job`, migration 0084) until the
+    request commits, so the worker's claim (a plain `update ... where status = 'queued'`, which waits on a row lock)
+    starts only after the new version is visible and its handler reads it."""
     if SCORE_FOCUS not in jobs.kinds:
         return None
     await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
-    cur = await conn.execute(
-        "select id from app.jobs where case_id = %s and kind = %s and status = 'queued' order by created_at limit 1",
-        (case_id, SCORE_FOCUS),
-    )
+    cur = await conn.execute("select app.lock_queued_job(%s, %s)", (case_id, SCORE_FOCUS))
     waiting = await cur.fetchone()
-    if waiting is not None:
+    if waiting is not None and waiting[0] is not None:
         return uuid.UUID(str(waiting[0]))
     return await jobs.enqueue(conn, case_id, SCORE_FOCUS)
 
@@ -75,9 +74,10 @@ class FocusVersion(BaseModel):
 
 
 class AcceptedTerm(BaseModel):
-    """One accepted term. `origin` is as stored on `focus_terms.origin` (`pack`, `ai` or `expert`), None for a version
-    confirmed before the snapshot carried it. `topic_key` is None for the expert's own words; `abbreviations` and
-    `fact_kinds` are the pack topic's (empty for the expert's own words, and for a topic the pack no longer has)."""
+    """One accepted term. `origin` is `pack`, `ai` or `expert` as stored on `focus_terms.origin`: the snapshot's own
+    value, else (a version confirmed before the snapshot carried it) the term row's, else None. `topic_key` is None
+    for the expert's own words; `abbreviations` and `fact_kinds` are the pack topic's (empty for the expert's own
+    words, and for a topic the pack no longer has)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -143,8 +143,17 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
     if row is None:
         return []
     topics = await _topics_for_case(conn, case_id)
+    items = row[0].get("terms", [])
+    stored: dict[str, str] = {}
+    if any("origin" not in item for item in items):
+        # A version confirmed before the snapshot carried each term's origin: read it from the term row, if it remains.
+        cur = await conn.execute(
+            "select id::text, origin from app.focus_terms where case_id = %s and id = any(%s)",
+            (case_id, [uuid.UUID(str(item["id"])) for item in items if "origin" not in item]),
+        )
+        stored = {str(r[0]): str(r[1]) for r in await cur.fetchall()}
     found: list[AcceptedTerm] = []
-    for item in row[0].get("terms", []):
+    for item in items:
         topic = topics.get(item.get("pack_topic_key") or "", {})
         found.append(
             AcceptedTerm(
@@ -152,7 +161,7 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
                 issue_id=item["issue_id"],
                 term=item["term"],
                 topic_key=item.get("pack_topic_key"),
-                origin=item.get("origin"),
+                origin=item.get("origin") or stored.get(str(item["id"])),
                 abbreviations=tuple(topic.get("abbreviations", ())),
                 fact_kinds=tuple(topic.get("fact_kinds", ())),
             )
