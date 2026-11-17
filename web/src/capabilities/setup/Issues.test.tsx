@@ -262,7 +262,7 @@ describe("the date of the event the case is about", () => {
     const field = await screen.findByLabelText("Date of the event the case is about");
     expect(field).toHaveValue("2024-02-19");
     expect(field).toHaveAttribute("type", "date");
-    expect(screen.getByText("Optional. If you give it, we put records from around that date first. Nothing is hidden.")).toBeInTheDocument();
+    expect(screen.getByText("Optional. If you give a date, records from the days around it are always shown to you. Nothing is hidden.")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/index|incident window/i);
     expect(await axeViolations(container)).toEqual([]);
   });
@@ -289,6 +289,39 @@ describe("the date of the event the case is about", () => {
     await user.clear(screen.getByLabelText("Date of the event the case is about"));
     await user.click(screen.getByRole("button", { name: "Save the date" }));
     await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }, { index_date: null }]));
+  });
+
+  test("shows a different saved date after a reload, but never replaces what is being typed", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    server.use(
+      http.patch("/v1/cases/:caseId/focus/terms/:id", () => {
+        nowFocus({ index_date: "2024-03-01" }); // changed elsewhere since the page was loaded
+        return HttpResponse.json(focusTerm({ ticked: false, status: "removed", version: 2 }), { headers: { etag: '"2"' } });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    expect(field).toHaveValue("2024-02-19");
+    await user.click(within(await screen.findByRole("article", { name: "Issue 1" })).getByRole("checkbox", { name: "anaemia" }));
+    await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-03-01"));
+    expect(screen.getByRole("button", { name: "Save the date" })).toBeDisabled();
+  });
+
+  test("a reload that brings the same saved date leaves what is being typed alone", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    server.use(
+      http.patch("/v1/cases/:caseId/focus/terms/:id", () => {
+        nowFocus({ index_date: "2024-02-19", issues: [focusIssue({ terms: [focusTerm({ ticked: false, status: "removed", version: 2 })] })] });
+        return HttpResponse.json(focusTerm({ ticked: false, status: "removed", version: 2 }), { headers: { etag: '"2"' } });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    await user.clear(field);
+    await user.type(field, "2024-02-20");
+    await user.click(within(await screen.findByRole("article", { name: "Issue 1" })).getByRole("checkbox", { name: "anaemia" }));
+    await waitFor(() => expect(screen.getByText("1 issue · 0 words ticked")).toBeInTheDocument());
+    expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-20");
   });
 
   test("a date in the future shows a plain message and keeps what was typed", async () => {
