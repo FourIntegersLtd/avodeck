@@ -860,4 +860,4 @@ async def test_the_contract_says_the_intended_size_counting_entries_on_pages_set
     draw_sample(admin, world.case, version, world.expert, [None] * 4, entries=live)
 
     spot = await focus_contract.spot_check_outcome(aconn, world.case)
-    assert (spot.intended, spot.drawn, spot.done) == (5, 4, False)
+    assert (await focus_contract.spot_check_intended(aconn, world.case), spot.drawn, spot.done) == (5, 4, False)
