@@ -102,10 +102,10 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `opinion_lint_checks` | E | Named expert's lint request | One per opinion | Replaced on each lint request; stale once the text is saved again | Deleted with its opinion |
 | `report_versions` | F (table and lock trigger: Foundation) | Named expert builds, signs, serves | Many per case | Locked after signing (database refuses changes, 409 `locked`); withdrawn never deleted | Case deletion only |
 | `report_snapshots` | F | System at signing (F; G for a supplementary report or answers) | Several per signed version | Never change | Case deletion |
-| `report_paragraphs` | F | System at build | Many | Locked with the version | Case deletion |
+| `report_paragraphs` | F | System at build (includes the generated `review_scope` appendix when the focus is confirmed, flag `focus_filter`) | Many | Locked with the version | Case deletion |
 | `citations` | F | System at build from opinions | Many | Snapshot of the fact; "changed since cited" check | Case deletion |
 | `report_servings` | F | Named expert | One per recipient | Never edited; corrections are new rows | Case deletion |
-| `final_check_runs` | F | System | Many | Append only | Case deletion |
+| `final_check_runs` | F | System | Many | Append only; with a confirmed focus the results hold `review_scope_stated` and `spot_check_done` in place of `all_pages_read` | Case deletion |
 | `spot_checks` | F | Named expert sends; colleague answers | Many | Link expires after 7 days; five wrong codes lock it; answers kept once | Case deletion |
 | `spot_check_address_tries` | F | System (the colleague's signed-out routes) | One per address | Tries counted in a 15-minute window; over 20 refused (429) | Deleted a day after its window starts |
 | `report_settings` | F | Named expert or helper (`report.build`) | One per case | Editable | Case deletion |
