@@ -15,7 +15,9 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-SAMPLE_SIZE = 5
+from app.core.contracts.focus import SPOT_CHECK_SAMPLE_SIZE
+
+SAMPLE_SIZE = SPOT_CHECK_SAMPLE_SIZE
 
 
 def draw_entries(ids: list[uuid.UUID], seed: int, size: int = SAMPLE_SIZE) -> list[uuid.UUID]:

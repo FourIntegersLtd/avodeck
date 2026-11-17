@@ -18,6 +18,7 @@ from fastapi import FastAPI
 
 from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
+from app.core.contracts import focus as focus_contract
 from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
@@ -759,3 +760,182 @@ async def test_another_persons_entry_read_or_opening_does_not_count_for_the_expe
     text = await appendix(client_for, world)
     assert "Pages not opened: 3-4" in text  # page 3 was not read in this setup
     assert not any(t.startswith("Pages opened but not read") for t in text)
+
+
+def set_aside_pile(seed: Seed, admin: psycopg.Connection, w: World, version: uuid.UUID, count: int) -> list[uuid.UUID]:
+    """`count` not-matched entries on a new page that is then set aside: they can no longer be drawn or looked at."""
+    page = seed.page(w.case, w.document, 4)
+    found = score_none_pile(admin, w.case, version, page, count)
+    admin.execute("update app.pages set quarantined = true where id = %s", (page,))
+    return found
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_the_appendix_says_when_the_spot_check_was_smaller_than_intended_because_pages_were_set_aside(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    live = score_none_pile(admin, world.case, version, world.pages[0], 2)
+    set_aside_pile(seed, admin, world, version, 3)  # a pile of 5: the check is meant to cover 5, only 2 can be seen
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant", "relevant"], entries=live)
+    await build_now(client_for, worker_db, world)
+
+    text = await appendix(client_for, world)
+    assert text[2] == (
+        "I looked at 2 entries from the records that did not match my issues. "
+        "I marked 1 as relevant and 1 as not relevant. "
+        "This check was smaller than intended: it was meant to cover 5 entries, "
+        "and the others are on pages that were set aside."
+    )
+    assert "whole pile" not in text[2] and "chosen at random" not in text[2]
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_the_appendix_never_says_nothing_to_sample_when_the_whole_not_matched_pile_is_set_aside(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    set_aside_pile(seed, admin, world, version, 3)
+    draw_sample(admin, world.case, version, world.expert, [])  # nothing live to draw: the draw is empty and done
+    await build_now(client_for, worker_db, world)
+
+    text = await appendix(client_for, world)
+    assert text[2] == (
+        "I could not check a sample of the records that did not match my issues. "
+        "The check was meant to cover 3 entries, and all of them are on pages that were set aside."
+    )
+    assert "nothing in the records" not in " ".join(text)
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_a_sample_short_of_its_intended_size_for_any_other_reason_is_still_stated_as_smaller(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    pile = score_none_pile(admin, world.case, version, world.pages[0], 3)  # all three can be seen; two were drawn
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant", "not_relevant"], entries=pile[:2])
+    await build_now(client_for, worker_db, world)
+
+    text = await appendix(client_for, world)
+    assert text[2] == (
+        "I looked at 2 entries chosen at random from the records that did not match my issues. "
+        "I marked 0 as relevant and 2 as not relevant. "
+        "This check was smaller than intended: it was meant to cover 3 entries."
+    )
+    assert "set aside" not in text[2]
+
+
+async def test_the_contract_says_the_intended_size_counting_entries_on_pages_set_aside(
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    live = score_none_pile(admin, world.case, version, world.pages[0], 4)
+    set_aside_pile(seed, admin, world, version, 3)  # a pile of 7: the sample size caps the intended size at 5
+    draw_sample(admin, world.case, version, world.expert, [None] * 4, entries=live)
+
+    spot = await focus_contract.spot_check_outcome(aconn, world.case)
+    assert (await focus_contract.spot_check_intended(aconn, world.case), spot.drawn, spot.done) == (5, 4, False)
+
+
+@pytest.mark.usefixtures("flag_on")
+@pytest.mark.parametrize("drawn", [0, 2], ids=["empty_draw", "short_draw"])
+async def test_a_draw_that_can_still_be_topped_up_is_not_a_finished_spot_check(
+    drawn: int,
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    pile = score_none_pile(admin, world.case, version, world.pages[0], 3)  # three entries that can all be seen
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"] * drawn, entries=pile[:drawn])
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    problems = failed(run)
+    assert set(problems) == {"spot_check_done"}  # opening the spot check draws the entries that are still missing
+    assert problems["spot_check_done"]["fix"] == {"screen": "S09", "item": "spot_check"}
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_a_whole_pile_looked_at_before_one_of_its_pages_was_set_aside_is_not_called_a_random_sample(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    live = score_none_pile(admin, world.case, version, world.pages[0], 2)
+    gone = set_aside_pile(seed, admin, world, version, 1)  # looked at, then its page was set aside
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"] * 3, entries=[*live, *gone])
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert failed(run) == {}
+    assert (await appendix(client_for, world))[2] == (
+        "I looked at the whole pile of 3 entries that did not match my issues. "
+        "I marked 0 as relevant and 3 as not relevant."
+    )
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_a_shrunk_draw_that_keeps_an_answered_entry_on_a_set_aside_page_still_names_the_pages_set_aside(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    live = score_none_pile(admin, world.case, version, world.pages[0], 2)
+    gone = set_aside_pile(seed, admin, world, version, 2)  # a pile of 4; one of the two set aside had an answer
+    draw_sample(
+        admin, world.case, version, world.expert, ["relevant", "not_relevant", "not_relevant"], entries=[gone[0], *live]
+    )
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert failed(run) == {}
+    assert (await appendix(client_for, world))[2] == (
+        "I looked at 3 entries from the records that did not match my issues. "
+        "I marked 1 as relevant and 2 as not relevant. "
+        "This check was smaller than intended: it was meant to cover 4 entries, "
+        "and the others are on pages that were set aside."
+    )

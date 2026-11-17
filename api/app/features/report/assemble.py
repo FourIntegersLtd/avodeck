@@ -344,21 +344,33 @@ async def _spot_check_line(
     conn: AsyncConnection, case_id: uuid.UUID, version: focus.FocusVersion, language: str
 ) -> str:
     """What the spot check of the not-matched pile says: not yet done, nothing to sample, the whole pile (it was no
-    bigger than the sample) or a sample chosen at random."""
+    bigger than the sample) or a sample chosen at random. A check smaller than intended says so: the intended
+    size counts entries on pages set aside, the pile read here does not."""
     spot = await focus.spot_check_outcome(conn, case_id)
     if not spot.done:
         return word(language, "scope_spot_none")
-    if spot.drawn == 0:
-        return word(language, "scope_spot_nothing")
     pile = (await focus.entry_bands(conn, case_id, version.version)).counts["none"]
-    key = "scope_spot_whole" if spot.drawn == pile else "scope_spot"
-    return word(
+    meant = await focus.spot_check_intended(conn, case_id)
+    smaller = spot.drawn < meant
+    aside = smaller and pile < meant  # fewer can be seen than the check was meant to cover: pages were set aside
+    intended = counted(language, "entry", meant)
+    if spot.drawn == 0:
+        if smaller and pile == 0:
+            return word(language, "scope_spot_all_aside", intended=intended)
+        return word(language, "scope_spot_none" if smaller else "scope_spot_nothing")
+    # the whole pile: all that can be seen now, or all there was when a page was set aside after it was looked at
+    whole = spot.drawn == pile or (spot.drawn == meant and meant < focus.SPOT_CHECK_SAMPLE_SIZE)
+    key = "scope_spot_short" if aside else "scope_spot_whole" if whole else "scope_spot"
+    line = word(
         language,
         key,
         drawn=counted(language, "entry", spot.drawn),
         relevant=spot.relevant,
         not_relevant=spot.not_relevant,
     )
+    if not smaller:
+        return line
+    return line + word(language, "scope_spot_smaller_aside" if aside else "scope_spot_smaller", intended=intended)
 
 
 async def _opinions(
