@@ -2,6 +2,13 @@
 rule_ref: "CPR Part 35 / PD35"
 page_limit:
   intermediate_track: 20        # CPR 28.14(3)(c); clinical negligence rarely on this track
+# How a picture cut from a page (a clip) is named under it in the report: <n> its number through the whole report,
+# <caption> the expert's own words, <label> the first line, <page> the bundle page it came from. (Angle brackets,
+# because the pack loader fills {curly} words from the vocabulary.)
+figure_wording:
+  figure: "Figure <n>"
+  figure_caption: "Figure <n>: <caption>"
+  figure_page: "<label> (p.<page>)"
 required_contents:
   - key: qualifications
     text: Details of the expert's qualifications

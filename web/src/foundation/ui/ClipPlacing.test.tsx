@@ -113,6 +113,42 @@ describe("Add to report, the way that needs no dragging", () => {
     expect(screen.queryByText("In report")).toBeNull();
   });
 
+  test("with only one section on the screen and nothing focused it goes at the end of that section, and says so", async () => {
+    const user = userEvent.setup();
+    render(
+      <ClipPlacingProvider>
+        <ClipsPanel clips={clips} loadImage={loadImage} />
+        <Section k="only" start={"One\n\nTwo"} />
+      </ClipPlacingProvider>,
+    );
+    await user.click(addButtons()[0]!);
+    expect(state("only")).toEqual(["One\n\nTwo\n\n[[clip:1]]", [A]]);
+    expect(live()).toHaveTextContent("Clip added at the end of the section");
+  });
+
+  test("with only one section, a caret used earlier still decides where the clip goes", async () => {
+    const user = userEvent.setup();
+    render(
+      <ClipPlacingProvider>
+        <ClipsPanel clips={clips} loadImage={loadImage} />
+        <Section k="only" start={"One\n\nTwo\n\nThree"} />
+      </ClipPlacingProvider>,
+    );
+    const box = screen.getByLabelText("only text 1") as HTMLTextAreaElement;
+    fireEvent.focus(box);
+    box.setSelectionRange(1, 1);
+    await user.click(addButtons()[0]!);
+    expect(state("only")[0]).toBe("One\n\n[[clip:1]]\n\nTwo\n\nThree");
+  });
+
+  test("with two sections on the screen and none focused it still asks for a click first", async () => {
+    const user = userEvent.setup();
+    render(<Screen />);
+    await user.click(addButtons()[0]!);
+    expect(state("a")[0]).toBe("One\n\nTwo\n\nThree");
+    expect(state("b")[0]).toBe("Other");
+  });
+
   test("with a text box focused it goes after the paragraph holding the caret, and says so", async () => {
     const user = userEvent.setup();
     render(<Screen />);

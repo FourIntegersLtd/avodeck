@@ -29,7 +29,7 @@ function useResultName() {
 }
 const UNITS = ["fact", "quote", "page", "question", "guideline", "figure"] as const;
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know). */
-const explanation = (r: Result) => r.explain ?? t(`report.check.explain.${r.key}`, {}, "");
+const explanation = (r: Result) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, {}, "")) || t(`report.check.explain.${r.key}`, {}, ""));
 
 /** "214 facts" or "1,231 of 1,231 pages"; just the number for a unit this screen has no word for. */
 function counted(r: Result, locale: string): string | null {
