@@ -192,6 +192,45 @@ test("a save the server refuses over a clip says so in plain words and stops, na
   expect(sent).toHaveLength(1); // not tried again until the text changes
 });
 
+test("a save refused because the clips and the text disagree says what is wrong for each problem listed, in plain words", async () => {
+  const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
+  const problems = [
+    { code: "not_alone", marker: 1 },
+    { code: "unknown_marker", marker: 3 },
+    { code: "numbering", marker: 2 },
+    { code: "unused_ref", marker: 4 },
+  ];
+  saveStub(sent, record, () => apiError(409, "clip_markers", { reason: "not_alone", marker: 1, problems }) as unknown as Response);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  renderAt(url);
+  await screen.findByRole("figure");
+  const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
+  fireEvent.change(boxes[0]!, { target: { value: "First paragraph, changed." } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  const first = M["write.opinion.clip_problem.not_alone"]!.replace("{{number}}", "1");
+  const alert = await screen.findByText((content) => content.includes(first));
+  for (const { code, marker } of problems) {
+    expect(alert.textContent).toContain(M[`write.opinion.clip_problem.${code}`]!.replace("{{number}}", String(marker)));
+  }
+  expect(alert.textContent).not.toContain(M["write.opinion.clip_refused"]!.replace("{{number}}", "1"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
+  expect(sent).toHaveLength(1);
+});
+
+test("a clip_markers refusal with no list of problems still gets the general words", async () => {
+  const { sent, record } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
+  saveStub(sent, record, () => apiError(409, "clip_markers", { reason: "numbering", marker: 2 }) as unknown as Response);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  renderAt(url);
+  await screen.findByRole("figure");
+  const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
+  fireEvent.change(boxes[0]!, { target: { value: "First paragraph, changed." } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(await screen.findByText(M["write.opinion.clip_refused"]!.replace("{{number}}", "2"))).toBeInTheDocument();
+});
+
 test("the screen shows the checks for the words only: a clip line never appears as a flagged sentence", async () => {
   setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: { ...saved, lint: [] } });
   renderAt(url);
