@@ -303,7 +303,7 @@ async def add_term(
         new = await cur2.fetchone()
         assert new is not None
         term_id = new[0]
-    elif existing["status"] == "removed":
+    elif not _term(existing).ticked:  # unticked by the expert, or suggested by the model and never ticked
         await conn.execute(
             "update app.focus_terms set status = 'accepted', retired = false where id = %s", (existing["id"],)
         )
