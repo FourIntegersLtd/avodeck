@@ -1,6 +1,7 @@
 // Test stand-in for the reader API (MSW). It keeps the server's blind-read rule: facts answer 423 until
 // the page's read is recorded. Imported by the reader tests only.
 import { screen } from "@testing-library/react";
+import { vi } from "vitest";
 import type { UserEvent } from "@testing-library/user-event";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, HttpResponse, json, server, signedIn } from "../../test/api";
@@ -335,6 +336,19 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     }),
   );
   return api;
+}
+
+/** jsdom has no PointerEvent: a mouse event that also carries a pointer id, so drags carry their positions. */
+export function withPointerEvents(): void {
+  if (typeof PointerEvent !== "undefined") return;
+  class Pointer extends MouseEvent {
+    pointerId: number;
+    constructor(type: string, init: MouseEventInit & { pointerId?: number } = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+    }
+  }
+  vi.stubGlobal("PointerEvent", Pointer);
 }
 
 /** The "More tools" panel of the page toolbar, opened if it is closed (it closes once a tool is picked). */

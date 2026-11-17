@@ -9,10 +9,11 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetView } from "./viewer";
 import { forgetClipImages } from "./clips";
 import { CASE_ID } from "./testData";
-import { mockReader } from "./testing";
+import { mockReader, withPointerEvents } from "./testing";
 import "./index";
 
 beforeEach(() => {
+  withPointerEvents();
   forgetPages();
   forgetView();
   forgetClipImages();
