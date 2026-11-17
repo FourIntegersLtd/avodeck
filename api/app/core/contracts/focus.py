@@ -7,6 +7,9 @@ the reader and the report read what was confirmed through these functions:
 - `has_confirmed_focus(conn, case_id)`: whether the case has one. A case without it keeps reading every page.
 - `accepted_terms(conn, case_id, version=None)`: the terms the expert accepted in a version (the current one unless
   named), each with the abbreviations and fact kinds of its pack topic, read from the case's packs (rule 11).
+- `focus_index_date(conn, case_id, version=None)`: the date of the event the case is about that the expert gave when
+  confirming a version (the current one unless named), or None. Read from the snapshot's `index_date` (`YYYY-MM-DD`);
+  a missing, null or malformed value gives None. The pack's `always_show.days_around_index` is the window around it.
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
 - `spot_check_outcome(conn, case_id)`: the current version's spot check, as the report states it: done or not,
   how many entries were drawn and how many were marked relevant and not relevant. Read from the one
@@ -25,7 +28,7 @@ None, False and []. The words are the case's own, so nothing here is logged.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -155,6 +158,31 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
             )
         )
     return found
+
+
+async def focus_index_date(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> date | None:
+    """The index date in `version`'s snapshot (default: the current one), or None.
+
+    None when the case has no such version or the caller cannot see it, and when the snapshot has no `index_date`,
+    holds null, or holds anything but a `YYYY-MM-DD` date (older snapshots have no key). Never raises on the value."""
+    if version is None:
+        cur = await conn.execute(
+            "select snapshot from app.focus_versions where case_id = %s order by version desc limit 1", (case_id,)
+        )
+    else:
+        cur = await conn.execute(
+            "select snapshot from app.focus_versions where case_id = %s and version = %s", (case_id, version)
+        )
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    raw = row[0].get("index_date")
+    if not isinstance(raw, str) or len(raw) != 10:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
 
 
 async def focus_issues(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[FocusIssue]:
