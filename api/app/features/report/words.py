@@ -78,6 +78,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
         " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
         " every fact I cite against the page.",
+        "scope_ai_terms": "Some of the words above were suggested by Avodeck. I accepted each one.",
         "section_review_scope": "What I reviewed",
         "scope_unopened": "Pages not opened: {pages}",
         "scope_opened_not_read": "Pages opened but not read: {pages}",

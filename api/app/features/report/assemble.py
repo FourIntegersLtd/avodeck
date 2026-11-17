@@ -328,6 +328,9 @@ async def review_scope(
             out.append(Para(word(language, "scope_issue_no_words", number=issue.number, text=issue.text)))
     out.append(Para(await _spot_check_line(conn, case_id, version, language)))
     out.append(Para(word(language, "scope_ai")))
+    # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept
+    if any(t.origin == "ai" for t in terms):
+        out.append(Para(word(language, "scope_ai_terms")))
     if opened_unread:
         out.append(Para(word(language, "scope_opened_not_read", pages=page_ranges(opened_unread))))
     if unopened:
