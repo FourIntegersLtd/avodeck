@@ -47,7 +47,9 @@ def test_without_clip_lines_drops_only_lines_that_are_a_marker_alone() -> None:
 def test_windows_line_endings_make_no_difference_to_what_a_clip_line_is() -> None:
     unix = "She came in on 15 May 2024 [[cite:1]].\n[[clip:12]]\nThe plan was sensible.\n"
     dos = unix.replace("\n", "\r\n")
-    assert sentences(dos) and [" ".join(s.split()) for s in sentences(dos)] == [" ".join(s.split()) for s in sentences(unix)]
+    assert sentences(dos) and [" ".join(s.split()) for s in sentences(dos)] == [
+        " ".join(s.split()) for s in sentences(unix)
+    ]
     assert [(i.sentence_index, i.type, i.words) for i in lint(dos, [])] == [
         (i.sentence_index, i.type, i.words) for i in lint(unix, [])
     ]
