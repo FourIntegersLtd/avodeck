@@ -377,3 +377,87 @@ async def test_the_appendix_states_the_pages_received_and_the_pages_set_aside(
         )
     else:
         assert head == f"I received 4 pages. {aside} I read in full every page that was not set aside."
+
+
+# the appendix says when the AI suggested some of the words ------------------------------------------------------
+
+AI_STATEMENT = (
+    "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on the page. "
+    "It sorted the records using the issues and words above. It wrote none of my opinion. "
+    "I checked every fact I cite against the page."
+)
+AI_TERMS = "Some of the words above were suggested by Avodeck. I accepted each one."
+
+
+def focus_with_origins(
+    admin: psycopg.Connection, world: World, version: int, origins: dict[str, str | None]
+) -> uuid.UUID:
+    """A confirmed focus version, one issue with a word for each (word, origin); origin None leaves the key out, as a
+    version confirmed before origins were written does."""
+    issue = str(uuid.uuid4())
+    terms = []
+    for word, origin in origins.items():
+        term: dict[str, object] = {"id": str(uuid.uuid4()), "issue_id": issue, "term": word, "pack_topic_key": None}
+        if origin is not None:
+            term["origin"] = origin
+        terms.append(term)
+    snapshot = {"issues": [{"id": issue, "number": 1, "text": "Whether the result was acted on"}], "terms": terms}
+    return add_focus_version(admin, world.case, version, world.expert, snapshot)
+
+
+@pytest.mark.parametrize(
+    ("origins", "said"),
+    [
+        ({"ferritin": "expert", "Hb": "ai"}, True),
+        ({"ferritin": "pack", "Hb": "expert"}, False),
+        ({"ferritin": None, "Hb": None}, False),
+    ],
+    ids=["an_ai_word", "pack_and_expert_words", "older_version_no_origin"],
+)
+async def test_the_appendix_says_some_words_were_suggested_by_the_ai_only_when_one_was(
+    origins: dict[str, str | None],
+    said: bool,
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    focus_with_origins(admin, world, 1, origins)
+    await steps["build"]()
+
+    text = await scope_text(client_for, world)
+    at = text.index(AI_STATEMENT)
+    assert (text[at + 1 : at + 2] == [AI_TERMS]) is said
+    assert (AI_TERMS in text) is said
+
+
+async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the_final_check(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    storage: CaseFileStorage,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    await store_signature(storage, admin, world)
+    first = focus_with_origins(admin, world, 1, {"ferritin": "expert", "Hb": "expert"})
+    draw_sample(admin, world.case, first, world.expert, [])
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    # the same words, but one of them is now the AI's suggestion the expert accepted
+    second = focus_with_origins(admin, world, 2, {"ferritin": "expert", "Hb": "ai"})
+    draw_sample(admin, world.case, second, world.expert, [])
+
+    resp = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)
+    assert resp.status_code == 409 and code(resp) == "final_check_needed", resp.text
+    run = await steps["check"]()
+    assert [r["key"] for r in run["results"] if r["outcome"] == "failed"] == ["review_scope_stated"]
