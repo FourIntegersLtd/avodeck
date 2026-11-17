@@ -8,7 +8,11 @@ as OCR output: IDs `p1w<n>` in reading order, polygons in inches from the top-le
 
 from __future__ import annotations
 
+import functools
 import io
+import threading
+from collections.abc import Callable
+from typing import ParamSpec, TypeVar
 
 import pikepdf
 import pypdfium2 as pdfium
@@ -16,6 +20,22 @@ import pypdfium2 as pdfium
 from app.core.ai.ocr import OcrPage, OcrWord, word_id
 
 POINTS_PER_INCH = 72.0
+
+# PDFium is not thread-safe, and the API process runs it from worker threads (`asyncio.to_thread`) for several
+# routes at once. Every use of it in the API process takes this one lock; a caller that opens a document itself
+# (the clip crop) takes it too.
+PDFIUM_LOCK = threading.Lock()
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _one_at_a_time(call: Callable[_P, _R]) -> Callable[_P, _R]:
+    @functools.wraps(call)
+    def locked(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with PDFIUM_LOCK:
+            return call(*args, **kwargs)
+
+    return locked
 
 
 def is_pdf(data: bytes) -> bool:
@@ -53,6 +73,7 @@ def split_pages(document: bytes) -> list[bytes]:
         return [cut_page(source, n) for n in range(len(source.pages))]
 
 
+@_one_at_a_time
 def render_page(page_pdf: bytes, rotation: int = 0) -> bytes:
     """Render a single-page PDF to PNG bytes at 150 dpi."""
     doc = pdfium.PdfDocument(page_pdf)
@@ -65,6 +86,7 @@ def render_page(page_pdf: bytes, rotation: int = 0) -> bytes:
         doc.close()
 
 
+@_one_at_a_time
 def embedded_words(page_pdf: bytes) -> OcrPage:
     """The words of the first page's text layer (none for an image-only page)."""
     doc = pdfium.PdfDocument(page_pdf)

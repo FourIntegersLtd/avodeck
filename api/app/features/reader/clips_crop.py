@@ -12,19 +12,19 @@ from __future__ import annotations
 import hashlib
 import io
 import math
-import threading
+import warnings
 from dataclasses import dataclass
 
 import pypdfium2 as pdfium
 from PIL import Image
 
+from app.core.pdf import PDFIUM_LOCK as PDFIUM
+
 PRINT_DPI = 300
-MAX_PICTURE_PIXELS = 25_000_000  # a huge MediaBox cannot take the memory
+MAX_PICTURE_PIXELS = 25_000_000  # as the pipeline's page pictures: a huge MediaBox or picture cannot take the memory
 MAX_SIDE = 3600
 JPEG_QUALITY = 85
 Region = tuple[float, float, float, float]  # x0, y0, x1, y1: fractions 0..1 of the page as shown
-
-_PDFIUM = threading.Lock()  # PDFium is not thread-safe; the render runs on a worker thread, one at a time
 
 
 class NothingToCutFrom(Exception):  # noqa: N818 (a plain reason, mapped to a 409 by the route)
@@ -49,7 +49,7 @@ def _scale(width_pt: float, height_pt: float) -> float:
 
 
 def _render(page_pdf: bytes, rotation: int) -> Image.Image:
-    with _PDFIUM:
+    with PDFIUM:  # not thread-safe: one caller at a time in the whole process (app.core.pdf)
         doc = pdfium.PdfDocument(page_pdf)
         try:
             page = doc[0]
@@ -110,7 +110,11 @@ def make_clip(
     if picture is None:
         raise NothingToCutFrom
     try:
-        with Image.open(io.BytesIO(picture)) as stored:
-            return _encode(_area(_turned(stored.convert("RGB"), turn), region))
-    except OSError:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)  # a warning is as much a no as the error
+            with Image.open(io.BytesIO(picture)) as stored:
+                if stored.width * stored.height > MAX_PICTURE_PIXELS:  # the pipeline never stores one this big
+                    raise NothingToCutFrom
+                return _encode(_area(_turned(stored.convert("RGB"), turn), region))
+    except (OSError, Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise NothingToCutFrom from None
