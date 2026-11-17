@@ -203,6 +203,7 @@
 .rd-list { display: flex; flex-direction: column; }
 .rd-list__count { display: flex; flex-direction: column; gap: var(--space-1); padding-bottom: var(--space-2); }
 .rd-list__count p { margin: 0; color: var(--ink-soft); }
+.rd-list__note { margin: 0; padding-bottom: var(--space-2); color: var(--ink-soft); }
 .rd-list__prog .av-progress { height: 3px; }
 .rd-list__rows { list-style: none; margin: 0; padding: 0; }
 .rd-row { border-top: 1px solid var(--line); }
@@ -217,7 +218,7 @@
 .rd-row--open .rd-row__words { color: var(--ink); }
 .rd-row > .rd-card { padding: var(--space-1) var(--space-2) var(--space-4); }
 .rd-mark-s { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 50%; box-sizing: border-box; }
-.rd-mark-s--please_check { border: 2px dashed var(--border-dashed); }
+.rd-mark-s--please_check, .rd-mark-s--not_checked { border: 2px dashed var(--border-dashed); }
 .rd-mark-s--checked { background: var(--green); color: var(--on-accent); }
 .rd-mark-s--not_right { background: var(--red); color: var(--on-accent); }
 .rd-group { padding: var(--space-3) var(--space-2) var(--space-1); border-top: 1px solid var(--line); }

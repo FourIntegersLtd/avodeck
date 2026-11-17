@@ -8,13 +8,20 @@ import { kindLabel, longDate } from "./data";
 import { w } from "./words";
 
 type Fact = Schemas["FactOut"];
-type Mark = "please_check" | "checked" | "not_right";
+type Mark = "please_check" | "not_checked" | "checked" | "not_right";
 
-const markOf = (f: Fact): Mark => (f.status === "rejected" ? "not_right" : (f.status === "verified" || f.status === "edited") && !f.needs_recheck ? "checked" : "please_check");
+const markOf = (f: Fact, checkWhenCited: boolean): Mark =>
+  f.status === "rejected"
+    ? "not_right"
+    : (f.status === "verified" || f.status === "edited") && !f.needs_recheck
+      ? "checked"
+      : checkWhenCited && f.status === "suggested" && !f.needs_recheck
+        ? "not_checked"
+        : "please_check";
 
 function StatusMark({ mark }: { mark: Mark }) {
   return (
-    <span className={`rd-mark-s rd-mark-s--${mark}`} role="img" aria-label={t(`ui.status.${mark}`)}>
+    <span className={`rd-mark-s rd-mark-s--${mark}`} role="img" aria-label={mark === "not_checked" ? w("read.not_checked_yet") : t(`ui.status.${mark}`)}>
       {mark === "checked" && (
         <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M5 12.5l4.5 4.5L19 7" />
@@ -34,6 +41,7 @@ export function FactList({
   facts,
   done,
   total,
+  checkWhenCited = false,
   focus,
   onFocus,
   children,
@@ -43,6 +51,8 @@ export function FactList({
   /** The server's count of suggestions dealt with, out of `total`. */
   done: number;
   total: number;
+  /** Flag `verify_at_cite`: no count of checked findings; a finding is checked when it is cited. */
+  checkWhenCited?: boolean;
   focus: string | null;
   onFocus: (id: string) => void;
   /** The fact card for the open row. */
@@ -66,10 +76,10 @@ export function FactList({
 
   const row = (f: Fact) => {
     const open = f.id === focus;
-    const mark = markOf(f);
+    const mark = markOf(f, checkWhenCited);
     const date = longDate(f.event_date);
     return (
-      <li key={f.id} data-fact={f.id} className={cx("rd-row", open && "rd-row--open", mark !== "please_check" && "rd-row--done")}>
+      <li key={f.id} data-fact={f.id} className={cx("rd-row", open && "rd-row--open", mark !== "please_check" && mark !== "not_checked" && "rd-row--done")}>
         <button type="button" className="rd-row__head" aria-expanded={open} onClick={() => onFocus(f.id)}>
           <StatusMark mark={mark} />
           <span className="rd-row__text">
@@ -88,12 +98,16 @@ export function FactList({
 
   return (
     <div className="rd-list">
-      <div className="rd-list__count">
-        <p>{w("read.checked_of", { done, total })}</p>
-        <div className="rd-list__prog">
-          <ProgressBar value={done} max={total || 1} label={w("read.checked_of", { done, total })} />
+      {checkWhenCited ? (
+        <p className="rd-list__note">{w("read.cite_note")}</p>
+      ) : (
+        <div className="rd-list__count">
+          <p>{w("read.checked_of", { done, total })}</p>
+          <div className="rd-list__prog">
+            <ProgressBar value={done} max={total || 1} label={w("read.checked_of", { done, total })} />
+          </div>
         </div>
-      </div>
+      )}
       <ul ref={list} className="rd-list__rows" aria-label={w("read.found")} onKeyDown={onKey}>
         {groups.length > 1
           ? groups.flatMap((g) => [

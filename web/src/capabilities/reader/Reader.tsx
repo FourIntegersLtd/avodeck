@@ -31,6 +31,11 @@ import { ChevronIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIco
 
 
 type Fact = Schemas["FactOut"];
+const VERIFY_AT_CITE = "verify_at_cite";
+
+/** The finding whose row is open: the one chosen, else (unless findings are checked when cited) the first not yet checked. */
+const openFact = (facts: Fact[] | null, focus: string | null, cite: boolean) =>
+  facts?.find((f) => f.id === focus) ?? (cite ? null : (facts?.find((f) => f.status === "suggested") ?? facts?.[0] ?? null));
 type Action = "correct" | "not_right" | "edit";
 type EditDraft = { id: string; text: string; words: string[]; fields: Record<string, string>; eventDate: string | null; misread: boolean };
 
@@ -129,6 +134,10 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     [caseId, pageNo],
   );
   const queue = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId))).catch(() => null), [caseId]);
+  // Flag `verify_at_cite`: findings are checked when they are cited, so the list counts nothing and opens nothing
+  // by itself. Unreadable flags mean off (the screen as it was).
+  const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), []);
+  const cite = flags.data === true;
   const [read, setRead] = useState(false);
   const focused = useFlag("focus_filter");
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
@@ -201,7 +210,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       setFocus((f) => {
         if (f) return f;
         if (factFromUrl && list.some((x) => x.id === factFromUrl)) return factFromUrl;
-        return list.find((x) => x.status === "suggested")?.id ?? list[0]?.id ?? null;
+        return null; // the open row is worked out at render: the first suggestion, unless findings are checked when cited
       });
     } catch (error) {
       if (error instanceof ApiError && error.status === 423) { setFacts(null); setCounts({ done: 0, total: 0, highlights: [] }); setReassigned(false); setNeedsCheck(false); }
@@ -274,6 +283,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     setEditing((e) => e && { ...e, words: e.words.includes(id) ? e.words.filter((x) => x !== id) : [...e.words, id] });
 
   function advanceFrom(list: Fact[], id: string) {
+    if (cite) return setFocus(id); // no queue: the row stays where it is
     const after = list.slice(list.findIndex((f) => f.id === id) + 1).find((f) => f.status === "suggested");
     setFocus(after?.id ?? id);
   }
@@ -410,7 +420,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       setFacts(list);
       setMoving(null);
       setInfo(w("read.moved", { page: moving.page }));
-      setFocus(list.find((f) => f.status === "suggested")?.id ?? list[0]?.id ?? null);
+      setFocus(cite ? null : (list.find((f) => f.status === "suggested")?.id ?? list[0]?.id ?? null));
       await loadFacts();
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
@@ -562,8 +572,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
 
   const nextPage = following.data ?? null;
   const go = (n: number) => n >= 1 && (n <= pageNo || n === nextPage) && navigate(`/cases/${caseId}/read/${n}`);
-  const latest = useRef({ markRead, go, act, askWhy, startEdit, facts, focus, read, nextPage, turnPage, undoTurn, moving, full: tools.full, setFull, more, closeMore, openKeys, toggleStrip });
-  latest.current = { markRead, go, act, askWhy, startEdit, facts, focus, read, nextPage, turnPage, undoTurn, moving, full: tools.full, setFull, more, closeMore, openKeys, toggleStrip };
+  const latest = useRef({ markRead, go, act, askWhy, startEdit, facts, focus, cite, read, nextPage, turnPage, undoTurn, moving, full: tools.full, setFull, more, closeMore, openKeys, toggleStrip });
+  latest.current = { markRead, go, act, askWhy, startEdit, facts, focus, cite, read, nextPage, turnPage, undoTurn, moving, full: tools.full, setFull, more, closeMore, openKeys, toggleStrip };
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -582,7 +592,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         return;
       }
       const key = e.key.toLowerCase();
-      const target = s.facts?.find((f) => f.id === s.focus);
+      const target = openFact(s.facts, s.focus, s.cite);
       if (key === "t" || key === "u") {
         // Not while words are chosen on the clearer copy: that view shows another page, and this one is hidden.
         if (s.moving) return;
@@ -608,11 +618,11 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   }, [pageNo]);
 
   if (detail.error) return <LoadError onRetry={detail.reload} />;
-  if (!detail.data) return <Loading />;
+  if (!detail.data || flags.data === undefined) return <Loading />;
   const page = detail.data;
   const left = progress.data ? Math.max(0, progress.data.total - progress.data.read) : 0;
   const hard = queue.data ? queue.data.total - queue.data.done : 0;
-  const focusedFact = facts?.find((f) => f.id === focus) ?? facts?.[0] ?? null;
+  const focusedFact = openFact(facts, focus, cite);
   const besideNo = beside ?? page.superseded_by_page_no ?? nextPage ?? (pageNo > 1 ? pageNo - 1 : null);
 
   const renderCard = (f: Fact) => (
@@ -926,7 +936,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               </PageImage>
             ) : (
               <PageImage caseId={caseId} pageNo={pageNo} turn={turn} view={view} filter={filter} onZoom={zoomBy} onScale={setScale}>
-                <Highlights highlights={counts.highlights} focus={focus} />
+                <Highlights highlights={counts.highlights} focus={focusedFact?.id ?? null} />
                 <SearchMarks result={found} pageNo={pageNo} />
                 <MatchMarks boxes={matched.boxes} />
                 {editing && pageWords && <WordToggles words={pageWords} chosen={editing.words} onToggle={toggleWord} />}
@@ -963,7 +973,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               {facts?.length === 0 && <p className="rd-note">{w(needsCheck ? "read.needs_check" : page.source_type ? "read.none_found" : "read.still_reading")}</p>}
               {facts && facts.length > 0 && needsCheck && <Notice tone="info">{w("read.may_have_missed")}</Notice>}
               {facts && facts.length > 0 && (
-                <FactList pack={pack} facts={facts} done={counts.done} total={counts.total} focus={focusedFact?.id ?? null} onFocus={setFocus}>
+                <FactList pack={pack} facts={facts} done={counts.done} total={counts.total} checkWhenCited={cite} focus={focusedFact?.id ?? null} onFocus={setFocus}>
                   {renderCard}
                 </FactList>
               )}

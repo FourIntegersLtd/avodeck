@@ -82,8 +82,8 @@ export interface ReaderOpts {
   needsCheck?: boolean;
   /** What another reading answers once asked for (default: queued). */
   secondReading?: Schemas["SecondReadingOut"];
-  /** The feature flags the server says are on for this person (default none: the focused-review work ships off). */
-  flags?: Record<string, boolean>;
+  /** The feature flags this person has (default: none on). `"error"` makes the flags request fail. */
+  flags?: Record<string, boolean> | "error";
   /** The words the expert chose, as the groups list them (default none). */
   terms?: Array<{ id: string; term: string }>;
   /** Holds the answer to "I've read this" for an entry until it is called (to test the screen while it waits). */
@@ -129,8 +129,8 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   const c = `/v1/cases/${CASE_ID}`;
   signedIn({ pack });
   server.use(
+    http.get("/v1/feature-flags", () => (opts.flags === "error" ? apiError(500, "internal") : json({ flags: opts.flags ?? {} }))),
     http.get(c, () => json(theCase())),
-    http.get("/v1/feature-flags", () => json({ flags: opts.flags ?? {} })),
     http.post(`${c}/pages/:n/second-reading`, ({ params, request }) => {
       api.secondReadingAsks.push({ page: Number(params.n), query: new URL(request.url).search });
       asked = true;

@@ -4,7 +4,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { ListRow, StatusMark } from "../../foundation/ui";
 import { useHighlightAttrs } from "./highlight";
 import type { ChronologyEntry } from "./chronologyEntries";
-import { axisIso, statusOf, useKindWord } from "./shared";
+import { axisIso, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
 import { entryLabel } from "./TimelineBoard";
 import { w } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
@@ -29,6 +29,7 @@ function byMonth(entries: ChronologyEntry[]): { key: string; title: string; rows
 
 function Row({ event, selected, onOpen }: { event: ChronologyEntry; selected: boolean; onOpen: (events: Event[], at?: string) => void }) {
   const word = useKindWord();
+  const notChecked = useNotChecked()(event);
   const attrs = useHighlightAttrs(event.question_ids);
   const where = event.laneLabel ? event.laneLabel : w("timeline.unplaced");
   return (
@@ -36,7 +37,12 @@ function Row({ event, selected, onOpen }: { event: ChronologyEntry; selected: bo
       <ul className="av-calm-rows">
         <ListRow
           mark={<StatusMark status={event.has_finding ? "look" : statusOf(event.status)} />}
-          title={w("timeline.list.title", { label: entryLabel(event, word), where, page: event.page_no })}
+          title={
+            <>
+              {w("timeline.list.title", { label: entryLabel(event, word), where, page: event.page_no })}
+              {notChecked && <> <NotCheckedTag /></>}
+            </>
+          }
           quote={event.summary || undefined}
           expanded={selected}
           onToggle={() => onOpen([event], event.fact_id)}

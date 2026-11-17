@@ -7499,6 +7499,8 @@ export interface components {
             availability_basis?: ("software_label" | "dated_evidence" | "not_known" | "expert_set" | "expert_unknown") | null;
             /** Available At */
             available_at: string | null;
+            /** Checked */
+            checked: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -7567,6 +7569,8 @@ export interface components {
             availability_basis?: ("software_label" | "dated_evidence" | "not_known" | "expert_set" | "expert_unknown") | null;
             /** Available At */
             available_at: string | null;
+            /** Checked */
+            checked: boolean;
             /** Date Basis */
             date_basis?: string | null;
             /** Event Date */
@@ -12652,6 +12656,36 @@ export interface components {
              */
             issue_id: string;
         };
+        /** SuggestedFact */
+        SuggestedFact: {
+            /** Event Date */
+            event_date: string | null;
+            /**
+             * Fact Id
+             * Format: uuid
+             */
+            fact_id: string;
+            /** Fact Version */
+            fact_version: number;
+            /** Kind */
+            kind: string;
+            /**
+             * Needs Check
+             * @default true
+             */
+            needs_check: boolean;
+            /**
+             * Page Id
+             * Format: uuid
+             */
+            page_id: string;
+            /** Page No */
+            page_no: number;
+            /** Value */
+            value: string;
+            /** Word Ids */
+            word_ids: string[];
+        };
         /** Suggestion */
         Suggestion: {
             /** Decided At */
@@ -13979,6 +14013,11 @@ export interface components {
         };
         /** Workspace */
         Workspace: {
+            /**
+             * Can Check
+             * @default false
+             */
+            can_check: boolean;
             /** Checks */
             checks: components["schemas"]["LintCheck"][];
             /** Chips */
@@ -14002,6 +14041,11 @@ export interface components {
              * Format: uuid
              */
             question_id: string;
+            /**
+             * Suggested
+             * @default []
+             */
+            suggested: components["schemas"]["SuggestedFact"][];
             /** Views */
             views: components["schemas"]["OpinionView"][];
         };

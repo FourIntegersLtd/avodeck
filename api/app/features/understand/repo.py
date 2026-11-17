@@ -15,6 +15,7 @@ from fastapi import Request
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
+from app.core.contracts.fact_flags import RECHECK
 from app.core.contracts.reading import PageReadLog
 
 CHECKED = ("verified", "edited")
@@ -38,6 +39,13 @@ class SeenFact:
     first_word_n: int | None = None
     stored_basis: str | None = None
     override: str | None = None
+    needs_recheck: bool = False
+    """The reader's "Please check" flag: a checked fact whose page was read again is not checked until it is again."""
+
+
+def is_checked(fact: SeenFact) -> bool:
+    """Checked as the reader shows it: `verified` or `edited`, and not flagged "Please check"."""
+    return fact.status in CHECKED and not fact.needs_recheck
 
 
 async def person_id(conn: AsyncConnection) -> uuid.UUID:
@@ -59,7 +67,8 @@ _BASE = (
     " as available_at, f.status, f.version,"
     " p.source_type as source, f.bbox, f.date_basis, w.n as first_word_n,"
     " f.availability_basis as stored_basis,"
-    " case when o.unknown is null then null when o.unknown then 'unknown' else 'set' end as override"
+    " case when o.unknown is null then null when o.unknown then 'unknown' else 'set' end as override,"
+    f" exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = '{RECHECK}') as needs_recheck"
     " from app.facts f join app.pages p on p.id = f.page_id"
     " left join app.ocr_words w on w.page_id = f.page_id and w.word_id = f.word_ids[1]"
     " left join lateral (select ao.available_at::date as at, ao.unknown from app.availability_overrides ao"

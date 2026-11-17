@@ -79,6 +79,9 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 ## Rules that apply
 1, 2, 4, 6, 7, 9, 11 from the root `AGENTS.md`.
 
+## Flag `verify_at_cite`
+With the flag on, a timeline event or one-consultation entry the expert has not checked yet is marked "Not checked yet" (board card, list row, side panel, consultation row). The API says so with `checked` on `Event` and `Entry` (`verified` and `edited` are checked); the browser never works it out. What is listed does not change. Flag off or unreadable: the screens are as before.
+
 ## Out of scope
 Fact verification (B), the custom check builder T-13b (later), sorting points for and against (E), causation or condition-and-prognosis views (slice J).
 

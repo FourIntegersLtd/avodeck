@@ -25,18 +25,37 @@ export const statusOf = (status: string): Status => (status === "verified" || st
 export const kindWord = (kind: string) => humanise(kind);
 
 const PackContext = createContext<Schemas["CasePack"] | null>(null);
+const MarkUncheckedContext = createContext(false);
+const VERIFY_AT_CITE = "verify_at_cite";
 
 /** Gives a screen the case's pack, so fact kinds show in the pack's own words (rule 11). */
 export function PackScope({ children }: { children: ReactNode }) {
   const { caseId = "" } = useParams();
   const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", casePath(caseId))), [caseId], { cache: "understand/shared#PackScope:pack" });
-  return <PackContext.Provider value={pack.data ?? null}>{children}</PackContext.Provider>;
+  // Flag `verify_at_cite`: findings are checked when they are cited, so the ones not checked yet are marked. Unreadable flags mean off.
+  const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), [], { cache: "understand/shared#PackScope:flags" });
+  return (
+    <PackContext.Provider value={pack.data ?? null}>
+      <MarkUncheckedContext.Provider value={flags.data === true}>{children}</MarkUncheckedContext.Provider>
+    </PackContext.Provider>
+  );
 }
 
 /** The pack's word for a fact kind, else the plain-letters fallback while the pack loads. */
 export function useKindWord(): (kind: string) => string {
   const pack = useContext(PackContext);
   return (kind) => packKindWord(pack, kind);
+}
+
+/** Whether to mark an entry "Not checked yet": the flag is on and the server says the entry is not checked (never worked out here). */
+export function useNotChecked(): (entry: { checked?: boolean }) => boolean {
+  const on = useContext(MarkUncheckedContext);
+  return (entry) => on && entry.checked === false;
+}
+
+/** The visible mark for an entry the expert has not checked yet. */
+export function NotCheckedTag() {
+  return <span className="av-understand-unchecked">{w("common.not_checked_yet")}</span>;
 }
 
 /** "2024-05-15" -> "15 May" (the year is left out; the screens that use it sit inside one record). */

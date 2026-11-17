@@ -5421,6 +5421,10 @@
             ],
             "title": "Available At"
           },
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -5484,7 +5488,8 @@
           "page_no",
           "event_date",
           "available_at",
-          "status"
+          "status",
+          "checked"
         ],
         "title": "Entry",
         "type": "object"
@@ -5642,6 +5647,10 @@
             ],
             "title": "Available At"
           },
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
           "date_basis": {
             "anyOf": [
               {
@@ -5756,6 +5765,7 @@
           "event_date",
           "available_at",
           "status",
+          "checked",
           "question_ids",
           "has_finding"
         ],
@@ -19397,6 +19407,72 @@
         "title": "SuggestRequest",
         "type": "object"
       },
+      "SuggestedFact": {
+        "properties": {
+          "event_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Date"
+          },
+          "fact_id": {
+            "format": "uuid",
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "fact_version": {
+            "title": "Fact Version",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "needs_check": {
+            "default": true,
+            "title": "Needs Check",
+            "type": "boolean"
+          },
+          "page_id": {
+            "format": "uuid",
+            "title": "Page Id",
+            "type": "string"
+          },
+          "page_no": {
+            "title": "Page No",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fact_id",
+          "page_id",
+          "page_no",
+          "kind",
+          "value",
+          "event_date",
+          "word_ids",
+          "fact_version"
+        ],
+        "title": "SuggestedFact",
+        "type": "object"
+      },
       "Suggestion": {
         "properties": {
           "decided_at": {
@@ -22899,6 +22975,11 @@
       },
       "Workspace": {
         "properties": {
+          "can_check": {
+            "default": false,
+            "title": "Can Check",
+            "type": "boolean"
+          },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/LintCheck"
@@ -22964,6 +23045,14 @@
             "format": "uuid",
             "title": "Question Id",
             "type": "string"
+          },
+          "suggested": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SuggestedFact"
+            },
+            "title": "Suggested",
+            "type": "array"
           },
           "views": {
             "items": {

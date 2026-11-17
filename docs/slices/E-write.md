@@ -44,6 +44,12 @@ The loaded-language word list and opinion `view` options come from the case-type
 - Lint: a check the model could not make is listed in `not_run` (lint, workspace and opinion responses) and shown as not run, never as passed; the state is kept in `opinion_lint_checks` (migration 0511), readable by everyone who may view the opinion, not in the audit trail. Slice F reads `lint_issues` directly and does not use `checks`.
 - Lint and the points sort/compare routes allow 30 requests a minute per person (`common.limit_model_calls`).
 
+## Check when you cite (flag `verify_at_cite`, off by default, decision 0039)
+- `GET .../questions/{q}/workspace` also returns `suggested` (findings still only suggested, on pages the named expert has read and the asker has read; never rejected, unread, set-aside or "Please check" ones; marked `needs_check`; case-wide, at most 300) and `can_check` (the asker's `fact.verify`). Flag off: `suggested` is empty and nothing else changes. Code: `features/write/suggested.py`.
+- The server rule is unchanged: citing a fact that is not verified or edited is 422 `not_citable`.
+- S15 (`CheckAndCite.tsx`): a "Not checked yet" list opens "Check and cite" (value, page picture, the cited words). "Yes, this is right" calls the reader's `POST /facts/{id}/verify`, then saves the citation with the value the server returned; "Change the detail" sends `edit`; "Not right" sends `not_right`. Anyone without the duty sees the finding and a plain message, no button. Points (S14) has no cite action and is unchanged.
+- Suggested findings are not filtered by the question's links: `confirmed_links` only covers checked facts, so a question-linked offer needs a core contract change (foundation).
+
 ## Contracts
 - **In:** `citable_facts()` and fact flags (B), confirmed questions (C), links and `available_at` (D), guidance in force (D endpoint), expert specialty (C). Stub with `stub_facts.py` (verified) until B lands.
 - **Out:** `opinions` with validated citations, points and range notes per question (F builds the report and runs final checks such as "points against considered").
