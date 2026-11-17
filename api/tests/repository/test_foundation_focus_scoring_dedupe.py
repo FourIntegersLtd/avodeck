@@ -1,8 +1,9 @@
 """`queue_focus_scoring` (core/contracts/focus.py) is what the setup slice calls when the expert confirms a focus.
 
-It queues the scoring job safely on its own: nothing while the `focus_filter` flag is off, one waiting job per case
-(a second confirm before the job starts returns the same job), and a new job once the earlier one has started, since
-that one may have read an older version.
+It queues the scoring job safely on its own: one waiting job per case (a second confirm before the job starts
+returns the same job), and a new job once the earlier one has started, since that one may have read an older
+version. Callers gate it on the `focus_filter` flag: the confirm route answers 404 while it is off, and the pipeline
+entry point `enqueue_focus_scoring` queues nothing.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import pytest
 from app.core.contracts.focus import SCORE_FOCUS, queue_focus_scoring
 from app.core.db import Database
 from app.core.jobs import JobRegistry
+from app.features.pipeline.focus_job import enqueue_focus_scoring
 from tests.support.db import scope_for
 from tests.support.seed import Seed
 
@@ -59,11 +61,11 @@ async def test_confirming_twice_before_the_job_starts_queues_one_job(
     assert count_jobs(admin, world["case"]) == 1
 
 
-async def test_nothing_is_queued_while_the_flag_is_off(
-    api_db: Database, admin: psycopg.Connection, world: dict[str, uuid.UUID], jobs: JobRegistry
+async def test_nothing_is_queued_through_the_pipeline_entry_point_while_the_flag_is_off(
+    api_db: Database, admin: psycopg.Connection, world: dict[str, uuid.UUID]
 ) -> None:
     async with api_db.request(scope_for(world["expert"])) as conn:
-        assert await queue_focus_scoring(conn, world["case"], jobs) is None
+        assert await enqueue_focus_scoring(conn, world["case"], uuid.uuid4()) is None
     assert count_jobs(admin, world["case"]) == 0
 
 
