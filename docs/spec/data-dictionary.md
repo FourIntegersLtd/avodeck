@@ -1397,22 +1397,3 @@ Decision 0039, flag `focus_filter`.
 | version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
-
-### entry_focus_scores
-Planned (decision 0039, flag `focus_filter`; not built).
-| Field | In plain words |
-|---|---|
-| entry_id / focus_version_id | One record entry, scored for one focus version |
-| band | The pile: `match`, `possible`, `always`, `unreadable` or `none` (shown to the expert as "Matches your issues", "Might be about your issues", "Always worth a look", "Couldn't be read reliably", "Doesn't match your issues") |
-| score | A number used to order entries inside a pile; never shown as a percentage |
-| matched | Why the entry is in its pile: the word's id, the page and the word ids on it. No page text is stored here |
-
-### focus_spot_checks
-Planned (decision 0039, flag `focus_filter`; not built).
-| Field | In plain words |
-|---|---|
-| focus_version_id / entry_id | An entry in the "doesn't match" pile that the expert is asked to look at |
-| seed | The number the random draw was made from, so the same version gives the same sample |
-| marked | `relevant`, `not_relevant` or empty until the expert decides |
-| marked_by / marked_at | Who decided and when |
-| term_added_id | The word the expert added because of this mark, if any |

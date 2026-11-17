@@ -310,8 +310,6 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `instructing_party_requests` | Emails asking the instructing party for missing or clearer records, and when they were sent. | case_id, items, body_text, sent_via, sent_at, message_id, follow_up_on, quarantined_page_ids |
 | `pipeline_job_retries` | How many times a person has put one failed processing job back with "Try again" (at most 5 in its life). Numbers and ids only. | job_id, retries, created_at, updated_at |
 | `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by |
-| `entry_focus_scores` | **Planned (decision 0039, flag `focus_filter`; not built).** Which pile each record entry belongs to for a focus version, and why: match, possible, always shown, could not be read reliably, or not matched. Holds term ids, page numbers and word ids, never text (rule 6). Written by the `score_focus` job. Slice A (migration 0148). | case_id, entry_id, focus_version_id, band, score, matched (term id, page, word ids), scored_at |
-| `focus_spot_checks` | **Planned (decision 0039, flag `focus_filter`; not built).** The sample drawn from the not-matched pile for the named expert to check, and what they marked (relevant or not relevant, and any word added). A seeded draw, so the same version gives the same sample. Slice B (migration 0231). | case_id, focus_version_id, entry_id, seed, marked (relevant/not_relevant/null), marked_by, marked_at, term_added_id |
 
 ### 4.5 Understand
 

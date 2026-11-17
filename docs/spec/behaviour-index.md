@@ -163,5 +163,3 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Flag `focus_filter` | Case deletion |
 | `focus_terms` | 0 (C fills it) | Named expert; the model may suggest (flag `focus_ai_terms`) | Many per issue | suggested → accepted / removed; only accepted words are used | Case deletion |
 | `focus_versions` | 0 (C writes it) | Named expert (`focus/confirm`) | One per confirmation | Append only; a new version for every change; earlier versions kept for the report | Case deletion |
-| `entry_focus_scores` | A | Worker (`score_focus`) | One per entry per focus version | Replaced by re-scoring only for the new version; earlier versions kept. Ids and numbers only. Planned | Case deletion |
-| `focus_spot_checks` | B | Server draws; named expert marks | One sample per focus version | unmarked → relevant / not_relevant; a "relevant" mark may make a new version. Planned | Case deletion |
