@@ -18,6 +18,7 @@ and synthetic; it proves the scorer and the pack words work together, not that r
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import json
 import uuid
 from collections import Counter
@@ -68,16 +69,18 @@ def entry_of(row: dict[str, Any]) -> focus.Entry:
         unreadable=False,
         words=tuple(focus.Word(f"w{n}", w) for n, w in enumerate(row["text"].split(), start=1)),
         fact_kinds=tuple(row.get("fact_kinds", [])),
+        event_date=dt.date.fromisoformat(row["event_date"]) if row.get("event_date") else None,
     )
 
 
 ENTRIES = [(row, entry_of(row)) for row in DATA["entries"]]
 ISSUES = DATA["issues"]
+INDEX_DATE = dt.date.fromisoformat(DATA["index_date"])
 
 
 def bands(key: str) -> dict[str, str]:
     terms = terms_for(key)
-    return {row["id"]: focus.score_entry(entry, terms, RULES).band for row, entry in ENTRIES}
+    return {row["id"]: focus.score_entry(entry, terms, RULES, index_date=INDEX_DATE).band for row, entry in ENTRIES}
 
 
 def test_the_data_covers_every_issue_and_has_distractors() -> None:
@@ -88,7 +91,10 @@ def test_the_data_covers_every_issue_and_has_distractors() -> None:
         sum(
             1
             for row in DATA["entries"]
-            if not row["expect"] and not row.get("confuser") and not row.get("shown_anyway")
+            if not row["expect"]
+            and not row.get("confuser")
+            and not row.get("shown_anyway")
+            and not row.get("in_window")
         )
         >= 60
     )
@@ -134,7 +140,7 @@ def test_plain_distractors_stay_in_the_none_pile(key: str) -> None:
     plain = [
         row["id"]
         for row in DATA["entries"]
-        if not row["expect"] and not row.get("confuser") and not row.get("shown_anyway")
+        if not row["expect"] and not row.get("confuser") and not row.get("shown_anyway") and not row.get("in_window")
     ]
     risen = [i for i in plain if got[i] != "none"]
     assert risen == [], f"{key}: distractors that left none: {risen}"
@@ -178,3 +184,13 @@ def test_a_handwritten_or_unreadable_entry_lands_in_unreadable_never_none(key: s
     shown = [row["id"] for row in DATA["entries"] if row.get("shown_anyway")]
     assert len(shown) >= 3 and any(r.get("handwriting") for r in DATA["entries"] if r.get("shown_anyway"))
     assert {i: got[i] for i in shown} == dict.fromkeys(shown, "unreadable")
+
+
+@pytest.mark.parametrize("key", ISSUES)
+def test_an_ordinary_entry_near_the_index_date_is_always_shown_not_none(key: str) -> None:
+    """The pack's window of days around the index event: a plain consultation with none of the listed words, three
+    days after the index date, is shown in `always` (never `none`), and without the index date it stays `none`."""
+    row, entry = next((r, e) for r, e in ENTRIES if r.get("in_window"))
+    assert 0 < (entry.event_date - INDEX_DATE).days <= RULES.days_around_index
+    assert bands(key)[row["id"]] == "always"
+    assert focus.score_entry(entry, terms_for(key), RULES).band == "none"
