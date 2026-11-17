@@ -5,7 +5,7 @@ with the expert's own words and the page it came from. Figures are numbered 1..k
 report; reports without clips are built exactly as before. The picture is no wider than the text and no taller than
 60% of the page body, and at most its natural size (300 dpi). A marker that does not resolve, or a picture that cannot
 be opened or no longer matches its hash, prints `[?]` and is recorded as unresolved for the final check; it never
-prints a wrong picture. With the flag `clips` off the text is left as it is and nothing is looked up.
+prints a wrong picture. Clips are always on: nothing reads a feature flag.
 """
 
 from __future__ import annotations
@@ -109,9 +109,7 @@ async def worker_db(worker_dsn: str) -> AsyncIterator[Database]:
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    w = build(seed, admin, combo, reads)
-    seed.flag("clips", "person", w.expert)
-    return w
+    return build(seed, admin, combo, reads)
 
 
 def two_sections(combo: Combo) -> tuple[str, str]:
@@ -294,12 +292,11 @@ async def test_a_report_without_clips_is_built_as_before(
     key, _ = two_sections(world.combo)
     await put_section(client_for, world, key, "Plain words about the plan.", [])
     await build_now(client_for, worker_db, admin, world)
-    with_flag = reading_order(await latest(admin, storage, aconn, world, "docx"))
-    admin.execute("update app.feature_flags set enabled = false where key = 'clips' and scope = 'person'")
+    first = reading_order(await latest(admin, storage, aconn, world, "docx"))
     await build_now(client_for, worker_db, admin, world)
-    without_flag = reading_order(await latest(admin, storage, aconn, world, "docx"))
-    assert with_flag == without_flag
-    assert not any(is_caption(world.combo, t) or t == "<picture>" for t in with_flag)
+    second = reading_order(await latest(admin, storage, aconn, world, "docx"))
+    assert first == second
+    assert not any(is_caption(world.combo, t) or t == "<picture>" for t in first)
     assert len(docx.Document(io.BytesIO(await latest(admin, storage, aconn, world, "docx"))).inline_shapes) == 0
     built = admin.execute(
         "select clips from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
@@ -309,37 +306,33 @@ async def test_a_report_without_clips_is_built_as_before(
     assert [b[0] for b in built] == [{"figures": [], "unresolved": []}] * 2
 
 
-async def test_with_the_flag_off_no_picture_is_looked_up_and_no_marker_is_printed(
+async def test_a_marker_prints_a_figure_with_no_flag_row_and_with_a_flag_row_set_to_off(
     client_for: ClientFor,
+    seed: Seed,
     worker_db: Database,
     admin: psycopg.Connection,
     aconn: psycopg.AsyncConnection,
     storage: CaseFileStorage,
     world: World,
 ) -> None:
-    # The first version of this test expected the marker to stay in the text "as it always did". That is wrong: a
-    # signed court report must never contain a raw `[[clip:n]]`, so the line is recorded as unresolved (which blocks
-    # signing at the final check) and prints `[?]`, with no picture looked up.
+    # Nothing reads the flag `clips` any more: the picture is built whatever a flag row says.
     key, _ = two_sections(world.combo)
     one = await add_clip(admin, aconn, storage, world)
+    admin.execute("delete from app.feature_flags where key = 'clips'")
     await put_section(client_for, world, key, f"Words.\n{figure_line(1)}", [ref(one)])
-    admin.execute("update app.feature_flags set enabled = false where key = 'clips' and scope = 'person'")
+    seed.flag("clips", "person", world.expert, enabled=False)
     await build_now(client_for, worker_db, admin, world)
     data = await latest(admin, storage, aconn, world, "docx")
-    assert len(docx.Document(io.BytesIO(data)).inline_shapes) == 0
+    assert len(docx.Document(io.BytesIO(data)).inline_shapes) == 1
     text = reading_order(data)
-    assert not any("[[clip:" in t for t in text), "no raw marker in the Word file"
-    assert "[?]" in text
-    pdf = await latest(admin, storage, aconn, world, "pdf")
-    assert pdf_pictures(pdf) == 0 and "[[clip:" not in pdf_text(pdf), "no raw marker in the PDF"
+    assert not any("[[clip:" in t for t in text) and "[?]" not in text
     built = admin.execute(
         "select clips from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
         " where v.case_id = %s",
         (world.case,),
     ).fetchone()
     assert built is not None
-    assert built[0]["figures"] == []
-    assert [(u["section"], u["marker"], u["reason"]) for u in built[0]["unresolved"]] == [(key, 1, "off")]
+    assert len(built[0]["figures"]) == 1 and built[0]["unresolved"] == []
 
 
 async def test_a_marker_with_no_clip_and_a_picture_that_cannot_be_used_print_a_question_mark_and_are_recorded(

@@ -112,12 +112,13 @@ def test_a_figure_marker_inside_a_line_of_text_is_left_alone(combo: Combo) -> No
     assert [p.text for p in out] == ["See [[clip:1]] here."] and figures(out) == []
 
 
-def test_with_clips_off_a_marker_alone_on_its_line_is_never_printed_as_a_marker() -> None:
-    # A signed court report must never carry a raw `[[clip:n]]`: with the flag off the line is unresolved, not text.
-    off = _Citer("page", [], {})  # no clip lookup: the flag is off
-    out = off.render("Before.\n[[clip:1]]\nAfter.", [], clip_refs=[ClipRef(clip_id=uuid.uuid4())], section="history")
+def test_without_a_clip_lookup_a_marker_alone_on_its_line_is_never_printed_as_a_marker() -> None:
+    # A signed court report must never carry a raw `[[clip:n]]`: with nothing to look it up in, the line is unresolved
+    # (`missing`, the one reason there is for a marker that cannot be printed), not text.
+    bare = _Citer("page", [], {})
+    out = bare.render("Before.\n[[clip:1]]\nAfter.", [], clip_refs=[ClipRef(clip_id=uuid.uuid4())], section="history")
     assert [p.text for p in out] == ["Before.", "[?]", "After."]
-    assert [(u.section, u.marker, u.reason) for u in off.unresolved] == [("history", 1, "off")]
+    assert [(u.section, u.marker, u.reason) for u in bare.unresolved] == [("history", 1, "missing")]
     assert figures(out) == []
 
 

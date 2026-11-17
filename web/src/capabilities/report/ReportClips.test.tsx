@@ -1,12 +1,11 @@
-// S16 with the `clips` flag (decision 0040): the clips panel beside the sections, pictures placed between a section's
-// paragraphs, and the save that sends them. With the flag off the screen is exactly as before and asks for no clips.
+// S16 with clips (decision 0040, always on): the clips panel beside the sections, pictures placed between a section's
+// paragraphs, and the save that sends them. Nothing reads a feature flag.
 import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { flagsOn } from "../setup/testing";
 import { etagged, sectionKeys, sectionLabel, serve } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
@@ -49,23 +48,25 @@ async function openEditor(user: ReturnType<typeof renderAt>["user"]) {
 
 const save = (user: ReturnType<typeof renderAt>["user"]) => user.click(screen.getByRole("button", { name: M["report.report.section.save"]! }));
 
-test("with the flag off there is no clips panel and no request, and the section is saved exactly as before", async () => {
-  const body = "First.\n\n[[clip:1]]\n\nSecond.";
-  const { sent, asked } = serveClips(body, [{ clip_id: C1 }]);
+test("the clips panel and the clips request do not depend on any flag: a flag set to off changes nothing", async () => {
+  const { asked } = serveClips("Words.", []);
+  server.use(http.get("/v1/feature-flags", () => json({ flags: { clips: false } })));
   const { user } = renderAt(url);
-  await openEditor(user);
-  const box = await screen.findByLabelText(`Your words for ${NAME}`);
-  expect(box).toHaveValue(body);
+  expect(await screen.findByRole("region", { name: "Clips" })).toBeInTheDocument();
+  expect(asked.length).toBeGreaterThan(0);
+  await user.click(screen.getByRole("button", { name: M["report.report.clips.hide"]! }));
   expect(screen.queryByRole("region", { name: "Clips" })).toBeNull();
-  expect(screen.queryByRole("figure")).toBeNull();
-  await save(user);
-  await waitFor(() => expect(sent.at(-1)?.body).toEqual({ body, citations: [] }));
-  expect(asked).toEqual([]);
 });
 
-test("with the flag on the clips panel lists the clips beside the sections, asks for removed ones too, and can be hidden", async () => {
+test("with the flags request failing the clips panel is still there", async () => {
+  serveClips("Words.", []);
+  server.use(http.get("/v1/feature-flags", () => apiError(500, "server_error")));
+  renderAt(url);
+  expect(await screen.findByRole("region", { name: "Clips" })).toBeInTheDocument();
+});
+
+test("the clips panel lists the clips beside the sections, asks for removed ones too, and can be hidden", async () => {
   const { asked } = serveClips("Words.", [], [clipOut(C1, 118, "Blood test"), clipOut(C2, 7, "Old scan", "2026-11-16T10:00:00Z")]);
-  flagsOn("clips");
   const { user } = renderAt(url);
   const panel = await screen.findByRole("region", { name: "Clips" });
   expect(await within(panel).findByText("Blood test")).toBeInTheDocument();
@@ -81,7 +82,6 @@ const seeing = (state: "visible" | "hidden") => Object.defineProperty(document, 
 
 test("the clip list is asked again when the tab becomes visible or the window gets focus, and not while hidden", async () => {
   const { asked } = serveClips("Words.", []);
-  flagsOn("clips");
   renderAt(url);
   await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2));
   await new Promise((r) => setTimeout(r, 50));
@@ -103,7 +103,6 @@ test("a clip added on the reading screen shows on the panel when you come back t
   const clips = [clipOut(C1, 118, "Blood test")];
   serveClips("Words.", []);
   server.use(http.get("/v1/cases/:caseId/clips", () => json({ clips })));
-  flagsOn("clips");
   renderAt(url);
   const panel = await screen.findByRole("region", { name: "Clips" });
   expect(await within(panel).findByText("Blood test")).toBeInTheDocument();
@@ -115,7 +114,6 @@ test("a clip added on the reading screen shows on the panel when you come back t
 
 test("the picture object URLs made for the screen are revoked when the screen goes", async () => {
   serveClips("A.\n\n[[clip:1]]\n\nB.", [{ clip_id: C1 }]);
-  flagsOn("clips");
   const { user, unmount } = renderAt(url);
   await openEditor(user);
   expect(await within(await screen.findByRole("figure")).findByRole("img", { name: "Blood test" })).toHaveAttribute("src", "blob:clip");
@@ -127,7 +125,6 @@ test("the picture object URLs made for the screen are revoked when the screen go
 test("a picture sits between two text boxes, its caption is saved with the section, and the body stays one string", async () => {
   const body = "First.\n\n[[clip:1]]\n\nSecond.";
   const { sent } = serveClips(body, [{ clip_id: C1, caption: "The result" }]);
-  flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   const figure = await screen.findByRole("figure");
@@ -144,7 +141,6 @@ test("a picture sits between two text boxes, its caption is saved with the secti
 
 test("Add to report puts the clip where the cursor was and saves the marker with the clip", async () => {
   const { sent } = serveClips("Some words.", []);
-  flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   const box = await screen.findByLabelText(`Your words for ${NAME}`);
@@ -158,7 +154,6 @@ test("Add to report puts the clip where the cursor was and saves the marker with
 test("a placed picture whose clip was taken off the tray still shows, and a missing one says so", async () => {
   const body = "A.\n\n[[clip:1]]\n\n[[clip:2]]\n\nB.";
   serveClips(body, [{ clip_id: C1 }, { clip_id: C2 }], [clipOut(C1, 118, "Blood test", "2026-11-16T10:00:00Z")]);
-  flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   const figures = await screen.findAllByRole("figure");
@@ -168,7 +163,6 @@ test("a placed picture whose clip was taken off the tray still shows, and a miss
 
 test("Open page on a figure opens the reader at the page the clip was cut from", async () => {
   serveClips("A.\n\n[[clip:1]]\n\nB.", [{ clip_id: C1 }]);
-  flagsOn("clips");
   const { user, router } = renderAt(url);
   await openEditor(user);
   await user.click(await screen.findByRole("button", { name: "Open page" }));
@@ -185,7 +179,6 @@ test.each([
 ])("a refused save (clip_markers, %s) says what is wrong with that picture in plain words and keeps what you typed", async (problem, marker) => {
   serveClips("Some words.", []);
   server.use(http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(409, "clip_markers", { problems: [{ code: problem, marker }] })));
-  flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " More.");
@@ -198,7 +191,6 @@ test("a refused save with several problems says each of them, each once", async 
   serveClips("Some words.", []);
   const problems = [{ code: "not_alone", marker: 1 }, { code: "numbering", marker: 2 }, { code: "not_alone", marker: 3 }];
   server.use(http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(409, "clip_markers", { problems })));
-  flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " More.");
@@ -211,7 +203,6 @@ test("a refused save with several problems says each of them, each once", async 
 test("a refused save naming a picture that is not this case's says which one", async () => {
   serveClips("Some words.", []);
   server.use(http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(409, "clip_unknown", { clip: 2 })));
-  flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " More.");
@@ -226,7 +217,6 @@ test("choosing the saved words after a clash also takes the saved pictures", asy
     http.get("/v1/cases/:caseId/report/sections/:key", () => (gets++ === 0 ? etagged({ key: KEY, body: "Words", citations: [], clip_refs: [], version: 5 }, 5) : etagged({ key: KEY, body: "Theirs\n\n[[clip:1]]", citations: [], clip_refs: [{ clip_id: C1 }], version: 7 }, 7))),
     http.put("/v1/cases/:caseId/report/sections/:key", () => apiError(412, "stale")),
   );
-  flagsOn("clips");
   const { user } = renderAt(url);
   await openEditor(user);
   await user.type(await screen.findByLabelText(`Your words for ${NAME}`), " more");

@@ -453,8 +453,6 @@ async def _clips_resolve(i: Inputs, r: Result) -> Result:
         except ClipUnavailable:
             fixes.append(_clip_place(f))
     result = r.counted(opened, "figure", len(figures) + len(unresolved)).failing(fixes)
-    if any(u.get("reason") == "off" for u in unresolved):
-        result.code = "clips_off"  # the flag is off: the expert deletes the line or asks for pictures to be switched on
     return result
 
 
