@@ -88,8 +88,11 @@ export function inCase(run: PackRun, over: Partial<Schemas["Case"]> = {}) {
     ),
     http.get("/v1/cases/:caseId/process", () => json({ job: null })),
     http.get("/v1/me/stats/balance", () => json({ counts: { other_side: 14, instructing_side: 9 }, months: 12 })),
-    http.get("/v1/feature-flags", () => json({ flags: {} })),
   );
+  // Everything off unless the test already said otherwise (a flags handler set before `inCase` stays).
+  if (!server.listHandlers().some((h) => (h as { info?: { path?: unknown } }).info?.path === "/v1/feature-flags")) {
+    server.use(http.get("/v1/feature-flags", () => json({ flags: {} })));
+  }
 }
 
 /** Turn flags on for the signed-in person (call after `inCase`). Everything not named stays off. */
