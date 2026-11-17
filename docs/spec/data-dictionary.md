@@ -556,7 +556,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | seq | Its place in the case's list of reads |
 | at / dwell_seconds | When, and how long they spent on it |
 | counts_for_citing | Whether it was the named expert's read (only those let a fact be cited) |
-| via | How the page was read: `page` (on its own screen) or `transcript` (by reading its entries, 0215) |
+| via | How the page was read: `page` (on its own screen), `transcript` (by reading its entries, 0215) or `entry` ("I've read this" on a group entry, after its picture was shown, 0233) |
 | prev_hash / hash | Links to the previous entry so any tampering is obvious |
 
 ### second_readings
@@ -685,6 +685,31 @@ A joint expert is one with two or more current instructing parties; no separate 
 | event_date | The date printed inside the entry, read by code in the pack's date order (empty when none). A known date of birth is never used. When several dates are printed, the one on the entry's first line is used, but never while a date with a two-digit year is printed in the entry; later the repair job may fill it from a two-digit year on the first line read in the century before the bundle's latest date, or, when the entry printed no date at all, from the line directly above. An entry that has a date is never changed by the repair |
 | date_basis | Whether the date is plainly printed, read with a century, taken from the line above, or needs the expert to check it |
 | extraction_version | Which version of the reading produced it |
+
+### entry_focus_scores
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry that was sorted |
+| focus_version_id | Which confirmed list of issues it was sorted against |
+| band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown), unreadable (could not be read) or none |
+| score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
+| matched | The ids of the listed words that were found (ids only, never text) |
+
+### page_pictures_served
+| Field | In plain words |
+|---|---|
+| page_id / person_id | Which page, and the person it was sent to (full size; thumbnails do not count) |
+| created_at | When it was first sent. Needed before "I've read this" on a group entry is accepted (0233) |
+
+### focus_spot_checks
+| Field | In plain words |
+|---|---|
+| focus_version_id | Which confirmed list of issues the check was made for |
+| seed | The number that chose the entries, kept so the same ones show again |
+| entry_ids | The entries drawn from the "not matched" group (ids only) |
+| answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
+| created_by | Who asked for the draw |
+| answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw) |
 
 ### instructing_party_requests
 | Field | In plain words |
@@ -1344,7 +1369,7 @@ Also: `court_bundles.missing_told_at` (when the expert told the instructing part
 | seen_at | When the expert looked at it |
 
 ### focus_issues
-Planned (decision 0039, flag `focus_filter`; not built).
+Decision 0039, flag `focus_filter`.
 | Field | In plain words |
 |---|---|
 | instruction_version_id | Which letter the issue was taken from |
@@ -1355,7 +1380,7 @@ Planned (decision 0039, flag `focus_filter`; not built).
 | status | `suggested`, `confirmed`, `edited` or `removed` |
 
 ### focus_terms
-Planned (decision 0039, flags `focus_filter` and `focus_ai_terms`; not built).
+Decision 0039, flags `focus_filter` and `focus_ai_terms`.
 | Field | In plain words |
 |---|---|
 | issue_id | The issue this word helps find records for |
@@ -1363,9 +1388,10 @@ Planned (decision 0039, flags `focus_filter` and `focus_ai_terms`; not built).
 | origin | `pack` (the specialty's own list), `ai` (suggested by the model, short words only) or `expert` |
 | topic_key | The pack topic it came from, if any |
 | status | `suggested`, `accepted` or `removed`; only accepted words are used |
+| retired | True when a pack word is unticked because the expert reworded the issue (not because they unticked it); rewording back brings such a word back. Cleared by any tick or untick |
 
 ### focus_versions
-Planned (decision 0039, flag `focus_filter`; not built).
+Decision 0039, flag `focus_filter`.
 | Field | In plain words |
 |---|---|
 | version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |

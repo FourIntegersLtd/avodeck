@@ -811,6 +811,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Piles */
+        get: operations["list_piles_v1_cases__case_id__entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/entries/{entry_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read Entry */
+        post: operations["read_entry_v1_cases__case_id__entries__entry_id__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/events": {
         parameters: {
             query?: never;
@@ -1251,6 +1285,187 @@ export interface paths {
         head?: never;
         /** Decide */
         patch: operations["decide_v1_cases__case_id__findings__finding_id__patch"];
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Focus */
+        get: operations["get_focus_v1_cases__case_id__focus_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Focus
+         * @description Record the issues and ticked words as the next focus version, unless they are what the last version holds.
+         *
+         *     Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
+         *     or another tab, then sees the version the first recorded and answers that nothing changed.
+         */
+        post: operations["confirm_focus_v1_cases__case_id__focus_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Issue */
+        post: operations["add_issue_v1_cases__case_id__focus_issues_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/issues/{issue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Issue */
+        patch: operations["update_issue_v1_cases__case_id__focus_issues__issue_id__patch"];
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/issues/{issue_id}/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Term */
+        post: operations["add_term_v1_cases__case_id__focus_issues__issue_id__terms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/spot-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Spot Check */
+        get: operations["read_spot_check_v1_cases__case_id__focus_spot_check_get"];
+        put?: never;
+        /** Draw Spot Check */
+        post: operations["draw_spot_check_v1_cases__case_id__focus_spot_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/spot-check/add-word": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Word */
+        post: operations["add_word_v1_cases__case_id__focus_spot_check_add_word_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/spot-check/answers/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Answer Spot Check */
+        put: operations["answer_spot_check_v1_cases__case_id__focus_spot_check_answers__entry_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/suggest-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Terms
+         * @description T-06c runs here, not as a job: it reads one issue's wording (no records) and answers in seconds. When the
+         *     model cannot answer the expert is told and adds words by hand; nothing is added.
+         */
+        post: operations["suggest_terms_v1_cases__case_id__focus_suggest_terms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/terms/{term_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Tick Term */
+        patch: operations["tick_term_v1_cases__case_id__focus_terms__term_id__patch"];
         trace?: never;
     };
     "/v1/cases/{case_id}/hearings": {
@@ -5306,6 +5521,16 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** AddWordIn */
+        AddWordIn: {
+            /** Term */
+            term: string;
+        };
+        /** AddWordOut */
+        AddWordOut: {
+            /** Focus Version */
+            focus_version: number;
+        };
         /** Addition */
         Addition: {
             /**
@@ -7299,6 +7524,23 @@ export interface components {
             /** Summary */
             summary?: string | null;
         };
+        /** EntryReadIn */
+        EntryReadIn: {
+            /** Dwell Seconds */
+            dwell_seconds: number;
+        };
+        /** EntryReadOut */
+        EntryReadOut: {
+            /**
+             * Entry Id
+             * Format: uuid
+             */
+            entry_id: string;
+            /** Pages Read */
+            pages_read: number[];
+            /** Read */
+            read: boolean;
+        };
         /** EsignOutcome */
         EsignOutcome: {
             /**
@@ -7706,6 +7948,107 @@ export interface components {
             fact_id: string;
             /** Flagged */
             flagged: boolean;
+        };
+        /** FocusConfirmedOut */
+        FocusConfirmedOut: {
+            /**
+             * Changed
+             * @description False when nothing differs from the last confirmed version.
+             */
+            changed: boolean;
+            /** Issues */
+            issues: number;
+            /** Scoring Queued */
+            scoring_queued: boolean;
+            /** Version */
+            version: number;
+            /** Words */
+            words: number;
+        };
+        /** FocusIssueOut */
+        FocusIssueOut: {
+            /** Confirmed Text */
+            confirmed_text: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: number;
+            /**
+             * Origin
+             * @description 'letter' (found in the letter), 'ai' or 'expert' (added by the expert).
+             */
+            origin: string;
+            /**
+             * Page
+             * @description The first page of the letter the issue is on; none if added.
+             */
+            page?: number | null;
+            /** Status */
+            status: string;
+            /** Terms */
+            terms: components["schemas"]["IssueTermOut"][];
+            /** Text Verbatim */
+            text_verbatim: string;
+            /**
+             * Topic Covered
+             * @description The pack has words for this issue's wording.
+             */
+            topic_covered: boolean;
+            /** Version */
+            version: number;
+        };
+        /** FocusOut */
+        FocusOut: {
+            /**
+             * Ai Terms Available
+             * @description The expert may ask for suggested words for an uncovered issue.
+             */
+            ai_terms_available: boolean;
+            /** Issues */
+            issues: components["schemas"]["FocusIssueOut"][];
+            /**
+             * Reading
+             * @description A letter is still being read, so issues may still appear.
+             */
+            reading: boolean;
+            /**
+             * Version
+             * @description The newest confirmed focus version, or none.
+             */
+            version: number | null;
+        };
+        /** FocusSpotCheckOut */
+        FocusSpotCheckOut: {
+            /** Answered */
+            answered: boolean;
+            /** Drawn */
+            drawn: boolean;
+            /** Entries */
+            entries: components["schemas"]["SpotEntry"][];
+            /** Focus Version */
+            focus_version: number | null;
+        };
+        /** FocusSuggestedOut */
+        FocusSuggestedOut: {
+            issue: components["schemas"]["FocusIssueOut"];
+            /**
+             * Unavailable
+             * @description The model could not answer just now; nothing was added.
+             */
+            unavailable: boolean;
+        };
+        /** FocusTermOut */
+        FocusTermOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Term */
+            term: string;
         };
         /** ForeignPage */
         ForeignPage: {
@@ -8206,6 +8549,47 @@ export interface components {
             /** Invoices */
             invoices: components["schemas"]["InvoiceOut"][];
         };
+        /** IssueTermOut */
+        IssueTermOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Origin
+             * @description Who put the word there: 'pack', 'ai' or 'expert'.
+             */
+            origin: string;
+            /** Status */
+            status: string;
+            /** Term */
+            term: string;
+            /**
+             * Ticked
+             * @description Whether the word will be used: accepted, or a pack word not yet unticked.
+             */
+            ticked: boolean;
+            /**
+             * Topic Key
+             * @description The pack topic a pack word came from.
+             */
+            topic_key?: string | null;
+            /** Version */
+            version: number;
+        };
+        /**
+         * IssueUpdate
+         * @description Exactly one change: accept the issue (also brings a removed one back), reword it, or remove it.
+         */
+        IssueUpdate: {
+            /** Confirm */
+            confirm?: boolean | null;
+            /** Remove */
+            remove?: boolean | null;
+            /** Text */
+            text?: string | null;
+        };
         /** ItemChange */
         ItemChange: {
             /** Agreed */
@@ -8614,6 +8998,18 @@ export interface components {
         MappingUpdate: {
             /** Mapping */
             mapping: components["schemas"]["MappingItem"][];
+        };
+        /** MatchedOut */
+        MatchedOut: {
+            /** Page No */
+            page_no: number;
+            /**
+             * Term Id
+             * Format: uuid
+             */
+            term_id: string;
+            /** Word Ids */
+            word_ids: string[];
         };
         /** MayMatter */
         MayMatter: {
@@ -9186,6 +9582,11 @@ export interface components {
             /** Venue */
             venue?: string | null;
         };
+        /** NewIssue */
+        NewIssue: {
+            /** Text */
+            text: string;
+        };
         /** NewOpposingReport */
         NewOpposingReport: {
             /**
@@ -9252,6 +9653,11 @@ export interface components {
             read_count: number;
             /** Served At */
             served_at: string | null;
+        };
+        /** NewTerm */
+        NewTerm: {
+            /** Term */
+            term: string;
         };
         /** Note */
         Note: {
@@ -10322,6 +10728,51 @@ export interface components {
             password_changed_at?: string | null;
             /** Timezone */
             timezone: string | null;
+        };
+        /** PileEntry */
+        PileEntry: {
+            /**
+             * Band
+             * @enum {string}
+             */
+            band: "match" | "possible" | "always" | "unreadable" | "none" | "unsorted";
+            /** Event Date */
+            event_date: string | null;
+            /** First Page */
+            first_page: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Last Page */
+            last_page: number;
+            /** Matched */
+            matched: components["schemas"]["MatchedOut"][];
+            /** Read */
+            read: boolean;
+        };
+        /** PileList */
+        PileList: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Entries */
+            entries: components["schemas"]["PileEntry"][];
+            /** Focus Version */
+            focus_version: number | null;
+            /** Next Cursor */
+            next_cursor: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "none" | "idle" | "scoring" | "failed" | "partial" | "ready";
+            /** Terms */
+            terms: components["schemas"]["FocusTermOut"][];
         };
         /** Pin */
         Pin: {
@@ -11992,6 +12443,27 @@ export interface components {
              */
             first: "left" | "right" | "top" | "bottom";
         };
+        /** SpotAnswerIn */
+        SpotAnswerIn: {
+            /**
+             * Answer
+             * @enum {string}
+             */
+            answer: "relevant" | "not_relevant";
+        };
+        /** SpotAnswerOut */
+        SpotAnswerOut: {
+            /** Answered */
+            answered: boolean;
+            /** Drawn */
+            drawn: boolean;
+            /** Entries */
+            entries: components["schemas"]["SpotEntry"][];
+            /** Focus Version */
+            focus_version: number | null;
+            /** Offer Add Word */
+            offer_add_word: boolean;
+        };
         /** SpotCheckAnswer */
         SpotCheckAnswer: {
             /** Agrees */
@@ -12076,6 +12548,26 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** SpotEntry */
+        SpotEntry: {
+            /** Answer */
+            answer: ("relevant" | "not_relevant") | null;
+            /** Event Date */
+            event_date: string | null;
+            /** First Page */
+            first_page: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Last Page */
+            last_page: number;
+            /** Read */
+            read: boolean;
+        };
         /** StageTime */
         StageTime: {
             /** Estimate Fee */
@@ -12155,6 +12647,14 @@ export interface components {
         SubjectKeyIn: {
             /** Identifier */
             identifier: string;
+        };
+        /** SuggestRequest */
+        SuggestRequest: {
+            /**
+             * Issue Id
+             * Format: uuid
+             */
+            issue_id: string;
         };
         /** SuggestedFact */
         SuggestedFact: {
@@ -12928,6 +13428,11 @@ export interface components {
             styles: string[];
             /** Version */
             version: number;
+        };
+        /** TermUpdate */
+        TermUpdate: {
+            /** Ticked */
+            ticked: boolean;
         };
         /** TheirParagraph */
         TheirParagraph: {
@@ -15862,6 +16367,95 @@ export interface operations {
             };
         };
     };
+    list_piles_v1_cases__case_id__entries_get: {
+        parameters: {
+            query?: {
+                pile?: ("match" | "possible" | "always" | "unreadable" | "none" | "unsorted") | null;
+                cursor?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PileList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_entry_v1_cases__case_id__entries__entry_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryReadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryReadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     case_events_v1_cases__case_id__events_get: {
         parameters: {
             query?: never;
@@ -17099,6 +17693,482 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FindingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_focus_v1_cases__case_id__focus_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    confirm_focus_v1_cases__case_id__focus_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusConfirmedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_issue_v1_cases__case_id__focus_issues_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIssue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusIssueOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_issue_v1_cases__case_id__focus_issues__issue_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
+            path: {
+                case_id: string;
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusIssueOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_term_v1_cases__case_id__focus_issues__issue_id__terms_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTerm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueTermOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_spot_check_v1_cases__case_id__focus_spot_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusSpotCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    draw_spot_check_v1_cases__case_id__focus_spot_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusSpotCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_word_v1_cases__case_id__focus_spot_check_add_word_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWordIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddWordOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    answer_spot_check_v1_cases__case_id__focus_spot_check_answers__entry_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpotAnswerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpotAnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    suggest_terms_v1_cases__case_id__focus_suggest_terms_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusSuggestedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    tick_term_v1_cases__case_id__focus_terms__term_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
+            path: {
+                case_id: string;
+                term_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueTermOut"];
                 };
             };
             /** @description Validation Error */

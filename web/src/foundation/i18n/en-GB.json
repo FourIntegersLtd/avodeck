@@ -94,6 +94,7 @@
   "screens.new_case": "Case details",
   "screens.conflicts": "Conflicts",
   "screens.questions": "Questions",
+  "screens.issues": "Issues in this case",
   "screens.preparing": "Preparing",
   "screens.bundle_ready": "Bundle summary",
   "screens.case_details": "Case details",

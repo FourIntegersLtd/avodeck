@@ -1,0 +1,263 @@
+// S06b Issues in this case (decision 0039, flag `focus_filter`): each issue the letter raises, in its own words,
+// with the related words we will look for. The expert ticks the words that help, adds their own issues and
+// words, and confirms once. The server finds the issues and the words; the browser only shows them and sends
+// what the expert did (rule 1: nothing is hidden, the issues only decide what comes first).
+import { useState } from "react";
+import { useParams } from "react-router-dom";
+import { t } from "../../foundation/i18n";
+import { errorMessage } from "../../foundation/lib/errors";
+import { useOnCaseChange } from "../../foundation/lib/sse";
+import { useResource } from "../../foundation/lib/useResource";
+import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
+import { Button, Checkbox, LinkButton, LoadError, Loading, Notice, TextField, useBusy } from "../../foundation/ui";
+import { TextArea, versionTag } from "./shared";
+import { sw } from "./words";
+
+type Issue = Schemas["FocusIssueOut"];
+type Term = Schemas["IssueTermOut"];
+
+export function Issues() {
+  const { caseId = "" } = useParams();
+  const path = { params: { path: { case_id: caseId } } };
+  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus", path)), [caseId]);
+  const { reload } = found;
+  useOnCaseChange(found.data?.reading ? caseId : null, reload);
+  if (found.error) return <div className="av-page"><LoadError onRetry={reload} /></div>;
+  if (!found.data) return <div className="av-page"><Loading /></div>;
+  return <IssuesView caseId={caseId} focus={found.data} reload={reload} />;
+}
+
+function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas["FocusOut"]; reload: () => void }) {
+  const [notice, setNotice] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const confirming = useBusy();
+  const live = focus.issues.filter((i) => i.status !== "removed");
+  const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
+  const done = focus.version !== null && live.length > 0 && live.every((i) => i.status !== "suggested");
+
+  const stale = () => {
+    setNotice(sw("issues.changed"));
+    reload();
+  };
+  const confirm = () =>
+    confirming.run(async () => {
+      setNotice(null);
+      try {
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { params: { path: { case_id: caseId } } }));
+        reload();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "stale") return stale();
+        setNotice(errorMessage(err));
+      }
+    });
+
+  return (
+    <div className="av-page av-page--wide av-stack">
+      <div>
+        <h1>{sw("issues.title")}</h1>
+        <p className="av-muted">{sw("issues.intro")}</p>
+      </div>
+      {focus.reading && (
+        <Notice>
+          <p>{sw("issues.reading")}</p>
+        </Notice>
+      )}
+      {notice && (
+        <Notice tone="error">
+          <p>{notice}</p>
+        </Notice>
+      )}
+      {focus.issues.length === 0 && !focus.reading && (
+        <Notice>
+          <p>{sw("issues.none")}</p>
+        </Notice>
+      )}
+      {done && (
+        <Notice tone="success">
+          <p>{sw("issues.confirmed_done")}</p>
+        </Notice>
+      )}
+      {focus.issues.map((issue) => (
+        <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} reload={reload} onStale={stale} />
+      ))}
+      {adding && <AddIssue caseId={caseId} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); reload(); }} />}
+      <div className="av-row av-row--spread av-setup-footer">
+        {!adding && <Button variant="secondary" onClick={() => setAdding(true)}>{sw("issues.add_issue")}</Button>}
+        <span className="av-setup-count">
+          {sw("issues.summary_issues", { count: live.length })} · {sw("issues.summary_words", { count: ticked })}
+        </span>
+        {done ? (
+          <>
+            <Button variant="secondary" busy={confirming.busy} onClick={confirm}>{sw("issues.confirm")}</Button>
+            <LinkButton arrow to={`/cases/${caseId}/preparing`}>{sw("issues.continue")}</LinkButton>
+          </>
+        ) : (
+          <Button arrow busy={confirming.busy} disabled={live.length === 0} onClick={confirm}>{sw("issues.confirm")}</Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: string; issue: Issue; suggestions: boolean; reload: () => void; onStale: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [wording, setWording] = useState(issue.confirmed_text ?? issue.text_verbatim);
+  const [addingWord, setAddingWord] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const working = useBusy();
+  const headingId = `setup-issue-${issue.id}`;
+  const removed = issue.status === "removed";
+  const reworded = issue.confirmed_text && issue.confirmed_text !== issue.text_verbatim;
+  const base = { params: { path: { case_id: caseId } } };
+
+  const attempt = (work: () => Promise<void>) =>
+    working.run(async () => {
+      setError(null);
+      setMessage(null);
+      try {
+        await work();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "stale") return onStale();
+        setError(errorMessage(err, { conflict: "setup.issues.word_exists" }));
+      }
+    });
+  const change = (body: Schemas["IssueUpdate"]) =>
+    attempt(async () => {
+      await unwrap(api.PATCH("/v1/cases/{case_id}/focus/issues/{issue_id}", { params: { path: { case_id: caseId, issue_id: issue.id } }, body, headers: ifMatch(versionTag(issue.version)) }));
+      setEditing(false);
+      reload();
+    });
+  const tick = (term: Term, ticked: boolean) =>
+    attempt(async () => {
+      await unwrap(api.PATCH("/v1/cases/{case_id}/focus/terms/{term_id}", { params: { path: { case_id: caseId, term_id: term.id } }, body: { ticked }, headers: ifMatch(versionTag(term.version)) }));
+      reload();
+    });
+  const suggest = () =>
+    attempt(async () => {
+      const out = await unwrap(api.POST("/v1/cases/{case_id}/focus/suggest-terms", { ...base, body: { issue_id: issue.id } }));
+      if (out.unavailable) setMessage(sw("issues.suggest_failed"));
+      reload();
+    });
+  const addWord = (term: string) =>
+    attempt(async () => {
+      await unwrap(api.POST("/v1/cases/{case_id}/focus/issues/{issue_id}/terms", { params: { path: { case_id: caseId, issue_id: issue.id } }, body: { term } }));
+      setAddingWord(false);
+      reload();
+    });
+
+  return (
+    <article aria-labelledby={headingId} className={`av-card av-stack${removed ? " av-setup-issue--removed" : ""}`}>
+      <div className="av-row av-row--spread">
+        <h2 id={headingId} className="av-setup-issue__number">{sw("issues.number", { number: issue.number })}</h2>
+        {removed ? <strong className="av-muted">{sw("issues.removed")}</strong> : issue.status === "suggested" ? <strong className="av-setup-waiting">{sw("issues.waiting")}</strong> : <strong className="av-setup-confirmed">{sw("issues.confirmed")}</strong>}
+      </div>
+      {reworded ? (
+        <>
+          <p className="av-setup-text">{issue.confirmed_text}</p>
+          <p className="av-small av-muted">{sw("issues.letter_says")}</p>
+          <p className="av-setup-quote av-muted">{issue.text_verbatim}</p>
+        </>
+      ) : (
+        <p className="av-setup-text">{issue.text_verbatim}</p>
+      )}
+      {issue.origin === "expert" && <p className="av-small av-muted">{sw("issues.you_added")}</p>}
+      {issue.page != null && <p className="av-mono av-muted av-setup-ref">{sw("issues.from_page", { page: issue.page })}</p>}
+      {!removed && (
+        <div className="av-stack">
+          {issue.terms.length > 0 && (
+            <div>
+              <h3>{sw("issues.words_title")}</h3>
+              <p className="av-muted">{sw("issues.words_hint")}</p>
+              <div className="av-setup-chips">
+                {issue.terms.map((term) => (
+                  <span key={term.id} className={`av-setup-word${term.ticked ? " av-setup-word--on" : ""}`}>
+                    <Checkbox label={term.term} checked={term.ticked} disabled={working.busy} onChange={(e) => void tick(term, e.target.checked)} />
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {!issue.topic_covered && issue.terms.length === 0 && (
+            <Notice tone="warning">
+              <p><strong>{sw("issues.no_words")}</strong> {suggestions ? sw("issues.no_words_suggest") : sw("issues.no_words_hint")}</p>
+            </Notice>
+          )}
+          {message && (
+            <Notice>
+              <p>{message}</p>
+            </Notice>
+          )}
+          {addingWord && <AddWord busy={working.busy} onAdd={addWord} onCancel={() => setAddingWord(false)} />}
+        </div>
+      )}
+      {editing && (
+        <form className="av-stack" onSubmit={(e) => { e.preventDefault(); void change({ text: wording.trim() }); }}>
+          <TextArea label={sw("issues.your_wording")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
+          <div className="av-row">
+            <Button type="submit" variant="secondary" busy={working.busy} disabled={!wording.trim()}>{sw("issues.save_wording")}</Button>
+            <Button variant="quiet" onClick={() => setEditing(false)}>{t("setup.cancel")}</Button>
+          </div>
+        </form>
+      )}
+      {error && (
+        <Notice tone="error">
+          <p>{error}</p>
+        </Notice>
+      )}
+      <div className="av-row av-setup-issue__actions">
+        {removed ? (
+          <Button variant="secondary" busy={working.busy} onClick={() => change({ confirm: true })}>{sw("issues.put_back")}</Button>
+        ) : (
+          <>
+            {suggestions && !issue.topic_covered && <Button variant="secondary" busy={working.busy} onClick={suggest}>{sw("issues.suggest")}</Button>}
+            {!addingWord && <Button variant="secondary" onClick={() => setAddingWord(true)}>{sw("issues.add_word")}</Button>}
+            {!editing && <Button variant="quiet" onClick={() => { setWording(issue.confirmed_text ?? issue.text_verbatim); setEditing(true); }}>{sw("issues.edit")}</Button>}
+            <Button variant="quiet" busy={working.busy} onClick={() => change({ remove: true })}>{sw("issues.remove")}</Button>
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function AddWord({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (term: string) => void; onCancel: () => void }) {
+  const [term, setTerm] = useState("");
+  return (
+    <form className="av-row av-setup-addword" onSubmit={(e) => { e.preventDefault(); onAdd(term.trim()); }}>
+      <TextField name="term" label={sw("issues.your_word")} value={term} onChange={(e) => setTerm(e.target.value)} />
+      <Button type="submit" variant="secondary" busy={busy} disabled={!term.trim()}>{sw("issues.add_word_submit")}</Button>
+      <Button variant="quiet" onClick={onCancel}>{t("setup.cancel")}</Button>
+    </form>
+  );
+}
+
+function AddIssue({ caseId, onClose, onAdded }: { caseId: string; onClose: () => void; onAdded: () => void }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const saving = useBusy();
+  const submit = () =>
+    saving.run(async () => {
+      setError(null);
+      try {
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/issues", { params: { path: { case_id: caseId } }, body: { text: text.trim() } }));
+        onAdded();
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    });
+  return (
+    <form className="av-card av-stack av-setup-addissue" aria-label={sw("issues.add_issue")} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <TextArea label={sw("issues.issue_text")} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+      {error && (
+        <Notice tone="error">
+          <p>{error}</p>
+        </Notice>
+      )}
+      <div className="av-row">
+        <Button type="submit" busy={saving.busy} disabled={!text.trim()}>{sw("issues.add_issue_submit")}</Button>
+        <Button variant="quiet" onClick={onClose}>{t("setup.cancel")}</Button>
+      </div>
+    </form>
+  );
+}

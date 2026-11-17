@@ -72,6 +72,7 @@ from app.features.pipeline import (
     dates,
     duplicates,
     extract,
+    focus_job,
     gaps,
     language,
     missing,
@@ -339,7 +340,8 @@ class _Source:
         self.files: contextlib.AsyncExitStack | None = None  # holds the scratch file while the document is open
         self.path: Path | None = None
         self.cut_pages: dict[int, bytes] = {}
-        self.failed: dict[int, str] = {}  # page -> the code its cut failed with
+        self.failed: dict[int, str] = {}  # page -> the code its cut failed with, until its page asks
+        self.lost: set[int] = set()  # pages whose cut failed and was reported: never cut again in a later window
         self.timeouts = 0  # cuts of this document that timed out
         self.abandoned = False  # too many timed out: nothing more is cut from this document
 
@@ -367,7 +369,7 @@ class _Source:
 
     async def _fetch(self, index: int) -> None:
         path = await self._file()
-        window = [i for i in self.wanted if i >= index][:WINDOW] or [index]
+        window = [i for i in self.wanted if i >= index and i not in self.lost][:WINDOW] or [index]
         if self.abandoned:
             self.failed.update(dict.fromkeys(window, "timed_out"))
             return
@@ -409,6 +411,7 @@ class _Source:
             if index not in self.cut_pages and index not in self.failed:
                 await self._fetch(index)
             if index in self.failed:
+                self.lost.add(index)  # pages start in any order: a later page's window must not cut this one again
                 raise sandbox.SandboxError(self.failed.pop(index))
             return self.cut_pages.pop(index)
 
@@ -1720,6 +1723,7 @@ async def _run_steps(ctx: JobContext, services: PipelineServices, steps: Sequenc
 async def _finish(ctx: JobContext, services: PipelineServices) -> None:
     await run_step(ctx, services, "embed")
     await _ready(ctx, services)
+    await focus_job.queue_scoring(ctx)
     await ctx.progress(100, step=STEPS[-1])
 
 
@@ -1833,6 +1837,7 @@ async def _tail(ctx: JobContext, services: PipelineServices) -> None:
     await _run_steps(ctx, services, STEPS[3:])
     await run_step(ctx, services, "embed")  # the children embedded their pages; this catches any left
     await _ready(ctx, services)
+    await focus_job.queue_scoring(ctx)
     async with ctx.transaction() as conn:
         await repo.finish_run(conn, ctx.job_id)
     await ctx.progress(100, step=STEPS[-1])
@@ -1930,6 +1935,7 @@ async def extract_entries(ctx: JobContext) -> None:
 
     await bounded(waiting, one, stop=_stop(ctx))
     await ctx.progress(100, step="entries", step_done=len(waiting), step_total=len(waiting))
+    await focus_job.queue_scoring(ctx)
 
 
 async def repair_fact_dates(ctx: JobContext) -> None:
@@ -1956,10 +1962,11 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         by_page.setdefault(entry_row.page_id, ([], []))[1].append(entry_row)
     done = 0
     repaired = 0
+    split = 0
     total = len(rows) + len(entry_rows)
 
     async def one_page(item: tuple[uuid.UUID, tuple[list[repo.UndatedFact], list[repo.UndatedEntry]]]) -> None:
-        nonlocal done, repaired
+        nonlocal done, repaired, split
         page_id, (facts, undated) = item
         async with ctx.transaction() as conn:
             stored = await repo.words_of(conn, page_id)
@@ -2053,11 +2060,14 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     ],
                 )
                 repaired += 1
+                split += len(pieces) > 1
         done += len(facts) + len(undated)
         if done == total or done % 50 == 0:
             await ctx.progress(min(99, 100 * done // total), step="repair")
 
     await bounded(list(by_page.items()), one_page, DB_CONCURRENCY, _stop(ctx))
+    if split:  # the pieces of a split card have no pile yet, and the kept piece holds word ids that moved
+        await focus_job.queue_scoring(ctx)
     await ctx.progress(100, step="repair")
 
 

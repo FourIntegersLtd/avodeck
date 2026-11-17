@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
+import { useFlag } from "../../foundation/lib/flags";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -50,6 +51,7 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
     const pane = el?.closest<HTMLElement>("[data-letter-pane]");
     if (el && pane) pane.scrollTo?.({ top: el.offsetTop - pane.offsetTop, behavior: "smooth" });
   };
+  const issuesNext = useFlag("focus_filter");
   const empty = total === 0 && !asked.reading && !asked.read_failed;
 
   const confirmAll = async () => {
@@ -196,7 +198,7 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
       {total > 0 && (
         <div className="av-row av-row--spread av-setup-footer">
           {asked.locked ? (
-            <LinkButton arrow to={`/cases/${caseId}/preparing`}>{t("setup.questions.continue")}</LinkButton>
+            <LinkButton arrow to={`/cases/${caseId}/${issuesNext ? "issues" : "preparing"}`}>{t("setup.questions.continue")}</LinkButton>
           ) : (
             <>
               <span className="av-setup-footer__hint">

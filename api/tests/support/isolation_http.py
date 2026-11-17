@@ -52,6 +52,8 @@ _KIND_BY_SEGMENT: dict[tuple[str, str], str] = {
     ("points", "point_id"): "point",
     ("relevant-facts", "relevant_id"): "relevant_fact",
     ("assumptions", "assumption_id"): "assumption",
+    ("issues", "issue_id"): "focus_issue",
+    ("terms", "term_id"): "focus_term",
     ("court-bundles", "bundle_id"): "court_bundle",
     ("concordance", "row_id"): "concordance",
     ("expert-meetings", "meeting_id"): "meeting",
@@ -77,6 +79,8 @@ _KIND_BY_SEGMENT: dict[tuple[str, str], str] = {
     ("instructions", "version_id"): "instruction_version",
     ("fact-links", "link_id"): "fact_link",
     ("links", "link_id"): "case_link",
+    ("entries", "entry_id"): "entry",
+    ("answers", "entry_id"): "entry",
 }
 _LITERALS = {"n": "1", "question_no": "1", "version_no": "1", "key": "zz_section"}
 _NO_OBJECT = ("account_id", "code", "token")  # staff-only account ids, public reference codes, bearer tokens
@@ -223,6 +227,7 @@ def _sample(s: dict[str, Any], defs: dict[str, Any], depth: int = 0) -> Any:
 _BODY_OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {
     ("PATCH", "/v1/cases/{case_id}/questions/{question_id}"): {"confirm": True},
     ("PATCH", "/v1/cases/{case_id}/assumptions/{assumption_id}"): {"confirm": True},
+    ("PATCH", "/v1/cases/{case_id}/focus/issues/{issue_id}"): {"confirm": True},
     ("PATCH", "/v1/cases/{case_id}/facts/{fact_id}/availability"): {"unknown": True, "reason": "zz"},
     ("POST", "/v1/cases/{case_id}/report/versions/{version_id}/sign"): {"declaration_confirmed": True},
     ("POST", "/v1/cases/duplicate-check"): {"jurisdiction": "zz-test"},

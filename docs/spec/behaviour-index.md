@@ -64,6 +64,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `fact_verifications` | B | Named expert (append only); the reading job adds `remapped` rows with no person (0207) | Many per fact | Append only | Case deletion; chain head on certificate |
 | `second_readings` | B | The expert who asked (page.transcribe) | One per page; asking again resets it | Status moves queued to done, refused or failed; lines sealed | Case deletion (just after `transcript_views`) |
 | `transcript_views` | B | The person reading by transcript (own rows) | Many per entry per person | Append only | Case deletion (just after `page_reads`) |
+| `page_pictures_served` | B | The server, when a person is sent a full-size page picture (own rows) | One per page per person | Never changed; the entry read needs it (rule 3) | Goes with the page |
 | `page_reads` | B | Anyone who reads; only named expert's count for citing | Many per page per person | Append only, hash-chained | Case deletion; chain head on certificate |
 | `fact_flags` | B | Named expert (`points`); the reading job adds `recheck` with no person (0205), removed when the expert checks the fact again | Many | Add or remove | Case deletion |
 | `word_corrections` | B | Named expert only (`fact.verify`), while changing a fact | Many per page; one current per word | Never deleted by the app; a later reading of the same words, or new words for the page (slice A's reading job, 0211), sets `superseded_at`; other checked facts on the words of either reading that it no longer shows are flagged `recheck`; refused (409) on words a served fact cites | Goes with its page on case deletion (no case_id, decision 0018); deleted by `purge_quarantined_page` (0211) |
@@ -76,6 +77,8 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `missing_items` | A | Worker suggests; named expert or assistant updates | Many | State machine | Case deletion |
 | `record_gaps` | A | Worker; named expert confirms | Many | Recalculated when records are appended | Case deletion |
 | `record_entries` | A | Worker (`extract_entries`, `retry_unread_pages`, T-07b) | Many per page | Replaced when the page is read again | Belongs to the bundle, not the case (ADR 0034) |
+| `entry_focus_scores` | A | Worker (`score_focus`, only with flag `focus_filter`) | One per entry and focus version | Rewritten when the entry is scored again; nothing is hidden by it | Ids and numbers only; goes with its entry and with the case (purge order 9012) |
+| `focus_spot_checks` | B | Named expert (`focus.spot_check`) draws and answers | One per case and focus version | A draw and an answer are never changed; a new focus version gets a new draw | Ids and answers only; goes with the case (purge order 9013) |
 | `instructing_party_requests` | A | Named expert or assistant drafts; named expert sends | Many | Sent ones never edited (append only, hash-chained) | Case deletion |
 | `pipeline_job_retries` | A | Database function only (`app.requeue_failed_job`, migration 0144); no role reads it | One per failed job a person has retried | Count only goes up; capped at 5 | With the job |
 | `case_processing` | A | Named expert or assistant (case.upload) | One per case | Cancel and reprocess opt-in set and cleared | Case deletion |
@@ -157,8 +160,8 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `case_purge_marks` | Foundation | The purge function only (`app.purge_case_rows`) | One per case while it is purged | Written and removed inside the purge's own transaction; closed to the app roles | Gone when the purge ends |
 | `transcripts` | Foundation (dictation kit) | The speaker | Many | Kept only if the expert keeps them | Case deletion |
 | `may_matter` | G | Worker; named expert marks seen | Many | Seen state only | Case deletion |
-| `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Planned, flag `focus_filter` | Case deletion |
-| `focus_terms` | 0 (C fills it) | Named expert; the model may suggest (flag `focus_ai_terms`) | Many per issue | suggested → accepted / removed; only accepted words are used. Planned | Case deletion |
-| `focus_versions` | 0 (C writes it) | Named expert (`focus/confirm`) | One per confirmation | Append only; a new version for every change; earlier versions kept for the report. Planned | Case deletion |
+| `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Flag `focus_filter` | Case deletion |
+| `focus_terms` | 0 (C fills it) | Named expert; the model may suggest (flag `focus_ai_terms`) | Many per issue | suggested → accepted / removed; only accepted words are used | Case deletion |
+| `focus_versions` | 0 (C writes it) | Named expert (`focus/confirm`) | One per confirmation | Append only; a new version for every change; earlier versions kept for the report | Case deletion |
 | `entry_focus_scores` | A | Worker (`score_focus`) | One per entry per focus version | Replaced by re-scoring only for the new version; earlier versions kept. Ids and numbers only. Planned | Case deletion |
 | `focus_spot_checks` | B | Server draws; named expert marks | One sample per focus version | unmarked → relevant / not_relevant; a "relevant" mark may make a new version. Planned | Case deletion |

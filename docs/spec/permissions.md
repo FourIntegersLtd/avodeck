@@ -41,6 +41,7 @@ Pages and documents belong to a bundle (`app.bundles`), which a case reaches thr
 | `page.review_duplicate` (set a page aside as a copy, or bring it back) | ✓ | — | — | ✓ | — | — | — | — |
 | `page.transcribe` (type out a page we couldn't read, ask for a second reading (audited as page.second_reading_requested; the model sees the picture only with identifiers painted out, ADR 0030), mark relevance or ask for a clearer copy) | ✓ | — | — | ✓ | — | — | — | — |
 | `fact.verify` (also flag a fact for points against, move it to a clearer copy) | ✓ | — | — | — | — | — | — | — |
+| `focus.spot_check` (draw a sample of the records that did not match the issues, mark each relevant or not, add a word it suggests; decision 0039, behind the focus_filter flag) | ✓ | — | — | — | — | — | — | — |
 | `link.suggest` (ask for suggested links between entries and the questions) | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | `link.decide` (accept or reject a suggested link), `finding.decide` (keep or dismiss a thing to look at; run the checks again), `availability.override` (correct when an entry reached the clinician), `consultation.note` (private notes on one consultation) | ✓ | — | — | — | — | — | — | — |
 | `question.confirm` (confirm, edit, add a question; lock the set) | ✓ | — | — | — | — | — | — | — |
@@ -70,14 +71,13 @@ Slice F uses existing actions: adjusting time and giving the time estimate are `
 After the named expert leaves the organisation, they keep every named-expert action on their named cases; the organisation keeps its "not on case" column.
 
 A deleted case (status `deleted`, the tombstone `app.purge_case()` leaves) answers only `case.view_certificate`, for the same people as above (the named expert and organisation owners/admins). Every other action on it, and the certificate for anyone else, is 404, exactly as for a case that never existed (`DELETED_CASE_ACTIONS` in `core/auth/access.py`; `app.case_access(case_id, action)` and `app.can_access_case()` in migration 0018). Lists and Today never show it.
-## Planned actions: focused review (decision 0039, flag `focus_filter`; not built)
+## Focused review (decision 0039, flag `focus_filter`)
 
-These actions are not in the Case actions matrix above yet. When built, they move into it (with a test for every cell) in the same pull request. Seeing the issues and the piles uses actions already in the matrix: `case.view_content` for `GET /cases/{case_id}/focus`, `page.read` for the piles and for reading an entry.
+Issues and words (slice C) are built: there is no separate `focus.confirm` action. Adding, editing, confirming or removing an issue or a word, and confirming the focus version, use the action `question.confirm` (named expert only; everyone else 403 if they can see the case; a trigger on `focus_issues`, `focus_terms` and `focus_versions` repeats it; an organisation owner or admin not on the case sees nothing of it), and the routes answer 404 while the flag `focus_filter` is off. The routes: `POST /cases/{case_id}/focus/issues`, `PATCH /cases/{case_id}/focus/issues/{issue_id}`, `POST /cases/{case_id}/focus/issues/{issue_id}/terms`, `PATCH /cases/{case_id}/focus/terms/{term_id}`, `POST /cases/{case_id}/focus/suggest-terms` (also needs `focus_ai_terms`) and `POST /cases/{case_id}/focus/confirm` use `question.confirm`; each change is audited with ids only. Issue and word updates take `If-Match` (428 without it, 412 `stale`); adding an issue or a word and asking for suggestions are creations, so they take none. The worker that suggests the issues reads the flag for the case's named expert, as the routes do. `focus.spot_check` is still planned: it moves into the matrix, with a test for every cell, in the pull request that builds it. Seeing the issues and the piles uses actions already in the matrix: `case.view_content` for `GET /cases/{case_id}/focus`, `page.read` for the piles and for reading an entry.
 
 | Action | Who | Notes |
 |---|---|---|
-| `focus.confirm` (add, edit, confirm or remove an issue or a word; confirm the focus version) | Named expert only | Everyone else 403 if they can see the case. Row-level security repeats it (a trigger on `focus_issues`, `focus_terms` and `focus_versions`). An organisation owner or admin not on the case sees nothing of it. |
-| `focus.spot_check` (see the sample and mark an item relevant or not relevant) | Named expert only | A "relevant" mark that adds a word is also `focus.confirm`, and makes a new focus version. |
+| `focus.spot_check` (see the sample and mark an item relevant or not relevant) | Named expert only | A "relevant" mark that adds a word is also `question.confirm`, and makes a new focus version. |
 
 Reading an entry (`POST /cases/{case_id}/entries/{entry_id}/read`) is `page.read` and records each page of its span as read for the person, so a co-expert's or assistant's read counts for citing only where it does today (`counts_for_citing`, only the named expert's own reads).
 
