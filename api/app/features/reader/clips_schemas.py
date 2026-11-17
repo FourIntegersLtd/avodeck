@@ -37,7 +37,9 @@ class ClipIn(BaseModel):
     label: str | None = Field(default=None, max_length=LABEL_MAX)
     turn: Literal[0, 90, 180, 270] | None = Field(
         default=None,
-        description="How the page was turned (clockwise degrees) where the box was drawn. Left out: the page's saved turn.",
+        description=(
+            "How the page was turned (clockwise degrees) where the box was drawn. Left out: the page's saved turn."
+        ),
     )
 
 

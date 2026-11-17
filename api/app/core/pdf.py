@@ -12,7 +12,6 @@ import functools
 import io
 import threading
 from collections.abc import Callable
-from typing import ParamSpec, TypeVar
 
 import pikepdf
 import pypdfium2 as pdfium
@@ -25,13 +24,11 @@ POINTS_PER_INCH = 72.0
 # routes at once. Every use of it in the API process takes this one lock; a caller that opens a document itself
 # (the clip crop) takes it too.
 PDFIUM_LOCK = threading.Lock()
-_P = ParamSpec("_P")
-_R = TypeVar("_R")
 
 
-def _one_at_a_time(call: Callable[_P, _R]) -> Callable[_P, _R]:
+def _one_at_a_time[**P, R](call: Callable[P, R]) -> Callable[P, R]:
     @functools.wraps(call)
-    def locked(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+    def locked(*args: P.args, **kwargs: P.kwargs) -> R:
         with PDFIUM_LOCK:
             return call(*args, **kwargs)
 

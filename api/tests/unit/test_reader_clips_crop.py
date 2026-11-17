@@ -53,7 +53,14 @@ def _blocked_while_held(call, *args) -> bool:  # type: ignore[no-untyped-def]
     return not waited
 
 
-@pytest.mark.parametrize("use", [pdf.render_page, pdf.embedded_words, lambda page: make_clip(WHOLE, page_pdf=page, picture=None, stored_rotation=0, turn=0)])
+@pytest.mark.parametrize(
+    "use",
+    [
+        pdf.render_page,
+        pdf.embedded_words,
+        lambda page: make_clip(WHOLE, page_pdf=page, picture=None, stored_rotation=0, turn=0),
+    ],
+)
 def test_pdfium_is_used_by_one_caller_at_a_time(use) -> None:  # type: ignore[no-untyped-def]
     page = one_page_pdf()
     with pdf.PDFIUM_LOCK:

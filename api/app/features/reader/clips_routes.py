@@ -1,9 +1,9 @@
 """Slice B routes: clips (decision 0040), behind the flag `clips` (404 while it is off).
 
 A clip is a picture of part of a page, cut on the server from the stored page and kept sealed for the report. The
-browser sends only where (four fractions of the page as shown), the turn the page was shown in, and an optional name. Clipping is not reading: it
-records no read and shows no suggestion. The name and the picture are never logged (rule 6). Added to the reader
-router.
+browser sends only where (four fractions of the page as shown), the turn the page was shown in, and an optional
+name. Clipping is not reading: it records no read and shows no suggestion. The name and the picture are never logged
+(rule 6). Added to the reader router.
 
 Order of writing, so a row never lacks its picture: the picture is stored first, then the row is added, and the
 picture is removed again if the row cannot be added.
