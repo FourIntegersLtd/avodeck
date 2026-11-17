@@ -75,6 +75,10 @@ class FocusOut(BaseModel):
     version: int | None = Field(description="The newest confirmed focus version, or none.")
     reading: bool = Field(description="A letter is still being read, so issues may still appear.")
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
+    pending_changes: bool = Field(
+        description="What a confirm would record now differs from the newest confirmed version (or there is none yet):"
+        " issues or words changed since, and only a confirm puts them in force."
+    )
 
 
 class FocusSuggestedOut(BaseModel):
@@ -199,19 +203,76 @@ async def _term_row(conn: DbConn, case_id: uuid.UUID, term_id: uuid.UUID) -> dic
     return row
 
 
+async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | None:
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "select version, snapshot from app.focus_versions where case_id = %s order by version desc limit 1",
+            (case_id,),
+        )
+        return await cur.fetchone()
+
+
+async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: bool) -> dict[str, Any]:
+    """What a version records: the issues not removed and the words ticked, in number order.
+
+    `preview` reads what a confirm would record without writing anything: a pack word waiting to be added to an issue
+    (or brought back by a reword) and a pack word still ticked by default count as ticked, as the confirm makes them.
+    A word that would be added new has no id yet, so it makes the preview differ from every stored version."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "select id, number, coalesce(confirmed_text, text_verbatim) as text from app.focus_issues"
+            " where case_id = %s and status <> 'removed' order by number",
+            (case_id,),
+        )
+        issues = await cur.fetchall()
+        await cur.execute(
+            "select t.id, t.issue_id, t.term, t.origin, t.status, t.retired, t.pack_topic_key from app.focus_terms t"
+            " join app.focus_issues i on i.id = t.issue_id"
+            " where t.case_id = %s and i.status <> 'removed'"
+            " order by i.number, t.created_at, t.id",
+            (case_id,),
+        )
+        rows = await cur.fetchall()
+    # a word two topics share is stored under the first that brought it: the version names the topic the issue's
+    # wording brings it in under now
+    topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
+    kept: list[dict[str, Any]] = []
+    have: dict[uuid.UUID, set[str]] = {}
+    for t in rows:
+        have.setdefault(t["issue_id"], set()).add(t["term"].lower())
+        by_pack = topic_now[t["issue_id"]]
+        brought_back = t["retired"] and t["status"] == "removed" and t["term"].lower() in by_pack
+        waiting = t["origin"] == "pack" and t["status"] == "suggested"
+        if t["status"] == "accepted" or (preview and (waiting or brought_back)):
+            topic = by_pack.get(t["term"].lower(), t["pack_topic_key"]) if t["pack_topic_key"] else None
+            kept.append(
+                {"id": str(t["id"]), "issue_id": str(t["issue_id"]), "term": t["term"], "pack_topic_key": topic}
+            )
+    if preview:
+        for i in issues:
+            for word, topic in topic_now[i["id"]].items():
+                if word not in have.get(i["id"], set()):
+                    kept.append({"id": None, "issue_id": str(i["id"]), "term": word, "pack_topic_key": topic})
+    return {
+        "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
+        "terms": kept,
+    }
+
+
 @router.get("/cases/{case_id}/focus", response_model=FocusOut)
 async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: Request, conn: DbConn) -> FocusOut:
     pack = await _pack(request, conn, case_id)
     latest = await _latest(conn, case_id)
-    cur = await conn.execute("select max(version) from app.focus_versions where case_id = %s", (case_id,))
-    row = await cur.fetchone()
+    last = await _last_version(conn, case_id)
     unread = bool(latest and latest["unread"])
     reading = unread and not bool(latest and (latest["failed"] or latest["blocked"]))
+    snapshot = await _snapshot(conn, case_id, pack, preview=True)
     return FocusOut(
         issues=await _issues(conn, case_id, pack),
-        version=int(row[0]) if row and row[0] is not None else None,
+        version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
+        pending_changes=bool(snapshot["issues"]) and (last is None or last["snapshot"] != snapshot),
     )
 
 
@@ -431,43 +492,9 @@ async def confirm_focus(
         " and status = 'suggested' and issue_id in (select id from app.focus_issues where status <> 'removed')",
         (case_id,),
     )
-    async with conn.cursor(row_factory=dict_row) as cur2:
-        await cur2.execute(
-            "select id, number, coalesce(confirmed_text, text_verbatim) as text from app.focus_issues"
-            " where case_id = %s and status <> 'removed' order by number",
-            (case_id,),
-        )
-        issues = await cur2.fetchall()
-        await cur2.execute(
-            "select t.id, t.issue_id, t.term, t.pack_topic_key from app.focus_terms t"
-            " join app.focus_issues i on i.id = t.issue_id"
-            " where t.case_id = %s and t.status = 'accepted' and i.status <> 'removed'"
-            " order by i.number, t.created_at, t.id",
-            (case_id,),
-        )
-        terms = await cur2.fetchall()
-        await cur2.execute(
-            "select version, snapshot from app.focus_versions where case_id = %s order by version desc limit 1",
-            (case_id,),
-        )
-        last = await cur2.fetchone()
-    # a word two topics share is stored under the first that brought it: the version names the topic the issue's
-    # wording brings it in under now
-    topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
-    snapshot = {
-        "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
-        "terms": [
-            {
-                "id": str(t["id"]),
-                "issue_id": str(t["issue_id"]),
-                "term": t["term"],
-                "pack_topic_key": topic_now[t["issue_id"]].get(t["term"].lower(), t["pack_topic_key"])
-                if t["pack_topic_key"]
-                else None,
-            }
-            for t in terms
-        ],
-    }
+    snapshot = await _snapshot(conn, case_id, pack, preview=False)
+    last = await _last_version(conn, case_id)
+    issues, terms = snapshot["issues"], snapshot["terms"]
     if last is not None and last["snapshot"] == snapshot:
         # nothing new to record, but scoring that failed or never started is tried again (one waiting job at most)
         retry = await scoring_status(conn, case_id) in ("failed", "idle")
