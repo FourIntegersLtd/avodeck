@@ -22,7 +22,7 @@ from app.core import audit, flags
 from app.core.ai.kit import InvalidOutput
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.case_identity import identity_for
-from app.core.contracts.focus import queue_focus_scoring
+from app.core.contracts.focus import queue_focus_scoring, scoring_status
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.features.setup import ai_tasks, focus, services
@@ -469,8 +469,11 @@ async def confirm_focus(
         ],
     }
     if last is not None and last["snapshot"] == snapshot:
+        # nothing new to record, but scoring that failed or never started is tried again (one waiting job at most)
+        retry = await scoring_status(conn, case_id) in ("failed", "idle")
+        queued = retry and await queue_focus_scoring(conn, case_id) is not None
         return FocusConfirmedOut(
-            version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=False
+            version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=queued
         )
     number = (last["version"] if last else 0) + 1
     await conn.execute(
