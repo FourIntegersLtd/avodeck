@@ -304,13 +304,15 @@ async def test_two_clips_from_the_reader_to_a_signed_and_served_report(
     await steps["build"]()
     docx_bytes = await stored_file(admin, storage, aconn, w, "docx")
     order = reading_order(docx_bytes)
-    figures = [(i, line) for i, line in enumerate(order) if line.startswith("Figure ")]
+    # The wording of a figure line comes from the case's packs (rule 11), so the expected line is built from them.
+    wording = pack.figure_wording()
+    pages = {OPINION_CAPTION: "1", SECTION_CAPTION: "3"}
+    figures = [(i, line) for i, line in enumerate(order) if any(c in line for c in pages)]
     assert order.count("<picture>") == 2 and len(figures) == 2
-    assert [line.split(" ")[1].rstrip(":") for _, line in figures] == ["1", "2"]
-    printed = {OPINION_CAPTION: "(p.1)", SECTION_CAPTION: "(p.3)"}
-    for _, line in figures:
-        caption = next(c for c in printed if c in line)
-        assert line.endswith(printed[caption]), line
+    for n, (_, line) in enumerate(figures, start=1):
+        caption = next(c for c in pages if c in line)
+        label = wording["figure_caption"].replace("<n>", str(n)).replace("<caption>", caption)
+        assert line == wording["figure_page"].replace("<label>", label).replace("<page>", pages[caption]), line
     for i, _ in figures:
         assert order[i - 1] == "<picture>", "each caption sits under its picture"
     assert len(docx.Document(io.BytesIO(docx_bytes)).inline_shapes) == 2
