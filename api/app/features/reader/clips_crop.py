@@ -19,8 +19,9 @@ from dataclasses import dataclass
 import pypdfium2 as pdfium
 from PIL import Image
 
-from app.core.pdf import PDFIUM_LOCK as PDFIUM
+from app.core.pdf import PDFIUM_LOCK
 
+PDFIUM = PDFIUM_LOCK  # the one lock for the whole API process
 PRINT_DPI = 300
 MAX_PICTURE_PIXELS = 25_000_000  # as the pipeline's page pictures: a huge MediaBox or picture cannot take the memory
 MAX_SIDE = 3600

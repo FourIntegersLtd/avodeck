@@ -48,7 +48,12 @@ def test_one_lock_covers_every_use_of_pdfium_in_the_api_process() -> None:
 
 def _blocked_while_held(call, *args) -> bool:  # type: ignore[no-untyped-def]
     done = threading.Event()
-    threading.Thread(target=lambda: (call(*args), done.set()), daemon=True).start()
+
+    def run() -> None:
+        call(*args)
+        done.set()
+
+    threading.Thread(target=run, daemon=True).start()
     waited = done.wait(0.4)
     return not waited
 
@@ -67,5 +72,10 @@ def test_pdfium_is_used_by_one_caller_at_a_time(use) -> None:  # type: ignore[no
         assert _blocked_while_held(use, page)
     # and once the lock is free the same call finishes
     done = threading.Event()
-    threading.Thread(target=lambda: (use(page), done.set()), daemon=True).start()
+
+    def run() -> None:
+        use(page)
+        done.set()
+
+    threading.Thread(target=run, daemon=True).start()
     assert done.wait(10)
