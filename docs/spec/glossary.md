@@ -63,5 +63,7 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Not checked yet | Unverified, suggested (on the timeline and in lists) |
 | What I reviewed | Review scope, coverage statement, methodology of review |
 | How Avodeck was used | AI-use statement, AI disclosure |
+| Clip (a picture of part of a page that you saved) | Snapshot, crop, screenshot, excerpt, region |
+| Clips (the list of your clips) | Clip tray, snippet list, saved regions |
 
 **Rules:** short sentences; one main action per screen; say what happens next; never blame the user; no technical codes on screen.
