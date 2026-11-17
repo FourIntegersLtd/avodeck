@@ -11,15 +11,15 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import threading
 from dataclasses import dataclass
 
 import pypdfium2 as pdfium
 from PIL import Image
 
-from app.features.pipeline.render import picture_scale
-
 PRINT_DPI = 300
+MAX_PICTURE_PIXELS = 25_000_000  # a huge MediaBox cannot take the memory
 MAX_SIDE = 3600
 JPEG_QUALITY = 85
 Region = tuple[float, float, float, float]  # x0, y0, x1, y1: fractions 0..1 of the page as shown
@@ -39,13 +39,22 @@ class Clipped:
     sha256: str
 
 
+def _scale(width_pt: float, height_pt: float) -> float:
+    """The scale to ask pdfium for: 300 dpi, lowered (aspect ratio kept) if the picture would pass the pixel cap."""
+    scale = PRINT_DPI / 72
+    pixels = width_pt * height_pt * scale * scale
+    if pixels <= MAX_PICTURE_PIXELS or pixels <= 0:
+        return scale
+    return scale * math.sqrt(MAX_PICTURE_PIXELS / pixels) * 0.999
+
+
 def _render(page_pdf: bytes, rotation: int) -> Image.Image:
     with _PDFIUM:
         doc = pdfium.PdfDocument(page_pdf)
         try:
             page = doc[0]
             width, height = page.get_size()
-            bitmap = page.render(scale=picture_scale(width, height, PRINT_DPI), rotation=rotation)
+            bitmap = page.render(scale=_scale(width, height), rotation=rotation)
             picture: Image.Image = bitmap.to_pil().convert("RGB")
             page.close()
             return picture
