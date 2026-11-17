@@ -1,6 +1,6 @@
 """Clips from the reader to a signed, served report, through the real routes (decision 0040; scenario S18).
 
-As the named expert, with the flag `clips` on: two clips are cut from two pages (one turned on the screen), one is
+As the named expert, with no flag set (clips are always on): two clips are cut from two pages (one turned on the screen), one is
 placed in an opinion and one in a report section through the save routes, the report is built, checked, signed and
 served. Nothing is put into the database by hand except the page pictures and the read log, which stand in for
 slices A and B's pipeline. All pictures are plain colour blocks; no record text appears anywhere.
@@ -116,10 +116,7 @@ async def worker_db(worker_dsn: str) -> AsyncIterator[Database]:
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    w = build(seed, admin, combo, reads)
-    for person in (w.expert, w.assistant, w.viewer):
-        seed.flag("clips", "person", person)
-    return w
+    return build(seed, admin, combo, reads)
 
 
 @pytest.fixture
