@@ -60,7 +60,7 @@ describe.each([
   { name: "launch packs", pack: launchPack },
   { name: "fixture packs", pack: fixturePack },
 ])("Clips on the reader under the $name", ({ pack }: { pack: Schemas["CasePack"] }) => {
-  test.each([
+  test.each<{ when: string; flags: Record<string, boolean> }>([
     { when: "there is no flag row", flags: {} },
     { when: "the flag row is set off", flags: { clips: false } },
   ])("the Clip button and the tray show, and the list is asked for, when $when", async ({ flags }) => {
