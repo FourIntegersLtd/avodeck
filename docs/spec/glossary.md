@@ -7,6 +7,8 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Pages you've read | Coverage, read progress |
 | Pages we couldn't read | OCR failures, low-confidence pages |
 | We couldn't get your transcript ready / Try again | Entries job failed, retry |
+| Read what matters first / Matches, Possible, Always shown, Could not be read reliably, Not matched | Pile, band, relevance score, bucket |
+| Check a few of the not matched | Spot check, recall sample |
 | We have tried this several times and it has not worked. Your files and work are safe. Please contact support and we will look into it. | "Try again" refused after 5 retries of one job (`retry_limit`) |
 | This page couldn't be read by the computer; look at the picture. | Entries extraction failed for the page |
 | Turn left, Turn right, Upside down | Rotate, orientation |
