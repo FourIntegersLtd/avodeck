@@ -22,14 +22,14 @@ from psycopg.errors import RaiseException
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.core import audit
+from app.core import audit, flags
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.core.pdf import render_page, split_pages
 from app.features.setup.common import CODE, invalid, not_found
-from app.features.setup.jobs import read_document, scan_verdict
+from app.features.setup.jobs import FOCUS_FLAG, read_document, scan_verdict
 from app.features.setup.letter import short_title
 from app.features.setup.notes import NoteDraft, NoteItem, NoteTopic, draft
 from app.features.setup.router import router
@@ -180,6 +180,18 @@ async def _latest(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | None:
         return await cur.fetchone()
 
 
+async def _issues_failed(conn: DbConn, latest: dict[str, Any] | None) -> bool:
+    """The letters are read, but the case's latest reading job failed with the flag on: a letter may still wait for
+    its issues. (The worker alone sees which step finished; a job that finds none to ask for simply ends.)"""
+    return bool(
+        latest
+        and latest["read"]
+        and not latest["unread"]
+        and latest["failed"]
+        and await flags.is_enabled(conn, FOCUS_FLAG)
+    )
+
+
 @router.get("/cases/{case_id}/questions", response_model=Questions)
 async def list_questions(
     case_id: uuid.UUID,
@@ -208,7 +220,7 @@ async def list_questions(
     locked = bool(latest and latest["locked"])
     unread = bool(latest and latest["unread"])
     blocked = unread and bool(latest and latest["blocked"])
-    read_failed = unread and not blocked and bool(latest and latest["failed"])
+    read_failed = (unread and not blocked and bool(latest and latest["failed"])) or await _issues_failed(conn, latest)
     reading = unread and not read_failed and not blocked
     reopened = bool(latest and latest["reopened"] and not locked)
     warnings = []
@@ -482,7 +494,7 @@ class ReadAgain(BaseModel):
 async def read_again(case_id: uuid.UUID, access: Upload, conn: DbConn) -> ReadAgain:
     """Queue the reading again after it failed; 409 while a reading is under way or nothing is left to read."""
     latest = await _latest(conn, case_id)
-    if latest is None or not latest["unread"]:
+    if latest is None or not (latest["unread"] or await _issues_failed(conn, latest)):
         raise conflict("Every letter has been read.")
     if not latest["failed"]:
         raise conflict("The letter is still being read.")

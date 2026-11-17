@@ -107,9 +107,15 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   );
 }
 
-/** One optional date: when given, the records from around it come first. Only the server checks it (not in the future). */
+/** One optional date: when given, the records from the days around it are always shown. Only the server checks it (not in the future). */
 function EventDate({ caseId, saved, reload }: { caseId: string; saved: string; reload: () => void }) {
   const [value, setValue] = useState(saved);
+  const [seen, setSeen] = useState(saved);
+  if (saved !== seen) {
+    // a reload brought a different saved date: show it (a reload with the same date leaves what is typed alone)
+    setSeen(saved);
+    setValue(saved);
+  }
   const [error, setError] = useState<string | null>(null);
   const saving = useBusy();
   const save = () =>

@@ -17,5 +17,6 @@ end
 $do$;
 
 drop table if exists app.focus_settings;
+drop function if exists app.focus_settings_touch();
 
 reset role;

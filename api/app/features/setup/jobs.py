@@ -147,8 +147,9 @@ async def _case_pack(conn: AsyncConnection, case_id: uuid.UUID) -> MergedPack:
 async def extract_questions(ctx: JobContext) -> None:
     async with ctx.transaction() as conn:
         letters = await unread_letters(conn, ctx.case_id)
-        # a letter this job already read for questions whose issues are still to be asked (the job paused on them)
-        letters += await letters_awaiting_issues(conn, ctx.case_id, ctx.job_id)
+        # a letter read for questions whose issues were never asked (a job paused or failed on them)
+        if await flags.is_enabled(conn, FOCUS_FLAG):
+            letters += await letters_awaiting_issues(conn, ctx.case_id)
     for version_id, version_no, prefix in letters:
         await _extract_one(ctx, version_id, version_no, prefix)
     async with ctx.transaction() as conn:
@@ -297,19 +298,18 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
         logger.info("T-06b refused %d suggestions on case %s", refused["issues"], ctx.case_id)
 
 
-async def letters_awaiting_issues(
-    conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID
-) -> list[tuple[uuid.UUID, int, str]]:
-    """Letters this job has read for questions but not yet for issues (it paused on them): they are no longer
-    unread, yet the job must come back to them."""
+async def letters_awaiting_issues(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[uuid.UUID, int, str]]:
+    """Letters read for questions that no job has finished the issues step for: they are no longer unread, yet a
+    job (this one after a pause, or a new one after a failure) must come back to them. A refused or invalid answer
+    still finishes the step (no issues), so that letter is never asked again."""
     cur = await conn.execute(
         f"select v.id, v.version_no, d.storage_path from {_LETTERS} and v.case_id = %s"  # noqa: S608
         " and d.storage_path is not null and exists (select 1 from app.instruction_extractions e"
-        " where e.instruction_version_id = v.id and e.job_id = %s)"
+        " where e.instruction_version_id = v.id)"
         " and not exists (select 1 from app.job_steps s"
-        " where s.job_id = %s and s.step = 'save_issues_' || v.version_no)"
+        " where s.case_id = v.case_id and s.step = 'save_issues_' || v.version_no)"
         " order by v.version_no",
-        (case_id, job_id, job_id),
+        (case_id,),
     )
     return [(r[0], int(r[1]), str(r[2])) for r in await cur.fetchall()]
 

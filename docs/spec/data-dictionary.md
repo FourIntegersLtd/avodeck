@@ -706,10 +706,10 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | focus_version_id | Which confirmed list of issues the check was made for |
 | seed | The number that chose the entries, kept so the same ones show again |
-| entry_ids | The entries drawn from the "not matched" group (ids only) |
+| entry_ids | The entries drawn from the "not matched" group (ids only). It changes only to repair the draw: an entry still to answer that can be read is never dropped, and an entry added is one of this case's, not sorted into another group (the database refuses anything else) |
 | answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
 | created_by | Who asked for the draw |
-| answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw) |
+| answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw; emptied again if the draw grows back and has entries to answer) |
 
 ### instructing_party_requests
 | Field | In plain words |
@@ -1403,6 +1403,6 @@ Decision 0039, flag `focus_filter`.
 Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | Field | In plain words |
 |---|---|
-| index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only to put nearer records first; nothing is hidden |
+| index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only so that records from the days around it (how many days comes from the pack) are always shown to the expert; nothing is hidden |
 | created_at / updated_at | When the date was first given and when it last changed |
 It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.
