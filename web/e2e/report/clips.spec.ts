@@ -10,11 +10,6 @@ const READER = `/cases/${CASE_A}/read/${PAGE_NO}`;
 const OPINION = `/cases/${CASE_A}/opinion?q=${Q}`;
 const REPORT = `/cases/${CASE_A}/report`;
 
-// KNOWN DEFECT, not fixed here (slice B, web/src/capabilities/reader/ClipsTray.tsx, the "Open page" button): its
-// accessible name ("Open page 118: Name", fixed by reader unit tests) leaves out the visible "p.118", so axe's
-// label-content-name-mismatch (WCAG 2.5.3, Label in Name) fails on the reader's tray. Every other rule is checked.
-const READER_TRAY_KNOWN = { skipRules: ["label-content-name-mismatch"] };
-
 /** Drags with the real mouse in small steps, the way a hand moves. */
 async function dragBetween(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, steps = 12) {
   await page.mouse.move(from.x, from.y);
@@ -77,7 +72,7 @@ test("a clip drawn on the reader is dragged into the opinion, kept after a reloa
     await expect(tray.getByText("The blood test")).toBeVisible();
     await expect(tray.getByRole("img", { name: `Clip from page ${PAGE_NO}` })).toBeVisible();
     await expect(tray).toBeInViewport();
-    await checkScreen(page, READER_TRAY_KNOWN); // the tray with a clip in it
+    await checkScreen(page); // the tray with a clip in it
   });
 
   // 2. The opinion: drag the clip card into the gap between the two paragraphs.
