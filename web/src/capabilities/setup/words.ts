@@ -44,6 +44,7 @@ const WORDS = {
   "issues.summary_words_other": "{{count}} words ticked",
   "issues.confirm": "Confirm issues",
   "issues.continue": "Continue",
+  "issues.pending": "You have changes that are not confirmed yet. Please confirm so they are used.",
   "issues.confirmed_done": "Your issues are confirmed. We'll put the records in order for you.",
   "issues.none": "No issues yet. Add one of your own, or read the letter again.",
   "issues.reading": "We're still reading the letter. The issues will appear here.",

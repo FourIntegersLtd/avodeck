@@ -33,7 +33,9 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   const confirming = useBusy();
   const live = focus.issues.filter((i) => i.status !== "removed");
   const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
-  const done = focus.version !== null && live.length > 0 && live.every((i) => i.status !== "suggested");
+  // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
+  const done = focus.version !== null && !focus.pending_changes && live.length > 0 && live.every((i) => i.status !== "suggested");
+  const unconfirmed = focus.version !== null && focus.pending_changes && live.length > 0;
 
   const stale = () => {
     setNotice(sw("issues.changed"));
@@ -70,6 +72,11 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
       {focus.issues.length === 0 && !focus.reading && (
         <Notice>
           <p>{sw("issues.none")}</p>
+        </Notice>
+      )}
+      {unconfirmed && (
+        <Notice tone="warning">
+          <p>{sw("issues.pending")}</p>
         </Notice>
       )}
       {done && (
