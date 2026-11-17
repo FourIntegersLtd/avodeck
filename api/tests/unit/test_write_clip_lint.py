@@ -42,3 +42,16 @@ def test_without_clip_lines_drops_only_lines_that_are_a_marker_alone() -> None:
     body = "One.\n  [[clip:1]]  \nTwo [[clip:2]] stays.\n[[cite:1]]\n[[clip:3]]"
     assert without_clip_lines(body) == "One.\nTwo [[clip:2]] stays.\n[[cite:1]]"
     assert without_clip_lines("No figures here.") == "No figures here."
+
+
+def test_windows_line_endings_make_no_difference_to_what_a_clip_line_is() -> None:
+    unix = "She came in on 15 May 2024 [[cite:1]].\n[[clip:12]]\nThe plan was sensible.\n"
+    dos = unix.replace("\n", "\r\n")
+    assert sentences(dos) and [" ".join(s.split()) for s in sentences(dos)] == [" ".join(s.split()) for s in sentences(unix)]
+    assert [(i.sentence_index, i.type, i.words) for i in lint(dos, [])] == [
+        (i.sentence_index, i.type, i.words) for i in lint(unix, [])
+    ]
+    assert lint(dos, []) == []  # the 12 is not read as an uncited fact
+    for (start, end), said in zip(sentence_spans(dos), sentences(dos), strict=True):
+        assert dos[start:end] == said
+    assert without_clip_lines("One.\r\n[[clip:1]]\r\nTwo.\r\n") == "One.\nTwo."
