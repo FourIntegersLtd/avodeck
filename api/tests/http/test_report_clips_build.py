@@ -404,8 +404,18 @@ async def test_pictures_are_no_wider_than_the_text_no_taller_than_the_page_and_n
     await build_now(client_for, worker_db, admin, world)
     document = docx.Document(io.BytesIO(await latest(admin, storage, aconn, world, "docx")))
     section = document.sections[0]
-    text_width = section.page_width - section.left_margin - section.right_margin
-    body_height = section.page_height - section.top_margin - section.bottom_margin
+    margins = (
+        section.page_width,
+        section.left_margin,
+        section.right_margin,
+        section.page_height,
+        section.top_margin,
+        section.bottom_margin,
+    )
+    assert all(m is not None for m in margins)
+    page_w, left, right, page_h, top, bottom = (int(m) for m in margins if m is not None)
+    text_width = page_w - left - right
+    body_height = page_h - top - bottom
     s, w, t = list(document.inline_shapes)
     assert abs(s.width - EMU_PER_INCH) < 0.02 * EMU_PER_INCH, "a small picture is printed at its natural size"
     assert w.width <= text_width + 1 and abs(w.width / w.height - 2) < 0.02, "a wide one fits the text, not squashed"
