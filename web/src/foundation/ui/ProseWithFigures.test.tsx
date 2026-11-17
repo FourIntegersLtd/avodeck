@@ -217,8 +217,8 @@ describe("the handle that callers use to insert a citation at the caret", () => 
 });
 
 describe("the handle that callers use to keep the caret when they tidy what was typed", () => {
-  /** A screen that takes every "x" out of what is typed, as a screen tidying a citation marker would. */
-  function Tidy({ handle }: { handle: React.RefObject<ProseWithFiguresHandle | null> }) {
+  /** A screen that turns every "x" typed into "yy", as a screen renumbering a citation marker changes its words. */
+  function Tidy({ handle }: { handle: React.RefObject<ProseWithFiguresHandle> }) {
     const [body, setBody] = useState("One\n\n[[clip:1]]\n\nTwo");
     return (
       <ProseWithFigures
@@ -230,8 +230,8 @@ describe("the handle that callers use to keep the caret when they tidy what was 
         loadImage={loadImage}
         onChange={(typed) => {
           const caret = handle.current!.getBodyCaret();
-          const tidy = typed.replaceAll("x", "");
-          if (tidy !== typed && caret !== null) handle.current!.placeCaret(tidy, caret - (typed.length - tidy.length));
+          const tidy = typed.replaceAll("x", "yy");
+          if (tidy !== typed && caret !== null) handle.current!.placeCaret(tidy, caret + (tidy.length - typed.length));
           setBody(tidy);
         }}
         renderText={(p) => (
@@ -259,7 +259,7 @@ describe("the handle that callers use to keep the caret when they tidy what was 
     await user.click(second);
     second.setSelectionRange(1, 1);
     await user.keyboard("x");
-    await waitFor(() => expect(boxes()[1]).toHaveValue("Two"));
-    expect((boxes()[1] as HTMLTextAreaElement).selectionStart).toBe(1);
+    await waitFor(() => expect(boxes()[1]).toHaveValue("Tyywo"));
+    expect((boxes()[1] as HTMLTextAreaElement).selectionStart).toBe(3); // after the words typed, not at the end
   });
 });

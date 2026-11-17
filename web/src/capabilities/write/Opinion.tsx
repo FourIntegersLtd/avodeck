@@ -66,6 +66,17 @@ const VERIFY_AT_CITE = "verify_at_cite";
 
 /** Drop the citations whose marker is gone from the text and renumber the rest in their order. */
 export function prune(body: string, refs: Citation[]): { body: string; refs: Citation[] } {
+  const { kept, renumber } = renumbering(body, refs);
+  if (kept.length === refs.length) return { body, refs };
+  return { body: renumbered(body, renumber), refs: kept };
+}
+
+/** Where an offset in `body` lands once `prune` has renumbered the markers before it. */
+export function pruneOffset(body: string, refs: Citation[], offset: number): number {
+  return renumbered(body.slice(0, offset), renumbering(body, refs).renumber).length;
+}
+
+function renumbering(body: string, refs: Citation[]) {
   const used = new Set([...body.matchAll(MARKER)].map((m) => Number(m[1])));
   const kept: Citation[] = [];
   const renumber = new Map<number, number>();
@@ -75,14 +86,14 @@ export function prune(body: string, refs: Citation[]): { body: string; refs: Cit
       renumber.set(i + 1, kept.length);
     }
   });
-  if (kept.length === refs.length) return { body, refs };
-  return {
-    body: body.replace(MARKER, (whole, n: string) => {
-      const next = renumber.get(Number(n));
-      return next === undefined ? whole : `[[cite:${next}]]`;
-    }),
-    refs: kept,
-  };
+  return { kept, renumber };
+}
+
+function renumbered(text: string, renumber: Map<number, number>): string {
+  return text.replace(MARKER, (whole, n: string) => {
+    const next = renumber.get(Number(n));
+    return next === undefined ? whole : `[[cite:${next}]]`;
+  });
 }
 
 const CLIP_PROBLEMS = {
@@ -333,7 +344,10 @@ function Editor({
   const edit = (change: Partial<Fields>) => {
     const next = { ...latest.current, ...change };
     if (change.body !== undefined || change.refs !== undefined) {
+      const caret = change.body !== undefined ? prose.current?.getBodyCaret() ?? null : null;
       const tidy = prune(next.body, next.refs);
+      // The words are renumbered under the caret: keep it where the expert was working, not at the end of the box.
+      if (caret !== null && tidy.body !== next.body) prose.current?.placeCaret(tidy.body, pruneOffset(next.body, next.refs, caret));
       next.body = tidy.body;
       next.refs = tidy.refs;
     }
