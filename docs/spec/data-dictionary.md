@@ -875,6 +875,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | question_id | Which question this answers |
 | body | The expert's own words |
 | citation_refs | The page references inside the text |
+| clip_refs | The clips (pictures cut from a page) placed between the paragraphs, in the order they appear; empty when none (flag `clips`) |
 | view | The expert's overall answer (e.g. within or below the standard), from the pack |
 | provisional | Marked as not final |
 | test_text | The legal test as the expert phrased it |
@@ -883,7 +884,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 ### opinion_versions
 | Field | In plain words |
 |---|---|
-| version_no / body / citation_refs / test_text | Each saved version of the text, its references and the test in the expert's words |
+| version_no / body / citation_refs / clip_refs / test_text | Each saved version of the text, its references, the clips placed in it and the test in the expert's words |
 | created_at / saved_by | When and by whom it was saved |
 
 ### lint_issues

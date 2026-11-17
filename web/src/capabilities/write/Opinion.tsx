@@ -3,9 +3,10 @@
 // for it; the browser never builds a quote (rule 2). Nothing here writes or rewrites the opinion (rule 1).
 // It saves by itself (If-Match on the version), asks which version to keep when another window saved first,
 // shows the checks (warnings only) and lists earlier versions.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
+import { useFlag } from "../../foundation/lib/flags";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
 import {
@@ -18,6 +19,8 @@ import {
 import {
   Button,
   Checkbox,
+  ClipPlacingProvider,
+  ClipsPanel,
   StaleChoice,
   DictationBar,
   LinkButton,
@@ -25,8 +28,12 @@ import {
   Loading,
   Notice,
   PageRef,
+  hasClipMarker,
+  ProseWithFigures,
   SectionIcon,
   SegmentedControl,
+  type ClipRef,
+  type ProseWithFiguresHandle,
 } from "../../foundation/ui";
 import {
   ReasonDialog,
@@ -36,6 +43,7 @@ import {
   type Chosen,
 } from "./shared";
 import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
+import { useWriteClips } from "./useWriteClips";
 import { w } from "./words";
 
 type Workspace = Schemas["Workspace"];
@@ -44,12 +52,17 @@ type Citation = Schemas["Citation"];
 type Fields = {
   body: string;
   refs: Citation[];
+  /** The clips placed in the text, in the order of their `[[clip:n]]` markers (flag `clips`). */
+  clips: ClipRef[];
   view: string | null;
   provisional: boolean;
   test: string;
 };
 type Status = "saved" | "unsaved" | "saving" | "failed" | "stopped";
 const MARKER = /\[\[cite:(\d+)\]\]/g;
+const CLIP_LINE = /^[ \t]*\[\[clip:\d+\]\][ \t]*$/gm;
+/** The words only: a clip's marker line is a picture, not something to read. */
+const hideClips = (text: string) => text.replace(CLIP_LINE, "");
 const VERIFY_AT_CITE = "verify_at_cite";
 
 /** Drop the citations whose marker is gone from the text and renumber the rest in their order. */
@@ -73,6 +86,11 @@ export function prune(body: string, refs: Citation[]): { body: string; refs: Cit
   };
 }
 
+/** The plain words for a clip the server refused: which one (by its place in the list), and what to do. */
+function clipRefusal(err: ApiError): string {
+  return w("opinion.clip_refused", { number: Number(err.extra.clip ?? err.extra.marker ?? 0) });
+}
+
 /** The plain words for a citation the server refused (rule 2): which one, and what to do. */
 function refusal(err: ApiError): string {
   const number = Number(err.extra.citation ?? err.extra.marker ?? 0);
@@ -91,6 +109,7 @@ const ISSUE_TYPES = new Set([
 const fieldsOf = (o: OpinionOut | null): Fields => ({
   body: o?.body ?? "",
   refs: o?.citation_refs ?? [],
+  clips: (o?.clip_refs ?? []).map((c) => (c.caption ? { clip_id: c.clip_id, caption: c.caption } : { clip_id: c.clip_id })),
   view: o?.view ?? null,
   provisional: o?.provisional ?? false,
   test: o?.test_text ?? "",
@@ -153,6 +172,13 @@ function Editor({
 }) {
   const questionId = chosen.current.id;
   const question = chosen.current;
+  const navigate = useNavigate();
+  // Flag `clips` (decision 0040): saved clips sit beside the text and can be placed between its paragraphs. Off, the
+  // screen, its requests and what it saves are as they were.
+  const clipsOn = useFlag("clips");
+  const clipList = useWriteClips(caseId, clipsOn);
+  const [clipsShown, setClipsShown] = useState(true);
+  const prose = useRef<ProseWithFiguresHandle>(null);
   const paraRef = space.question.para_ref ?? question.para_ref;
   const [fields, setFields] = useState(() => fieldsOf(space.opinion));
   const [issues, setIssues] = useState<Schemas["LintIssueOut"][]>(
@@ -249,6 +275,7 @@ function Editor({
           body: {
             body: f.body,
             citation_refs: f.refs,
+            ...(clipsOn ? { clip_refs: f.clips } : {}),
             view: f.view,
             provisional: f.provisional,
             test_text: f.test || null,
@@ -268,6 +295,10 @@ function Editor({
         stoppedAt.current = mark;
         setMessage(refusal(err));
         setStatus("stopped");
+      } else if (err instanceof ApiError && err.status === 409 && err.code.startsWith("clip_")) {
+        stoppedAt.current = mark;
+        setMessage(clipRefusal(err));
+        setStatus("stopped");
       } else {
         setMessage(errorMessage(err, { invalid: "write.opinion.cite_failed" }));
         setStatus("failed");
@@ -279,7 +310,7 @@ function Editor({
     }
     if (changed.current !== saved.current && !stale) setTick((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caseId, questionId]);
+  }, [caseId, questionId, clipsOn]);
 
   // The retry after a failed save must not outlive the screen or the question it was for.
   useEffect(() => () => window.clearTimeout(retry.current), [caseId, questionId]);
@@ -295,7 +326,7 @@ function Editor({
     const next = { ...latest.current, ...change };
     if (change.body !== undefined || change.refs !== undefined) {
       const tidy = prune(next.body, next.refs);
-      const area = box.current?.querySelector("textarea");
+      const area = clipsOn ? null : box.current?.querySelector("textarea");
       if (tidy.body !== next.body && cursor.current === null && area) {
         const at = area.selectionStart ?? next.body.length;
         cursor.current = Math.max(0, at - (next.body.length - tidy.body.length));
@@ -324,7 +355,7 @@ function Editor({
   };
 
   const insert = (chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "quote_verbatim" | "fact_version">) => {
-    const area = box.current?.querySelector("textarea");
+    const area = clipsOn ? null : box.current?.querySelector("textarea");
     const at =
       area && area.selectionStart != null
         ? area.selectionStart
@@ -345,6 +376,12 @@ function Editor({
             },
           ];
     const marker = `[[cite:${(known >= 0 ? known : refs.length - 1) + 1}]]`;
+    if (clipsOn && prose.current) {
+      // The text is in several boxes: the marker goes where the caret last was, in whichever box that is.
+      latest.current = { ...latest.current, refs };
+      prose.current.insertAtCaret(marker);
+      return;
+    }
     const body = latest.current.body;
     cursor.current = at + marker.length;
     area?.focus();
@@ -469,9 +506,17 @@ function Editor({
     }
   };
 
+  /** A figure's Open page: what is typed is saved first, then the reader opens at the page the clip was cut from. */
+  const openPage = async (page: number) => {
+    await save();
+    navigate(screenPath("reader", { caseId, params: { page: String(page) } }) ?? `/cases/${caseId}/read/${page}`);
+  };
+
   const open = issues;
   const sides = space.points.sides;
+  const Placing = clipsOn ? ClipPlacingProvider : Fragment;
   return (
+    <Placing>
     <div className="av-page av-page--wide av-stack">
       <h2 className="av-visually-hidden">{w("opinion.title")}</h2>
       <div className="av-write-split">
@@ -496,6 +541,14 @@ function Editor({
               </button>
             ))}
           </section>
+          {clipsOn && (
+            <div className="av-stack" data-chips>
+              <Button variant="secondary" aria-expanded={clipsShown} onClick={() => setClipsShown((v) => !v)}>
+                {clipsShown ? w("opinion.clips_hide") : w("opinion.clips_show")}
+              </Button>
+              {clipsShown && <ClipsPanel clips={clipList.tray} loadImage={clipList.loadImage} />}
+            </div>
+          )}
           {unchecked.length > 0 && (
             <section className="av-card" aria-labelledby="unchecked-title" data-chips>
               <h3 id="unchecked-title">{w("opinion.unchecked")}</h3>
@@ -598,14 +651,42 @@ function Editor({
           )}
           <section className="av-card av-write-paper">
             <div ref={box}>
-              <DictationBar
-                caseId={caseId}
-                context="opinion"
-                label={w("opinion.editor")}
-                value={fields.body}
-                onChange={(body) => edit({ body })}
-                rows={10}
-              />
+              {clipsOn && !clipList.loaded && hasClipMarker(fields.body) ? (
+                <Loading />
+              ) : clipsOn ? (
+                <ProseWithFigures
+                  ref={prose}
+                  sectionKey="opinion"
+                  label={w("opinion.editor")}
+                  body={fields.body}
+                  clipRefs={fields.clips}
+                  onChange={(body, clips) => edit({ body, clips })}
+                  clips={clipList.all}
+                  loadImage={clipList.loadImage}
+                  onOpenPage={(page) => void openPage(page)}
+                  renderText={(part) => (
+                    <DictationBar
+                      caseId={caseId}
+                      context="opinion"
+                      label={part.ordinal === 0 ? w("opinion.editor") : w("opinion.editor_part", { number: part.ordinal + 1 })}
+                      value={part.value}
+                      onChange={part.onChange}
+                      onFocus={part.onFocus}
+                      textareaRef={part.textRef}
+                      rows={part.count > 1 ? 5 : 10}
+                    />
+                  )}
+                />
+              ) : (
+                <DictationBar
+                  caseId={caseId}
+                  context="opinion"
+                  label={w("opinion.editor")}
+                  value={fields.body}
+                  onChange={(body) => edit({ body })}
+                  rows={10}
+                />
+              )}
             </div>
             <p className="av-muted">{w("opinion.yours_only")}</p>
           </section>
@@ -768,7 +849,7 @@ function Editor({
                       when: dateOf(v.saved_at, true),
                     })}
                   </p>
-                  <p className="av-write-excerpt">{v.body}</p>
+                  <p className="av-write-excerpt">{hideClips(v.body)}</p>
                   {v.version_no !== current && (
                     <Button
                       variant="secondary"
@@ -808,6 +889,7 @@ function Editor({
         />
       )}
     </div>
+    </Placing>
   );
 }
 
@@ -824,7 +906,7 @@ function FlaggedCopy({ body, issues, page }: { body: string; issues: Schemas["Li
     .filter((i) => i.sentence_start != null && i.sentence_end != null && i.sentence_end <= body.length)
     .map((i) => [i.sentence_start as number, i.sentence_end as number] as const)
     .sort((a, b) => a[0] - b[0]);
-  const plain = (text: string) => text.replace(MARKER, (_, n: string) => (page(Number(n)) ? w("points.page", { page: page(Number(n))! }) : `[${n}]`));
+  const plain = (text: string) => hideClips(text).replace(MARKER, (_, n: string) => (page(Number(n)) ? w("points.page", { page: page(Number(n))! }) : `[${n}]`));
   if (spans.length === 0) {
     if (!body.includes("[[cite:")) return null;
     return (

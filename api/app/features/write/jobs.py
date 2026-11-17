@@ -39,6 +39,7 @@ from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.features.write import ai_tasks
 from app.features.write.common import ANSWERABLE
+from app.features.write.lint_regex import without_clip_lines
 from app.features.write.lint_store import BODY
 from app.features.write.quotes import locate_span, whole_sentences
 from app.features.write.routes_witness import claim_purpose, statement_pages
@@ -161,7 +162,9 @@ async def _relevant(
     if not refs:
         return
     body = (await services.case_crypto().decrypt(conn, ctx.case_id, bytes(opinion[0]), purpose=BODY)).decode()
-    text = "\n".join([f"draft\t{' '.join(body.split())}", *(_fact_line(r, f) for r, f in refs.items())])
+    text = "\n".join(
+        [f"draft\t{' '.join(without_clip_lines(body).split())}", *(_fact_line(r, f) for r, f in refs.items())]
+    )
     task = ai_tasks.t14b(pack, list(refs))
     names = await services.party_names().case_names(conn, ctx.case_id)
     births = await services.birth_dates().dates_of_birth(conn, ctx.case_id)

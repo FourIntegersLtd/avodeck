@@ -10029,6 +10029,8 @@ export interface components {
             body: string;
             /** Citation Refs */
             citation_refs?: components["schemas"]["Citation"][];
+            /** Clip Refs */
+            clip_refs?: components["schemas"]["ClipRef"][];
             /**
              * Provisional
              * @default false
@@ -10049,6 +10051,8 @@ export interface components {
             checks?: components["schemas"]["LintCheck"][];
             /** Citation Refs */
             citation_refs: components["schemas"]["Citation"][];
+            /** Clip Refs */
+            clip_refs?: components["schemas"]["ClipRef"][];
             /**
              * Id
              * Format: uuid
@@ -10090,6 +10094,8 @@ export interface components {
             body: string;
             /** Citation Refs */
             citation_refs: components["schemas"]["Citation"][];
+            /** Clip Refs */
+            clip_refs?: components["schemas"]["ClipRef"][];
             /** Provisional */
             provisional: boolean;
             /** Restored From */

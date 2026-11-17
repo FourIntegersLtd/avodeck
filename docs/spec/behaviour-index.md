@@ -97,7 +97,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `relevant_facts` | E | Worker; named expert dismisses | One per question and fact | State machine | Case deletion |
 | `witness_claims` | E | Worker; named expert confirms | Many per statement | State machine | Case deletion |
 | `witness_comparisons` | E | Named expert asks; worker finishes | One per request | State machine | Case deletion |
-| `opinions` | E | Named expert only | One per question | ETag on every save; versions kept | Case deletion |
+| `opinions` | E | Named expert only | One per question | ETag on every save; versions kept, each with the clips placed in it (`clip_refs`, flag `clips`) | Case deletion |
 | `opinion_versions` | E | System on save | Many | Append only | Case deletion |
 | `lint_issues` | E | Worker; named expert dismisses | Many | Recalculated on save; dismissals kept | Case deletion |
 | `opinion_lint_checks` | E | Named expert's lint request | One per opinion | Replaced on each lint request; stale once the text is saved again | Deleted with its opinion |

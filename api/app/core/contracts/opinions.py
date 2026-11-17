@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
 from app.core.contracts.citations import Citation
+from app.core.contracts.clips import ClipRef
 from app.core.crypto import CaseCrypto
 
 BODY_PURPOSE = "opinion_body"
@@ -31,18 +32,21 @@ class OpinionText(BaseModel):
     view: str | None = None
     provisional: bool = False
     citations: list[Citation]
+    # Clips placed between the paragraphs with `[[clip:n]]` (decision 0040); the n-th names the clip. Empty when none.
+    clip_refs: list[ClipRef] = []
 
 
 async def latest_opinions(conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto) -> list[OpinionText]:
     """The latest opinion on every question of the case, in question order (number, then id)."""
     cur = await conn.execute(
-        "select o.question_id, o.id, o.version, o.body, o.test_text, o.view, o.provisional, o.citation_refs"
+        "select o.question_id, o.id, o.version, o.body, o.test_text, o.view, o.provisional, o.citation_refs,"
+        " o.clip_refs"
         " from app.opinions o join app.questions q on q.id = o.question_id"
         " where o.case_id = %s order by q.number, q.id",
         (case_id,),
     )
     out: list[OpinionText] = []
-    for question_id, opinion_id, version, body, test_text, view, provisional, refs in await cur.fetchall():
+    for question_id, opinion_id, version, body, test_text, view, provisional, refs, clip_refs in await cur.fetchall():
         opened = await crypto.decrypt(conn, case_id, bytes(body), purpose=BODY_PURPOSE)
         test = (
             None
@@ -59,6 +63,7 @@ async def latest_opinions(conn: AsyncConnection, case_id: uuid.UUID, crypto: Cas
                 view=view,
                 provisional=provisional,
                 citations=[Citation.model_validate(c) for c in refs],
+                clip_refs=[ClipRef.model_validate(c) for c in clip_refs],
             )
         )
     return out

@@ -11816,6 +11816,14 @@
             "title": "Citation Refs",
             "type": "array"
           },
+          "clip_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ClipRef"
+            },
+            "maxItems": 200,
+            "title": "Clip Refs",
+            "type": "array"
+          },
           "provisional": {
             "default": false,
             "title": "Provisional",
@@ -11877,6 +11885,13 @@
               "$ref": "#/components/schemas/Citation"
             },
             "title": "Citation Refs",
+            "type": "array"
+          },
+          "clip_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ClipRef"
+            },
+            "title": "Clip Refs",
             "type": "array"
           },
           "id": {
@@ -11980,6 +11995,13 @@
               "$ref": "#/components/schemas/Citation"
             },
             "title": "Citation Refs",
+            "type": "array"
+          },
+          "clip_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ClipRef"
+            },
+            "title": "Clip Refs",
             "type": "array"
           },
           "provisional": {

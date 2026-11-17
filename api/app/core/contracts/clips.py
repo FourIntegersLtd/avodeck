@@ -145,7 +145,9 @@ async def clip_rows(
 
 
 async def known_clips(conn: AsyncConnection, case_id: uuid.UUID, clip_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
-    """Which of the ids are clips of this case (removed ones included); anything else is simply not in the answer."""
+    """Which of the ids are clips of this case. A removed clip still is (a figure already placed keeps its picture); a
+    clip of another case, or an id that is no clip, is not. Someone who may not see the case's content knows no clips.
+    The check slices E and F make before saving the clips a text places."""
     return set(await clip_rows(conn, case_id, clip_ids))
 
 

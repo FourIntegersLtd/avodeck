@@ -22,9 +22,11 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.contracts.clips import ClipRef, clip_problems, known_clips
 from app.core.contracts.facts import Fact
 from app.core.contracts.opinions import TEST_TEXT_PURPOSE
 from app.core.errors import ApiError
+from app.core.flags import is_enabled
 from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
@@ -50,6 +52,7 @@ class OpinionIn(BaseModel):
 
     body: str = Field(max_length=100_000)
     citation_refs: list[Citation] = Field(default_factory=list, max_length=500)
+    clip_refs: list[ClipRef] = Field(default_factory=list, max_length=200)
     view: str | None = Field(default=None, max_length=40)
     provisional: bool = False
     test_text: str | None = Field(default=None, max_length=2000)
@@ -60,6 +63,7 @@ class OpinionOut(BaseModel):
     question_id: uuid.UUID
     body: str
     citation_refs: list[Citation]
+    clip_refs: list[ClipRef] = Field(default_factory=list)
     view: str | None
     provisional: bool
     test_text: str | None = None
@@ -77,6 +81,7 @@ class OpinionVersion(BaseModel):
     version_no: int
     body: str
     citation_refs: list[Citation]
+    clip_refs: list[ClipRef] = Field(default_factory=list)
     view: str | None
     provisional: bool
     test_text: str | None = None
@@ -129,19 +134,44 @@ async def _current(
         return await cur.fetchone()
 
 
+async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: OpinionIn) -> None:
+    """Clips (decision 0040): the markers and `clip_refs` agree (409 `clip_markers`, naming the `reason` and the
+    `marker`), and every ref is a clip of this case, removed ones included (409 `clip_unknown`, naming only its
+    position in the list). Never the text or an id."""
+    for problem in clip_problems(saving.body, saving.clip_refs)[:1]:
+        raise ApiError(
+            "clip_markers", "The pictures in the text do not match.", 409, reason=problem.code, marker=problem.marker
+        )
+    known = await known_clips(conn, case_id, [r.clip_id for r in saving.clip_refs])
+    for position, ref in enumerate(saving.clip_refs, start=1):
+        if ref.clip_id not in known:
+            raise ApiError("clip_unknown", "A picture in the text is not one of this case's.", 409, clip=position)
+
+
 async def _check(
-    request: Request, conn: DbConn, case_id: uuid.UUID, saving: OpinionIn, kept: Sequence[Citation]
+    request: Request,
+    conn: DbConn,
+    case_id: uuid.UUID,
+    saving: OpinionIn,
+    kept: Sequence[Citation],
+    clips_on: bool = False,
 ) -> tuple[MergedPack, list[Fact]]:
     pack = await case_pack(request, conn, case_id)
     if saving.view is not None and saving.view not in {v["code"] for v in pack.opinion_views()}:
         raise invalid("view")
     facts = await citable(request, conn, case_id)
     check_citations(saving.body, saving.citation_refs, facts, kept)
+    if clips_on:
+        await _check_clips(conn, case_id, saving)
     return pack, facts
 
 
 def _saved_refs(row: dict[str, Any] | None) -> list[Citation]:
     return [] if row is None else [Citation.model_validate(c) for c in row["citation_refs"]]
+
+
+def _saved_clips(row: dict[str, Any] | None) -> list[ClipRef]:
+    return [] if row is None else [ClipRef.model_validate(c) for c in row["clip_refs"]]
 
 
 async def _relint(
@@ -187,6 +217,7 @@ async def _write(
     values = {
         "body": await crypto.encrypt(conn, case_id, saving.body.encode(), purpose=BODY),
         "refs": Jsonb([c.model_dump(mode="json") for c in saving.citation_refs]),
+        "clips": Jsonb([c.model_dump(mode="json") for c in saving.clip_refs]),
         "view": saving.view,
         "provisional": saving.provisional,
         "test_text": None
@@ -198,16 +229,17 @@ async def _write(
         if current is None:
             await cur.execute(
                 "insert into app.opinions"
-                " (case_id, question_id, body, citation_refs, view, provisional, test_text, restored_from)"
-                " values (%(case)s, %(question)s, %(body)s, %(refs)s, %(view)s, %(provisional)s, %(test_text)s,"
-                " %(restored_from)s)"
+                " (case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, restored_from)"
+                " values (%(case)s, %(question)s, %(body)s, %(refs)s, %(clips)s, %(view)s, %(provisional)s,"
+                " %(test_text)s, %(restored_from)s)"
                 " returning *",
                 {**values, "case": case_id, "question": question_id},
             )
         else:
             await cur.execute(
-                "update app.opinions set body = %(body)s, citation_refs = %(refs)s, view = %(view)s,"
-                " provisional = %(provisional)s, test_text = %(test_text)s, restored_from = %(restored_from)s"
+                "update app.opinions set body = %(body)s, citation_refs = %(refs)s, clip_refs = %(clips)s,"
+                " view = %(view)s, provisional = %(provisional)s, test_text = %(test_text)s,"
+                " restored_from = %(restored_from)s"
                 " where id = %(id)s returning *",
                 {**values, "id": current["id"]},
             )
@@ -246,7 +278,10 @@ async def save_opinion(
         raise await _stale(conn, crypto, current, saving)
     saving = saving.model_copy(update={"citation_refs": cleaned_quotes(saving.citation_refs)})
     kept = _saved_refs(current)
-    pack, facts = await _check(request, conn, case_id, saving, kept)
+    clips_on = await is_enabled(conn, "clips")
+    if not clips_on:  # flag off: the opinion is as it was; clips sent are ignored and the ones saved stay
+        saving = saving.model_copy(update={"clip_refs": _saved_clips(current)})
+    pack, facts = await _check(request, conn, case_id, saving, kept, clips_on)
     saving = saving.model_copy(update={"citation_refs": stamp_versions(saving.citation_refs, facts, kept)})
     try:
         async with conn.transaction():
@@ -278,7 +313,16 @@ async def opinion_versions(
         versions=[
             OpinionVersion(
                 **{
-                    k: r[k] for k in ("version_no", "citation_refs", "view", "provisional", "restored_from", "saved_by")
+                    k: r[k]
+                    for k in (
+                        "version_no",
+                        "citation_refs",
+                        "clip_refs",
+                        "view",
+                        "provisional",
+                        "restored_from",
+                        "saved_by",
+                    )
                 },
                 body=await _decrypt(conn, crypto, case_id, r["body"]),
                 test_text=await _test_text(conn, crypto, case_id, r["test_text"]),
@@ -315,13 +359,16 @@ async def restore_version(
     restoring = OpinionIn(
         body=await _decrypt(conn, crypto, case_id, old["body"]),
         citation_refs=old["citation_refs"],
+        clip_refs=old["clip_refs"],
         view=old["view"],
         provisional=old["provisional"],
         test_text=await _test_text(conn, crypto, case_id, old["test_text"]),
     )
     if current["version"] != if_match:
         raise await _stale(conn, crypto, current, restoring)
-    pack, facts = await _check(request, conn, case_id, restoring, restoring.citation_refs)
+    pack, facts = await _check(
+        request, conn, case_id, restoring, restoring.citation_refs, await is_enabled(conn, "clips")
+    )
     row = await _write(conn, crypto, case_id, current["question_id"], current, restoring, restored_from=version_no)
     response.headers["ETag"] = etag(row["version"])
     return await _relint(conn, crypto, row, restoring.body, pack, facts)
