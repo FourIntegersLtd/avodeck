@@ -131,7 +131,7 @@ export function focusIssue(over: Partial<Schemas["FocusIssueOut"]> = {}): Schema
 
 /** The issues step as the server works it out: the two cards, the confirmed version and whether suggesting words is on. */
 export function focus(over: Partial<Schemas["FocusOut"]> = {}): Schemas["FocusOut"] {
-  return { issues: [focusIssue()], version: null, reading: false, ai_terms_available: false, pending_changes: false, ...over };
+  return { issues: [focusIssue()], version: null, reading: false, ai_terms_available: false, pending_changes: false, index_date: null, ...over };
 }
 
 export function nowFocus(over: Partial<Schemas["FocusOut"]>): void {

@@ -254,3 +254,51 @@ describe("changes made after the first confirm", () => {
     expect(screen.queryByText(/not confirmed yet/)).not.toBeInTheDocument();
   });
 });
+
+describe("the date of the event the case is about", () => {
+  test("is one optional date with a plain label and help line, shows the saved date and passes axe", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    const { container } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    expect(field).toHaveValue("2024-02-19");
+    expect(field).toHaveAttribute("type", "date");
+    expect(screen.getByText("Optional. If you give it, we put records from around that date first. Nothing is hidden.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/index|incident window/i);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("saving sends the date, and clearing sends null", async () => {
+    shown("launch");
+    const sent: unknown[] = [];
+    server.use(
+      http.put("/v1/cases/:caseId/focus/index-date", async ({ request }) => {
+        const body = (await request.json()) as { index_date: string | null };
+        sent.push(body);
+        nowFocus({ index_date: body.index_date, version: 1, pending_changes: true });
+        return HttpResponse.json(body);
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    const save = screen.getByRole("button", { name: "Save the date" });
+    expect(save).toBeDisabled();
+    await user.type(field, "2024-02-19");
+    await user.click(save);
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }]));
+    await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-19"));
+    await user.clear(screen.getByLabelText("Date of the event the case is about"));
+    await user.click(screen.getByRole("button", { name: "Save the date" }));
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }, { index_date: null }]));
+  });
+
+  test("a date in the future shows a plain message and keeps what was typed", async () => {
+    shown("launch");
+    server.use(http.put("/v1/cases/:caseId/focus/index-date", () => apiError(422, "invalid")));
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    await user.type(field, "2999-01-01");
+    await user.click(screen.getByRole("button", { name: "Save the date" }));
+    expect(await screen.findByText("That date can't be used. It must be a day that has already happened.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2999-01-01");
+  });
+});
