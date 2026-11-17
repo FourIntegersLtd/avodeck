@@ -77,7 +77,7 @@ export function checksFor(open: Schemas["LintIssueOut"][] = []): Schemas["LintCh
 
 export function opinionOut(over: Partial<Schemas["OpinionOut"]> = {}): Schemas["OpinionOut"] {
   return {
-    id: "e1111111-1111-4111-8111-111111111111", question_id: Q1, body: "", citation_refs: [], view: null, provisional: false,
+    id: "e1111111-1111-4111-8111-111111111111", question_id: Q1, body: "", citation_refs: [], clip_refs: [], view: null, provisional: false,
     test_text: null, restored_from: null, version: 1, updated_at: "2026-10-18T09:00:00Z", lint: [], checks: checksFor(over.lint), changed_citations: [], stale: false, ...over,
   };
 }
