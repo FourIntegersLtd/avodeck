@@ -69,8 +69,8 @@ async def test_a_version_confirmed_before_origins_were_written_is_not_a_change(
     assert (shown["version"], shown["pending_changes"]) == (1, False)
     again = (await client.post(url(world, "focus/confirm"))).json()
     assert (again["version"], again["changed"]) == (1, False)
-    async with api_db.request(scope_for(world["expert"])) as conn:
-        assert {t.origin for t in await accepted_terms(conn, world["case"])} == {None}
+    stored = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert stored is not None and all("origin" not in term for term in stored[0]["terms"])  # still the old shape
 
     # a real change is still a change, and the version it makes carries the origins
     issue = admin.execute(
