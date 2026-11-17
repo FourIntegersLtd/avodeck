@@ -643,6 +643,46 @@ async def test_turning_the_flag_off_after_a_build_shows_no_stale_appendix_and_al
         assert failed(run)["all_pages_read"]["fix"] == {"screen": "S16", "item": "build"}
 
 
+@pytest.mark.parametrize("served", [False, True], ids=["unserved", "served"])
+async def test_a_served_report_keeps_its_sealed_appendix_when_the_flag_goes_but_an_unserved_one_hides_it(
+    served: bool,
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    flag = admin.execute(
+        "insert into app.feature_flags (key, scope, enabled) values ('focus_filter', 'cell', true) returning id"
+    ).fetchone()
+    assert flag is not None
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, [])
+    await build_now(client_for, worker_db, world)
+    sealed = await appendix(client_for, world)
+    assert len(sealed) > 0
+    if served:  # Rule 8: a served version is exactly what was sealed
+        latest = admin.execute(
+            "select id from app.report_versions where case_id = %s order by version_no desc limit 1", (world.case,)
+        ).fetchone()
+        assert latest is not None
+        admin.execute(
+            "update app.report_versions set status = 'locked', sha256 = %s where id = %s", ("c" * 64, latest[0])
+        )
+        admin.execute("update app.report_versions set status = 'served' where id = %s", (latest[0],))
+    admin.execute("delete from app.feature_flags where id = %s", (flag[0],))
+
+    client = await client_for(world.expert)
+    sections = [s["key"] for s in (await client.get(world.url("report"))).json()["sections"]]
+    found = (await client.get(world.url("report/paragraphs"))).json()["paragraphs"]
+    assert (SCOPE in sections) is served
+    assert (SCOPE in {p["section"] for p in found}) is served
+    assert (await appendix(client_for, world) == sealed) if served else (await appendix(client_for, world) == [])
+
+
 # how each page was read -------------------------------------------------------------------------------------------
 
 
