@@ -211,15 +211,29 @@ describe.each([
   test("opening a clip from another page goes to that page", async () => {
     mockReader(pack, { flags: { clips: true }, clips: [clip(2, 40, "Letter")] });
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Open page 40: Letter" }));
+    await user.click(await screen.findByRole("button", { name: "p.40 Letter, open page" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Go to page" })).toHaveValue("40"));
   });
 
   test("opening a clip on this page outlines it", async () => {
     mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Open page 118: Blood test" }));
+    await user.click(await screen.findByRole("button", { name: "p.118 Blood test, open page" }));
     await waitFor(() => expect(screen.getByTestId("clip-mark")).toHaveClass("rd-clipmark--open"));
+  });
+
+  test("each clip's open button has a name that contains the words shown on it (label in name)", async () => {
+    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test"), clip(2, 40)] });
+    renderAt(PATH);
+    const tray = await screen.findByRole("region", { name: "Clips" });
+    const buttons = await within(tray).findAllByRole("button", { name: /open page$/ });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      const shown = (button.querySelector(".rd-cliptray__text")?.textContent ?? "").replace(/\s+/g, " ").trim();
+      expect(shown).not.toBe("");
+      expect(button.getAttribute("aria-label")).toContain(shown.replace(/^(p\.\d+)/, "$1 "));
+    }
+    expect(within(tray).getByRole("button", { name: "p.40 Untitled clip, open page" })).toBeInTheDocument();
   });
 
   test("a clip can be renamed", async () => {
