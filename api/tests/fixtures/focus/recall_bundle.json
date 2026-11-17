@@ -1,5 +1,5 @@
 {
-  "about": "Made-up record entries for the focus recall gate (decision 0039). Every line is invented; no real patient. `expect` lists the issues (pack topic keys) whose review the entry belongs to. `fact_kinds` are the kinds of facts read from the entry. Entries with an empty `expect` are plain distractors the scorer must leave in `none`; `confusers` share words with a topic but belong to no issue here, so they may land in any pile and only count towards the size of the `match` pile. One entry per issue is deliberately hard (marked `hard`: no listed word on the page), so recall is below 1 by design.",
+  "about": "Made-up record entries for the focus recall gate (decision 0039). Every line is invented; no real patient. `expect` lists the issues (pack topic keys) whose review the entry belongs to. `fact_kinds` are the kinds of facts read from the entry. Entries marked `shown_anyway` are handwritten or unreadable pages: whatever they say, they must land in `unreadable`, never `none`. Other entries with an empty `expect` are plain distractors the scorer must leave in `none`; `confusers` share words with a topic but belong to no issue here, so they may land in any pile and only count towards the size of the `match` pile. One entry per issue is deliberately hard (marked `hard`: no listed word on the page), so recall is below 1 by design.",
   "issues": ["sepsis", "opiate_dependence", "ischaemic_heart_disease"],
   "entries": [
     {"id": "s01", "kind": "consultation", "text": "Feels hot and shivery since yesterday, temp 38.9, HR 118, RR 24. Fever for 2 days. Safety netted.", "fact_kinds": ["consultation"], "expect": ["sepsis"]},
@@ -141,6 +141,10 @@
     {"id": "c09", "kind": "result", "text": "Cholesterol and blood count normal.", "fact_kinds": ["result"], "expect": [], "confuser": true},
     {"id": "c10", "kind": "consultation", "text": "Withdrawal of the old contraceptive patch discussed.", "fact_kinds": ["consultation"], "expect": [], "confuser": true},
     {"id": "c11", "kind": "consultation", "text": "Morphine allergy recorded in the notes after a hospital stay.", "fact_kinds": ["consultation"], "expect": [], "confuser": true},
-    {"id": "c12", "kind": "consultation", "text": "Pre-operative check, BP and pulse normal, fit for surgery.", "fact_kinds": ["consultation", "examination"], "expect": [], "confuser": true}
+    {"id": "c12", "kind": "consultation", "text": "Pre-operative check, BP and pulse normal, fit for surgery.", "fact_kinds": ["consultation", "examination"], "expect": [], "confuser": true},
+
+    {"id": "u01", "kind": "consultation", "text": "Rigors overnight, temp 39.1, tachycardia, ?sepsis, chest pain on breathing in.", "fact_kinds": ["consultation"], "expect": [], "handwriting": true, "shown_anyway": true},
+    {"id": "u02", "kind": "note", "text": "Seen at home, scrawled note, review next week.", "fact_kinds": [], "expect": [], "handwriting": true, "shown_anyway": true},
+    {"id": "u03", "kind": "consultation", "text": "Faint photocopy: opiate dependence reviewed.", "fact_kinds": ["consultation"], "expect": [], "ocr_confidence": 0.3, "shown_anyway": true}
   ]
 }

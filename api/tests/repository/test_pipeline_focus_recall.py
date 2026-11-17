@@ -63,8 +63,8 @@ def entry_of(row: dict[str, Any]) -> focus.Entry:
         page_id=row["id"],
         kind=row["kind"],
         source_type=row.get("source_type"),
-        ocr_confidence=0.9,
-        handwriting=False,
+        ocr_confidence=row.get("ocr_confidence", 0.9),
+        handwriting=bool(row.get("handwriting", False)),
         unreadable=False,
         words=tuple(focus.Word(f"w{n}", w) for n, w in enumerate(row["text"].split(), start=1)),
         fact_kinds=tuple(row.get("fact_kinds", [])),
@@ -84,7 +84,14 @@ def test_the_data_covers_every_issue_and_has_distractors() -> None:
     expected = Counter(i for row in DATA["entries"] for i in row["expect"])
     assert set(expected) == set(ISSUES)
     assert all(count >= 20 for count in expected.values())
-    assert sum(1 for row in DATA["entries"] if not row["expect"] and not row.get("confuser")) >= 60
+    assert (
+        sum(
+            1
+            for row in DATA["entries"]
+            if not row["expect"] and not row.get("confuser") and not row.get("shown_anyway")
+        )
+        >= 60
+    )
 
 
 def planted(key: str) -> list[str]:
@@ -124,7 +131,11 @@ def test_an_always_shown_entry_is_not_counted_as_found() -> None:
 @pytest.mark.parametrize("key", ISSUES)
 def test_plain_distractors_stay_in_the_none_pile(key: str) -> None:
     got = bands(key)
-    plain = [row["id"] for row in DATA["entries"] if not row["expect"] and not row.get("confuser")]
+    plain = [
+        row["id"]
+        for row in DATA["entries"]
+        if not row["expect"] and not row.get("confuser") and not row.get("shown_anyway")
+    ]
     risen = [i for i in plain if got[i] != "none"]
     assert risen == [], f"{key}: distractors that left none: {risen}"
 
@@ -157,3 +168,13 @@ def test_a_fact_kind_of_the_topic_lowers_the_similarity_a_page_needs_to_be_possi
         assert focus.score_entry(bare, terms, RULES, similarity=0.65).band == "possible"
         assert focus.score_entry(agree, terms, RULES, similarity=0.4).band == "none"
         assert focus.score_entry(agree, terms, RULES).band == "none", "a fact kind alone changes nothing"
+
+
+@pytest.mark.parametrize("key", ISSUES)
+def test_a_handwritten_or_unreadable_entry_lands_in_unreadable_never_none(key: str) -> None:
+    """Decision 0039: a handwritten page is a planted hard case. Whatever the words say it is `unreadable`, so the
+    expert is told to read it herself; it is never hidden in `none` and never counted as found."""
+    got = bands(key)
+    shown = [row["id"] for row in DATA["entries"] if row.get("shown_anyway")]
+    assert len(shown) >= 3 and any(r.get("handwriting") for r in DATA["entries"] if r.get("shown_anyway"))
+    assert {i: got[i] for i in shown} == dict.fromkeys(shown, "unreadable")
