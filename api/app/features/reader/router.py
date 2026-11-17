@@ -731,6 +731,7 @@ def _summary(r: dict) -> dict:  # type: ignore[type-arg]
 
 
 from app.features.reader import (  # noqa: E402
+    clips_routes,  # noqa: E402,F401  (adds the clip routes)
     focus_routes,  # noqa: E402,F401  (adds the piles and spot-check routes)
     second_reading_routes,  # noqa: E402,F401  (adds the second-reading routes)
     transcript_routes,  # noqa: E402,F401  (adds the transcript routes to `router`)
