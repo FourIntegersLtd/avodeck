@@ -191,6 +191,7 @@ def test_an_ordinary_entry_near_the_index_date_is_always_shown_not_none(key: str
     """The pack's window of days around the index event: a plain consultation with none of the listed words, three
     days after the index date, is shown in `always` (never `none`), and without the index date it stays `none`."""
     row, entry = next((r, e) for r, e in ENTRIES if r.get("in_window"))
+    assert entry.event_date is not None
     assert 0 < (entry.event_date - INDEX_DATE).days <= RULES.days_around_index
     assert bands(key)[row["id"]] == "always"
     assert focus.score_entry(entry, terms_for(key), RULES).band == "none"

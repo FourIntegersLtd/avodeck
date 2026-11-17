@@ -32,7 +32,7 @@ async def test_each_accepted_term_carries_its_origin_and_older_snapshots_give_no
     expert = seed.person()
     case = seed.case(seed.org(kind="team", members={expert: "owner"}), expert)
     issue = uuid.uuid4()
-    snapshot = {
+    snapshot: dict[str, object] = {
         "issues": [{"id": str(issue), "number": 1, "text": "An issue"}],
         "terms": [
             term("one", issue, "pack"),

@@ -443,7 +443,10 @@ def focus_with_origins(
         if origin is not None:
             term["origin"] = origin
         terms.append(term)
-    snapshot = {"issues": [{"id": issue, "number": 1, "text": "Whether the result was acted on"}], "terms": terms}
+    snapshot: dict[str, object] = {
+        "issues": [{"id": issue, "number": 1, "text": "Whether the result was acted on"}],
+        "terms": terms,
+    }
     return add_focus_version(admin, world.case, version, world.expert, snapshot)
 
 
