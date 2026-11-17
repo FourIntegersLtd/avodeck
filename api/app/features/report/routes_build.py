@@ -154,6 +154,19 @@ async def build_report(case_id: uuid.UUID, access: Build, conn: DbConn) -> Queue
     return Queued(job_id=await registry.enqueue(conn, case_id, "build_report"))
 
 
+async def _sealed_review_scope(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """Whether the latest built version stored a "What I reviewed" appendix (shown for a served report)."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.report_paragraphs p where p.section = %s and p.report_version_id ="
+        " (select v.id from app.report_versions v where v.case_id = %s"
+        "  and exists (select 1 from app.report_paragraphs q where q.report_version_id = v.id)"
+        "  order by v.version_no desc limit 1))",
+        (REVIEW_SCOPE, case_id),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 @router.get("/cases/{case_id}/report", response_model=ReportOut)
 async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, crypto: Crypto) -> ReportOut:
     cur = await conn.execute(_VERSIONS, (case_id,))
@@ -175,8 +188,11 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     written = {r[0] for r in await cur.fetchall()}
     template = await profile.report_template(conn, case_id)
     order = template_order(section_keys(pack), template)
-    if await review_scope_active(conn, case_id) is not None:
-        order.append(REVIEW_SCOPE)  # generated from the read log; the expert cannot write in it
+    served = await is_served(conn, case_id)
+    if await review_scope_active(conn, case_id) is not None or (served and await _sealed_review_scope(conn, case_id)):
+        # generated from the read log; the expert cannot write in it. A served report shows exactly what was sealed
+        # (rule 8), whatever the flag says now.
+        order.append(REVIEW_SCOPE)
     _, addressed, _, _ = await _settings(conn, case_id)
     asked = {q.id for q in await questions.confirmed_questions(conn, case_id)}
     answered = len(asked & {o.question_id for o in await opinions.latest_opinions(conn, case_id, crypto)})
@@ -194,7 +210,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     ]
     return ReportOut(
         court_track_label=track_label,
-        locked=await is_served(conn, case_id),
+        locked=served,
         version=versions[0] if versions else None,
         versions=versions,
         sections=[
@@ -320,7 +336,8 @@ async def paragraphs(
     found = await cur.fetchone()
     if found is None:
         raise not_found()
-    scoped = await review_scope_active(conn, case_id) is not None  # an appendix stored while the flag was on is stale
+    # an appendix stored while the flag was on is stale, unless the report is served: that is what was sealed
+    scoped = await is_served(conn, case_id) or await review_scope_active(conn, case_id) is not None
     cur = await conn.execute(
         "select para_no, section, text, question_id from app.report_paragraphs where report_version_id = %s"
         " and (%s::text is null or section = %s) and (%s or section <> %s) order by para_no",
