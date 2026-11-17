@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Literal
 
+from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, Field
 
 _MARKER = re.compile(r"\[\[clip:(\d+)\]\]")
@@ -75,4 +76,16 @@ def clip_problems(body: str, refs: Sequence[ClipRef]) -> list[ClipProblem]:
     return problems
 
 
-__all__ = ["ClipProblem", "ClipProblemCode", "ClipRef", "clip_problems", "markers"]
+async def known_clips(conn: AsyncConnection, case_id: uuid.UUID, clip_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of `clip_ids` are clips of this case. A removed clip still is (a figure already placed keeps its
+    picture); a clip of another case, or an id that is no clip, is not. Runs on the caller's connection, so row-level
+    security applies: someone who may not see the case knows no clips. The check slices E and F make before saving
+    the clips a text places."""
+    wanted = list(set(clip_ids))
+    if not wanted:
+        return set()
+    cur = await conn.execute("select id from app.clips where case_id = %s and id = any(%s)", (case_id, wanted))
+    return {row[0] for row in await cur.fetchall()}
+
+
+__all__ = ["ClipProblem", "ClipProblemCode", "ClipRef", "clip_problems", "known_clips", "markers"]
