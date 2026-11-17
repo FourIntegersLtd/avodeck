@@ -369,7 +369,11 @@ class _Source:
 
     async def _fetch(self, index: int) -> None:
         path = await self._file()
-        window = [i for i in self.wanted if i >= index and i not in self.lost][:WINDOW] or [index]
+        window = [
+            i
+            for i in self.wanted
+            if i >= index and i not in self.lost and i not in self.failed and i not in self.cut_pages
+        ][:WINDOW] or [index]
         if self.abandoned:
             self.failed.update(dict.fromkeys(window, "timed_out"))
             return
