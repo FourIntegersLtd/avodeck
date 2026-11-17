@@ -26,6 +26,7 @@ from app.core.auth.session import current_session
 from app.core.auth.step_up import check_step_up
 from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
+from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.features.report.checks import declaration_version, named_expert, scope_problems, standing_problems
@@ -36,6 +37,7 @@ from app.features.report.signing import (
     canonical,
     frozen,
     open_signature,
+    printed_figures,
     sha256,
     snapshot_purpose,
     stamp_docx,
@@ -159,6 +161,19 @@ async def sign_report(
     if ack is not None and ack[0] is not None and ack[0] != current:
         raise conflict("declaration_not_acknowledged", "Read the corrected declaration first.")
 
+    figures = await printed_figures(conn, version_id)
+    for (
+        figure
+    ) in figures:  # the pictures the draft printed must still be there, byte for byte, before anything is sealed
+        try:
+            picture = await clip_image(conn, case_id, uuid.UUID(figure["clip_id"]), storage=storage, crypto=crypto)
+        except ClipUnavailable as exc:
+            raise conflict(
+                "clip_unavailable", "A picture in the report could not be opened. Build the report again."
+            ) from exc
+        if picture.sha256 != figure["sha256"]:
+            raise conflict("clip_unavailable", "A picture in the report could not be opened. Build the report again.")
+
     signature = await profile.signature(conn, case_id)
     expert = await named_expert(conn, case_id)
     if signature is None or expert is None:
@@ -192,7 +207,7 @@ async def sign_report(
             " values (%s, %s, %s, %s, %s)",
             (case_id, version_id, fmt, paths[fmt], hashes[fmt]),
         )
-    for snap_kind, content in (await frozen(conn, case_id, pack, signature)).items():
+    for snap_kind, content in (await frozen(conn, case_id, pack, signature, figures)).items():
         plain = canonical(content)
         sealed = await crypto.encrypt(conn, case_id, plain, purpose=snapshot_purpose(snap_kind))
         await conn.execute(

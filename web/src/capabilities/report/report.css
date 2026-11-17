@@ -62,6 +62,12 @@
 .rp-contents__appendices { margin: 6px 0 0; padding: 10px 12px 4px; border-top: 1px solid var(--surface-muted); color: var(--ink-soft); }
 .rp-tick { color: var(--green-bright); flex: none; }
 .rp-ring { flex: none; }
+/* The paper and, with clips on, the clips panel beside it (decision 0040); the divider sets the paper's share. */
+.rp-work { display: flex; gap: var(--space-3); align-items: stretch; min-width: 0; }
+.rp-work__main { flex: 1 1 auto; min-width: 0; }
+.rp-work__main--split { flex: 0 0 var(--rp-split); }
+.rp-work__clips { flex: 1 1 0; min-width: 220px; }
+@media (max-width: 1100px) { .rp-work { flex-direction: column; } .rp-work__main--split { flex: 1 1 auto; } .rp-split { display: none; } }
 .rp-centre { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .rp-paper { background: var(--surface); border-radius: 4px; box-shadow: 0 1px 2px rgba(15, 61, 44, 0.06), 0 12px 32px rgba(15, 61, 44, 0.1); font-family: Georgia, "Times New Roman", serif; color: #1F2421; }
 .rp-centre .rp-paper { padding: 48px 56px; min-height: 420px; line-height: 1.7; display: flex; flex-direction: column; gap: 14px; }

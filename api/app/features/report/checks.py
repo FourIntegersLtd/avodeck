@@ -25,11 +25,13 @@ from app.core.ai.kit import AiKit, InvalidOutput
 from app.core.contracts import focus, opinions, profile, questions
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
+from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
+from app.core.storage import CaseFileStorage
 from app.features.report import ai_tasks
 from app.features.report.assemble import (
     DECLARATIONS,
@@ -131,6 +133,13 @@ class Result:
             self.outcome, self.fixes = "failed", unique
         return self
 
+    def warning(self, fixes: Sequence[dict[str, str]]) -> Result:
+        """Something to look at that never blocks signing: outcome `warning`, with the places to look."""
+        unique = list({(f["screen"], f["item"]): f for f in fixes}.values())
+        if unique:
+            self.outcome, self.fixes = "warning", unique
+        return self
+
     def out(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "key": self.key,
@@ -195,6 +204,11 @@ class Inputs:
     court_track: str | None
     named_expert: uuid.UUID
     focused: bool = False  # the review-scope checks replace `all_pages_read` (flag `focus_filter`, confirmed focus)
+    clips: dict[str, Any] = field(default_factory=dict)  # what the draft printed of clips (`report_builds.clips`)
+    storage: CaseFileStorage | None = None  # to open the pictures again (`clips_resolve`)
+
+    def has_clips(self) -> bool:
+        return bool(self.clips.get("figures") or self.clips.get("unresolved"))
 
     def where(self, paragraph: Paragraph) -> dict[str, str]:
         if paragraph.question_id is not None:
@@ -230,15 +244,16 @@ async def gather(
     crypto: CaseCrypto,
     reads: PageReadLog | None,
     version_id: uuid.UUID,
+    storage: CaseFileStorage | None = None,
 ) -> Inputs:
     cur = await conn.execute(
-        "select v.created_at, b.page_count from app.report_versions v"
+        "select v.created_at, b.page_count, b.clips from app.report_versions v"
         " left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
         (version_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    version_at, page_count = row
+    version_at, page_count, built_clips = row
     cur = await conn.execute(
         "select id, para_no, section, question_id, text from app.report_paragraphs"
         " where report_version_id = %s order by para_no",
@@ -301,6 +316,8 @@ async def gather(
         court_track=track,
         named_expert=expert,
         focused=await review_scope_active(conn, case_id) is not None,
+        clips=dict(built_clips or {}),
+        storage=storage,
     )
 
 
@@ -410,6 +427,44 @@ async def _all_pages_read(i: Inputs, r: Result) -> Result:
         # sealed in the files, so the report is built again without it.
         fixes.append(fix("S16", "build"))
     return r.counted(len(pages) - len(unread), "page", len(pages)).failing(fixes)
+
+
+def _clip_place(item: dict[str, Any]) -> dict[str, str]:
+    """Where a clip's figure sits: the question's workspace for an opinion, otherwise the section on screen 16."""
+    return fix("S15", item["question_id"]) if item.get("question_id") else fix("S16", item["section"])
+
+
+async def _clips_resolve(i: Inputs, r: Result) -> Result:
+    """Every clip marker the draft printed names a clip whose picture can still be opened and is the one printed
+    (decision 0040). A marker that printed `[?]`, or a picture that is gone or changed, blocks signing; the result
+    holds the place to fix, never a clip id."""
+    fixes = [_clip_place(u) for u in i.clips.get("unresolved", [])]
+    figures = i.clips.get("figures", [])
+    for f in figures:
+        try:
+            if i.storage is None:
+                raise ClipUnavailable
+            picture = await clip_image(i.conn, i.case_id, uuid.UUID(f["clip_id"]), storage=i.storage, crypto=i.crypto)
+            if picture.sha256 != f["sha256"]:
+                raise ClipUnavailable
+        except ClipUnavailable:
+            fixes.append(_clip_place(f))
+    return r.counted(len(figures) - len(fixes), "figure", len(figures) + len(i.clips.get("unresolved", []))).failing(
+        fixes
+    )
+
+
+async def _clips_read(i: Inputs, r: Result) -> Result:
+    """A warning, never a block: a clip placed from a page the named expert has not read (it is the page they have
+    not read, not the picture, that matters)."""
+    read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
+    figures = i.clips.get("figures", [])
+    unread = [
+        fix("S09", i.states[pid].no)
+        for f in figures
+        if (pid := uuid.UUID(f["page_id"])) not in read and pid in i.states
+    ]
+    return r.warning(unread)
 
 
 async def _review_scope_stated(i: Inputs, r: Result) -> Result:
@@ -631,6 +686,11 @@ def core_keys(focused: bool) -> list[str]:
 
 async def run_checks(i: Inputs) -> list[Result]:
     results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in core_keys(i.focused)]
+    if i.has_clips():  # only a report that placed clips has these rows (decision 0040)
+        results += [
+            await _clips_resolve(i, Result("clips_resolve", "core")),
+            await _clips_read(i, Result("clips_read", "core")),
+        ]
     for entry in i.pack.final_checks():
         key = str(entry["key"])
         result = Result(

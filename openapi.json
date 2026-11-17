@@ -6453,6 +6453,19 @@
             "title": "Results",
             "type": "array"
           },
+          "warned": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CheckResult"
+            },
+            "title": "Warned",
+            "type": "array"
+          },
+          "warned_count": {
+            "default": 0,
+            "title": "Warned Count",
+            "type": "integer"
+          },
           "warnings": {
             "items": {
               "$ref": "#/components/schemas/Warning"
@@ -17711,6 +17724,14 @@
             "maxItems": 500,
             "title": "Citations",
             "type": "array"
+          },
+          "clip_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ClipRef"
+            },
+            "maxItems": 100,
+            "title": "Clip Refs",
+            "type": "array"
           }
         },
         "required": [
@@ -17847,6 +17868,13 @@
               "$ref": "#/components/schemas/Citation"
             },
             "title": "Citations",
+            "type": "array"
+          },
+          "clip_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ClipRef"
+            },
+            "title": "Clip Refs",
             "type": "array"
           },
           "key": {

@@ -58,7 +58,7 @@ export function finalCheck(over: Partial<Schemas["FinalCheckOut"]> = {}): Schema
   };
   // The server groups results by outcome and says whether the run is ready; stand-ins mirror that.
   const by = (outcome: string) => out.results.filter((r) => r.outcome === outcome);
-  return { failed: by("failed"), not_run: by("not_run"), passed_checks: by("passed"), failed_count: by("failed").length, ready: out.passed && out.current, ...out };
+  return { failed: by("failed"), not_run: by("not_run"), passed_checks: by("passed"), failed_count: by("failed").length, warned: by("warning"), warned_count: by("warning").length, ready: out.passed && out.current, ...out };
 }
 
 export function failedCheck(): Schemas["FinalCheckOut"] {

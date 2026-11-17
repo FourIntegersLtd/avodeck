@@ -22,10 +22,14 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from app.core.contracts.profile import ReportTemplate
-from app.features.report.assemble import Assembly, Block, template_mapping
+from app.features.report.assemble import Assembly, Block, Para, template_mapping
 from app.features.report.words import section_label
 
 Element = Any
+
+DPI = 300  # a picture is printed at its natural size at this resolution, no wider than the text, no taller than 60%
+MAX_HEIGHT_SHARE = 0.6  # of the page body
+EMU_PER_INCH = 914400
 
 
 def _paragraph(text: str, style_id: str | None) -> Element:
@@ -69,7 +73,49 @@ def _relabel(heading: Element, text: str) -> Element:
     return out
 
 
-def _control(block: Block, style_id: str | None, control_id: int) -> Element:
+def _picture_size(width_px: int, height_px: int, text_width: int, body_height: int) -> tuple[int, int]:
+    """EMU: the picture's natural size at 300 dpi, scaled down (never up) to fit the text width and 60% of the page
+    body's height, keeping its shape."""
+    width = width_px * EMU_PER_INCH // DPI
+    height = height_px * EMU_PER_INCH // DPI
+    scale = min(1.0, text_width / width, MAX_HEIGHT_SHARE * body_height / height)
+    return max(1, int(width * scale)), max(1, int(height * scale))
+
+
+def _page_room(document: Any) -> tuple[int, int]:
+    """The text width and page body height of the document's first section, in EMU (A4 with 1 inch margins if the
+    template does not say)."""
+    section = document.sections[0]
+    page_w, page_h = section.page_width or 7560310, section.page_height or 10692130
+    left, right = section.left_margin or 914400, section.right_margin or 914400
+    top, bottom = section.top_margin or 914400, section.bottom_margin or 914400
+    return int(page_w - left - right), int(page_h - top - bottom)
+
+
+def _picture(document: Any, assembly: Assembly, para: Para, style_id: str | None) -> Element:
+    """The paragraph holding the figure's picture, kept with the caption that follows it."""
+    figure = para.figure
+    assert figure is not None
+    image = assembly.pictures[figure.clip_id]
+    width, height = _picture_size(image.width_px, image.height_px, *_page_room(document))
+    holder = document.add_paragraph()
+    holder.add_run().add_picture(io.BytesIO(image.jpeg), width=width, height=height)
+    holder.paragraph_format.keep_with_next = True
+    element = holder._p
+    element.getparent().remove(element)  # add_paragraph appended it to the body; the caller places it
+    if style_id:
+        ppr = element.get_or_add_pPr()
+        ppr.insert(0, _style_element(style_id))
+    return element
+
+
+def _style_element(style_id: str) -> Element:
+    ps = OxmlElement("w:pStyle")
+    ps.set(qn("w:val"), style_id)
+    return ps
+
+
+def _control(document: Any, assembly: Assembly, block: Block, style_id: str | None, control_id: int) -> Element:
     sdt = OxmlElement("w:sdt")
     pr = OxmlElement("w:sdtPr")
     for name, value in (("w:alias", block.key), ("w:tag", f"section:{block.key}"), ("w:id", str(control_id))):
@@ -83,6 +129,8 @@ def _control(block: Block, style_id: str | None, control_id: int) -> Element:
     sdt.append(pr)
     content = OxmlElement("w:sdtContent")
     for para in block.paragraphs or []:
+        if para.figure is not None and para.figure.clip_id in assembly.pictures:
+            content.append(_picture(document, assembly, para, style_id))
         content.append(_paragraph(para.text, style_id))
     if not block.paragraphs:
         content.append(_paragraph("", style_id))
@@ -99,7 +147,7 @@ def _write(
     body = document.element.body
     sect = body.find(qn("w:sectPr"))
     for n, block in enumerate(assembly.blocks, start=1):
-        for el in (heading_for(block.key), _control(block, body_style_for(block.key), 1000 + n)):
+        for el in (heading_for(block.key), _control(document, assembly, block, body_style_for(block.key), 1000 + n)):
             if sect is not None:
                 sect.addprevious(el)
             else:

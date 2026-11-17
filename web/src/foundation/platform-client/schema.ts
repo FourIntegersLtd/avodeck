@@ -8016,6 +8016,16 @@ export interface components {
             report_version_id: string;
             /** Results */
             results: components["schemas"]["CheckResult"][];
+            /**
+             * Warned
+             * @default []
+             */
+            warned: components["schemas"]["CheckResult"][];
+            /**
+             * Warned Count
+             * @default 0
+             */
+            warned_count: number;
             /** Warnings */
             warnings: components["schemas"]["Warning"][];
             /** Warnings Status */
@@ -12152,6 +12162,8 @@ export interface components {
             body: string;
             /** Citations */
             citations?: components["schemas"]["Citation"][];
+            /** Clip Refs */
+            clip_refs?: components["schemas"]["ClipRef"][];
         };
         /** SectionOut */
         SectionOut: {
@@ -12201,6 +12213,8 @@ export interface components {
             body: string;
             /** Citations */
             citations: components["schemas"]["Citation"][];
+            /** Clip Refs */
+            clip_refs?: components["schemas"]["ClipRef"][];
             /** Key */
             key: string;
             /** Version */

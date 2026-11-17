@@ -977,6 +977,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | section | Which report section (a pack key) |
 | body | What the expert wrote, sealed |
 | citation_refs | The facts it cites |
+| clip_refs | The clips placed in it, in the order they print, each with an optional caption (decision 0040) |
 | version | Goes up on each save (for If-Match) |
 | id | What each kept earlier body points to |
 
@@ -984,7 +985,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | Field | In plain words |
 |---|---|
 | section_text_id / version_no | Which section, and which save of it |
-| body / citation_refs | What the expert had written at that save (sealed), and the facts it cited |
+| body / citation_refs / clip_refs | What the expert had written at that save (sealed), the facts it cited and the clips it placed |
 | recorded_by / created_at | Who saved it and when. Never changed or deleted |
 
 ### report_builds
@@ -992,6 +993,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style / template_id / template_fallback | How the draft was laid out, and whether the standard layout replaced an unusable template |
 | page_count / pack_versions | Length of the PDF and the pack versions used |
+| clips | The pictures the draft printed (number, clip, picture fingerprint, page, place) and any picture that could not be printed. No captions and no words |
 
 ## Money
 
