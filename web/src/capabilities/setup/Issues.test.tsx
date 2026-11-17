@@ -216,3 +216,41 @@ describe("the way in from the questions", () => {
     expect(next).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
   });
 });
+
+describe("changes made after the first confirm", () => {
+  const CHANGED = focusIssue({ status: "confirmed", terms: [focusTerm(), focusTerm({ id: "e2222222-2222-4222-8222-222222222222", term: "ferritin", origin: "expert", status: "accepted" })] });
+
+  test("are not called confirmed: the screen says there are changes to confirm and Confirm is the main action", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true });
+    renderAt(PATH);
+    expect(await screen.findByText("You have changes that are not confirmed yet. Please confirm so they are used.")).toBeInTheDocument();
+    expect(screen.queryByText(/Your issues are confirmed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm issues" })).toBeEnabled();
+  });
+
+  test("Confirm records them, and only then is the screen done and Continue offered", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true });
+    let confirmed = 0;
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        confirmed += 1;
+        nowFocus({ issues: [CHANGED], version: 2, pending_changes: false });
+        return json({ version: 2, issues: 1, words: 2, changed: true, scoring_queued: true });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(confirmed).toBe(1));
+    expect(await screen.findByRole("link", { name: "Continue" })).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
+    expect(screen.getByText(/Your issues are confirmed/)).toBeInTheDocument();
+    expect(screen.queryByText(/not confirmed yet/)).not.toBeInTheDocument();
+  });
+
+  test("with nothing changed the screen is done as before", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: false });
+    renderAt(PATH);
+    expect(await screen.findByRole("link", { name: "Continue" })).toBeInTheDocument();
+    expect(screen.queryByText(/not confirmed yet/)).not.toBeInTheDocument();
+  });
+});
