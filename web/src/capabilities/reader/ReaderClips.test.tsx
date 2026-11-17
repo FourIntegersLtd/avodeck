@@ -129,7 +129,7 @@ describe.each([
     const url = await thumbUrl();
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(url);
     unmount();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(url));
   });
 
   test("the session ending releases the clip pictures", async () => {
@@ -139,7 +139,7 @@ describe.each([
     const url = await thumbUrl();
     const ended = { response: new Response(null, { status: 401 }), error: { error: { code: "session_expired" } } };
     await unwrap(Promise.resolve(ended)).catch(() => undefined);
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(url));
   });
 
   test("the tray asks for the list again when the window gets focus back", async () => {
