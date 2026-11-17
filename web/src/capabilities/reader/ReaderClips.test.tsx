@@ -1,5 +1,5 @@
-// Screen 09 with the `clips` flag (decision 0040): a Clip button on the page toolbar, the box drawn over the page, the
-// tray of clips kept so far, and faint boxes where clips were cut. With the flag off none of it shows and nothing is asked.
+// Screen 09 (decision 0040, always on): a Clip button on the page toolbar, the box drawn over the page, the
+// tray of clips kept so far, and faint boxes where clips were cut. Nothing reads a feature flag.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Schemas } from "../../foundation/platform-client";
@@ -60,17 +60,20 @@ describe.each([
   { name: "launch packs", pack: launchPack },
   { name: "fixture packs", pack: fixturePack },
 ])("Clips on the reader under the $name", ({ pack }: { pack: Schemas["CasePack"] }) => {
-  test("with the flag off there is no Clip button, no tray and no request", async () => {
-    const api = mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
+  test.each([
+    { when: "there is no flag row", flags: {} },
+    { when: "the flag row is set off", flags: { clips: false } },
+  ])("the Clip button and the tray show, and the list is asked for, when $when", async ({ flags }) => {
+    const api = mockReader(pack, { flags, clips: [clip(1, 118, "Blood test")] });
     renderAt(PATH);
     await screen.findByRole("toolbar", { name: "Page view" });
-    expect(screen.queryByRole("button", { name: "Clip" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Clips" })).not.toBeInTheDocument();
-    expect(api.clipLists).toBe(0);
+    expect(await screen.findByRole("button", { name: "Clip" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Clips" })).toBeInTheDocument();
+    expect(api.clipLists).toBeGreaterThan(0);
   });
 
   test("the Clip button is at least 52px tall and switches the tool on and off", async () => {
-    mockReader(pack, { flags: { clips: true } });
+    mockReader(pack, {});
     const { user } = renderAt(PATH);
     const button = await screen.findByRole("button", { name: "Clip" });
     expect(button).toHaveAttribute("aria-pressed", "false");
@@ -84,7 +87,7 @@ describe.each([
   });
 
   test("a drawn box is saved for this page and the tray shows it at once", async () => {
-    const api = mockReader(pack, { flags: { clips: true } });
+    const api = mockReader(pack, {});
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Clip" }));
     const surface = screen.getByTestId("clip-surface");
@@ -101,7 +104,7 @@ describe.each([
   });
 
   test("a clip is saved with the turn the page is shown in, not the one last saved for the page", async () => {
-    const api = mockReader(pack, { flags: { clips: true } });
+    const api = mockReader(pack, {});
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Turn page" }));
     await user.click(await screen.findByRole("button", { name: "Clip" }));
@@ -124,7 +127,7 @@ describe.each([
 
   test("leaving the case releases the clip pictures", async () => {
     uniqueUrls();
-    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
     const { unmount } = renderAt(PATH);
     const url = await thumbUrl();
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(url);
@@ -134,7 +137,7 @@ describe.each([
 
   test("the session ending releases the clip pictures", async () => {
     uniqueUrls();
-    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
     renderAt(PATH);
     const url = await thumbUrl();
     const ended = { response: new Response(null, { status: 401 }), error: { error: { code: "session_expired" } } };
@@ -143,7 +146,7 @@ describe.each([
   });
 
   test("the tray asks for the list again when the window gets focus back", async () => {
-    const api = mockReader(pack, { flags: { clips: true } });
+    const api = mockReader(pack, {});
     renderAt(PATH);
     await screen.findByRole("region", { name: "Clips" });
     const before = api.clipLists;
@@ -152,7 +155,7 @@ describe.each([
   });
 
   test("the tray asks again when the tab becomes visible, and not when it is hidden", async () => {
-    const api = mockReader(pack, { flags: { clips: true } });
+    const api = mockReader(pack, {});
     renderAt(PATH);
     await screen.findByRole("region", { name: "Clips" });
     const before = api.clipLists;
@@ -166,17 +169,17 @@ describe.each([
     expect(api.clipLists).toBe(before + 1);
   });
 
-  test("with the flag off, coming back to the window asks nothing", async () => {
-    const api = mockReader(pack, {});
+  test("with a flag row set off, coming back to the window still asks again", async () => {
+    const api = mockReader(pack, { flags: { clips: false } });
     renderAt(PATH);
-    await screen.findByRole("toolbar", { name: "Page view" });
+    await screen.findByRole("region", { name: "Clips" });
+    const before = api.clipLists;
     fireEvent.focus(window);
-    await new Promise((done) => setTimeout(done, 50));
-    expect(api.clipLists).toBe(0);
+    await waitFor(() => expect(api.clipLists).toBe(before + 1));
   });
 
   test("saving a clip does not mark the page as read", async () => {
-    const api = mockReader(pack, { flags: { clips: true } });
+    const api = mockReader(pack, {});
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Clip" }));
     const surface = screen.getByTestId("clip-surface");
@@ -190,7 +193,7 @@ describe.each([
   });
 
   test("the tray lists clips newest first with their picture, page number and name", async () => {
-    mockReader(pack, { flags: { clips: true }, clips: [clip(2, 40, "Letter"), clip(1, 118)] });
+    mockReader(pack, { clips: [clip(2, 40, "Letter"), clip(1, 118)] });
     renderAt(PATH);
     const tray = await screen.findByRole("region", { name: "Clips" });
     const items = await within(tray).findAllByRole("listitem");
@@ -202,28 +205,28 @@ describe.each([
   });
 
   test("saved clips on this page show as faint boxes, and only this page's", async () => {
-    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118), clip(2, 40)] });
+    mockReader(pack, { clips: [clip(1, 118), clip(2, 40)] });
     renderAt(PATH);
     await screen.findByRole("region", { name: "Clips" });
     await waitFor(() => expect(screen.getAllByTestId("clip-mark")).toHaveLength(1));
   });
 
   test("opening a clip from another page goes to that page", async () => {
-    mockReader(pack, { flags: { clips: true }, clips: [clip(2, 40, "Letter")] });
+    mockReader(pack, { clips: [clip(2, 40, "Letter")] });
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "p.40 Letter, open page" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Go to page" })).toHaveValue("40"));
   });
 
   test("opening a clip on this page outlines it", async () => {
-    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "p.118 Blood test, open page" }));
     await waitFor(() => expect(screen.getByTestId("clip-mark")).toHaveClass("rd-clipmark--open"));
   });
 
   test("each clip's open button has a name that contains the words shown on it (label in name)", async () => {
-    mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test"), clip(2, 40)] });
+    mockReader(pack, { clips: [clip(1, 118, "Blood test"), clip(2, 40)] });
     renderAt(PATH);
     const tray = await screen.findByRole("region", { name: "Clips" });
     const buttons = await within(tray).findAllByRole("button", { name: /open page$/ });
@@ -237,7 +240,7 @@ describe.each([
   });
 
   test("a clip can be renamed", async () => {
-    const api = mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    const api = mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Rename Blood test" }));
     const box = screen.getByRole("textbox", { name: "Name (optional)" });
@@ -249,7 +252,7 @@ describe.each([
   });
 
   test("removing a clip asks first, and Keep it changes nothing", async () => {
-    const api = mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    const api = mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Remove Blood test" }));
     expect(screen.getByText("Remove this clip from your list?")).toBeInTheDocument();
@@ -259,7 +262,7 @@ describe.each([
   });
 
   test("removing a clip takes it out of the tray", async () => {
-    const api = mockReader(pack, { flags: { clips: true }, clips: [clip(1, 118, "Blood test")] });
+    const api = mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Remove Blood test" }));
     await user.click(screen.getByRole("button", { name: "Remove clip" }));

@@ -7,7 +7,7 @@
 - `GET /clips` (`case.view_content`): the case's clips, newest first, without pictures; removed ones only with
   `?include_removed=true`. `GET /clips/{id}/image`: the picture, never cached, also for a removed clip.
 - `PATCH /clips/{id}` changes the name only; `DELETE /clips/{id}` hides it (idempotent), the picture stays.
-- Everything is 404 while the flag `clips` is off. A clip is not a read: it records none and shows no suggestion.
+- Clips are always on: nothing reads a flag. A clip is not a read: it records none and shows no suggestion.
 - The name is sealed with the case key and never logged.
 """
 
@@ -70,8 +70,6 @@ def world(seed: Seed) -> dict[str, Any]:
     seed.case_member(case, viewer, "viewer", added_by=expert)
     elsewhere = seed.case(seed.org(kind="personal", members={stranger: "owner"}), stranger, status="active")
     doc = seed.document(case)
-    for person in (expert, assistant, viewer, stranger):
-        seed.flag("clips", "person", person)  # `other` keeps the default: off
     return {
         "case": case,
         "elsewhere": elsewhere,
@@ -224,7 +222,7 @@ async def test_who_may_clip_and_who_may_look(
     assert (await no_csrf.delete(one)).status_code == 403
 
 
-async def test_everything_is_404_while_the_flag_is_off(
+async def test_clips_work_with_no_flag_row_and_with_a_flag_row_set_off(
     client_for: Any,
     storage: CaseFileStorage,
     aconn: psycopg.AsyncConnection,
@@ -232,15 +230,19 @@ async def test_everything_is_404_while_the_flag_is_off(
     world: dict[str, Any],
 ) -> None:
     await give_page(world, 12, storage, aconn, admin)
-    made = (await clip(await client_for(world["expert"]), world, 12, box(0, 0, 0.5, 0.5))).json()
-    one = f"{base(world)}/clips/{made['id']}"
-    world["seed"].case_member(world["case"], world["other"], "assistant", added_by=world["expert"])
-    off = await client_for(world["other"])
-    assert (await clip(off, world, 12, box(0, 0, 0.5, 0.5))).status_code == 404
-    assert (await off.get(f"{base(world)}/clips")).status_code == 404
-    assert (await off.get(f"{one}/image")).status_code == 404
-    assert (await off.patch(one, json={"label": "x"})).status_code == 404
-    assert (await off.delete(one)).status_code == 404
+    seed = world["seed"]
+    seed.case_member(world["case"], world["other"], "assistant", added_by=world["expert"])
+    seed.flag("clips", "person", world["assistant"], enabled=False)
+    seed.flag("clips", "person", world["other"], enabled=False)
+    for who in ("expert", "assistant", "other"):  # expert: no flag row; the others: a row with enabled=false
+        c = await client_for(world[who])
+        made = await clip(c, world, 12, box(0, 0, 0.5, 0.5))
+        assert made.status_code == 201
+        one = f"{base(world)}/clips/{made.json()['id']}"
+        assert (await c.get(f"{base(world)}/clips")).status_code == 200
+        assert (await c.get(f"{one}/image")).status_code == 200
+        assert (await c.patch(one, json={"label": "x"})).status_code == 200
+        assert (await c.delete(one)).status_code == 204
 
 
 @pytest.mark.parametrize(
