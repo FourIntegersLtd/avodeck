@@ -720,7 +720,7 @@ def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
     out = []
     for p in i.paragraphs:
         if p.para_no in figure_lines:
-            continue  # a figure's caption is the expert's own words about a picture; no clip text goes to a model (0040)
+            continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
         if p.section == OPINION and p.question_id is not None and p.question_id not in seen:
             seen.add(p.question_id)  # "Question n: ..." is the instructing party's wording
             continue

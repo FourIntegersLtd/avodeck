@@ -271,7 +271,9 @@ async def test_figures_are_numbered_in_document_order_across_sections_and_citati
     await build_now(client_for, worker_db, admin, world)
     text = reading_order(await latest(admin, storage, aconn, world, "docx"))
     captions = [t for t in text if is_caption(world.combo, t)]
-    assert captions == [caption(world.combo, 1, 1), caption(world.combo, 2, 2)], "one run of numbers, not one per section"
+    assert captions == [caption(world.combo, 1, 1), caption(world.combo, 2, 2)], (
+        "one run of numbers, not one per section"
+    )
     assert any("[p.1]" in t for t in text) and any("[p.2]" in t for t in text)
     cites = admin.execute(
         "select c.cite_no from app.citations c join app.report_versions v on v.id = c.report_version_id"

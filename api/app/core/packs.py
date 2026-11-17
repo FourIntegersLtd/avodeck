@@ -584,8 +584,8 @@ class MergedPack:
 
     def figure_wording(self) -> dict[str, str]:
         """How the jurisdiction names a clip printed in the report (report.yaml `figure_wording`): `figure` (<n>),
-        `figure_caption` (<n>, <caption>) and `figure_page` (<label>, <page>), in angle brackets because the loader fills
-        {curly} words from the vocabulary. The schema requires all three."""
+        `figure_caption` (<n>, <caption>) and `figure_page` (<label>, <page>), in angle brackets because the loader
+        fills {curly} words from the vocabulary. The schema requires all three."""
         return {k: str(v) for k, v in self._files["report.yaml"]["figure_wording"].items()}
 
     def coverage_roles(self) -> list[dict[str, str]]:

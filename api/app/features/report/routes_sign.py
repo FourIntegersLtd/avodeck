@@ -161,6 +161,9 @@ async def sign_report(
     if ack is not None and ack[0] is not None and ack[0] != current:
         raise conflict("declaration_not_acknowledged", "Read the corrected declaration first.")
 
+    # The connection is deliberately kept while the pictures are read and decrypted: signing holds `for update` and
+    # `pg_advisory_xact_lock` locks, and releasing the connection COMMITs, which would drop them and let a second
+    # sign or a rebuild slip in between the check and the seal. A report has few pictures, so the hold is short.
     figures = await printed_figures(conn, version_id)
     for (
         figure
