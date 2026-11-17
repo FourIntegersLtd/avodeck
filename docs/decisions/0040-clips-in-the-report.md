@@ -1,6 +1,6 @@
 # 0040 Clips in the report
 
-Date: 2026-11-17 · Status: proposed (PR1: this record, the flag and the shared contract; nothing else is built) · Decided by: foundation-owner, approved by the founder · Builds on: ADR 0003 (server side only), architecture rules 1, 2, 3, 4, 6 and 8 · Flag, off by default: `clips`
+Date: 2026-11-17 · Status: built; the flag `clips` was removed on 2026-11-17 by the founder's decision and clips are always on · Decided by: foundation-owner, approved by the founder · Builds on: ADR 0003 (server side only), architecture rules 1, 2, 3, 4, 6 and 8
 
 **Context.** An expert asked to crop part of a page while reading (the presenting complaint, the drug list), keep it, and later place it in the report. He prefers a picture of the note to a transcript of it. Nothing in the product does this today: report prose is plain text with `[[cite:n]]` markers, and the report build is text only (apart from the signature).
 
@@ -26,7 +26,7 @@ A clip is not a fact, so rule 2 ("every extracted value cites OCR words, only ve
 7. **Removing a clip** sets `removed_at`, which hides it from the Clips list. Figures already placed stay until the expert takes them out of the text.
 8. **Placing.** A clip is placed with a marker `[[clip:n]]` alone on its own line. `n` maps one to one onto `clip_refs[n-1]`, numbered 1 to k in the order the markers first appear, as `[[cite:n]]` does for citations. The shared contract `core/contracts/clips.py` checks this (`not_alone`, `unknown_marker`, `unused_ref`, `numbering`).
 9. **Served reports (rule 8).** The ids and sha256 of every placed clip are added to the signing snapshot, so a served report's figures are locked with the rest. Changing a clip's label or removing it afterwards changes nothing in a served report.
-10. **Flag `clips`**, off by default, seeded by migration 0085. Staff turn it on per person, organisation or cell.
+10. **No flag.** Clips were first built behind a flag `clips`, seeded off by migration 0085. The flag was removed on 2026-11-17 by the founder's decision (migration 0086 deletes every row of it): clips are always on for everyone.
 11. **Logs (rule 6).** Nothing about a clip's label or bytes is logged.
 
 ## Not decided here

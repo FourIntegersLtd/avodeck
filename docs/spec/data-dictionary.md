@@ -875,7 +875,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | question_id | Which question this answers |
 | body | The expert's own words |
 | citation_refs | The page references inside the text |
-| clip_refs | The clips (pictures cut from a page) placed between the paragraphs, in the order they appear; empty when none (flag `clips`) |
+| clip_refs | The clips (pictures cut from a page) placed between the paragraphs, in the order they appear; empty when none |
 | view | The expert's overall answer (e.g. within or below the standard), from the pack |
 | provisional | Marked as not final |
 | test_text | The legal test as the expert phrased it |
