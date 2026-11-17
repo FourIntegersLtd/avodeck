@@ -606,6 +606,20 @@ A joint expert is one with two or more current instructing parties; no separate 
 | created_at | When the page was first turned |
 | updated_at | When it was last turned |
 
+### clips
+| Field | In plain words |
+|---|---|
+| id | The clip |
+| case_id, page_id | The case and the page it was cut from (0235) |
+| region | Where on the page: left, top, right and bottom as shares of the page (0 to 1) as it was shown when the clip was made |
+| rotation | How the page was turned for reading (0, 90, 180 or 270 clockwise) when the clip was made |
+| label | The expert's own name for the clip, sealed with the case key, never logged; empty when none |
+| image_path | Where the sealed picture is kept, under the case's own folder |
+| sha256 | Fingerprint of the picture, so a report can show it has not changed |
+| width_px, height_px | The size of the picture |
+| created_by, created_at | Who made it and when |
+| removed_at | When it was taken off the list; its picture is kept so a figure already placed still shows |
+
 ### page_transcriptions
 | Field | In plain words |
 |---|---|
