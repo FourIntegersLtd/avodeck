@@ -236,6 +236,7 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " where e.page_id = %s and v.case_id = %s",
         (w.case, w.expert, page, w.case),
     )
+    admin.execute("insert into app.focus_settings (case_id, index_date) values (%s, '2025-01-02')", (w.case,))
     admin.execute(
         "insert into app.document_parts (bundle_id, parent_document_id, document_id, part_no, media_type)"
         " values (%s, %s, %s, 1, 'application/pdf')",
@@ -281,6 +282,7 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "record_entries": 1,
         "entry_focus_scores": 1,
         "focus_spot_checks": 1,
+        "focus_settings": 1,
         "document_parts": 1,
         "document_scans": 1,
         "exhibits": 1,
