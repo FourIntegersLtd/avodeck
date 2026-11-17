@@ -93,7 +93,7 @@ test("you can write a section in your own words; it saves with the version you l
   await user.clear(box);
   await user.type(box, "Changed words");
   await user.click(screen.getByRole("button", { name: M["report.report.section.save"]! }));
-  await waitFor(() => expect(sent.at(-1)).toEqual({ method: "PUT", path: `/v1/cases/${CASE_A}/report/sections/${key}`, body: { body: "Changed words", citations: [] }, ifMatch: '"5"' }));
+  await waitFor(() => expect(sent.at(-1)).toEqual({ method: "PUT", path: `/v1/cases/${CASE_A}/report/sections/${key}`, body: { body: "Changed words", citations: [], clip_refs: [] }, ifMatch: '"5"' }));
   expect(await screen.findByText(M["report.report.section.saved"]!)).toBeInTheDocument();
 });
 
@@ -122,7 +122,7 @@ test("a section never written can still be written: the first save sends no If-M
   expect(box).toHaveValue("");
   await user.type(box, "New words");
   await user.click(screen.getByRole("button", { name: M["report.report.section.save"]! }));
-  await waitFor(() => expect(sent.at(-1)).toEqual({ method: "PUT", path: `/v1/cases/${CASE_A}/report/sections/${key}`, body: { body: "New words", citations: [] }, ifMatch: null }));
+  await waitFor(() => expect(sent.at(-1)).toEqual({ method: "PUT", path: `/v1/cases/${CASE_A}/report/sections/${key}`, body: { body: "New words", citations: [], clip_refs: [] }, ifMatch: null }));
 });
 
 const FACT = "f1111111-1111-4111-8111-111111111111";
@@ -201,7 +201,7 @@ describe("citations in a section", () => {
     const box = await openEditor(user, key);
     await user.type(box, " Extra");
     await user.click(screen.getByRole("button", { name: M["report.report.section.save"]! }));
-    await waitFor(() => expect(sent.at(-1)?.body).toEqual({ body: `${body} Extra`, citations: refs }));
+    await waitFor(() => expect(sent.at(-1)?.body).toEqual({ body: `${body} Extra`, citations: refs, clip_refs: [] }));
   });
 
   test("a citation the server will not accept is named, with a link to its fact", async () => {
