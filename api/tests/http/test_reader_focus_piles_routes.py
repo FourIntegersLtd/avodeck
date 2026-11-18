@@ -541,3 +541,29 @@ async def test_switching_the_case_off_deletes_nothing_and_reads_already_recorded
     assert (await client.get(f"{base(world)}/pages/1/facts")).status_code == 200  # the read still stands
     _choose(admin, world, True)  # and switching on again picks up the same version
     assert (await client.get(f"{base(world)}/entries")).json()["focus_version"] == 1
+
+
+@pytest.mark.parametrize("org_role", ["owner", "admin"])
+@pytest.mark.parametrize("chosen", [True, False])
+async def test_a_team_member_the_matrix_refuses_gets_403_whatever_the_focus_choice_is(
+    client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any], org_role: str, chosen: bool
+) -> None:
+    """The access check answers before the focus gate: a refused person is told 403 (never 404), and never learns
+    whether focused review is on for the case. An outsider is still 404."""
+    org = admin.execute("select organisation_id from app.cases where id = %s", (world["case"],)).fetchone()[0]  # type: ignore[index]
+    member = seed.person()
+    seed.membership(org, member, org_role)
+    _choose(admin, world, chosen)
+    client = await client_for(member)
+    entry, other = world["entries"][1], world["entries"][2]
+    calls = [
+        client.get(f"{base(world)}/entries"),
+        client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 5}),
+        client.get(f"{base(world)}/focus/spot-check"),
+        client.post(f"{base(world)}/focus/spot-check"),
+        client.post(f"{base(world)}/focus/spot-check/add-word", json={"term": "x"}),
+        client.put(f"{base(world)}/focus/spot-check/answers/{other}", json={"answer": "relevant"}),
+    ]
+    assert [(await c).status_code for c in calls] == [403] * 6
+    stranger = await client_for(world["stranger"])
+    assert (await stranger.get(f"{base(world)}/entries")).status_code == 404
