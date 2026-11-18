@@ -24,6 +24,7 @@ export function signedIn(
   server.use(
     http.get("/v1/notifications", () => json(opts.messages ?? messages())),
     http.get("/v1/me/notification-preferences", () => json([])),
+    http.get("/v1/me/focus-default", () => json({ available: false, enabled: false })),
     http.get("/v1/auth/session", () => json(sessionStatus(opts.session))),
     http.get("/v1/me", () => json(opts.me ?? me())),
     http.get("/v1/today", () => json(opts.today ?? today())),
