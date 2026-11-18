@@ -118,6 +118,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "bundles",
         "ai_request_slots",
         "focus_settings",
+        "focus_case_choices",
     }
 )
 
@@ -264,6 +265,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "case_instructing_parties",
     "case_links",
     "focus_settings",  # decision 0039: the case's optional index date; 0391, ordered by 9014
+    "focus_case_choices",  # decision 0039 (amended): the expert's choice for the case; 0087, ordered by 9016
     "case_subject_identity",
     "case_subject_keys",
     "case_withdrawals",

@@ -24,6 +24,16 @@ the reader and the report read what was confirmed through these functions:
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready.
   Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
+- `on_for_case(conn, case_id)`: whether focused review is on for the case: the staff flag `focus_filter` is on for the
+  case's named expert AND the choice resolves to on (the case's own choice if one was made, else the named expert's
+  account default, else off). Routes and jobs both call it; a job reads the same answer as the expert's own request.
+- `case_focus(conn, case_id)`: the parts of that answer (`CaseFocus`: flag on, the case's choice and who set it and
+  when, the account default, and `on`), for the screens that show the switch.
+- `require_focus_on`: a route dependency, like `flags.require_flag`: 404 until `on_for_case` is true for the path's case.
+- `set_case_choice(conn, case_id, enabled)`: records the case's own choice for the named expert (action
+  `question.confirm`); None when the caller may not. It does not read the flag: the route gates on it. Nothing here
+  deletes anything: switching a case off keeps every focus row, and switching it on again picks up the same version.
+
 They run on the caller's connection under row-level security: someone who cannot see the case's content gets
 None, False and []. The words are the case's own, so nothing here is logged.
 """
@@ -38,9 +48,73 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
 from app.core import packs
+from app.core.errors import ApiError
+from app.core.http import DbConn
 from app.core.jobs import JobRegistry, registry
 
 SCORE_FOCUS = "score_focus"
+FOCUS_FLAG = "focus_filter"  # the staff kill switch; the user's choice sits beneath it
+
+
+class CaseFocus(BaseModel):
+    """Focused review for one case, in parts and resolved. `flag_on`: the staff flag is on for the case's named
+    expert. `case_choice`: the expert's choice for this case (None while none was made), with `set_by` and `set_at`.
+    `account_default`: the named expert's default for their cases. `on`: the flag is on AND the choice is on."""
+
+    model_config = ConfigDict(frozen=True)
+
+    flag_on: bool = False
+    case_choice: bool | None = None
+    account_default: bool = False
+    set_by: uuid.UUID | None = None
+    set_at: datetime | None = None
+    on: bool = False
+
+
+async def case_focus(conn: AsyncConnection, case_id: uuid.UUID) -> CaseFocus:
+    """The parts of the answer and the resolved `on`, on the caller's connection (a request or the case's own job).
+    Someone who cannot see the case gets the all-off answer."""
+    cur = await conn.execute(
+        "select app.case_expert_flag(%s, %s), c.enabled, c.set_by, c.set_at, app.case_expert_focus_default(%s)"
+        " from (select 1) x left join app.focus_case_choices c on c.case_id = %s",
+        (case_id, FOCUS_FLAG, case_id, case_id),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    flag_on, choice, set_by, set_at, default = bool(row[0]), row[1], row[2], row[3], bool(row[4])
+    return CaseFocus(
+        flag_on=flag_on,
+        case_choice=choice,
+        account_default=default,
+        set_by=set_by,
+        set_at=set_at,
+        on=flag_on and (default if choice is None else bool(choice)),
+    )
+
+
+async def on_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    return (await case_focus(conn, case_id)).on
+
+
+async def require_focus_on(case_id: uuid.UUID, conn: DbConn) -> None:
+    """A route dependency: 404 until focused review is on for the path's case."""
+    if not await on_for_case(conn, case_id):
+        raise ApiError("not_found", "Not found.", 404)
+
+
+async def set_case_choice(conn: AsyncConnection, case_id: uuid.UUID, enabled: bool) -> CaseFocus | None:
+    """Record the case's own choice, as the signed-in person: the named expert (`question.confirm`). None when the
+    caller may not (the route answers 404 or 403). One row per case; a later choice changes it and its time."""
+    cur = await conn.execute("select app.can_access_case(%s, 'question.confirm')", (case_id,))
+    allowed = await cur.fetchone()
+    if not (allowed and allowed[0]):
+        return None
+    await conn.execute(
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, %s, app.current_person_id())"
+        " on conflict (case_id) do update set enabled = excluded.enabled, set_by = excluded.set_by",
+        (case_id, enabled),
+    )
+    return await case_focus(conn, case_id)
 
 
 async def queue_focus_scoring(

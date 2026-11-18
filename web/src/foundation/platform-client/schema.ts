@@ -1359,6 +1359,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/focus-choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Focus Choice */
+        get: operations["get_focus_choice_v1_cases__case_id__focus_choice_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/focus/confirm": {
         parameters: {
             query?: never;
@@ -4678,6 +4695,24 @@ export interface paths {
          * @description Opened from either email. The second confirmation changes the sign-in address.
          */
         post: operations["confirm_email_change_v1_me_email_change_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/focus-default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Focus Default */
+        get: operations["get_focus_default_v1_me_focus_default_get"];
+        /** Put Focus Default */
+        put: operations["put_focus_default_v1_me_focus_default_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8130,6 +8165,21 @@ export interface components {
             /** Flagged */
             flagged: boolean;
         };
+        /** FocusChoice */
+        FocusChoice: {
+            /** Account Default */
+            account_default: boolean;
+            /** Available */
+            available: boolean;
+            /** Case Choice */
+            case_choice: boolean | null;
+            /** On */
+            on: boolean;
+            /** Set At */
+            set_at: string | null;
+            /** Set By */
+            set_by: string | null;
+        };
         /** FocusConfirmedOut */
         FocusConfirmedOut: {
             /**
@@ -8145,6 +8195,18 @@ export interface components {
             version: number;
             /** Words */
             words: number;
+        };
+        /** FocusDefault */
+        FocusDefault: {
+            /** Available */
+            available: boolean;
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** FocusDefaultIn */
+        FocusDefaultIn: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** FocusIssueOut */
         FocusIssueOut: {
@@ -18168,6 +18230,46 @@ export interface operations {
             };
         };
     };
+    get_focus_choice_v1_cases__case_id__focus_choice_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusChoice"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     confirm_focus_v1_cases__case_id__focus_confirm_post: {
         parameters: {
             query?: never;
@@ -27170,6 +27272,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmailChangeStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_focus_default_v1_me_focus_default_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusDefault"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    put_focus_default_v1_me_focus_default_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FocusDefaultIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusDefault"];
                 };
             };
             /** @description Validation Error */
