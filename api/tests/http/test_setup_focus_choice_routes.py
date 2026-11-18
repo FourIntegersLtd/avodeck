@@ -221,6 +221,13 @@ async def test_a_letter_read_before_this_change_with_the_old_step_recorded_and_n
     assert len(model.requests) == 2  # the questions once, the issues once
 
 
+def test_the_database_reads_the_issues_step_by_its_new_name(admin: psycopg.Connection) -> None:
+    """A database built before migration 0394 (it must be applied with `--include-all` when later numbers exist) still
+    reads the old step name, and the trap tests then fail on job counts; this says why."""
+    row = admin.execute("select pg_get_functiondef('app.setup_issues_awaited(uuid)'::regprocedure)").fetchone()
+    assert row is not None and "save_focus_issues_" in row[0] and "'save_issues_'" not in row[0]
+
+
 async def test_switching_on_twice_before_the_worker_starts_queues_one_job(
     client_for: ClientFor,
     world: dict[str, uuid.UUID],
