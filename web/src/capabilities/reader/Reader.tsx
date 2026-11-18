@@ -18,7 +18,7 @@ import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./spli
 import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
-import { useFlag } from "../../foundation/lib/flags";
+import { useFocusOn } from "../../foundation/lib/focus";
 import { MyNotes } from "./MyNotes";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
@@ -142,7 +142,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), []);
   const cite = flags.data === true;
   const [read, setRead] = useState(false);
-  const focused = useFlag("focus_filter");
+  const focused = useFocusOn(caseId); // the staff flag and the expert's choice for the case
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
   const [clipping, setClipping] = useState(false);
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);

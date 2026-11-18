@@ -1,10 +1,10 @@
-// The words that matched, marked on the page when the expert comes from the groups (decision 0039, flag
-// `focus_filter`). The address carries the word ids and the term ids (never the expert's own words: rule 6); the term is
+// The words that matched, marked on the page when the expert comes from the groups (decision 0039, when
+// focused review is on for the case). The address carries the word ids and the term ids (never the expert's own words: rule 6); the term is
 // named from the groups' own list of terms, and the boxes come from the page's words, which the server gives only once
 // the page has been read (rule 3), so nothing is marked before that.
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useFlag } from "../../foundation/lib/flags";
+import { useFocusOn } from "../../foundation/lib/focus";
 import { api, unwrap } from "../../foundation/platform-client";
 import { pct, type Box } from "./data";
 
@@ -16,7 +16,7 @@ export interface Matched {
 /** The boxes of the words named in `?match=`, once the page is read; the terms named by the ids in `?term_id=`. */
 export function useMatchMarks(caseId: string, pageNo: number, read: boolean): Matched {
   const [params] = useSearchParams();
-  const on = useFlag("focus_filter");
+  const on = useFocusOn(caseId);
   const ids = (params.get("match") ?? "").split(",").filter(Boolean).join(",");
   const termIds = (params.get("term_id") ?? "").split(",").filter(Boolean).join(",");
   const [boxes, setBoxes] = useState<Box[]>([]);

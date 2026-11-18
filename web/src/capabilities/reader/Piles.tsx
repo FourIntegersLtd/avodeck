@@ -1,4 +1,4 @@
-// Screen 9c, Reading by what matters (decision 0039, flag `focus_filter`): the entries in groups by how well they match
+// Screen 9c, Reading by what matters (decision 0039, when focused review is on for the case): the entries in groups by how well they match
 // the words the expert chose, a way into each entry's page (where "I've read this" is, after the page was opened), and
 // the spot check of the "not matched" group. The server sorts and records everything (which group, what was read, the
 // draw and its answers); nothing is hidden and page order is one tap away. The answers carry ids and page numbers,
@@ -11,6 +11,7 @@ import { humanise } from "../../foundation/i18n";
 import { formatDay } from "../../foundation/i18n/dates";
 import { useResource } from "../../foundation/lib/useResource";
 import { useOnCaseChange } from "../../foundation/lib/sse";
+import { useFocusChoice } from "../../foundation/lib/focus";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { count } from "./data";
@@ -20,7 +21,6 @@ type Entry = Schemas["PileEntry"];
 type Spot = Schemas["FocusSpotCheckOut"];
 type Pile = Schemas["PileList"];
 
-export const FLAG = "focus_filter";
 const PILES = ["match", "possible", "always", "unreadable", "none", "unsorted"] as const;
 type PileKey = (typeof PILES)[number];
 
@@ -202,8 +202,8 @@ export function Piles() {
   const [params] = useSearchParams();
   const asked = params.get("pile");
   const pile: PileKey = isPile(asked) ? asked : "match";
-  const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")), []);
-  const on = flags.data?.flags?.[FLAG] === true;
+  const choice = useFocusChoice(caseId); // the staff flag and the expert's choice for the case, resolved by the server
+  const on = choice.data?.on === true;
   const list = useResource(
     () => unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile } } })),
     [caseId, pile],
@@ -220,7 +220,7 @@ export function Piles() {
     setChanged((n) => n + 1);
   });
 
-  if (!flags.data) return flags.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
+  if (!choice.data) return choice.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;
   const data = list.data;
   if (!data) return list.error ? <LoadError onRetry={list.reload} /> : <Loading />;

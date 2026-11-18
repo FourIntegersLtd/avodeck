@@ -1,4 +1,5 @@
-"""Slice B routes: focused review (decision 0039), behind the flag `focus_filter` (404 while it is off).
+"""Slice B routes: focused review (decision 0039), on only when the staff flag `focus_filter` is on and
+the expert's choice for the case is on (`core/contracts/focus.on_for_case`); 404 otherwise.
 
 The piles only order and name what is to be read: nothing is hidden, and reading an entry goes through the same read
 log as "Mark as read", so the blind-read gate on facts (rule 3) is exactly as it was. The responses carry ids, page
@@ -14,10 +15,9 @@ from fastapi import Depends, Query
 from psycopg.errors import CheckViolation
 
 from app.core.auth.access import CaseAccess, require_case_access
-from app.core.contracts.focus import EntryBands, accepted_terms, entry_bands, scoring_status
+from app.core.contracts.focus import EntryBands, accepted_terms, entry_bands, require_focus_on, scoring_status
 from app.core.contracts.pipeline import EntryPointMissing
 from app.core.errors import ApiError
-from app.core.flags import require_flag
 from app.core.http import CurrentScope, DbConn
 from app.features.reader import focus_spot_check, focus_words, repo
 from app.features.reader.focus_schemas import (
@@ -37,11 +37,10 @@ from app.features.reader.focus_schemas import (
 )
 from app.features.reader.router import router
 
-FLAG = "focus_filter"
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
 Read = Annotated[CaseAccess, Depends(require_case_access("page.read"))]
 SpotCheck = Annotated[CaseAccess, Depends(require_case_access("focus.spot_check"))]
-Flagged = [Depends(require_flag(FLAG))]
+Flagged = [Depends(require_focus_on)]
 
 
 def _not_found() -> ApiError:
