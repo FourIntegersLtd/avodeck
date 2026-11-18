@@ -6,6 +6,7 @@ import { expect, test } from "vitest";
 import { apiError, http, json, server } from "../../test/api";
 import { renderUi } from "../../test/render";
 import { useFocusChoice, useFocusOn } from "./focus";
+import { api, unwrap } from "../platform-client";
 import { clearResourceCache } from "./resourceCache";
 
 const CASE = "11111111-1111-4111-8111-111111111111";
@@ -78,4 +79,21 @@ test("the parts (flag on, the case's choice, the account default) are there for 
   server.use(http.get("/v1/cases/:caseId/focus-choice", () => json(answer({ case_choice: false, account_default: true }))));
   renderUi(<Parts caseId={CASE} />);
   expect(await screen.findByText("true|false|true")).toBeInTheDocument();
+});
+
+test("changing the account default empties every cached case choice, so the next read asks the server", async () => {
+  clearResourceCache();
+  let on = false;
+  let asked = 0;
+  server.use(
+    http.get("/v1/cases/:caseId/focus-choice", () => ((asked += 1), json(answer({ account_default: on, on })))),
+    http.put("/v1/me/focus-default", () => ((on = true), json({ available: true, enabled: true }))),
+  );
+  const first = renderUi(<Probe caseId={CASE} />);
+  expect(await screen.findByText("off")).toBeInTheDocument();
+  first.unmount();
+  await unwrap(api.PUT("/v1/me/focus-default", { body: { enabled: true } }));
+  renderUi(<Probe caseId={CASE} />);
+  expect(await screen.findByText("on")).toBeInTheDocument();
+  expect(asked).toBe(2);
 });
