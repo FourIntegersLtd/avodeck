@@ -51,7 +51,6 @@ QUOTE_PURPOSE = "report_citation_quote"
 
 _MARKER = re.compile(r"\[\[cite:(\d+)\]\]")
 _CLIP_LINE = re.compile(r"\[\[clip:(\d+)\]\]")
-CLIPS_FLAG = "clips"
 
 
 @dataclass
@@ -78,8 +77,7 @@ class Figure:
 
 @dataclass
 class Unresolved:
-    """A clip marker that printed `[?]`: where it is and its number, never the text. `reason` is `off` when the flag
-    `clips` was off at the build (the line must be deleted or clips switched on), else `missing`."""
+    """A clip marker that printed `[?]`: where it is and its number, never the text. `reason` is `missing`."""
 
     section: str
     marker: int
@@ -203,10 +201,10 @@ def _fill_figure(template: str, **values: object) -> str:
 
 class _Citer:
     """Turns a saved text into paragraphs: citation markers become page references, and (with `clips`, the usable
-    clips of the case by id: the flag is on) a `[[clip:n]]` alone on its line becomes a figure. Figure numbers run on
-    through every text rendered by one citer, so through the whole report. Without `clips` (the flag is off) such a
-    line is never printed as a marker: it prints `[?]` and is recorded as unresolved, so a signed report cannot hold
-    a raw marker."""
+    clips of the case by id) a `[[clip:n]]` alone on its line becomes a figure. Figure numbers run on through every
+    text rendered by one citer, so through the whole report. A marker that cannot be resolved (or with no `clips` to
+    look it up in) is never printed as a marker: it prints `[?]` and is recorded as unresolved, so a signed report
+    cannot hold a raw marker."""
 
     def __init__(
         self,
@@ -268,8 +266,7 @@ class _Citer:
             ref = clip_refs[n - 1] if 0 < n <= len(clip_refs) else None
             row = self.clips.get(ref.clip_id) if ref is not None and self.clips is not None else None
             if ref is None or row is None:
-                reason = "off" if self.clips is None else "missing"
-                self.unresolved.append(Unresolved(section, n, question_id, reason))
+                self.unresolved.append(Unresolved(section, n, question_id))
                 out.append(Para("[?]", question_id, section=section))
                 continue
             wording = self.figure_wording
@@ -330,13 +327,6 @@ async def section_clips(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, 
     return {str(key): [ClipRef.model_validate(r) for r in refs] for key, refs in await cur.fetchall()}
 
 
-async def clips_on(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
-    """The flag `clips` for the case's named expert (their own, their organisations', the cell's or global)."""
-    cur = await conn.execute("select app.case_expert_flag(%s, %s)", (case_id, CLIPS_FLAG))
-    row = await cur.fetchone()
-    return bool(row and row[0])
-
-
 async def _usable_clips(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -376,7 +366,7 @@ async def assemble(
     pictures: dict[uuid.UUID, ClipImage] = {}
     usable: dict[uuid.UUID, ClipRow] | None = None
     placed: dict[str, list[ClipRef]] = {}
-    if storage is not None and await clips_on(conn, case_id):
+    if storage is not None:
         placed = await section_clips(conn, case_id)
         every = [r.clip_id for refs in placed.values() for r in refs]
         every += [r.clip_id for o in found for r in opinion_clip_refs(o)]

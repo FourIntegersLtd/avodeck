@@ -1,7 +1,7 @@
 // The clips S16 shows (decision 0040): the ones still on the tray (the panel) and every clip a report may print,
 // including ones taken off the tray since (a placed figure keeps its picture). The server decides which is which: it
 // gives the tray list by default and the others with `include_removed`. Pictures are the bytes FastAPI streams, turned
-// into object URLs for this screen only and released when it closes. Nothing is asked while the flag is off. The list is
+// into object URLs for this screen only and released when it closes. The list is
 // asked again when the tab becomes visible or the window gets focus (no timer).
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useResource } from "../../foundation/lib/useResource";
@@ -10,12 +10,12 @@ import type { ClipInfo, LoadClipImage } from "../../foundation/ui";
 
 const info = (c: { id: string; page_no: number; label: string }): ClipInfo => ({ id: c.id, pageNo: c.page_no, label: c.label || null });
 
-export function useReportClips(caseId: string, on: boolean): { tray: ClipInfo[]; known: ClipInfo[]; loadImage: LoadClipImage } {
+export function useReportClips(caseId: string): { tray: ClipInfo[]; known: ClipInfo[]; loadImage: LoadClipImage } {
   const path = { params: { path: { case_id: caseId } } };
-  const tray = useResource(() => (on ? unwrap(api.GET("/v1/cases/{case_id}/clips", path)).then((r) => r.clips.map(info)) : Promise.resolve([] as ClipInfo[])), [caseId, on]);
+  const tray = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/clips", path)).then((r) => r.clips.map(info)), [caseId]);
   const all = useResource(
-    () => (on ? unwrap(api.GET("/v1/cases/{case_id}/clips", { params: { path: { case_id: caseId }, query: { include_removed: true } } })).then((r) => r.clips.map(info)) : Promise.resolve([] as ClipInfo[])),
-    [caseId, on],
+    () => unwrap(api.GET("/v1/cases/{case_id}/clips", { params: { path: { case_id: caseId }, query: { include_removed: true } } })).then((r) => r.clips.map(info)),
+    [caseId],
   );
   // A clip cut on the reading screen shows here when you come back: asked again when the tab becomes visible or the
   // window gets focus. Event-driven, no timer.
@@ -25,7 +25,6 @@ export function useReportClips(caseId: string, on: boolean): { tray: ClipInfo[];
     all.reload();
   };
   useEffect(() => {
-    if (!on) return;
     const back = () => {
       if (document.visibilityState === "visible") again.current();
     };
@@ -36,7 +35,7 @@ export function useReportClips(caseId: string, on: boolean): { tray: ClipInfo[];
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", focused);
     };
-  }, [on]);
+  }, []);
   const made = useRef(new Map<string, Promise<string>>());
   useEffect(() => {
     const kept = made.current;

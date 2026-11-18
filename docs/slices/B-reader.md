@@ -90,7 +90,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 
 **Extra endpoints:** `POST /v1/cases/{id}/pages/{page_id}/rotate` (kept for clients; screen 09 no longer uses it), `PUT /v1/cases/{id}/pages/{page_no}/turn`, `GET …/pages/{page_no}/image?size=small`, `POST /v1/cases/{id}/facts/{fact_id}/move`.
 
-- Clips (decision 0040, flag `clips`; 404 while off): `POST /v1/cases/{id}/pages/{page_no}/clips` (`page.read`, 201), `GET …/clips` (`case.view_content`, `?include_removed`), `GET …/clips/{clip_id}/image` (JPEG, `private, no-store`), `PATCH …/clips/{clip_id}` (name only), `DELETE …/clips/{clip_id}` (204, hides it). Cutting is server-side (`features/reader/clips_crop.py`, `make_clip`) and records no read.
+- Clips (decision 0040): `POST /v1/cases/{id}/pages/{page_no}/clips` (`page.read`, 201), `GET …/clips` (`case.view_content`, `?include_removed`), `GET …/clips/{clip_id}/image` (JPEG, `private, no-store`), `PATCH …/clips/{clip_id}` (name only), `DELETE …/clips/{clip_id}` (204, hides it). Cutting is server-side (`features/reader/clips_crop.py`, `make_clip`) and records no read.
 
 **Page viewer (approved 2026-10-23, PR1):**
 - [x] Turn left, Turn right, Upside down and Undo turn (keys T, Shift+T, U) turn the page at once; the turn is saved in `page_turns` (display only, nothing is read again); the picture, highlights and word picker turn as one, so they stay over the same words at 90, 180, 270 and after undo
@@ -141,7 +141,7 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 - Spot check: a seeded random draw from the `none` pile; the named expert marks each relevant or not; "relevant" offers to add a word, which makes a new focus version.
 - With `verify_at_cite` on: findings show as highlights after the page is read (`FactList.tsx`, `FactCard.tsx`, `Highlights.tsx`); the correct, edit and not-right actions stay but nothing queues or blocks.
 
-## Clips (decision 0040; flag `clips`)
+## Clips (decision 0040)
 
 - [x] Table `clips` (0235) with purge order (9015); sealed picture under `cases/{case_id}/clips/`; only the name and `removed_at` change.
 - [x] Five routes (above), the server-side cut at 300 dpi from the page PDF (else the stored picture), respecting rotation, JPEG q85, long side at most 3600 px.

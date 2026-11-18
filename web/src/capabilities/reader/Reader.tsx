@@ -144,12 +144,11 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [read, setRead] = useState(false);
   const focused = useFlag("focus_filter");
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
-  const clipsOn = useFlag("clips");
   const [clipping, setClipping] = useState(false);
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
-  const clipList = useClips(caseId, clipsOn);
+  const clipList = useClips(caseId);
   useEffect(() => forgetClipImages, [caseId]); // the pictures kept for this case are let go on leaving it
-  const openClip = clipsOn ? searchParams.get("clip") : null; // opened from the tray: its box is outlined
+  const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
   const matched = useMatchMarks(caseId, pageNo, read);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
@@ -849,12 +848,10 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             <FindIcon />
             {w("read.find")}
           </Button>
-          {clipsOn && (
-            <Button variant="secondary" className="rd-tool" aria-pressed={clipping} onClick={() => setClipping((on) => !on)}>
-              <ClipIcon />
-              {w("clips.button")}
-            </Button>
-          )}
+          <Button variant="secondary" className="rd-tool" aria-pressed={clipping} onClick={() => setClipping((on) => !on)}>
+            <ClipIcon />
+            {w("clips.button")}
+          </Button>
           {filter && (
             <Button variant="secondary" className="rd-tool rd-view__chip" aria-expanded={clearer} aria-controls="rd-clearer" onClick={() => setClearer(true)}>
               <SlidersIcon />
@@ -872,7 +869,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </p>
         )}
       </div>
-      {clipsOn && clipping && <div ref={setClipBar} />}
+      {clipping && <div ref={setClipBar} />}
       {find.open && (
         <div
           id="rd-find"
@@ -968,12 +965,10 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
                 onScale={setScale}
                 panning={!clipping}
                 overlay={
-                  clipsOn ? (
-                    <>
-                      <ClipMarks clips={clipList.clips} pageNo={pageNo} turn={turn} open={openClip} />
-                      {clipping && <ClipDraw key={pageNo} onSave={saveClipHere} onDone={() => setClipping(false)} barHost={clipBar} />}
-                    </>
-                  ) : undefined
+                  <>
+                    <ClipMarks clips={clipList.clips} pageNo={pageNo} turn={turn} open={openClip} />
+                    {clipping && <ClipDraw key={pageNo} onSave={saveClipHere} onDone={() => setClipping(false)} barHost={clipBar} />}
+                  </>
                 }
               >
                 <Highlights highlights={counts.highlights} focus={focusedFact?.id ?? null} />
@@ -1019,7 +1014,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               )}
             </>
           )}
-          {clipsOn && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />}
+          <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />
           {canNote ? <MyNotes caseId={caseId} pageNo={pageNo} trailing={hardLink} /> : hardLink && <div className="rd-notes"><div className="rd-notes__line">{hardLink}</div></div>}
         </aside>
       </div>

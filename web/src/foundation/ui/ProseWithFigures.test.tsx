@@ -215,3 +215,51 @@ describe("the handle that callers use to insert a citation at the caret", () => 
     expect(seen).toHaveBeenLastCalledWith("One\n\n[[clip:1]]\n\nTwo [[cite:1]]", [{ clip_id: A }]);
   });
 });
+
+describe("the handle that callers use to keep the caret when they tidy what was typed", () => {
+  /** A screen that turns every "x" typed into "yy", as a screen renumbering a citation marker changes its words. */
+  function Tidy({ handle }: { handle: React.RefObject<ProseWithFiguresHandle> }) {
+    const [body, setBody] = useState("One\n\n[[clip:1]]\n\nTwo");
+    return (
+      <ProseWithFigures
+        ref={handle}
+        sectionKey="s"
+        body={body}
+        clipRefs={[{ clip_id: A }]}
+        clips={clips}
+        loadImage={loadImage}
+        onChange={(typed) => {
+          const caret = handle.current!.getBodyCaret();
+          const tidy = typed.replaceAll("x", "yy");
+          if (tidy !== typed && caret !== null) handle.current!.placeCaret(tidy, caret + (tidy.length - typed.length));
+          setBody(tidy);
+        }}
+        renderText={(p) => (
+          <textarea aria-label={`Text ${p.index + 1}`} value={p.value} onChange={(e) => p.onChange(e.target.value)} onFocus={p.onFocus} ref={p.textRef} />
+        )}
+      />
+    );
+  }
+
+  test("getBodyCaret is the caret in the whole body as just typed, and null before any box is used", async () => {
+    const handle = createRef<ProseWithFiguresHandle>();
+    const carets: (number | null)[] = [];
+    render(<Editor start={"One\n\n[[clip:1]]\n\nTwo"} startRefs={[{ clip_id: A }]} handle={handle} seen={() => carets.push(handle.current!.getBodyCaret())} />);
+    expect(handle.current!.getBodyCaret()).toBeNull();
+    const user = userEvent.setup();
+    await user.type(boxes()[1]!, "!");
+    expect(carets.at(-1)).toBe("One\n\n[[clip:1]]\n\nTwo!".length);
+  });
+
+  test("placeCaret keeps the caret at the edit when the screen changes the words it was given", async () => {
+    const handle = createRef<ProseWithFiguresHandle>();
+    const user = userEvent.setup();
+    render(<Tidy handle={handle} />);
+    const second = boxes()[1] as HTMLTextAreaElement;
+    await user.click(second);
+    second.setSelectionRange(1, 1);
+    await user.keyboard("x");
+    await waitFor(() => expect(boxes()[1]).toHaveValue("Tyywo"));
+    expect((boxes()[1] as HTMLTextAreaElement).selectionStart).toBe(3); // after the words typed, not at the end
+  });
+});

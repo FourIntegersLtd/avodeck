@@ -100,7 +100,7 @@ export async function stubClipsApi(page: Page): Promise<World> {
     const c = `/v1/cases/${CASE_A}`;
 
     if (path === "/v1/auth/session") return json(route, { aal: "aal2", mfa_enrolled: true, mfa_complete: true, step_up_until: null, minutes_until_timeout: 30 });
-    if (path === "/v1/feature-flags") return json(route, { flags: { clips: true } });
+    if (path === "/v1/feature-flags") return json(route, { flags: {} });
     if (path === "/v1/me") {
       return json(route, {
         person: { id: PERSON, email: "j.morgan@example.test", full_name: "Dr Jane Morgan", locale: "en-GB", timezone: "Europe/London", home_region: "uk", created_at: "2026-01-05T09:00:00Z" },

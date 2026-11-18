@@ -151,7 +151,6 @@ const WORDS = {
   "check.unit.figure_one": "picture",
   "check.unit.figure_other": "pictures",
   "check.name.clips_resolve": "Pictures in your report",
-  "check.explain.clips_resolve.clips_off": "Your report has a line for a picture, but pictures are not switched on for you. Delete that line, or ask for pictures to be switched on.",
   "check.explain.clips_resolve":"A picture in your report cannot be opened, or is not the one that was printed. Put it in again.",
   "check.name.clips_read": "Pictures from pages you have read",
   "check.explain.clips_read": "A picture comes from a page you have not marked as read. You can still sign.",

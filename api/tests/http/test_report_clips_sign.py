@@ -110,9 +110,7 @@ async def worker_db(worker_dsn: str) -> AsyncIterator[Database]:
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    w = build(seed, admin, combo, reads)
-    seed.flag("clips", "person", w.expert)
-    return w
+    return build(seed, admin, combo, reads)
 
 
 @pytest.fixture
@@ -277,8 +275,7 @@ async def test_a_clip_from_a_page_not_yet_read_is_a_warning_that_does_not_block(
     assert again["passed"] is True
 
 
-async def test_with_the_flag_off_a_marker_left_in_the_text_blocks_the_report_and_signing(
-    client_for: ClientFor,
+async def test_a_placed_clip_passes_the_check_with_no_flag_row_and_with_a_flag_row_set_to_off(
     seed: Seed,
     admin: psycopg.Connection,
     aconn: psycopg.AsyncConnection,
@@ -287,21 +284,17 @@ async def test_with_the_flag_off_a_marker_left_in_the_text_blocks_the_report_and
     reads: Reads,
     steps: dict[str, Callable[[], Any]],
 ) -> None:
-    # Clips were placed, then the flag went off: the text keeps its marker line. A signed court report must never
-    # carry it, so the final check fails and tells the expert what to do; nothing is counted as a picture that opened.
+    # Nothing reads the flag `clips` any more: the picture is built and the check counts it as opened.
     await prepare(seed, admin, aconn, storage, world, reads)
     clip = await add_clip(admin, aconn, storage, world, page=2)
-    key = await place(aconn, world, [ref(clip, "The plan")])
-    admin.execute("update app.feature_flags set enabled = false where key = 'clips' and scope = 'person'")
+    await place(aconn, world, [ref(clip, "The plan")])
+    admin.execute("delete from app.feature_flags where key = 'clips'")
+    seed.flag("clips", "person", world.expert, enabled=False)
     await steps["build"]()
     run = await steps["check"]()
     row = by_key(run)["clips_resolve"]
-    assert row["outcome"] == "failed" and row["code"] == "clips_off"
-    assert row["fix"] == {"screen": "S16", "item": key}
-    assert (row["checked"], row["total"]) == (0, 1), "a marker that printed nothing is not a picture that opened"
-    assert run["passed"] is False and run["ready"] is False
-    signed = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)
-    assert signed.status_code == 409 and code(signed) == "final_check_failed"
+    assert row["outcome"] == "passed" and row.get("code") is None
+    assert (row["checked"], row["total"]) == (1, 1)
 
 
 async def test_pictures_that_opened_are_counted_without_the_markers_that_did_not(

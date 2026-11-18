@@ -293,7 +293,6 @@ async def test_clip_marker_lines_are_not_part_of_the_draft_the_model_sees(
     worker_db: Database,
     model: Callable[..., Answering],
 ) -> None:
-    seed.flag("clips", "person", world.expert)
     clip_id = uuid.uuid4()
     admin.execute(
         "insert into app.clips (id, case_id, page_id, region, image_path, sha256, width_px, height_px, created_by)"

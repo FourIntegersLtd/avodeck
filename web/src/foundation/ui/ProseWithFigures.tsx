@@ -64,6 +64,12 @@ export interface ProseWithFiguresHandle {
   /** Puts `text` at the caret of the last text box used (replacing a selection); with none used, at the end of the
    * last text box. Reports the new body through `onChange` and keeps the caret after the words. */
   insertAtCaret(text: string): void;
+  /** The caret as a position in the whole body, read while `onChange` is being told of a change (the box already
+   * holds the new words); null if no text box has been used yet. */
+  getBodyCaret(): number | null;
+  /** Puts the caret at `offset` in `body`, the body the screen is about to show in place of the one just reported:
+   * for a screen that tidies what was typed (a changed body would otherwise send the caret to the end of the box). */
+  placeCaret(body: string, offset: number): void;
 }
 
 export const ProseWithFigures = forwardRef<ProseWithFiguresHandle, ProseWithFiguresProps>(function ProseWithFigures(props, handleRef) {
@@ -98,6 +104,24 @@ export const ProseWithFigures = forwardRef<ProseWithFiguresHandle, ProseWithFigu
     handleRef,
     () => ({
       getCaret: caretNow,
+      getBodyCaret() {
+        const index = lastFocus.current;
+        const el = index === null ? undefined : textEls.current.get(index);
+        if (index === null || !el) return null;
+        return segmentStart(splitBody(latest.current.body), index) + (el.selectionStart ?? el.value.length);
+      },
+      placeCaret(next: string, offset: number) {
+        const segs = splitBody(next);
+        let found: { index: number; offset: number } | null = null;
+        segs.forEach((seg, index) => {
+          if (seg.kind !== "text") return;
+          const start = segmentStart(segs, index);
+          if (offset >= start && (found === null || offset <= start + seg.text.length)) {
+            found = { index, offset: Math.min(offset - start, seg.text.length) };
+          }
+        });
+        pendingCaret.current = found;
+      },
       insertAtCaret(text: string) {
         const segs = splitBody(latest.current.body);
         const asked = lastFocus.current;

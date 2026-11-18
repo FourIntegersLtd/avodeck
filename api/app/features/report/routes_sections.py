@@ -7,11 +7,9 @@ opinion shape, every `[[cite:n]]` marker matches one citation and every citation
 words (409 `not_citable`, rule 2). The first save needs no If-Match; later saves name the version they replace
 (428 without, 412 if stale).
 
-Clips (decision 0040, flag `clips`): a section also carries `clip_refs`; every `[[clip:n]]` is alone on its line and
+Clips (decision 0040, always on): a section also carries `clip_refs`; every `[[clip:n]]` is alone on its line and
 names the n-th ref, every ref is a clip of this case (409 `clip_markers` with the problems as codes and numbers, 409
-`clip_unknown` with the position of the first ref that is not). Removed clips can still be placed and kept. With the
-flag off, the refs sent are ignored and the ones stored stay (as slice E does for an opinion), so a save never loses
-pictures placed earlier; a section with no refs is looked at no differently than before.
+`clip_unknown` with the position of the first ref that is not). Removed clips can still be placed and kept.
 """
 
 from __future__ import annotations
@@ -100,15 +98,12 @@ async def save_section(
             raise ApiError(
                 "not_citable", "Only checked facts on pages you have read can be cited.", 409, citation=position
             )
-    clips_on = await _check_clips(conn, case_id, saving)
+    await _check_clips(conn, case_id, saving)
     cur = await conn.execute(
-        "select version, clip_refs from app.report_section_texts where case_id = %s and section = %s for update",
+        "select version from app.report_section_texts where case_id = %s and section = %s for update",
         (case_id, key),
     )
     row = await cur.fetchone()
-    if not clips_on:  # flag off: what was sent is ignored and the refs saved earlier stay
-        stored = [ClipRef.model_validate(c) for c in row[1]] if row is not None else []
-        saving = saving.model_copy(update={"clip_refs": stored})
     if row is not None:
         if not if_match:
             raise ApiError("precondition_required", "Send If-Match with the ETag you last read.", 428)
@@ -141,13 +136,8 @@ async def save_section(
     )
 
 
-async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: SectionIn) -> bool:
-    """Whether the flag is on. If so, markers and refs agree and every ref is a clip of this case. With it off nothing
-    about clips is looked at: the save keeps the refs already stored."""
-    cur = await conn.execute("select app.case_expert_flag(%s, 'clips')", (case_id,))
-    flag = await cur.fetchone()
-    if not (flag and flag[0]):
-        return False
+async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: SectionIn) -> None:
+    """Markers and refs agree and every ref is a clip of this case."""
     problems = clip_problems(saving.body, saving.clip_refs)
     if problems:
         raise ApiError(
@@ -160,4 +150,3 @@ async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: SectionIn) -> b
     for position, ref in enumerate(saving.clip_refs, start=1):
         if ref.clip_id not in found:
             raise ApiError("clip_unknown", "That picture is not from this case.", 409, clip=position)
-    return True

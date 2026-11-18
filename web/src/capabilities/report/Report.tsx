@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { humanise } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
-import { useFlag } from "../../foundation/lib/flags";
 import { screenPath } from "../../foundation/lib/screens";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
@@ -36,9 +35,8 @@ export function ReportScreen() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const { busy: styling, run: guard } = useBusy();
-  // Clips (decision 0040): with the flag off nothing below changes and nothing about clips is asked.
-  const clipsOn = useFlag("clips");
-  const clips = useReportClips(caseId, clipsOn);
+  // Clips (decision 0040): always on, nothing reads a flag.
+  const clips = useReportClips(caseId);
   const [panelOpen, setPanelOpen] = useState(true);
   const [splitPct, setSplitPct] = useState(72);
   const workRef = useRef<HTMLDivElement>(null);
@@ -93,8 +91,8 @@ export function ReportScreen() {
     version && item.court_track ? (data.court_track_label ? w("report.track_limit", { track: data.court_track_label, limit: limitWords }) : limitWords) : null,
   ].filter(Boolean).join(" · ");
 
-  const paper = selected ? <Paper key={selected.key} caseId={caseId} data={data} section={selected} number={data.sections.indexOf(selected) + 1} onSaved={found.reload} clips={clipsOn ? clips : null} /> : <div />;
-  const centre = clipsOn ? (
+  const paper = selected ? <Paper key={selected.key} caseId={caseId} data={data} section={selected} number={data.sections.indexOf(selected) + 1} onSaved={found.reload} clips={clips} /> : <div />;
+  const centre = (
     <div className="rp-work" ref={workRef} style={{ "--rp-split": `${splitPct}%` } as CSSProperties}>
       <div className={panelOpen ? "rp-work__main rp-work__main--split" : "rp-work__main"}>{paper}</div>
       {panelOpen && (
@@ -106,7 +104,7 @@ export function ReportScreen() {
         </>
       )}
     </div>
-  ) : paper;
+  );
 
   const screen = (
     <div className="av-page rp-page rp-page--wide">
@@ -118,7 +116,7 @@ export function ReportScreen() {
         <div className="rp-head__tools">
           <SegmentedControl label={w("report.style")} value={currentStyle} onChange={(next) => { void guard(() => changeStyle(next)); }} options={STYLES.map((key) => ({ value: key, label: w(`report.style.${key}`), disabled: styling }))} />
           <span className="av-visually-hidden">{w("report.style_changed")}</span>
-          {clipsOn && <Button variant="quiet" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>{panelOpen ? w("report.clips.hide") : w("report.clips.show")}</Button>}
+          <Button variant="quiet" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>{panelOpen ? w("report.clips.hide") : w("report.clips.show")}</Button>
           {version && <a className="av-button av-button--quiet" href={`${apiOrigin()}${downloadPath(caseId, version.id, "docx")}`}>{w("report.open_word")}</a>}
         </div>
       </div>
@@ -167,7 +165,7 @@ export function ReportScreen() {
       </div>
     </div>
   );
-  return clipsOn ? <ClipPlacingProvider>{screen}</ClipPlacingProvider> : screen;
+  return <ClipPlacingProvider>{screen}</ClipPlacingProvider>;
 }
 
 function TickIcon() {
@@ -218,7 +216,7 @@ function Contents({ sections, selected, onChoose, appendices }: { sections: Repo
   );
 }
 
-function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: string; data: Report; section: Report["sections"][number]; number: number; onSaved: () => void; clips: ReportClips | null }) {
+function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: string; data: Report; section: Report["sections"][number]; number: number; onSaved: () => void; clips: ReportClips }) {
   const nameOf = useSectionName();
   const [editing, setEditing] = useState(false);
   const name = nameOf(section.key);
@@ -256,7 +254,7 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
   );
 }
 
-function SectionEditor({ caseId, sectionKey, onClose, onSaved, clips }: { caseId: string; sectionKey: string; onClose: () => void; onSaved: () => void; clips: ReportClips | null }) {
+function SectionEditor({ caseId, sectionKey, onClose, onSaved, clips }: { caseId: string; sectionKey: string; onClose: () => void; onSaved: () => void; clips: ReportClips }) {
   // A section never saved answers 404: start an empty one (version 0; the first save sends no If-Match).
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/sections/{key}", { params: { path: { case_id: caseId, key: sectionKey } } })).catch((err: unknown): Schemas["SectionText"] => { if (err instanceof ApiError && err.status === 404) return { key: sectionKey, body: "", citations: [], clip_refs: [], version: 0 }; throw err; }), [caseId, sectionKey]);
   if (found.error) return <LoadError onRetry={found.reload} />;
@@ -313,9 +311,8 @@ function fromView(next: string, body: string, refs: Cite[]): { body: string; ref
   return prune(next.replace(SHOWN_MARKER, (_, n: string) => `[[cite:${n}]]`), refs);
 }
 
-function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: string; initial: Schemas["SectionText"]; onClose: () => void; onSaved: () => void; clips: ReportClips | null }) {
+function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: string; initial: Schemas["SectionText"]; onClose: () => void; onSaved: () => void; clips: ReportClips }) {
   const navigate = useNavigate();
-  const clipsOn = clips !== null;
   const [clipRefs, setClipRefs] = useState<ClipRef[]>(toRefs(initial.clip_refs));
   const [body, setBody] = useState(initial.body);
   const [refs, setRefs] = useState<Cite[]>(initial.citations);
@@ -332,7 +329,7 @@ function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: str
       const next = await unwrap(
         api.PUT("/v1/cases/{case_id}/report/sections/{key}", {
           params: { path: { case_id: caseId, key: initial.key } },
-          body: { body, citations: refs, ...(clipsOn ? { clip_refs: clipRefs } : {}) },
+          body: { body, citations: refs, clip_refs: clipRefs },
           headers: at > 0 ? ifMatch(versionTag(at)) : undefined,
         }),
       );
@@ -357,13 +354,6 @@ function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: str
       }
     }
   };
-  const edit = (shown: string) => {
-    const next = fromView(shown, body, refs);
-    if (!next) return;
-    setBody(next.body);
-    setRefs(next.refs);
-    setSaved(false);
-  };
   const editClips = (view: string, next: ClipRef[]) => {
     const changed = fromView(view, body, refs);
     if (!changed) return;
@@ -374,7 +364,7 @@ function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: str
   };
   const label = nameOf(initial.key);
   // A picture shows as its own words in the choice between two versions, never as marker syntax.
-  const shown = (text: string) => (clipsOn ? toView(text).replace(CLIP_MARKER, (_, n: string) => w("report.section.picture_marker", { number: Number(n) })) : toView(text));
+  const shown = (text: string) => toView(text).replace(CLIP_MARKER, (_, n: string) => w("report.section.picture_marker", { number: Number(n) }));
   return (
     <div className="av-stack">
       {problem && (
@@ -384,32 +374,28 @@ function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: str
           {problem.action && <LinkButton to={problem.action.to}>{problem.action.label}</LinkButton>}
         </Notice>
       )}
-      {clips ? (
-        <ProseWithFigures
-          sectionKey={initial.key}
-          label={label}
-          body={toView(body)}
-          clipRefs={clipRefs}
-          onChange={editClips}
-          clips={clips.known}
-          loadImage={clips.loadImage}
-          onOpenPage={(pageNo) => navigate(`/cases/${caseId}/read/${pageNo}`)}
-          renderText={(box) => (
-            <DictationBox
-              caseId={caseId}
-              context="report_section"
-              label={box.count > 1 ? w("report.section.label_part", { name: label, part: box.ordinal + 1, count: box.count }) : w("report.section.label", { name: label })}
-              value={box.value}
-              onChange={box.onChange}
-              onFocus={box.onFocus}
-              textareaRef={box.textRef}
-              rows={box.count > 1 ? 4 : 10}
-            />
-          )}
-        />
-      ) : (
-        <DictationBox caseId={caseId} context="report_section" label={w("report.section.label", { name: label })} value={toView(body)} onChange={edit} rows={10} />
-      )}
+      <ProseWithFigures
+        sectionKey={initial.key}
+        label={label}
+        body={toView(body)}
+        clipRefs={clipRefs}
+        onChange={editClips}
+        clips={clips.known}
+        loadImage={clips.loadImage}
+        onOpenPage={(pageNo) => navigate(`/cases/${caseId}/read/${pageNo}`)}
+        renderText={(box) => (
+          <DictationBox
+            caseId={caseId}
+            context="report_section"
+            label={box.count > 1 ? w("report.section.label_part", { name: label, part: box.ordinal + 1, count: box.count }) : w("report.section.label", { name: label })}
+            value={box.value}
+            onChange={box.onChange}
+            onFocus={box.onFocus}
+            textareaRef={box.textRef}
+            rows={box.count > 1 ? 4 : 10}
+          />
+        )}
+      />
       {refs.length > 0 && (
         <ul className="av-stack">
           {refs.map((r, i) => (
