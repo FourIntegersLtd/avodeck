@@ -88,6 +88,7 @@ export function inCase(run: PackRun, over: Partial<Schemas["Case"]> = {}) {
     ),
     http.get("/v1/cases/:caseId/process", () => json({ job: null })),
     http.get("/v1/me/stats/balance", () => json({ counts: { other_side: 14, instructing_side: 9 }, months: 12 })),
+    http.get("/v1/cases/:caseId/focus-choice", () => json(focusChoice())),
   );
   // Everything off unless the test already said otherwise (a flags handler set before `inCase` stays).
   if (!server.listHandlers().some((h) => (h as { info?: { path?: unknown } }).info?.path === "/v1/feature-flags")) {
@@ -98,6 +99,17 @@ export function inCase(run: PackRun, over: Partial<Schemas["Case"]> = {}) {
 /** Turn flags on for the signed-in person (call after `inCase`). Everything not named stays off. */
 export function flagsOn(...keys: string[]): void {
   server.use(http.get("/v1/feature-flags", () => json({ flags: Object.fromEntries(keys.map((k) => [k, true])) })));
+  // With the staff flag on the case's own choice is on too, unless a test says otherwise (`nowFocusChoice`).
+  if (keys.includes("focus_filter")) nowFocusChoice({ available: true, case_choice: true, on: true });
+}
+
+/** What the server says about focused review for the case: the staff flag off, nothing chosen. */
+export function focusChoice(over: Partial<Schemas["FocusChoice"]> = {}): Schemas["FocusChoice"] {
+  return { available: false, case_choice: null, account_default: false, on: false, set_by: null, set_at: null, ...over };
+}
+
+export function nowFocusChoice(over: Partial<Schemas["FocusChoice"]>): void {
+  server.use(http.get("/v1/cases/:caseId/focus-choice", () => json(focusChoice(over))));
 }
 
 export function focusTerm(over: Partial<Schemas["IssueTermOut"]> = {}): Schemas["IssueTermOut"] {
