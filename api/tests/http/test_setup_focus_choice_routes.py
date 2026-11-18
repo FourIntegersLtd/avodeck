@@ -193,6 +193,34 @@ async def test_switching_on_after_the_letter_was_read_finds_its_issues_without_a
     assert len((await client.get(url(world, "questions"))).json()["questions"]) == 4
 
 
+async def test_a_letter_read_before_this_change_with_the_old_step_recorded_and_no_issues_still_awaits_them(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    """Before the choice existed the reading job recorded the issues step even with the flag off, though it asked for
+    no issues. Every such letter has that step recorded under its old name and no issues; it must still be found."""
+    client = await client_for(world["expert"])
+    await read_with_choice_off(client, world, worker_db, admin)
+    job = jobs(admin, world)[0][0]
+    admin.execute(
+        "insert into app.job_steps (job_id, case_id, step) values (%s, %s, 'save_issues_1')", (job, world["case"])
+    )  # how the old job left it
+    assert issue_rows(admin, world) == []
+    before = len(jobs(admin, world))
+
+    assert (await client.put(choice(world), json={"enabled": True})).json()["on"] is True
+    queued = jobs(admin, world)
+    assert len(queued) == before + 1 and queued[-1][1] == "queued"
+    await run_job(worker_db, world, str(queued[-1][0]))
+    got = (await client.get(url(world, "focus"))).json()
+    assert [i["text_verbatim"] for i in got["issues"]] == ISSUES
+    assert len(model.requests) == 2  # the questions once, the issues once
+
+
 async def test_switching_on_twice_before_the_worker_starts_queues_one_job(
     client_for: ClientFor,
     world: dict[str, uuid.UUID],

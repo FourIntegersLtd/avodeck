@@ -125,7 +125,7 @@ async def test_a_question_the_letter_pass_already_gave_as_an_issue_adds_no_secon
     assert rows(admin, world) == before
 
 
-async def test_the_same_words_with_other_spacing_or_the_same_letter_words_are_one_issue(
+async def test_the_same_words_with_other_spacing_or_the_same_letter_span_are_one_issue(
     client_for: ClientFor,
     world: dict[str, uuid.UUID],
     worker_db: Database,
@@ -142,7 +142,7 @@ async def test_the_same_words_with_other_spacing_or_the_same_letter_words_are_on
     )
     spaced = "  ".join(first["text_verbatim"].upper().split(" "))  # same words, case and spacing differ
     admin.execute(insert, (world["case"], 3, spaced, ["zz1"]))
-    admin.execute(insert, (world["case"], 4, "Some other wording of the same place", second["source_word_ids"][:3]))
+    admin.execute(insert, (world["case"], 4, "Some other wording of the same place", second["source_word_ids"]))
     before = rows(admin, world)
     await confirm(client, world, first)
     await confirm(client, world, second)
@@ -170,11 +170,50 @@ async def test_a_reworded_question_gives_the_experts_own_wording_as_their_issue_
     ).fetchone()
     assert issue is not None
     terms = admin.execute(
-        "select term from app.focus_terms where issue_id = %s and origin = 'pack'",
+        "select term, status from app.focus_terms where issue_id = %s and origin = 'pack'",
         (issue[0],),
     ).fetchall()
     pack = load_library(LAUNCH_ROOT, FIXTURE_ROOT).combine(*LAUNCH.codes)
     assert terms and {t[0] for t in terms} == {w for _, w in pack_terms(pack, text)}
+    # the words are offered, not yet in play: suggested until the expert confirms the issues
+    assert {t[1] for t in terms} == {"suggested"}
+    assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (
+        0,
+    )  # so nothing is sorted by them before a version is confirmed
+
+
+async def test_the_packs_words_of_a_seeded_expert_issue_are_accepted_and_sorted_by_only_once_confirmed(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    topic = LAUNCH.raw("specialty", "focus_topics.yaml")["topics"][0]
+    text = f"Whether the {topic['triggers'][0]} was recognised"
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    await reword(client, world, by_number(got)[1], text)
+    issue = admin.execute(
+        "select id from app.focus_issues where case_id = %s and number = 3", (world["case"],)
+    ).fetchone()
+    assert issue is not None
+    words = {
+        r[0]
+        for r in admin.execute(
+            "select term from app.focus_terms where issue_id = %s and origin = 'pack'", (issue[0],)
+        ).fetchall()
+    }
+    assert words
+    done = await client.post(url(world, "focus/confirm"))
+    assert done.status_code == 200 and done.json()["version"] == 1
+    after = admin.execute(
+        "select term, status from app.focus_terms where issue_id = %s and origin = 'pack'", (issue[0],)
+    ).fetchall()
+    assert {t[0] for t in after} == words and {t[1] for t in after} == {"accepted"}
+    snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
+    assert snapshot is not None and words <= {t["term"] for t in snapshot[0]["terms"]}
 
 
 async def test_a_question_the_expert_added_gives_an_expert_issue_once_it_is_confirmed(
