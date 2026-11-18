@@ -31,6 +31,7 @@ from tests.fixtures.report.focus import (
     read_via_entry,
     score_none_pile,
     serve_page,
+    set_choice,
 )
 from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready
 from tests.support.ai import CELL_ENV, cell
@@ -939,3 +940,170 @@ async def test_a_shrunk_draw_that_keeps_an_answered_entry_on_a_set_aside_page_st
         "This check was smaller than intended: it was meant to cover 4 entries, "
         "and the others are on pages that were set aside."
     )
+
+
+# the expert's choice for the case, beneath the flag (decision 0039, amendment of 2026-11-18) --------------------------
+
+
+async def test_with_the_flag_on_and_the_choice_off_all_pages_read_is_back_and_there_is_no_appendix_even_with_a_confirmed_focus(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)  # confirmed while the choice was on
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    set_choice(admin, world.case, world.expert, False)
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert "all_pages_read" in keys(run)
+    assert "review_scope_stated" not in keys(run) and "spot_check_done" not in keys(run)
+    assert failed(run)["all_pages_read"]["fix"] == {"screen": "S09", "item": "3"}
+    assert await appendix(client_for, world) == []
+    sections = (await (await client_for(world.viewer)).get(world.url("report"))).json()["sections"]
+    assert SCOPE not in [s["key"] for s in sections]
+
+
+async def test_with_the_flag_on_and_the_choice_on_the_review_scope_checks_stand_in_place_of_all_pages_read(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert "review_scope_stated" in keys(run) and "spot_check_done" in keys(run)
+    assert "all_pages_read" not in keys(run)
+    assert len(await appendix(client_for, world)) > 0
+
+
+async def test_with_the_flag_off_and_the_choice_on_focused_review_is_off(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    set_choice(admin, world.case, world.expert, True)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+
+    assert "all_pages_read" in keys(run) and "review_scope_stated" not in keys(run)
+    assert await appendix(client_for, world) == []
+
+
+@pytest.mark.parametrize(
+    ("case_choice", "default", "focused"),
+    [(None, True, True), (None, False, False), (False, True, False), (True, False, True)],
+    ids=["default_on", "default_off", "case_off_beats_default_on", "case_on_beats_default_off"],
+)
+async def test_the_choice_is_the_cases_own_else_the_named_experts_account_default_else_off(
+    case_choice: bool | None,
+    default: bool,
+    focused: bool,
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    admin.execute("delete from app.focus_case_choices where case_id = %s", (world.case,))
+    if case_choice is not None:
+        set_choice(admin, world.case, world.expert, case_choice)
+    admin.execute("update app.people set focus_review_default = %s where id = %s", (default, world.expert))
+    # the viewer's default is the opposite: it is the named expert's that counts, not that of whoever is asking
+    admin.execute("update app.people set focus_review_default = %s where id = %s", (not default, world.viewer))
+    await build_now(client_for, worker_db, world)  # the worker's own read of the case
+    run = await check_now(client_for, worker_db, world)
+
+    assert ("review_scope_stated" in keys(run)) is focused and ("all_pages_read" in keys(run)) is not focused
+    assert (len(await appendix(client_for, world)) > 0) is focused
+    sections = (await (await client_for(world.viewer)).get(world.url("report"))).json()["sections"]
+    assert (SCOPE in [s["key"] for s in sections]) is focused
+
+
+@pytest.mark.parametrize("what", ["paragraphs_section", "sections", "final_check"])
+async def test_switching_the_choice_off_after_a_build_shows_no_stale_appendix_and_all_pages_read_is_back(
+    what: str,
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, [])
+    await build_now(client_for, worker_db, world)
+    assert len(await appendix(client_for, world)) > 0  # it was stored
+    set_choice(admin, world.case, world.expert, False)
+
+    client = await client_for(world.expert)
+    if what == "paragraphs_section":
+        assert await appendix(client_for, world) == []
+    elif what == "sections":
+        assert SCOPE not in [s["key"] for s in (await client.get(world.url("report"))).json()["sections"]]
+    else:
+        run = await check_now(client_for, worker_db, world)
+        assert "all_pages_read" in keys(run) and "review_scope_stated" not in keys(run)
+        assert failed(run)["all_pages_read"]["fix"] == {"screen": "S16", "item": "build"}
+
+
+@pytest.mark.parametrize("status", ["locked", "served"])
+async def test_a_signed_or_served_report_is_not_touched_by_a_later_change_of_the_choice(
+    status: str,
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, [])
+    await build_now(client_for, worker_db, world)
+    sealed = await appendix(client_for, world)
+    assert len(sealed) > 0
+    latest = admin.execute(
+        "select id from app.report_versions where case_id = %s order by version_no desc limit 1", (world.case,)
+    ).fetchone()
+    assert latest is not None
+    admin.execute("update app.report_versions set status = 'locked', sha256 = %s where id = %s", ("c" * 64, latest[0]))
+    if status == "served":
+        admin.execute("update app.report_versions set status = 'served' where id = %s", (latest[0],))
+    set_choice(admin, world.case, world.expert, False)
+
+    client = await client_for(world.expert)
+    assert SCOPE in [s["key"] for s in (await client.get(world.url("report"))).json()["sections"]]
+    assert await appendix(client_for, world) == sealed
