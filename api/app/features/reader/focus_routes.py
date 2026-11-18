@@ -40,17 +40,20 @@ from app.features.reader.router import router
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
 Read = Annotated[CaseAccess, Depends(require_case_access("page.read"))]
 SpotCheck = Annotated[CaseAccess, Depends(require_case_access("focus.spot_check"))]
-Flagged = [Depends(require_focus_on)]
+# Declared after the access parameter, so the access check answers first (a refused person gets 403, an outsider
+# 404) and only someone allowed in meets the focus gate (404 while focused review is off for the case).
+On = Annotated[None, Depends(require_focus_on)]
 
 
 def _not_found() -> ApiError:
     return ApiError("not_found", "We couldn't find that.", 404)
 
 
-@router.get("/entries", response_model=PileList, dependencies=Flagged)
+@router.get("/entries", response_model=PileList)
 async def list_piles(
     case_id: uuid.UUID,
     access: View,
+    _on: On,
     conn: DbConn,
     scope: CurrentScope,
     pile: Pile | None = None,
@@ -130,9 +133,9 @@ async def _page_numbers(conn: DbConn, case_id: uuid.UUID, page_ids: set[uuid.UUI
     return {row[0]: row[1] for row in await cur.fetchall()}
 
 
-@router.post("/entries/{entry_id}/read", response_model=EntryReadOut, dependencies=Flagged)
+@router.post("/entries/{entry_id}/read", response_model=EntryReadOut)
 async def read_entry(
-    case_id: uuid.UUID, entry_id: uuid.UUID, body: EntryReadIn, access: Read, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, entry_id: uuid.UUID, body: EntryReadIn, access: Read, _on: On, conn: DbConn, scope: CurrentScope
 ) -> EntryReadOut:
     cur = await conn.execute(
         "select p.id, p.bundle_page_no, p.unreadable, p.image_path from app.record_entries e"
@@ -199,20 +202,18 @@ async def _current_draw(conn: DbConn, case_id: uuid.UUID, bands: EntryBands) -> 
     return await focus_spot_check.keep_drawable(conn, case_id, draw, none_pile)
 
 
-@router.get(
-    "/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True
-)
-async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn, scope: CurrentScope) -> FocusSpotCheckOut:
+@router.get("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
+async def read_spot_check(
+    case_id: uuid.UUID, access: View, _on: On, conn: DbConn, scope: CurrentScope
+) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
     return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
-@router.post(
-    "/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True
-)
+@router.post("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
 async def draw_spot_check(
-    case_id: uuid.UUID, access: SpotCheck, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope
 ) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     if bands.focus_version_id is None or not bands.rows:
@@ -231,11 +232,16 @@ async def draw_spot_check(
 @router.put(
     "/focus/spot-check/answers/{entry_id}",
     response_model=SpotAnswerOut,
-    dependencies=Flagged,
     response_model_exclude_unset=True,
 )
 async def answer_spot_check(
-    case_id: uuid.UUID, entry_id: uuid.UUID, body: SpotAnswerIn, access: SpotCheck, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    body: SpotAnswerIn,
+    access: SpotCheck,
+    _on: On,
+    conn: DbConn,
+    scope: CurrentScope,
 ) -> SpotAnswerOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
@@ -258,9 +264,9 @@ async def answer_spot_check(
     return SpotAnswerOut(**view.model_dump(), offer_add_word=offer)
 
 
-@router.post("/focus/spot-check/add-word", response_model=AddWordOut, dependencies=Flagged)
+@router.post("/focus/spot-check/add-word", response_model=AddWordOut)
 async def add_word(
-    case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope
 ) -> AddWordOut:
     term = body.term.strip()
     if not term:
