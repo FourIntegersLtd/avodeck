@@ -945,7 +945,7 @@ async def test_a_shrunk_draw_that_keeps_an_answered_entry_on_a_set_aside_page_st
 # the expert's choice for the case, beneath the flag (decision 0039, amendment of 2026-11-18) --------------------------
 
 
-async def test_with_the_flag_on_and_the_choice_off_all_pages_read_is_back_and_there_is_no_appendix_even_with_a_confirmed_focus(
+async def test_flag_on_and_choice_off_all_pages_read_is_back_and_no_appendix_even_with_a_confirmed_focus(
     client_for: ClientFor,
     worker_db: Database,
     seed: Seed,
