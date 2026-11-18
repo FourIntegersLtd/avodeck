@@ -122,6 +122,9 @@ def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
         )
     for person in (expert, assistant, viewer, stranger):
         seed.flag("focus_filter", "person", person)
+    admin.execute(  # the expert's own choice for the case: on (the flag alone no longer turns focused review on)
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (case, expert)
+    )
     return {
         "case": case,
         "expert": expert,
@@ -467,3 +470,71 @@ async def test_a_failed_served_row_never_turns_a_good_picture_into_an_error(
     monkeypatch.setattr("app.features.reader.repo.record_served", broken)
     await serve(world, world["expert"], 1)  # asserts a 200 with the picture
     assert _served_rows(admin, world["pages"][1]) == (0,)
+
+
+def _choose(admin: psycopg.Connection, w: dict[str, Any], enabled: bool | None) -> None:
+    """The case's own choice: on, off, or none made (the row removed)."""
+    admin.execute("delete from app.focus_case_choices where case_id = %s", (w["case"],))
+    if enabled is not None:
+        admin.execute(
+            "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, %s, %s)",
+            (w["case"], enabled, w["expert"]),
+        )
+
+
+async def test_with_the_flag_on_but_the_case_choice_off_the_routes_are_not_there(
+    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    _choose(admin, world, False)
+    client = await client_for(world["expert"])
+    assert (await client.get(f"{base(world)}/entries")).status_code == 404
+    entry = world["entries"][1]
+    assert (await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 5})).status_code == 404
+    assert (await client.get(f"{base(world)}/focus/spot-check")).status_code == 404
+
+
+async def test_with_the_flag_on_and_no_case_choice_the_account_default_decides(
+    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    _choose(admin, world, None)
+    client = await client_for(world["expert"])
+    assert (await client.get(f"{base(world)}/entries")).status_code == 404  # no default: off
+    admin.execute("update app.people set focus_review_default = true where id = %s", (world["expert"],))
+    assert (await client.get(f"{base(world)}/entries")).status_code == 200
+    _choose(admin, world, False)  # the case's own choice beats the default
+    assert (await client.get(f"{base(world)}/entries")).status_code == 404
+
+
+async def test_with_the_case_choice_off_a_picture_writes_no_served_row(
+    admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    _choose(admin, world, False)
+    await serve(world, world["expert"], 1)  # asserts the picture came back
+    assert _served_rows(admin, world["pages"][1]) == (0,)
+
+
+async def test_with_the_flag_off_and_the_case_choice_on_it_stays_off(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter'")
+    client = await client_for(world["expert"])
+    assert (await client.get(f"{base(world)}/entries")).status_code == 404
+    await serve(world, world["expert"], 1)
+    assert _served_rows(admin, world["pages"][1]) == (0,)
+
+
+async def test_switching_the_case_off_deletes_nothing_and_reads_already_recorded_stay(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    client = await client_for(world["expert"])
+    await serve(world, world["expert"], 1)
+    entry = world["entries"][1]
+    assert (await client.post(f"{base(world)}/entries/{entry}/read", json={"dwell_seconds": 40})).status_code == 200
+    counts = "select (select count(*) from app.entry_focus_scores where case_id = %(c)s), (select count(*) from app.focus_versions where case_id = %(c)s), (select count(*) from app.page_reads where case_id = %(c)s)"  # noqa: E501
+    before = admin.execute(counts, {"c": world["case"]}).fetchone()
+    _choose(admin, world, False)
+    assert (await client.get(f"{base(world)}/entries")).status_code == 404
+    assert admin.execute(counts, {"c": world["case"]}).fetchone() == before
+    assert (await client.get(f"{base(world)}/pages/1/facts")).status_code == 200  # the read still stands
+    _choose(admin, world, True)  # and switching on again picks up the same version
+    assert (await client.get(f"{base(world)}/entries")).json()["focus_version"] == 1

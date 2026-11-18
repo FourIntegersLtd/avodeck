@@ -213,6 +213,13 @@ describe.each([
     await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_ID}/read`));
   });
 
+  test("with the flag on but the case's choice off the screen sends the reader to reading page by page", async () => {
+    mockPiles(pack);
+    server.use(http.get(`${C}/focus-choice`, () => json({ available: true, case_choice: false, account_default: false, on: false, set_by: null, set_at: null })));
+    const { router } = renderAt(PATH);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_ID}/read`));
+  });
+
   test("entries not sorted yet are a visible group, with a notice, and the other groups still show", async () => {
     mockPiles(pack, {
       status: "partial",

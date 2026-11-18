@@ -45,6 +45,34 @@ const TERM = "11111111-1111-4111-8111-111111111111";
 const ENTRY = "00000000-0000-4000-8000-000000000001";
 const TERMS = [{ id: TERM, term: "anaemia" }];
 
+describe("Focused review is the expert's choice for the case, beneath the flag", () => {
+  const OFF = { available: true, case_choice: false, on: false };
+
+  test("flag on but the case's choice off: no way into the groups, and no match marks", async () => {
+    const api = mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, focusChoice: OFF, terms: TERMS });
+    renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a,p118w1b&term_id=${TERM}`);
+    await screen.findByRole("link", { name: "Read by transcript" });
+    expect(screen.queryByRole("link", { name: "Read what matters first" })).toBeNull();
+    expect(screen.queryByTestId("match-mark-0")).toBeNull();
+    expect(api.entryLists).toEqual([]);
+  });
+
+  test("flag on but the case's choice off: an entry in the address is not read as an entry", async () => {
+    const api = mockReader(launchPack, { flags: { focus_filter: true }, focusChoice: OFF });
+    const { user } = renderAt(`/cases/${CASE_ID}/read/118?entry=${ENTRY}`);
+    await user.click(await screen.findByRole("button", { name: "Mark as read" }));
+    await waitFor(() => expect(api.reads).toHaveLength(1));
+    expect(api.entryReads).toEqual([]);
+  });
+
+  test("flag off but the case's choice on: still the reader as before", async () => {
+    mockReader(launchPack, { focusChoice: { available: false, case_choice: true, on: false } });
+    renderAt(`/cases/${CASE_ID}/read/118`);
+    await screen.findByRole("link", { name: "Read by transcript" });
+    expect(screen.queryByRole("link", { name: "Read what matters first" })).toBeNull();
+  });
+});
+
 describe("The words that matched, on the page", () => {
   const AT = `/cases/${CASE_ID}/read/118?match=p118w1a,p118w1b&term_id=${TERM}`;
 

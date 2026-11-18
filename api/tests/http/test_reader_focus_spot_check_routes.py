@@ -82,6 +82,9 @@ def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
         )
     for person in (expert, assistant, viewer, stranger):
         seed.flag("focus_filter", "person", person)
+    admin.execute(  # the expert's own choice for the case: on (the flag alone no longer turns focused review on)
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (case, expert)
+    )
     return {
         "case": case,
         "expert": expert,
