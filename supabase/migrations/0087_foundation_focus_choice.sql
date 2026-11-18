@@ -11,8 +11,8 @@
 --   to an API caller who may see the case's content, so a case member and the worker read the same answer as the
 --   expert although `people` shows each person only their own row. The staff flag for the expert is the existing
 --   `app.case_expert_flag` (0612, 0613).
--- * Deleted with the case: it joins the purge order just before `case_subject_identity`, in the same place as
---   `PURGE_ORDER` in api/app/core/contracts/case_tables.py (9016 sets it again last).
+-- * Deleted with the case: it joins the purge order in 9016 (run last), because `case_subject_keys` is not in the
+--   order yet at this number. Same place as `PURGE_ORDER` in api/app/core/contracts/case_tables.py.
 
 set role app_migrator;
 
@@ -70,26 +70,5 @@ $$;
 
 revoke all on function app.case_expert_focus_default(uuid) from public;
 grant execute on function app.case_expert_focus_default(uuid) to app_api, app_worker;
-
-do $do$
-declare
-  current_order text[] := app.case_purge_order();
-  at integer;
-  spliced text[];
-begin
-  select coalesce(array_agg(t order by n), '{}') into current_order
-    from unnest(current_order) with ordinality as u (t, n) where t <> 'focus_case_choices';
-  at := coalesce(array_position(current_order, 'case_subject_identity'), array_position(current_order, 'case_subject_keys'));
-  if at is null then
-    raise exception 'case_subject_keys is not in the purge order';
-  end if;
-  spliced := current_order[1:at - 1] || array['focus_case_choices'] || current_order[at:];
-  execute format(
-    'create or replace function app.case_purge_order() returns text[] language sql immutable parallel safe'
-    ' set search_path = '''' as $f$ select %L::text[] $f$',
-    spliced
-  );
-end
-$do$;
 
 reset role;
