@@ -25,7 +25,14 @@ from app.core import audit, flags
 from app.core.ai.kit import InvalidOutput
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.case_identity import identity_for
-from app.core.contracts.focus import case_focus, queue_focus_scoring, require_focus_on, scoring_status, set_case_choice
+from app.core.contracts.focus import (
+    SCORE_FOCUS,
+    case_focus,
+    queue_focus_scoring,
+    require_focus_on,
+    scoring_status,
+    set_case_choice,
+)
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -370,6 +377,19 @@ async def _reading_issues(conn: DbConn, case_id: uuid.UUID) -> bool:
     return bool(row and row[0])
 
 
+async def _scoring_wanted(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """A confirmed focus version exists and no scoring job is waiting, running or paused for the case."""
+    if await scoring_status(conn, case_id) == "none":
+        return False
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = %s"
+        " and status in ('queued', 'running', 'paused'))",
+        (case_id, SCORE_FOCUS),
+    )
+    row = await cur.fetchone()
+    return not bool(row and row[0])
+
+
 @router.put("/cases/{case_id}/focus-choice", response_model=FocusChoiceOut)
 async def put_focus_choice(
     case_id: uuid.UUID, body: FocusChoiceIn, access: Confirm, request: Request, conn: DbConn
@@ -378,6 +398,10 @@ async def put_focus_choice(
     off for them. Switching on queues the issues of letters already read; switching off deletes nothing. No step-up."""
     if not (await case_focus(conn, case_id)).flag_on:
         raise not_found()
+    # whether this is a real change from off to on is read from the stored choice under a lock held to the end of the
+    # request, so two simultaneous PUTs cannot both see "off"
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"focus_choice:{case_id}",))
+    was_on = (await case_focus(conn, case_id)).on
     found = await set_case_choice(conn, case_id, body.enabled)
     if found is None:
         raise not_found()
@@ -387,9 +411,10 @@ async def put_focus_choice(
         # it finds them already there
         await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
         await _queue_awaited_issues(conn, case_id)
-        # records read while it was off were not scored; a confirmed version without current scores is scored now,
-        # the same way the confirm route does (a queued job is reused, so a double tap queues one)
-        if await scoring_status(conn, case_id) in ("failed", "idle"):
+        # records read while it was off were not scored (the bundle-finish hook is skipped while off) though the status
+        # may still read ready; scores are rewritten when an entry is scored again, so a confirmed version is scored
+        # in full now, unless that job is already waiting or running
+        if not was_on and await _scoring_wanted(conn, case_id):
             await queue_focus_scoring(conn, case_id)
     return FocusChoiceOut(
         available=found.flag_on,
