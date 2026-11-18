@@ -1,6 +1,7 @@
 """The user's choice of focused review over HTTP (decision 0039, amended), beneath the staff flag `focus_filter`.
 
-- `GET/PUT /v1/me/focus-default`: the person's own account default. Shown only while the flag is on for them (`available`);
+- `GET/PUT /v1/me/focus-default`: the person's own account default. Shown only while the flag is on for
+  them (`available`);
   the PUT answers 404 while it is off. No step-up: this is not sign, send, export, delete or a retention change.
 - `GET /v1/cases/{case_id}/focus-choice`: what slices read: whether the flag is on for the case's named expert, the
   case's own choice, the expert's account default and the resolved answer (`on`). Anyone who can see the case's
@@ -61,9 +62,8 @@ async def test_a_person_sets_and_reads_their_own_default_without_step_up(
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"available": True, "enabled": True}
     assert (await client.get("/v1/me/focus-default")).json() == {"available": True, "enabled": True}
-    assert admin.execute("select focus_review_default from app.people where id = %s", (world["expert"],)).fetchone() == (
-        True,
-    )
+    stored = admin.execute("select focus_review_default from app.people where id = %s", (world["expert"],))
+    assert stored.fetchone() == (True,)
     assert (await (await client_for(world["viewer"])).get("/v1/me/focus-default")).json()["enabled"] is False
     assert (await client.put("/v1/me/focus-default", json={"enabled": "maybe"})).status_code == 422
     assert (await client.put("/v1/me/focus-default", json={"enabled": False})).json()["enabled"] is False

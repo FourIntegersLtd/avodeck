@@ -29,7 +29,8 @@ the reader and the report read what was confirmed through these functions:
   account default, else off). Routes and jobs both call it; a job reads the same answer as the expert's own request.
 - `case_focus(conn, case_id)`: the parts of that answer (`CaseFocus`: flag on, the case's choice and who set it and
   when, the account default, and `on`), for the screens that show the switch.
-- `require_focus_on`: a route dependency, like `flags.require_flag`: 404 until `on_for_case` is true for the path's case.
+- `require_focus_on`: a route dependency, like `flags.require_flag`: 404 until `on_for_case` is true for the
+  path's case.
 - `set_case_choice(conn, case_id, enabled)`: records the case's own choice for the named expert (action
   `question.confirm`); None when the caller may not. It does not read the flag: the route gates on it. Nothing here
   deletes anything: switching a case off keeps every focus row, and switching it on again picks up the same version.
