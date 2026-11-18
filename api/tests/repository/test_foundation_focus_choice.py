@@ -115,7 +115,9 @@ async def test_only_the_named_expert_records_the_case_choice(
     for who in ("assistant", "viewer", "outsider"):
         async with api_db.request(scope_for(world[who])) as conn:
             assert await focus.set_case_choice(conn, world["case"], True) is None, who
-    assert admin.execute("select count(*) from app.focus_case_choices").fetchone() == (0,)
+    assert admin.execute(
+        "select count(*) from app.focus_case_choices where case_id = %s", (world["case"],)
+    ).fetchone() == (0,)
     async with api_db.request(scope_for(world["expert"])) as conn:
         done = await focus.set_case_choice(conn, world["case"], True)
     assert done is not None and done.case_choice is True and done.set_by == world["expert"]
