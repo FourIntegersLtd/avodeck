@@ -425,8 +425,8 @@ async def _all_pages_read(i: Inputs, r: Result) -> Result:
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
     if any(p.section == REVIEW_SCOPE for p in i.paragraphs):
-        # Focused review (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale and is
-        # sealed in the files, so the report is built again without it.
+        # Focused review (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale
+        # and is sealed in the files, so the report is built again without it.
         fixes.append(fix("S16", "build"))
     return r.counted(len(pages) - len(unread), "page", len(pages)).failing(fixes)
 
