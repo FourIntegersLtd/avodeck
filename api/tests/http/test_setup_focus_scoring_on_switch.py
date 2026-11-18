@@ -1,9 +1,11 @@
 """Screen 06: switching focused review back on brings the case's scores up to date (decision 0039, amended).
 
-While the choice is off the reader shows page order and nothing scores new records. Turning it on again, with a
-confirmed version whose scoring is not ready (nothing scored against it, or the last scoring failed), queues the
-scoring through the shared queue (`queue_focus_scoring`, the one the confirm route uses), once. With scores already
-current, no confirmed version, or the choice going off, nothing is queued. A double tap queues one job, not two.
+While the choice is off the reader shows page order and nothing scores new records (the bundle-finish hook is skipped
+while off), yet the status can still read `ready`. So a real change from off to on, with a confirmed version, queues
+the scoring through the shared queue (`queue_focus_scoring`, the one the confirm route uses) whatever the status
+says: scores are rewritten when an entry is scored again. A repeat PUT (on to on), a double tap, a scoring job
+already waiting or running, no confirmed version, or the choice going off queue nothing more. The change is decided
+from the stored choice before the write, under a lock, so two simultaneous PUTs cannot both see "off".
 """
 
 # ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
@@ -80,15 +82,45 @@ async def switch(client: Any, world: dict[str, uuid.UUID], enabled: bool) -> Any
     return done
 
 
-async def test_switching_on_with_scores_already_current_queues_nothing(
+async def test_switching_on_queues_the_scoring_even_when_the_status_reads_ready(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection, seed: Any
 ) -> None:
     client = await client_for(world["expert"])
     await confirmed(client, admin, world)
-    score_current(admin, seed, world)
+    score_current(admin, seed, world)  # scored, so `ready`; records added while off are not
     await switch(client, world, False)
     await switch(client, world, True)
-    assert scoring_jobs(admin, world) == 1  # the one confirm made; no duplicate
+    assert scoring_jobs(admin, world) == 2  # the one confirm made, and one for the switch
+
+
+async def test_a_repeat_put_while_on_queues_nothing(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    client = await client_for(world["expert"])
+    await confirmed(client, admin, world)  # on (the account default), confirmed, nothing scored: status idle
+    await switch(client, world, True)
+    await switch(client, world, True)
+    assert scoring_jobs(admin, world) == 1
+
+
+async def test_switching_on_while_a_scoring_job_waits_or_runs_queues_no_second(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection, seed: Any
+) -> None:
+    client = await client_for(world["expert"])
+    arrange(admin, world)
+    await client.post(url(world, "focus/confirm"))  # the job waits
+    await switch(client, world, False)
+    await switch(client, world, True)
+    assert scoring_jobs(admin, world) == 1
+    advance(admin, world, "running")
+    score_current(admin, seed, world)  # running while the status reads ready
+    await switch(client, world, False)
+    await switch(client, world, True)
+    assert scoring_jobs(admin, world) == 1
+    advance(admin, world, "done")
+    await switch(client, world, False)
+    await switch(client, world, True)
+    assert scoring_jobs(admin, world) == 2
 
 
 async def test_switching_on_with_nothing_scored_queues_the_scoring_once(
