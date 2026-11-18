@@ -11,7 +11,6 @@ the same. Citing is unchanged by clip markers in the text.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from typing import Any
 
 import psycopg
