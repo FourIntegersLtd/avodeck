@@ -141,6 +141,11 @@ async def _case_pack(conn: AsyncConnection, case_id: uuid.UUID) -> MergedPack:
 
 # --- extract_questions ----------------------------------------------------------------------------------
 
+# The step that records a letter's issues pass as finished, followed by the letter's version number. The pass used to
+# be recorded as `save_issues_<n>` even when it did not run (focused review off), so those records say nothing; the
+# new name means only a pass that ran counts. Migration 0394 reads the same name (`app.setup_issues_awaited`).
+ISSUES_STEP = "save_focus_issues_"
+
 
 @registry.kind("extract_questions", interactive=True, changes_case=True)
 async def extract_questions(ctx: JobContext) -> None:
@@ -299,7 +304,7 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
     async with ctx.transaction() as conn:
         focused = await on_for_case(conn, ctx.case_id)
     if focused:
-        await ctx.step(f"save_issues_{version_no}", save_issues)
+        await ctx.step(f"{ISSUES_STEP}{version_no}", save_issues)
     if refused["issues"]:
         logger.info("T-06b refused %d suggestions on case %s", refused["issues"], ctx.case_id)
 
@@ -313,9 +318,9 @@ async def letters_awaiting_issues(conn: AsyncConnection, case_id: uuid.UUID) -> 
         " and d.storage_path is not null and exists (select 1 from app.instruction_extractions e"
         " where e.instruction_version_id = v.id)"
         " and not exists (select 1 from app.job_steps s"
-        " where s.case_id = v.case_id and s.step = 'save_issues_' || v.version_no)"
+        " where s.case_id = v.case_id and s.step = %s || v.version_no)"
         " order by v.version_no",
-        (case_id,),
+        (case_id, ISSUES_STEP),
     )
     return [(r[0], int(r[1]), str(r[2])) for r in await cur.fetchall()]
 
