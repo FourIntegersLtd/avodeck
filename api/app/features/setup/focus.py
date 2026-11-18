@@ -118,20 +118,29 @@ def same_words(wordings: Iterable[str | None], other: Iterable[str | None]) -> b
     return bool(mine & {" ".join(w.split()).casefold() for w in other if w})
 
 
-async def span_overlaps_issue(
+def stands_for(
+    wordings: Iterable[str | None], word_ids: Iterable[str], other: Iterable[str | None], other_ids: Iterable[str]
+) -> bool:
+    """Whether one issue or question already stands for a candidate: the same words after squashing, or every letter
+    word of the candidate is among the other's (it adds nothing). A candidate that only shares some words, or reaches
+    beyond the other, is not stood for: it is its own, and the expert decides."""
+    mine, theirs = set(word_ids), set(other_ids)
+    return same_words(wordings, other) or (bool(mine) and mine <= theirs)
+
+
+async def issue_standing_for(
     conn: AsyncConnection, case_id: uuid.UUID, wordings: Iterable[str | None], word_ids: list[str]
 ) -> uuid.UUID | None:
-    """The issue already on the case (removed ones too: an issue the expert removed stays removed) that stands for
-    these words: the same text after squashing, or any letter word in common. None when there is none."""
+    """The issue already on the case that stands for these words (see `stands_for`); removed ones count too, so an
+    issue the expert removed stays removed, but only for the same words or a span inside it. None when there is none."""
     cur = await conn.execute(
         "select id, text_verbatim, confirmed_text, source_word_ids from app.focus_issues where case_id = %s"
         " order by number",
         (case_id,),
     )
-    mine = set(word_ids)
     wordings = list(wordings)
     for issue_id, text, confirmed, ids in await cur.fetchall():
-        if (mine and mine & set(ids)) or same_words(wordings, (text, confirmed)):
+        if stands_for(wordings, word_ids, (text, confirmed), ids or []):
             return uuid.UUID(str(issue_id))
     return None
 
@@ -161,7 +170,7 @@ async def seed_issues_from_questions(conn: AsyncConnection, case_id: uuid.UUID, 
     made = 0
     for question_id, text, confirmed, ids in waiting:
         ids = list(ids or [])
-        issue_id = await span_overlaps_issue(conn, case_id, (text, confirmed), ids)
+        issue_id = await issue_standing_for(conn, case_id, (text, confirmed), ids)
         if issue_id is None:
             own = confirmed is not None or not ids  # reworded or added by hand: no letter span to cite
             wording = confirmed if confirmed is not None else text

@@ -339,10 +339,10 @@ async def _save_issues(conn: AsyncConnection, case_id: uuid.UUID, issues: list[F
     )
     asked = await cur.fetchall()
     for found in issues:
-        if await focus.span_overlaps_issue(conn, case_id, (found.text,), found.word_ids):
+        if await focus.issue_standing_for(conn, case_id, (found.text,), found.word_ids):
             continue
         if any(
-            set(found.word_ids) & set(ids or []) or focus.same_words((found.text,), (text, confirmed))
+            focus.stands_for((found.text,), found.word_ids, (text, confirmed), ids or [])
             for text, confirmed, ids in asked
         ):
             continue
