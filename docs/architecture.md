@@ -209,7 +209,7 @@ Who signs in, and the professional profile of those who give evidence.
 
 | Table | In plain words | Key fields |
 |---|---|---|
-| `people` | One row per person who can sign in (an expert, an assistant, an agency admin). Their login lives in Supabase Auth; this is their Avodeck profile. | id (= auth user id), full_name, email, locale, timezone, home_region, records_custodian (name, email), created_at, closed_at, email_bounced_at |
+| `people` | One row per person who can sign in (an expert, an assistant, an agency admin). Their login lives in Supabase Auth; this is their Avodeck profile. | id (= auth user id), full_name, email, locale, timezone, home_region, records_custodian (name, email), focus_review_default (decision 0039: the person's own on/off default for focused review, false until they choose), created_at, closed_at, email_bounced_at |
 | `experts` | The professional side of a person who gives expert evidence: profession, specialties and registration. Not every person is an expert (assistants are not). One per person. | person_id, profession, specialties[], registration_body, registration_number, hourly_rate, currency, default_retention, default_jurisdiction |
 | `expert_roles` | The clinical jobs an expert has held and when (e.g. GP partner 2005–now). Used to check they practised in the relevant setting and period. | expert_id, specialty, role_title, setting, period |
 | `expert_training` | Courses and qualifications listed on the expert's CV. | expert_id, title, year |
@@ -267,6 +267,7 @@ One instruction: who it's for, who's involved, what was asked.
 | `focus_terms` | **Decision 0039, flag `focus_filter`.** The search words that widen an issue: from the specialty pack's `focus_topics.yaml`, suggested by the model (T-06c, flag `focus_ai_terms`) or typed by the expert, each accepted or removed by the named expert. Words, never facts. Foundation creates the table (migration 0078); slice C fills it. | case_id, issue_id, term, origin (pack/ai/expert), topic_key, status (suggested/accepted/removed) |
 | `focus_versions` | **Decision 0039, flag `focus_filter`.** The confirmed set of issues and accepted words at the moment the named expert confirmed it, numbered in order; each change of words makes a new version. Never edited. Foundation creates the table (migration 0079); slice C writes it through `POST /cases/{case_id}/focus/confirm`. | case_id, version_no, issue_ids[], term_ids[], confirmed_by, confirmed_at |
 | `focus_settings` | **Decision 0039, flag `focus_filter`.** One row per case, made when the expert gives the date of the event the case is about (optional; empty means none). Slice C writes it (migration 0391) through `PUT /cases/{case_id}/focus/index-date`; confirming writes it into the version's snapshot (`index_date`), so a change waits for a confirm like any other. | case_id, index_date, created_at, updated_at |
+| `focus_case_choices` | **Decision 0039 (amended), flag `focus_filter`.** One row per case, made when the named expert switches focused review on or off for that case (migration 0087, foundation; slice C writes it through `core/contracts/focus.set_case_choice`). No row means the case follows the expert's account default (`people.focus_review_default`), and that defaults to off. Never deleted by switching; the focus versions already confirmed are kept. | case_id, enabled, set_by, set_at, created_at |
 
 ### 4.4 Bundle
 
@@ -551,6 +552,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | POST | `/cases/{case_id}/questions/confirm-all` | Lock the question set | Required before writing |
 | POST | `/cases/{case_id}/questions/read-again` | Queue `extract_questions` again after a failed reading (202 + job; 409 if nothing is waiting to be read or a reading is under way) | `case.upload` |
 | GET | `/cases/{case_id}/focus` | **Planned (decision 0039, flag `focus_filter`).** The issues in play, their words and the current focus version | `case.view_content` |
+| GET | `/cases/{case_id}/focus-choice` | **Decision 0039 (amended).** Whether focused review is on for this case, resolved on the server: the flag for the named expert, then the case's own choice, then the expert's account default, then off (`available`, `case_choice`, `account_default`, `on`, `set_by`, `set_at`). The browser reads only `on` (`useFocusOn`). Slice C adds the switch that writes the case's choice | `case.view_content` |
 | POST | `/cases/{case_id}/focus/issues` | Add an issue in the expert's own words | `question.confirm` |
 | PATCH | `/cases/{case_id}/focus/issues/{issue_id}` | Confirm, edit or remove an issue (`text_verbatim` of a letter issue is kept) | `question.confirm` |
 | POST | `/cases/{case_id}/focus/issues/{issue_id}/terms` | Add a word of the expert's own | `question.confirm` |
@@ -859,6 +861,7 @@ The rules in section 10 need these routes. Owner = the slice that builds them. A
 | POST | `/me/email-change` | Start an email change; confirmation sent to old and new address | 🔒 |
 | POST | `/me/email-change/confirm` | `{token}` from each address; changes once both confirm | |
 | GET / PUT | `/me/notification-preferences` | Per organisation: in-app, email, digest, muted kinds | |
+| GET / PUT | `/me/focus-default` | **Decision 0039 (amended).** The person's own default for focused review in their new cases (`available`, `enabled`). The PUT answers 404 while the flag `focus_filter` is off for them. No step-up | |
 | GET | `/notifications` | The person's notifications across all organisations | `?unread=true` |
 | POST | `/notifications/{notification_id}/read` | Mark read | |
 | GET | `/feature-flags` | Flags that apply to this person (server-evaluated) | |

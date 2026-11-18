@@ -72,3 +72,7 @@ T-06c (flag `focus_ai_terms`, off) asks the model for related search words for a
 - Rollback is the flags. A case with a confirmed focus version keeps its version, scores and spot check rows if a flag is switched off; the report appendix is built from them.
 - Deferred (see `docs/decisions/deferred.md`): importing drug classes and terms from dm+d or SNOMED instead of hand-curated pack lists; learning from the expert's relevant and not-relevant marks.
 - Rules 1 to 11 hold. The intended-purpose statement is unchanged: sorting is a reading aid that orders records, hides nothing and gives no opinion (`docs/compliance/intended-purpose.md`).
+
+## Amendment (2026-11-18): the expert chooses
+
+The staff flag `focus_filter` stays the kill switch. Focused review is on for a case only if the flag is on for the case's named expert **and** the expert's choice resolves to on. The choice resolves as: the case's own choice if one was made (`app.focus_case_choices`, set by the named expert, read by anyone who can view the case content); otherwise the named expert's account default (`app.people.focus_review_default`, changed on Account and security); otherwise off. Foundation owns the storage and one read contract (`core/contracts/focus.on_for_case`, route dependency `require_focus_on`, web hook `useFocusOn(caseId)` fed by `GET /cases/{case_id}/focus-choice`). Switching a case off after a version was confirmed keeps every row; nothing is deleted and a served report stays locked. Rules 1 to 11 hold; the intended-purpose statement is unchanged.

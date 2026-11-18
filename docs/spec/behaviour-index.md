@@ -164,4 +164,5 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Flag `focus_filter` | Case deletion |
 | `focus_terms` | 0 (C fills it) | Named expert; the model may suggest (flag `focus_ai_terms`) | Many per issue | suggested → accepted / removed; only accepted words are used | Case deletion |
 | `focus_settings` | C (0391) | Named expert (`focus/index-date`) | One per case | Set or cleared; a change waits for the next confirm, then it is in the new version | Case deletion |
+| `focus_case_choices` | Foundation (0087; C writes it) | Named expert (`question.confirm`) | One per case | Switched on or off, any time; no row means the expert's account default, then off. A switch never deletes a focus version | Case deletion (purge order, 9016) |
 | `focus_versions` | 0 (C writes it) | Named expert (`focus/confirm`) | One per confirmation | Append only; a new version for every change; earlier versions kept for the report | Case deletion |

@@ -19,6 +19,7 @@ A field ending in `_id` points to a row in another table (e.g. `page_id` → a p
 | timezone | Their local time zone, used to show dates and deadlines |
 | home_region | Which country's system they belong to (UK, Australia, Canada) |
 | records_custodian | Someone they nominate to look after their served cases if they die or can't work (name and email, both or neither; `PUT /me/custodian`, step-up) |
+| focus_review_default | Whether they want focused review (decision 0039) in their cases unless a case says otherwise. Off until they choose. Shown on Account and security only while the staff flag is on for them; `PUT /me/focus-default`, no step-up |
 | closed_at | When they closed their account (empty if active). From then on they can only sign in to read the served cases they are named on |
 | email_bounced_at | When an email to them bounced; no more emails until the address changes |
 | must_change_password | They signed in with a temporary password from Avodeck support and must choose their own before anything else (cleared when they change or reset it; the app cannot set it directly) |
@@ -1423,3 +1424,12 @@ Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only so that records from the days around it (how many days comes from the pack) are always shown to the expert; nothing is hidden |
 | created_at / updated_at | When the date was first given and when it last changed |
 It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.
+
+### focus_case_choices
+Decision 0039 (amended), flag `focus_filter`. One row per case, made the first time the named expert switches focused review on or off for it.
+| Field | In plain words |
+|---|---|
+| enabled | On or off for this case. With no row the case follows the expert's own default (their account setting), and that is off until they choose |
+| set_by | The person who made the choice (always the named expert) |
+| created_at / set_at | When the choice was first made and when it last changed |
+Switching it off deletes nothing: confirmed focus versions, scores and spot checks stay, and a served report stays locked. The staff flag is still the kill switch: with it off for the named expert, focused review is off whatever is chosen here.
