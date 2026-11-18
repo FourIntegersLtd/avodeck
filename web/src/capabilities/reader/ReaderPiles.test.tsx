@@ -60,7 +60,7 @@ describe("Focused review is the expert's choice for the case, beneath the flag",
   test("flag on but the case's choice off: an entry in the address is not read as an entry", async () => {
     const api = mockReader(launchPack, { flags: { focus_filter: true }, focusChoice: OFF });
     const { user } = renderAt(`/cases/${CASE_ID}/read/118?entry=${ENTRY}`);
-    await user.click(await screen.findByRole("button", { name: "Mark as read" }));
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
     await waitFor(() => expect(api.reads).toHaveLength(1));
     expect(api.entryReads).toEqual([]);
   });

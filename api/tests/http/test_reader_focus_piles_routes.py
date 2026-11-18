@@ -329,6 +329,9 @@ async def test_a_case_with_no_confirmed_focus_says_so(
     client_for: Any, admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
 ) -> None:
     other = seed.case(seed.org(members={world["expert"]: "owner"}), world["expert"], status="active")
+    admin.execute(  # focused review is on for this case too (its own choice), it just has no confirmed version
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (other, world["expert"])
+    )
     got = (await (await client_for(world["expert"])).get(f"/v1/cases/{other}/entries")).json()
     assert got["status"] == "none" and got["entries"] == [] and got["focus_version"] is None
     assert got["counts"] == dict.fromkeys(GROUPS, 0)
