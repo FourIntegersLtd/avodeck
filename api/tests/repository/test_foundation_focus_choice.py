@@ -50,6 +50,7 @@ def test_the_case_choice_records_who_set_it_and_when(admin: psycopg.Connection) 
     ).fetchall()
     assert rows == [
         ("case_id", "uuid", "NO"),
+        ("created_at", "timestamp with time zone", "NO"),
         ("enabled", "boolean", "NO"),
         ("set_at", "timestamp with time zone", "NO"),
         ("set_by", "uuid", "NO"),

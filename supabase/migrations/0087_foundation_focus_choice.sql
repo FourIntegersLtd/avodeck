@@ -22,6 +22,7 @@ create table app.focus_case_choices (
   case_id uuid primary key references app.cases (id) on delete cascade,
   enabled boolean not null,
   set_by uuid not null,  -- no foreign key: the choice outlives the person's account, as a confirmed version does
+  created_at timestamptz not null default now(),
   set_at timestamptz not null default now()
 );
 
