@@ -387,6 +387,10 @@ async def put_focus_choice(
         # it finds them already there
         await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
         await _queue_awaited_issues(conn, case_id)
+        # records read while it was off were not scored; a confirmed version without current scores is scored now,
+        # the same way the confirm route does (a queued job is reused, so a double tap queues one)
+        if await scoring_status(conn, case_id) in ("failed", "idle"):
+            await queue_focus_scoring(conn, case_id)
     return FocusChoiceOut(
         available=found.flag_on,
         case_choice=found.case_choice,
