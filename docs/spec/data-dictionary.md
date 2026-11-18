@@ -338,6 +338,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | answer_parts[] | The parts of the question the expert answers (e.g. timing only); empty means all of it. Locked once the question is confirmed |
 | outside_expertise_source | Who says it is outside the expert's field: `pack` or `expert`; empty when it is not. Locked once confirmed |
 | status / confirmed_text | Whether the expert has confirmed it, and any tidied wording (the original is kept) |
+| seeded_issue_id | The issue this question gave once it was confirmed (or the one that already stood for the same words), while focused review is on; empty until then. It stops a question being made an issue twice and an issue the expert removed coming back |
 | version | Goes up each time the question changes |
 
 ### assumptions
@@ -1394,7 +1395,7 @@ Decision 0039, flag `focus_filter`.
 | number | Its order in the list of issues |
 | text_verbatim | The exact words of the issue in the letter (sealed), or the expert's own words if they added it |
 | source_word_ids[] | Where those words are in the letter, as proof |
-| origin | `letter` (found by the computer, checked against the letter) or `expert` (the doctor added it) |
+| origin | `letter` (found by the computer, checked against the letter, or a confirmed question in the letter's own words) or `expert` (the doctor added it, or a question the doctor reworded or added by hand, which has no letter words to cite) |
 | status | `suggested`, `confirmed`, `edited` or `removed` |
 
 ### focus_terms

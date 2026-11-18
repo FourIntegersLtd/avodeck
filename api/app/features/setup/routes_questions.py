@@ -29,6 +29,7 @@ from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.core.pdf import render_page, split_pages
+from app.features.setup import focus
 from app.features.setup.common import CODE, invalid, not_found
 from app.features.setup.jobs import read_document, scan_verdict
 from app.features.setup.letter import short_title
@@ -355,6 +356,8 @@ async def update_question(
             changes["answer_parts"] = (parts or None) if on else None
             changes["outside_expertise_source"] = "expert" if on else None
     await _update(conn, "questions", question_id, if_match, changes)
+    if changes.get("status") in ("confirmed", "edited"):  # a confirmed question is also offered as an issue
+        await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
     await audit.record(conn, action="question.changed", target=f"question:{question_id}", case_id=case_id)
     out = _question(await _row(conn, _Q, question_id, case_id))
     response.headers["etag"] = etag(out.version)
@@ -446,7 +449,7 @@ class Confirmed(BaseModel):
 
 
 @router.post("/cases/{case_id}/questions/confirm-all", response_model=Confirmed)
-async def confirm_all(case_id: uuid.UUID, access: Confirm, conn: DbConn) -> Confirmed:
+async def confirm_all(case_id: uuid.UUID, access: Confirm, request: Request, conn: DbConn) -> Confirmed:
     latest = await _latest(conn, case_id)
     if latest is None:
         raise conflict("There are no instructions yet.")
@@ -482,6 +485,7 @@ async def confirm_all(case_id: uuid.UUID, access: Confirm, conn: DbConn) -> Conf
         (latest["id"],),
     )
     await audit.record(conn, action="questions.locked", target=f"instruction_version:{latest['id']}", case_id=case_id)
+    await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))  # none still waiting
     return Confirmed(instruction_version_id=latest["id"], locked=True, questions=counts[0], assumptions=counts[1])
 
 

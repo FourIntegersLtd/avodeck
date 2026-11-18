@@ -170,7 +170,7 @@ async def test_a_reworded_question_gives_the_experts_own_wording_as_their_issue_
     ).fetchone()
     assert issue is not None
     terms = admin.execute(
-        "select term from app.focus_terms where issue_id = %s and origin = 'pack' and status = 'accepted'",
+        "select term from app.focus_terms where issue_id = %s and origin = 'pack'",
         (issue[0],),
     ).fetchall()
     pack = load_library(LAUNCH_ROOT, FIXTURE_ROOT).combine(*LAUNCH.codes)

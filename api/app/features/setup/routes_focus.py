@@ -371,7 +371,9 @@ async def _reading_issues(conn: DbConn, case_id: uuid.UUID) -> bool:
 
 
 @router.put("/cases/{case_id}/focus-choice", response_model=FocusChoiceOut)
-async def put_focus_choice(case_id: uuid.UUID, body: FocusChoiceIn, access: Confirm, conn: DbConn) -> FocusChoiceOut:
+async def put_focus_choice(
+    case_id: uuid.UUID, body: FocusChoiceIn, access: Confirm, request: Request, conn: DbConn
+) -> FocusChoiceOut:
     """The named expert's choice of focused review for this case (decision 0039, amended). 404 while the staff flag is
     off for them. Switching on queues the issues of letters already read; switching off deletes nothing. No step-up."""
     if not (await case_focus(conn, case_id)).flag_on:
@@ -381,6 +383,9 @@ async def put_focus_choice(case_id: uuid.UUID, body: FocusChoiceIn, access: Conf
         raise not_found()
     await audit.record(conn, action="focus.choice_changed", target=f"focus_choice:{case_id}", case_id=case_id)
     if found.on:
+        # questions confirmed while it was off give their issues now; the letter pass still owed is queued after, so
+        # it finds them already there
+        await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
         await _queue_awaited_issues(conn, case_id)
     return FocusChoiceOut(
         available=found.flag_on,

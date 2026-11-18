@@ -286,10 +286,13 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
             )
         except (InvalidOutput, ModelRequestRefused):
             logger.info("T-06b gave no issues on case %s", ctx.case_id)  # the answer or its reason is never printed
-            return
-        accepted, rejected = checked_items(letter, answer["issues"])
-        refused["issues"] = len(rejected)
-        await _save_issues(conn, ctx.case_id, [found for _, found in sorted(accepted, key=lambda a: a[1].start)])
+        else:
+            accepted, rejected = checked_items(letter, answer["issues"])
+            refused["issues"] = len(rejected)
+            await _save_issues(conn, ctx.case_id, [found for _, found in sorted(accepted, key=lambda a: a[1].start)])
+        # questions the expert confirmed while it was off, or before the flag came on, give their issues now (after
+        # the letter pass, so a question the letter pass found already is tied to that issue, not made twice)
+        await focus.seed_issues_from_questions(conn, ctx.case_id, pack)
 
     # With focused review off the step is not run, so it is not recorded as finished: the letter stays among those
     # `letters_awaiting_issues` returns, and switching the case on later leads to its issues (decision 0039).
@@ -321,17 +324,28 @@ async def _save_issues(conn: AsyncConnection, case_id: uuid.UUID, issues: list[F
     """Insert the issues not on the case yet as suggested. Their pack words are added when the expert confirms
     the issue or its wording (routes_focus), not here."""
     await focus.lock_numbering(conn, case_id)
-    known = await _known(conn, "focus_issues", case_id)
     number = await _next_number(conn, "focus_issues", case_id)
+    # a question the expert already confirmed has given its issue (or one that stands for it): the same words from
+    # the letter pass are not a second issue, whichever came first
+    cur = await conn.execute(
+        "select text_verbatim, confirmed_text, source_word_ids from app.questions"
+        " where case_id = %s and seeded_issue_id is not null",
+        (case_id,),
+    )
+    asked = await cur.fetchall()
     for found in issues:
-        if found.text in known:
+        if await focus.span_overlaps_issue(conn, case_id, (found.text,), found.word_ids):
+            continue
+        if any(
+            set(found.word_ids) & set(ids or []) or focus.same_words((found.text,), (text, confirmed))
+            for text, confirmed, ids in asked
+        ):
             continue
         await conn.execute(
             "insert into app.focus_issues (case_id, number, text_verbatim, source_word_ids, origin, status)"
             " values (%s, %s, %s, %s, 'letter', 'suggested')",
             (case_id, number, found.text, found.word_ids),
         )
-        known.add(found.text)
         number += 1
 
 

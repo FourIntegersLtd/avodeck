@@ -41,7 +41,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `conflict_answer_history` | C | Database trigger on `conflict_answers` (no direct writes) | One per answer given or changed | Append only; same answer again adds nothing | Case deletion |
 | `conflict_declarations` | C | Named expert | Many; latest is current | Append only | Case deletion |
 | `case_withdrawals` | C | Named expert (step-up) | One per case | Append only | Case deletion |
-| `questions` | C | Named expert | Many per instruction version | Locked with the set (answer parts and expertise source too); reopened by new instructions before serving | Case deletion |
+| `questions` | C | Named expert | Many per instruction version | Each confirmed question remembers the issue it gave (`seeded_issue_id`). Locked with the set (answer parts and expertise source too); reopened by new instructions before serving | Case deletion |
 | `assumptions` | C | Named expert | Many | Lock and reopen with the question set | Case deletion |
 | `instruction_extractions` | C | Worker (`extract_questions`) | One per letter version | Append only; counts only | Case deletion |
 | `prefill_suggestions` | C | Worker (T-04); named expert or assistant decide | Many per letter version | Decided once (accepted/dismissed); never applied by the server | Case deletion |
@@ -161,7 +161,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `case_purge_marks` | Foundation | The purge function only (`app.purge_case_rows`) | One per case while it is purged | Written and removed inside the purge's own transaction; closed to the app roles | Gone when the purge ends |
 | `transcripts` | Foundation (dictation kit) | The speaker | Many | Kept only if the expert keeps them | Case deletion |
 | `may_matter` | G | Worker; named expert marks seen | Many | Seen state only | Case deletion |
-| `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Flag `focus_filter` | Case deletion |
+| `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter; each confirmed question also gives one while focused review is on (never twice for the same words, a removed one stays removed) | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Flag `focus_filter` and the expert's choice | Case deletion |
 | `focus_terms` | 0 (C fills it) | Named expert; the model may suggest (flag `focus_ai_terms`) | Many per issue | suggested → accepted / removed; only accepted words are used | Case deletion |
 | `focus_settings` | C (0391) | Named expert (`focus/index-date`) | One per case | Set or cleared; a change waits for the next confirm, then it is in the new version | Case deletion |
 | `focus_case_choices` | Foundation (0087; C writes it) | Named expert (`question.confirm`) | One per case | Switched on or off, any time; no row means the expert's account default, then off. A switch never deletes a focus version | Case deletion (purge order, 9016) |
