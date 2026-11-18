@@ -57,6 +57,18 @@ def jobs(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> list[tuple[A
     ).fetchall()
 
 
+def choices(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> tuple[Any, ...] | None:
+    return admin.execute("select count(*) from app.focus_case_choices where case_id = %s", (world["case"],)).fetchone()
+
+
+def finish_jobs(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> None:
+    """The worker finished the reading job (the tests run its handler directly, so the row is still queued)."""
+    for status in ("running", "done"):
+        admin.execute(
+            "update app.jobs set status = %s where case_id = %s and kind = 'extract_questions'", (status, world["case"])
+        )
+
+
 async def read_with_choice_off(
     client: Any, world: dict[str, uuid.UUID], worker_db: Database, admin: psycopg.Connection
 ) -> None:
@@ -65,6 +77,7 @@ async def read_with_choice_off(
     await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
     added = await add_letter(client, world)
     await run_job(worker_db, world, added["job_id"])
+    finish_jobs(admin, world)
 
 
 # --- the route -----------------------------------------------------------------------------------------------
@@ -82,7 +95,7 @@ async def test_only_the_named_expert_sets_the_choice_and_everyone_else_off_the_c
         refused = await (await client_for(world[person])).put(choice(world), json={"enabled": True})
         assert refused.status_code == 403, person
     assert (await (await client_for(world["outsider"])).put(choice(world), json={"enabled": True})).status_code == 404
-    assert admin.execute("select count(*) from app.focus_case_choices").fetchone() == (0,)
+    assert choices(admin, world) == (0,)
 
 
 async def test_the_choice_cannot_be_made_while_the_staff_flag_is_off(
@@ -90,7 +103,7 @@ async def test_the_choice_cannot_be_made_while_the_staff_flag_is_off(
 ) -> None:
     client = await client_for(world["expert"])
     assert (await client.put(choice(world), json={"enabled": True})).status_code == 404
-    assert admin.execute("select count(*) from app.focus_case_choices").fetchone() == (0,)
+    assert choices(admin, world) == (0,)
 
 
 async def test_the_expert_records_the_choice_without_step_up_and_it_needs_csrf(
@@ -217,6 +230,7 @@ async def test_switching_off_deletes_nothing_and_switching_on_again_shows_it_aga
     await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
     added = await add_letter(client, world)
     await run_job(worker_db, world, added["job_id"])  # the default is on: questions and issues
+    finish_jobs(admin, world)
     first = (await client.get(url(world, "focus"))).json()
     assert [i["text_verbatim"] for i in first["issues"]] == ISSUES
     await client.post(url(world, "focus/confirm"))

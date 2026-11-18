@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
+import { useFocusChoice } from "../../foundation/lib/focus";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -18,6 +19,26 @@ type Term = Schemas["IssueTermOut"];
 
 export function Issues() {
   const { caseId = "" } = useParams();
+  const choice = useFocusChoice(caseId);
+  if (choice.error) return <div className="av-page"><LoadError onRetry={choice.reload} /></div>;
+  if (!choice.data) return <div className="av-page"><Loading /></div>;
+  // The choice is the expert's (decision 0039, amended): with it off there are no issues to show, and nothing is lost.
+  if (!choice.data.on) {
+    return (
+      <div className="av-page av-stack">
+        <Notice>
+          <p>{sw("issues.off")}</p>
+        </Notice>
+        <div>
+          <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>
+        </div>
+      </div>
+    );
+  }
+  return <IssuesLoaded caseId={caseId} />;
+}
+
+function IssuesLoaded({ caseId }: { caseId: string }) {
   const path = { params: { path: { case_id: caseId } } };
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus", path)), [caseId]);
   const { reload } = found;

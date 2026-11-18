@@ -1368,7 +1368,12 @@ export interface paths {
         };
         /** Get Focus Choice */
         get: operations["get_focus_choice_v1_cases__case_id__focus_choice_get"];
-        put?: never;
+        /**
+         * Put Focus Choice
+         * @description The named expert's choice of focused review for this case (decision 0039, amended). 404 while the staff flag is
+         *     off for them. Switching on queues the issues of letters already read; switching off deletes nothing. No step-up.
+         */
+        put: operations["put_focus_choice_v1_cases__case_id__focus_choice_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -8174,6 +8179,41 @@ export interface components {
             /** Case Choice */
             case_choice: boolean | null;
             /** On */
+            on: boolean;
+            /** Set At */
+            set_at: string | null;
+            /** Set By */
+            set_by: string | null;
+        };
+        /** FocusChoiceIn */
+        FocusChoiceIn: {
+            /**
+             * Enabled
+             * @description Focus on the issues in this case: true to switch on, false to switch off.
+             */
+            enabled: boolean;
+        };
+        /** FocusChoiceOut */
+        FocusChoiceOut: {
+            /**
+             * Account Default
+             * @description The expert's default for their cases.
+             */
+            account_default: boolean;
+            /**
+             * Available
+             * @description The staff flag is on for the case's named expert, so the switch is shown.
+             */
+            available: boolean;
+            /**
+             * Case Choice
+             * @description The expert's choice for this case; none while none was made.
+             */
+            case_choice: boolean | null;
+            /**
+             * On
+             * @description Focused review is on for this case: the flag AND the choice.
+             */
             on: boolean;
             /** Set At */
             set_at: string | null;
@@ -18248,6 +18288,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FocusChoice"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    put_focus_choice_v1_cases__case_id__focus_choice_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FocusChoiceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusChoiceOut"];
                 };
             };
             /** @description Validation Error */

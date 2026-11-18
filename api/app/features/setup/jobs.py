@@ -31,11 +31,11 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core import flags
 from app.core.ai import pii, provenance
 from app.core.ai.bedrock import ModelRequestRefused
 from app.core.ai.kit import InvalidOutput
 from app.core.contracts.case_identity import Identity, identity_for
+from app.core.contracts.focus import on_for_case
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext, registry
@@ -47,7 +47,6 @@ from app.features.setup.services import current
 
 logger = logging.getLogger("app.setup")
 
-FOCUS_FLAG = "focus_filter"
 PARTY_NAME = "party_name"
 PREFILL_VALUE = "prefill_value"
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -147,8 +146,9 @@ async def _case_pack(conn: AsyncConnection, case_id: uuid.UUID) -> MergedPack:
 async def extract_questions(ctx: JobContext) -> None:
     async with ctx.transaction() as conn:
         letters = await unread_letters(conn, ctx.case_id)
-        # a letter read for questions whose issues were never asked (a job paused or failed on them)
-        if await flags.is_enabled(conn, FOCUS_FLAG):
+        # a letter read for questions whose issues were never asked (a job paused or failed on them, or the letter was
+        # read while focused review was off for the case and it has been switched on since)
+        if await on_for_case(conn, ctx.case_id):
             letters += await letters_awaiting_issues(conn, ctx.case_id)
     for version_id, version_no, prefix in letters:
         await _extract_one(ctx, version_id, version_no, prefix)
@@ -272,10 +272,8 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
         logger.info("T-06 refused %d suggestions on case %s", refused["questions"], ctx.case_id)
 
     async def save_issues(conn: AsyncConnection) -> None:
-        # the issues (T-06b, flag `focus_filter`) come after the questions are saved and in a step of their own: a
-        # refusal means no issues, and a pause stops the job with the questions already kept
-        if not await flags.is_enabled(conn, FOCUS_FLAG):
-            return
+        # the issues (T-06b, while focused review is on for the case) come after the questions are saved and in a step
+        # of their own: a refusal means no issues, and a pause stops the job with the questions already kept
         try:
             answer = await kit.run(
                 conn,
@@ -293,7 +291,12 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
         refused["issues"] = len(rejected)
         await _save_issues(conn, ctx.case_id, [found for _, found in sorted(accepted, key=lambda a: a[1].start)])
 
-    await ctx.step(f"save_issues_{version_no}", save_issues)
+    # With focused review off the step is not run, so it is not recorded as finished: the letter stays among those
+    # `letters_awaiting_issues` returns, and switching the case on later leads to its issues (decision 0039).
+    async with ctx.transaction() as conn:
+        focused = await on_for_case(conn, ctx.case_id)
+    if focused:
+        await ctx.step(f"save_issues_{version_no}", save_issues)
     if refused["issues"]:
         logger.info("T-06b refused %d suggestions on case %s", refused["issues"], ctx.case_id)
 
