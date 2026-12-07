@@ -27,8 +27,12 @@ and core dumps off. A child is replaced after
 `recycle_after` tasks, and on a timeout, a cancelled call, or any death. The replacement is started and warmed in
 the background before the old child is given up, so no call waits for a child to start; `start(prewarm=[...])` names
 modules every child imports as it starts (the worker passes the pipeline's parsing module: core never imports a
-feature). `start` and `stop` are called by the worker; `run` starts a pool with the environment's settings if nobody
-did. Each running event loop has its own slots.
+feature). Demo mode (`SANDBOX_LAZY`, `SANDBOX_IDLE_SECONDS`): with `lazy` no child starts until a call needs one, and
+with `idle_seconds` every child (and any replacement still starting) ends after that long with no call; the next call
+starts a child again and waits for it (about 2 s with the parsing modules).
+
+`start` and `stop` are called by the worker; `run` starts a pool with the environment's settings if nobody did.
+Each running event loop has its own slots.
 
 The address-space limit is enforced on Linux, the production platform, and is a no-op on macOS. A child exits
 when its parent does (the socket closes), and the parent kills any left at exit.
@@ -47,6 +51,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
@@ -333,6 +338,17 @@ class _Slot:
             child = self.child
         self.discard(child)
 
+    def release(self) -> None:
+        """Idle: end the child and any replacement still starting. The slot stays open; the next call starts one.
+        Only for a slot nobody holds (it is out of the idle queue while this runs)."""
+        with self.lock:
+            child, self.child = self.child, None
+            warm, self.warm = self.warm, None
+        if child is not None:
+            child.kill()
+        if warm is not None:
+            warm.cancel()
+
     def close(self) -> None:
         with self.lock:
             self.closed = True
@@ -418,14 +434,58 @@ class _LoopSlots:
     gets its own slots (and children); in the worker there is one loop and so one set."""
 
     def __init__(self, cfg: SandboxSettings, prewarm: tuple[str, ...]) -> None:
+        self.cfg = cfg
         self.slots = [_Slot(cfg, prewarm) for _ in range(cfg.pool_size)]
         self.idle: asyncio.Queue[_Slot] = asyncio.Queue()
         for slot in self.slots:
             self.idle.put_nowait(slot)
-            if prewarm:  # the worker names modules: its children start now, not at the first page
+            if prewarm and not cfg.lazy:  # the worker names modules: its children start now, not at the first page
                 slot.prepare()
+        self.stopped = False
+        self.reaping: asyncio.Task[None] | None = None
+        self._timer: asyncio.TimerHandle | None = None
+        self.touch()
+
+    def touch(self) -> None:
+        """A call ended (or the slots were made): the idle window starts again. Runs on this loop."""
+        self.last_call = time.monotonic()
+        if self.cfg.idle_seconds > 0 and self._timer is None and not self.stopped:
+            self._timer = asyncio.get_running_loop().call_later(self.cfg.idle_seconds, self._check_idle)
+
+    def _check_idle(self) -> None:
+        self._timer = None
+        if self.stopped:
+            return
+        busy = self.idle.qsize() < len(self.slots)  # a call holds a slot (or a cancelled call's thread still does)
+        wait = self.cfg.idle_seconds if busy else self.cfg.idle_seconds - (time.monotonic() - self.last_call)
+        if wait > 0:
+            self._timer = asyncio.get_running_loop().call_later(wait, self._check_idle)
+            return
+        # Not busy, and nothing awaited since that check: every slot is in the queue, so take them all and no call
+        # can take one while its child ends.
+        held = [self.idle.get_nowait() for _ in self.slots]
+        self.reaping = asyncio.create_task(self._release(held))
+
+    async def _release(self, held: list[_Slot]) -> None:
+        try:
+            await asyncio.gather(*(asyncio.to_thread(slot.release) for slot in held))
+        finally:
+            for slot in held:
+                self.idle.put_nowait(slot)
+
+    def hand_back(self, slot: _Slot) -> None:
+        """A call is done with its slot (also a cancelled call's thread, via the loop): the idle window restarts."""
+        self.idle.put_nowait(slot)
+        self.touch()
+
+    def stop_watching(self) -> None:
+        self.stopped = True
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
 
     def close(self) -> None:
+        self.stop_watching()
         for slot in self.slots:
             slot.close()
 
@@ -459,7 +519,7 @@ class _Pool:
 
         def give_back() -> None:
             try:
-                loop.call_soon_threadsafe(mine.idle.put_nowait, slot)
+                loop.call_soon_threadsafe(mine.hand_back, slot)
             except RuntimeError:  # the loop is closed: its slots go with it
                 pass
 
@@ -485,18 +545,23 @@ class _Pool:
                 abandoned = True
                 done = finished
             if done:
-                mine.idle.put_nowait(slot)
+                mine.hand_back(slot)
             raise
         except BaseException:
-            mine.idle.put_nowait(slot)
+            mine.hand_back(slot)
             raise
-        mine.idle.put_nowait(slot)
+        mine.hand_back(slot)
         return result
 
     async def stop(self) -> None:
         self.stopped = True
+        for mine in self.loops.values():
+            mine.stop_watching()
         everything = [slot for mine in self.loops.values() for slot in mine.slots]
         await asyncio.gather(*(asyncio.to_thread(slot.close) for slot in everything))
+        here = asyncio.get_running_loop()  # a task of another loop cannot be awaited here; its slots are closed
+        reaping = [m.reaping for loop, m in self.loops.items() if loop is here and m.reaping is not None]
+        await asyncio.gather(*reaping, return_exceptions=True)
 
 
 _pool: _Pool | None = None
@@ -508,7 +573,8 @@ async def start(cfg: SandboxSettings | None = None, *, prewarm: Sequence[str] = 
 
     `prewarm` names modules (dotted names) each child imports as it starts, before it is ready, so the first call
     does not pay for them (the worker names the pipeline's parsing module). With it, the children start at once, in
-    the background; without it they start on first use. A module that cannot be imported is skipped."""
+    the background (unless the settings say `lazy`); without it they start on first use. A module that cannot be
+    imported is skipped."""
     global _pool
     names = tuple(prewarm)
     for name in names:
@@ -517,7 +583,7 @@ async def start(cfg: SandboxSettings | None = None, *, prewarm: Sequence[str] = 
     if _pool is not None:
         await stop()
     _pool = _Pool(cfg or sandbox_settings(), names)
-    if names:
+    if names and not _pool.cfg.lazy:
         _pool._slots()  # starts the children for this loop now
 
 

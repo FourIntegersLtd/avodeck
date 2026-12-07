@@ -275,17 +275,20 @@ class SandboxSettings:
     """The parser sandbox (`app.core.sandbox`): child processes that run PDF and image parsing. `pool_size` children,
     each recycled after `recycle_after` tasks (its replacement is started in the background first); a call is killed
     after `timeout_seconds`; a child may not grow past
-    `memory_bytes` of address space."""
+    `memory_bytes` of address space. Demo mode, for a service that sits idle: `lazy` starts no child until a call
+    needs one (even with prewarm), and `idle_seconds` above 0 ends every child after that long with no call."""
 
     pool_size: int = field(default_factory=lambda: min(4, max(2, os.cpu_count() or 2)))
     timeout_seconds: float = 120.0
     memory_bytes: int = 3 * 1024 * 1024 * 1024
     recycle_after: int = 500
+    lazy: bool = False
+    idle_seconds: float = 0.0
 
 
 def sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
     """`SANDBOX_POOL_SIZE` (the CPU count, at least 2, at most 4), `SANDBOX_TIMEOUT_SECONDS` (120),
-    `SANDBOX_MEMORY_MB` (3072), `SANDBOX_RECYCLE_AFTER` (500)."""
+    `SANDBOX_MEMORY_MB` (3072), `SANDBOX_RECYCLE_AFTER` (500), `SANDBOX_LAZY` (off), `SANDBOX_IDLE_SECONDS` (0, off)."""
     source = os.environ if env is None else env
     d = SandboxSettings()
     return SandboxSettings(
@@ -293,6 +296,8 @@ def sandbox_settings(env: Mapping[str, str] | None = None) -> SandboxSettings:
         timeout_seconds=env_float(source, "SANDBOX_TIMEOUT_SECONDS", d.timeout_seconds, minimum=0.1),
         memory_bytes=env_int(source, "SANDBOX_MEMORY_MB", d.memory_bytes // (1024 * 1024), minimum=64) * 1024 * 1024,
         recycle_after=env_int(source, "SANDBOX_RECYCLE_AFTER", d.recycle_after, minimum=1),
+        lazy=env_bool(source, "SANDBOX_LAZY"),
+        idle_seconds=env_float(source, "SANDBOX_IDLE_SECONDS", d.idle_seconds, minimum=0.0),
     )
 
 
