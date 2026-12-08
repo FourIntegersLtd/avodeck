@@ -142,7 +142,9 @@ def test_contents_gives_the_page_where_each_heading_is() -> None:
     reader = PdfReader(io.BytesIO(_build()))
     texts = _texts(reader)
     assert "Contents" in texts[1]
-    contents = texts[1].splitlines()  # pypdf prints a row's dots and page number just before its words
+    # pypdf prints a row's dots and page number just before its words: on the line above (pypdf 6) or at the
+    # start of the same line (pypdf 7).
+    contents = texts[1].splitlines()
     for heading, row in (
         ("1. First part", "First part"),
         ("Appendix A Pages with no entries", "Appendix A"),
@@ -150,7 +152,8 @@ def test_contents_gives_the_page_where_each_heading_is() -> None:
         ("Appendix C Pictures of the pages", "Appendix C"),
     ):
         at = next(i for i, ln in enumerate(contents) if row in ln)
-        listed = int(re.search(r"(\d+)\s*$", contents[at - 1]).group(1))  # type: ignore[union-attr]
+        before = contents[at].split(heading)[0].strip() or contents[at - 1]
+        listed = int(re.search(r"(\d+)\s*$", before).group(1))  # type: ignore[union-attr]
         probe = heading.replace("  ", " ")
         found = next(i for i in range(2, len(texts)) if probe in " ".join(texts[i].split()))
         assert listed == found + 1, heading
