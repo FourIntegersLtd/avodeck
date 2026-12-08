@@ -1,10 +1,12 @@
 """The `score_focus` job: sorts each record entry into a pile for the case's confirmed focus (decision 0039).
 
-It runs only while the `focus_filter` flag is on and the case has a confirmed focus version, and scores the newest
-version. It opens each page's words in the worker, scores the page's entries with `pipeline/focus.py`, and stores
-band, score and word ids per entry; the words are dropped as soon as the page is scored and are never logged. The
-embedding signal (a page close to an issue is `possible`) is used only when the embedder answers and the stored page
-vectors come from the same model; otherwise the words alone decide.
+It runs only while focused review is on for the case (the `focus_filter` flag AND the expert's choice, read with
+`on_for_case`) and the case has a confirmed focus version, and scores the newest version. Switching a case off writes
+and deletes nothing here: the rows stay, and the job does nothing until it is on again. It opens each page's words in
+the worker, scores the page's entries with `pipeline/focus.py`, and stores band, score and word ids per entry; the
+words are dropped as soon as the page is scored and are never logged. The embedding signal (a page close to an issue
+is `possible`) is used only when the embedder answers and the stored page vectors come from the same model;
+otherwise the words alone decide.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus) and by `queue_scoring` when a
 bundle finishes, or entries are split, and the case already has a confirmed focus. One job waits per case: queueing
@@ -22,12 +24,12 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core import flags
 from app.core.ai import embed, pii
 from app.core.contracts.focus import (
     accepted_terms,
     current_focus_version,
     focus_index_date,
+    on_for_case,
     queue_focus_scoring,
 )
 from app.core.jobs import JobContext
@@ -37,27 +39,27 @@ from app.features.pipeline.wiring import PipelineServices, current, registry
 log = logging.getLogger(__name__)
 
 SCORE_FOCUS = "score_focus"
-FLAG = "focus_filter"
 PAGES_PER_TRANSACTION = 20
 
 
 async def enqueue_focus_scoring(
     conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID
 ) -> uuid.UUID | None:
-    """Queues scoring for a case's focus; None while the `focus_filter` flag is off. The job scores the newest
+    """Queues scoring for a case's focus; None while focused review is off for the case
+    (the flag or the expert's choice). The job scores the newest
     confirmed version, so a version confirmed after this call is scored too. Used by the setup slice when the expert
     confirms the issues, on the caller's connection."""
-    if not await flags.is_enabled(conn, FLAG):
+    if not await on_for_case(conn, case_id):
         return None
     return await queue_focus_scoring(conn, case_id, registry())
 
 
 async def queue_scoring(ctx: JobContext) -> None:
-    """Called when a bundle finishes: queues scoring if the flag is on and the case has a confirmed focus. A failure
-    here never fails the bundle; only the case id and the kind of error are logged."""
+    """Called when a bundle finishes: queues scoring if focused review is on for the case and it has a confirmed
+    focus. A failure here never fails the bundle; only the case id and the kind of error are logged."""
     try:
         async with ctx.transaction() as conn:
-            if not await flags.is_enabled(conn, FLAG) or await current_focus_version(conn, ctx.case_id) is None:
+            if not await on_for_case(conn, ctx.case_id) or await current_focus_version(conn, ctx.case_id) is None:
                 return
             await queue_focus_scoring(conn, ctx.case_id, registry())
     except Exception as exc:
@@ -67,7 +69,7 @@ async def queue_scoring(ctx: JobContext) -> None:
 async def score_focus(ctx: JobContext) -> None:
     services = current()
     async with ctx.transaction() as conn:
-        if not await flags.is_enabled(conn, FLAG):
+        if not await on_for_case(conn, ctx.case_id):
             return
         version = await current_focus_version(conn, ctx.case_id)
         if version is None:

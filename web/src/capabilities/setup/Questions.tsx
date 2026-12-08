@@ -5,12 +5,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
-import { useFlag } from "../../foundation/lib/flags";
+import { useFocusChoice } from "../../foundation/lib/focus";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Checkbox, LinkButton, PageViewer, LoadError, Loading, Notice, QChip, StaleChoice, TextLink, useBusy } from "../../foundation/ui";
 import { TextField } from "../../foundation/ui";
+import { FocusSwitch } from "./FocusSwitch";
 import { NoteView, Select, TextArea, versionTag, type Option } from "./shared";
 
 type QuestionItem = Schemas["QuestionOut"];
@@ -51,7 +52,9 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
     const pane = el?.closest<HTMLElement>("[data-letter-pane]");
     if (el && pane) pane.scrollTo?.({ top: el.offsetTop - pane.offsetTop, behavior: "smooth" });
   };
-  const issuesNext = useFlag("focus_filter");
+  // The Issues step follows only while focused review is on for the case: the staff flag and the expert's choice, as the server says.
+  const choice = useFocusChoice(caseId);
+  const issuesNext = choice.data?.on === true;
   const empty = total === 0 && !asked.reading && !asked.read_failed;
 
   const confirmAll = async () => {
@@ -97,6 +100,7 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
         </div>
         {total > 0 && <strong className="av-setup-count">{t("setup.questions.progress", { done, total })}</strong>}
       </div>
+      <FocusSwitch caseId={caseId} choice={choice} />
       {asked.warnings.map((key) => (
         <Notice key={key} tone="warning">
           <p>{t(key)}</p>

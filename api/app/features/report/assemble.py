@@ -42,7 +42,6 @@ CHRONOLOGY = "chronology"
 DOCUMENTS_LIST = "documents_list"
 REFERENCES = "references"
 REVIEW_SCOPE = "review_scope"
-FOCUS_FLAG = "focus_filter"
 GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS_LIST, REVIEW_SCOPE})
 SECTION_PURPOSE = "report_section_text"
 PARAGRAPH_PURPOSE = "report_paragraph"
@@ -402,13 +401,11 @@ async def assemble(
 
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
-    """The confirmed focus version the "What I reviewed" appendix is about: only with the `focus_filter` flag on for
-    the case's NAMED EXPERT (their own flag, their organisations', the cell's or global, whoever asks and in the
-    worker alike, migration 0612) and a confirmed version (decision 0039); otherwise None and the report is as it
-    always was, whatever an earlier build stored."""
-    cur = await conn.execute("select app.case_expert_flag(%s, %s)", (case_id, FOCUS_FLAG))
-    row = await cur.fetchone()
-    if not (row and row[0]):
+    """The confirmed focus version the "What I reviewed" appendix is about: only while focused review is on for the
+    CASE (`focus.on_for_case`: the `focus_filter` flag for the case's NAMED EXPERT and the expert's choice, the case's
+    own or else their account default, whoever asks and in the worker alike) and a confirmed version exists
+    (decision 0039); otherwise None and the report is as it always was, whatever an earlier build stored."""
+    if not await focus.on_for_case(conn, case_id):
         return None
     return await focus.current_focus_version(conn, case_id)
 

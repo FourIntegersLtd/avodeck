@@ -90,6 +90,9 @@ export interface ReaderOpts {
   secondReading?: Schemas["SecondReadingOut"];
   /** The feature flags this person has (default: none on). `"error"` makes the flags request fail. */
   flags?: Record<string, boolean> | "error";
+  /** What the server says about focused review for the case (`GET /focus-choice`). Default: on when the staff flag
+   * `focus_filter` is in `flags` (the case's own choice on), else off. */
+  focusChoice?: Partial<Schemas["FocusChoice"]>;
   /** The words the expert chose, as the groups list them (default none). */
   terms?: Array<{ id: string; term: string }>;
   /** Holds the answer to "I've read this" for an entry until it is called (to test the screen while it waits). */
@@ -143,6 +146,11 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   signedIn({ pack });
   server.use(
     http.get("/v1/feature-flags", () => (opts.flags === "error" ? apiError(500, "internal") : json({ flags: opts.flags ?? {} }))),
+    http.get(`${c}/focus-choice`, () => {
+      const flagOn = typeof opts.flags === "object" && opts.flags.focus_filter === true;
+      const base = { available: flagOn, case_choice: flagOn ? true : null, account_default: false, on: flagOn, set_by: null, set_at: null };
+      return json({ ...base, ...opts.focusChoice });
+    }),
     http.get(c, () => json(theCase())),
     http.post(`${c}/pages/:n/second-reading`, ({ params, request }) => {
       api.secondReadingAsks.push({ page: Number(params.n), query: new URL(request.url).search });

@@ -41,7 +41,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `conflict_answer_history` | C | Database trigger on `conflict_answers` (no direct writes) | One per answer given or changed | Append only; same answer again adds nothing | Case deletion |
 | `conflict_declarations` | C | Named expert | Many; latest is current | Append only | Case deletion |
 | `case_withdrawals` | C | Named expert (step-up) | One per case | Append only | Case deletion |
-| `questions` | C | Named expert | Many per instruction version | Locked with the set (answer parts and expertise source too); reopened by new instructions before serving | Case deletion |
+| `questions` | C | Named expert | Many per instruction version | Each confirmed question remembers the issue it gave (`seeded_issue_id`). Locked with the set (answer parts and expertise source too); reopened by new instructions before serving | Case deletion |
 | `assumptions` | C | Named expert | Many | Lock and reopen with the question set | Case deletion |
 | `instruction_extractions` | C | Worker (`extract_questions`) | One per letter version | Append only; counts only | Case deletion |
 | `prefill_suggestions` | C | Worker (T-04); named expert or assistant decide | Many per letter version | Decided once (accepted/dismissed); never applied by the server | Case deletion |
@@ -78,7 +78,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `missing_items` | A | Worker suggests; named expert or assistant updates | Many | State machine | Case deletion |
 | `record_gaps` | A | Worker; named expert confirms | Many | Recalculated when records are appended | Case deletion |
 | `record_entries` | A | Worker (`extract_entries`, `retry_unread_pages`, T-07b) | Many per page | Replaced when the page is read again | Belongs to the bundle, not the case (ADR 0034) |
-| `entry_focus_scores` | A | Worker (`score_focus`, only with flag `focus_filter`) | One per entry and focus version | Rewritten when the entry is scored again; nothing is hidden by it | Ids and numbers only; goes with its entry and with the case (purge order 9012) |
+| `entry_focus_scores` | A | Worker (`score_focus`, only while focused review is on for the case: flag `focus_filter` and the expert's choice) | One per entry and focus version | Rewritten when the entry is scored again; switching the case off deletes none; nothing is hidden by it | Ids and numbers only; goes with its entry and with the case (purge order 9012) |
 | `focus_spot_checks` | B | Named expert (`focus.spot_check`) draws and answers | One per case and focus version | An answer is never changed; a drawn entry that is gone or whose page is set aside and has no answer is replaced from the same pile (or the draw shrinks only when the pile has no other live entry, and grows back to the sample size when entries can be read again), so the expert can always finish; the database refuses a change that drops an unanswered readable entry or adds an entry that is not this case's or is in another pile (0234); the view says `intended_size` and `drawn_size` so a short check is visible; a new focus version gets a new draw | Ids and answers only; goes with the case (purge order 9013) |
 | `instructing_party_requests` | A | Named expert or assistant drafts; named expert sends | Many | Sent ones never edited (append only, hash-chained) | Case deletion |
 | `pipeline_job_retries` | A | Database function only (`app.requeue_failed_job`, migration 0144); no role reads it | One per failed job a person has retried | Count only goes up; capped at 5 | With the job |
@@ -103,7 +103,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `opinion_lint_checks` | E | Named expert's lint request | One per opinion | Replaced on each lint request; stale once the text is saved again | Deleted with its opinion |
 | `report_versions` | F (table and lock trigger: Foundation) | Named expert builds, signs, serves | Many per case | Locked after signing (database refuses changes, 409 `locked`); withdrawn never deleted | Case deletion only |
 | `report_snapshots` | F | System at signing (F; G for a supplementary report or answers) | Several per signed version | Never change | Case deletion |
-| `report_paragraphs` | F | System at build (includes the generated `review_scope` appendix when the focus is confirmed, flag `focus_filter`) | Many | Locked with the version | Case deletion |
+| `report_paragraphs` | F | System at build (includes the generated `review_scope` appendix when the focus is confirmed and focused review is on for the case: flag `focus_filter` and the expert's choice) | Many | Locked with the version | Case deletion |
 | `citations` | F | System at build from opinions | Many | Snapshot of the fact; "changed since cited" check | Case deletion |
 | `report_servings` | F | Named expert | One per recipient | Never edited; corrections are new rows | Case deletion |
 | `final_check_runs` | F | System | Many | Append only; with a confirmed focus the results hold `review_scope_stated` and `spot_check_done` in place of `all_pages_read` | Case deletion |
@@ -161,7 +161,8 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `case_purge_marks` | Foundation | The purge function only (`app.purge_case_rows`) | One per case while it is purged | Written and removed inside the purge's own transaction; closed to the app roles | Gone when the purge ends |
 | `transcripts` | Foundation (dictation kit) | The speaker | Many | Kept only if the expert keeps them | Case deletion |
 | `may_matter` | G | Worker; named expert marks seen | Many | Seen state only | Case deletion |
-| `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Flag `focus_filter` | Case deletion |
+| `focus_issues` | 0 (C fills it) | Named expert; worker suggests from the letter; each confirmed question also gives one while focused review is on (never twice for the same words, a removed one stays removed) | Many per case | suggested → confirmed / edited / removed; letter words kept beside any edit. Flag `focus_filter` and the expert's choice | Case deletion |
 | `focus_terms` | 0 (C fills it) | Named expert; the model may suggest (flag `focus_ai_terms`) | Many per issue | suggested → accepted / removed; only accepted words are used | Case deletion |
 | `focus_settings` | C (0391) | Named expert (`focus/index-date`) | One per case | Set or cleared; a change waits for the next confirm, then it is in the new version | Case deletion |
+| `focus_case_choices` | Foundation (0087; C writes it) | Named expert (`question.confirm`) | One per case | Switched on or off, any time; no row means the expert's account default, then off. A switch never deletes a focus version | Case deletion (purge order, 9016) |
 | `focus_versions` | 0 (C writes it) | Named expert (`focus/confirm`) | One per confirmation | Append only; a new version for every change; earlier versions kept for the report | Case deletion |

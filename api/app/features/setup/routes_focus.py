@@ -19,26 +19,34 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, Request, Response
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
 from app.core import audit, flags
 from app.core.ai.kit import InvalidOutput
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.case_identity import identity_for
-from app.core.contracts.focus import queue_focus_scoring, scoring_status
+from app.core.contracts.focus import (
+    SCORE_FOCUS,
+    case_focus,
+    queue_focus_scoring,
+    require_focus_on,
+    scoring_status,
+    set_case_choice,
+)
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
+from app.core.jobs import registry
 from app.features.setup import ai_tasks, focus, services
 from app.features.setup.common import not_found
 from app.features.setup.router import router
 from app.features.setup.routes_case import Crypto, ViewContent, _pack, conflict
 from app.features.setup.routes_questions import _latest
 
-FOCUS = "focus_filter"
 FOCUS_AI = "focus_ai_terms"
 Confirm = Annotated[CaseAccess, Depends(require_case_access("question.confirm"))]
-# The flag is checked after the person's access (a person without the role is told 403, not 404 about the flag).
-On = Annotated[None, Depends(flags.require_flag(FOCUS))]
+# Focused review being on for the case (the staff flag AND the expert's choice, decision 0039) is checked after the
+# person's access (a person without the role is told 403, not 404 about it).
+On = Annotated[None, Depends(require_focus_on)]
 AiOn = Annotated[None, Depends(flags.require_flag(FOCUS_AI))]
 
 
@@ -320,13 +328,113 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: boo
     return snapshot
 
 
+class FocusChoiceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool = Field(description="Focus on the issues in this case: true to switch on, false to switch off.")
+
+
+class FocusChoiceOut(BaseModel):
+    available: bool = Field(description="The staff flag is on for the case's named expert, so the switch is shown.")
+    case_choice: bool | None = Field(description="The expert's choice for this case; none while none was made.")
+    account_default: bool = Field(description="The expert's default for their cases.")
+    on: bool = Field(description="Focused review is on for this case: the flag AND the choice.")
+    set_by: uuid.UUID | None
+    set_at: datetime | None
+
+
+async def _issues_awaited(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """A letter was read for its questions but its issues were never asked (read while focused review was off)."""
+    cur = await conn.execute("select app.setup_issues_awaited(%s)", (case_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def _queue_awaited_issues(conn: DbConn, case_id: uuid.UUID) -> None:
+    """Switched on: queue the reading job so it asks for the issues of letters already read. One job waits per case:
+    a job still queued reads the flag and the choice when it starts, so a second switch reuses it (the row is locked
+    until this request commits, so a worker's claim waits and then sees the choice). A running job may have decided
+    before the switch, so it does not count."""
+    if not await _issues_awaited(conn, case_id):
+        return
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"extract_questions:{case_id}",))
+    cur = await conn.execute("select app.lock_queued_job(%s, %s)", (case_id, "extract_questions"))
+    waiting = await cur.fetchone()
+    if waiting is None or waiting[0] is None:
+        await registry.enqueue(conn, case_id, "extract_questions")
+
+
+async def _reading_issues(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """The issues of a letter already read are being asked for: some are awaited and a reading job is under way."""
+    if not await _issues_awaited(conn, case_id):
+        return False
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = 'extract_questions'"
+        " and status in ('queued', 'running', 'paused'))",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def _scoring_wanted(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """A confirmed focus version exists and no scoring job is waiting, running or paused for the case."""
+    if await scoring_status(conn, case_id) == "none":
+        return False
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = %s"
+        " and status in ('queued', 'running', 'paused'))",
+        (case_id, SCORE_FOCUS),
+    )
+    row = await cur.fetchone()
+    return not bool(row and row[0])
+
+
+@router.put("/cases/{case_id}/focus-choice", response_model=FocusChoiceOut)
+async def put_focus_choice(
+    case_id: uuid.UUID, body: FocusChoiceIn, access: Confirm, request: Request, conn: DbConn
+) -> FocusChoiceOut:
+    """The named expert's choice of focused review for this case (decision 0039, amended). 404 while the staff flag is
+    off for them. Switching on queues the issues of letters already read; switching off deletes nothing. No step-up."""
+    if not (await case_focus(conn, case_id)).flag_on:
+        raise not_found()
+    # whether this is a real change from off to on is read from the stored choice under a lock held to the end of the
+    # request, so two simultaneous PUTs cannot both see "off"
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"focus_choice:{case_id}",))
+    was_on = (await case_focus(conn, case_id)).on
+    found = await set_case_choice(conn, case_id, body.enabled)
+    if found is None:
+        raise not_found()
+    await audit.record(conn, action="focus.choice_changed", target=f"focus_choice:{case_id}", case_id=case_id)
+    if found.on:
+        # questions confirmed while it was off give their issues now; the letter pass still owed is queued after, so
+        # it finds them already there
+        await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
+        await _queue_awaited_issues(conn, case_id)
+        # records read while it was off were not scored (the bundle-finish hook is skipped while off) though the status
+        # may still read ready; scores are rewritten when an entry is scored again, so a confirmed version is scored
+        # in full now, unless that job is already waiting or running
+        if not was_on and await _scoring_wanted(conn, case_id):
+            await queue_focus_scoring(conn, case_id)
+    return FocusChoiceOut(
+        available=found.flag_on,
+        case_choice=found.case_choice,
+        account_default=found.account_default,
+        on=found.on,
+        set_by=found.set_by,
+        set_at=found.set_at,
+    )
+
+
 @router.get("/cases/{case_id}/focus", response_model=FocusOut)
 async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: Request, conn: DbConn) -> FocusOut:
     pack = await _pack(request, conn, case_id)
     latest = await _latest(conn, case_id)
     last = await _last_version(conn, case_id)
     unread = bool(latest and latest["unread"])
-    reading = unread and not bool(latest and (latest["failed"] or latest["blocked"]))
+    reading = (unread and not bool(latest and (latest["failed"] or latest["blocked"]))) or await _reading_issues(
+        conn, case_id
+    )
     snapshot = await _snapshot(conn, case_id, pack, preview=True)
     return FocusOut(
         index_date=await _index_date(conn, case_id),

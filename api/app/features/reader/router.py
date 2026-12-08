@@ -16,13 +16,14 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, Query, Request, Response
 from PIL import Image
 
-from app.core import audit, flags
+from app.core import audit
 from app.core.ai import provenance
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts import served
 from app.core.contracts.document_words import Correction, apply_corrections
 from app.core.contracts.document_words import box as word_box
 from app.core.contracts.fact_flags import POINTS, RECHECK
+from app.core.contracts.focus import on_for_case
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
 from app.core.contracts.reading import blind_read, require_page_read
 from app.core.crypto import CaseCrypto
@@ -206,7 +207,7 @@ async def page_image(
     path = r["image_path"]
     key = await crypto.key(conn, case_id)
     page_id = r["id"]
-    track_sight = size == "page" and await flags.is_enabled(conn, "focus_filter")  # only the focused review needs it
+    track_sight = size == "page" and await on_for_case(conn, case_id)  # only focused review (flag and choice) needs it
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
     try:
         sealed = await storage.get(path)

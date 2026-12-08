@@ -64,6 +64,17 @@ def focus_on(admin: psycopg.Connection) -> Iterator[None]:
         admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
 
 
+def choose(admin: psycopg.Connection, case_id: uuid.UUID, enabled: bool | None = True) -> None:
+    """The expert's own choice for the case (beneath the flag): on by default in these tests; None leaves it unmade."""
+    admin.execute("delete from app.focus_case_choices where case_id = %s", (case_id,))
+    if enabled is not None:
+        admin.execute(
+            "insert into app.focus_case_choices (case_id, enabled, set_by)"
+            " values (%s, %s, (select named_expert_id from app.cases where id = %s))",
+            (case_id, enabled, case_id),
+        )
+
+
 def snapshot(*words: str) -> dict[str, Any]:
     issue = str(uuid.uuid4())
     return {
@@ -160,6 +171,7 @@ def open_harness(
 ) -> Any:
     expert = seed.person()
     case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
+    choose(admin, case_id)
     return harness(
         admin=admin,
         api_db=api_db,
@@ -402,6 +414,124 @@ async def test_nothing_is_queued_while_the_flag_is_off(
         assert h.job_ids() == []
 
 
+# The expert's choice, beneath the flag (decision 0039, amended) -----------------------------------------
+
+
+async def test_the_job_writes_nothing_while_the_flag_is_off_even_with_the_choice_on(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        choose(admin, h.case_id, True)
+        await Rows(admin, seed, h).entry("chest pain")
+        add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
+        await run(h)
+        assert stored(admin, h.case_id) == {}
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_a_queued_job_does_nothing_and_finishes_cleanly_when_the_choice_is_off(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        await Rows(admin, seed, h).entry("chest pain")
+        add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
+        choose(admin, h.case_id, False)
+        await run(h)  # asserts every job is done
+        assert stored(admin, h.case_id) == {}
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_the_account_default_decides_when_the_case_has_no_choice_of_its_own(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        choose(admin, h.case_id, None)
+        await Rows(admin, seed, h).entry("chest pain")
+        add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
+        await run(h)
+        assert stored(admin, h.case_id) == {}  # the default is off
+        admin.execute("update app.people set focus_review_default = true where id = %s", (h.expert,))
+        await run(h)
+        assert len(stored(admin, h.case_id)) == 1  # the worker reads the expert's default too
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_switching_a_case_off_deletes_no_scores_and_switching_on_again_scores_the_newest_version(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        await Rows(admin, seed, h).entry("chest pain")
+        first = add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
+        await run(h)
+        before = stored(admin, h.case_id, first)
+        assert len(before) == 1
+        choose(admin, h.case_id, False)
+        second = add_focus_version(admin, h.case_id, 2, h.expert, snapshot("chest pain"))
+        await run(h)  # a job that runs while it is off scores nothing new and removes nothing
+        assert stored(admin, h.case_id) == before
+        choose(admin, h.case_id, True)
+        await run(h)
+        assert len(stored(admin, h.case_id, second)) == 1
+        assert stored(admin, h.case_id, first) == before
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_nothing_is_queued_when_the_choice_is_off(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        version = add_focus_version(admin, h.case_id, 1, h.expert, snapshot("zebra"))
+        choose(admin, h.case_id, False)
+        async with api_db.request(scope_for(h.expert)) as conn:
+            assert await focus_job.enqueue_focus_scoring(conn, h.case_id, version) is None
+        assert h.job_ids() == []
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_a_bundle_queues_no_scoring_when_the_choice_is_off(
+    tmp_path: Any,
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    document, bedrock = bundle_for(None)
+    async with await opened(tmp_path, bedrock, admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        choose(admin, h.case_id, False)
+        add_focus_version(admin, h.case_id, 1, h.expert, snapshot("seen"))
+        await h.upload(document)
+        assert set((await h.drain()).values()) == {"done"}
+        kinds = [r[0] for r in admin.execute("select kind from app.jobs where case_id = %s", (h.case_id,))]
+        assert "score_focus" not in kinds
+
+
 def bundle_for(h: Any) -> Any:
     pack = default_library().combine(*LAUNCH.codes)
     document = text_pdf([["Seen on 12/03/2024", "by the nurse", "blood pressure fine"]])
@@ -421,6 +551,7 @@ async def test_finishing_a_bundle_scores_its_entries_when_the_case_has_a_confirm
 ) -> None:
     document, bedrock = bundle_for(None)
     async with await opened(tmp_path, bedrock, admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        choose(admin, h.case_id)
         add_focus_version(admin, h.case_id, 1, h.expert, snapshot("seen"))
         await h.upload(document)
         assert set((await h.drain()).values()) == {"done"}
@@ -442,6 +573,7 @@ async def test_a_bundle_with_no_confirmed_focus_queues_no_scoring(
 ) -> None:
     document, bedrock = bundle_for(None)
     async with await opened(tmp_path, bedrock, admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        choose(admin, h.case_id)
         await h.upload(document)
         assert set((await h.drain()).values()) == {"done"}
         kinds = [r[0] for r in admin.execute("select kind from app.jobs where case_id = %s", (h.case_id,))]
@@ -462,6 +594,7 @@ async def test_a_failure_to_queue_scoring_never_fails_the_bundle_and_logs_no_tex
 ) -> None:
     document, bedrock = bundle_for(None)
     async with await opened(tmp_path, bedrock, admin, api_db, worker_dsn, auth_env, seed, storage) as h:
+        choose(admin, h.case_id)
         add_focus_version(admin, h.case_id, 1, h.expert, snapshot("seen"))
         real = h.registry.enqueue
 

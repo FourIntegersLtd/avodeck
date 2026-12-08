@@ -24,7 +24,7 @@ from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
-from tests.fixtures.report.focus import confirm_focus, draw_sample, read_via_entry
+from tests.fixtures.report.focus import confirm_focus, draw_sample, read_via_entry, set_choice
 from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready, store_signature
 from tests.support.ai import CELL_ENV, cell
 from tests.support.db import ClientFor
@@ -435,7 +435,9 @@ def focus_with_origins(
     admin: psycopg.Connection, world: World, version: int, origins: dict[str, str | None]
 ) -> uuid.UUID:
     """A confirmed focus version, one issue with a word for each (word, origin); origin None leaves the key out, as a
-    version confirmed before origins were written does."""
+    version confirmed before origins were written does. The expert's choice for the case is on, as it is for an
+    expert who confirmed their issues with focused review switched on."""
+    set_choice(admin, world.case, world.expert, True)
     issue = str(uuid.uuid4())
     terms = []
     for word, origin in origins.items():

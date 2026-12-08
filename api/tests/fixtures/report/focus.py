@@ -19,7 +19,10 @@ from tests.support.focus import add_focus_issue, add_focus_term, add_focus_versi
 def confirm_focus(
     admin: psycopg.Connection, case: uuid.UUID, expert: uuid.UUID, *, words: Sequence[str] = ("ferritin", "Hb")
 ) -> uuid.UUID:
-    """One confirmed issue with its words, as version 1; returns the version's id."""
+    """One confirmed issue with its words, as version 1; returns the version's id. The expert's choice for the case is
+    on, as it is for an expert who switched focused review on and confirmed their issues: the tests of the choice
+    itself set it by hand after this."""
+    set_choice(admin, case, expert, True)
     issue = add_focus_issue(admin, case, number=1, text="Whether the result was acted on", status="confirmed")
     terms = [(add_focus_term(admin, case, issue, word, origin="expert", topic=None), word) for word in words]
     snapshot = {
@@ -27,6 +30,15 @@ def confirm_focus(
         "terms": [{"id": str(t), "issue_id": str(issue), "term": word, "pack_topic_key": None} for t, word in terms],
     }
     return add_focus_version(admin, case, 1, expert, snapshot)
+
+
+def set_choice(admin: psycopg.Connection, case: uuid.UUID, expert: uuid.UUID, enabled: bool) -> None:
+    """The named expert's own choice of focused review for the case (decision 0039, the amendment of 2026-11-18)."""
+    admin.execute(
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, %s, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (case, enabled, expert),
+    )
 
 
 def draw_sample(

@@ -22,14 +22,16 @@ from psycopg.errors import RaiseException
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.core import audit, flags
+from app.core import audit
 from app.core.auth.access import CaseAccess, require_case_access
+from app.core.contracts.focus import on_for_case
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.core.pdf import render_page, split_pages
+from app.features.setup import focus
 from app.features.setup.common import CODE, invalid, not_found
-from app.features.setup.jobs import FOCUS_FLAG, read_document, scan_verdict
+from app.features.setup.jobs import read_document, scan_verdict
 from app.features.setup.letter import short_title
 from app.features.setup.notes import NoteDraft, NoteItem, NoteTopic, draft
 from app.features.setup.router import router
@@ -180,15 +182,11 @@ async def _latest(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | None:
         return await cur.fetchone()
 
 
-async def _issues_failed(conn: DbConn, latest: dict[str, Any] | None) -> bool:
-    """The letters are read, but the case's latest reading job failed with the flag on: a letter may still wait for
+async def _issues_failed(conn: DbConn, case_id: uuid.UUID, latest: dict[str, Any] | None) -> bool:
+    """The letters are read, but the case's latest reading job failed with focused review on: a letter may wait for
     its issues. (The worker alone sees which step finished; a job that finds none to ask for simply ends.)"""
     return bool(
-        latest
-        and latest["read"]
-        and not latest["unread"]
-        and latest["failed"]
-        and await flags.is_enabled(conn, FOCUS_FLAG)
+        latest and latest["read"] and not latest["unread"] and latest["failed"] and await on_for_case(conn, case_id)
     )
 
 
@@ -220,7 +218,9 @@ async def list_questions(
     locked = bool(latest and latest["locked"])
     unread = bool(latest and latest["unread"])
     blocked = unread and bool(latest and latest["blocked"])
-    read_failed = (unread and not blocked and bool(latest and latest["failed"])) or await _issues_failed(conn, latest)
+    read_failed = (unread and not blocked and bool(latest and latest["failed"])) or await _issues_failed(
+        conn, case_id, latest
+    )
     reading = unread and not read_failed and not blocked
     reopened = bool(latest and latest["reopened"] and not locked)
     warnings = []
@@ -356,6 +356,8 @@ async def update_question(
             changes["answer_parts"] = (parts or None) if on else None
             changes["outside_expertise_source"] = "expert" if on else None
     await _update(conn, "questions", question_id, if_match, changes)
+    if changes.get("status") in ("confirmed", "edited"):  # a confirmed question is also offered as an issue
+        await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
     await audit.record(conn, action="question.changed", target=f"question:{question_id}", case_id=case_id)
     out = _question(await _row(conn, _Q, question_id, case_id))
     response.headers["etag"] = etag(out.version)
@@ -447,7 +449,7 @@ class Confirmed(BaseModel):
 
 
 @router.post("/cases/{case_id}/questions/confirm-all", response_model=Confirmed)
-async def confirm_all(case_id: uuid.UUID, access: Confirm, conn: DbConn) -> Confirmed:
+async def confirm_all(case_id: uuid.UUID, access: Confirm, request: Request, conn: DbConn) -> Confirmed:
     latest = await _latest(conn, case_id)
     if latest is None:
         raise conflict("There are no instructions yet.")
@@ -483,6 +485,7 @@ async def confirm_all(case_id: uuid.UUID, access: Confirm, conn: DbConn) -> Conf
         (latest["id"],),
     )
     await audit.record(conn, action="questions.locked", target=f"instruction_version:{latest['id']}", case_id=case_id)
+    await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))  # none still waiting
     return Confirmed(instruction_version_id=latest["id"], locked=True, questions=counts[0], assumptions=counts[1])
 
 
@@ -494,7 +497,7 @@ class ReadAgain(BaseModel):
 async def read_again(case_id: uuid.UUID, access: Upload, conn: DbConn) -> ReadAgain:
     """Queue the reading again after it failed; 409 while a reading is under way or nothing is left to read."""
     latest = await _latest(conn, case_id)
-    if latest is None or not (latest["unread"] or await _issues_failed(conn, latest)):
+    if latest is None or not (latest["unread"] or await _issues_failed(conn, case_id, latest)):
         raise conflict("Every letter has been read.")
     if not latest["failed"]:
         raise conflict("The letter is still being read.")

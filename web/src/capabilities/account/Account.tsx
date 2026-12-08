@@ -10,7 +10,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { hasScreen, screenPath } from "../../foundation/lib/screens";
 import { accountSections } from "../../foundation/lib/slots";
-import { BackLink, Button, Checkbox, LoadError, Loading, Notice, SectionIcon, TextField, TextLink, useBusy } from "../../foundation/ui";
+import { BackLink, Button, Checkbox, LoadError, Loading, Notice, SectionIcon, TextField, TextLink, ToggleSwitch, useBusy } from "../../foundation/ui";
 
 export function Account() {
   const { me } = useSession();
@@ -55,6 +55,7 @@ export function Account() {
       />
       <Organisations memberships={me.memberships} />
       <HowWeTellYou />
+      <FocusDefault />
       {accountSections().map(({ key, titleKey, component: Section }) => (
         <section key={key} aria-labelledby={`account-section-${key}`} className="av-card av-account-card">
           <h2 id={`account-section-${key}`}>{t(titleKey)}</h2>
@@ -326,6 +327,44 @@ function HowWeTellYou() {
           </fieldset>
         );
       })}
+    </section>
+  );
+}
+
+/** "Focus on the issues in this case": the person's own default for new cases (decision 0039, amended). It shows only
+ * while the staff flag is on for them; the server says so (`available`). Each case can still choose differently on its
+ * setup screen. Saving needs no step-up. */
+function FocusDefault() {
+  const found = useResource(() => unwrap(api.GET("/v1/me/focus-default")), [], { cache: "account/Account#FocusDefault:found" });
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!found.data?.available) return null;
+  const on = saved ?? found.data.enabled;
+  const change = async (next: boolean) => {
+    if (saving) return;
+    setFailed(null);
+    setSaving(true);
+    setSaved(next);
+    try {
+      await unwrap(api.PUT("/v1/me/focus-default", { body: { enabled: next } }));
+    } catch (err) {
+      setSaved(on);
+      setFailed(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <section aria-labelledby="focus-default" className="av-card av-account-card" aria-busy={saving ? "true" : undefined}>
+      <h2 id="focus-default">{t("account.focus.title")}</h2>
+      <p className="av-muted">{t("account.focus.intro")}</p>
+      {failed && (
+        <Notice tone="error">
+          <p>{failed}</p>
+        </Notice>
+      )}
+      <ToggleSwitch label={t("account.focus.switch")} checked={on} disabled={saving} onChange={(next) => void change(next)} />
     </section>
   );
 }

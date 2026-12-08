@@ -203,7 +203,9 @@ class Inputs:
     acknowledged: str | None
     court_track: str | None
     named_expert: uuid.UUID
-    focused: bool = False  # the review-scope checks replace `all_pages_read` (flag `focus_filter`, confirmed focus)
+    focused: bool = (
+        False  # the review-scope checks replace `all_pages_read` (focused review on for the case, confirmed focus)
+    )
     clips: dict[str, Any] = field(default_factory=dict)  # what the draft printed of clips (`report_builds.clips`)
     storage: CaseFileStorage | None = None  # to open the pictures again (`clips_resolve`)
 
@@ -423,8 +425,8 @@ async def _all_pages_read(i: Inputs, r: Result) -> Result:
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
     if any(p.section == REVIEW_SCOPE for p in i.paragraphs):
-        # The flag (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale and is
-        # sealed in the files, so the report is built again without it.
+        # Focused review (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale
+        # and is sealed in the files, so the report is built again without it.
         fixes.append(fix("S16", "build"))
     return r.counted(len(pages) - len(unread), "page", len(pages)).failing(fixes)
 

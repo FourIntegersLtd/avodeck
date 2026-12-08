@@ -11,6 +11,8 @@ const WORDS = {
   "new_case.checking_template": "Checking the report template…",
   "new_case.oral_hint": "You need to record oral instructions too. Write them in your own words.",
   "issues.title": "Issues in this case",
+  "issues.off": "You've switched off \"Focus on the issues in this case\". Switch it on again to see the issues. Nothing has been lost.",
+  "issues.off_back": "Back to what you've been asked",
   "issues.intro": "These are the issues in the letter, in its own words. We use them to put the records in order, so the ones that matter come first. Nothing is hidden. You can always read every page in page order.",
   "issues.number": "Issue {{number}}",
   "issues.confirmed": "Confirmed",

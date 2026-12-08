@@ -14,6 +14,8 @@ from collections.abc import Iterable
 
 from psycopg import AsyncConnection
 
+from app.core import audit
+from app.core.contracts.focus import on_for_case
 from app.core.packs import MergedPack
 
 MAX_WORD_LENGTH = 60  # the longest search word kept
@@ -108,3 +110,89 @@ async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: Me
         (issue_id, keep),
     )
     return len(await cur.fetchall())
+
+
+def same_words(wordings: Iterable[str | None], other: Iterable[str | None]) -> bool:
+    """Whether any wording on one side is a wording on the other: same words, whatever the case and spacing."""
+    mine = {" ".join(w.split()).casefold() for w in wordings if w}
+    return bool(mine & {" ".join(w.split()).casefold() for w in other if w})
+
+
+def stands_for(
+    wordings: Iterable[str | None], word_ids: Iterable[str], other: Iterable[str | None], other_ids: Iterable[str]
+) -> bool:
+    """Whether one issue or question already stands for a candidate: the same words after squashing, or every letter
+    word of the candidate is among the other's (it adds nothing). A candidate that only shares some words, or reaches
+    beyond the other, is not stood for: it is its own, and the expert decides."""
+    mine, theirs = set(word_ids), set(other_ids)
+    return same_words(wordings, other) or (bool(mine) and mine <= theirs)
+
+
+async def issue_standing_for(
+    conn: AsyncConnection, case_id: uuid.UUID, wordings: Iterable[str | None], word_ids: list[str]
+) -> uuid.UUID | None:
+    """The issue already on the case that stands for these words (see `stands_for`); removed ones count too, so an
+    issue the expert removed stays removed, but only for the same words or a span inside it. None when there is none."""
+    cur = await conn.execute(
+        "select id, text_verbatim, confirmed_text, source_word_ids from app.focus_issues where case_id = %s"
+        " order by number",
+        (case_id,),
+    )
+    wordings = list(wordings)
+    for issue_id, text, confirmed, ids in await cur.fetchall():
+        if stands_for(wordings, word_ids, (text, confirmed), ids or []):
+            return uuid.UUID(str(issue_id))
+    return None
+
+
+async def seed_issues_from_questions(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack) -> int:
+    """Each confirmed or edited question that has not given an issue yet gives one, or is tied to the issue that
+    already stands for its words (the letter pass found it, or the expert removed it). Only while focused review is
+    on for the case; returns how many issues were made. No model is asked and nothing is rewritten (rules 1, 2):
+
+    - A question in the letter's own words gives a suggested issue with the question's text and letter word ids.
+    - A question the expert reworded, or added by hand, has no letter span: it gives the expert's own wording as an
+      issue of origin `expert`, which the table starts confirmed, with the pack's words as for any issue the expert
+      types.
+
+    Nothing is deleted when a question changes later. No wording is logged (rule 6)."""
+    if not await on_for_case(conn, case_id):
+        return 0
+    cur = await conn.execute(
+        "select id, text_verbatim, confirmed_text, source_word_ids from app.questions"
+        " where case_id = %s and status in ('confirmed', 'edited') and seeded_issue_id is null order by number",
+        (case_id,),
+    )
+    waiting = await cur.fetchall()
+    if not waiting:
+        return 0
+    await lock_numbering(conn, case_id)
+    made = 0
+    for question_id, text, confirmed, ids in waiting:
+        ids = list(ids or [])
+        issue_id = await issue_standing_for(conn, case_id, (text, confirmed), ids)
+        if issue_id is None:
+            own = confirmed is not None or not ids  # reworded or added by hand: no letter span to cite
+            wording = confirmed if confirmed is not None else text
+            cur = await conn.execute(
+                "insert into app.focus_issues (case_id, number, text_verbatim, source_word_ids, origin, status)"
+                " values (%s, (select coalesce(max(number), 0) + 1 from app.focus_issues where case_id = %s),"
+                " %s, %s, %s, %s) returning id",
+                (
+                    case_id,
+                    case_id,
+                    wording,
+                    [] if own else ids,
+                    "expert" if own else "letter",
+                    "confirmed" if own else "suggested",
+                ),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            issue_id = row[0]
+            if own:
+                await add_pack_terms(conn, case_id, issue_id, pack, wording)
+            await audit.record(conn, action="focus.issue_changed", target=f"focus_issue:{issue_id}", case_id=case_id)
+            made += 1
+        await conn.execute("update app.questions set seeded_issue_id = %s where id = %s", (issue_id, question_id))
+    return made

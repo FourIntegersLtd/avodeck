@@ -1,4 +1,5 @@
-"""Slice B routes: focused review (decision 0039), behind the flag `focus_filter` (404 while it is off).
+"""Slice B routes: focused review (decision 0039), on only when the staff flag `focus_filter` is on and
+the expert's choice for the case is on (`core/contracts/focus.on_for_case`); 404 otherwise.
 
 The piles only order and name what is to be read: nothing is hidden, and reading an entry goes through the same read
 log as "Mark as read", so the blind-read gate on facts (rule 3) is exactly as it was. The responses carry ids, page
@@ -14,10 +15,9 @@ from fastapi import Depends, Query
 from psycopg.errors import CheckViolation
 
 from app.core.auth.access import CaseAccess, require_case_access
-from app.core.contracts.focus import EntryBands, accepted_terms, entry_bands, scoring_status
+from app.core.contracts.focus import EntryBands, accepted_terms, entry_bands, require_focus_on, scoring_status
 from app.core.contracts.pipeline import EntryPointMissing
 from app.core.errors import ApiError
-from app.core.flags import require_flag
 from app.core.http import CurrentScope, DbConn
 from app.features.reader import focus_spot_check, focus_words, repo
 from app.features.reader.focus_schemas import (
@@ -37,21 +37,23 @@ from app.features.reader.focus_schemas import (
 )
 from app.features.reader.router import router
 
-FLAG = "focus_filter"
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
 Read = Annotated[CaseAccess, Depends(require_case_access("page.read"))]
 SpotCheck = Annotated[CaseAccess, Depends(require_case_access("focus.spot_check"))]
-Flagged = [Depends(require_flag(FLAG))]
+# Declared after the access parameter, so the access check answers first (a refused person gets 403, an outsider
+# 404) and only someone allowed in meets the focus gate (404 while focused review is off for the case).
+On = Annotated[None, Depends(require_focus_on)]
 
 
 def _not_found() -> ApiError:
     return ApiError("not_found", "We couldn't find that.", 404)
 
 
-@router.get("/entries", response_model=PileList, dependencies=Flagged)
+@router.get("/entries", response_model=PileList)
 async def list_piles(
     case_id: uuid.UUID,
     access: View,
+    _on: On,
     conn: DbConn,
     scope: CurrentScope,
     pile: Pile | None = None,
@@ -131,9 +133,9 @@ async def _page_numbers(conn: DbConn, case_id: uuid.UUID, page_ids: set[uuid.UUI
     return {row[0]: row[1] for row in await cur.fetchall()}
 
 
-@router.post("/entries/{entry_id}/read", response_model=EntryReadOut, dependencies=Flagged)
+@router.post("/entries/{entry_id}/read", response_model=EntryReadOut)
 async def read_entry(
-    case_id: uuid.UUID, entry_id: uuid.UUID, body: EntryReadIn, access: Read, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, entry_id: uuid.UUID, body: EntryReadIn, access: Read, _on: On, conn: DbConn, scope: CurrentScope
 ) -> EntryReadOut:
     cur = await conn.execute(
         "select p.id, p.bundle_page_no, p.unreadable, p.image_path from app.record_entries e"
@@ -200,20 +202,18 @@ async def _current_draw(conn: DbConn, case_id: uuid.UUID, bands: EntryBands) -> 
     return await focus_spot_check.keep_drawable(conn, case_id, draw, none_pile)
 
 
-@router.get(
-    "/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True
-)
-async def read_spot_check(case_id: uuid.UUID, access: View, conn: DbConn, scope: CurrentScope) -> FocusSpotCheckOut:
+@router.get("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
+async def read_spot_check(
+    case_id: uuid.UUID, access: View, _on: On, conn: DbConn, scope: CurrentScope
+) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
     return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
 
 
-@router.post(
-    "/focus/spot-check", response_model=FocusSpotCheckOut, dependencies=Flagged, response_model_exclude_unset=True
-)
+@router.post("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
 async def draw_spot_check(
-    case_id: uuid.UUID, access: SpotCheck, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope
 ) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     if bands.focus_version_id is None or not bands.rows:
@@ -232,11 +232,16 @@ async def draw_spot_check(
 @router.put(
     "/focus/spot-check/answers/{entry_id}",
     response_model=SpotAnswerOut,
-    dependencies=Flagged,
     response_model_exclude_unset=True,
 )
 async def answer_spot_check(
-    case_id: uuid.UUID, entry_id: uuid.UUID, body: SpotAnswerIn, access: SpotCheck, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    body: SpotAnswerIn,
+    access: SpotCheck,
+    _on: On,
+    conn: DbConn,
+    scope: CurrentScope,
 ) -> SpotAnswerOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
@@ -259,9 +264,9 @@ async def answer_spot_check(
     return SpotAnswerOut(**view.model_dump(), offer_add_word=offer)
 
 
-@router.post("/focus/spot-check/add-word", response_model=AddWordOut, dependencies=Flagged)
+@router.post("/focus/spot-check/add-word", response_model=AddWordOut)
 async def add_word(
-    case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope
 ) -> AddWordOut:
     term = body.term.strip()
     if not term:

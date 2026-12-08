@@ -59,6 +59,11 @@ EXCUSED = {
     "f7b3c6bf883d1eec1b3e2d930fe114e685f2c5d8": "fix/upload-hardening: the audit assertion for a repeat claim arrived in this same commit (test_foundation_uploads.py, 7 lines) rather than one before it; it fails without the code beside it, history kept (no force push)",
     "71034143077e6c0093017c756cf9abbf2bab79b0": "docs/audit-15-background-processing: BG-11 and BG-16 test commits (2dc2cb9f, c550d053) were both made before their two feats, so each feat follows the other's tests; branch head tested as a whole, history kept (no force push)",
     "ff04f7edf9e07b36eb808b615c5ac59f6380b728": "docs/audit-15-background-processing: BG-11 and BG-16 test commits (2dc2cb9f, c550d053) were both made before their two feats, so each feat follows the other's tests; branch head tested as a whole, history kept (no force push)",
+    "0b514238e81bc0a6f013d420a0be8c5b59852fb9": "feat/focus-user-choice: migration 0087 at 0b514238 cannot be built from zero (it spliced the purge order before `case_subject_keys` exists); fixed in fd339be3, with test 38add328; the branch head was tested as a whole, history kept (no force push)",
+    "b1ef7a4a60c81d2dd4db20948160485f5cd26d71": "feat/focus-user-choice: built on top of migration 0087 as it was at 0b514238 (before fd339be3), so the database at this commit cannot be built; the branch head was tested as a whole, history kept (no force push)",
+    "e5df6e949aaa636373ab4c372cc3452049bab54d": "feat/focus-user-choice: built on top of migration 0087 as it was at 0b514238 (before fd339be3), so the database at this commit cannot be built; the branch head was tested as a whole, history kept (no force push)",
+    "3c8f5c6ee85cb7a7460dd93cda261689b36fadd1": "feat/focus-user-choice: its test commit 146af598 also holds the tests for the next commit (b4a97a2a), so they are not all green until then; branch head tested as a whole, history kept (no force push)",
+    "b4a97a2aa2e0ac1bc6d9142e9c615a352ab4b4f8": "feat/focus-user-choice: follows 3c8f5c6e rather than a test commit; its tests are in 146af598, two commits before; branch head tested as a whole, history kept (no force push)",
 }
 
 

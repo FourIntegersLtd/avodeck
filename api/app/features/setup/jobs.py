@@ -31,11 +31,11 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core import flags
 from app.core.ai import pii, provenance
 from app.core.ai.bedrock import ModelRequestRefused
 from app.core.ai.kit import InvalidOutput
 from app.core.contracts.case_identity import Identity, identity_for
+from app.core.contracts.focus import on_for_case
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext, registry
@@ -47,7 +47,6 @@ from app.features.setup.services import current
 
 logger = logging.getLogger("app.setup")
 
-FOCUS_FLAG = "focus_filter"
 PARTY_NAME = "party_name"
 PREFILL_VALUE = "prefill_value"
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -142,13 +141,19 @@ async def _case_pack(conn: AsyncConnection, case_id: uuid.UUID) -> MergedPack:
 
 # --- extract_questions ----------------------------------------------------------------------------------
 
+# The step that records a letter's issues pass as finished, followed by the letter's version number. The pass used to
+# be recorded as `save_issues_<n>` even when it did not run (focused review off), so those records say nothing; the
+# new name means only a pass that ran counts. Migration 0394 reads the same name (`app.setup_issues_awaited`).
+ISSUES_STEP = "save_focus_issues_"
+
 
 @registry.kind("extract_questions", interactive=True, changes_case=True)
 async def extract_questions(ctx: JobContext) -> None:
     async with ctx.transaction() as conn:
         letters = await unread_letters(conn, ctx.case_id)
-        # a letter read for questions whose issues were never asked (a job paused or failed on them)
-        if await flags.is_enabled(conn, FOCUS_FLAG):
+        # a letter read for questions whose issues were never asked (a job paused or failed on them, or the letter was
+        # read while focused review was off for the case and it has been switched on since)
+        if await on_for_case(conn, ctx.case_id):
             letters += await letters_awaiting_issues(conn, ctx.case_id)
     for version_id, version_no, prefix in letters:
         await _extract_one(ctx, version_id, version_no, prefix)
@@ -272,10 +277,8 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
         logger.info("T-06 refused %d suggestions on case %s", refused["questions"], ctx.case_id)
 
     async def save_issues(conn: AsyncConnection) -> None:
-        # the issues (T-06b, flag `focus_filter`) come after the questions are saved and in a step of their own: a
-        # refusal means no issues, and a pause stops the job with the questions already kept
-        if not await flags.is_enabled(conn, FOCUS_FLAG):
-            return
+        # the issues (T-06b, while focused review is on for the case) come after the questions are saved and in a step
+        # of their own: a refusal means no issues, and a pause stops the job with the questions already kept
         try:
             answer = await kit.run(
                 conn,
@@ -288,12 +291,20 @@ async def _extract_one(ctx: JobContext, version_id: uuid.UUID, version_no: int, 
             )
         except (InvalidOutput, ModelRequestRefused):
             logger.info("T-06b gave no issues on case %s", ctx.case_id)  # the answer or its reason is never printed
-            return
-        accepted, rejected = checked_items(letter, answer["issues"])
-        refused["issues"] = len(rejected)
-        await _save_issues(conn, ctx.case_id, [found for _, found in sorted(accepted, key=lambda a: a[1].start)])
+        else:
+            accepted, rejected = checked_items(letter, answer["issues"])
+            refused["issues"] = len(rejected)
+            await _save_issues(conn, ctx.case_id, [found for _, found in sorted(accepted, key=lambda a: a[1].start)])
+        # questions the expert confirmed while it was off, or before the flag came on, give their issues now (after
+        # the letter pass, so a question the letter pass found already is tied to that issue, not made twice)
+        await focus.seed_issues_from_questions(conn, ctx.case_id, pack)
 
-    await ctx.step(f"save_issues_{version_no}", save_issues)
+    # With focused review off the step is not run, so it is not recorded as finished: the letter stays among those
+    # `letters_awaiting_issues` returns, and switching the case on later leads to its issues (decision 0039).
+    async with ctx.transaction() as conn:
+        focused = await on_for_case(conn, ctx.case_id)
+    if focused:
+        await ctx.step(f"{ISSUES_STEP}{version_no}", save_issues)
     if refused["issues"]:
         logger.info("T-06b refused %d suggestions on case %s", refused["issues"], ctx.case_id)
 
@@ -307,9 +318,9 @@ async def letters_awaiting_issues(conn: AsyncConnection, case_id: uuid.UUID) -> 
         " and d.storage_path is not null and exists (select 1 from app.instruction_extractions e"
         " where e.instruction_version_id = v.id)"
         " and not exists (select 1 from app.job_steps s"
-        " where s.case_id = v.case_id and s.step = 'save_issues_' || v.version_no)"
+        " where s.case_id = v.case_id and s.step = %s || v.version_no)"
         " order by v.version_no",
-        (case_id,),
+        (case_id, ISSUES_STEP),
     )
     return [(r[0], int(r[1]), str(r[2])) for r in await cur.fetchall()]
 
@@ -318,17 +329,28 @@ async def _save_issues(conn: AsyncConnection, case_id: uuid.UUID, issues: list[F
     """Insert the issues not on the case yet as suggested. Their pack words are added when the expert confirms
     the issue or its wording (routes_focus), not here."""
     await focus.lock_numbering(conn, case_id)
-    known = await _known(conn, "focus_issues", case_id)
     number = await _next_number(conn, "focus_issues", case_id)
+    # a question the expert already confirmed has given its issue (or one that stands for it): the same words from
+    # the letter pass are not a second issue, whichever came first
+    cur = await conn.execute(
+        "select text_verbatim, confirmed_text, source_word_ids from app.questions"
+        " where case_id = %s and seeded_issue_id is not null",
+        (case_id,),
+    )
+    asked = await cur.fetchall()
     for found in issues:
-        if found.text in known:
+        if await focus.issue_standing_for(conn, case_id, (found.text,), found.word_ids):
+            continue
+        if any(
+            focus.stands_for((found.text,), found.word_ids, (text, confirmed), ids or [])
+            for text, confirmed, ids in asked
+        ):
             continue
         await conn.execute(
             "insert into app.focus_issues (case_id, number, text_verbatim, source_word_ids, origin, status)"
             " values (%s, %s, %s, %s, 'letter', 'suggested')",
             (case_id, number, found.text, found.word_ids),
         )
-        known.add(found.text)
         number += 1
 
 

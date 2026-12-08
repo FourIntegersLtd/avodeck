@@ -7,6 +7,7 @@ never takes a second connection (no hold-and-wait on a small pool) and a refused
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import AsyncIterator
 
@@ -22,6 +23,14 @@ from tests.support.files import build_app
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(autouse=True)
+def _well_inside_one_minute() -> None:
+    """The limit counts per clock minute: a test that crossed into the next one would start its count again."""
+    left = 60 - time.time() % 60
+    if left < 10:
+        time.sleep(left + 0.1)
 
 
 @pytest.fixture

@@ -6740,6 +6740,147 @@
         "title": "FlagOut",
         "type": "object"
       },
+      "FocusChoice": {
+        "properties": {
+          "account_default": {
+            "title": "Account Default",
+            "type": "boolean"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "case_choice": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Choice"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "set_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set At"
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By"
+          }
+        },
+        "required": [
+          "available",
+          "case_choice",
+          "account_default",
+          "on",
+          "set_by",
+          "set_at"
+        ],
+        "title": "FocusChoice",
+        "type": "object"
+      },
+      "FocusChoiceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "Focus on the issues in this case: true to switch on, false to switch off.",
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "FocusChoiceIn",
+        "type": "object"
+      },
+      "FocusChoiceOut": {
+        "properties": {
+          "account_default": {
+            "description": "The expert's default for their cases.",
+            "title": "Account Default",
+            "type": "boolean"
+          },
+          "available": {
+            "description": "The staff flag is on for the case's named expert, so the switch is shown.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "case_choice": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The expert's choice for this case; none while none was made.",
+            "title": "Case Choice"
+          },
+          "on": {
+            "description": "Focused review is on for this case: the flag AND the choice.",
+            "title": "On",
+            "type": "boolean"
+          },
+          "set_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set At"
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By"
+          }
+        },
+        "required": [
+          "available",
+          "case_choice",
+          "account_default",
+          "on",
+          "set_by",
+          "set_at"
+        ],
+        "title": "FocusChoiceOut",
+        "type": "object"
+      },
       "FocusConfirmedOut": {
         "properties": {
           "changed": {
@@ -6772,6 +6913,37 @@
           "scoring_queued"
         ],
         "title": "FocusConfirmedOut",
+        "type": "object"
+      },
+      "FocusDefault": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "enabled"
+        ],
+        "title": "FocusDefault",
+        "type": "object"
+      },
+      "FocusDefaultIn": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "FocusDefaultIn",
         "type": "object"
       },
       "FocusIssueOut": {
@@ -29478,6 +29650,121 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/focus-choice": {
+      "get": {
+        "operationId": "get_focus_choice_v1_cases__case_id__focus_choice_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusChoice"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Get Focus Choice",
+        "tags": [
+          "focus"
+        ]
+      },
+      "put": {
+        "description": "The named expert's choice of focused review for this case (decision 0039, amended). 404 while the staff flag is\noff for them. Switching on queues the issues of letters already read; switching off deletes nothing. No step-up.",
+        "operationId": "put_focus_choice_v1_cases__case_id__focus_choice_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FocusChoiceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusChoiceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Put Focus Choice",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/focus/confirm": {
       "post": {
         "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.\n\nConfirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap\nor another tab, then sees the version the first recorded and answers that nothing changed.",
@@ -43065,6 +43352,86 @@
         "summary": "Confirm Email Change",
         "tags": [
           "account"
+        ]
+      }
+    },
+    "/v1/me/focus-default": {
+      "get": {
+        "operationId": "get_focus_default_v1_me_focus_default_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusDefault"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Get Focus Default",
+        "tags": [
+          "focus"
+        ]
+      },
+      "put": {
+        "operationId": "put_focus_default_v1_me_focus_default_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FocusDefaultIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusDefault"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Put Focus Default",
+        "tags": [
+          "focus"
         ]
       }
     },
