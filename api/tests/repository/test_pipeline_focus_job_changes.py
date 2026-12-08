@@ -12,6 +12,7 @@ Pages and words are made up and carry no topic of the launch packs.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
@@ -234,11 +235,22 @@ class WatchingEmbedder(FixedEmbedder):
         self.open_during_call: list[int] = []
 
     def embed(self, texts: Sequence[Stripped]) -> list[tuple[float, ...]]:
-        row = self.admin.execute(
-            "select count(*) from pg_stat_activity where usename = 'app_worker' and state like 'idle in transaction%%'"
-        ).fetchone()
-        self.open_during_call.append(int(row[0]) if row else -1)
+        self.open_during_call.append(self._still_open())
         return super().embed(texts)
+
+    def _still_open(self) -> int:
+        """The queue's own short queries can be caught between statements, so give them up to two seconds to
+        finish. A transaction held by the job asking to embed cannot close until this returns."""
+        deadline = time.monotonic() + 2
+        while True:
+            row = self.admin.execute(
+                "select count(*) from pg_stat_activity"
+                " where usename = 'app_worker' and state like 'idle in transaction%%'"
+            ).fetchone()
+            count = int(row[0]) if row else -1
+            if count == 0 or time.monotonic() > deadline:
+                return count
+            time.sleep(0.05)
 
 
 @pytest.mark.usefixtures("focus_on")
