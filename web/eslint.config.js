@@ -33,7 +33,11 @@ export default tseslint.config(
     plugins: { react, "react-hooks": reactHooks },
     settings: { react: { version: "18.3" } },
     rules: {
-      ...reactHooks.configs.recommended.rules,
+      // The two hook rules of eslint-plugin-react-hooks 5. Version 7's recommended set adds the React Compiler rules
+      // (refs, set-state-in-effect, purity, immutability, globals), which flag 74 existing components; adopting them
+      // is its own change, not part of a dependency bump.
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
       // Threat model T13: record text is rendered as text, never as HTML.
       "react/no-danger": "error",
       "no-restricted-globals": ["error", ...RESTRICTED_GLOBALS],
