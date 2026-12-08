@@ -12,7 +12,7 @@ export function renderAt(path: string) {
   const user = userEvent.setup();
   const view = render(
     <AppProviders>
-      <RouterProvider router={router} />
+      <RouterProvider router={router} useTransitions={false} />
     </AppProviders>,
   );
   return { ...view, router, user };
