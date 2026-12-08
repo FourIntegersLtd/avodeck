@@ -3503,29 +3503,27 @@ transformers = ["accelerate (>=0.20.0,<2.0.0)", "huggingface_hub (>=0.20.0,<2.0.
 
 [[package]]
 name = "procrastinate"
-version = "3.12.0"
+version = "3.10.0"
 description = "Postgres-based distributed task processing library"
 optional = false
-python-versions = ">=3.11"
+python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "procrastinate-3.12.0-py3-none-any.whl", hash = "sha256:14c28c3d24bf77d4a15dfcd8053c7db4a671011eefab337e666ce69290d33932"},
-    {file = "procrastinate-3.12.0.tar.gz", hash = "sha256:7dc95c31fb5fa9e6d2d5d6dd9f94b54d069d7f788f6ac14f70d95348fd0ca2dc"},
+    {file = "procrastinate-3.10.0-py3-none-any.whl", hash = "sha256:949ad25b4377c30e03a9d0e053d15dfa47ef02b3f12ae8a7f3254686183c152c"},
+    {file = "procrastinate-3.10.0.tar.gz", hash = "sha256:3668da769088682abf91b8c760de467be1203218411872f1a26ac7515d4f980d"},
 ]
 
 [package.dependencies]
 asgiref = "*"
 attrs = "*"
-croniter = ">=6.1"
+croniter = "*"
 packaging = "*"
 psycopg = {version = "*", extras = ["pool"]}
 python-dateutil = "*"
 typing-extensions = "*"
-tzdata = "*"
 
 [package.extras]
 aiopg = ["aiopg", "psycopg2-binary"]
-alembic = ["alembic"]
 django = ["django (>=2.2)"]
 psycopg2 = ["psycopg2-binary"]
 sphinx = ["sphinx"]
@@ -6183,4 +6181,4 @@ test = ["pytest", "pytest-cov"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.13"
-content-hash = "ad40c08643f6ecea3ddb6d1b4b159e7f3d4ee5b579ee40fa84415de15c8c758f"
+content-hash = "e212dea9e5aa156a6d8855414f8a7ec0e8a3280ac0203ea459dd9b1a8967f082"
