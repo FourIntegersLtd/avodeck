@@ -40,6 +40,8 @@ class Entry(BaseModel):
     event_date: date | None
     available_at: date | None
     status: str
+    checked: bool
+    """The server's word on whether the expert has checked this (`verified` or `edited`)."""
     summary: str | None = None
     source: str | None = None
     has_finding: bool = False
@@ -113,6 +115,7 @@ def _entry(fact: repo.SeenFact, flagged: set[uuid.UUID] = frozenset(), pack: Any
         event_date=fact.event_date,
         available_at=fact.available_at,
         status=fact.status,
+        checked=repo.is_checked(fact),
         summary=repo.summary_of(fact),
         source=fact.source,
         has_finding=fact.fact_id in flagged,

@@ -12,10 +12,28 @@ from xml.sax.saxutils import escape
 import pypdfium2
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
 
-from app.features.report.assemble import Assembly
+from app.features.report.assemble import Assembly, Para
 from app.features.report.words import section_label
+
+DPI = 300  # natural size of a picture; never printed larger, never wider than the text or over 60% of the page body
+MAX_HEIGHT_SHARE = 0.6
+MARGIN = 72.0  # SimpleDocTemplate's default, in points
+
+
+def _figure(assembly: Assembly, para: Para, styles: object) -> list[object]:
+    """The picture with its caption, kept together on one page."""
+    figure = para.figure
+    assert figure is not None
+    image = assembly.pictures.get(figure.clip_id)
+    caption = Paragraph(escape(para.text), styles["BodyText"])  # type: ignore[index]
+    if image is None:
+        return [caption]
+    width, height = image.width_px * 72.0 / DPI, image.height_px * 72.0 / DPI
+    room_w, room_h = A4[0] - 2 * MARGIN, A4[1] - 2 * MARGIN
+    scale = min(1.0, room_w / width, MAX_HEIGHT_SHARE * room_h / height)
+    return [KeepTogether([Image(io.BytesIO(image.jpeg), width=width * scale, height=height * scale), caption])]
 
 
 def render_pdf(assembly: Assembly, headings: dict[str, str]) -> tuple[bytes, int]:
@@ -23,9 +41,14 @@ def render_pdf(assembly: Assembly, headings: dict[str, str]) -> tuple[bytes, int
     styles = getSampleStyleSheet()
     story: list[object] = []
     for block in assembly.blocks:
-        story.append(Paragraph(escape(headings.get(block.key, section_label(block.key))), styles["Heading2"]))
+        story.append(
+            Paragraph(escape(headings.get(block.key, section_label(block.key, assembly.language))), styles["Heading2"])
+        )
         for para in block.paragraphs:
-            story.append(Paragraph(escape(para.text), styles["BodyText"]))
+            if para.figure is not None:
+                story.extend(_figure(assembly, para, styles))
+            else:
+                story.append(Paragraph(escape(para.text), styles["BodyText"]))
         story.append(Spacer(1, 8))
     out = io.BytesIO()
     SimpleDocTemplate(out, pagesize=A4).build(story)

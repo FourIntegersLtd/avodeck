@@ -1,6 +1,7 @@
 // Test stand-in for the reader API (MSW). It keeps the server's blind-read rule: facts answer 423 until
 // the page's read is recorded. Imported by the reader tests only.
 import { screen } from "@testing-library/react";
+import { vi } from "vitest";
 import type { UserEvent } from "@testing-library/user-event";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, HttpResponse, json, server, signedIn } from "../../test/api";
@@ -32,7 +33,16 @@ export interface ReaderApi {
   noteSaves: Array<{ page: number; body: Record<string, unknown> }>;
   /** Every request for another reading (`POST /pages/{n}/second-reading`), with its query string. */
   secondReadingAsks: Array<{ page: number; query: string }>;
+  /** Every "I've read this" sent for an entry (`POST /entries/{id}/read`), in order. */
+  entryReads: Array<{ id: string; body: { dwell_seconds: number } }>;
+  /** Every request for the groups (`GET /entries`), as its query string. */
+  entryLists: string[];
   read: boolean;
+  /** Clips: every list request, and every clip made, renamed or removed. */
+  clipLists: number;
+  clipPosts: Array<{ page: number; body: { region: Record<string, number>; label?: string | null; turn?: number } }>;
+  clipRenames: Array<{ id: string; label: string }>;
+  clipRemoves: string[];
   verifyStatus?: number;
   verifyCode?: string;
   putStatus?: number;
@@ -78,6 +88,18 @@ export interface ReaderOpts {
   needsCheck?: boolean;
   /** What another reading answers once asked for (default: queued). */
   secondReading?: Schemas["SecondReadingOut"];
+  /** The feature flags this person has (default: none on). `"error"` makes the flags request fail. */
+  flags?: Record<string, boolean> | "error";
+  /** The words the expert chose, as the groups list them (default none). */
+  terms?: Array<{ id: string; term: string }>;
+  /** Holds the answer to "I've read this" for an entry until it is called (to test the screen while it waits). */
+  holdEntryRead?: Promise<void>;
+  /** Holds the full-size picture until it is called (to test the screen before the picture is shown). */
+  holdImage?: Promise<void>;
+  /** The case's clips when it opens (default none). */
+  clips?: Array<Schemas["ClipOut"]>;
+  /** The entry read is refused with this status and code (default: it works). */
+  entryReadRefused?: { status: number; code: string };
 }
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
@@ -102,9 +124,16 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     searches: [],
     noteSaves: [],
     secondReadingAsks: [],
+    entryReads: [],
+    entryLists: [],
     facts: opts.facts ?? [fact(1), fact(2)],
     read: opts.alreadyRead ?? false,
+    clipLists: 0,
+    clipPosts: [],
+    clipRenames: [],
+    clipRemoves: [],
   };
+  let clips = [...(opts.clips ?? [])];
   let turn = opts.turn ?? 0;
   let asked = false;
   const listed = (n: number) => ({ page_no: n, page_id: pageId(n), source_type: null, read: (opts.readPages ?? []).includes(n), in_period: null, unreadable: false, duplicate_of_page_no: null, turn: 0 });
@@ -113,6 +142,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
   const c = `/v1/cases/${CASE_ID}`;
   signedIn({ pack });
   server.use(
+    http.get("/v1/feature-flags", () => (opts.flags === "error" ? apiError(500, "internal") : json({ flags: opts.flags ?? {} }))),
     http.get(c, () => json(theCase())),
     http.post(`${c}/pages/:n/second-reading`, ({ params, request }) => {
       api.secondReadingAsks.push({ page: Number(params.n), query: new URL(request.url).search });
@@ -156,8 +186,9 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json(kept);
     }),
     http.get(`${c}/progress`, () => json(opts.progress ?? { read: 3, total: 10, seconds_left: 300 })),
-    http.get(`${c}/pages/:n/image`, ({ request }) => {
+    http.get(`${c}/pages/:n/image`, async ({ request }) => {
       if (new URL(request.url).searchParams.get("size") === "small") api.smallImages += 1;
+      else await opts.holdImage;
       return new HttpResponse(JPEG, { headers: { "Content-Type": "image/jpeg" } });
     }),
     http.put(`${c}/pages/:n/turn`, async ({ params, request }) => {
@@ -200,6 +231,18 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       api.reads.push({ page: Number(params.n), body: (await request.json()) as { dwell_seconds: number } });
       api.read = true;
       return json({ page_no: Number(params.n), read: true, first_read_at: "2026-10-18T10:00:00Z" });
+    }),
+    http.get(`${c}/entries`, ({ request }) => {
+      api.entryLists.push(new URL(request.url).searchParams.toString());
+      const counts = { match: 0, possible: 0, always: 0, unreadable: 0, none: 0, unsorted: 0 };
+      return json({ status: "ready", focus_version: 1, counts, terms: opts.terms ?? [], entries: [], next_cursor: null });
+    }),
+    http.post(`${c}/entries/:id/read`, async ({ params, request }) => {
+      api.entryReads.push({ id: String(params.id), body: (await request.json()) as { dwell_seconds: number } });
+      await opts.holdEntryRead;
+      if (opts.entryReadRefused) return apiError(opts.entryReadRefused.status, opts.entryReadRefused.code);
+      api.read = true;
+      return json({ entry_id: params.id, pages_read: [pageNo], read: true });
     }),
     http.post(`${c}/facts/:id/verify`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;
@@ -268,8 +311,44 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       queue = queue.map((p) => (p.page_id === params.id ? { ...p, has_clearer_copy: true, done: true } : p));
       return json({ page_id: params.id, document_id: body.document_id, new_page_id: null, new_page_no: null });
     }),
+    http.get(`${c}/clips`, () => {
+      api.clipLists += 1;
+      return json({ clips: clips.filter((x) => !x.removed_at) });
+    }),
+    http.post(`${c}/pages/:n/clips`, async ({ params, request }) => {
+      const body = (await request.json()) as { region: Schemas["Region"]; label?: string | null; turn?: number };
+      api.clipPosts.push({ page: Number(params.n), body });
+      const made = { id: `c0000000-0000-4000-8000-00000000000${clips.length + 1}`, page_no: Number(params.n), region: body.region, rotation: (body.turn ?? turn) as 0 | 90 | 180 | 270, label: body.label ?? "", width_px: 900, height_px: 400, sha256: "a".repeat(64), created_by: "p", created_at: "2026-11-17T10:00:00Z", removed_at: null };
+      clips = [made, ...clips];
+      return json(made, 201);
+    }),
+    http.get(`${c}/clips/:id/image`, () => new HttpResponse(JPEG, { headers: { "content-type": "image/jpeg" } })),
+    http.patch(`${c}/clips/:id`, async ({ params, request }) => {
+      const body = (await request.json()) as { label: string };
+      api.clipRenames.push({ id: String(params.id), label: body.label });
+      clips = clips.map((x) => (x.id === params.id ? { ...x, label: body.label } : x));
+      return json(clips.find((x) => x.id === params.id));
+    }),
+    http.delete(`${c}/clips/:id`, ({ params }) => {
+      api.clipRemoves.push(String(params.id));
+      clips = clips.map((x) => (x.id === params.id ? { ...x, removed_at: "2026-11-17T11:00:00Z" } : x));
+      return new HttpResponse(null, { status: 204 });
+    }),
   );
   return api;
+}
+
+/** jsdom has no PointerEvent: a mouse event that also carries a pointer id, so drags carry their positions. */
+export function withPointerEvents(): void {
+  if (typeof PointerEvent !== "undefined") return;
+  class Pointer extends MouseEvent {
+    pointerId: number;
+    constructor(type: string, init: MouseEventInit & { pointerId?: number } = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+    }
+  }
+  vi.stubGlobal("PointerEvent", Pointer);
 }
 
 /** The "More tools" panel of the page toolbar, opened if it is closed (it closes once a tool is picked). */

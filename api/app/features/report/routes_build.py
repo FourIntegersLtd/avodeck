@@ -27,7 +27,9 @@ from app.features.report.assemble import (
     GENERATED,
     OPINION,
     PARAGRAPH_PURPOSE,
+    REVIEW_SCOPE,
     methodology,
+    review_scope_active,
     section_keys,
     template_order,
 )
@@ -122,6 +124,8 @@ class TaskOut(BaseModel):
 class MethodologyOut(BaseModel):
     pages_read: int
     pages_total: int
+    pages_set_aside: int
+    incomplete: list[str]
     tasks: list[TaskOut]
 
 
@@ -150,6 +154,24 @@ async def build_report(case_id: uuid.UUID, access: Build, conn: DbConn) -> Queue
     return Queued(job_id=await registry.enqueue(conn, case_id, "build_report"))
 
 
+async def _scope_shown(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """Whether the "What I reviewed" appendix is part of the report on screen. A signed, served or withdrawn latest
+    version (or any version once the main report is served) shows exactly what was sealed in its files, whatever the
+    flag says now (rule 8): the appendix only if it was stored. A draft shows it while the flag and a confirmed focus
+    are on."""
+    cur = await conn.execute(
+        "select v.status, exists (select 1 from app.report_paragraphs p where p.section = %s"
+        " and p.report_version_id = v.id) from app.report_versions v"
+        " where v.case_id = %s and exists (select 1 from app.report_paragraphs q where q.report_version_id = v.id)"
+        " order by v.version_no desc limit 1",
+        (REVIEW_SCOPE, case_id),
+    )
+    row = await cur.fetchone()
+    if row is not None and (row[0] in ("locked", "served", "withdrawn") or await is_served(conn, case_id)):
+        return bool(row[1])
+    return await review_scope_active(conn, case_id) is not None
+
+
 @router.get("/cases/{case_id}/report", response_model=ReportOut)
 async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, crypto: Crypto) -> ReportOut:
     cur = await conn.execute(_VERSIONS, (case_id,))
@@ -171,6 +193,10 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     written = {r[0] for r in await cur.fetchall()}
     template = await profile.report_template(conn, case_id)
     order = template_order(section_keys(pack), template)
+    served = await is_served(conn, case_id)
+    if await _scope_shown(conn, case_id):
+        # generated from the read log; the expert cannot write in it
+        order.append(REVIEW_SCOPE)
     _, addressed, _, _ = await _settings(conn, case_id)
     asked = {q.id for q in await questions.confirmed_questions(conn, case_id)}
     answered = len(asked & {o.question_id for o in await opinions.latest_opinions(conn, case_id, crypto)})
@@ -188,7 +214,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     ]
     return ReportOut(
         court_track_label=track_label,
-        locked=await is_served(conn, case_id),
+        locked=served,
         version=versions[0] if versions else None,
         versions=versions,
         sections=[
@@ -314,10 +340,12 @@ async def paragraphs(
     found = await cur.fetchone()
     if found is None:
         raise not_found()
+    # an appendix stored while the flag was on is stale, unless the report is signed or served: that is what was sealed
+    scoped = await _scope_shown(conn, case_id)
     cur = await conn.execute(
         "select para_no, section, text, question_id from app.report_paragraphs where report_version_id = %s"
-        " and (%s::text is null or section = %s) order by para_no",
-        (found[0], section, section),
+        " and (%s::text is null or section = %s) and (%s or section <> %s) order by para_no",
+        (found[0], section, section, scoped, REVIEW_SCOPE),
     )
     out = [
         ParagraphOut(
@@ -337,6 +365,8 @@ async def methodology_appendix(case_id: uuid.UUID, access: View, conn: DbConn, r
     return MethodologyOut(
         pages_read=found.pages_read,
         pages_total=found.pages_total,
+        pages_set_aside=found.pages_set_aside,
+        incomplete=found.incomplete.codes(),
         tasks=[
             TaskOut(
                 task_id=t.task_id,

@@ -4,7 +4,7 @@
 // It saves by itself (If-Match on the version), asks which version to keep when another window saved first,
 // shows the checks (warnings only) and lists earlier versions.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
@@ -18,6 +18,8 @@ import {
 import {
   Button,
   Checkbox,
+  ClipPlacingProvider,
+  ClipsPanel,
   StaleChoice,
   DictationBar,
   LinkButton,
@@ -25,8 +27,12 @@ import {
   Loading,
   Notice,
   PageRef,
+  hasClipMarker,
+  ProseWithFigures,
   SectionIcon,
   SegmentedControl,
+  type ClipRef,
+  type ProseWithFiguresHandle,
 } from "../../foundation/ui";
 import {
   ReasonDialog,
@@ -35,6 +41,8 @@ import {
   KindBadge,
   type Chosen,
 } from "./shared";
+import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
+import { useWriteClips } from "./useWriteClips";
 import { w } from "./words";
 
 type Workspace = Schemas["Workspace"];
@@ -43,15 +51,32 @@ type Citation = Schemas["Citation"];
 type Fields = {
   body: string;
   refs: Citation[];
+  /** The clips placed in the text, in the order of their `[[clip:n]]` markers. */
+  clips: ClipRef[];
   view: string | null;
   provisional: boolean;
   test: string;
 };
 type Status = "saved" | "unsaved" | "saving" | "failed" | "stopped";
 const MARKER = /\[\[cite:(\d+)\]\]/g;
+const CLIP_LINE = /^[ \t]*\[\[clip:\d+\]\][ \t]*$/gm;
+/** The words only: a clip's marker line is a picture, not something to read. */
+const hideClips = (text: string) => text.replace(CLIP_LINE, "");
+const VERIFY_AT_CITE = "verify_at_cite";
 
 /** Drop the citations whose marker is gone from the text and renumber the rest in their order. */
 export function prune(body: string, refs: Citation[]): { body: string; refs: Citation[] } {
+  const { kept, renumber } = renumbering(body, refs);
+  if (kept.length === refs.length) return { body, refs };
+  return { body: renumbered(body, renumber), refs: kept };
+}
+
+/** Where an offset in `body` lands once `prune` has renumbered the markers before it. */
+export function pruneOffset(body: string, refs: Citation[], offset: number): number {
+  return renumbered(body.slice(0, offset), renumbering(body, refs).renumber).length;
+}
+
+function renumbering(body: string, refs: Citation[]) {
   const used = new Set([...body.matchAll(MARKER)].map((m) => Number(m[1])));
   const kept: Citation[] = [];
   const renumber = new Map<number, number>();
@@ -61,14 +86,32 @@ export function prune(body: string, refs: Citation[]): { body: string; refs: Cit
       renumber.set(i + 1, kept.length);
     }
   });
-  if (kept.length === refs.length) return { body, refs };
-  return {
-    body: body.replace(MARKER, (whole, n: string) => {
-      const next = renumber.get(Number(n));
-      return next === undefined ? whole : `[[cite:${next}]]`;
-    }),
-    refs: kept,
-  };
+  return { kept, renumber };
+}
+
+function renumbered(text: string, renumber: Map<number, number>): string {
+  return text.replace(MARKER, (whole, n: string) => {
+    const next = renumber.get(Number(n));
+    return next === undefined ? whole : `[[cite:${next}]]`;
+  });
+}
+
+const CLIP_PROBLEMS = {
+  not_alone: "opinion.clip_problem.not_alone",
+  unknown_marker: "opinion.clip_problem.unknown_marker",
+  numbering: "opinion.clip_problem.numbering",
+  unused_ref: "opinion.clip_problem.unused_ref",
+} as const;
+
+/** The plain words for a clip the server refused: which one (by its place in the list), and what to do. When the
+ * server lists the problems, each one is said on its own; otherwise the general words. */
+function clipRefusal(err: ApiError): string {
+  const listed = Array.isArray(err.extra.problems) ? (err.extra.problems as { code?: unknown; marker?: unknown }[]) : [];
+  const said = listed
+    .filter((p): p is { code: keyof typeof CLIP_PROBLEMS; marker?: unknown } => typeof p.code === "string" && p.code in CLIP_PROBLEMS)
+    .map((p) => w(CLIP_PROBLEMS[p.code], { number: Number(p.marker ?? 0) }));
+  if (said.length > 0) return [...new Set(said)].join(" ");
+  return w("opinion.clip_refused", { number: Number(err.extra.clip ?? err.extra.marker ?? 0) });
 }
 
 /** The plain words for a citation the server refused (rule 2): which one, and what to do. */
@@ -89,6 +132,7 @@ const ISSUE_TYPES = new Set([
 const fieldsOf = (o: OpinionOut | null): Fields => ({
   body: o?.body ?? "",
   refs: o?.citation_refs ?? [],
+  clips: (o?.clip_refs ?? []).map((c) => (c.caption ? { clip_id: c.clip_id, caption: c.caption } : { clip_id: c.clip_id })),
   view: o?.view ?? null,
   provisional: o?.provisional ?? false,
   test: o?.test_text ?? "",
@@ -134,20 +178,28 @@ function Loader({ caseId, chosen }: { caseId: string; chosen: Chosen }) {
         <Loading />
       </div>
     );
-  return <Editor caseId={caseId} chosen={chosen} space={found.data} />;
+  return <Editor caseId={caseId} chosen={chosen} space={found.data} reload={found.reload} />;
 }
 
 function Editor({
   caseId,
   chosen,
   space,
+  reload,
 }: {
   caseId: string;
   chosen: Chosen;
   space: Workspace;
+  /** Reads the workspace again; the open opinion stays as it is. */
+  reload: () => void;
 }) {
   const questionId = chosen.current.id;
   const question = chosen.current;
+  const navigate = useNavigate();
+  // Clips (decision 0040): saved clips sit beside the text and can be placed between its paragraphs.
+  const clipList = useWriteClips(caseId);
+  const [clipsShown, setClipsShown] = useState(true);
+  const prose = useRef<ProseWithFiguresHandle>(null);
   const paraRef = space.question.para_ref ?? question.para_ref;
   const [fields, setFields] = useState(() => fieldsOf(space.opinion));
   const [issues, setIssues] = useState<Schemas["LintIssueOut"][]>(
@@ -175,6 +227,16 @@ function Editor({
     space.opinion?.changed_citations ?? [],
   );
 
+  // Flag `verify_at_cite`: findings not checked yet are offered too and checked when they are cited. If the
+  // flags cannot be read the picker is as it was.
+  const flags = useResource(
+    () => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false),
+    [],
+  );
+  const [finding, setFinding] = useState<Finding | null>(null);
+  const [done, setDone] = useState<string[]>([]);
+  const unchecked = flags.data === true ? (space.suggested ?? []).filter((s) => !done.includes(s.fact_id)) : [];
+
   const latest = useRef(fields);
   latest.current = fields;
   const version = useRef(space.opinion?.version ?? 0);
@@ -182,8 +244,6 @@ function Editor({
   const saved = useRef(0);
   const busy = useRef(false);
   const stoppedAt = useRef<number | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const cursor = useRef<number | null>(null);
   const path = { case_id: caseId, question_id: questionId };
 
   const adopt = (o: OpinionOut) => {
@@ -234,6 +294,7 @@ function Editor({
           body: {
             body: f.body,
             citation_refs: f.refs,
+            clip_refs: f.clips,
             view: f.view,
             provisional: f.provisional,
             test_text: f.test || null,
@@ -252,6 +313,10 @@ function Editor({
       } else if (err instanceof ApiError && err.status === 422) {
         stoppedAt.current = mark;
         setMessage(refusal(err));
+        setStatus("stopped");
+      } else if (err instanceof ApiError && err.status === 409 && err.code.startsWith("clip_")) {
+        stoppedAt.current = mark;
+        setMessage(clipRefusal(err));
         setStatus("stopped");
       } else {
         setMessage(errorMessage(err, { invalid: "write.opinion.cite_failed" }));
@@ -279,12 +344,10 @@ function Editor({
   const edit = (change: Partial<Fields>) => {
     const next = { ...latest.current, ...change };
     if (change.body !== undefined || change.refs !== undefined) {
+      const caret = change.body !== undefined ? prose.current?.getBodyCaret() ?? null : null;
       const tidy = prune(next.body, next.refs);
-      const area = box.current?.querySelector("textarea");
-      if (tidy.body !== next.body && cursor.current === null && area) {
-        const at = area.selectionStart ?? next.body.length;
-        cursor.current = Math.max(0, at - (next.body.length - tidy.body.length));
-      }
+      // The words are renumbered under the caret: keep it where the expert was working, not at the end of the box.
+      if (caret !== null && tidy.body !== next.body) prose.current?.placeCaret(tidy.body, pruneOffset(next.body, next.refs, caret));
       next.body = tidy.body;
       next.refs = tidy.refs;
     }
@@ -308,12 +371,7 @@ function Editor({
     if (unsaved) await lintAgain();
   };
 
-  const insert = (chip: Schemas["Chip"]) => {
-    const area = box.current?.querySelector("textarea");
-    const at =
-      area && area.selectionStart != null
-        ? area.selectionStart
-        : latest.current.body.length;
+  const insert = (chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "quote_verbatim" | "fact_version">) => {
     const known = latest.current.refs.findIndex(
       (r) => r.fact_id === chip.fact_id,
     );
@@ -330,19 +388,23 @@ function Editor({
             },
           ];
     const marker = `[[cite:${(known >= 0 ? known : refs.length - 1) + 1}]]`;
-    const body = latest.current.body;
-    cursor.current = at + marker.length;
-    area?.focus();
-    edit({ body: body.slice(0, at) + marker + body.slice(at), refs });
+    if (prose.current) {
+      // The text is in several boxes: the marker goes where the caret last was, in whichever box that is.
+      latest.current = { ...latest.current, refs };
+      prose.current.insertAtCaret(marker);
+      return;
+    }
+    edit({ body: latest.current.body + marker, refs }); // the text is not on screen yet: the marker goes at its end
   };
 
-  useEffect(() => {
-    const area = box.current?.querySelector("textarea");
-    if (area && cursor.current !== null) {
-      area.setSelectionRange(cursor.current, cursor.current);
-      cursor.current = null;
-    }
-  });
+  /** The finding is checked (by the reader's route): cite it as the server now has it. */
+  const cited = (fact: Checked, from: Finding) => {
+    setDone((d) => [...d, from.fact_id]);
+    setFinding(null);
+    reload(); // the checked fact now has a chip, whether or not the save below works
+    insert({ fact_id: fact.id, page_id: from.page_id, quote_verbatim: fact.value ?? from.value, fact_version: fact.version });
+    void save();
+  };
 
   const chipFor = (n: number) =>
     space.chips.find((c) => c.fact_id === latest.current.refs[n - 1]?.fact_id);
@@ -445,9 +507,16 @@ function Editor({
     }
   };
 
+  /** A figure's Open page: what is typed is saved first, then the reader opens at the page the clip was cut from. */
+  const openPage = async (page: number) => {
+    await save();
+    navigate(screenPath("reader", { caseId, params: { page: String(page) } }) ?? `/cases/${caseId}/read/${page}`);
+  };
+
   const open = issues;
   const sides = space.points.sides;
   return (
+    <ClipPlacingProvider>
     <div className="av-page av-page--wide av-stack">
       <h2 className="av-visually-hidden">{w("opinion.title")}</h2>
       <div className="av-write-split">
@@ -472,6 +541,38 @@ function Editor({
               </button>
             ))}
           </section>
+          <div className="av-stack" data-chips>
+            <Button variant="secondary" aria-expanded={clipsShown} onClick={() => setClipsShown((v) => !v)}>
+              {clipsShown ? w("opinion.clips_hide") : w("opinion.clips_show")}
+            </Button>
+            {clipsShown && <ClipsPanel clips={clipList.tray} loadImage={clipList.loadImage} />}
+          </div>
+          {unchecked.length > 0 && (
+            <section className="av-card" aria-labelledby="unchecked-title" data-chips>
+              <h3 id="unchecked-title">{w("opinion.unchecked")}</h3>
+              <p className="av-muted">{w("opinion.unchecked_hint")}</p>
+              {unchecked.map((f) => (
+                <button key={f.fact_id} type="button" className="av-write-chip" onClick={() => setFinding(f)}>
+                  <span>{f.value}</span>
+                  <PageRef page={f.page_no} />
+                </button>
+              ))}
+            </section>
+          )}
+          {finding && (
+            <CheckAndCite
+              caseId={caseId}
+              finding={finding}
+              canCheck={space.can_check ?? false}
+              onChecked={cited}
+              onStale={reload}
+              onSetAside={(f) => {
+                setDone((d) => [...d, f.fact_id]);
+                setFinding(null);
+              }}
+              onClose={() => setFinding(null)}
+            />
+          )}
           {space.guidance.length > 0 && space.guidance_on && (
             <section
               className="av-card av-stack"
@@ -547,15 +648,34 @@ function Editor({
             </Notice>
           )}
           <section className="av-card av-write-paper">
-            <div ref={box}>
-              <DictationBar
-                caseId={caseId}
-                context="opinion"
-                label={w("opinion.editor")}
-                value={fields.body}
-                onChange={(body) => edit({ body })}
-                rows={10}
-              />
+            <div>
+              {!clipList.loaded && hasClipMarker(fields.body) ? (
+                <Loading />
+              ) : (
+                <ProseWithFigures
+                  ref={prose}
+                  sectionKey="opinion"
+                  label={w("opinion.editor")}
+                  body={fields.body}
+                  clipRefs={fields.clips}
+                  onChange={(body, clips) => edit({ body, clips })}
+                  clips={clipList.all}
+                  loadImage={clipList.loadImage}
+                  onOpenPage={(page) => void openPage(page)}
+                  renderText={(part) => (
+                    <DictationBar
+                      caseId={caseId}
+                      context="opinion"
+                      label={part.ordinal === 0 ? w("opinion.editor") : w("opinion.editor_part", { number: part.ordinal + 1 })}
+                      value={part.value}
+                      onChange={part.onChange}
+                      onFocus={part.onFocus}
+                      textareaRef={part.textRef}
+                      rows={part.count > 1 ? 5 : 10}
+                    />
+                  )}
+                />
+              )}
             </div>
             <p className="av-muted">{w("opinion.yours_only")}</p>
           </section>
@@ -718,7 +838,7 @@ function Editor({
                       when: dateOf(v.saved_at, true),
                     })}
                   </p>
-                  <p className="av-write-excerpt">{v.body}</p>
+                  <p className="av-write-excerpt">{hideClips(v.body)}</p>
                   {v.version_no !== current && (
                     <Button
                       variant="secondary"
@@ -758,6 +878,7 @@ function Editor({
         />
       )}
     </div>
+    </ClipPlacingProvider>
   );
 }
 
@@ -774,7 +895,7 @@ function FlaggedCopy({ body, issues, page }: { body: string; issues: Schemas["Li
     .filter((i) => i.sentence_start != null && i.sentence_end != null && i.sentence_end <= body.length)
     .map((i) => [i.sentence_start as number, i.sentence_end as number] as const)
     .sort((a, b) => a[0] - b[0]);
-  const plain = (text: string) => text.replace(MARKER, (_, n: string) => (page(Number(n)) ? w("points.page", { page: page(Number(n))! }) : `[${n}]`));
+  const plain = (text: string) => hideClips(text).replace(MARKER, (_, n: string) => (page(Number(n)) ? w("points.page", { page: page(Number(n))! }) : `[${n}]`));
   if (spans.length === 0) {
     if (!body.includes("[[cite:")) return null;
     return (

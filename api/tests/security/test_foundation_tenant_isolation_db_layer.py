@@ -119,6 +119,9 @@ CATALOGUE = _LazyCatalogue()
 MIGRATION_TABLES = _migration_tables()
 
 PERSON_COLUMNS = ("person_id", "expert_id", "invited_by", "accepted_by", "recorded_by")
+# Tables whose only person key is a column that other tables use for something else. `deferred_work` (0073) is reached
+# only by definer functions (the app roles hold no grant), so every command the cases run is refused or sees no row.
+PERSON_KEYED_BY_TABLE = {"deferred_work": "requested_by"}
 # `id` is the tenant key of these tables themselves.
 ID_KEYED = {"cases": "case", "organisations": "org", "bundles": "bundle", "people": "people"}
 
@@ -167,6 +170,11 @@ def _seed_person_and_org_rows(
         " values (%s, %s, %s, 'zz.seed', 'zz:x')",
         (expert, org, case),
     )
+    admin.execute(
+        "insert into app.deferred_work (id, kind, name, sealed, requested_by, expires_at)"
+        " values (%s, 'mail', 'zz_mail', 'av1:zz', %s, now() + interval '1 day')",
+        (uuid.uuid4(), expert),
+    )  # person-keyed by `requested_by` (PERSON_KEYED_BY_TABLE); the app roles hold no grant on it
     admin.execute("insert into app.experts (person_id) values (%s) on conflict do nothing", (expert,))
     admin.execute(
         "insert into app.signatures (expert_id, method, storage_path, sha256) values (%s, 'drawn', 'zz/sig', %s)",
@@ -455,6 +463,8 @@ def victim_filter(info: TableInfo, v: Tenant) -> tuple[sql.Composable, dict[str,
     add("organisation_id", "= %(org)s::uuid")
     for column in PERSON_COLUMNS:
         add(column, "= any(%(people)s::uuid[])")
+    if info.name in PERSON_KEYED_BY_TABLE:
+        add(PERSON_KEYED_BY_TABLE[info.name], "= any(%(people)s::uuid[])")
     add("owner_id", "= any(%(owners)s::uuid[])")
     add("scope_id", "= any(%(scopes)s::uuid[])")
     add("page_id", "= any(%(pages)s::uuid[])")
@@ -471,8 +481,15 @@ def _probe_tenant() -> Tenant:
     return Tenant(u, u, u, u, u, u, u, u, [], [], [], [])
 
 
-# Tables with no tenant key: reference data, queues and counters that hold nothing of a tenant.
-EXPECTED_UNKEYED = {"job_kind_actions", "scheduled_runs", "spot_check_address_tries"}
+# Tables with no tenant key: reference data, queues and counters that hold nothing of a tenant, and the purge marker
+# (PV-20: a case id for the length of the purge's own transaction, closed to the app roles).
+EXPECTED_UNKEYED = {
+    "case_purge_marks",
+    "chain_checks",
+    "job_kind_actions",
+    "scheduled_runs",
+    "spot_check_address_tries",
+}
 KEYED_TABLES = sorted(set(MIGRATION_TABLES) - EXPECTED_UNKEYED)
 UNKEYED_TABLES = sorted(EXPECTED_UNKEYED)
 
@@ -485,6 +502,7 @@ XFAIL_WORKER: dict[str, str] = {}
 OWNER_BLIND: set[str] = {
     "ai_request_slots",
     "bundles",
+    "deferred_work",  # migration 0073: RLS on, every grant revoked from the app roles; only its functions touch it
     "deletion_ledger",  # server-only tables: no select policy for a signed-in person at all
     "job_steps",
     "pipeline_batches",
@@ -656,8 +674,11 @@ INSERTS: dict[str, tuple[str, str | None]] = {
         None,
     ),
     "jobs": (
+        # Migration 0068: `app_api` has no INSERT right on the queue; `app.enqueue_job()` is the only way a job is made
+        # (see `test_a_legitimate_expert_cannot_insert_a_job_row_directly` and test_foundation_jobs_actions.py).
+        # The worker may still insert (`jobs_job`), which the worker control below covers.
         "insert into app.jobs (case_id, kind, requested_by) values (%(case)s, 'process_bundle', %(actor)s)",
-        "expert",
+        None,
     ),
     "uploads": (
         "insert into app.uploads (case_id, person_id, kind, filename, size, sha256, chunk_size, chunk_count,"
@@ -732,6 +753,14 @@ def test_the_attacker_cannot_insert_into_the_victims_tenant(name: str, api: psyc
     statement, _ = INSERTS[name]
     as_person(api, world.attacker.expert)
     out = run(api, statement, _insert_params(world, world.attacker.expert, world.attacker.expert))
+    assert out.error == INSUFFICIENT_PRIVILEGE, out.error
+
+
+def test_a_legitimate_expert_cannot_insert_a_job_row_directly(api: psycopg.Connection, world: World) -> None:
+    """Migration 0068: even the named expert of the case goes through `app.enqueue_job()`, never a bare insert."""
+    statement, _ = INSERTS["jobs"]
+    as_person(api, world.victim.expert)
+    out = run(api, statement, _insert_params(world, world.victim.expert, world.outsider))
     assert out.error == INSUFFICIENT_PRIVILEGE, out.error
 
 

@@ -38,6 +38,7 @@ describe("The toolbar", () => {
       "Zoom out",
       "Zoom in",
       "Find",
+      "Clip",
       "View",
       "Full screen",
     ]);

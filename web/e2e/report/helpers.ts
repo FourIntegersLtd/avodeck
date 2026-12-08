@@ -45,7 +45,7 @@ export async function stubReport(page: Page, pack: Pack, stub: Stub = {}) {
       id: "f1111111-1111-4111-8111-111111111111", report_version_id: VERSION, at: "2026-10-18T10:00:00Z", passed: stub.check !== "failed", current: true,
       declaration_changed: false, pack_versions: {}, warnings: [], warnings_status: "done", results,
       failed: results.filter((r) => r.outcome === "failed"), not_run: [], passed_checks: results.filter((r) => r.outcome === "passed"),
-      failed_count: results.filter((r) => r.outcome === "failed").length, ready: stub.check !== "failed",
+      failed_count: results.filter((r) => r.outcome === "failed").length, warned: [], warned_count: 0, ready: stub.check !== "failed",
     };
   };
   const invoice = {
@@ -116,8 +116,8 @@ export async function stubReport(page: Page, pack: Pack, stub: Stub = {}) {
 }
 
 /** axe with colour contrast, buttons at least 52px tall and body text at least 17px. */
-export async function checkScreen(page: Page) {
-  const axe = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+export async function checkScreen(page: Page, opts: { skipRules?: string[] } = {}) {
+  const axe = await new AxeBuilder({ page }).withTags(TAGS).disableRules(opts.skipRules ?? []).analyze();
   expect(axe.violations).toEqual([]);
   const short = await page.evaluate(() =>
     Array.from(document.querySelectorAll<HTMLElement>("button, a.av-button"))

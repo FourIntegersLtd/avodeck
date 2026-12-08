@@ -19,15 +19,17 @@ type Result = Schemas["CheckResult"];
 const WARNING_TYPES = ["uncited_fact", "loaded_language", "outside_expertise"] as const;
 const SHOWN = 8;
 const ERRORS = { not_built: "report.check.no_build" };
+// A page number on the reading screen opens that page; the reader asks for it as `page`, other screens as `item`.
+const fixParams = (fix: { screen: string; item: string }) => (fix.screen === "S09" && /^\d+$/.test(fix.item) ? { item: fix.item, page: fix.item } : { item: fix.item });
 
 /** A check's name: the pack's text, else the pack's word for a fact kind of that name, else the key in plain words. */
 function useResultName() {
   const { pack } = useCaseFrame();
-  return (r: Result) => r.text ?? kindWord(pack, r.key);
+  return (r: Result) => r.text ?? (t(`report.check.name.${r.key}`, {}, "") || kindWord(pack, r.key));
 }
-const UNITS = ["fact", "quote", "page", "question", "guideline"] as const;
+const UNITS = ["fact", "quote", "page", "question", "guideline", "figure"] as const;
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know). */
-const explanation = (r: Result) => r.explain ?? t(`report.check.explain.${r.key}`, {}, "");
+const explanation = (r: Result) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, {}, "")) || t(`report.check.explain.${r.key}`, {}, ""));
 
 /** "214 facts" or "1,231 of 1,231 pages"; just the number for a unit this screen has no word for. */
 function counted(r: Result, locale: string): string | null {
@@ -85,6 +87,7 @@ export function FinalCheck() {
   const failed = check?.failed ?? [];
   const notRun = check?.not_run ?? [];
   const passed = check?.passed_checks ?? [];
+  const warned = check?.warned ?? [];
   const ready = !!check?.ready;
   const title = (check?.failed_count ?? 0) > 0 ? w("check.title_fix", { count: check?.failed_count }) : ready ? w("check.title_ok") : w("check.title");
 
@@ -140,6 +143,17 @@ export function FinalCheck() {
           ))}
         </ul>
       )}
+      {warned.length > 0 && (
+        <section className="rp-warned" aria-labelledby="warned-title">
+          <h3 id="warned-title">{w("check.warned")}</h3>
+          <p className="av-muted">{w("check.warned_intro")}</p>
+          <ul className="rp-fixes">
+            {warned.map((r) => (
+              <Failed key={r.key} caseId={caseId} result={r} />
+            ))}
+          </ul>
+        </section>
+      )}
       {check && check.warnings.length > 0 && <Warnings warnings={check.warnings} />}
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
@@ -171,7 +185,7 @@ export function FinalCheck() {
 function Failed({ caseId, result }: { caseId: string; result: Result }) {
   const nameOf = useResultName();
   const fix = result.fixes[0] ?? result.fix;
-  const to = fix ? (screenPath(fix.screen, { caseId, params: { item: fix.item } }) ?? `/cases/${caseId}`) : null;
+  const to = fix ? (screenPath(fix.screen, { caseId, params: fixParams(fix) }) ?? `/cases/${caseId}`) : null;
   return (
     <li aria-label={nameOf(result)}>
       <Callout title={nameOf(result)} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import psycopg
 
 from tests.support.contracts import add_fact, add_question, add_report_version
+from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
 from tests.support.seed import Seed
 
 
@@ -31,6 +32,11 @@ def _documents_pages_facts(admin: psycopg.Connection, seed: Seed, w: CaseWorld) 
     first = seed.page(w.case, doc, 1)
     second = seed.page(w.case, doc, 2)
     admin.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (first, second))
+    admin.execute(  # PV-09: a page is set aside as a copy only when the copy is confirmed
+        "insert into app.page_analysis (page_id, bundle_id, duplicate_status) select id, bundle_id, 'confirmed'"
+        " from app.pages where id = %s on conflict (page_id) do update set duplicate_status = 'confirmed'",
+        (second,),
+    )
     add_fact(admin, w.case, first, status="verified")
     add_fact(admin, w.case, second)
     admin.execute(
@@ -58,6 +64,13 @@ def _reports(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, i
 def _questions(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
     add_question(admin, w.case)
     return {"questions": 1}
+
+
+def _focus_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
+    issue = add_focus_issue(admin, w.case)
+    add_focus_term(admin, w.case, issue, "a term")
+    add_focus_version(admin, w.case, 1, w.expert)
+    return {"focus_issues": 1, "focus_terms": 1, "focus_versions": 1}
 
 
 def _people_rows(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
@@ -211,6 +224,24 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " values (%s, %s, 'zz_kind', 1, 1, 'zz')",
         (bundle_id, page),
     )
+    admin.execute(  # the focus version `_focus_rows` seeded, scored for the entry just made
+        "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score)"
+        " select e.id, %s, v.id, 'none', 0 from app.record_entries e, app.focus_versions v"
+        " where e.page_id = %s and v.case_id = %s",
+        (w.case, page, w.case),
+    )
+    admin.execute(  # a spot check drawn from that pile, answered by nobody yet
+        "insert into app.focus_spot_checks (case_id, focus_version_id, seed, entry_ids, created_by)"
+        " select %s, v.id, 1, array[e.id], %s from app.record_entries e, app.focus_versions v"
+        " where e.page_id = %s and v.case_id = %s",
+        (w.case, w.expert, page, w.case),
+    )
+    admin.execute("insert into app.focus_settings (case_id, index_date) values (%s, '2025-01-02')", (w.case,))
+    admin.execute(  # a clip of the page's top left quarter
+        "insert into app.clips (case_id, page_id, region, image_path, sha256, width_px, height_px, created_by)"
+        " values (%s, %s, array[0, 0, 0.5, 0.5], %s, %s, 10, 10, %s)",
+        (w.case, page, f"cases/{w.case}/clips/{uuid.uuid4()}.jpg", "0" * 64, w.expert),
+    )
     admin.execute(
         "insert into app.document_parts (bundle_id, parent_document_id, document_id, part_no, media_type)"
         " values (%s, %s, %s, 1, 'application/pdf')",
@@ -247,13 +278,17 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "pages": 2,
         "case_processing": 1,
         "ocr_words": 1,
-        "page_analysis": 1,
+        "page_analysis": 2,  # this seeder's page and the confirmed copy seeded for PV-09
         "page_embeddings": 1,
         "page_quarantines": 1,
         "page_replacements": 1,
         "missing_items": 1,
         "record_gaps": 1,
         "record_entries": 1,
+        "entry_focus_scores": 1,
+        "focus_spot_checks": 1,
+        "focus_settings": 1,
+        "clips": 1,
         "document_parts": 1,
         "document_scans": 1,
         "exhibits": 1,
@@ -457,8 +492,9 @@ def _report_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[
         (draft, w.case),
     )
     admin.execute(
-        "insert into app.report_section_texts (case_id, section, body) values (%s, 'zz_section', %s)",
-        (w.case, b"sealed"),
+        # updated_by is copied into report_section_versions.recorded_by, the column the isolation cases are keyed on
+        "insert into app.report_section_texts (case_id, section, body, updated_by) values (%s, 'zz_section', %s, %s)",
+        (w.case, b"sealed", w.expert),
     )
     profile = admin.execute(
         "insert into app.billing_profiles (owner_type, owner_id, legal_name, currency)"
@@ -538,6 +574,13 @@ def _trial_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[s
         "insert into app.concordance (case_id, court_bundle_id, page_id, page_no, method)"
         " values (%s, %s, %s, 1, 'none')",
         (w.case, bundle, page),
+    )
+    # one history row for that concordance row (changed_by is the person the isolation cases are keyed on)
+    admin.execute(
+        "insert into app.concordance_history (concordance_id, court_bundle_id, page_id, page_no, previous_method,"
+        " previous_score, previous_confirmed, changed_by)"
+        " select id, court_bundle_id, page_id, page_no, 'none', 0, false, %s from app.concordance where case_id = %s",
+        (w.expert, w.case),
     )
     admin.execute("insert into app.trial_pack_settings (case_id) values (%s)", (w.case,))
     admin.execute(
@@ -662,6 +705,7 @@ SEEDERS = (
     _jobs,
     _reports,
     _questions,
+    _focus_rows,
     _people_rows,
     _legal_holds,
     _deletion_certificates,

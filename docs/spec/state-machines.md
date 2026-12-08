@@ -44,8 +44,12 @@ archived ──reopen──▶ active (if not past delete_after)
 | `superseded_by_page_id` | null → page (a clearer copy was uploaded); never back | A |
 | `split_of_page_id` | null → the page a half was cut from (set once, when the halves are numbered); never back | A |
 | `rotation` | any → any (expert); re-runs OCR, keeps verified facts (boxes re-mapped or flagged) | B |
-| `unreadable` | false → true (worker); true → false only when an expert transcription is saved | A, B |
-| `duplicate_of_page_id` | null → page (worker suggestion or expert); page → null (expert undo) | A, B |
+| `unreadable` | false → true (worker); true → false when an expert transcription is saved, or (migration 0076) for a page lost to a failed cut or picture that a later run has cut (image set) and read for the first time (text source set, words stored); a page that was already read and found unreadable needs the transcription | A, B |
+| `documents.unreadable_reason` | null → `locked`, `damaged`, `altered` (PV-07) or `too_many_pages` (worker at split, set once with no pages; a short key, never text from the file); never back. `too_many_pages` (migration 0147) is a document over `MAX_DOCUMENT_PAGES` or one that would take the bundle past `MAX_BUNDLE_PAGES` | A |
+| `duplicate_of_page_id` | null → page (worker suggestion or expert); page → null (expert undo). Only a page whose `page_analysis.duplicate_status` is `confirmed` is set aside; a `suggested` copy is still read, extracted and counted as a gap page | A, B |
+| `source_page_index` | Set once at numbering, never changes (database trigger `pages_source_index_guard`) | A |
+| `bundles.page_high_water` | Rises only (database trigger `bundles_high_water_guard`); new pages are numbered after it | A |
+| `facts.withdrawn_reason` | null → `reread`, `replaced` or `split` when the system withdraws a suggestion (`rejected`); cleared if the fact leaves `rejected`; never set by the API | A |
 | `relevance` | null → yes/background; any → any by the expert | B |
 | `needs_clearer_copy` | false → true → false (expert, `PATCH …/pages/{n}`); true puts the page on the instructing-party request draft (08b) | B |
 | read state | unread → read (append-only `page_reads`); never back to unread | B |
@@ -68,6 +72,7 @@ verified/edited ──not right──▶ rejected        rejected ──correct�
 | verified → edited, edited → edited (change a checked fact) | Expert | The value must be in the cited words, with the expert's corrected words in place (else 422); during "Please check" new `word_ids` are required (422 `words_needed`); refused with 409 `served_use_supplementary` when a served or withdrawn report version cites the fact (also for a move to the clearer copy and for Not right), and when the expert's corrected words, or a reading they replace, are cited by such a fact (rule 8: use the supplementary report); `facts_guard` 0210 allows verified → edited always | `version` rises (an opinion citing the fact then shows `changed_since_cited`); recheck flag removed if any; append `fact_verifications` (edit, old value kept, `correction_id` of the expert's reading it relies on); a reading that replaces an earlier one flags `recheck` on every other checked fact on any word of either that no longer shows its value |
 | (page read again) checked fact → same status | Slice A's job after a turn or a typed-out page | Its cited words read the same in the new words under rule 2's normaliser (`provenance.atoms`) and the value still passes the provenance check | `word_ids` and `bbox` (null for typed words) re-mapped; append `fact_verifications` (`remapped`, no person). Otherwise flagged `recheck`. Every current `word_corrections` row on the page is replaced (`superseded_at`), so a fact that relied on the expert's reading is flagged unless the new words show it (0211) |
 | (page) old → clearer copy | Expert moves a fact (`POST …/facts/{id}/move`) | Only to the page that supersedes its own (`superseded_by_page_id`); status kept | `version` rises; append `fact_verifications` (move, old and new page) |
+| (any fact, as `app_api` or `app_worker`) value, details, cited words, status, date or date basis change | Any route or job | Cited `word_ids` are words of the fact's own page in `ocr_words` (insert and change; audit 16 PV-01). A fact moving into or out of `verified`/`edited`, or a `verified`/`edited` fact whose value, details, words, `event_date` or `date_basis` change, must come with a `fact_verifications` row for the fact in the same transaction carrying what the fact had before (`old_value`, `old_fields`, `old_word_ids`, old date and basis) and what it has now (PV-02, PV-03). A change between unchecked states and a rejected fact's purge are exempt. The quarantine set-aside and its undo, the reassignment reset, the re-map and the date repair already write their rows. Checked at commit by `facts_provenance` (0226); the sealed value cannot be text-checked in the database, `provenance.supported` does that | `fact_verifications` row (correct, edit, move, remapped, reset, page_set_aside, quarantine_undone) |
 | verified/edited/rejected → suggested | The case's named expert changes (reassignment before serving, S3) | Only from inside `cases_named_expert_reset` (migration 0031; `facts_guard` 0212) | An edited fact gets back the suggestion it had before the latest expert's first change (value, fields, words, box) unless its page was read again or it moved since; `version` rises; recheck flag removed; append `fact_verifications` (`reset`, no person) |
 | any → (deleted) | Never | — | Facts are only rejected, never deleted (except case deletion) |
 
@@ -82,6 +87,40 @@ verified/edited ──not right──▶ rejected        rejected ──correct�
 | locked → open | Expert "Change the questions": a new `instruction_versions` row (the old lock is never undone) | Not yet served; questions moved to the new version return to suggested; drafts keep their links; warning shown |
 
 Writing (screens 14 and 15) requires a locked question set (409 otherwise). A set locks once (`instruction_versions.locked_at`, `confirm-all`; 409 if already locked or nothing to confirm). A newer letter that adds nothing moves the confirmed questions to the new version and locks it straight away; one that adds a question returns them to suggested with the warning `setup.questions.warning.reopened`. After serving, nothing moves.
+
+## Focus issue (`focus_issues.status`; decision 0039, flag `focus_filter`)
+
+| From → to | Trigger | Guard |
+|---|---|---|
+| suggested → confirmed / edited | Named expert, "Issues in this case" step (screen 06b) | `question.confirm`; an edited issue keeps `text_verbatim` of the letter and stores the expert's words beside it |
+| suggested / confirmed / edited → removed | Named expert | `question.confirm`; audited (`focus.issue_changed`) |
+| removed → confirmed / edited | Named expert puts the issue back (the same issue, not a new one; migration 0077 allows it) | `question.confirm`; audited; a reworded issue gets the pack words of its new wording, and the pack words of the old wording are removed and marked `retired` (`focus_terms.retired`, migration 0082); rewording back brings the retired words back ticked, while a word the expert unticked stays unticked (any tick or untick clears `retired`). An expert's own words stay as they are |
+| edited → confirmed ("confirm" on an edited issue) | Named expert | Not a move: the guard has no such step, and an edited issue is already in play, so the route answers 200 with the issue as it is (same version), records nothing and changes no word |
+| (new) → confirmed | Named expert adds an issue in their own words (origin `expert`) | `question.confirm` |
+
+A focus version is written from the issues that are confirmed or edited (`POST /cases/{case_id}/focus/confirm`; 409 `no_issues` if there are none). A version is never edited, and it is made only here: a change to an issue or a word (tick, untick, add, reword) writes no version and queues no scoring. The change waits until the expert confirms again, and until then `GET /cases/{case_id}/focus` says `pending_changes` (the server builds what a confirm would record and compares it with the last version; the screen is done only when nothing is pending). The confirm then writes the next version and queues `score_focus`; a confirm that finds nothing changed writes nothing, and only queues scoring again when the last scoring failed or never started. The earlier version, its scores and its spot check stay for the report. The date of the event the case is about (`PUT /cases/{case_id}/focus/index-date`) and each word's origin are part of what a confirm records: setting, changing or clearing the date is pending until the next confirm, which then makes a new version and queues scoring once; a version written before origins were kept never counts as changed because it has none.
+
+## Focus term (`focus_terms.status`; decision 0039, flags `focus_filter` and `focus_ai_terms`)
+
+| From → to | Trigger | Guard |
+|---|---|---|
+| suggested → accepted / removed | Named expert ticks or unticks the word (pack words start ticked on screen; model-suggested words start unticked) | `question.confirm`; an unticked word is never used for sorting |
+| accepted → removed | Named expert | `question.confirm`; waits for the next confirm (`pending_changes`), which makes the new focus version |
+| removed → accepted | Named expert adds the same word again, or ticks it (the word is put back, not a second row: one row per issue and word) | `question.confirm`; waits for the next confirm (`pending_changes`), which makes the new focus version |
+| (new) → accepted | Named expert adds a word of their own (origin `expert`), or adds one from a spot-check mark | `question.confirm`; a word the model suggested and nobody ticked is accepted by typing it; the word waits for the next confirm (`pending_changes`), which makes the new focus version and queues `score_focus` |
+
+Every issue and word change is audited with ids only (`focus.issue_changed`, `focus.term_changed`; no wording). A term is a search word, never a fact, and is never cited.
+
+Sorting status shown by the reader: scoring -> ready, or partial while some entries have no score for the current version (they sit in the group "Not sorted yet" until the next scoring pass), or failed.
+
+## Spot check item (`focus_spot_checks.marked`; planned, decision 0039, flag `focus_filter`)
+
+| From → to | Trigger | Guard |
+|---|---|---|
+| unmarked → relevant / not_relevant | Named expert, reader (screen 09c) | `focus.spot_check`; the draw is seeded and made once per focus version |
+| relevant ↔ not_relevant | Named expert changes their mind | Until the report built from this version is served |
+
+A "relevant" mark may add a word (focus term, origin `expert`), which makes a new focus version, re-scores the entries, and starts a new sample for that version. The final check `spot_check_done` passes when a sample was drawn for the current version and every item of it is marked (built; reads the real `focus_spot_checks` row: an empty not-matched pile is a draw of no entries and passes, F134; no row yet does not, F132).
 
 ## Second reading (`second_readings.status`)
 
@@ -239,6 +278,10 @@ unchecked → matches / wrong_page / wrong_value / not_on_page / contradicted (w
 
 ## Session (`sessions`)
 `aal1` (password only) → `aal2` (authenticator code entered) → revoked. Since ADR 0025 a session lives at `aal1` until the first risky action: every ordinary route works, and step-up routes, the support console and support grants answer 403 `mfa_required` (`mfa_enrolled` false: set up the authenticator; true: enter a code). Enrolling and verifying from `aal1` move it to `aal2` with `mfa_verified_at` now; `aal2` with the code more than 10 minutes old answers step-up routes 403 `step_up_required`. A recovery code signs in at `aal1` with the authenticator removed. Revoked is final: signed out, signed out everywhere, idle (30 minutes), too old (12 hours) or password reset. Entering a code again keeps `aal2` and restarts the 10-minute step-up window; the cookie changes each time.
+
+## Focus spot check (`focus_spot_checks.answered_at`)
+
+open (`answered_at` empty) -> answered (every drawn entry has an answer; `answered_at` set). One draw for each case and focus version, made by the named expert (`focus.spot_check`); asking again shows the same draw. An answer (relevant or not relevant) is never changed or removed, and a draw is never changed; the database refuses both (migration 0231). A draw with no entries to look at is answered at once. A new focus version has a new draw.
 
 ## Deferred work (`deferred_work.status`)
 Pending → done (delivered), failed (the 8th failed try) or expired (past `expires_at`, never sent). Every move is made by a database function and drops the sealed contents; done, failed and expired are final and the row is deleted a week later. A failed try keeps it pending with the next try after 30 seconds doubling to an hour.

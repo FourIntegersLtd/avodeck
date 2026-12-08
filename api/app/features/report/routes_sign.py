@@ -26,9 +26,10 @@ from app.core.auth.session import current_session
 from app.core.auth.step_up import check_step_up
 from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
+from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.errors import ApiError
 from app.core.http import DbConn
-from app.features.report.checks import declaration_version, named_expert
+from app.features.report.checks import declaration_version, named_expert, scope_problems, standing_problems
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
 from app.features.report.jobs import file_path, latest_draft
 from app.features.report.router import router
@@ -36,6 +37,7 @@ from app.features.report.signing import (
     canonical,
     frozen,
     open_signature,
+    printed_figures,
     sha256,
     snapshot_purpose,
     stamp_docx,
@@ -111,6 +113,14 @@ async def _signed_name(conn: Any, case_id: uuid.UUID, kind: str, language: str) 
     return word(language, "supplementary" if kind == "supplementary" else "report", n=n)
 
 
+async def _scope_unchanged(
+    conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
+) -> None:
+    """What the "What I reviewed" appendix claims must be true as it is sealed: the reading checks run again."""
+    if await scope_problems(conn, case_id, pack, crypto, reads, version_id):
+        raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
+
+
 @router.post("/cases/{case_id}/report/sign", response_model=SignedOut)
 async def sign_report(
     case_id: uuid.UUID,
@@ -135,7 +145,13 @@ async def sign_report(
     if row is None:
         raise conflict("not_built", "Build the report first.")
     await _final_check_gate(conn, case_id, version_id)
-    if await citation_problems(conn, case_id, reads):
+    # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
+    # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
+    # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and
+    # page-read writes (reader) do not take it, so the reading checks run once more just before the seal.
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
+    await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
+    if await citation_problems(conn, case_id, reads) or await standing_problems(conn, case_id, crypto, reads):
         raise conflict("citation_problems", "A cited fact has changed since the final check.")
     cur = await conn.execute(
         "select acknowledged_declaration_version from app.report_settings where case_id = %s", (case_id,)
@@ -144,6 +160,22 @@ async def sign_report(
     current = declaration_version(pack)
     if ack is not None and ack[0] is not None and ack[0] != current:
         raise conflict("declaration_not_acknowledged", "Read the corrected declaration first.")
+
+    # The connection is deliberately kept while the pictures are read and decrypted: signing holds `for update` and
+    # `pg_advisory_xact_lock` locks, and releasing the connection COMMITs, which would drop them and let a second
+    # sign or a rebuild slip in between the check and the seal. A report has few pictures, so the hold is short.
+    figures = await printed_figures(conn, version_id)
+    for (
+        figure
+    ) in figures:  # the pictures the draft printed must still be there, byte for byte, before anything is sealed
+        try:
+            picture = await clip_image(conn, case_id, uuid.UUID(figure["clip_id"]), storage=storage, crypto=crypto)
+        except ClipUnavailable as exc:
+            raise conflict(
+                "clip_unavailable", "A picture in the report could not be opened. Build the report again."
+            ) from exc
+        if picture.sha256 != figure["sha256"]:
+            raise conflict("clip_unavailable", "A picture in the report could not be opened. Build the report again.")
 
     signature = await profile.signature(conn, case_id)
     expert = await named_expert(conn, case_id)
@@ -178,7 +210,7 @@ async def sign_report(
             " values (%s, %s, %s, %s, %s)",
             (case_id, version_id, fmt, paths[fmt], hashes[fmt]),
         )
-    for snap_kind, content in (await frozen(conn, case_id, pack, signature)).items():
+    for snap_kind, content in (await frozen(conn, case_id, pack, signature, figures)).items():
         plain = canonical(content)
         sealed = await crypto.encrypt(conn, case_id, plain, purpose=snapshot_purpose(snap_kind))
         await conn.execute(
@@ -187,6 +219,7 @@ async def sign_report(
             (case_id, version_id, snap_kind, sealed, sha256(plain)),
         )
     name = await _signed_name(conn, case_id, kind, pack.language)
+    await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
     cur = await conn.execute(
         "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
         " sha256 = %s where id = %s returning locked_at, sha256",

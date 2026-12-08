@@ -1,17 +1,22 @@
 // S16 Your report (docs/design/screens/S16-Report.dc.html): the numbered sections at the left (headings from the
 // pack's labels), the chosen section as a paper page in the middle, what the court requires and the methodology
 // note at the right. The server decides every change; edits send the version this screen saw.
-import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { humanise } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { screenPath } from "../../foundation/lib/screens";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, apiOrigin, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, DictationBox, LinkButton, LoadError, Loading, Notice, PageViewer, SegmentedControl, StaleChoice, Updating, useBusy } from "../../foundation/ui";
-import { downloadPath, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { Button, ClipPlacingProvider, ClipsPanel, DictationBox, LinkButton, LoadError, Loading, Notice, PageViewer, ProseWithFigures, SegmentedControl, SplitDivider, StaleChoice, Updating, useBusy, type ClipRef } from "../../foundation/ui";
+import { downloadPath, REVIEW_SCOPE, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { useReportClips } from "./useReportClips";
 import { w } from "./words";
+
+type ReportClips = ReturnType<typeof useReportClips>;
+const MIN_SPLIT = 50;
+const MAX_SPLIT = 85;
 
 type Report = Schemas["ReportOut"];
 const STYLES = ["page", "paragraph"] as const;
@@ -30,6 +35,11 @@ export function ReportScreen() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const { busy: styling, run: guard } = useBusy();
+  // Clips (decision 0040): always on, nothing reads a flag.
+  const clips = useReportClips(caseId);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [splitPct, setSplitPct] = useState(72);
+  const workRef = useRef<HTMLDivElement>(null);
 
   if (found.error || settings.error) return <div className="av-page"><LoadError onRetry={() => { found.reload(); settings.reload(); }} /></div>;
   if (found.data === undefined || !settings.data) return <div className="av-page"><Loading /></div>;
@@ -81,7 +91,22 @@ export function ReportScreen() {
     version && item.court_track ? (data.court_track_label ? w("report.track_limit", { track: data.court_track_label, limit: limitWords }) : limitWords) : null,
   ].filter(Boolean).join(" · ");
 
-  return (
+  const paper = selected ? <Paper key={selected.key} caseId={caseId} data={data} section={selected} number={data.sections.indexOf(selected) + 1} onSaved={found.reload} clips={clips} /> : <div />;
+  const centre = (
+    <div className="rp-work" ref={workRef} style={{ "--rp-split": `${splitPct}%` } as CSSProperties}>
+      <div className={panelOpen ? "rp-work__main rp-work__main--split" : "rp-work__main"}>{paper}</div>
+      {panelOpen && (
+        <>
+          <SplitDivider areaRef={workRef} value={splitPct} min={MIN_SPLIT} max={MAX_SPLIT} label={w("report.clips.resize")} className="rp-split" onChange={setSplitPct} />
+          <div className="rp-work__clips">
+            <ClipsPanel clips={clips.tray} loadImage={clips.loadImage} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const screen = (
     <div className="av-page rp-page rp-page--wide">
       <div className="rp-head">
         <div>
@@ -91,6 +116,7 @@ export function ReportScreen() {
         <div className="rp-head__tools">
           <SegmentedControl label={w("report.style")} value={currentStyle} onChange={(next) => { void guard(() => changeStyle(next)); }} options={STYLES.map((key) => ({ value: key, label: w(`report.style.${key}`), disabled: styling }))} />
           <span className="av-visually-hidden">{w("report.style_changed")}</span>
+          <Button variant="quiet" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>{panelOpen ? w("report.clips.hide") : w("report.clips.show")}</Button>
           {version && <a className="av-button av-button--quiet" href={`${apiOrigin()}${downloadPath(caseId, version.id, "docx")}`}>{w("report.open_word")}</a>}
         </div>
       </div>
@@ -107,7 +133,7 @@ export function ReportScreen() {
 
       <div className="rp-report">
         <Contents sections={data.sections} selected={selected?.key ?? null} onChoose={setChosen} appendices={appendices} />
-        {selected ? <Paper key={selected.key} caseId={caseId} data={data} section={selected} number={data.sections.indexOf(selected) + 1} onSaved={found.reload} /> : <div />}
+        {centre}
         <aside className="rp-side">
           <section className="rp-card" aria-labelledby="checklist-title">
             <h2 id="checklist-title" className="rp-card__title">{w("report.checklist")}</h2>
@@ -139,6 +165,7 @@ export function ReportScreen() {
       </div>
     </div>
   );
+  return <ClipPlacingProvider>{screen}</ClipPlacingProvider>;
 }
 
 function TickIcon() {
@@ -189,7 +216,7 @@ function Contents({ sections, selected, onChoose, appendices }: { sections: Repo
   );
 }
 
-function Paper({ caseId, data, section, number, onSaved }: { caseId: string; data: Report; section: Report["sections"][number]; number: number; onSaved: () => void }) {
+function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: string; data: Report; section: Report["sections"][number]; number: number; onSaved: () => void; clips: ReportClips }) {
   const nameOf = useSectionName();
   const [editing, setEditing] = useState(false);
   const name = nameOf(section.key);
@@ -201,6 +228,7 @@ function Paper({ caseId, data, section, number, onSaved }: { caseId: string; dat
       <section className="rp-paper av-busy-dim" aria-label={w("report.paper")} aria-live="polite" aria-busy={updating}>
         {updating && <Updating label={w("report.updating")} />}
         <h2 className="rp-paper__heading">{`${number}. ${name}`}</h2>
+        {section.key === REVIEW_SCOPE && <p className="rp-paper__note">{w("report.scope.intro")}</p>}
         {found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : found.data.paragraphs.length === 0 ? (
           <p className="rp-paper__empty">{w("report.section.empty")}</p>
         ) : (
@@ -214,28 +242,48 @@ function Paper({ caseId, data, section, number, onSaved }: { caseId: string; dat
       </section>
       <div className="rp-under">
         <span className="av-badge">{section.written ? w("report.section.written") : section.generated ? w("report.section.generated") : w("report.section.todo")}</span>
-        <Button variant="secondary" aria-label={`${section.written ? w("report.section.edit") : w("report.section.write")} ${name}`} onClick={() => setEditing(!editing)}>
-          {section.written ? w("report.section.edit") : w("report.section.write")}
-        </Button>
+        {section.key !== REVIEW_SCOPE && (
+          <Button variant="secondary" aria-label={`${section.written ? w("report.section.edit") : w("report.section.write")} ${name}`} onClick={() => setEditing(!editing)}>
+            {section.written ? w("report.section.edit") : w("report.section.write")}
+          </Button>
+        )}
       </div>
-      {editing && <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} />}
+      {editing && <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} clips={clips} />}
       {data.version && <Preview caseId={caseId} pages={data.version.page_count ?? 1} />}
     </div>
   );
 }
 
-function SectionEditor({ caseId, sectionKey, onClose, onSaved }: { caseId: string; sectionKey: string; onClose: () => void; onSaved: () => void }) {
+function SectionEditor({ caseId, sectionKey, onClose, onSaved, clips }: { caseId: string; sectionKey: string; onClose: () => void; onSaved: () => void; clips: ReportClips }) {
   // A section never saved answers 404: start an empty one (version 0; the first save sends no If-Match).
-  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/sections/{key}", { params: { path: { case_id: caseId, key: sectionKey } } })).catch((err: unknown): Schemas["SectionText"] => { if (err instanceof ApiError && err.status === 404) return { key: sectionKey, body: "", citations: [], version: 0 }; throw err; }), [caseId, sectionKey]);
+  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/sections/{key}", { params: { path: { case_id: caseId, key: sectionKey } } })).catch((err: unknown): Schemas["SectionText"] => { if (err instanceof ApiError && err.status === 404) return { key: sectionKey, body: "", citations: [], clip_refs: [], version: 0 }; throw err; }), [caseId, sectionKey]);
   if (found.error) return <LoadError onRetry={found.reload} />;
   if (!found.data) return <Loading inline />;
-  return <SectionForm caseId={caseId} initial={found.data} onClose={onClose} onSaved={onSaved} />;
+  return <SectionForm caseId={caseId} initial={found.data} onClose={onClose} onSaved={onSaved} clips={clips} />;
 }
 
 const MARKER = /\[\[cite:(\d+)\]\]/g;
 const SHOWN_MARKER = /⟦(\d+)⟧/g;
+const CLIP_PROBLEMS = ["not_alone", "unknown_marker", "unused_ref", "numbering"] as const;
+/** One plain sentence per kind of picture problem the server names (each kind once, the first picture it found), then
+ * "save again". A kind this screen does not know is left out; with none known the first sentence still says what to do. */
+function clipProblemWords(problems: unknown): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const p of Array.isArray(problems) ? (problems as Array<{ code?: unknown; marker?: unknown }>) : []) {
+    const code = CLIP_PROBLEMS.find((c) => c === p.code);
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    lines.push(w(`report.section.clip_markers.${code}`, { number: Number(p.marker ?? 0) }));
+  }
+  return [...lines, w("report.section.clip_markers.then_save")].join(" ");
+}
+
+const CLIP_MARKER = /\[\[clip:(\d+)\]\]/g;
 type Cite = Schemas["Citation"];
-type Saved = { body: string; citations: Cite[]; version: number };
+const toRefs = (refs: Schemas["SectionText"]["clip_refs"]): ClipRef[] => (refs ?? []).map((r) => (r.caption ? { clip_id: r.clip_id, caption: r.caption } : { clip_id: r.clip_id }));
+
+type Saved = { body: string; citations: Cite[]; clipRefs: ClipRef[]; version: number };
 /** The text as the box shows it: each citation marker is one whole chip token, never raw marker syntax. */
 const toView = (body: string) => body.replace(MARKER, (_, n: string) => `⟦${n}⟧`);
 
@@ -263,7 +311,9 @@ function fromView(next: string, body: string, refs: Cite[]): { body: string; ref
   return prune(next.replace(SHOWN_MARKER, (_, n: string) => `[[cite:${n}]]`), refs);
 }
 
-function SectionForm({ caseId, initial, onClose, onSaved }: { caseId: string; initial: Schemas["SectionText"]; onClose: () => void; onSaved: () => void }) {
+function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: string; initial: Schemas["SectionText"]; onClose: () => void; onSaved: () => void; clips: ReportClips }) {
+  const navigate = useNavigate();
+  const [clipRefs, setClipRefs] = useState<ClipRef[]>(toRefs(initial.clip_refs));
   const [body, setBody] = useState(initial.body);
   const [refs, setRefs] = useState<Cite[]>(initial.citations);
   const [version, setVersion] = useState(initial.version);
@@ -279,7 +329,7 @@ function SectionForm({ caseId, initial, onClose, onSaved }: { caseId: string; in
       const next = await unwrap(
         api.PUT("/v1/cases/{case_id}/report/sections/{key}", {
           params: { path: { case_id: caseId, key: initial.key } },
-          body: { body, citations: refs },
+          body: { body, citations: refs, clip_refs: clipRefs },
           headers: at > 0 ? ifMatch(versionTag(at)) : undefined,
         }),
       );
@@ -289,10 +339,14 @@ function SectionForm({ caseId, initial, onClose, onSaved }: { caseId: string; in
     } catch (err) {
       if (err instanceof ApiError && err.code === "stale") {
         const latest = await unwrap(api.GET("/v1/cases/{case_id}/report/sections/{key}", { params: { path: { case_id: caseId, key: initial.key } } })).catch(() => null);
-        setStale(latest ? { body: latest.body, citations: latest.citations, version: latest.version } : "unknown");
+        setStale(latest ? { body: latest.body, citations: latest.citations, clipRefs: toRefs(latest.clip_refs), version: latest.version } : "unknown");
       } else if (err instanceof ApiError && err.code === "not_citable") {
         const n = Number(err.extra.citation ?? 0);
         setProblem({ message: n > 0 ? w("report.section.cite_refused", { number: n }) : w("report.section.cite_invalid"), action: null, cite: n > 0 ? n : null });
+      } else if (err instanceof ApiError && err.code === "clip_markers") {
+        setProblem({ message: clipProblemWords(err.extra.problems), action: null, cite: null });
+      } else if (err instanceof ApiError && err.code === "clip_unknown") {
+        setProblem({ message: w("report.section.clip_unknown", { number: Number(err.extra.clip ?? 0) }), action: null, cite: null });
       } else if (err instanceof ApiError && err.status === 422) {
         setProblem({ message: w("report.section.cite_invalid"), action: null, cite: null });
       } else {
@@ -300,13 +354,17 @@ function SectionForm({ caseId, initial, onClose, onSaved }: { caseId: string; in
       }
     }
   };
-  const edit = (shown: string) => {
-    const next = fromView(shown, body, refs);
-    if (!next) return;
-    setBody(next.body);
-    setRefs(next.refs);
+  const editClips = (view: string, next: ClipRef[]) => {
+    const changed = fromView(view, body, refs);
+    if (!changed) return;
+    setBody(changed.body);
+    setRefs(changed.refs);
+    setClipRefs(next);
     setSaved(false);
   };
+  const label = nameOf(initial.key);
+  // A picture shows as its own words in the choice between two versions, never as marker syntax.
+  const shown = (text: string) => toView(text).replace(CLIP_MARKER, (_, n: string) => w("report.section.picture_marker", { number: Number(n) }));
   return (
     <div className="av-stack">
       {problem && (
@@ -316,7 +374,28 @@ function SectionForm({ caseId, initial, onClose, onSaved }: { caseId: string; in
           {problem.action && <LinkButton to={problem.action.to}>{problem.action.label}</LinkButton>}
         </Notice>
       )}
-      <DictationBox caseId={caseId} context="report_section" label={w("report.section.label", { name: nameOf(initial.key) })} value={toView(body)} onChange={edit} rows={10} />
+      <ProseWithFigures
+        sectionKey={initial.key}
+        label={label}
+        body={toView(body)}
+        clipRefs={clipRefs}
+        onChange={editClips}
+        clips={clips.known}
+        loadImage={clips.loadImage}
+        onOpenPage={(pageNo) => navigate(`/cases/${caseId}/read/${pageNo}`)}
+        renderText={(box) => (
+          <DictationBox
+            caseId={caseId}
+            context="report_section"
+            label={box.count > 1 ? w("report.section.label_part", { name: label, part: box.ordinal + 1, count: box.count }) : w("report.section.label", { name: label })}
+            value={box.value}
+            onChange={box.onChange}
+            onFocus={box.onFocus}
+            textareaRef={box.textRef}
+            rows={box.count > 1 ? 4 : 10}
+          />
+        )}
+      />
       {refs.length > 0 && (
         <ul className="av-stack">
           {refs.map((r, i) => (
@@ -333,12 +412,12 @@ function SectionForm({ caseId, initial, onClose, onSaved }: { caseId: string; in
       </div>
       {stale && (
         <StaleChoice
-          draft={toView(body)}
-          saved={stale === "unknown" ? null : toView(stale.body)}
+          draft={shown(body)}
+          saved={stale === "unknown" ? null : shown(stale.body)}
           savedVersion={stale === "unknown" ? 0 : stale.version}
           onKeepMine={(v) => { setStale(null); void save(v); }}
           onUseSaved={(_, v) => {
-            if (stale !== "unknown") { setBody(stale.body); setRefs(stale.citations); setVersion(v); }
+            if (stale !== "unknown") { setBody(stale.body); setRefs(stale.citations); setClipRefs(stale.clipRefs); setVersion(v); }
             setStale(null);
           }}
           onClose={() => setStale(null)}

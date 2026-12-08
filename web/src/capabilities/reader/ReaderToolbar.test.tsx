@@ -29,7 +29,7 @@ describe.each([
   { name: "launch packs", pack: launchPack },
   { name: "fixture packs", pack: fixturePack },
 ])("The page toolbar under the $name", ({ pack }: { pack: Schemas["CasePack"] }) => {
-  test("shows only the page capsule, Turn page, zoom, Find, View and Full screen; the rest wait under More tools", async () => {
+  test("shows only the page capsule, Turn page, zoom, Find, Clip, View and Full screen; the rest wait under More tools", async () => {
     mockReader(pack);
     const { user } = renderAt(PATH);
     const bar = await screen.findByRole("toolbar", { name: "Page view" });
@@ -40,6 +40,7 @@ describe.each([
       "Zoom out",
       "Zoom in",
       "Find",
+      "Clip",
       "View",
       "Full screen",
     ]);

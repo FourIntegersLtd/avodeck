@@ -22,24 +22,30 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.ai.kit import AiKit, InvalidOutput
-from app.core.contracts import opinions, profile, questions
+from app.core.contracts import focus, opinions, profile, questions
 from app.core.contracts.case_identity import identity_for
-from app.core.contracts.citations import CitationProblem, citation_problems, markers, quote_within
+from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
+from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
+from app.core.storage import CaseFileStorage
 from app.features.report import ai_tasks
 from app.features.report.assemble import (
     DECLARATIONS,
     OPINION,
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
+    REVIEW_SCOPE,
     VALUE_PURPOSE,
+    review_scope,
+    review_scope_active,
     section_texts,
     writable_keys,
 )
+from app.features.report.provenance import Completeness, PageState, completeness, page_states
 from app.features.report.words import months
 
 CORE = (
@@ -127,6 +133,13 @@ class Result:
             self.outcome, self.fixes = "failed", unique
         return self
 
+    def warning(self, fixes: Sequence[dict[str, str]]) -> Result:
+        """Something to look at that never blocks signing: outcome `warning`, with the places to look."""
+        unique = list({(f["screen"], f["item"]): f for f in fixes}.values())
+        if unique:
+            self.outcome, self.fixes = "warning", unique
+        return self
+
     def out(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "key": self.key,
@@ -183,15 +196,45 @@ class Inputs:
     opinions: list[opinions.OpinionText]
     questions: list[questions.Question]
     sections: dict[str, str]
+    section_refs: dict[str, list[Citation]]
+    states: dict[uuid.UUID, PageState]
+    completeness: Completeness
     addressed: list[str]
     acknowledged: str | None
     court_track: str | None
     named_expert: uuid.UUID
+    focused: bool = False  # the review-scope checks replace `all_pages_read` (flag `focus_filter`, confirmed focus)
+    clips: dict[str, Any] = field(default_factory=dict)  # what the draft printed of clips (`report_builds.clips`)
+    storage: CaseFileStorage | None = None  # to open the pictures again (`clips_resolve`)
+
+    def has_clips(self) -> bool:
+        return bool(self.clips.get("figures") or self.clips.get("unresolved"))
 
     def where(self, paragraph: Paragraph) -> dict[str, str]:
         if paragraph.question_id is not None:
             return fix("S15", paragraph.question_id)
         return fix("S16", paragraph.section)
+
+    def page_fix(self, page_id: uuid.UUID) -> list[dict[str, str]]:
+        """Names a cited page the report may not stand on (set aside, or unreadable with no typing): PV-14."""
+        state = self.states.get(page_id)
+        return [fix(*state.fix())] if state is not None and not state.usable else []
+
+    def section_problems(self) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        """The expert's own sections' citations that do not stand now: (cannot be cited, no longer the words
+        cited), each as a place to fix (S16, the section) and the page when it is one the report may not use."""
+        cannot: list[dict[str, str]] = []
+        changed: list[dict[str, str]] = []
+        for key, refs in self.section_refs.items():
+            if key not in self.sections:
+                continue
+            for c in refs:
+                fact = self.citable.get(c.fact_id)
+                if fact is None or c.page_id in self.states and not self.states[c.page_id].usable:
+                    cannot += [fix("S16", key), *self.page_fix(c.page_id)]
+                elif differs(c, fact):
+                    changed.append(fix("S16", key))
+        return cannot, changed
 
 
 async def gather(
@@ -201,15 +244,16 @@ async def gather(
     crypto: CaseCrypto,
     reads: PageReadLog | None,
     version_id: uuid.UUID,
+    storage: CaseFileStorage | None = None,
 ) -> Inputs:
     cur = await conn.execute(
-        "select v.created_at, b.page_count from app.report_versions v"
+        "select v.created_at, b.page_count, b.clips from app.report_versions v"
         " left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
         (version_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    version_at, page_count = row
+    version_at, page_count, built_clips = row
     cur = await conn.execute(
         "select id, para_no, section, question_id, text from app.report_paragraphs"
         " where report_version_id = %s order by para_no",
@@ -246,6 +290,8 @@ async def gather(
     case_row = await cur.fetchone()
     assert case_row is not None
     track, expert, addressed, acknowledged = case_row
+    texts = await section_texts(conn, case_id, crypto)
+    states = await page_states(conn, case_id)
     return Inputs(
         conn=conn,
         case_id=case_id,
@@ -261,12 +307,56 @@ async def gather(
         problems=await citation_problems(conn, case_id, reads),
         opinions=await opinions.latest_opinions(conn, case_id, crypto),
         questions=await questions.confirmed_questions(conn, case_id),
-        sections={k: body for k, (body, _) in (await section_texts(conn, case_id, crypto)).items()},
+        sections={k: body for k, (body, _) in texts.items()},
+        section_refs={k: refs for k, (_, refs) in texts.items()},
+        states=states,
+        completeness=await completeness(conn, case_id, states),
         addressed=list(addressed or []),
         acknowledged=acknowledged,
         court_track=track,
         named_expert=expert,
+        focused=await review_scope_active(conn, case_id) is not None,
+        clips=dict(built_clips or {}),
+        storage=storage,
     )
+
+
+async def scope_problems(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    reads: PageReadLog | None,
+    version_id: uuid.UUID,
+) -> bool:
+    """Whether the reading checks of the final check would fail now: for a focused review `review_scope_stated` (the
+    built appendix still says what the read log and the confirmed focus say) and `spot_check_done`, otherwise
+    `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no longer true."""
+    i = await gather(conn, case_id, pack, crypto, reads, version_id)
+    keys = ("review_scope_stated", "spot_check_done") if i.focused else ("all_pages_read",)
+    return any([(await CORE_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
+
+
+async def standing_problems(
+    conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto, reads: PageReadLog | None
+) -> bool:
+    """Whether any citation, in an opinion or in the expert's own sections, is to a page the report may not stand on
+    or (in a section) no longer matches its fact: what signing re-checks, as the final check does (PV-14)."""
+    states = await page_states(conn, case_id)
+
+    def unusable(page_id: uuid.UUID) -> bool:
+        return page_id in states and not states[page_id].usable
+
+    for o in await opinions.latest_opinions(conn, case_id, crypto):
+        if any(unusable(c.page_id) for c in o.citations):
+            return True
+    citable = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    for _, refs in (await section_texts(conn, case_id, crypto)).values():
+        for c in refs:
+            fact = citable.get(c.fact_id)
+            if fact is None or unusable(c.page_id) or differs(c, fact):
+                return True
+    return False
 
 
 # core checks -------------------------------------------------------------------------------------------------
@@ -294,6 +384,14 @@ async def _questions_locked(i: Inputs, r: Result) -> Result:
 async def _citations_resolve(i: Inputs, r: Result) -> Result:
     fixes = [fix("S15", p.question_id) for p in i.problems if p.kind in ("not_citable", "missing")]
     fixes += [i.where(c.paragraph) for c in i.citations if c.fact_id not in i.citable]
+    for c in i.citations:  # a page set aside since the build (PV-14)
+        if i.page_fix(c.page_id):
+            fixes += [i.where(c.paragraph), *i.page_fix(c.page_id)]
+    for o in i.opinions:
+        for cited in o.citations:
+            if i.page_fix(cited.page_id):
+                fixes += [fix("S15", o.question_id), *i.page_fix(cited.page_id)]
+    fixes += i.section_problems()[0]
     return r.counted(len({c.fact_id for c in i.citations}), "fact").failing(fixes)
 
 
@@ -305,6 +403,7 @@ async def _facts_unchanged(i: Inputs, r: Result) -> Result:
             fact.version != c.fact_version or fact.page_id != c.page_id or not quote_within(c.quote, fact.value)
         ):
             fixes.append(i.where(c.paragraph))
+    fixes += i.section_problems()[1]
     return r.counted(max(0, len(i.citations) - len(fixes)), "fact", len(i.citations)).failing(fixes)
 
 
@@ -315,15 +414,88 @@ async def _quotes_verbatim(i: Inputs, r: Result) -> Result:
 
 
 async def _all_pages_read(i: Inputs, r: Result) -> Result:
-    cur = await i.conn.execute(
-        "select id, bundle_page_no from app.pages"
-        " where bundle_id = (select bundle_id from app.cases where id = %s) order by bundle_page_no",
-        (i.case_id,),
-    )
-    pages = await cur.fetchall()
+    """Every page still in the records is read by the named expert, can be read (or the expert typed it in) and the
+    records are fully processed (PV-15). A page set aside as a copy, quarantined or replaced is not one to read."""
+    pages = {pid: s for pid, s in i.states.items() if not s.set_aside}
     read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
-    unread = [fix("S09", no) for pid, no in pages if pid not in read]
-    return r.counted(len(pages) - len(unread), "page", len(pages)).failing(unread)
+    unread = [fix("S09", s.no) for pid, s in pages.items() if pid not in read]
+    fixes = unread + [fix("S10", no) for no in i.completeness.untyped]
+    if i.completeness.processing_open:
+        fixes.append(fix("S07", "processing"))
+    if any(p.section == REVIEW_SCOPE for p in i.paragraphs):
+        # The flag (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale and is
+        # sealed in the files, so the report is built again without it.
+        fixes.append(fix("S16", "build"))
+    return r.counted(len(pages) - len(unread), "page", len(pages)).failing(fixes)
+
+
+def _clip_place(item: dict[str, Any]) -> dict[str, str]:
+    """Where a clip's figure sits: the question's workspace for an opinion, otherwise the section on screen 16."""
+    return fix("S15", item["question_id"]) if item.get("question_id") else fix("S16", item["section"])
+
+
+async def _clips_resolve(i: Inputs, r: Result) -> Result:
+    """Every clip marker the draft printed names a clip whose picture can still be opened and is the one printed
+    (decision 0040). A marker that printed `[?]`, or a picture that is gone or changed, blocks signing; the result
+    holds the place to fix, never a clip id."""
+    unresolved = i.clips.get("unresolved", [])
+    fixes = [_clip_place(u) for u in unresolved]
+    figures = i.clips.get("figures", [])
+    opened = 0
+    for f in figures:
+        try:
+            if i.storage is None:
+                raise ClipUnavailable
+            picture = await clip_image(i.conn, i.case_id, uuid.UUID(f["clip_id"]), storage=i.storage, crypto=i.crypto)
+            if picture.sha256 != f["sha256"]:
+                raise ClipUnavailable
+            opened += 1
+        except ClipUnavailable:
+            fixes.append(_clip_place(f))
+    result = r.counted(opened, "figure", len(figures) + len(unresolved)).failing(fixes)
+    return result
+
+
+async def _clips_read(i: Inputs, r: Result) -> Result:
+    """A warning, never a block: a clip placed from a page the named expert has not read (it is the page they have
+    not read, not the picture, that matters)."""
+    read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
+    figures = i.clips.get("figures", [])
+    unread = [
+        fix("S09", i.states[pid].no)
+        for f in figures
+        if (pid := uuid.UUID(f["page_id"])) not in read and pid in i.states
+    ]
+    return r.warning(unread)
+
+
+async def _review_scope_stated(i: Inputs, r: Result) -> Result:
+    """The built report's "What I reviewed" appendix says what the read log and the focus say now, word for word:
+    a page read, a spot-check mark or a new focus version since the build means the report must be built again.
+    It also keeps the unreadable-page and records-still-processing guards of `all_pages_read`."""
+    stored = [p.text for p in i.paragraphs if p.section == REVIEW_SCOPE]
+    now = await review_scope(i.conn, i.case_id, i.reads, i.pack.language)
+    fixes = [] if now is not None and stored == [p.text for p in now] else [fix("S16", "build")]
+    # The page gate's other two guards stay (PV-15): a page that cannot be read and has no typing, and records that
+    # are still being processed, block signing here as they do in `all_pages_read`.
+    fixes += [fix("S10", no) for no in i.completeness.untyped]
+    if i.completeness.processing_open:
+        fixes.append(fix("S07", "processing"))
+    return r.failing(fixes)
+
+
+async def _spot_check_done(i: Inputs, r: Result) -> Result:
+    """A sample of the records that did not match the issues was drawn for the current focus and the expert marked
+    every item in it. A draw below its intended size while entries that can be seen are still undrawn is not finished:
+    opening the spot check draws them (a draw short only because pages are set aside is finished, and the appendix
+    says so)."""
+    outcome = await focus.spot_check_outcome(i.conn, i.case_id)
+    done = outcome.done
+    if done and outcome.drawn < await focus.spot_check_intended(i.conn, i.case_id):
+        done = (await focus.entry_bands(i.conn, i.case_id)).counts["none"] <= outcome.drawn
+    return r.counted(outcome.relevant + outcome.not_relevant, "entry", outcome.drawn).failing(
+        [] if done else [fix("S09", "spot_check")]
+    )
 
 
 async def _findings_decided(i: Inputs, r: Result) -> Result:
@@ -481,6 +653,8 @@ CORE_CHECKS: dict[str, Check] = {
     "facts_unchanged_since_cited": _facts_unchanged,
     "quotes_verbatim": _quotes_verbatim,
     "all_pages_read": _all_pages_read,
+    "review_scope_stated": _review_scope_stated,
+    "spot_check_done": _spot_check_done,
     "findings_decided": _findings_decided,
     "dates_cited": _dates_cited,
     "no_provisional_opinions": _no_provisional,
@@ -502,8 +676,23 @@ PACK_CHECKS: dict[str, Check] = {
 }
 
 
+def core_keys(focused: bool) -> list[str]:
+    """The core checks in order; with a confirmed focus the two review-scope checks stand in `all_pages_read`'s place
+    (the expert reviews the records the issues point to, not every page)."""
+    if not focused:
+        return list(CORE)
+    return [
+        k for key in CORE for k in (("review_scope_stated", "spot_check_done") if key == "all_pages_read" else (key,))
+    ]
+
+
 async def run_checks(i: Inputs) -> list[Result]:
-    results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in CORE]
+    results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in core_keys(i.focused)]
+    if i.has_clips():  # only a report that placed clips has these rows (decision 0040)
+        results += [
+            await _clips_resolve(i, Result("clips_resolve", "core")),
+            await _clips_read(i, Result("clips_read", "core")),
+        ]
     for entry in i.pack.final_checks():
         key = str(entry["key"])
         result = Result(
@@ -525,8 +714,11 @@ def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
     """The expert's own paragraphs: opinions (without each question's heading line) and written sections."""
     own = set(writable_keys(i.pack))
     seen: set[uuid.UUID] = set()
+    figure_lines = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
     out = []
     for p in i.paragraphs:
+        if p.para_no in figure_lines:
+            continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
         if p.section == OPINION and p.question_id is not None and p.question_id not in seen:
             seen.add(p.question_id)  # "Question n: ..." is the instructing party's wording
             continue

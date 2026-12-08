@@ -1,0 +1,110 @@
+"""Issues in play and their words (decision 0039, flag `focus_filter`).
+
+An issue is a verbatim span of the letter of instruction (T-06b, checked like a question) or wording the expert
+types. Its words come from the pack's topics (`focus_topics.yaml`, matched by trigger) and, for an issue the pack
+does not cover, from T-06c, which the expert ticks one by one. Words from the model are cleaned by code before they
+are kept. Nothing here holds a pack word (rule 11) and nothing logs a word or a name (rule 6).
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Iterable
+
+from psycopg import AsyncConnection
+
+from app.core.packs import MergedPack
+
+MAX_WORD_LENGTH = 60  # the longest search word kept
+MAX_WORD_PARTS = 6  # a longer phrase is a sentence, not a search word
+MAX_WORDS = 12  # the most words kept from one model answer
+_PLACEHOLDER = re.compile(r"\[[A-Z][A-Z0-9_]*_\d+\]")
+_PAGE = re.compile(r"^p(\d+)w")
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def pack_terms(pack: MergedPack, wording: str) -> list[tuple[str, str]]:
+    """(topic key, word) for every topic the wording triggers, in pack order. A word two topics share is listed
+    once, under the first topic."""
+    seen: set[str] = set()
+    found: list[tuple[str, str]] = []
+    for topic in pack.focus_topics_for(wording):
+        for term in topic.get("terms", []):
+            word = _squash(str(term))
+            if word and word.lower() not in seen:
+                seen.add(word.lower())
+                found.append((str(topic["key"]), word))
+    return found
+
+
+def clean_model_words(raw: Iterable[str], have: Iterable[str], names: Iterable[str]) -> list[str]:
+    """The model's words as the expert sees them: whitespace collapsed; no blank, repeat, word the issue already
+    has, placeholder, part of a name the case knows, sentence or over-long word; at most `MAX_WORDS`."""
+    skip = {_squash(h).lower() for h in have}
+    tokens = {t.lower() for name in names for t in re.split(r"\W+", name) if len(t) >= 3}
+    kept: list[str] = []
+    for word in raw:
+        word = _squash(str(word))
+        if not word or word.lower() in skip or len(word) > MAX_WORD_LENGTH:
+            continue
+        if len(word.split()) > MAX_WORD_PARTS or _PLACEHOLDER.search(word):
+            continue
+        if tokens & {t.lower() for t in re.split(r"\W+", word) if t}:
+            continue
+        skip.add(word.lower())
+        kept.append(word)
+        if len(kept) == MAX_WORDS:
+            break
+    return kept
+
+
+def page_of(word_ids: list[str]) -> int | None:
+    """The first page a cited run is on (`p2w14` is page 2)."""
+    match = _PAGE.match(word_ids[0]) if word_ids else None
+    return int(match.group(1)) if match else None
+
+
+async def lock_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """Issues take their number one at a time per case (a lock held to the end of the transaction), so an add from a
+    double tap or a second tab, or one while the letter job saves issues, never picks a number another has."""
+    await conn.execute(
+        "select pg_advisory_xact_lock(hashtextextended('focus_issue_number:' || %s::text, 0))", (case_id,)
+    )
+
+
+async def add_pack_terms(
+    conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, pack: MergedPack, wording: str
+) -> int:
+    """Insert the pack's words for the issue's wording as suggested words (the expert can untick any). A word is
+    never added twice to an issue (any case), so this can be repeated after the wording changes. A word an earlier
+    reword took away (`retired`) comes back, ticked, when the wording brings it in again; one the expert unticked
+    stays unticked."""
+    added = 0
+    for topic, word in pack_terms(pack, wording):
+        cur = await conn.execute(
+            "insert into app.focus_terms (case_id, issue_id, term, origin, pack_topic_key, created_at)"
+            " values (%s, %s, %s, 'pack', %s, clock_timestamp())"
+            " on conflict (issue_id, lower(term)) do update set status = 'accepted', retired = false"
+            " where app.focus_terms.retired and app.focus_terms.status = 'removed' returning id",
+            (case_id, issue_id, word, topic),
+        )
+        added += 1 if await cur.fetchone() else 0
+    return added
+
+
+async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str) -> int:
+    """After an issue is reworded: the pack's words that the new wording does not bring in go back to unticked
+    (removed, and marked `retired` so rewording back can tell them from words the expert unticked), so
+    confirming does not search for them. Words the expert or the model added, and a word the new
+    wording still brings in, stay as they were. Words belong to one issue, so no other issue is touched."""
+    keep = [word.lower() for _, word in pack_terms(pack, wording)]
+    cur = await conn.execute(
+        "update app.focus_terms set status = 'removed', retired = true where issue_id = %s and origin = 'pack'"
+        " and status in ('suggested', 'accepted') and lower(term) <> all(%s::text[]) returning id",
+        (issue_id, keep),
+    )
+    return len(await cur.fetchall())

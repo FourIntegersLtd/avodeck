@@ -1,0 +1,337 @@
+// S06b Issues in this case (decision 0039, flag `focus_filter`): the letter's own words for each issue, the
+// related words we will look for (tick to keep), the expert's own issues and words, and one "Confirm issues".
+// The words come from the server; the browser only shows them and sends what the expert did.
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+import { apiError, http, HttpResponse, json, server } from "../../test/api";
+import { CASE_A } from "../../test/fixtures";
+import { axeViolations, renderAt } from "../../test/render";
+import { flagsOn, focus, focusIssue, focusTerm, inCase, launchWords, nowFocus, questions, type PackRun } from "./testing";
+
+function shown(run: PackRun, over: Parameters<typeof focus>[0] = {}, flags: string[] = ["focus_filter"]) {
+  inCase(run);
+  flagsOn(...flags);
+  const body = focus(over);
+  server.use(http.get("/v1/cases/:caseId/focus", () => json(body)));
+  return body;
+}
+
+const PATH = `/cases/${CASE_A}/issues`;
+const NO_WORDS = focusIssue({ id: "f2222222-2222-4222-8222-222222222222", number: 2, text_verbatim: "Whether a referral should have been made, and if so when.", page: 3, terms: [], topic_covered: false });
+
+describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
+  test("shows each issue in the letter's own words with its words to look for, and passes axe", async () => {
+    shown(run);
+    const { container } = renderAt(PATH);
+    expect(await screen.findByRole("heading", { level: 1, name: "Issues in this case" })).toBeInTheDocument();
+    const card = await screen.findByRole("article", { name: "Issue 1" });
+    expect(within(card).getByText(focusIssue().text_verbatim)).toBeInTheDocument();
+    expect(within(card).getByText("From page 2 of the letter")).toBeInTheDocument();
+    expect(within(card).getByRole("checkbox", { name: "anaemia" })).toBeChecked();
+    expect(within(card).getByRole("checkbox", { name: "haemorrhoids" })).not.toBeChecked();
+    expect(screen.getByText("1 issue · 2 words ticked")).toBeInTheDocument();
+    if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
+    expect(await axeViolations(container)).toEqual([]);
+  });
+});
+
+test("unticking a word sends the version of that word you saw", async () => {
+  shown("launch");
+  let sent: { body: unknown; ifMatch: string | null; id: string } | undefined;
+  server.use(
+    http.patch("/v1/cases/:caseId/focus/terms/:id", async ({ request, params }) => {
+      sent = { body: await request.json(), ifMatch: request.headers.get("if-match"), id: String(params.id) };
+      nowFocus({ issues: [focusIssue({ terms: [focusTerm({ ticked: false, status: "removed", version: 2 }), focusTerm({ id: "e2222222-2222-4222-8222-222222222222", term: "ferritin" })] })] });
+      return HttpResponse.json(focusTerm({ ticked: false, status: "removed", version: 2 }), { headers: { etag: '"2"' } });
+    }),
+  );
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 1" });
+  await user.click(within(card).getByRole("checkbox", { name: "anaemia" }));
+  await waitFor(() => expect(sent).toEqual({ body: { ticked: false }, ifMatch: '"1"', id: focusTerm().id }));
+  await waitFor(() => expect(screen.getByText("1 issue · 1 word ticked")).toBeInTheDocument());
+});
+
+test("an issue with no ready words says so, and the expert can add a word of their own", async () => {
+  shown("launch", { issues: [NO_WORDS] });
+  let sent: unknown;
+  server.use(
+    http.post("/v1/cases/:caseId/focus/issues/:id/terms", async ({ request }) => {
+      sent = await request.json();
+      nowFocus({ issues: [{ ...NO_WORDS, terms: [focusTerm({ term: "colonoscopy", origin: "expert", status: "accepted" })] }] });
+      return HttpResponse.json(focusTerm({ term: "colonoscopy", origin: "expert", status: "accepted" }), { status: 201, headers: { etag: '"1"' } });
+    }),
+  );
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 2" });
+  expect(within(card).getByText("We have no ready list of words for this one.")).toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Suggest related words" })).not.toBeInTheDocument(); // the flag is off
+  await user.click(within(card).getByRole("button", { name: "Add your own word" }));
+  await user.type(within(card).getByLabelText("Your word"), "colonoscopy");
+  await user.click(within(card).getByRole("button", { name: "Add this word" }));
+  await waitFor(() => expect(sent).toEqual({ term: "colonoscopy" }));
+  expect(await within(card).findByRole("checkbox", { name: "colonoscopy" })).toBeChecked();
+});
+
+test("a word that is already there shows a plain message", async () => {
+  shown("launch", { issues: [NO_WORDS] });
+  server.use(http.post("/v1/cases/:caseId/focus/issues/:id/terms", () => apiError(409, "conflict")));
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 2" });
+  await user.click(within(card).getByRole("button", { name: "Add your own word" }));
+  await user.type(within(card).getByLabelText("Your word"), "colonoscopy");
+  await user.click(within(card).getByRole("button", { name: "Add this word" }));
+  expect(await within(card).findByRole("alert")).toBeInTheDocument();
+});
+
+test("suggesting words sends only the issue, and shows the words as not yet ticked", async () => {
+  shown("launch", { issues: [NO_WORDS], ai_terms_available: true }, ["focus_filter", "focus_ai_terms"]);
+  let sent: unknown;
+  server.use(
+    http.post("/v1/cases/:caseId/focus/suggest-terms", async ({ request }) => {
+      sent = await request.json();
+      const issue = { ...NO_WORDS, terms: [focusTerm({ term: "bowel symptoms", origin: "ai", ticked: false, topic_key: null })] };
+      nowFocus({ issues: [issue], ai_terms_available: true });
+      return json({ unavailable: false, issue });
+    }),
+  );
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 2" });
+  await user.click(within(card).getByRole("button", { name: "Suggest related words" }));
+  await waitFor(() => expect(sent).toEqual({ issue_id: NO_WORDS.id }));
+  expect(await within(card).findByRole("checkbox", { name: "bowel symptoms" })).not.toBeChecked();
+});
+
+test("when the suggestion could not be made, the expert is told and can still add their own", async () => {
+  shown("launch", { issues: [NO_WORDS], ai_terms_available: true }, ["focus_filter", "focus_ai_terms"]);
+  server.use(http.post("/v1/cases/:caseId/focus/suggest-terms", () => json({ unavailable: true, issue: NO_WORDS })));
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 2" });
+  await user.click(within(card).getByRole("button", { name: "Suggest related words" }));
+  expect(await within(card).findByText("We couldn't suggest words just now. You can add your own.")).toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "Add your own word" })).toBeInTheDocument();
+});
+
+test("the expert can add an issue of their own", async () => {
+  shown("launch");
+  let sent: unknown;
+  server.use(
+    http.post("/v1/cases/:caseId/focus/issues", async ({ request }) => {
+      sent = await request.json();
+      nowFocus({ issues: [focusIssue(), focusIssue({ id: "f3333333-3333-4333-8333-333333333333", number: 2, text_verbatim: "Whether the follow-up was arranged", origin: "expert", status: "confirmed", page: null, terms: [], topic_covered: false })] });
+      return HttpResponse.json(focusIssue({ number: 2, origin: "expert", status: "confirmed" }), { status: 201, headers: { etag: '"1"' } });
+    }),
+  );
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: "Add an issue of your own" }));
+  await user.type(screen.getByLabelText("The issue, in your words"), "Whether the follow-up was arranged");
+  await user.click(screen.getByRole("button", { name: "Add this issue" }));
+  await waitFor(() => expect(sent).toEqual({ text: "Whether the follow-up was arranged" }));
+  const card = await screen.findByRole("article", { name: "Issue 2" });
+  expect(within(card).getByText("Whether the follow-up was arranged")).toBeInTheDocument();
+  expect(within(card).getByText("You added this")).toBeInTheDocument();
+});
+
+test("changing an issue keeps the letter's words on show; removing one sends remove", async () => {
+  shown("launch");
+  const sent: { body: unknown; ifMatch: string | null }[] = [];
+  server.use(
+    http.patch("/v1/cases/:caseId/focus/issues/:id", async ({ request }) => {
+      sent.push({ body: await request.json(), ifMatch: request.headers.get("if-match") });
+      const next = focusIssue({ status: "edited", confirmed_text: "Were the February results acted on?", version: 2 });
+      nowFocus({ issues: [next] });
+      return HttpResponse.json(next, { headers: { etag: '"2"' } });
+    }),
+  );
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 1" });
+  await user.click(within(card).getByRole("button", { name: "Edit this issue" }));
+  const box = within(card).getByLabelText("Your wording");
+  await user.clear(box);
+  await user.type(box, "Were the February results acted on?");
+  await user.click(within(card).getByRole("button", { name: "Save the wording" }));
+  await waitFor(() => expect(sent[0]).toEqual({ body: { text: "Were the February results acted on?" }, ifMatch: '"1"' }));
+  expect(await within(card).findByText("Were the February results acted on?")).toBeInTheDocument();
+  expect(within(card).getByText("The letter says:")).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Remove this issue" }));
+  await waitFor(() => expect(sent[1]).toEqual({ body: { remove: true }, ifMatch: '"2"' }));
+});
+
+test("a stale change reloads the latest and says so", async () => {
+  shown("launch");
+  server.use(http.patch("/v1/cases/:caseId/focus/issues/:id", () => apiError(412, "stale")));
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 1" });
+  await user.click(within(card).getByRole("button", { name: "Remove this issue" }));
+  expect(await screen.findByText(/changed while you were here/i)).toBeInTheDocument();
+});
+
+test("confirming sends one request, then offers to carry on", async () => {
+  shown("launch", { issues: [focusIssue(), NO_WORDS] });
+  let confirmed = 0;
+  server.use(
+    http.post("/v1/cases/:caseId/focus/confirm", () => {
+      confirmed += 1;
+      nowFocus({ issues: [focusIssue({ status: "confirmed" }), { ...NO_WORDS, status: "confirmed" }], version: 1 });
+      return json({ version: 1, issues: 2, words: 2, changed: true, scoring_queued: true });
+    }),
+  );
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+  await waitFor(() => expect(confirmed).toBe(1));
+  const next = await screen.findByRole("link", { name: "Continue" });
+  expect(next).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
+});
+
+test("there is nothing to confirm without an issue, and the screen says so", async () => {
+  shown("launch", { issues: [] });
+  renderAt(PATH);
+  expect(await screen.findByText("No issues yet. Add one of your own, or read the letter again.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Confirm issues" })).toBeDisabled();
+});
+
+test("while the letter is still being read the screen says so", async () => {
+  shown("launch", { issues: [], reading: true });
+  renderAt(PATH);
+  expect(await screen.findByText("We're still reading the letter. The issues will appear here.")).toBeInTheDocument();
+});
+
+describe("the way in from the questions", () => {
+  const locked = questions({ locked: true, questions: [], assumptions: [] });
+  test("with the flag on, once the questions are confirmed, Continue leads to the issues", async () => {
+    inCase("launch");
+    flagsOn("focus_filter");
+    const done = { ...locked, total: 1, confirmed_count: 1 };
+    server.use(http.get("/v1/cases/:caseId/questions", () => json(done)));
+    renderAt(`/cases/${CASE_A}/questions`);
+    const next = await screen.findByRole("link", { name: "Continue" });
+    expect(next).toHaveAttribute("href", PATH);
+  });
+  test("with the flag off, Continue goes on as before", async () => {
+    inCase("launch");
+    const done = { ...locked, total: 1, confirmed_count: 1 };
+    server.use(http.get("/v1/cases/:caseId/questions", () => json(done)));
+    renderAt(`/cases/${CASE_A}/questions`);
+    const next = await screen.findByRole("link", { name: "Continue" });
+    expect(next).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
+  });
+});
+
+describe("changes made after the first confirm", () => {
+  const CHANGED = focusIssue({ status: "confirmed", terms: [focusTerm(), focusTerm({ id: "e2222222-2222-4222-8222-222222222222", term: "ferritin", origin: "expert", status: "accepted" })] });
+
+  test("are not called confirmed: the screen says there are changes to confirm and Confirm is the main action", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true });
+    renderAt(PATH);
+    expect(await screen.findByText("You have changes that are not confirmed yet. Please confirm so they are used.")).toBeInTheDocument();
+    expect(screen.queryByText(/Your issues are confirmed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm issues" })).toBeEnabled();
+  });
+
+  test("Confirm records them, and only then is the screen done and Continue offered", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true });
+    let confirmed = 0;
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        confirmed += 1;
+        nowFocus({ issues: [CHANGED], version: 2, pending_changes: false });
+        return json({ version: 2, issues: 1, words: 2, changed: true, scoring_queued: true });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(confirmed).toBe(1));
+    expect(await screen.findByRole("link", { name: "Continue" })).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
+    expect(screen.getByText(/Your issues are confirmed/)).toBeInTheDocument();
+    expect(screen.queryByText(/not confirmed yet/)).not.toBeInTheDocument();
+  });
+
+  test("with nothing changed the screen is done as before", async () => {
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: false });
+    renderAt(PATH);
+    expect(await screen.findByRole("link", { name: "Continue" })).toBeInTheDocument();
+    expect(screen.queryByText(/not confirmed yet/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the date of the event the case is about", () => {
+  test("is one optional date with a plain label and help line, shows the saved date and passes axe", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    const { container } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    expect(field).toHaveValue("2024-02-19");
+    expect(field).toHaveAttribute("type", "date");
+    expect(screen.getByText("Optional. If you give a date, records from the days around it are always shown to you. Nothing is hidden.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/index|incident window/i);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("saving sends the date, and clearing sends null", async () => {
+    shown("launch");
+    const sent: unknown[] = [];
+    server.use(
+      http.put("/v1/cases/:caseId/focus/index-date", async ({ request }) => {
+        const body = (await request.json()) as { index_date: string | null };
+        sent.push(body);
+        nowFocus({ index_date: body.index_date, version: 1, pending_changes: true });
+        return HttpResponse.json(body);
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    const save = screen.getByRole("button", { name: "Save the date" });
+    expect(save).toBeDisabled();
+    await user.type(field, "2024-02-19");
+    await user.click(save);
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }]));
+    await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-19"));
+    await user.clear(screen.getByLabelText("Date of the event the case is about"));
+    await user.click(screen.getByRole("button", { name: "Save the date" }));
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }, { index_date: null }]));
+  });
+
+  test("shows a different saved date after a reload, but never replaces what is being typed", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    server.use(
+      http.patch("/v1/cases/:caseId/focus/terms/:id", () => {
+        nowFocus({ index_date: "2024-03-01" }); // changed elsewhere since the page was loaded
+        return HttpResponse.json(focusTerm({ ticked: false, status: "removed", version: 2 }), { headers: { etag: '"2"' } });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    expect(field).toHaveValue("2024-02-19");
+    await user.click(within(await screen.findByRole("article", { name: "Issue 1" })).getByRole("checkbox", { name: "anaemia" }));
+    await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-03-01"));
+    expect(screen.getByRole("button", { name: "Save the date" })).toBeDisabled();
+  });
+
+  test("a reload that brings the same saved date leaves what is being typed alone", async () => {
+    shown("launch", { index_date: "2024-02-19" });
+    server.use(
+      http.patch("/v1/cases/:caseId/focus/terms/:id", () => {
+        nowFocus({ index_date: "2024-02-19", issues: [focusIssue({ terms: [focusTerm({ ticked: false, status: "removed", version: 2 })] })] });
+        return HttpResponse.json(focusTerm({ ticked: false, status: "removed", version: 2 }), { headers: { etag: '"2"' } });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    await user.clear(field);
+    await user.type(field, "2024-02-20");
+    await user.click(within(await screen.findByRole("article", { name: "Issue 1" })).getByRole("checkbox", { name: "anaemia" }));
+    await waitFor(() => expect(screen.getByText("1 issue · 0 words ticked")).toBeInTheDocument());
+    expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-20");
+  });
+
+  test("a date in the future shows a plain message and keeps what was typed", async () => {
+    shown("launch");
+    server.use(http.put("/v1/cases/:caseId/focus/index-date", () => apiError(422, "invalid")));
+    const { user } = renderAt(PATH);
+    const field = await screen.findByLabelText("Date of the event the case is about");
+    await user.type(field, "2999-01-01");
+    await user.click(screen.getByRole("button", { name: "Save the date" }));
+    expect(await screen.findByText("That date can't be used. It must be a day that has already happened.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2999-01-01");
+  });
+});

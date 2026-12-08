@@ -7,6 +7,7 @@ No court, party or profession word appears here (rule 11); those come from the p
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Final
 
@@ -20,6 +21,13 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "pages_read": "Pages read: {read} / {total}",
         "task": "{task} - model {model} - region {region} - prompt version {prompt} - {calls} calls, {first} to {last}",
         "no_tasks": "No automated reading was used.",
+        "pages_set_aside": "Pages set aside (copies, removed or replaced) and not counted above: {n}",
+        "incomplete_unreadable": "Pages that could not be read and were not typed in by the expert: {n}",
+        "incomplete_processing": "The records were still being read when this report was built.",
+        "incomplete_shortfall": "Files that stated more pages than were found: {n}",
+        "date_basis_expert_entered": "date entered by the expert",
+        "date_basis_other": "date as recorded",
+        "undated_entries": "Entries with no date: {n}",
         "document": "{name}: pages {first} to {last}",
         "reference": "[{n}] p.{page}",
         "signed_on": "Dated {date}",
@@ -43,6 +51,45 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "invoice_bank_iban": "IBAN",
         "invoice_bank_bic": "SWIFT/BIC",
         "spot_check_watermark": "Spot check {ref}",
+        "page_one": "{n} page",
+        "page_other": "{n} pages",
+        "entry_one": "{n} entry",
+        "entry_other": "{n} entries",
+        "scope_records": "I received {total}.{aside} I read {read} in full.",
+        "scope_set_aside": " Set aside (copies, removed or replaced) and not counted below: {n}.",
+        "scope_all_read_aside": "I received {total}.{aside} I read in full every page that was not set aside.",
+        "scope_via_entry": " I read {via} through the entries that matched my issues, not page by page.",
+        "scope_opened_unread": " I opened {opened} but did not read {them}; {listed}.",
+        "scope_not_opened": " I did not open {unopened}; {listed}.",
+        "scope_not_readable": " I could not read {unreadable}; {listed}.",
+        "scope_all_read": "I received {total} and read all of them in full.",
+        "listed_one": "its page number is listed at the end of this appendix",
+        "listed_other": "their page numbers are listed at the end of this appendix",
+        "them_one": "it",
+        "them_other": "them",
+        "scope_issue": "Issue {number}: {text} (words used: {words})",
+        "scope_issue_no_words": "Issue {number}: {text} (no words used)",
+        "scope_spot": "I looked at {drawn} chosen at random from the records that did not match my issues. I marked"
+        " {relevant} as relevant and {not_relevant} as not relevant.",
+        "scope_spot_whole": "I looked at the whole pile of {drawn} that did not match my issues. I marked {relevant}"
+        " as relevant and {not_relevant} as not relevant.",
+        "scope_spot_short": "I looked at {drawn} from the records that did not match my issues. I marked {relevant}"
+        " as relevant and {not_relevant} as not relevant.",
+        "scope_spot_smaller": " This check was smaller than intended: it was meant to cover {intended}.",
+        "scope_spot_smaller_aside": " This check was smaller than intended: it was meant to cover {intended}, and the"
+        " others are on pages that were set aside.",
+        "scope_spot_all_aside": "I could not check a sample of the records that did not match my issues. The check"
+        " was meant to cover {intended}, and all of them are on pages that were set aside.",
+        "scope_spot_nothing": "There was nothing in the records that did not match my issues to sample.",
+        "scope_spot_none": "I have not yet checked a sample of the records that did not match my issues.",
+        "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
+        " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
+        " every fact I cite against the page.",
+        "scope_ai_terms": "Some of the words above were suggested by Avodeck. I accepted each one.",
+        "section_review_scope": "What I reviewed",
+        "scope_unopened": "Pages not opened: {pages}",
+        "scope_opened_not_read": "Pages opened but not read: {pages}",
+        "scope_unreadable": "Pages that could not be read: {pages}",
     },
 }
 
@@ -97,6 +144,29 @@ def word(language: str, key: str, **values: object) -> str:
     return table[key].format(**values)
 
 
-def section_label(key: str) -> str:
-    """A section's key in plain words, for a section the expert's template has no heading for."""
-    return key.replace("_", " ").capitalize()
+def counted(language: str, noun: str, n: int) -> str:
+    """ "1 page", "3 pages": a count with its noun (`page` or `entry`)."""
+    return word(language, f"{noun}_one" if n == 1 else f"{noun}_other", n=n)
+
+
+def by_number(language: str, key: str, n: int) -> str:
+    """The singular or plural wording of `key` (`<key>_one` or `<key>_other`) for a count of `n`."""
+    return word(language, f"{key}_one" if n == 1 else f"{key}_other")
+
+
+def page_ranges(numbers: Sequence[int]) -> str:
+    """Page numbers as the expert would list them: "3-6, 9"."""
+    runs: list[list[int]] = []
+    for n in sorted(set(numbers)):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+def section_label(key: str, language: str = "en") -> str:
+    """A section's heading for a section the expert's template has no heading for: the per-language words table's
+    `section_<key>` when it has one, else the key in plain words."""
+    table = _WORDS.get(language.split("-")[0].lower(), _WORDS["en"])
+    return table.get(f"section_{key}") or key.replace("_", " ").capitalize()

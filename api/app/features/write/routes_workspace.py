@@ -34,6 +34,7 @@ from app.features.write.ports import WorkspaceGuidance
 from app.features.write.router import router
 from app.features.write.routes_opinion import OpinionOut, opinion_out
 from app.features.write.routes_witness import open_claims
+from app.features.write.suggested import SuggestedFact, suggested_facts
 
 
 class Chip(BaseModel):
@@ -75,6 +76,8 @@ class Workspace(BaseModel):
     checks: list[LintCheck]
     not_run: list[str] = []
     question: QuestionHeader
+    suggested: list[SuggestedFact] = []
+    can_check: bool = False
 
 
 @router.get("/cases/{case_id}/questions/{question_id}/workspace", response_model=Workspace)
@@ -127,6 +130,8 @@ async def workspace(
         checks=opinion.checks if opinion else checks_for([]),
         not_run=opinion.not_run if opinion else [],
         question=await question_header(conn, pack, case_id, question_id),
+        suggested=await suggested_facts(request, conn, case_id),
+        can_check="fact.verify" in access.allowed_actions,
     )
 
 

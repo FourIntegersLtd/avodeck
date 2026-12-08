@@ -72,6 +72,8 @@ class FinalCheckOut(BaseModel):
     not_run: list[CheckResult] = []
     passed_checks: list[CheckResult] = []
     failed_count: int = 0
+    warned: list[CheckResult] = []
+    warned_count: int = 0
     ready: bool = False
 
 
@@ -152,6 +154,8 @@ async def latest_final_check(
         not_run=[c for c in checks if c.outcome == "not_run"],
         passed_checks=[c for c in checks if c.outcome == "passed"],
         failed_count=sum(1 for c in checks if c.outcome == "failed"),
+        warned=[c for c in checks if c.outcome == "warning"],
+        warned_count=sum(1 for c in checks if c.outcome == "warning"),
         ready=bool(passed) and current,
         warnings=shown,
         warnings_status=status,

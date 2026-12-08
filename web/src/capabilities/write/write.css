@@ -45,3 +45,8 @@
 .av-write-grey { margin: 0; padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius); }
 .av-write-addrow { align-items: center; }
 .av-write-split .av-segmented-control__option { min-height: var(--button-min-height); }
+.av-write-check { max-width: 720px; }
+.av-write-check__value { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); font-weight: 700; }
+.av-write-check__words { margin: 0; padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius); font-family: Georgia, serif; font-size: 17px; }
+.av-write-check .av-pageview__paper { max-height: 40vh; }
+.av-write-mark { position: absolute; background: color-mix(in srgb, var(--highlighter) 60%, transparent); outline: 2px solid var(--highlighter-border); border-radius: 2px; pointer-events: none; }

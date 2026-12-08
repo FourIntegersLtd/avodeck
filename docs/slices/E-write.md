@@ -15,11 +15,11 @@ For each question, the expert sees the facts for and against, notes what other r
 - `PUT /v1/cases/{id}/questions/{q_id}/range-note`
 - `POST /v1/cases/{id}/witness-statements/{doc_id}/compare` → 202; `PATCH /v1/cases/{id}/witness-claims/{claim_id}`
 - `GET /v1/cases/{id}/questions/{q_id}/workspace`
-- `PUT /v1/cases/{id}/questions/{q_id}/opinion` (autosave; `body`, `citation_refs`, `view`, `provisional`)
+- `PUT /v1/cases/{id}/questions/{q_id}/opinion` (autosave; `body`, `citation_refs`, `clip_refs`, `view`, `provisional`)
 - `POST /v1/cases/{id}/questions/{q_id}/opinion/lint`; `PATCH /v1/cases/{id}/lint-issues/{issue_id}`
 
 ## Tables owned
-`points` (side: supports_claim / supports_clinician / neutral; labels from the pack), `range_notes`, `relevant_facts` (T-14b suggestions, dismissible), `witness_claims`, `witness_comparisons` (one per compare request), `opinions` (body, citation_refs, view, provisional, test_text), `lint_issues` (keyed by `opinion_id` here; F adds `paragraph_id` rows for the whole report).
+`points` (side: supports_claim / supports_clinician / neutral; labels from the pack), `range_notes`, `relevant_facts` (T-14b suggestions, dismissible), `witness_claims`, `witness_comparisons` (one per compare request), `opinions` (body, citation_refs, clip_refs, view, provisional, test_text), `lint_issues` (keyed by `opinion_id` here; F adds `paragraph_id` rows for the whole report).
 
 ## Citation rule (the heart of this slice)
 A citation is a structured object `{fact_id, quote_verbatim, page_id}` stored in `citation_refs`, with a marker in `body`. The server accepts it only if:
@@ -43,6 +43,12 @@ The loaded-language word list and opinion `view` options come from the case-type
 - T-14c compares only statements on pages the named expert has read (status `waiting_to_be_read`, migration 0510); a claim is widened to whole sentence(s) of the statement; a verdict with no fact is `not_addressed`; `GET .../points` adds `comparisons` (one status per statement) and the screen says when a comparison was refused or is waiting.
 - Lint: a check the model could not make is listed in `not_run` (lint, workspace and opinion responses) and shown as not run, never as passed; the state is kept in `opinion_lint_checks` (migration 0511), readable by everyone who may view the opinion, not in the audit trail. Slice F reads `lint_issues` directly and does not use `checks`.
 - Lint and the points sort/compare routes allow 30 requests a minute per person (`common.limit_model_calls`).
+
+## Check when you cite (flag `verify_at_cite`, off by default, decision 0039)
+- `GET .../questions/{q}/workspace` also returns `suggested` (findings still only suggested, on pages the named expert has read and the asker has read; never rejected, unread, set-aside or "Please check" ones; marked `needs_check`; case-wide, at most 300) and `can_check` (the asker's `fact.verify`). Flag off: `suggested` is empty and nothing else changes. Code: `features/write/suggested.py`.
+- The server rule is unchanged: citing a fact that is not verified or edited is 422 `not_citable`.
+- S15 (`CheckAndCite.tsx`): a "Not checked yet" list opens "Check and cite" (value, page picture, the cited words). "Yes, this is right" calls the reader's `POST /facts/{id}/verify`, then saves the citation with the value the server returned; "Change the detail" sends `edit`; "Not right" sends `not_right`. Anyone without the duty sees the finding and a plain message, no button. Points (S14) has no cite action and is unchanged.
+- Suggested findings are not filtered by the question's links: `confirmed_links` only covers checked facts, so a question-linked offer needs a core contract change (foundation).
 
 ## Contracts
 - **In:** `citable_facts()` and fact flags (B), confirmed questions (C), links and `available_at` (D), guidance in force (D endpoint), expert specialty (C). Stub with `stub_facts.py` (verified) until B lands.
@@ -86,6 +92,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - [x] Comparing a document that is not a statement source type (pack `statement: true`) gets 422 `not_a_statement`; only statement pages go to T-14c
 - [x] Known dates of birth go to `pii.strip` before every Claude call (none stored yet, so the port defaults to none)
 - [x] `opinion_versions` is append-only in the database (AV409), except the case purge
+- [x] Clips between paragraphs (migration 0512): `clip_refs` saved and restored with each version; `[[clip:n]]` alone on its line (typed or pasted markers are taken out by the editor, Windows line endings accepted); 409 `clip_markers` (first problem as `reason`/`marker`, all as `problems`) / `clip_unknown`; lint, word count and T-14b skip marker lines; `latest_opinions` returns `clip_refs` to slice F; S15 shows the clips tray and figures (`useWriteClips`, refetched when the tab or window comes back, no timer); Add to report needs no click first when S15 has the one text
 - [x] Stale points can be kept; claims show the expert's verdict (else the suggested one) and a stale label
 
 - [x] Board details that need server data (S14 and S15): `short_title` on `write-progress` (first clause of the question, 40 characters; derived in slice E, slice C can replace it); `question {number, short_title, kind, kind_label_key, para_ref}` on the points and workspace responses (the label key comes from the case type's question types; the screen falls back to the humanised kind); `range_note.dictated_on` (the day the note was first written, from `range_notes.created_at`, no new column); `sentence_start` / `sentence_end` on each lint warning, with the saved text shown read-only and the flagged sentence marked
@@ -98,3 +105,10 @@ Report assembly and whole-report lint T-17 (F), changing opinions after serving 
 
 ## Definition of done
 Root checklist, plus: on staging the expert can write and cite opinions for all four synthetic questions, and every citation passes the server check.
+
+## Check when you cite (decision 0039; planned, flag `verify_at_cite`)
+
+Pull request 2 of the plan (reader web first, then this).
+- Write API (`api/app/features/write/common.py`, `routes_workspace.py`): the cite candidates list also returns `suggested` facts on read pages, each marked `needs_check`. A fact on an unread page is never offered.
+- Write web (`Opinion.tsx`, `Points.tsx`; mock-up `S15b-CheckAndCite`): a "Check and cite" dialog shows the value beside the page crop and its source words (reuse `GET /pages/{n}/words` and `/image`); confirming calls the existing `POST /facts/{id}/verify`, then cites. The server still returns `not_citable` for anything unverified (`write/citations.py`), unchanged.
+- Tests: citing a suggested fact without verifying is still refused (422); verify then cite succeeds; a fact on an unread page is not offered. The guards are untouched.

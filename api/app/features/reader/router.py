@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import uuid
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
@@ -15,6 +16,7 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, Query, Request, Response
 from PIL import Image
 
+from app.core import audit, flags
 from app.core.ai import provenance
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts import served
@@ -28,10 +30,11 @@ from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, release_connection, stale
 from app.core.http import router as make_router
 from app.core.packs import PackLibrary
-from app.core.storage import CaseFileStorage
+from app.core.storage import CaseFileStorage, StorageError
 from app.features.reader import fields as fact_fields
 from app.features.reader import repo, search_cache, timeline_date, today  # noqa: F401 (registers the Today providers)
 from app.features.reader import search as bundle_search
+from app.features.reader.repo import DATE_BASIS_EXPERT
 from app.features.reader.schemas import (
     Box,
     FactList,
@@ -64,6 +67,7 @@ from app.features.reader.schemas import (
 )
 from app.features.reader.search_cache import CaseWords
 
+log = logging.getLogger(__name__)
 router = make_router(prefix="/v1/cases/{case_id}", tags=["reader"])
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -165,6 +169,7 @@ async def turn_page(
     were and nothing is read again: the screen turns the picture and what is drawn on it together."""
     r = await _page(conn, case_id, page_no, scope)
     await repo.set_turn(conn, r["id"], body.degrees, scope.person_id)
+    await audit.record(conn, action="page.turned", target=f"page:{r['id']}", case_id=case_id)
     return _detail(await _page(conn, case_id, page_no, scope))
 
 
@@ -200,10 +205,22 @@ async def page_image(
         raise _not_found()
     path = r["image_path"]
     key = await crypto.key(conn, case_id)
+    page_id = r["id"]
+    track_sight = size == "page" and await flags.is_enabled(conn, "focus_filter")  # only the focused review needs it
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
-    picture = await crypto.open_with(key, case_id, await storage.get(path), purpose=path)
+    try:
+        sealed = await storage.get(path)
+    except StorageError:  # the picture is not there (a page lost to the parser, or a file moved): not available
+        raise _not_found() from None
+    picture = await crypto.open_with(key, case_id, sealed, purpose=path)
     if size == "small":
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
+    elif track_sight:  # a thumbnail is not the page seen: reading an entry needs the page itself to have been sent
+        try:  # a note that could not be written must not cost the expert the picture; they only open the page again
+            async with request.app.state.database.request(scope) as fresh:
+                await repo.record_served(fresh, page_id, scope.person_id)
+        except Exception as error:  # noqa: BLE001
+            log.warning("served note not written (%s)", type(error).__name__)
     return Response(picture, media_type="image/jpeg", headers={"cache-control": "private, no-store"})
 
 
@@ -217,6 +234,8 @@ async def mark_read(
     scope: CurrentScope,
 ) -> ReadOut:
     r = await _page(conn, case_id, page_no, scope)
+    if r["unreadable"] and r["image_path"] is None:  # lost to the parser: no picture, so it cannot have been seen
+        raise ApiError("conflict", "This page has no picture to read yet.", 409)
     await repo.record_read(conn, case_id, r["id"], scope.person_id, body.dwell_seconds)
     after = await _page(conn, case_id, page_no, scope)
     return ReadOut(page_no=page_no, read=True, first_read_at=after["first_read_at"])
@@ -237,7 +256,7 @@ async def page_facts(
     scope: CurrentScope,
 ) -> FactList:
     r = await _page(conn, case_id, page_no, scope)
-    if r["duplicate_of_page_id"] is not None:  # a copy's facts show on the original
+    if r["is_confirmed_copy"]:  # a confirmed copy's facts show on the original; a suggested copy shows its own
         return FactList(facts=[])
     rows = await repo.page_facts(conn, case_id, r["id"])
     return FactList(
@@ -284,6 +303,7 @@ async def save_transcription(
     """The expert's own typing of the page: it counts as reading it, and the page is read again from it."""
     r = await _page(conn, case_id, page_no, scope)
     await repo.save_transcription(conn, _crypto(request), case_id, r["id"], body.text, body.relevance)
+    await audit.record(conn, action="page.transcription_saved", target=f"page:{r['id']}", case_id=case_id)
     await repo.record_read(conn, case_id, r["id"], scope.person_id, 0)
     try:
         job_id = await extract_page_text(conn, case_id, r["id"])
@@ -300,7 +320,8 @@ async def change_page(
     changes = body.model_dump(exclude_unset=True)
     if changes.get("needs_clearer_copy", False) is None:
         raise ApiError("invalid", "Say whether a clearer copy is needed.", 422)
-    await repo.change_page(conn, r["id"], changes)
+    if await repo.change_page(conn, r["id"], changes):
+        await audit.record(conn, action="page.changed", target=f"page:{r['id']}", case_id=case_id)
     return _detail(await _page(conn, case_id, page_no, scope))
 
 
@@ -315,6 +336,7 @@ async def rotate_page(
     """Turns the page and reads it again; its number stays (slice A re-maps or flags its checked facts)."""
     if await repo.rotate(conn, case_id, page_id, body.degrees) is None:
         raise _not_found()
+    await audit.record(conn, action="page.rotated", target=f"page:{page_id}", case_id=case_id)
     try:
         job_id = await process_pages(conn, case_id, [page_id])
     except EntryPointMissing:
@@ -497,10 +519,9 @@ async def verify_fact(
         if resolved is not None:
             event_date = resolved
             date_basis = basis
-    elif before["event_date"] is None and event_date is not None and "event_date" in body.model_fields_set:
-        from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
-
-        date_basis = DATE_BASIS_PRINTED
+    elif event_date is not None and event_date != before["event_date"] and "event_date" in body.model_fields_set:
+        # A date the expert types, or changes, is theirs: never labelled as read from the page (PV-03).
+        date_basis = DATE_BASIS_EXPERT
     correction_id, touched = None, []
     if new_reading is not None:
         # The words whose reading changes: the new run and every reading it replaces. Rule 8: none may be
@@ -602,7 +623,8 @@ async def flag_point(
         raise _fact_not_found()
     if found["status"] not in _CHECKED:
         raise ApiError("conflict", "Check this suggestion first.", 409)
-    await repo.set_flag(conn, case_id, fact_id, POINTS, scope.person_id, on=True)
+    if await repo.set_flag(conn, case_id, fact_id, POINTS, scope.person_id, on=True):
+        await audit.record(conn, action="fact.flag_added", target=f"fact:{fact_id}", case_id=case_id)
     return FlagOut(fact_id=fact_id, flagged=True)
 
 
@@ -612,7 +634,8 @@ async def unflag_point(
 ) -> FlagOut:
     if await repo.fact(conn, case_id, fact_id) is None:
         raise _fact_not_found()
-    await repo.set_flag(conn, case_id, fact_id, POINTS, scope.person_id, on=False)
+    if await repo.set_flag(conn, case_id, fact_id, POINTS, scope.person_id, on=False):
+        await audit.record(conn, action="fact.flag_removed", target=f"fact:{fact_id}", case_id=case_id)
     return FlagOut(fact_id=fact_id, flagged=False)
 
 
@@ -708,6 +731,8 @@ def _summary(r: dict) -> dict:  # type: ignore[type-arg]
 
 
 from app.features.reader import (  # noqa: E402
+    clips_routes,  # noqa: E402,F401  (adds the clip routes)
+    focus_routes,  # noqa: E402,F401  (adds the piles and spot-check routes)
     second_reading_routes,  # noqa: E402,F401  (adds the second-reading routes)
     transcript_routes,  # noqa: E402,F401  (adds the transcript routes to `router`)
 )

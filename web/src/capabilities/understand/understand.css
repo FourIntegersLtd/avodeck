@@ -146,6 +146,7 @@
 .av-story-card__dot[data-state="look"] { background: var(--amber-tint); border: 3px solid var(--amber-bright); }
 .av-story-card__words { display: flex; flex-direction: column; min-width: 0; }
 .av-story-card__top { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; font-size: 16px; line-height: 22px; overflow: hidden; white-space: nowrap; }
+.av-understand-unchecked { display: inline-block; padding: 0 8px; border: 2px dashed var(--border-dashed, var(--ink-soft)); border-radius: 999px; color: var(--ink-soft); font-weight: 700; font-size: 15px; line-height: 1.3; white-space: nowrap; }
 .av-story-card__check { display: inline-flex; flex: none; color: var(--amber); }
 .av-understand-legend .av-story-datemark { color: var(--amber); }
 .av-story-card__top .av-qchip { font-size: 13px; padding: 0 6px; }

@@ -58,7 +58,7 @@ export function finalCheck(over: Partial<Schemas["FinalCheckOut"]> = {}): Schema
   };
   // The server groups results by outcome and says whether the run is ready; stand-ins mirror that.
   const by = (outcome: string) => out.results.filter((r) => r.outcome === outcome);
-  return { failed: by("failed"), not_run: by("not_run"), passed_checks: by("passed"), failed_count: by("failed").length, ready: out.passed && out.current, ...out };
+  return { failed: by("failed"), not_run: by("not_run"), passed_checks: by("passed"), failed_count: by("failed").length, warned: by("warning"), warned_count: by("warning").length, ready: out.passed && out.current, ...out };
 }
 
 export function failedCheck(): Schemas["FinalCheckOut"] {
@@ -120,6 +120,7 @@ export function serve(run: PackRun, opts: {
       const section = new URL(request.url).searchParams.get("section");
       return json({ version_id: V1, paragraphs: (opts.paragraphs ?? []).filter((p) => !section || p.section === section) } as never);
     }),
+    http.get("/v1/cases/:caseId/clips", () => json({ clips: [] })), // S16 always asks for the case's clips (decision 0040)
     http.get("/v1/cases/:caseId/spot-checks", () => json({ spot_checks: opts.spots ?? [] })),
     http.get("/v1/cases/:caseId/report/versions/:v/servings", () => json({ servings: opts.servings ?? [] })),
     http.get("/v1/cases/:caseId/time", () => json(opts.time ?? { adjusted: false, total_seconds: 72900, stages: steps.map((stage, i) => ({ stage, seconds: (i + 1) * 600 })) })),

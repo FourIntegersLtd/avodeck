@@ -59,6 +59,12 @@ CASE_TABLES: frozenset[str] = frozenset(
         "prefill_runs",
         "prefill_suggestions",
         "questions",
+        "focus_issues",
+        "focus_terms",
+        "focus_versions",
+        "entry_focus_scores",
+        "focus_spot_checks",
+        "clips",
         "record_entries",
         "record_gaps",
         "report_versions",
@@ -111,6 +117,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "trial_notes",
         "bundles",
         "ai_request_slots",
+        "focus_settings",
     }
 )
 
@@ -232,11 +239,17 @@ PURGE_ORDER: tuple[str, ...] = (
     "page_replacements",
     "missing_items",
     "record_gaps",
+    "entry_focus_scores",  # decision 0039: scores reference their entry and focus version
+    "focus_spot_checks",  # decision 0039: a draw references its focus version and names entries
+    "clips",  # decision 0040: a clip references its page; 0235, ordered by 9015
     "record_entries",
     "document_parts",
     "document_scans",
     "exhibits",
     "pages",
+    "focus_versions",  # decision 0039: a term references its issue, so terms go before issues
+    "focus_terms",
+    "focus_issues",
     "questions",
     "instruction_versions",
     "documents",
@@ -250,6 +263,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "case_parties",
     "case_instructing_parties",
     "case_links",
+    "focus_settings",  # decision 0039: the case's optional index date; 0391, ordered by 9014
     "case_subject_identity",
     "case_subject_keys",
     "case_withdrawals",

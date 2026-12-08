@@ -14,6 +14,16 @@ ADR 0021. One Docker image (`api/Dockerfile`, built from the repository root), f
 | Volumes | none | none | none | none |
 | Replicas | 2 | 1 | 1 | 1 (runs, then exits) |
 
+## Demo mode (no users yet: keep it reachable, cut idle memory)
+
+The table above is the scale-up layout. The `railway/*.json` files hold it, but they are **not connected** to the live services (no config file path is set), so the live services follow their dashboard settings and variables. While the cell has no real users, run it small:
+
+- One worker for both queues: on `worker` set `WORKER_QUEUES=interactive,bulk` and `WORKER_CONCURRENCY=4`; `PIPELINE_BATCH_WINDOW`, if set, at most 3. Remove the `worker-interactive` service. Interactive jobs still go first (priority 10 against 0), but a rerun or export may wait for a free slot while a large bundle runs.
+- On `api` and `worker`: `SANDBOX_POOL_SIZE=1`, `SANDBOX_LAZY=1` (no parser child starts until a parse needs one) and `SANDBOX_IDLE_SECONDS=600` (every parser child ends after 10 minutes with no parse). The first parse after a quiet spell waits for a child to start and import the parsing modules (about 2 s, see `app/core/sandbox.py`). Check what an idle child holds with `railway ssh` and `ps -eo rss,args --sort=-rss` before and after.
+- Optionally turn on Serverless for `api`; its database listener may keep it awake, which costs nothing.
+
+Back to the scale-up layout: unset the three `SANDBOX_*` variables and `WORKER_QUEUES` (or set them as in the table), and recreate `worker-interactive` as in the rollout below.
+
 ## Job queues (scalability PR 7)
 
 Jobs wait on one of two queues. `interactive` holds work a person is waiting for (`rerun_checks`, `export_case`); `bulk` holds everything else (bundle processing, report builds, deletions). The `worker-interactive` service takes only `interactive`, so a rerun or an export never queues behind a 4,000-page bundle. The `worker` service takes only `bulk`, and also drains the old `jobs` queue (work queued before the split, and pipeline "Try again" retries, which still use it). No database migration is needed.
@@ -206,8 +216,8 @@ two minutes to answer and check nothing between the browser and the API cuts it 
 Browser side, measured 2026-10-31 on the built page under the production CSP (`web/e2e/pipeline/upload-large.spec.ts`, a real 121 MB 900-page bundle): whole-file SHA-256 correct, 2.5 s to hash, 15 chunks totalling exactly the file size, 6 MB JS heap at the end, no CSP or WebAssembly violation. Nothing is buffered, so a 500 MB bundle should hash in about 10 s with the same memory.
 
 `AVODECK_SCRATCH_DIR` and `AVODECK_SCRATCH_SLOTS` are read by `StoredDocument.spool()` (decrypted bytes
-for seekable consumers; nothing calls it yet). `AVODECK_SCRATCH_DIR` is the scratch directory (default the
-system temp; created `0700`), `AVODECK_SCRATCH_SLOTS` the number of spools at once (default 2, at least 1).
+for seekable consumers; nothing calls it yet). `AVODECK_SCRATCH_DIR` is the scratch directory (default `avodeck-scratch-<uid>` in the
+system temp; created `0700`, refused if a link or not ours), `AVODECK_SCRATCH_SLOTS` the number of spools at once (default 2, at least 1).
 Files are unlinked the moment they are opened, so none survives a restart. Each spool logs a warning (a size
 only) when the scratch disk has under 1 GiB free. Confirm Railway's disk encryption at rest before a consumer
 adopts it (threat-model T-spool).

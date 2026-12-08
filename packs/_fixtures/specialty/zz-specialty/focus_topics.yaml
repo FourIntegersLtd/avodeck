@@ -1,0 +1,30 @@
+# Fixture twin of the specialty's focus topics: made-up words only, so a test proves the words come from the pack.
+topics:
+  - key: zz_alpha_topic
+    label: zz.focus.alpha
+    triggers: [zzalpha, "zz alpha pair"]
+    terms: [alphaterm, "alpha term pair", zz_alpha_word]
+    abbreviations: [AZ, ZA]
+    fact_kinds: [session, measurement]
+  - key: zz_beta_topic
+    label: zz.focus.beta
+    triggers: [zzbeta]
+    terms: [betaterm, "beta term pair"]
+    abbreviations: [BZ]
+    fact_kinds: [measurement]
+  - key: zz_gamma_topic
+    label: zz.focus.gamma
+    triggers: ["zz gamma", zzgamma]
+    terms: [gammaterm]
+
+search_words:
+  records: "a zz client's session notes"
+  kinds: "zz measures, zz sittings and the usual zz short forms for them"
+
+always_show:
+  entry_kinds: [zz_message]
+  source_types: [letters, zz_account]
+  days_around_index: 7
+
+unreadable:
+  min_ocr_confidence: 0.5

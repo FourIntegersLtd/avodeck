@@ -191,11 +191,15 @@ async def test_an_answer_naming_a_sentence_that_does_not_exist_is_asked_once_mor
 
 
 async def test_lint_answers_in_under_2_seconds_at_p95(
-    client_for: ClientFor, world: World, model: Callable[..., Answering]
+    client_for: ClientFor, world: World, admin: psycopg.Connection, model: Callable[..., Answering]
 ) -> None:
     model(causation)
     expert = await client_for(world.expert)
     await save(expert, world)
+    # The shared test database grows from empty to thousands of rows in minutes (one earlier test adds 4,000
+    # pages), faster than autovacuum re-analyses it; on stale planner statistics the row-level security lookups
+    # take ~1 s each. A live database keeps its statistics current, so measure on current ones.
+    admin.execute("analyze")
     times = []
     for _ in range(20):
         started = time.perf_counter()
@@ -260,3 +264,37 @@ async def test_saving_keeps_the_models_warnings_whose_words_are_still_there_and_
     assert shown(kept["lint"]) == [(1, "outside_expertise", CAUSED, "ai"), (2, "uncited_fact", "3", "regex")]
     gone = await save(expert, world, '"2"', BODY.replace(f" {CAUSED}", " led the anaemia"))
     assert shown(gone["lint"]) == [(2, "uncited_fact", "3", "regex")]
+
+
+async def test_clip_marker_lines_never_reach_the_model_and_do_not_move_the_sentence_numbers(
+    client_for: ClientFor, world: World, seed: Seed, admin: psycopg.Connection, model: Callable[..., Answering]
+) -> None:
+    """A clip is a picture, not words: only the sentences are sent, numbered as the checks number them."""
+    ids = [uuid.uuid4(), uuid.uuid4()]
+    for clip_id in ids:
+        admin.execute(
+            "insert into app.clips (id, case_id, page_id, region, image_path, sha256, width_px, height_px, created_by)"
+            " values (%s, %s, %s, '{0.1,0.1,0.6,0.5}', %s, %s, 100, 200, %s)",
+            (clip_id, world.case, world.read_page, f"cases/{world.case}/clips/{clip_id}.jpg", "a" * 64, world.expert),
+        )
+    body = f"Seen on the day.\n[[clip:1]]\nThe delay {CAUSED} to worsen.\n\n[[clip:2]]\nReview was soon."
+    answering = model(causation)
+    expert = await client_for(world.expert)
+    saved = await expert.put(
+        world.url(f"questions/{world.question}/opinion"),
+        json={
+            "body": body,
+            "citation_refs": [],
+            "view": None,
+            "provisional": False,
+            "clip_refs": [{"clip_id": str(i)} for i in ids],
+        },
+        headers={"If-Match": '"0"'},
+    )
+    assert saved.status_code == 200, saved.text
+    got = await lint(expert, world)
+    assert got.status_code == 200, got.text
+    [request] = answering.requests
+    assert "[[clip" not in request.text
+    assert f"sentence\t1\tThe delay {CAUSED} to worsen." in request.text.splitlines()
+    assert [(i["sentence_index"], i["type"]) for i in got.json()["issues"]] == [(1, "outside_expertise")]

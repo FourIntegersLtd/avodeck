@@ -282,3 +282,28 @@ async def test_an_answer_naming_a_fact_not_supplied_is_asked_once_more_then_noth
         "select outcome from app.ai_calls where case_id = %s and task_id = 'T-14b'", (world.case,)
     ).fetchall()
     assert sorted(o[0] for o in outcomes) == ["invalid_output", "invalid_output", "invalid_output", "ok"]
+
+
+async def test_clip_marker_lines_are_not_part_of_the_draft_the_model_sees(
+    client_for: ClientFor,
+    world: World,
+    safety: uuid.UUID,
+    seed: Seed,
+    admin: psycopg.Connection,
+    worker_db: Database,
+    model: Callable[..., Answering],
+) -> None:
+    clip_id = uuid.uuid4()
+    admin.execute(
+        "insert into app.clips (id, case_id, page_id, region, image_path, sha256, width_px, height_px, created_by)"
+        " values (%s, %s, %s, '{0.1,0.1,0.6,0.5}', %s, %s, 100, 200, %s)",
+        (clip_id, world.case, world.read_page, f"cases/{world.case}/clips/{clip_id}.jpg", "a" * 64, world.expert),
+    )
+    answering = model(safety_netting)
+    await draft(
+        client_for, world, body=f"{DRAFT}\n[[clip:1]]\nA second paragraph.", clip_refs=[{"clip_id": str(clip_id)}]
+    )
+    await run(client_for, worker_db, world)
+    [request] = answering.requests
+    assert "clip" not in request.text.split("\n", 1)[0]
+    assert "a plan to review was recorded" in request.text and "A second paragraph." in request.text

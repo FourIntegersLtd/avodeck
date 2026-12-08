@@ -85,10 +85,24 @@ def canonical(content: Any) -> bytes:
     return json.dumps(content, sort_keys=True, separators=(",", ":"), default=str).encode()
 
 
+async def printed_figures(conn: AsyncConnection, version_id: uuid.UUID) -> list[dict[str, Any]]:
+    """The figures the draft printed (`report_builds.clips`, written by the build): number, clip, picture hash, page and
+    region, in the order they print. Nothing the expert wrote."""
+    cur = await conn.execute("select clips from app.report_builds where report_version_id = %s", (version_id,))
+    row = await cur.fetchone()
+    found = (row[0] if row else None) or {}
+    return [{k: f[k] for k in ("n", "clip_id", "sha256", "page_id", "region")} for f in found.get("figures", [])]
+
+
 async def frozen(
-    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, signature: profile.Signature
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    signature: profile.Signature,
+    figures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """What the report is signed with, by snapshot kind."""
+    """What the report is signed with, by snapshot kind. `figures` (from `printed_figures`) adds the `clips` kind when
+    the report prints any: the pictures it was signed with, by clip, hash, page and region (decision 0040)."""
     expert = await named_expert(conn, case_id) or {}
     template = await profile.report_template(conn, case_id)
     conflicts = await profile.conflict_declaration(conn, case_id)
@@ -100,7 +114,7 @@ async def frozen(
     instructions = [
         {"version_no": v, "kind": k, "received_on": r, "locked_at": at} for v, k, r, at in await cur.fetchall()
     ]
-    return {
+    out: dict[str, Any] = {
         "declarations": {
             "pack": [
                 {"key": d["key"], "rule_ref": d.get("rule_ref"), "version": d.get("version"), "text": d["text"]}
@@ -134,3 +148,6 @@ async def frozen(
             else None
         ),
     }
+    if figures:
+        out["clips"] = {"figures": figures}
+    return out

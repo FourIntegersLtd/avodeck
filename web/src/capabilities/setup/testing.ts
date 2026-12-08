@@ -89,6 +89,53 @@ export function inCase(run: PackRun, over: Partial<Schemas["Case"]> = {}) {
     http.get("/v1/cases/:caseId/process", () => json({ job: null })),
     http.get("/v1/me/stats/balance", () => json({ counts: { other_side: 14, instructing_side: 9 }, months: 12 })),
   );
+  // Everything off unless the test already said otherwise (a flags handler set before `inCase` stays).
+  if (!server.listHandlers().some((h) => (h as { info?: { path?: unknown } }).info?.path === "/v1/feature-flags")) {
+    server.use(http.get("/v1/feature-flags", () => json({ flags: {} })));
+  }
+}
+
+/** Turn flags on for the signed-in person (call after `inCase`). Everything not named stays off. */
+export function flagsOn(...keys: string[]): void {
+  server.use(http.get("/v1/feature-flags", () => json({ flags: Object.fromEntries(keys.map((k) => [k, true])) })));
+}
+
+export function focusTerm(over: Partial<Schemas["IssueTermOut"]> = {}): Schemas["IssueTermOut"] {
+  return {
+    id: "e1111111-1111-4111-8111-111111111111",
+    term: "anaemia",
+    origin: "pack",
+    status: "suggested",
+    topic_key: "t1",
+    ticked: true,
+    version: 1,
+    ...over,
+  };
+}
+
+export function focusIssue(over: Partial<Schemas["FocusIssueOut"]> = {}): Schemas["FocusIssueOut"] {
+  return {
+    id: "f1111111-1111-4111-8111-111111111111",
+    number: 1,
+    text_verbatim: "Whether the blood results of 19 February 2024 were acted on appropriately.",
+    confirmed_text: null,
+    origin: "letter",
+    status: "suggested",
+    version: 1,
+    page: 2,
+    terms: [focusTerm(), focusTerm({ id: "e2222222-2222-4222-8222-222222222222", term: "ferritin" }), focusTerm({ id: "e3333333-3333-4333-8333-333333333333", term: "haemorrhoids", ticked: false, status: "removed" })],
+    topic_covered: true,
+    ...over,
+  };
+}
+
+/** The issues step as the server works it out: the two cards, the confirmed version and whether suggesting words is on. */
+export function focus(over: Partial<Schemas["FocusOut"]> = {}): Schemas["FocusOut"] {
+  return { issues: [focusIssue()], version: null, reading: false, ai_terms_available: false, pending_changes: false, index_date: null, ...over };
+}
+
+export function nowFocus(over: Partial<Schemas["FocusOut"]>): void {
+  server.use(http.get("/v1/cases/:caseId/focus", () => json(focus(over))));
 }
 
 export function question(over: Partial<Schemas["QuestionOut"]> = {}): Schemas["QuestionOut"] {
