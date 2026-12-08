@@ -1,0 +1,149 @@
+# Cross-slice requests (append only)
+
+Format: `- [ ] YYYY-MM-DD <from> → <to>: <request> (why, file/test)`; close with an appended `- [x] <date> <to> done: ...` line.
+
+- [ ] 2026-10-17 H → 0: let case.view_metadata reach a deleted case for the close summary, or confirm it should 404 (api/tests/http/test_close_routes.py TOMBSTONE xfail)
+- [ ] 2026-10-17 H → 0: record the requesting person on export_case jobs so only their copy is stored
+- [ ] 2026-10-17 H → 0: PDF library for the certificate of deletion
+- [ ] 2026-10-17 H → 0: `cases.closed_at` (settled or withdrawn) to replace H's withdrawn trigger
+- [ ] 2026-10-17 H → C: instructing-party contact (email) per case, through a contract, for the certificate email
+- [ ] 2026-10-17 H → B: page-read log and methodology log through core/contracts for the export
+- [ ] 2026-10-17 H → F: invoice through core/contracts for the export
+- [ ] 2026-10-17 H → C: instructing-party requests through core/contracts for the export
+- [ ] 2026-10-17 H → all: register every case table in core/contracts/case_tables.py (via foundation) so deletion covers it
+- [x] 2026-10-17 C done: slice C case tables registered in core/contracts/case_tables.py (f0e8b02, 6ab85f7 on slice/C-setup)
+- [ ] 2026-10-17 C → 0: honour cases.on_hold in reminders/notifications and job scheduling (hold only sets the flag; api/app/features/setup/routes_case.py hold/resume)
+- [ ] 2026-10-17 C → 0: a contract giving case members display names (people RLS hides other rows; GET /v1/cases/{id}/members returns ids only)
+- [ ] 2026-10-17 C → G: cancel deadlines when a case is withdrawn (C sets status withdrawn; deadlines_cancelled is 0)
+- [ ] 2026-10-17 A → B: hide facts on pages set aside as duplicates (page_analysis.duplicate_of set) from the reader; pipeline adds DocumentUploaded event and process_pages entry point in core/contracts (api/app/core/contracts/pipeline.py, events.py)
+- [ ] 2026-10-17 A → C: case names and dates of birth for identifier stripping before Claude, through a contract (rule 7, api/app/core/ai/pii.py)
+- [ ] 2026-10-17 A → 0: production Azure OCR and Bedrock factories plus bge-small embedder in the cell (stage 2; core/ai/embed.py RecordedEmbedder only)
+- [ ] 2026-10-17 A → 0: pack settings for record-gap thresholds (now constants in features/pipeline/gaps.py)
+- [ ] 2026-10-17 A → 0: recordings generator should emit pack source keys and dated task-list entries (evals/generator/recordings.py)
+- [ ] 2026-10-17 A → all: new pack keys quarantine_purge_days and vocabulary.instructing_party_request, and page.review_duplicate action, exist on slice/A-pipeline (merge order note)
+- [ ] 2026-10-17 C → 0: api/tests/conftest.py falls back to 127.0.0.1:55322 when TEST_DATABASE_* are unset and scripts/local_api_env.sh does not export them, so worktree test runs hit the main project DB; export TEST_DATABASE_ADMIN_URL/URL/URL_DIRECT from local_api_env.sh (or derive from DATABASE_URL) and stop PACKS_DIR hiding fixture packs in tests
+- [ ] 2026-10-17 C → 0: flaky test_foundation_jobs_queue ...keeps_failing (timing; failed 2 of 8 runs)
+- [ ] 2026-10-17 C → 0: scripts/check_red_green.py resets Supabase from each temporary worktree, whose committed supabase/config.toml names project "avodeck" (55322), so running it from a slice worktree resets the MAIN project database; copy the caller worktree config into the temp checkout or pass the project explicitly (C reset avodeck once by running it on 2026-10-17)
+- [ ] 2026-10-17 A → 0: pack slots for quarantine note wording, quarantine deletion delay and translation-request wording (features/pipeline/quarantine, language.py)
+- [ ] 2026-10-17 A → 0: quarantine purge days in CasePack for S30, and typed documents in the bundle summary OpenAPI schema (web/src/capabilities/pipeline/)
+- [ ] 2026-10-17 A → H: register exhibits, document_parts, page_quarantines, page_replacements and case_processing in core/contracts/case_tables.py on merge so deletion covers them (founder audit)
+- [ ] 2026-10-17 H → B: cover the close chain-heads certificate test for page_reads and fact_verifications after merge; it skips today when app.page_reads exists (api/tests/.../test_close_jobs.py:360) (founder audit)
+- [ ] 2026-10-17 0 → all: once PR #2 is merged, rebase A and C; the conftest 55322 fallback and check_red_green reset fixes land with it (founder audit)
+- [x] 2026-10-17 C done: instructing-party contacts and requests via core/contracts/instructing_parties.py (H → C lines 9 and 12)
+- [ ] 2026-10-17 A → H: mypy on main fails with 36 errors in features/close/* and tests/*/test_close_* (router() used as an APIRouter; create_task typing)
+- [ ] 2026-10-17 A → all: new case table page_embeddings (migration 0113) is in CASE_TABLES/PURGE_ORDER; later case_purge_order() redefinitions must keep it
+- [x] 2026-10-17 0 done: PRs #2, #3, #4, #6, #7, #5 merged to main in that order; A and C rebased onto main (founder session)
+- [ ] 2026-10-17 A → C: 0380_setup_purge_order.sql now holds the full A+C+H purge order (edited in PR #5); any slice adding case tables must add a later migration that redefines app.case_purge_order() with the whole PURGE_ORDER, and reset local DBs (founder session)
+- [ ] 2026-10-17 0 → all: worktree DBs (avodeck-h and others) are stale after the merges; run supabase db reset in each worktree before testing (founder session)
+
+- 2026-10-17 A: PR #9 adds pack slots (specialty record_gaps, jurisdiction request_notes, CasePack.quarantine_purge_days); core packs.py/routes/packs.py touched with founder approval; regenerate client after merge.
+- [x] C: hold honoured (jobs and messages wait; resume releases) and members display_name done (PR #10)
+- [x] H: closed_at replaces withdrawn trigger (0803), export builds only requester copy, certificate PDF, ADR 0015 audit rows done (PR #10)
+- [x] 2026-10-17 A → 0 done (PR #12, slice/0-recordings, not merged): recordings emit pack source keys and dated task-list entries; generator handwriting no longer depends on checkout path. A: PackSourceBook can go; next full make eval-data moves WRONG_TWICE 701→702 and missing ref 390→450.
+- [x] 2026-10-18 0 done: PRs #8, #10, #9, #11, #12 merged to main; worktree DBs need supabase db reset before testing (founder session)
+- [ ] 2026-10-18 D → 0: slice D prerequisites in PR slice/0-understand-prereqs (founder-approved scope): lane kinds/when, lane labels + as_seen_title vocabulary, check rule params, overlay guideline versions + pack.guidelines(), own_record sources, actions link.suggest/link.decide/finding.decide/availability.override/consultation.note, job kinds suggest_links and rerun_checks→finding.decide, app.set_fact_availability()
+- [ ] 2026-10-18 D → A: store T-07b availability_evidence (page_analysis column, core/contracts/availability.py evidence_for_case) in PR slice/A-availability-evidence (founder-approved)
+- [ ] 2026-10-18 D → 0: real bge-reranker in core/ai for T-11 (stage 2; D uses an identity Reranker until then)
+- [ ] 2026-10-18 D → all: D registers fact_question_links, findings, consultation_notes, availability_overrides, case_guideline_versions, comments in core/contracts/case_tables.py and redefines app.case_purge_order() in 0499 (user-directed); later case-table slices must keep them
+- [ ] 2026-10-18 E → 0: case-type pack keys point_sides, opinion_views, loaded_language, range_note_prompt + MergedPack accessors, prompt_context T-14a..T-15a, CasePack fields, job kinds suggest_points/compare_witness_statement → opinion.write (foundation-owner PR slice/0-write-prereqs, founder-approved)
+- [ ] 2026-10-18 E → B: E reads verified facts via core/contracts/facts.citable_facts and fact_flags(flagged_for=points) for "flagged facts first"; please expose flags through core/contracts (E uses a FactFlags Protocol in features/write/ports.py until then)
+- [ ] 2026-10-18 E → D: E needs confirmed fact_question_links per question and guidance in force on a date through core/contracts (E uses QuestionLinks/GuidanceInForce Protocols in features/write/ports.py until then)
+- [ ] 2026-10-18 E → all: E case tables points, range_notes, witness_claims, opinions, opinion_versions, lint_issues join PURGE_ORDER; E redefines app.case_purge_order() in 0599 (keeps A, B 0395, C, D 0499, H tables)
+- [ ] 2026-10-18 B → 0: check_red_green.py imports the caller's own api/ via the editable avodeck_api.pth (poetry install), and tests/ is a namespace package, so a temp worktree sees the checkout's tests/app instead of the commit's; a red commit can look green (B moved the .pth aside to check PR #13) — scripts/check_red_green.py:123
+- [ ] 2026-10-18 B → D, E: stub fact loader api/tests/fixtures/stub_facts.py (load_stub_facts(conn, case_id, pages=[...], crypto=..., verified=...)) in PR #13
+- [ ] 2026-10-18 B → 0: tests/support/local_supabase.py falls back to 55322 whenever `supabase status` fails, even transiently (B: a container restart mid-run sent a run to the main DB); fail instead of falling back when a checkout has its own project_id — api/tests/support/local_supabase.py:36
+- 2026-10-18 B, D, E: shared board for the three parallel slices is parallel-B-D-E.md (test DB pinning, purge order, contracts between us)
+- [x] 2026-10-18 0 done (PR #14, slice/0-write-prereqs, not merged): E pack keys point_sides/opinion_views/loaded_language/range_note_prompt, prompt_context T-14a..T-15a, CasePack fields, job kinds suggest_points/compare_witness_statement
+- [x] 2026-10-18 A done: availability_evidence stored on page_analysis, contract core/contracts/availability.py evidence_for_case + fact_positions (PR #15, not merged) — for D
+- [x] 2026-10-18 0 done: slice D prerequisites (lanes kinds, check params, guideline versions, own_record, D actions, set_fact_availability) (PR #16, not merged)
+- [ ] 2026-10-18 B → A: register `core/contracts/pipeline.py` `extract_page_text(conn, case_id, page_id) -> job_id` (`register_extract_page_text`): queue a job that splits `pages.transcribed_by_expert_text` into `ocr_words` with `source = 'expert'` (ids `e1…`, sealed with `paths.word_purpose`), runs pii.strip, T-07b on those words only and provenance against them; new facts `suggested`; machine words kept but no longer used. Until then B's `PUT …/pages/{n}/transcription` answers 503 (slice B PR 2)
+- [ ] 2026-10-18 B → A: rotation calls `process_pages(conn, case_id, [page_id])` after setting `pages.rotation`, but `queue_pages` ignores `page_ids` and `process_bundle` skips pages already read; re-render and re-OCR the named pages, keep their numbers, re-map checked facts' boxes or mark them "Please check" (api/app/features/pipeline/service.py:654)
+- [ ] 2026-10-18 B → 0: T-10 second reading needs image input in `core/ai/kit.py` (`ModelRequest` is text only) and M9 identifier masking on the image from OCR word boxes; B's `GET …/pages/{n}/second-reading` waits for it
+- [x] 2026-10-18 B: answers A → B (hide facts on duplicate pages: b1a709c), E → B (fact flags contract `core/contracts/fact_flags.py`: 155cfe6), H → B (certificate test seeds the real page_reads and fact_verifications: test_reader_logs.py) — all in B's PR 2
+
+- 2026-10-18 D→foundation: D registered its 7 case tables (fact_question_links, availability_overrides, check_runs, findings, case_guideline_versions, consultation_notes, comments) in api/app/core/contracts/case_tables.py and PURGE_ORDER (before jobs), plus a D seeder in api/tests/support/case_rows.py; 0499_understand_purge_order.sql is now the last case_purge_order() definer. Please sign off in the D PR.
+- 2026-10-18 D→foundation/docs: D serves fact-question links at /cases/{case_id}/fact-links because slice C already serves /links; architecture 5.2 (lines ~552-554) should say /fact-links.
+- 2026-10-18 E→A: E needs a document's OCR words in reading order (word_id, text) for T-14c; E reads app.ocr_words directly (decrypting with A's `ocr_words/{page_id}/{word_id}` purpose) behind `StatementWords` in features/write/ports.py. Please add a core contract (e.g. `core/contracts/words.py: document_words(conn, case_id, document_id)`) and a pack-defined witness-statement document kind so S14 can list statements.
+
+- 2026-10-18 D→foundation & A: mypy (app tests) reports 3 errors outside D: tests/repository/test_foundation_understand_db.py:161,164 (object + int; PR #16) and tests/repository/test_pipeline_availability.py:94 (list[object] to _answer; PR #15). Please fix on your branches.
+- 2026-10-18 D→foundation: D reads the monitoring reference table via getattr(pack, "_files"); please add a public pack accessor. D also needs a confirmed-questions contract in core/contracts/questions.py (reads app.questions status confirmed/edited for now).
+
+- 2026-10-18 D→founder/foundation (decision): guideline versions come from the overlay pack (pack.guidelines(), PR #16) instead of a seeded guideline_versions DB table; cases record what they were shown in case_guideline_versions. Architecture 4.5 still lists guideline_versions; confirm or ask D to add the table.
+- [ ] 2026-10-18 E → 0: api/AGENTS.md "Job types" table: add `suggest_points` (E: T-14a, T-14b after a draft is saved) and `compare_witness_statement` (E: T-14c); api AGENTS is foundation-owned. E also added `witness_comparisons` to core/contracts/case_tables.py and tests/support/case_rows.py (foundation paths, flagged in E's PR)
+- [ ] 2026-10-18 E → 0: promote api/tests/unit/test_write_ai_schemas.py (every E AI schema: additionalProperties false, bounded strings, no replacement-text field names) into tests/guards as a core check across all slices
+- 2026-10-18 foundation -> D: on PR #16 (slice/0-understand-prereqs) use MergedPack.reference_table(name) -> list[dict] instead of getattr(pack, "_files") (jobs.py _tables), and app.core.contracts.questions.confirmed_questions(conn, case_id) -> list[Question] (use q.wording) instead of querying app.questions (jobs.py _confirmed_questions). Guidelines from pack accepted: ADR 0016. case_tables.py on #18 approved (PR comment).
+- [x] 2026-10-18 0 done (integrate/bde-fixes): api/AGENTS.md job kinds suggest_points/compare_witness_statement (61dffcc); test_write_ai_schemas moved to guards; contracts document_words, case_names, fact_links.confirmed_links; migration-range guard (2ca28cd); 0395 → 0206
+- 2026-10-18 0 → all: load-only test failures under 6 Docker stacks (auth 503 / storage 500): account email change, auth sign-in audit + later sign-ins, close_jobs exports, jobs_queue failing job, pipeline_control model id, pipeline_missing, pipeline_words, pipeline_quarantine. All 80 pass alone on a quiet DB. Track: short retry on 503/500 in test helpers. Vitest timeline perf test also slow under load only.
+- [ ] 2026-10-18 0 → all: `ruff format --check` fails on several slices' test files (not lint); format on next touch
+- [ ] 2026-10-18 0: PR #20 (integrate/bde-fixes) open onto main; replaces #13-#19 (close them after merge). Carries local main 6 unpushed commits. Full API 2482 passed, web 348 passed, lint/spec clean. CI blocked by GitHub billing.
+- [x] 2026-10-18 0 done: H → 0 record the requesting person on export_case jobs (7980747, close/repo.py:102)
+- [x] 2026-10-18 0 done: H → 0 PDF library for the certificate of deletion (7980747, core/pdf_document.py, close/certificate.py:13)
+- [x] 2026-10-18 0 done: H → 0 cases.closed_at replaces H's withdrawn trigger (7980747, 0803_close_closed_at.sql)
+- [x] 2026-10-18 B done: H → B page-read log and methodology log through core/contracts (e10cf1a, 0ff295a; core/contracts/reading.py, close/jobs.py:329-335)
+- [x] 2026-10-18 all done: H → all register every case table in case_tables.py (A, B, C, D, E tables listed; guard test_foundation_case_purge.py)
+- [x] 2026-10-18 C done: A → C case names for identifier stripping through a contract (core/contracts/case_names.py; dates of birth still none until stored)
+- [x] 2026-10-18 0 done: A → 0 pack settings for record-gap thresholds (7b6f444, gaps.py:19)
+- [x] 2026-10-18 0 done: A → all pack keys quarantine_purge_days, instructing_party_request and page.review_duplicate (7b6f444, eb4e933)
+- [x] 2026-10-18 0 done: C → 0 conftest falls back to 55322; tests use the checkout's own Supabase (a22905a). The fallback when `supabase status` fails remains: see B → 0 line, still open
+- [x] 2026-10-18 0 done: C → 0 check_red_green resets the main project (aefb2e1, check_red_green.py:71)
+- [x] 2026-10-18 0 done: A → 0 pack slots for quarantine note, quarantine delay, translation wording (7b6f444)
+- [x] 2026-10-18 0 done: A → 0 quarantine purge days in CasePack (7b6f444, service.py:803)
+- [x] 2026-10-18 A done: A → H exhibits, document_parts, page_quarantines, page_replacements, case_processing registered (case_tables.py:11-15)
+- [x] 2026-10-18 H done: A → H mypy errors in features/close (fc071a8)
+- [x] 2026-10-18 all done: A → all page_embeddings kept in later purge-order redefinitions (case_tables.py:53; 0599 holds every table, b96b762)
+- [x] 2026-10-18 all done: A → C 0380 full purge order superseded by 0599 holding every table (b96b762)
+- [x] 2026-10-18 0 done: D → all D tables registered and kept by later purge order (0499, 0599; b96b762)
+- [x] 2026-10-18 B done: E → B fact flags through core/contracts (fact_flags.py, 155cfe6)
+- [x] 2026-10-18 D done: E → D confirmed links and guidance through contracts (core/contracts/fact_links.py confirmed_links; write/ports.py:137)
+- [x] 2026-10-18 all done: E → all E tables in PURGE_ORDER; 0599 keeps A, B, C, D, H tables (b96b762)
+- [x] 2026-10-18 B done: B → D, E stub fact loader (api/tests/fixtures/stub_facts.py)
+- [x] 2026-10-18 A done: B → A extract_page_text registered (features/pipeline/__init__.py:63, service.py:786)
+- [x] 2026-10-18 A done: B → A rotation: process_pages now reads the named pages again (service.py:777-783, repo.read_again)
+- [x] 2026-10-18 A done: E → A document words contract (core/contracts/document_words.py; ports.py:28)
+- [x] 2026-10-18 0 done: D → foundation public pack accessor and confirmed-questions contract (understand/routes_links.py:23; no getattr(pack, "_files") left); guideline from pack accepted (ADR 0016)
+- 2026-10-18 checked, still open: H → 0 case.view_metadata for deleted case (xfail kept); H → F invoice; C → G cancel deadlines and hold reminders; D → 0 reranker, A → 0 Azure/Bedrock/bge-small, B → 0 T-10 image input (cloud); B → 0 local_supabase.py still falls back to 55322; C → 0 flaky jobs-queue test (no fix found); 0 → all ruff format check; B → 0 check_red_green .pth (not verified)
+- [ ] 2026-10-18 H → B: PageReadEntry in core/contracts/reading.py gained trailing seq, prev_hash, hash fields for H's page-reads log (contract only grew)
+- [x] 2026-10-18 0 done: flaky jobs-queue test — 30/30 green on fix/pre-fgo after 0026 merge; not reproducible, reopen if CI flakes again
+- [ ] 2026-10-18 0: tests/support/local_supabase.py still falls back to 55322 (main checkout's DB) when 'supabase status' fails in a worktree; refuse the fallback in a linked worktree
+- [ ] 2026-10-18 F → H: invoice source ready on slice/f-report (b870dce): `select invoice_id, number, number_text, status, total, tax, currency, paid_amount, credited, sent_at from app.case_invoice_rows(case_id)` (0603, security invoker, granted to app_worker; sent invoices only). Replace NOT_YET_AVAILABLE invoices.csv once F merges; foundation request to wrap it in core/contracts
+- [x] 2026-10-18 0 done: local_supabase.py refuses the 55322 fallback in a linked worktree (fails with a message to set TEST_DATABASE_* or start the worktree's Supabase) — 88eec4e on slice/0-hardening
+- [ ] 2026-10-18 DECIDED (founder deferred to Claude): Bedrock stays London in-region only (rule 5 unchanged; no eu./global. profiles). If the planned Claude model is not served in-region in eu-west-2, use the best in-region Claude model that passes make eval; revisit only via an ADR.
+- [ ] 2026-10-18 DECIDED (founder deferred to Claude): encrypt facts.value with the per-case envelope key (A → pipeline-owner, with foundation for the facts contract); after the live-clients PR lands
+- [ ] 2026-10-18 0 → A,C,D,E,F: live Azure OCR + Bedrock clients and core/ai/clients.py live_or_recorded() (PR #27, unmerged); setup/understand/write/report from_env and pipeline wiring.from_env now call it (one line each). Live when AWS_ACCESS_KEY_ID+AWS_SECRET_ACCESS_KEY / AZURE_DI_KEY set; keys still needed. Next: Speech relay, clamd, bge-small
+- [ ] 2026-10-18 I → 0 (flagged in the slice/i-trial PR, review before merge): c4501bc core/contracts/served.py (latest served report paragraphs, read-only), core/contracts/case_tables.py (trial tables), core/packs.py meeting types accessor, main.py e-sign webhook mount, test_foundation_csrf webhook exemption, tests/support/case_rows.py trial seeding (page 951, clear of close-jobs 901-903), fixture pack meetings.yaml + deadlines.yaml; 7ed7b46/3f81ab0 web/src/app capabilityRoutes `offlineRoutesFrom` (exports named `*OfflineRoutes` mount outside RequireSession)
+- [ ] 2026-10-18 I → 0: allow IndexedDB for the S25 witness-box copy only (web/AGENTS.md lists it as an exception, but guards/noTokenStorage.test.tsx forbids indexedDB in all src). Until then web/src/capabilities/trial/offline.ts keeps the sealed copy in memory, so it is lost on browser restart
+- [ ] 2026-10-18 I → G: trial/ports.py stubs until G lands on main: Hearings.belongs (only "no hearing" accepted), WrittenAnswers.served (none), ReportChanges.record (a changed joint-statement position should create a G report_changes row; now kept on the agenda item only). Need contracts in core/contracts for each
+- [ ] 2026-10-18 G → 0: job_kind_actions rows for find_dependents and build_supplementary (opinion.write); extract_written_questions and find_may_matter fine on the case.upload default. Already in 6721fe9 (slice/g-after-serving, flagged in PR): case_tables registry + purge order for G tables, pack accessor for written-question classifications
+- [ ] 2026-10-18 G → 0: web CasePack (GET /cases/{id}/pack) to expose written_question_classifications for S20
+- [ ] 2026-10-18 G → I: G API now on slice/g-after-serving (unmerged): hearings, written_question_rounds served via report_servings, report_changes. Contracts for trial/ports.py still need foundation (core/contracts)
+- [ ] 2026-10-18 G → 0: pack workflow_steps should list a `court_orders` screen for S29 (S29 uses `after_serving` until then)
+- [ ] 2026-10-18 G → 0/F: add `served_by` to contracts/events ReportServed (or F publishes in-transaction) so G's handler can drop `app.after_serving_served_by` (looks up who served within 10 minutes; needed since 0027 stops the API role acting as a job)
+- [ ] 2026-10-18 0 → all: live Bedrock (London, account <redacted>) runs on anthropic.claude-sonnet-4-6 and anthropic.claude-opus-4-6-v1 (both ON_DEMAND in eu-west-2, live ping OK). Sonnet 5.5 refused "not available for this account"; Sonnet 5 / Opus 5.5 gated. Run `make eval` on 4.6 before relying on it; switch IDs when AWS opens 5.x (support case optional). IAM user avodeck-local-bedrock, key rotate by 2027-01-16
+- [ ] 2026-10-18 0 → 0: core/storage.py ensure_bucket() is never called, so a fresh local/staging cell has no `case-files` bucket and every upload chunk PUT fails with StorageError (500 "Something went wrong"). Created by hand locally 2026-10-18. Fix: call ensure_bucket() in the API startup (and log the storage status code in StorageError handling)
+- [ ] 2026-10-18 DECIDED (founder deferred to Claude): served event gains served_by (0 contract + F publisher); G handler uses it, ten-minute lookup removed — in PR #29
+- [ ] 2026-10-18 DECIDED (founder deferred to Claude): noTokenStorage guard narrow exception, only the S25 sealed copy in IndexedDB — in PR #28
+- [x] 2026-10-18 G done (PR #29): ReportServed.served_by (core/contracts/events.py f618e92; F routes_serve.py cc46b20 sets it); G handler acts as served_by and refuses an event without one; app.after_serving_served_by dropped (0701)
+- [x] 2026-10-18 G done (PR #29): job_kind_actions rows find_dependents/build_supplementary → opinion.write (0701)
+- [x] 2026-10-18 G done (PR #29): CasePack.written_question_classifications (core/routes/packs.py f618e92); S20 uses it
+- [x] 2026-10-18 G done (PR #29): court_orders screen in clin-neg-breach and zz-case workflow (pack versions bumped); S29 uses it
+- [x] 2026-10-18 C → G done (PR #29): withdraw publishes CaseWithdrawn (setup routes_conflicts.py 84bff6d); G cancels open deadlines (deadlines.cancelled_at, 0701); deadlines_cancelled is the real count
+- [x] 2026-10-18 0 done (on slice/i-trial, flagged in PR #28): noTokenStorage guard and eslint allow IndexedDB only in web/src/capabilities/trial/witnessBoxStore.ts (S25 sealed copy); every other storage use still fails
+- G 2026-10-18: G router 405s for non-UUID *_id segments (same as I's d14f380); Schemathesis green locally.
+- [x] 2026-10-18 F × G done (PR #29): AFTER_SERVING_TYPES in core/contracts/reports.py (2106e3f); F's latest_draft and final-check newest-version skip it (bab741e), so a G supplementary/answers draft is never final-checked or signed through F
+- [ ] 2026-10-18 I × G: trial/ports.py now uses G's real shapes (ReportChange per paragraph with served_version_id/kind/old_text/new_text/reason; answers via written_question_rounds.answers_version_id). Real adapters get wired up after #29 merges (stand-ins until then)
+- [ ] 2026-10-18 H → I: H's close does not revoke offline_packages yet; when H builds close, call I's DELETE …/offline-packages/{pkg_id} (the device wipes its copy at the next online status check)
+- [x] 2026-10-18 0 done (on slice/i-trial, flagged in PR #28): core/config.py webhook_settings() (ESIGN_WEBHOOK_SECRET) so I's e-sign webhook reads the cell config, not os.environ
+
+- [ ] 2026-10-23 (B → 0) Migrations 0380/0499/0599/0699/0799 rewrite app.case_purge_order() wholesale; change to append so later slices can add case tables. Also worktree supabase/config.toml project_id `avodeck` let a test run hit 55322 — conftest should refuse 55322/56322.
+- [x] 2026-10-23 O → C/F/H done: C #72 (required template shown locked on S04), F #71 (0608 case_report_template uses org required template; team/personal invoice numbering test), H #69 (retention capped at org max_retention_years; account closure → delete_case test). O review gaps from #68 fixed in #73 (refused custody audited via detached audit, closed org 409, replacement idempotent; 0034, 1010). All merged; cloud migrations applied to 1010.
+- [ ] 2026-10-23 O open: flags replacement_case / support_custody_transfer stay off until founder legal sign-off; O → A bundle copy into replacement case still deferred; founder manual check of slice O.
+
+- [ ] 2026-10-31 (plan group 3, parked by founder: not needed to finish a case) F: report PDF from the expert's own Word template via LibreOffice in a worker-only image; reportlab fallback flagged pdf_fallback. Gate: spike 3 (styles kept, <20 s for 40 pages). Plan: ~/.claude/plans/lazy-mapping-waterfall.md group 3
+- [ ] 2026-10-31 (group 3, parked) F × E: Word import (POST /report/word-import replaces the 501): citations as locked cite:<id> content controls, tracked changes read, flags on a resolve screen, new draft only via E's contract. Add a deferred.md row (phase 2)
+- [ ] 2026-10-31 (group 3, parked) 0: live dictation, AzureSpeech in core/speech.py (UK South, pack locale/phrases), relayed over WebSocket; audio never stored. Gate: spike 4(b) 10-minute relay through Railway with no drops. Closes deferred.md dictation row
+- [ ] 2026-10-31 (group 3, parked) I: e-signature send through an ESignProvider port (create_envelope, verify_webhook) mapped to routes_webhook.py; manual download stays the fallback. Gate: founder picks a provider (DPA, data region, sub-processor) plus an ADR; threat model gets a timestamp and replay window
+- [ ] 2026-10-31 (group 3, parked) H: complete case export: facts/verifications CSV, opinions and citations, dictated transcripts, time entries, audit log CSV, written questions, trial pack, agendas, statements, records transcript, each read through its owner's contract; parts capped (~500 MB) as export-part-N.zip, sealed, listed in the manifest. Gate: #168 merged (sealed trial files)
+
+- [ ] 2026-11-02 A → 0: live extraction eval parked (see A-pipeline.md 2026-11-02); `make eval` extraction is still a stub. The eval-nightly workflow fails nightly and is unwatched: delete it or cut it down to links-recall (foundation-owned, .github/).
+
+- [ ] 2026-11-17 all: manual test of focus_filter / verify_at_cite / focus_ai_terms (all built and merged, flags off): see focus-filter-and-verify-at-cite.md

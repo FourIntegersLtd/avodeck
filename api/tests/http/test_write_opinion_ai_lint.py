@@ -191,11 +191,15 @@ async def test_an_answer_naming_a_sentence_that_does_not_exist_is_asked_once_mor
 
 
 async def test_lint_answers_in_under_2_seconds_at_p95(
-    client_for: ClientFor, world: World, model: Callable[..., Answering]
+    client_for: ClientFor, world: World, admin: psycopg.Connection, model: Callable[..., Answering]
 ) -> None:
     model(causation)
     expert = await client_for(world.expert)
     await save(expert, world)
+    # The shared test database grows from empty to thousands of rows in minutes (one earlier test adds 4,000
+    # pages), faster than autovacuum re-analyses it; on stale planner statistics the row-level security lookups
+    # take ~1 s each. A live database keeps its statistics current, so measure on current ones.
+    admin.execute("analyze")
     times = []
     for _ in range(20):
         started = time.perf_counter()
