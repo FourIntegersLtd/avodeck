@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import faulthandler
 import functools
 import hashlib
 import io
 import json
 import re
 import shutil
+import sys
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
@@ -246,6 +248,15 @@ def recorded_book(store: FixtureStore) -> PackSourceBook:
 # --- the harness -----------------------------------------------------------------------------------
 
 
+def _dump_stacks() -> None:
+    """Where a drain that ran out of time is stuck: every thread's and task's stack (code locations only, no values),
+    to stderr, which pytest shows with the failure."""
+    faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+    for task in asyncio.all_tasks():
+        print(f"--- task {task.get_name()}", file=sys.stderr)
+        task.print_stack(file=sys.stderr)
+
+
 @dataclass
 class Harness:
     admin: psycopg.Connection
@@ -315,6 +326,7 @@ class Harness:
                         task.result()
                         raise AssertionError(f"worker stopped early: {found}")
                     if time.monotonic() > deadline:
+                        _dump_stacks()
                         raise AssertionError(f"jobs not finished in {timeout}s: {found}")
                     await asyncio.sleep(0.05)
             finally:
