@@ -13,7 +13,7 @@ export function chunkRanges(size: number, chunkSize: number): Array<[number, num
   return out;
 }
 
-export async function bytesOf(file: Blob): Promise<Uint8Array> {
+export async function bytesOf(file: Blob): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await readBytes(file));
 }
 
