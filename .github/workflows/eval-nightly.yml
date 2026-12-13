@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/api-install
-      - uses: supabase/setup-cli@v1
+      - uses: supabase/setup-cli@v3
         with: { version: 2.121.0 }  # pinned: "latest" asks the GitHub API and hits its rate limit
       - run: supabase start -x studio,postgres-meta,edge-runtime,logflare,vector,realtime,supavisor,imgproxy
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils  # pdftoppm for evals/generator/scan.py
