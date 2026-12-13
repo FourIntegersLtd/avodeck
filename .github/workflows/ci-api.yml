@@ -80,7 +80,7 @@ jobs:
       - uses: ./.github/actions/api-install
       - uses: supabase/setup-cli@v1
         with: { version: 2.121.0 }  # pinned: "latest" asks the GitHub API and hits its rate limit
-      # retried: five jobs pull images at once and Docker Hub sometimes answers "toomanyrequests"
+      # retried: nine jobs pull images at once and Docker Hub sometimes answers "toomanyrequests"
       - run: |
           for i in 1 2 3 4; do
             supabase start -x studio,postgres-meta,edge-runtime,logflare,vector,realtime,supavisor,imgproxy && exit 0
@@ -142,7 +142,7 @@ jobs:
       - run: python3 scripts/fetch_models.py "$RUNNER_TEMP/models" && echo "MODELS_DIR=$RUNNER_TEMP/models" >> "$GITHUB_ENV"
       - uses: supabase/setup-cli@v1
         with: { version: 2.121.0 }
-      # retried: five jobs pull images at once and Docker Hub sometimes answers "toomanyrequests"
+      # retried: nine jobs pull images at once and Docker Hub sometimes answers "toomanyrequests"
       - run: |
           for i in 1 2 3 4; do
             supabase start -x studio,postgres-meta,edge-runtime,logflare,vector,realtime,supavisor,imgproxy && exit 0

@@ -35,7 +35,7 @@ MODES = ["hang", "exit"]
 
 @pytest.fixture(autouse=True)
 async def short_timeout() -> AsyncIterator[None]:
-    await sandbox.start(SandboxSettings(pool_size=2, timeout_seconds=2.5))
+    await sandbox.start(SandboxSettings(pool_size=2, timeout_seconds=6.0))
     yield
     await sandbox.stop()
 
