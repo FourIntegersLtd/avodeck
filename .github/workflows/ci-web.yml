@@ -2,30 +2,23 @@ name: CI web
 
 on:
   pull_request:
-    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", ".github/workflows/ci-web.yml"]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
   push:
     branches: [main]
+    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
 
-# A newer push to a pull request cancels the older, now-pointless run.
-# Runs on main are never cancelled.
+# A newer push cancels the older, now-pointless run, on main too: the newer run tests everything the older one would.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
-  detect:
-    runs-on: ubuntu-latest
-    outputs:
-      web: ${{ steps.check.outputs.web }}
-    steps:
-      - uses: actions/checkout@v7
-      - id: check
-        run: echo "web=$([ -f web/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
+  # Draft pull requests skip the build to save minutes; it runs when the pull request is marked ready for review.
   web:
-    needs: detect
-    if: needs.detect.outputs.web == 'true'
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
@@ -52,9 +45,9 @@ jobs:
         run: make api-client && git diff --exit-code web/src/foundation/platform-client openapi.json
 
   e2e:
-    needs: [detect, web]
-    if: needs.detect.outputs.web == 'true'
+    needs: web
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
