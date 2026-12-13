@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { notePath } from "../foundation/lib/cameFrom";
 import { onSignedOut } from "../foundation/platform-client";
 
 const OPEN_PATHS = ["/sign-in", "/reset-password", "/account/email/confirm"];
@@ -8,6 +9,7 @@ const OPEN_PATHS = ["/sign-in", "/reset-password", "/account/email/confirm"];
 export function Root() {
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(() => notePath(location.pathname), [location.pathname]);
   useEffect(
     () =>
       onSignedOut(() => {

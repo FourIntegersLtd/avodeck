@@ -20,38 +20,47 @@ export interface DropZoneProps {
   onFiles: (files: File[]) => void;
 }
 
+/** The drag and drop of a zone that takes files: lit while something is over it, never when switched off. */
+export function useFileDrop(disabled: boolean | undefined, onFiles: (files: File[]) => void) {
+  const [over, setOver] = useState(false);
+  // dragenter/dragleave fire for every child the pointer crosses; count them so the outline only goes off when the drag really leaves.
+  const depth = useRef(0);
+  const stop = (e: DragEvent) => e.preventDefault();
+  const handlers = {
+    onDragEnter: (e: DragEvent) => {
+      stop(e);
+      depth.current += 1;
+      if (!disabled) setOver(true);
+    },
+    onDragOver: (e: DragEvent) => {
+      stop(e);
+      if (!disabled) setOver(true);
+    },
+    onDragLeave: () => {
+      depth.current = Math.max(0, depth.current - 1);
+      if (depth.current === 0) setOver(false);
+    },
+    onDrop: (e: DragEvent) => {
+      stop(e);
+      depth.current = 0;
+      setOver(false);
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (!disabled && files.length) onFiles(files);
+    },
+  };
+  return { over, handlers };
+}
+
 /**
  * A card that takes files by drag and drop, or by the "Choose files" control, which is a real file
  * input the keyboard can reach. The files go to the caller; nothing is read here.
  */
 export function DropZone({ title, hint, icon, accept, multiple, disabled, added, addedLabel, mark, children, onFiles }: DropZoneProps) {
-  const [over, setOver] = useState(false);
-  // dragenter/dragleave fire for every child the pointer crosses; count them so the outline only goes off when the drag really leaves.
-  const depth = useRef(0);
-  const stop = (e: DragEvent) => e.preventDefault();
+  const { over, handlers } = useFileDrop(disabled, onFiles);
   return (
     <div
       className={`av-dropzone${over ? " av-dropzone--over" : ""}${added ? " av-dropzone--added" : ""}`}
-      onDragEnter={(e) => {
-        stop(e);
-        depth.current += 1;
-        if (!disabled) setOver(true);
-      }}
-      onDragOver={(e) => {
-        stop(e);
-        if (!disabled) setOver(true);
-      }}
-      onDragLeave={() => {
-        depth.current = Math.max(0, depth.current - 1);
-        if (depth.current === 0) setOver(false);
-      }}
-      onDrop={(e) => {
-        stop(e);
-        depth.current = 0;
-        setOver(false);
-        const files = Array.from(e.dataTransfer?.files ?? []);
-        if (!disabled && files.length) onFiles(files);
-      }}
+      {...handlers}
     >
       {(icon || added) && (
         <div className="av-dropzone__top">

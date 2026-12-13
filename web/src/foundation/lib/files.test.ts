@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { bytesOf, saveBlob } from "./files";
+import { base64Of, bytesOf, saveBlob } from "./files";
 
 const realCreate = URL.createObjectURL;
 const realRevoke = URL.revokeObjectURL;
@@ -15,6 +15,13 @@ test("bytesOf reads a blob's bytes", async () => {
   vi.useRealTimers();
   const bytes = new Uint8Array(await bytesOf(new Blob(["abc"])));
   expect(Array.from(bytes)).toEqual([97, 98, 99]);
+});
+
+test("base64Of gives the bytes in base64, past one chunk too", async () => {
+  vi.useRealTimers();
+  expect(await base64Of(new Blob(["AAAA"]))).toBe("QUFBQQ==");
+  const long = await base64Of(new Blob(["A".repeat(100_000)]));
+  expect(atob(long)).toBe("A".repeat(100_000));
 });
 
 test("saveBlob clicks a download link with the name, then lets go of the address", () => {

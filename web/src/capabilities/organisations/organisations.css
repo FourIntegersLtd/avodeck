@@ -30,3 +30,12 @@
 
 .av-org-password { border: 2px solid var(--ink); }
 .av-org-password__value { font-size: 1.75rem; font-weight: 700; letter-spacing: 0.06em; word-break: break-all; user-select: all; margin: 0; }
+.av-dropzone.av-org-drop--off { background: var(--surface-muted); color: var(--ink-muted); }
+.av-org-drop button { font: inherit; cursor: pointer; }
+.av-org-drop button:disabled { cursor: not-allowed; }
+.av-org-drop__empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; align-self: stretch; gap: var(--space-2); border: 0; background: none; color: inherit; text-align: center; }
+.av-org-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(96px, 30%), 1fr)); gap: var(--space-3); list-style: none; margin: 0; padding: 0; width: 100%; max-width: 640px; }
+.av-org-shots li { position: relative; aspect-ratio: 1; }
+.av-org-shots img { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; background: var(--surface-muted); }
+.av-org-shots__remove { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.av-org-shots__add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 100%; height: 100%; padding: 2px; line-height: 1.15; overflow: hidden; border: 2px dashed var(--line-strong); border-radius: 12px; background: var(--surface); color: var(--ink); text-align: center; }

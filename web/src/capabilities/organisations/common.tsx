@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useStepUp } from "../../foundation/lib/stepUp";
+import { idempotencyKey } from "../../foundation/platform-client";
 import { LinkButton, Notice } from "../../foundation/ui";
 import "./organisations.css";
 
@@ -41,6 +42,17 @@ export function useAct(own: Record<string, string> = {}, { stepUp: asks = true }
     }
   };
   return { act, busy, message, setMessage };
+}
+
+/** One Idempotency-Key until `reset` (the content changed, or it was accepted), so a retry is the same request. */
+export function useRequestKey() {
+  const key = useRef<string | null>(null);
+  return {
+    header: () => ({ "Idempotency-Key": (key.current ??= idempotencyKey()["Idempotency-Key"]) }),
+    reset: () => {
+      key.current = null;
+    },
+  };
 }
 
 export function MessageNotice({ message }: { message: Message }) {

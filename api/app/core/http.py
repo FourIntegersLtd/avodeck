@@ -247,6 +247,7 @@ class SessionRoute(APIRoute):
     mfa_pending = False  # True: the MFA routes themselves; also reachable on a temporary password (ADR 0024)
     password_pending = False  # True: also reachable while the person must change their password (ADR 0024)
     touch = True  # False: checking the session does not count as activity
+    max_body_bytes: int | None = None  # a JSON route's own body cap (`body_capped`)
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         endpoint = self.dependant.call
@@ -313,6 +314,8 @@ class SessionRoute(APIRoute):
                         if int(getattr(request.app.state, "api_rate_per_minute", 0)) > 0:
                             await rate_limits.check(conn, endpoint, int(request.app.state.api_rate_per_minute))
                             counted = True
+                        if self.max_body_bytes is not None:  # before FastAPI reads and parses it
+                            await buffer_body(request, self.max_body_bytes)
                         fingerprint = await _fingerprint(request) if key else ""  # only for a known session (F-c)
                         pending = (
                             _Pending(conn, identity.person_id, key, fingerprint, _case_id(request)) if key else None
@@ -338,6 +341,12 @@ class SessionRoute(APIRoute):
             raise refusal
 
         return run
+
+
+def body_capped(route_class: type[APIRoute], limit: int) -> type[APIRoute]:
+    """`route_class` (a `SessionRoute`) refusing a body over `limit` bytes (413 `body_too_large`), for a
+    route whose body FastAPI parses; pass it as `route_class_override`."""
+    return type("BodyCappedRoute", (route_class,), {"max_body_bytes": limit})
 
 
 FoundationRoute = SessionRoute  # the step 3 name

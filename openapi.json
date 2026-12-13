@@ -20315,6 +20315,67 @@
         "title": "SupportAccountWithPassword",
         "type": "object"
       },
+      "SupportBugReportCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "default": "web",
+            "enum": [
+              "web",
+              "api"
+            ],
+            "title": "App",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 5000,
+            "minLength": 10,
+            "title": "Message",
+            "type": "string"
+          },
+          "no_patient_data": {
+            "default": false,
+            "title": "No Patient Data",
+            "type": "boolean"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "screenshots": {
+            "items": {
+              "$ref": "#/components/schemas/SupportScreenshot"
+            },
+            "maxItems": 3,
+            "title": "Screenshots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "SupportBugReportCreate",
+        "type": "object"
+      },
+      "SupportBugReportReceipt": {
+        "properties": {
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "title": "SupportBugReportReceipt",
+        "type": "object"
+      },
       "SupportCase": {
         "description": "What the support console shows of a case: metadata only (permissions.md \"Avodeck staff\").",
         "properties": {
@@ -21574,6 +21635,32 @@
           "pack_correction_pending"
         ],
         "title": "SupportReport",
+        "type": "object"
+      },
+      "SupportScreenshot": {
+        "additionalProperties": false,
+        "description": "Base64 image bytes; the content is checked by the route (422 `invalid_screenshot`).",
+        "properties": {
+          "data": {
+            "maxLength": 2796204,
+            "title": "Data",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "data"
+        ],
+        "title": "SupportScreenshot",
         "type": "object"
       },
       "TaskOut": {
@@ -45855,6 +45942,71 @@
           }
         },
         "summary": "New Temporary Password",
+        "tags": [
+          "organisations"
+        ]
+      }
+    },
+    "/v1/support/bug-reports": {
+      "post": {
+        "description": "A staff bug report, cleaned, to the triage relay (422 `screenshots_need_confirmation` or\n`invalid_screenshot`; 413 `body_too_large` over 9 MB; 502 `bug_report_not_sent`; a cell with no relay set\naccepts it and sends nothing).",
+        "operationId": "report_bug_v1_support_bug_reports_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportBugReportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportBugReportReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Report Bug",
         "tags": [
           "organisations"
         ]

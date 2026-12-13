@@ -2,10 +2,10 @@
 // only: the server answers anyone else with 404, which shows the not found page. Avodeck makes a temporary
 // password (ADR 0024), shown here once to tell the person by phone or in person; they choose their own at
 // first sign-in. No support action asks for a new code (ADR 0023).
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, idempotencyKey, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, TextField } from "../../foundation/ui";
-import { MessageNotice, NotFoundPage, useAct, type Message } from "./common";
+import { MessageNotice, NotFoundPage, useAct, useRequestKey, type Message } from "./common";
 import { w } from "./words";
 
 type Account = Schemas["SupportAccount"];
@@ -23,7 +23,7 @@ export function SupportAccounts() {
   const [hidden, setHidden] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const key = useRef<string | null>(null);
+  const key = useRequestKey();
   const create = useAct(OWN, { stepUp: false });
   const renew = useAct(OWN, { stepUp: false });
   const [shown, setShown] = useState<Shown | null>(null);
@@ -40,7 +40,7 @@ export function SupportAccounts() {
 
   if (hidden) return <NotFoundPage />;
   const changed = (set: (v: string) => void) => (e: { target: { value: string } }) => {
-    key.current = null; // a different form is a different request
+    key.reset(); // a different form is a different request
     set(e.target.value);
   };
   // The password goes on screen only; the list keeps the account without it.
@@ -57,12 +57,11 @@ export function SupportAccounts() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setShown(null);
-    key.current ??= idempotencyKey()["Idempotency-Key"];
-    const headers = { "Idempotency-Key": key.current };
+    const headers = key.header();
     const body = { full_name: name.trim(), email: email.trim() };
     const made = await create.act(() => unwrap(api.POST("/v1/support/accounts", { body, params: { header: headers } })));
     if (made) {
-      key.current = null;
+      key.reset();
       setName("");
       setEmail("");
       keep(made, false, create);

@@ -30,3 +30,11 @@ export async function bytesOf(file: Blob): Promise<ArrayBuffer> {
     reader.readAsArrayBuffer(file);
   });
 }
+
+/** A file's bytes in base64, without a `data:` prefix. */
+export async function base64Of(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await bytesOf(file));
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
