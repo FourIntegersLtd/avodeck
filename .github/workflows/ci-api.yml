@@ -135,7 +135,7 @@ jobs:
       - uses: ./.github/actions/api-install
       # The in-process embedder and reranker files (ADR 0029): cached on the lock file, checked by SHA-256.
       # The model tests skip without them; MODELS_DIR points the tests at this folder.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/models
           key: models-${{ hashFiles('api/models.lock.json') }}
