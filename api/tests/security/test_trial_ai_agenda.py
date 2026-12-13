@@ -660,7 +660,7 @@ async def test_a_loop_cannot_make_unbounded_model_calls_or_queue_unbounded_reads
     model: Callable[..., Scripted],
     aconn: Any,
 ) -> None:
-    if datetime.now().second >= 30:  # the limit counts per clock minute: start the loop early in one
+    if datetime.now().second >= 5:  # the limit counts per clock minute: the loop needs nearly all of one on CI
         await anyio.sleep(61 - datetime.now().second)
     scripted = model()
     expert = await client_for(world.expert)

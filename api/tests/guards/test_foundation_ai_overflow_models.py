@@ -67,7 +67,8 @@ def kit_for(model: PerModelBedrock, sleeps: list[float], overflow: str = f"{OVER
     async def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    return AiKit(cell(BEDROCK_OVERFLOW_MODEL_IDS=overflow), model, sleep=fake_sleep)
+    # A roomy per-minute limit: at the default 5 a test making 8 calls spins until the real minute passes.
+    return AiKit(cell(BEDROCK_OVERFLOW_MODEL_IDS=overflow, BEDROCK_RPM_LIMIT="1000"), model, sleep=fake_sleep)
 
 
 def request_for(model_id: str = PRIMARY) -> ModelRequest:
