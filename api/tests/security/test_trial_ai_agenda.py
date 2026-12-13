@@ -665,6 +665,7 @@ async def test_a_loop_cannot_make_unbounded_model_calls_or_queue_unbounded_reads
     scripted = model()
     expert = await client_for(world.expert)
     statuses: list[int] = []
+    first_minute = int(datetime.now().timestamp() // 60)
     if route == "check_new":
         for _ in range(34):
             statuses.append((await expert.post(world.url("trial-pack/check-new"), json={"text": NOTE})).status_code)
@@ -685,8 +686,11 @@ async def test_a_loop_cannot_make_unbounded_model_calls_or_queue_unbounded_reads
         asked = (
             await rows(aconn, "select count(*) from app.jobs where kind = 'read_agenda' and case_id = %s", world.case)
         )[0][0]
-    assert any(s in (409, 429) for s in statuses), "34 requests in a row were all accepted"
-    assert asked <= 30
+    # a slow runner can carry the loop into the next clock minute (count restarts): allow 30 per minute used
+    minutes = int(datetime.now().timestamp() // 60) - first_minute + 1
+    if minutes == 1:
+        assert any(s in (409, 429) for s in statuses), "34 requests in a row were all accepted"
+    assert asked <= 30 * minutes
 
 
 # --- logs -----------------------------------------------------------------------------------------------

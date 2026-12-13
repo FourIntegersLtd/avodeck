@@ -1,9 +1,9 @@
 name: CI api
 
-# Minutes are scarce (one shared free allowance), so the test suite runs only when it can tell us something new:
-# not on draft pull requests and not when only docs changed (`spec` still checks those). `gate` decides; `api`
-# reports its reason. Coverage (about a third slower) is measured on main only, where the 85% floor is applied: a
-# pull request runs the same tests without it, so main is the one place a coverage drop is caught (after merge).
+# Minutes are scarce (one shared free allowance), so the test suite runs only when it can tell us something new: not on
+# draft pull requests, not when only docs changed (`spec` still checks those), and not on main when the code is
+# byte-for-byte what a pull request already passed. `gate` decides; `api` reports its reason. Coverage is measured on
+# every run and the 85% floor is applied to pull requests and main alike.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -25,6 +25,7 @@ jobs:
     outputs:
       tests: ${{ steps.decide.outputs.tests }}
       reason: ${{ steps.decide.outputs.reason }}
+      tree: ${{ steps.decide.outputs.tree }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -40,7 +41,17 @@ jobs:
         run: |
           set -euo pipefail
           decide() { echo "tests=$1" >> "$GITHUB_OUTPUT"; echo "reason=$2" >> "$GITHUB_OUTPUT"; echo "tests=$1: $2" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+          # The git tree names the exact files under test (on a pull request: the branch already merged into its base).
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
           [ "$DRAFT" = "true" ] && decide false "draft pull request (the suite runs when it is marked ready for review)"
+          if [ "$EVENT" = "push" ]; then
+            # `api` leaves this marker only after every job passed on a pull request. A failed look-up runs the suite.
+            if run=$(gh api "repos/$REPO/actions/artifacts?name=tested-tree-$tree&per_page=1" \
+                --jq '.artifacts[] | select(.expired | not) | .workflow_run.id') && [ -n "$run" ]; then
+              decide false "this exact code already passed on a pull request (run $run)"
+            fi
+          fi
           if [ "$EVENT" = "pull_request" ]; then
             files=$(git diff --name-only "origin/$BASE_REF...HEAD")
           elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
@@ -95,12 +106,11 @@ jobs:
           mkdir -p out
           (cd api && poetry run pytest --collect-only -q $(cat "$RUNNER_TEMP/files.txt") | grep '::' | sort) > out/collected-${{ matrix.shard }}.txt
           wc -l < out/collected-${{ matrix.shard }}.txt
-      - name: Tests of this shard (with coverage on main; the floor is applied to the combined data)
+      - name: Tests of this shard (with coverage; the floor is applied to the combined data)
         working-directory: api
         env:
           COVERAGE_FILE: cov-${{ matrix.shard }}.dat
-          COV: ${{ github.event_name == 'pull_request' && '--no-cov' || '--cov=app' }}
-        run: poetry run pytest -q $COV --junitxml="../out/junit-${{ matrix.shard }}.xml" $(cat "$RUNNER_TEMP/files.txt")
+        run: poetry run pytest -q --cov=app --junitxml="../out/junit-${{ matrix.shard }}.xml" $(cat "$RUNNER_TEMP/files.txt")
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -236,8 +246,7 @@ jobs:
           mask() { sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/<uuid>/g' "$1" | sort; }
           diff <(mask dl/collected-all/collected-all.txt) <(mask union.txt) > diff.txt || { echo "shards differ from the full collection:"; head -40 diff.txt; exit 1; }
           echo "$(wc -l < union.txt) test ids, each in exactly one shard"
-      - name: Combined coverage floor (main only, pull requests run without coverage)
-        if: github.event_name != 'pull_request'
+      - name: Combined coverage floor
         working-directory: api
         run: |
           cp ../dl/shard-*/api/cov-*.dat .
@@ -250,10 +259,11 @@ jobs:
         if: always()
         with: { name: test-durations, path: durations.json, retention-days: 14 }
 
-  # The required check keeps its name. When `gate` skipped the suite it passes and says why.
+  # The required check keeps its name. When `gate` skipped the suite it passes and says why. It needs every check, so
+  # the marker that lets main skip the suite means all of them passed.
   api:
     if: always()
-    needs: [gate, api-shard, api-once, api-verify]
+    needs: [gate, spec, api-shard, api-once, api-verify, dependency-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -267,3 +277,11 @@ jobs:
           if [ "$TESTS" != "true" ]; then echo "suite not run: $REASON"; exit 0; fi
           if echo "$NEEDS" | grep -Eq '"result": "(failure|cancelled|skipped)"'; then echo "a needed job did not succeed"; exit 1; fi
           echo ok
+          echo "run ${{ github.run_id }} passed" > tested.txt
+      - name: Mark this code as tested, so the same code is not tested again on main
+        if: github.event_name == 'pull_request' && needs.gate.outputs.tests == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-tree-${{ needs.gate.outputs.tree }}
+          path: tested.txt
+          retention-days: 30
