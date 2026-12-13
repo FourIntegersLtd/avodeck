@@ -14,9 +14,10 @@ from typing import Annotated
 from fastapi import Depends, Header, Query, Request, Response
 
 from app.core.auth.support import SupportStaff, require_support_lookup, require_support_staff
+from app.core.config import triage_settings
 from app.core.flags import require_flag
-from app.core.http import DbConn, keep_instead
-from app.features.organisations import accounts, custody, support
+from app.core.http import DbConn, body_capped, keep_instead
+from app.features.organisations import accounts, custody, support, support_bug_report
 from app.features.organisations.router import router
 from app.features.organisations.routes_invites import _app_origin
 from app.features.organisations.schemas import (
@@ -25,6 +26,8 @@ from app.features.organisations.schemas import (
     SupportAccountCreate,
     SupportAccountList,
     SupportAccountWithPassword,
+    SupportBugReportCreate,
+    SupportBugReportReceipt,
     SupportCaseDetail,
     SupportCaseList,
     SupportCellStatus,
@@ -125,3 +128,25 @@ async def new_temporary_password(
     """A new temporary password, shown once, for an account still `invited`; the old one stops working and the
     person is signed out everywhere. At most once a minute (429 `sent_recently`); 409 `conflict` once active."""
     return _shown_once(request, response, await accounts.new_password(conn, request.app.state.auth, account_id))
+
+
+async def report_bug(
+    body: SupportBugReportCreate, request: Request, conn: DbConn, staff: Staff, key: IdempotencyKey
+) -> SupportBugReportReceipt:
+    """A staff bug report, cleaned, to the triage relay (422 `screenshots_need_confirmation` or
+    `invalid_screenshot`; 413 `body_too_large` over 9 MB; 502 `bug_report_not_sent`; a cell with no relay set
+    accepts it and sends nothing)."""
+    transport = getattr(request.app.state, "triage_transport", None)
+    await support_bug_report.send(
+        conn, triage_settings(), body, person_id=staff.person_id, request_key=key, transport=transport
+    )
+    return SupportBugReportReceipt()
+
+
+router.add_api_route(
+    "/support/bug-reports",
+    report_bug,
+    methods=["POST"],
+    response_model=SupportBugReportReceipt,
+    route_class_override=body_capped(router.route_class, support_bug_report.MAX_BODY_BYTES),
+)

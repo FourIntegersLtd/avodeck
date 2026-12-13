@@ -463,6 +463,25 @@ def webhook_settings(env: Mapping[str, str] | None = None) -> WebhookSettings:
     return WebhookSettings(esign_secret=source.get("ESIGN_WEBHOOK_SECRET", "").strip() or None)
 
 
+@dataclass(frozen=True)
+class TriageSettings:
+    """Where staff bug reports go (the triage relay) and the bearer secret, which is hidden from repr.
+
+    Both are `None` when the cell has none set: nothing is then sent.
+    """
+
+    url: str | None = None
+    secret: str | None = field(default=None, repr=False)
+
+
+def triage_settings(env: Mapping[str, str] | None = None) -> TriageSettings:
+    source = os.environ if env is None else env
+    return TriageSettings(
+        url=source.get("TRIAGE_WEBHOOK_URL", "").strip() or None,
+        secret=source.get("TRIAGE_WEBHOOK_SECRET", "").strip() or None,
+    )
+
+
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 

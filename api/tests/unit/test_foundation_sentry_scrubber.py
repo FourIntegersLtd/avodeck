@@ -49,3 +49,9 @@ def test_values_under_sensitive_keys_never_leave(sentry: list[bytes]) -> None:
     wire = b"".join(sentry).decode()
     for secret in ("hunter2-synthetic", "synthetic-token", "sess-synthetic"):
         assert secret not in wire
+
+
+def test_sentry_never_takes_the_local_variables_of_a_stack_frame() -> None:
+    """A staff bug report's screenshots are in locals while it is being sent."""
+    options = logs.sentry_options("https://public@sentry.invalid/1", environment="test")
+    assert options["include_local_variables"] is False

@@ -24,7 +24,7 @@ export { Dialog } from "./Dialog";
 export { FocusedHeader } from "./FocusedHeader";
 export type { FocusedHeaderProps } from "./FocusedHeader";
 export { DictationBar, DictationBox } from "./DictationBox";
-export { DropZone } from "./DropZone";
+export { DropZone, useFileDrop } from "./DropZone";
 export type { DropZoneProps } from "./DropZone";
 export { BackLink, TextLink } from "./Links";
 export { LoadError, Loading, Updating } from "./Loading";

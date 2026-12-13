@@ -454,6 +454,29 @@ class SupportAccountCreate(Strict):
     email: Email
 
 
+MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
+MAX_SCREENSHOT_BASE64 = (MAX_SCREENSHOT_BYTES + 2) // 3 * 4
+
+
+class SupportScreenshot(Strict):
+    """Base64 image bytes; the content is checked by the route (422 `invalid_screenshot`)."""
+
+    type: Literal["image/png", "image/jpeg", "image/webp"]
+    data: Annotated[str, StringConstraints(max_length=MAX_SCREENSHOT_BASE64)]
+
+
+class SupportBugReportCreate(Strict):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=5000)]
+    page: Annotated[str, StringConstraints(max_length=500)] | None = None
+    app: Literal["web", "api"] = "web"
+    screenshots: Annotated[list[SupportScreenshot], Field(max_length=3)] = Field(default_factory=list)
+    no_patient_data: bool = False
+
+
+class SupportBugReportReceipt(BaseModel):
+    ok: bool = True
+
+
 class SupportAccount(BaseModel):
     """An account support created: ids, email, codes and dates only (rule 6: no name)."""
 

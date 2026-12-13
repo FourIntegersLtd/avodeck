@@ -5360,6 +5360,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/support/bug-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Bug
+         * @description A staff bug report, cleaned, to the triage relay (422 `screenshots_need_confirmation` or
+         *     `invalid_screenshot`; 413 `body_too_large` over 9 MB; 502 `bug_report_not_sent`; a cell with no relay set
+         *     accepts it and sends nothing).
+         */
+        post: operations["report_bug_v1_support_bug_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/support/cases": {
         parameters: {
             query?: never;
@@ -13187,6 +13209,34 @@ export interface components {
             /** Temporary Password */
             temporary_password?: string | null;
         };
+        /** SupportBugReportCreate */
+        SupportBugReportCreate: {
+            /**
+             * App
+             * @default web
+             * @enum {string}
+             */
+            app: "web" | "api";
+            /** Message */
+            message: string;
+            /**
+             * No Patient Data
+             * @default false
+             */
+            no_patient_data: boolean;
+            /** Page */
+            page?: string | null;
+            /** Screenshots */
+            screenshots?: components["schemas"]["SupportScreenshot"][];
+        };
+        /** SupportBugReportReceipt */
+        SupportBugReportReceipt: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+        };
         /**
          * SupportCase
          * @description What the support console shows of a case: metadata only (permissions.md "Avodeck staff").
@@ -13663,6 +13713,19 @@ export interface components {
             signature_present: boolean;
             /** Signature Readable */
             signature_readable: boolean;
+        };
+        /**
+         * SupportScreenshot
+         * @description Base64 image bytes; the content is checked by the route (422 `invalid_screenshot`).
+         */
+        SupportScreenshot: {
+            /** Data */
+            data: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "image/png" | "image/jpeg" | "image/webp";
         };
         /** TaskOut */
         TaskOut: {
@@ -29263,6 +29326,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SupportAccountWithPassword"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    report_bug_v1_support_bug_reports_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportBugReportCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBugReportReceipt"];
                 };
             };
             /** @description Validation Error */
