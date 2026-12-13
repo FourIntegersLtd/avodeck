@@ -1,4 +1,4 @@
-// Report a bug, on the support console (permissions.md "Avodeck staff"). Staff only: the server answers
+// Report a bug or feature, on the support console (permissions.md "Avodeck staff"). Staff only: the server answers
 // anyone else with 404. Screenshots can be attached only once they are confirmed free of patient data.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
@@ -10,6 +10,7 @@ import { MessageNotice, useAct, useRequestKey } from "./common";
 import { w } from "./words";
 
 type Part = Schemas["SupportBugReportCreate"]["app"];
+type Kind = Schemas["SupportBugReportCreate"]["kind"];
 type Shot = Schemas["SupportScreenshot"]; // `add` lets in only these types
 const TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_MB = 2;
@@ -26,6 +27,7 @@ export function SupportBugReport({ onHidden }: { onHidden: () => void }) {
   const { pathname } = useLocation();
   const [message, setMessage] = useState("");
   const [page, setPage] = useState(() => cameFrom(pathname));
+  const [kind, setKind] = useState<Kind>("bug");
   const [part, setPart] = useState<Part>("web");
   const [confirmed, setConfirmed] = useState(false);
   const [shots, setShots] = useState<File[]>([]);
@@ -55,7 +57,7 @@ export function SupportBugReport({ onHidden }: { onHidden: () => void }) {
     if (message.trim().length < 10) return problem(w("bug.short"));
     const sent = await send.act(async () => {
       const screenshots = await Promise.all(shots.map(async (f) => ({ type: f.type as Shot["type"], data: await base64Of(f) })));
-      const body = { message: message.trim(), page: page.trim() || null, app: part, no_patient_data: confirmed, screenshots };
+      const body = { kind, message: message.trim(), page: page.trim() || null, app: part, no_patient_data: confirmed, screenshots };
       try {
         return await unwrap(api.POST("/v1/support/bug-reports", { body, params: { header: key.header() } }));
       } catch (err) {
@@ -77,8 +79,17 @@ export function SupportBugReport({ onHidden }: { onHidden: () => void }) {
       <p>{w("bug.intro")}</p>
       <form className="av-stack" onSubmit={(e) => void submit(e)} noValidate>
         <div className="av-field">
+          <label className="av-field__label" htmlFor="bug-kind">
+            {w("bug.kind")}
+          </label>
+          <select id="bug-kind" className="av-input av-org-select" value={kind} onChange={(e) => { changed(); setKind(e.target.value === "feature" ? "feature" : "bug"); }}>
+            <option value="bug">{w("bug.kind.bug")}</option>
+            <option value="feature">{w("bug.kind.feature")}</option>
+          </select>
+        </div>
+        <div className="av-field">
           <label className="av-field__label" htmlFor="bug-message">
-            {w("bug.message")}
+            {w(kind === "feature" ? "bug.message.feature" : "bug.message")}
           </label>
           <textarea id="bug-message" className="av-textarea" maxLength={5000} value={message} onChange={(e) => { changed(); setMessage(e.target.value); }} />
         </div>

@@ -77,14 +77,26 @@ async def test_the_relay_gets_the_cleaned_report_with_the_secret(
     report_id = uuid.UUID(payload.pop("id"))
     assert payload == {
         "title": "Support bug report",
+        "kind": "bug",
         "message": "The search for [email] does nothing",
         "app": "web",
         "details": {"page": "/support"},
         "autofix": True,
         "screenshots": [SHOT],
     }
-    assert audited(admin, staff) == [("support.bug_report_sent", f"report:{report_id}/screenshots:1")]
+    assert audited(admin, staff) == [("support.bug_report_sent", f"report:{report_id}/kind:bug/screenshots:1")]
     assert "does nothing" not in caplog.text and SHOT["data"] not in caplog.text
+
+
+async def test_a_feature_request_relays_its_kind_and_title(
+    client_for: ClientFor, staff: uuid.UUID, app: FastAPI, admin: psycopg.Connection
+) -> None:
+    seen = relay(app)
+    resp = await (await client_for(staff)).post(URL, json={"message": MESSAGE, "kind": "feature"}, headers=key())
+    assert resp.status_code == 200
+    payload = json.loads(seen[0].content)
+    assert (payload["kind"], payload["title"]) == ("feature", "Staff feature request")
+    assert audited(admin, staff) == [("support.bug_report_sent", f"report:{payload['id']}/kind:feature/screenshots:0")]
 
 
 async def test_a_repeat_with_the_same_key_sends_once(client_for: ClientFor, staff: uuid.UUID, app: FastAPI) -> None:
@@ -137,6 +149,7 @@ async def test_screenshots_without_the_tick_are_refused(
         {"message": "x" * 5001},
         {"message": MESSAGE, "page": "/" * 501},
         {"message": MESSAGE, "app": "ios"},
+        {"message": MESSAGE, "kind": "idea"},
         {"message": MESSAGE, "screenshots": [SHOT] * 4, "no_patient_data": True},
     ],
 )

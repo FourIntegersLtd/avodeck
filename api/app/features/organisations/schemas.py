@@ -466,6 +466,7 @@ class SupportScreenshot(Strict):
 
 
 class SupportBugReportCreate(Strict):
+    kind: Literal["bug", "feature"] = "bug"
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=5000)]
     page: Annotated[str, StringConstraints(max_length=500)] | None = None
     app: Literal["web", "api"] = "web"

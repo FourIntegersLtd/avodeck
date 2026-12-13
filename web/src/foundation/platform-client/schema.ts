@@ -13217,6 +13217,12 @@ export interface components {
              * @enum {string}
              */
             app: "web" | "api";
+            /**
+             * Kind
+             * @default bug
+             * @enum {string}
+             */
+            kind: "bug" | "feature";
             /** Message */
             message: string;
             /**

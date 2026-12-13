@@ -20327,6 +20327,15 @@
             "title": "App",
             "type": "string"
           },
+          "kind": {
+            "default": "bug",
+            "enum": [
+              "bug",
+              "feature"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "message": {
             "maxLength": 5000,
             "minLength": 10,

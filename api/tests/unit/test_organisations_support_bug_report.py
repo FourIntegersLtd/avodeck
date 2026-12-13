@@ -102,6 +102,7 @@ def test_the_payload_is_exactly_what_the_relay_takes() -> None:
     assert bug.build_payload(report_id, body) == {
         "id": "11111111-1111-4111-8111-111111111111",
         "title": "Support bug report",
+        "kind": "bug",
         "message": "Email [email], ref [number], fails",
         "app": "api",
         "details": {"page": "/support"},
@@ -114,3 +115,14 @@ def test_no_screenshots_means_no_screenshots_key() -> None:
     payload = bug.build_payload(uuid.uuid4(), report())
     assert "screenshots" not in payload
     assert (payload["app"], payload["details"]) == ("web", {"page": None})
+
+
+def test_a_feature_request_goes_with_its_kind_and_title() -> None:
+    payload = bug.build_payload(uuid.uuid4(), report(kind="feature"))
+    assert (payload["kind"], payload["title"]) == ("feature", "Staff feature request")
+
+
+def test_an_omitted_kind_is_a_bug_and_an_unknown_one_is_refused() -> None:
+    assert report().kind == "bug"
+    with pytest.raises(ValidationError):
+        report(kind="idea")

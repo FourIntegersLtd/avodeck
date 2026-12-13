@@ -2,7 +2,7 @@
 
 The message is scrubbed (rule 6), the page is cut to its path with ids removed, and screenshots go only when
 staff confirm they show no patient or case data. Nothing of the report is stored or logged here: the audit
-trail keeps the report's id and how many screenshots it had.
+trail keeps the report's id, its kind and how many screenshots it had.
 """
 
 from __future__ import annotations
@@ -66,7 +66,8 @@ def reduce_page(page: str | None) -> str | None:
 def build_payload(report_id: uuid.UUID, body: SupportBugReportCreate) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "id": str(report_id),
-        "title": "Support bug report",
+        "title": "Staff feature request" if body.kind == "feature" else "Support bug report",
+        "kind": body.kind,
         "message": scrub(body.message),
         "app": body.app,
         "details": {"page": reduce_page(body.page)},
@@ -110,4 +111,5 @@ async def send(
     if not await _post(settings.url, settings.secret, build_payload(report_id, body), transport):
         logger.warning("bug report not sent: id=%s screenshots=%d", report_id, count)
         raise _not_sent()
-    await audit.record(conn, action="support.bug_report_sent", target=f"report:{report_id}/screenshots:{count}")
+    target = f"report:{report_id}/kind:{body.kind}/screenshots:{count}"
+    await audit.record(conn, action="support.bug_report_sent", target=target)

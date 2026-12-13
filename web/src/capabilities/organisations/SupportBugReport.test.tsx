@@ -25,7 +25,7 @@ async function open(from = "/support") {
     await screen.findByRole("heading", { level: 1 });
     await act(() => view.router.navigate("/support"));
   }
-  const form = within(await screen.findByRole("region", { name: "Report a bug" }));
+  const form = within(await screen.findByRole("region", { name: "Report a bug or feature" }));
   const zone = form.getByRole("group", { name: "Screenshots (up to 3)" });
   const files = zone.querySelector<HTMLInputElement>("input[type=file]")!;
   return { ...view, form, zone, files };
@@ -175,6 +175,7 @@ test("sends the report with an idempotency key, then empties the form", async ()
   await user.click(form.getByRole("button", { name: "Send the report" }));
   expect(await form.findByText("Thank you. The report has been sent.")).toBeInTheDocument();
   expect(sent!.body).toEqual({
+    kind: "bug",
     message: "The search does nothing",
     page: "/help",
     app: "api",
@@ -185,6 +186,24 @@ test("sends the report with an idempotency key, then empties the form", async ()
   expect(form.getByLabelText("What went wrong")).toHaveValue("");
   await waitFor(() => expect(form.queryByRole("img")).toBeNull());
   expect(form.getByRole("checkbox", { name: TICK })).not.toBeChecked();
+});
+
+test("a feature request is sent as a feature, with its own wording", async () => {
+  let sent: { kind?: string } | null = null;
+  server.use(
+    http.post("/v1/support/bug-reports", async ({ request }) => {
+      sent = (await request.json()) as { kind?: string };
+      return json({ ok: true });
+    }),
+  );
+  const { user, form } = await open();
+  expect(form.getByLabelText("Type")).toHaveValue("bug");
+  await user.selectOptions(form.getByLabelText("Type"), "feature");
+  expect(form.getByLabelText("What it should do, who uses it and where it goes")).toBeInTheDocument();
+  await user.type(form.getByLabelText("What it should do, who uses it and where it goes"), "Export the audit list");
+  await user.click(form.getByRole("button", { name: "Send the report" }));
+  expect(await form.findByText("Thank you. The report has been sent.")).toBeInTheDocument();
+  expect(sent!.kind).toBe("feature");
 });
 
 test("a short message is not sent", async () => {
@@ -218,6 +237,6 @@ test("someone who is not staff is shown the not found page", async () => {
   const { user, form } = await open();
   await user.type(form.getByLabelText("What went wrong"), "The search does nothing");
   await user.click(form.getByRole("button", { name: "Send the report" }));
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Report a bug" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Report a bug or feature" })).toBeNull());
   expect(screen.getByRole("heading", { level: 1 })).not.toHaveTextContent("Support");
 });
