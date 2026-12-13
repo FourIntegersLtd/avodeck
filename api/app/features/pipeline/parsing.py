@@ -20,7 +20,7 @@ import pikepdf
 from app.core.ai.ocr import OcrPage
 from app.core.config import document_limits
 from app.core.pdf import cut_page
-from app.features.pipeline import convert, duplicates, render, split
+from app.features.pipeline import convert, render, split
 from app.features.pipeline.render import Pictures
 from app.features.pipeline.words import usable_text_layer
 
@@ -74,6 +74,10 @@ def halves(page_pdf: bytes, axis: str, at: float, first: str) -> bytes:
 
 def picture_hash(thumbnail: bytes) -> int:
     """The duplicate check's perceptual hash of a stored thumbnail (a decode of bytes drawn from the document)."""
+    # Imported here, not at the top: duplicates pulls in the identifier stripper and spaCy (~0.9 s) that a parser child
+    # does not otherwise need.
+    from app.features.pipeline import duplicates
+
     return duplicates.picture_hash(thumbnail)
 
 

@@ -1,10 +1,13 @@
-# Weekly dependency updates (audit 15, BG-15). Patch and minor bumps are grouped so one pull request
-# carries them and the normal CI gate runs on it; major bumps arrive one by one for a person to read.
+# Monthly package updates, weekly action updates (audit 15, BG-15). Patch and minor bumps are grouped so one
+# pull request carries them and the normal CI gate runs on it; major bumps arrive one by one for a person to read.
+# rebase-strategy: disabled, because every automatic rebase re-ran the full suite (about 150 billed minutes);
+# comment "@dependabot rebase" on the pull request when it needs one.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /api
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       api-minor-and-patch:
@@ -12,7 +15,8 @@ updates:
     labels: [dependencies]
   - package-ecosystem: npm
     directory: /web
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: monthly }
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       web-minor-and-patch:
@@ -21,5 +25,6 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly, day: monday }
+    rebase-strategy: disabled
     open-pull-requests-limit: 3
     labels: [dependencies]

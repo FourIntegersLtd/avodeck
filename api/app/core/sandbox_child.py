@@ -23,6 +23,30 @@ from multiprocessing.connection import Connection
 from typing import Any
 
 
+class _SliceStub:
+    """A parser function lives in `app.features.<slice>.<module>`, and importing it runs the slice package's own
+    `__init__` (its routes, job registry and AI kit: ~1.5 s a child never uses, paid again by every child). The
+    child serves the slice package itself as an empty package, so only the module's own imports load. A child never
+    runs a slice's wiring, so nothing it calls reads what the stub leaves out; a module that needs it fails to
+    import in the child, as any module that cannot be imported does (the parent's error comes back as data)."""
+
+    @staticmethod
+    def find_spec(name: str, path: Any = None, target: Any = None) -> Any:
+        parts = name.split(".")
+        if len(parts) != 3 or parts[:2] != ["app", "features"]:
+            return None
+        import importlib.machinery
+
+        features = sys.modules.get("app.features") or importlib.import_module("app.features")
+        for base in features.__path__:
+            folder = os.path.join(base, parts[2])
+            if os.path.isdir(folder):
+                spec = importlib.machinery.ModuleSpec(name, None, is_package=True)
+                spec.submodule_search_locations = [folder]
+                return spec
+        return None
+
+
 def _lock_down(memory_bytes: int) -> None:
     devnull = os.open(os.devnull, os.O_RDWR)
     for fd in (1, 2):
@@ -92,6 +116,7 @@ def main(fd: int, memory_bytes: int, modules: list[str] | None = None) -> None:
     conn = Connection(fd)
     _lock_down(memory_bytes)
     threading.Thread(target=_watch_parent, args=(os.getppid(),), daemon=True).start()
+    sys.meta_path.insert(0, _SliceStub)
     for name in modules or ():
         try:
             importlib.import_module(name)

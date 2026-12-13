@@ -1,20 +1,60 @@
 name: CI api
 
+# Minutes are scarce (one shared free allowance), so the test suite runs only when it can tell us something new:
+# not on draft pull requests and not when only docs changed (`spec` still checks those). `gate` decides; `api`
+# reports its reason. Coverage (about a third slower) is measured on main only, where the 85% floor is applied: a
+# pull request runs the same tests without it, so main is the one place a coverage drop is caught (after merge).
 on:
   pull_request:
-    paths: ["api/**", "supabase/**", "packs/**", "scripts/**", "docs/**", "evals/**", ".claude/**", "Makefile", ".github/workflows/ci-api.yml", ".github/actions/api-install/**"]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["api/**", "supabase/**", "packs/**", "scripts/**", "docs/**", "evals/**", "Makefile", ".github/workflows/ci-api.yml", ".github/actions/api-install/**"]
   push:
     branches: [main]
+    paths: ["api/**", "supabase/**", "packs/**", "scripts/**", "docs/**", "evals/**", "Makefile", ".github/workflows/ci-api.yml", ".github/actions/api-install/**"]
 
-# A newer push to a pull request cancels the older, now-pointless run.
-# Runs on main are never cancelled.
+# A newer push cancels the older, now-pointless run, on main too: the newer run tests everything the older one would.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      tests: ${{ steps.decide.outputs.tests }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          decide() { echo "tests=$1" >> "$GITHUB_OUTPUT"; echo "reason=$2" >> "$GITHUB_OUTPUT"; echo "tests=$1: $2" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+          [ "$DRAFT" = "true" ] && decide false "draft pull request (the suite runs when it is marked ready for review)"
+          if [ "$EVENT" = "pull_request" ]; then
+            files=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BEFORE" "$SHA")
+          else
+            decide true "no previous commit to compare with"
+          fi
+          code=$(grep -E '^(api/|supabase/|packs/|scripts/|evals/|Makefile$|\.github/workflows/ci-api\.yml$|\.github/actions/api-install/)' <<< "$files" || true)
+          [ -z "$code" ] && decide false "only docs changed (spec checks them)"
+          decide true "code changed"
+
   spec:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -27,7 +67,10 @@ jobs:
   # name is unchanged. Shards split by test file (scripts/shard_api_tests.py), balanced by api/.test_durations.json.
   api-shard:
     name: api-shard-${{ matrix.shard }}
+    needs: gate
+    if: needs.gate.outputs.tests == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -52,11 +95,12 @@ jobs:
           mkdir -p out
           (cd api && poetry run pytest --collect-only -q $(cat "$RUNNER_TEMP/files.txt") | grep '::' | sort) > out/collected-${{ matrix.shard }}.txt
           wc -l < out/collected-${{ matrix.shard }}.txt
-      - name: Tests of this shard, with coverage (the floor is applied to the combined data)
+      - name: Tests of this shard (with coverage on main; the floor is applied to the combined data)
         working-directory: api
         env:
           COVERAGE_FILE: cov-${{ matrix.shard }}.dat
-        run: poetry run pytest -q --cov=app --junitxml="../out/junit-${{ matrix.shard }}.xml" $(cat "$RUNNER_TEMP/files.txt")
+          COV: ${{ github.event_name == 'pull_request' && '--no-cov' || '--cov=app' }}
+        run: poetry run pytest -q $COV --junitxml="../out/junit-${{ matrix.shard }}.xml" $(cat "$RUNNER_TEMP/files.txt")
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -65,10 +109,15 @@ jobs:
             out/
             api/cov-${{ matrix.shard }}.dat
           include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Runs once: lint, types, packs, guards, OpenAPI fuzzing, Red-then-green, and the full collection for the split check.
   api-once:
+    needs: gate
+    if: needs.gate.outputs.tests == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     # A real clamd for the one `@pytest.mark.clamd` test (EICAR); other tests use the recorded scanner.
     services:
       clamav:
@@ -113,7 +162,7 @@ jobs:
       - name: Every test id, unsharded (the split check compares the shards to this)
         run: (cd api && poetry run pytest --collect-only -q | grep '::' | sort) > collected-all.txt
       - uses: actions/upload-artifact@v7
-        with: { name: collected-all, path: collected-all.txt }
+        with: { name: collected-all, path: collected-all.txt, retention-days: 7 }
       - name: OpenAPI fuzzing (Schemathesis) against the API on the local Supabase
         if: hashFiles('openapi.json') != ''
         run: |
@@ -142,7 +191,10 @@ jobs:
   # advisory that is not in `.github/pip-audit-ignore.txt` (id, reason, date added) fails the build; Dependabot opens
   # the fixes, and an entry comes out of the list when its fix is installed.
   dependency-audit:
+    needs: gate
+    if: needs.gate.outputs.tests == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/api-install
@@ -170,6 +222,7 @@ jobs:
   api-verify:
     needs: [api-shard, api-once]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/api-install
@@ -183,7 +236,8 @@ jobs:
           mask() { sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/<uuid>/g' "$1" | sort; }
           diff <(mask dl/collected-all/collected-all.txt) <(mask union.txt) > diff.txt || { echo "shards differ from the full collection:"; head -40 diff.txt; exit 1; }
           echo "$(wc -l < union.txt) test ids, each in exactly one shard"
-      - name: Combined coverage floor
+      - name: Combined coverage floor (main only, pull requests run without coverage)
+        if: github.event_name != 'pull_request'
         working-directory: api
         run: |
           cp ../dl/shard-*/api/cov-*.dat .
@@ -194,16 +248,22 @@ jobs:
         run: python3 scripts/shard_api_tests.py --durations dl/shard-*/out/junit-*.xml > durations.json
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: test-durations, path: durations.json }
+        with: { name: test-durations, path: durations.json, retention-days: 14 }
 
-  # The required check keeps its name.
+  # The required check keeps its name. When `gate` skipped the suite it passes and says why.
   api:
     if: always()
-    needs: [api-shard, api-once, api-verify]
+    needs: [gate, api-shard, api-once, api-verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
+          GATE: ${{ needs.gate.result }}
+          TESTS: ${{ needs.gate.outputs.tests }}
+          REASON: ${{ needs.gate.outputs.reason }}
         run: |
+          if [ "$GATE" != "success" ]; then echo "gate did not succeed"; exit 1; fi
+          if [ "$TESTS" != "true" ]; then echo "suite not run: $REASON"; exit 0; fi
           if echo "$NEEDS" | grep -Eq '"result": "(failure|cancelled|skipped)"'; then echo "a needed job did not succeed"; exit 1; fi
           echo ok
