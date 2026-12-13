@@ -62,7 +62,7 @@ jobs:
       - name: Documents agree (tables, endpoints, state machines, behaviour index, data dictionary)
         run: make check-spec
 
-  # The old single `api` job (about 45 minutes) is split: 4 test shards in parallel, each on its own runner with its own
+  # The old single `api` job (about 45 minutes) is split: 8 test shards in parallel, each on its own runner with its own
   # local Supabase (never shared), one job for everything that runs once, and a final `api` job so the required check
   # name is unchanged. Shards split by test file (scripts/shard_api_tests.py), balanced by api/.test_durations.json.
   api-shard:
@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/api-install
@@ -90,7 +90,7 @@ jobs:
           exit 1
       - name: This shard's test files and the test ids it collects
         run: |
-          python3 scripts/shard_api_tests.py ${{ matrix.shard }} 4 > "$RUNNER_TEMP/files.txt"
+          python3 scripts/shard_api_tests.py ${{ matrix.shard }} 8 > "$RUNNER_TEMP/files.txt"
           wc -l < "$RUNNER_TEMP/files.txt"
           mkdir -p out
           (cd api && poetry run pytest --collect-only -q $(cat "$RUNNER_TEMP/files.txt") | grep '::' | sort) > out/collected-${{ matrix.shard }}.txt
