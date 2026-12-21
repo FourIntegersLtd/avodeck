@@ -104,7 +104,7 @@ def check_clone_source(repo: Path, admin_dsn: str, env: Mapping[str, str]) -> No
 
 
 def _superuser_dsn(admin_dsn: str, env: Mapping[str, str]) -> str:
-    """The local superuser, on a database that is never the one being copied or dropped."""
+    """The local superuser, on a database that is never the one being copied or dropped (`template1`)."""
     parts = urlsplit(admin_dsn)
     return env.get("TEST_DATABASE_SUPERUSER_URL") or urlunsplit(
         parts._replace(netloc=f"supabase_admin:postgres@{parts.hostname}:{parts.port}", path="/template1")
@@ -123,6 +123,12 @@ def clone_for_workers(repo: Path, admin_dsn: str, count: int, env: Mapping[str, 
 
     check_clone_source(repo, admin_dsn, env)
     source = urlsplit(admin_dsn).path.lstrip("/")
+    # Postgres guesses hundreds of rows for an empty table that was never vacuumed, and autovacuum never visits
+    # one. That guess (support_access_grants, custody_transfers) gives app.accessible_case_ids, which row-level
+    # security calls on every read, a plan that works out access to every case in the database: some tests took
+    # 40 times longer once a worker's database had a few hundred cases. The copies inherit what this records.
+    with psycopg.connect(in_database(_superuser_dsn(admin_dsn, env), source), autocommit=True) as conn:
+        conn.execute("vacuum analyze")
     names = [name for i in range(count) if (name := worker_database(f"gw{i}"))]
     with psycopg.connect(_superuser_dsn(admin_dsn, env), autocommit=True, connect_timeout=20) as conn:
         drop_worker_databases(conn, names)

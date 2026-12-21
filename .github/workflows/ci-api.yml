@@ -32,7 +32,7 @@ concurrency:
 jobs:
   api:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     permissions: { contents: read, actions: read, pull-requests: read }
     env:
       CLAMD_HOST: 127.0.0.1
