@@ -39,7 +39,7 @@ jobs:
       CLAMD_HOST: 127.0.0.1
       CLAMD_PORT: "3310"
       COVERAGE_CORE: sysmon   # Python 3.12's monitoring: the same line coverage, far less slow-down
-      WORKERS: "4"
+      WORKERS: "4"   # 3 when the machine has fewer than 4 cores (set where the database is tuned)
       # The local Supabase this job starts. Named here so the two database-layer security files, which refuse
       # to guess an address, run too. Parallel workers each get a copy of this database.
       TEST_DATABASE_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:55322/postgres
@@ -126,6 +126,14 @@ jobs:
             sleep $((i * 30))
           done
           exit 1
+      # This database is thrown away with the machine, so a write need not wait for the disk: the suite is minutes faster.
+      - name: Do not wait for the disk
+        if: env.RUN_ANY == 'true'
+        run: |
+          db=postgresql://supabase_admin:postgres@127.0.0.1:55322/postgres
+          for s in fsync synchronous_commit full_page_writes; do psql "$db" -qc "alter system set $s = off"; done
+          psql "$db" -qAtc "select pg_reload_conf()"
+          [ "$(nproc)" -ge 4 ] || echo "WORKERS=3" >> "$GITHUB_ENV"
       # Node and pnpm: the red-then-green check runs web test commits with vitest.
       - uses: pnpm/action-setup@v4
         if: env.RUN_TESTS == 'true' && github.event_name == 'pull_request'
