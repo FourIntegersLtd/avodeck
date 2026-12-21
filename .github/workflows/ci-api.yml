@@ -23,11 +23,12 @@ on:
     - cron: "40 2 * * 1"   # Mondays 02:40 UTC: the weekly fuzzing run
   workflow_dispatch:
 
-# A newer push cancels the older, now-pointless run, on main too: the newer run tests everything the older one would.
-# The event is in the name so that a push to main never cancels the Monday run, nor the Monday run a push.
+# A newer push to a pull request cancels the older, now-pointless run. Every push to main has a run of its own that
+# nothing cancels: each looks only at what it changed itself, so a docs push must not cancel the tests of the code
+# push before it. The Monday run has its own name for the same reason.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   api:
