@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
+import tomllib
+import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -149,6 +152,38 @@ def clone_for_workers(admin_dsn: str, count: int, env: Mapping[str, str]) -> lis
                 )
                 conn.execute(sql.SQL("{} set {} = {}").format(target, sql.Identifier(key), sql.Literal(value)))
     return names
+
+
+def _config(repo: Path) -> dict[str, Any]:
+    return tomllib.loads((repo / "supabase" / "config.toml").read_text())
+
+
+def auth_container(repo: Path) -> str:
+    return f"supabase_auth_{_config(repo)['project_id']}"
+
+
+def restart_auth(
+    repo: Path, run: Callable[..., Any] = subprocess.run, healthy: Callable[[], bool] | None = None, wait: float = 0.5
+) -> None:
+    """Restart the local Auth service and wait until it answers.
+
+    Copying the database closes the connections the service keeps open, and it only finds out when it next uses
+    one: each would fail one request (503 `auth_unavailable`) in some test. A fresh start holds none."""
+
+    def answers() -> bool:
+        try:
+            url = f"http://127.0.0.1:{_config(repo)['api']['port']}/auth/v1/health"
+            with urllib.request.urlopen(url, timeout=5) as response:
+                return bool(response.status == 200)
+        except OSError:  # not listening yet, or the gateway's 502
+            return False
+
+    run(["docker", "restart", auth_container(repo)], check=True, capture_output=True)
+    for _ in range(60):
+        if (healthy or answers)():
+            return
+        time.sleep(wait)
+    raise RuntimeError("the local Auth service did not come back after its restart")
 
 
 def drop_worker_databases(conn: Any, names: list[str]) -> None:

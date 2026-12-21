@@ -24,7 +24,14 @@ import pytest
 
 from tests.support.auth import APP_ORIGIN, CSRF_HEADER, AuthAdmin, add_csrf, cookie_header
 from tests.support.db import ClientFor
-from tests.support.local_supabase import clone_for_workers, drop_for_workers, in_database, local_db_port, test_dsns
+from tests.support.local_supabase import (
+    clone_for_workers,
+    drop_for_workers,
+    in_database,
+    local_db_port,
+    restart_auth,
+    test_dsns,
+)
 from tests.support.seed import Seed, SeededSession
 
 if TYPE_CHECKING:
@@ -71,6 +78,7 @@ def pytest_configure_node(node: Any) -> None:
         base = _dsns()
         count = int(config.option.numprocesses)
         names = clone_for_workers(base["TEST_DATABASE_ADMIN_URL"], count, os.environ)
+        restart_auth(REPO)
         config.stash[_WORKER_DSNS] = {
             f"gw{i}": {k: in_database(v, name) for k, v in base.items()} for i, name in enumerate(names)
         }
