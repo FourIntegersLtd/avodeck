@@ -5,6 +5,8 @@
 - scripts/check_red_green.py resets and tests each commit against the current checkout's project:
   it copies the checkout's supabase/config.toml (which may carry local port changes) into the
   temporary worktree and passes the checkout's database port to the tests it runs.
+- Run in parallel (pytest-xdist), each worker has a database of its own, copied from the migrated one, so
+  two tests running at once never see each other's rows. The copies are never made from a shared database.
 """
 
 from __future__ import annotations
@@ -16,7 +18,18 @@ from types import ModuleType
 
 import pytest
 
-from tests.support.local_supabase import DEFAULT_DB_PORT, db_port_from_status, local_db_port, test_dsns
+from tests.support.local_supabase import (
+    DEFAULT_DB_PORT,
+    SHARED_DB_PORTS,
+    auth_container,
+    check_clone_source,
+    db_port_from_status,
+    in_database,
+    local_db_port,
+    restart_auth,
+    test_dsns,
+    worker_database,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 STATUS = 'API_URL="http://127.0.0.1:58421"\nDB_URL="postgresql://postgres:postgres@127.0.0.1:58422/postgres"\n'
@@ -112,3 +125,66 @@ def test_red_green_passes_the_checkouts_database_to_the_tests() -> None:
     assert env["TEST_DATABASE_ADMIN_URL"] == "postgresql://postgres:postgres@127.0.0.1:58422/postgres"
     assert env["TEST_DATABASE_URL"] == "postgresql://app_api:app_api_local@127.0.0.1:58422/postgres"
     assert env["TEST_DATABASE_URL_DIRECT"] == "postgresql://app_worker:app_worker_local@127.0.0.1:58422/postgres"
+
+
+def test_each_parallel_worker_has_a_database_of_its_own() -> None:
+    assert worker_database("gw0") == "test_gw0"
+    assert worker_database("gw11") == "test_gw11"
+    # the controller, and a run without xdist, stay on the migrated database
+    assert worker_database("master") is None
+    assert worker_database(None) is None
+
+
+def test_a_dsn_is_pointed_at_another_database_and_keeps_everything_else() -> None:
+    dsn = "postgresql://app_api:app_api_local@127.0.0.1:58422/postgres?sslmode=disable"
+    assert in_database(dsn, "test_gw3") == "postgresql://app_api:app_api_local@127.0.0.1:58422/test_gw3?sslmode=disable"
+
+
+def stack(tmp_path: Path, db_port: int, api_port: int = 57321) -> Path:
+    """A checkout whose own Supabase listens on these ports."""
+    (tmp_path / "supabase").mkdir(exist_ok=True)
+    (tmp_path / "supabase" / "config.toml").write_text(
+        f'project_id = "one-checkout"\n[api]\nport = {api_port}\n[db]\nport = {db_port}\n'
+    )
+    return tmp_path
+
+
+def on_port(port: str | int) -> str:
+    return f"postgresql://postgres:postgres@127.0.0.1:{port}/postgres"
+
+
+def test_worker_databases_are_never_copied_from_a_shared_database(tmp_path: Path) -> None:
+    # copying closes every connection to the source for a moment: never do that to the app or founder database
+    for port in sorted(SHARED_DB_PORTS):
+        repo = stack(tmp_path, int(port))
+        for env in ({}, {"CI": "true"}):  # `CI=true` is easily set by hand; only a real runner is excused
+            with pytest.raises(RuntimeError, match=port):
+                check_clone_source(repo, on_port(port), env)
+    check_clone_source(stack(tmp_path, 58422), on_port(58422), {})
+    # a CI runner's database is its own, whatever its port
+    check_clone_source(stack(tmp_path, 55322), on_port(DEFAULT_DB_PORT), {"GITHUB_ACTIONS": "true"})
+
+
+def test_only_this_checkouts_own_supabase_is_copied(tmp_path: Path) -> None:
+    """The Auth service restarted afterwards is the one named in config.toml: it must belong to the same Supabase."""
+    repo = stack(tmp_path, 58422)
+    with pytest.raises(RuntimeError, match="config.toml"):
+        check_clone_source(repo, on_port(59999), {})
+    with pytest.raises(RuntimeError, match="TEST_DATABASE_SUPERUSER_URL"):
+        check_clone_source(repo, on_port(58422), {"TEST_DATABASE_SUPERUSER_URL": on_port(55322)})
+
+
+def test_the_auth_service_is_restarted_after_a_copy_because_its_open_connections_were_closed(tmp_path: Path) -> None:
+    """Each closed connection the service still holds would fail one sign-in, in whichever test came first."""
+    stack(tmp_path, 58422)
+    assert auth_container(tmp_path) == "supabase_auth_one-checkout"
+    ran: list[list[str]] = []
+    answers = iter([False, False, True])
+
+    def run(cmd: list[str], **_: object) -> None:
+        ran.append(cmd)
+
+    restart_auth(tmp_path, run=run, healthy=lambda: next(answers), wait=0)
+    assert ran == [["docker", "restart", "supabase_auth_one-checkout"]]
+    with pytest.raises(RuntimeError, match="did not come back"):
+        restart_auth(tmp_path, run=run, healthy=lambda: False, wait=0)

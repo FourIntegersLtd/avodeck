@@ -183,7 +183,8 @@ async def test_every_cache_is_cleared_after_the_listener_reconnects(api_dsn: str
         await asyncio.sleep(0.1)
         before = cleared["all"]
         admin.execute(
-            "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name = %s",
+            "select count(pg_terminate_backend(pid)) from pg_stat_activity"
+            " where datname = current_database() and application_name = %s",
             (LISTENER_APPLICATION_NAME,),
         )
         deadline = monotonic() + 5

@@ -1,5 +1,5 @@
 # Avodeck API and worker (one Poetry project, Python 3.12). Run from api/ or via the root Makefile.
-.PHONY: help install start worker test test-unit guards test-feature lint typecheck packs openapi schemathesis eval ci
+.PHONY: help install start worker test test-parallel test-unit guards test-feature lint typecheck packs openapi schemathesis eval ci
 
 # pytest on the given paths; no tests collected (exit 5) passes until those tests exist.
 # TODO: once the first rule test lands in tests/guards, make `guards` fail on exit 5.
@@ -19,6 +19,13 @@ worker:         ## background worker (Postgres job queue; loads api/.env when pr
 
 test:           ## every API and worker test, with the coverage floor
 	poetry run pytest -q --cov=app --cov-fail-under=85
+
+# As CI runs them: N workers (pytest-xdist), each on its own copy of the migrated database, then the tests that
+# need the real database (`serial_db`: the Auth service writes only there). Never from the main checkout: the
+# copy closes every connection to the database for a moment (tests/support/local_supabase.py refuses).
+test-parallel:  ## make test-parallel N=4: the same tests and floor, several at a time
+	COVERAGE_CORE=sysmon poetry run pytest -q -n $(or $(N),4) --dist loadfile -m "not serial_db" --cov=app
+	COVERAGE_CORE=sysmon poetry run pytest -q -m serial_db --cov=app --cov-append --cov-fail-under=85
 
 test-unit:
 	@$(call pytest_or_none,tests/unit)

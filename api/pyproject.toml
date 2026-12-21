@@ -16,6 +16,7 @@ mypy = "^2.4.1"
 schemathesis = "^4.31.1"
 types-pyyaml = "^6.0.12.20261103"
 moto = {version = "^5", extras = ["s3", "server"]}
+pytest-xdist = "^3.9.0"
 
 
 [tool.poetry.group.evals.dependencies]
@@ -34,6 +35,7 @@ testpaths = ["tests"]
 markers = [
   "slow: the whole-bundle acceptance run; set RUN_SLOW=1 to include it",
   "clamd: needs a real clamd (CLAMD_HOST, CLAMD_PORT); skipped when it is not reachable",
+  "serial_db: needs the real database, not a parallel worker's copy; run with `-m serial_db` and no `-n`",
 ]
 
 [tool.ruff]

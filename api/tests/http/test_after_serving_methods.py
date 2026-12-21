@@ -27,7 +27,7 @@ from tests.support.auth import APP_ORIGIN
 
 pytestmark = pytest.mark.anyio
 
-CASE = uuid.uuid4()
+CASE = uuid.UUID("c4fc0749-0888-4bd6-af1f-28d99db34c56")  # fixed, so every run names these tests alike
 LACKING = [
     ("PATCH", f"/v1/cases/{CASE}/written-questions/import"),
     ("PATCH", f"/v1/cases/{CASE}/report-changes/supplementary"),

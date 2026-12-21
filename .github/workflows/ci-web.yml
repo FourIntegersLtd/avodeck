@@ -3,10 +3,10 @@ name: CI web
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
+    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", "scripts/already_tested.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
   push:
     branches: [main]
-    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
+    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", "scripts/already_tested.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
 
 # A newer push cancels the older, now-pointless run, on main too: the newer run tests everything the older one would.
 concurrency:
@@ -14,47 +14,76 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Draft pull requests skip the build to save minutes; it runs when the pull request is marked ready for review.
+  # One job (a second one paid for its own checkout, install and rounding up to the minute): lint, types, unit
+  # tests, build, the generated client, then the browser tests. Draft pull requests skip it to save minutes; it
+  # runs when the pull request is marked ready for review. On main it is skipped when the code is byte-for-byte
+  # what a pull request already passed (the last step leaves a marker named after the git tree).
   web:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions: { contents: read, actions: read }
     steps:
       - uses: actions/checkout@v7
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "TREE=$tree" >> "$GITHUB_ENV"
+          # A failed look-up runs everything.
+          if [ "$EVENT" = "push" ] && run=$(scripts/already_tested.sh "tested-web-$tree" ci-web.yml) && [ -n "$run" ]; then
+            echo "RUN=false" >> "$GITHUB_ENV"
+            echo "not run: this exact code already passed on a pull request (run $run)" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "RUN=true" >> "$GITHUB_ENV"
+          fi
       - uses: pnpm/action-setup@v4
+        if: env.RUN == 'true'
         with: { package_json_file: web/package.json }
       - uses: actions/setup-node@v7
+        if: env.RUN == 'true'
         with: { node-version: "20", cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
       - run: pnpm install --frozen-lockfile
+        if: env.RUN == 'true'
         working-directory: web
       # Report only (audit 15, BG-15): high and critical advisories are listed in the run summary and do not fail the build.
       - name: pnpm audit
+        if: env.RUN == 'true'
         run: pnpm audit --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: web
         continue-on-error: true
       - run: pnpm lint && pnpm typecheck && pnpm vitest run --coverage --exclude src/capabilities/understand/Timeline.test.tsx
+        if: env.RUN == 'true'
         working-directory: web
       # The timeline's 1,500-event time budget is measured alone and without coverage instrumentation.
       - run: pnpm vitest run src/capabilities/understand/Timeline.test.tsx
+        if: env.RUN == 'true'
         working-directory: web
       - run: pnpm build
+        if: env.RUN == 'true'
         working-directory: web
       - run: scripts/check_frontend_hosts.sh web/dist
+        if: env.RUN == 'true'
       - uses: ./.github/actions/api-install
+        if: env.RUN == 'true'
       - name: Check generated API client is up to date
+        if: env.RUN == 'true'
         run: make api-client && git diff --exit-code web/src/foundation/platform-client openapi.json
-
-  e2e:
-    needs: web
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
-        with: { package_json_file: web/package.json }
-      - uses: actions/setup-node@v7
-        with: { node-version: "20", cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
-      - run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: Browser tests (Playwright; includes the axe accessibility checks)
+        if: env.RUN == 'true'
         working-directory: web
-      - run: pnpm exec playwright test   # includes axe accessibility checks
-        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium && pnpm exec playwright test
+      # Last, so the marker means every step above passed.
+      - name: Mark this code as tested, so the same code is not tested again on main
+        if: env.RUN == 'true' && github.event_name == 'pull_request'
+        run: echo "run ${{ github.run_id }} passed" > tested-web.txt
+      - if: env.RUN == 'true' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-web-${{ env.TREE }}
+          path: tested-web.txt
+          retention-days: 30

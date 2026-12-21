@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import os
 import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
@@ -24,7 +25,14 @@ import pytest
 
 from tests.support.auth import APP_ORIGIN, CSRF_HEADER, AuthAdmin, add_csrf, cookie_header
 from tests.support.db import ClientFor
-from tests.support.local_supabase import local_db_port, test_dsns
+from tests.support.local_supabase import (
+    clone_for_workers,
+    drop_for_workers,
+    in_database,
+    local_db_port,
+    restart_auth,
+    test_dsns,
+)
 from tests.support.seed import Seed, SeededSession
 
 if TYPE_CHECKING:
@@ -42,6 +50,51 @@ os.environ.setdefault("LOCAL_MASTER_KEY", base64.b64encode(os.urandom(32)).decod
 SESSION_SHAPE = ("email", "full_name", "aal", "mfa_age", "idle", "age", "device_label")
 
 
+# --- parallel runs (pytest-xdist): a database for each worker ------------------------------------------------------
+# `pytest -n 4` gives every worker a copy of the migrated database (tests/support/local_supabase.py), so two tests
+# running at once never see each other's rows. The controller makes the copies before the first worker starts and
+# hands each worker its three DSNs; the worker puts them in TEST_DATABASE_*, which every fixture and helper reads
+# first. Tests marked `serial_db` are left for an ordinary run on the real database (`-m serial_db`).
+_WORKER_DSNS = pytest.StashKey[dict[str, dict[str, str]]]()
+_DSN_NAMES = ("TEST_DATABASE_ADMIN_URL", "TEST_DATABASE_URL", "TEST_DATABASE_URL_DIRECT")
+# The Auth service writes only to the real database, so a test that signs in through it cannot use a copy.
+_SERIAL_FIXTURES = frozenset({"auth_admin"})
+
+
+def _dsns() -> dict[str, str]:
+    port = "" if all(os.environ.get(n) for n in _DSN_NAMES) else local_db_port(REPO)
+    return test_dsns(port, os.environ)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    worker_input: dict[str, Any] = getattr(config, "workerinput", {})
+    os.environ.update(worker_input.get("test_dsns", {}))
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node: Any) -> None:
+    """Controller side, once for each worker as it is set up: the first call copies the database for all of them."""
+    config: pytest.Config = node.config
+    if _WORKER_DSNS not in config.stash:
+        base = _dsns()
+        count = int(config.option.numprocesses)
+        names = clone_for_workers(REPO, base["TEST_DATABASE_ADMIN_URL"], count, os.environ)
+        restart_auth(REPO)
+        config.stash[_WORKER_DSNS] = {
+            f"gw{i}": {k: in_database(v, name) for k, v in base.items()} for i, name in enumerate(names)
+        }
+        config.add_cleanup(lambda: drop_for_workers(base["TEST_DATABASE_ADMIN_URL"], names, os.environ))
+    node.workerinput["test_dsns"] = config.stash[_WORKER_DSNS][node.gateway.id]
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    # tryfirst: the marks must be there before `-m` chooses
+    for item in items:
+        if _SERIAL_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.serial_db)
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
@@ -50,9 +103,7 @@ def anyio_backend() -> str:
 @pytest.fixture(scope="session")
 def test_database_dsns() -> dict[str, str]:
     """TEST_DATABASE_* from the environment, else this checkout's own local Supabase (`supabase status`)."""
-    names = ("TEST_DATABASE_ADMIN_URL", "TEST_DATABASE_URL", "TEST_DATABASE_URL_DIRECT")
-    port = "" if all(os.environ.get(n) for n in names) else local_db_port(REPO)
-    return test_dsns(port, os.environ)
+    return _dsns()
 
 
 @pytest.fixture(scope="session")
@@ -200,6 +251,18 @@ def _zz_kinds_email_in_database_tests(request: pytest.FixtureRequest, monkeypatc
         from app.core import notifications
 
         monkeypatch.setattr(notifications, "EMAIL_KINDS", notifications.EMAIL_KINDS | _ZZ_EMAIL_KINDS)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_left_by_the_last_file(request: pytest.FixtureRequest) -> None:
+    """Which files a parallel worker runs, and in what order, differs from run to run, so a test must not see what
+    an earlier file left in the process: a feature's cached services (`services._current`: the first job builds them
+    from whatever the environment was) or a setting (`app.job_case_id`) on the shared `admin` connection."""
+    for name, module in list(sys.modules.items()):
+        if name.startswith("app.features.") and name.endswith(".services") and hasattr(module, "configure"):
+            module.configure(None)
+    if "admin" in request.fixturenames:
+        request.getfixturevalue("admin").execute("reset all")
 
 
 @pytest.fixture(autouse=True)
