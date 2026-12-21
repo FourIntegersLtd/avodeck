@@ -21,10 +21,12 @@ import pytest
 from tests.support.local_supabase import (
     DEFAULT_DB_PORT,
     SHARED_DB_PORTS,
+    auth_container,
     check_clone_source,
     db_port_from_status,
     in_database,
     local_db_port,
+    restart_auth,
     test_dsns,
     worker_database,
 )
@@ -146,3 +148,20 @@ def test_worker_databases_are_never_copied_from_a_shared_database() -> None:
     check_clone_source("postgresql://postgres:postgres@127.0.0.1:58422/postgres", {})
     # a CI runner's database is its own, whatever its port
     check_clone_source(f"postgresql://postgres:postgres@127.0.0.1:{DEFAULT_DB_PORT}/postgres", {"CI": "true"})
+
+
+def test_the_auth_service_is_restarted_after_a_copy_because_its_open_connections_were_closed(tmp_path: Path) -> None:
+    """Each closed connection the service still holds would fail one sign-in, in whichever test came first."""
+    (tmp_path / "supabase").mkdir()
+    (tmp_path / "supabase" / "config.toml").write_text('project_id = "one-checkout"\n[api]\nport = 57321\n')
+    assert auth_container(tmp_path) == "supabase_auth_one-checkout"
+    ran: list[list[str]] = []
+    answers = iter([False, False, True])
+
+    def run(cmd: list[str], **_: object) -> None:
+        ran.append(cmd)
+
+    restart_auth(tmp_path, run=run, healthy=lambda: next(answers), wait=0)
+    assert ran == [["docker", "restart", "supabase_auth_one-checkout"]]
+    with pytest.raises(RuntimeError, match="did not come back"):
+        restart_auth(tmp_path, run=run, healthy=lambda: False, wait=0)
