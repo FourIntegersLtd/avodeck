@@ -301,8 +301,7 @@ def trial_bundle(out, records_pdf, pages):
         c.setFont("Helvetica-Bold", 14)
         c.drawRightString(A4[0] - 12 * mm, 10 * mm, f"C/{new_no}")
         c.save()
-        page.merge_page(PdfReader(stamp).pages[0])
-        w.add_page(page)
+        w.add_page(page).merge_page(PdfReader(stamp).pages[0])  # pypdf merges only onto a writer's page
         conc.append({"old_page": old, "trial_page": f"C/{new_no}", "rescanned": old in rescans})
     p = os.path.join(out, "trial-bundle.pdf")
     w.write(open(p, "wb"))
