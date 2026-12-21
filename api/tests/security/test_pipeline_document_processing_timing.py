@@ -16,6 +16,7 @@ from app.features.pipeline import SANDBOX_PREWARM
 from tests.repository.test_pipeline_support import Harness
 from tests.security import test_foundation_file_lifecycle_validation as lifecycle
 from tests.support.file_lifecycle_documents import text_pdf
+from tests.support.parser_children import end_kept_children
 
 pytestmark = pytest.mark.anyio
 
@@ -26,6 +27,7 @@ storage = lifecycle.storage
 @pytest.fixture(params=["cold", "prewarmed"])
 async def pool(request: pytest.FixtureRequest) -> AsyncIterator[str]:
     """`prewarmed` is how the worker and the API start the pool; `cold` is children that start on first use."""
+    end_kept_children()  # a child another test left has its modules imported already
     await sandbox.start(prewarm=SANDBOX_PREWARM if request.param == "prewarmed" else ())
     yield str(request.param)
     await sandbox.stop()

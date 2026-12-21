@@ -33,6 +33,7 @@ from tests.support.local_supabase import (
     restart_auth,
     test_dsns,
 )
+from tests.support.parser_children import end_kept_children
 from tests.support.seed import Seed, SeededSession
 
 if TYPE_CHECKING:
@@ -263,6 +264,13 @@ def _nothing_left_by_the_last_file(request: pytest.FixtureRequest) -> None:
             module.configure(None)
     if "admin" in request.fixturenames:
         request.getfixturevalue("admin").execute("reset all")
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _parser_children_end_with_their_file() -> Iterator[None]:
+    """Tests of one file hand their parser children on (`kept_children`); the next file must not find them running."""
+    yield
+    end_kept_children()
 
 
 @pytest.fixture(autouse=True)
