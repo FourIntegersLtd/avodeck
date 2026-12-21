@@ -4,6 +4,7 @@ A parser child takes about a second of processor time to start (it imports the p
 event loop of its own, so a pool per test spent most of the pipeline tests' time starting children. In the worker one
 child serves up to `recycle_after` tasks; `kept_children()` does the same across tests in one process. Only children
 that are alive, idle and started with the same settings are handed on; any other is ended by `sandbox.stop()`.
+They end with their file (tests/conftest.py). A test that times a cold start calls `end_kept_children()` first.
 """
 
 from __future__ import annotations
@@ -46,17 +47,15 @@ def _keep_idle_children() -> None:
     if pool is None:
         return
     for mine in pool.loops.values():
-        while not mine.idle.empty():  # a slot in this queue is held by no call
-            slot = mine.idle.get_nowait()
-            with slot.lock:
+        idle = [mine.idle.get_nowait() for _ in range(mine.idle.qsize())]  # a slot in this queue is held by no call
+        for slot in idle:
+            with slot.lock, _lock:
                 child = slot.child
-                if child is None or not child.alive() or child.tasks >= slot.cfg.recycle_after:
-                    continue
-                with _lock:
-                    if len(_kept) >= MAX_KEPT:
-                        return
+                healthy = child is not None and child.alive() and child.tasks < slot.cfg.recycle_after
+                if child is not None and healthy and len(_kept) < MAX_KEPT:
                     _kept.append(((slot.cfg.memory_bytes, slot.prewarm), child))
-                slot.child = None
+                    slot.child = None
+            mine.idle.put_nowait(slot)  # a call still waiting for a slot gets one, and `stop()` then refuses it
 
 
 def end_kept_children() -> None:
