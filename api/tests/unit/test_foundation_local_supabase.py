@@ -5,6 +5,8 @@
 - scripts/check_red_green.py resets and tests each commit against the current checkout's project:
   it copies the checkout's supabase/config.toml (which may carry local port changes) into the
   temporary worktree and passes the checkout's database port to the tests it runs.
+- Run in parallel (pytest-xdist), each worker has a database of its own, copied from the migrated one, so
+  two tests running at once never see each other's rows. The copies are never made from a shared database.
 """
 
 from __future__ import annotations
@@ -16,7 +18,16 @@ from types import ModuleType
 
 import pytest
 
-from tests.support.local_supabase import DEFAULT_DB_PORT, db_port_from_status, local_db_port, test_dsns
+from tests.support.local_supabase import (
+    DEFAULT_DB_PORT,
+    SHARED_DB_PORTS,
+    check_clone_source,
+    db_port_from_status,
+    in_database,
+    local_db_port,
+    test_dsns,
+    worker_database,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 STATUS = 'API_URL="http://127.0.0.1:58421"\nDB_URL="postgresql://postgres:postgres@127.0.0.1:58422/postgres"\n'
@@ -112,3 +123,26 @@ def test_red_green_passes_the_checkouts_database_to_the_tests() -> None:
     assert env["TEST_DATABASE_ADMIN_URL"] == "postgresql://postgres:postgres@127.0.0.1:58422/postgres"
     assert env["TEST_DATABASE_URL"] == "postgresql://app_api:app_api_local@127.0.0.1:58422/postgres"
     assert env["TEST_DATABASE_URL_DIRECT"] == "postgresql://app_worker:app_worker_local@127.0.0.1:58422/postgres"
+
+
+def test_each_parallel_worker_has_a_database_of_its_own() -> None:
+    assert worker_database("gw0") == "test_gw0"
+    assert worker_database("gw11") == "test_gw11"
+    # the controller, and a run without xdist, stay on the migrated database
+    assert worker_database("master") is None
+    assert worker_database(None) is None
+
+
+def test_a_dsn_is_pointed_at_another_database_and_keeps_everything_else() -> None:
+    dsn = "postgresql://app_api:app_api_local@127.0.0.1:58422/postgres?sslmode=disable"
+    assert in_database(dsn, "test_gw3") == "postgresql://app_api:app_api_local@127.0.0.1:58422/test_gw3?sslmode=disable"
+
+
+def test_worker_databases_are_never_copied_from_a_shared_database() -> None:
+    # copying closes every connection to the source for a moment: never do that to the app or founder database
+    for port in sorted(SHARED_DB_PORTS):
+        with pytest.raises(RuntimeError, match=port):
+            check_clone_source(f"postgresql://postgres:postgres@127.0.0.1:{port}/postgres", {})
+    check_clone_source("postgresql://postgres:postgres@127.0.0.1:58422/postgres", {})
+    # a CI runner's database is its own, whatever its port
+    check_clone_source(f"postgresql://postgres:postgres@127.0.0.1:{DEFAULT_DB_PORT}/postgres", {"CI": "true"})
