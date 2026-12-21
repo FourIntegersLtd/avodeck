@@ -1,8 +1,7 @@
 """Can anyone else download a stored file of a case? (audit AUDIT-11, file-download routes)
 
-The other tenant-isolation modules cannot answer this: their app holds no file store, and the seeded files hold
-placeholder ciphertext, so even the owner gets 404, 500 or 503 and "the attacker got 404" proves nothing. Here the
-app has a local S3 stand-in and a case-key provider the test holds (`tests/support/isolation_files.py`), and every
+The seeded rows name files that are not in the store, so without more even the owner gets 404 and "the attacker got
+404" proves nothing. Here a real sealed file is stored first (`tests/support/isolation_files.py`), and every
 route is first driven to a real 200 for the named expert with the exact stored bytes (the positive control), so a
 404 for anyone else is a refusal and not an empty store.
 
@@ -34,17 +33,18 @@ import pytest
 
 from app.core.auth.permissions import allowed
 from tests.support.isolation_files import (  # noqa: F401  (fixtures)
-    CRYPTO,
     Env,
     Obj,
     Seeder,
     dl_env,
-    iso_app,
     seed_certificate,
+    seed_clip,
     seed_concordance_csv,
     seed_document_file,
     seed_export_zip,
     seed_invoice_pdf,
+    seed_letter_page,
+    seed_letter_page_count,
     seed_offline_package,
     seed_page_image,
     seed_page_thumbnail,
@@ -57,7 +57,7 @@ from tests.support.isolation_files import (  # noqa: F401  (fixtures)
     seed_trial_pack_download,
     seed_trial_pack_latest,
 )
-from tests.support.isolation_http import Sender, iso_seed, iso_send, iso_world, leaked  # noqa: F401  (fixtures)
+from tests.support.isolation_http import Sender, iso_app, iso_seed, iso_send, iso_world, leaked  # noqa: F401  (fixtures)
 from tests.support.isolation_world import IsolationWorld, Tenant, build_isolation_world
 
 pytestmark = pytest.mark.anyio
@@ -80,6 +80,9 @@ ROUTES = [
     Route("page_image", seed_page_image, "case.view_content"),
     Route("page_thumbnail", seed_page_thumbnail, "case.view_content"),
     Route("document_file", seed_document_file, "case.view_content"),
+    Route("clip_image", seed_clip, "case.view_content"),
+    Route("letter_page_count", seed_letter_page_count, "case.view_content"),
+    Route("letter_page_image", seed_letter_page, "case.view_content"),
     Route("report_docx", seed_report_docx, "case.view_content"),
     Route("report_pdf", seed_report_pdf, "case.view_content"),
     Route("report_preview_page", seed_report_preview, "case.view_content"),

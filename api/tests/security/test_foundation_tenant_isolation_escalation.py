@@ -28,16 +28,15 @@ from typing import Any
 
 import psycopg
 import pytest
-from fastapi import FastAPI
 
 from app.core.auth.permissions import allowed
 from app.core.contracts.case_names import PARTY_NAME_PURPOSE
-from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.features.organisations.service import token_hash
 from app.features.report.assemble import VALUE_PURPOSE
 from tests.support.deferred import drain
 from tests.support.isolation_http import (  # noqa: F401  (fixtures)
     fill_path,
+    iso_app,
     iso_seed,
     iso_send,
     iso_world,
@@ -47,6 +46,7 @@ from tests.support.isolation_http import (  # noqa: F401  (fixtures)
     victim_fingerprint,
     walk_routes,
 )
+from tests.support.isolation_seal import CRYPTO
 from tests.support.isolation_world import IsolationWorld, build_isolation_world
 
 pytestmark = pytest.mark.anyio
@@ -55,41 +55,6 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture(scope="module")
 def anyio_backend() -> str:
     return "asyncio"
-
-
-CRYPTO = CaseCrypto(LocalKeyProvider.generate())  # the case-key provider of this module's app, held by the test
-
-
-@pytest.fixture(scope="module")
-async def iso_app(api_dsn: str, auth_env: dict[str, str]) -> AsyncIterator[FastAPI]:
-    """The isolation app (as in `isolation_http`), with a case-key provider the test can seal values with, so the
-    handlers that decrypt a case's values (a spot check) run for the named expert as they do in production."""
-    from app.core.auth.supabase import SupabaseAuth
-    from app.core.config import auth_settings
-    from app.core.db import Database
-    from app.core.email import OutboxMailer
-    from app.features.report.services import ReportServices, configure
-    from app.main import create_app
-    from tests.support.files import local_storage
-    from tests.support.packs import FIXTURE
-
-    database = Database(api_dsn, max_size=4)
-    await database.open()
-    storage = await local_storage(auth_env)
-    configure(ReportServices(crypto=CRYPTO, storage=storage))
-    try:
-        yield create_app(
-            database=database,
-            region=str(FIXTURE.raw("jurisdiction", "pack.yaml")["cell"]),
-            auth=SupabaseAuth(auth_settings(auth_env)),
-            mailer=OutboxMailer(),
-            storage=storage,
-            crypto=CRYPTO,
-        )
-    finally:
-        configure(None)
-        await storage.aclose()
-        await database.close()
 
 
 @pytest.fixture

@@ -51,6 +51,8 @@ def _jobs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]
     job = seed.job(w.case)
     admin.execute("insert into app.job_steps (job_id, case_id, step) values (%s, %s, 'zz_step')", (job, w.case))
     admin.execute("insert into app.ai_request_slots (job_id, case_id) values (%s, %s)", (job, w.case))
+    admin.execute("insert into app.pipeline_job_retries (job_id) values (%s)", (job,))  # no `case_id`: not counted
+    admin.execute("insert into app.transcript_files (job_id, fmt, sha256) values (%s, 'pdf', %s)", (job, "0" * 64))
     return {"jobs": 1, "job_steps": 1, "ai_request_slots": 1}
 
 
@@ -322,6 +324,25 @@ def _reader_logs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[st
     admin.execute(
         "insert into app.second_readings (case_id, page_id, requested_by) values (%s, %s, %s)",
         (w.case, page, w.expert),
+    )
+    # Tables keyed by the page, the fact or the job only (no `case_id`), so they are not in the counts below.
+    admin.execute(
+        "insert into app.page_transcriptions (page_id, person_id, text) values (%s, %s, %s)",
+        (page, w.expert, b"sealed"),
+    )
+    admin.execute(
+        "insert into app.page_changes (page_id, person_id, field, new_value)"
+        " values (%s, %s, 'needs_clearer_copy', 'x')",
+        (page, w.expert),
+    )
+    admin.execute(
+        "insert into app.page_pictures_served (page_id, person_id) values (%s, %s)",
+        (page, w.expert),
+    )
+    admin.execute(
+        "insert into app.fact_flag_history (fact_id, page_id, flagged_for, flagged_by, flagged_at)"
+        " values (%s, %s, 'points', %s, now())",
+        (fact, page, w.expert),
     )
     return {
         "documents": 1,
