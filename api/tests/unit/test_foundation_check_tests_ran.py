@@ -52,3 +52,18 @@ def test_a_test_that_both_runs_chose_fails(script: ModuleType, tmp_path: Path) -
 
 def test_an_empty_collection_fails_rather_than_agreeing_with_an_empty_run(script: ModuleType, tmp_path: Path) -> None:
     assert result(script, tmp_path, [], []) == 1
+
+
+def test_a_test_skipped_because_its_file_was_split_between_workers_fails(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A summary test judges only when its whole file ran in one process; skipped for that reason, it judged nothing."""
+    (tmp_path / "collected.txt").write_text(COLLECTED[0])
+    report = tmp_path / "split.xml"
+    for message, code in (("only 3 of 9 requests ran in this process", 1), ("model files not present", 0)):
+        report.write_text(
+            f'<testsuites><testsuite><testcase classname="{ONE[0]}" name="{ONE[1]}">'
+            f'<skipped type="pytest.skip" message="{message}"/></testcase></testsuite></testsuites>'
+        )
+        assert script.main(str(tmp_path / "collected.txt"), [str(report)]) == code
+    assert "test_one" in capsys.readouterr().out

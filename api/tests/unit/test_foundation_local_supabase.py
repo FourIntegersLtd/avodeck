@@ -140,20 +140,43 @@ def test_a_dsn_is_pointed_at_another_database_and_keeps_everything_else() -> Non
     assert in_database(dsn, "test_gw3") == "postgresql://app_api:app_api_local@127.0.0.1:58422/test_gw3?sslmode=disable"
 
 
-def test_worker_databases_are_never_copied_from_a_shared_database() -> None:
+def stack(tmp_path: Path, db_port: int, api_port: int = 57321) -> Path:
+    """A checkout whose own Supabase listens on these ports."""
+    (tmp_path / "supabase").mkdir(exist_ok=True)
+    (tmp_path / "supabase" / "config.toml").write_text(
+        f'project_id = "one-checkout"\n[api]\nport = {api_port}\n[db]\nport = {db_port}\n'
+    )
+    return tmp_path
+
+
+def on_port(port: str | int) -> str:
+    return f"postgresql://postgres:postgres@127.0.0.1:{port}/postgres"
+
+
+def test_worker_databases_are_never_copied_from_a_shared_database(tmp_path: Path) -> None:
     # copying closes every connection to the source for a moment: never do that to the app or founder database
     for port in sorted(SHARED_DB_PORTS):
-        with pytest.raises(RuntimeError, match=port):
-            check_clone_source(f"postgresql://postgres:postgres@127.0.0.1:{port}/postgres", {})
-    check_clone_source("postgresql://postgres:postgres@127.0.0.1:58422/postgres", {})
+        repo = stack(tmp_path, int(port))
+        for env in ({}, {"CI": "true"}):  # `CI=true` is easily set by hand; only a real runner is excused
+            with pytest.raises(RuntimeError, match=port):
+                check_clone_source(repo, on_port(port), env)
+    check_clone_source(stack(tmp_path, 58422), on_port(58422), {})
     # a CI runner's database is its own, whatever its port
-    check_clone_source(f"postgresql://postgres:postgres@127.0.0.1:{DEFAULT_DB_PORT}/postgres", {"CI": "true"})
+    check_clone_source(stack(tmp_path, 55322), on_port(DEFAULT_DB_PORT), {"GITHUB_ACTIONS": "true"})
+
+
+def test_only_this_checkouts_own_supabase_is_copied(tmp_path: Path) -> None:
+    """The Auth service restarted afterwards is the one named in config.toml: it must belong to the same Supabase."""
+    repo = stack(tmp_path, 58422)
+    with pytest.raises(RuntimeError, match="config.toml"):
+        check_clone_source(repo, on_port(59999), {})
+    with pytest.raises(RuntimeError, match="TEST_DATABASE_SUPERUSER_URL"):
+        check_clone_source(repo, on_port(58422), {"TEST_DATABASE_SUPERUSER_URL": on_port(55322)})
 
 
 def test_the_auth_service_is_restarted_after_a_copy_because_its_open_connections_were_closed(tmp_path: Path) -> None:
     """Each closed connection the service still holds would fail one sign-in, in whichever test came first."""
-    (tmp_path / "supabase").mkdir()
-    (tmp_path / "supabase" / "config.toml").write_text('project_id = "one-checkout"\n[api]\nport = 57321\n')
+    stack(tmp_path, 58422)
     assert auth_container(tmp_path) == "supabase_auth_one-checkout"
     ran: list[list[str]] = []
     answers = iter([False, False, True])
