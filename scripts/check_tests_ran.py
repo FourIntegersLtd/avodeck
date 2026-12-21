@@ -46,6 +46,9 @@ def from_reports(paths: list[str]) -> Counter[tuple[str, str]]:
 
 def main(collected_file: str, reports: list[str]) -> int:
     lines = [line.strip() for line in Path(collected_file).read_text().splitlines() if "::" in line]
+    if not lines:
+        print("no tests were collected")
+        return 1
     collected = Counter(from_collection(line) for line in lines)
     ran = from_reports(reports)
     missing = sorted((collected - ran).elements())

@@ -97,6 +97,14 @@ def check_clone_source(admin_dsn: str, env: Mapping[str, str]) -> None:
         )
 
 
+def _superuser_dsn(admin_dsn: str, env: Mapping[str, str]) -> str:
+    """The local superuser, on a database that is never the one being copied or dropped."""
+    parts = urlsplit(admin_dsn)
+    return env.get("TEST_DATABASE_SUPERUSER_URL") or urlunsplit(
+        parts._replace(netloc=f"supabase_admin:postgres@{parts.hostname}:{parts.port}", path="/template1")
+    )
+
+
 def clone_for_workers(admin_dsn: str, count: int, env: Mapping[str, str]) -> list[str]:
     """Make `test_gw0` .. `test_gw<count-1>` as copies of the database `admin_dsn` names; returns their names.
 
@@ -108,13 +116,9 @@ def clone_for_workers(admin_dsn: str, count: int, env: Mapping[str, str]) -> lis
     from psycopg import sql
 
     check_clone_source(admin_dsn, env)
-    parts = urlsplit(admin_dsn)
-    source = parts.path.lstrip("/")
-    superuser = env.get("TEST_DATABASE_SUPERUSER_URL") or urlunsplit(
-        parts._replace(netloc=f"supabase_admin:postgres@{parts.hostname}:{parts.port}", path="/template1")
-    )
-    names = [f"test_gw{i}" for i in range(count)]
-    with psycopg.connect(superuser, autocommit=True, connect_timeout=20) as conn:
+    source = urlsplit(admin_dsn).path.lstrip("/")
+    names = [name for i in range(count) if (name := worker_database(f"gw{i}"))]
+    with psycopg.connect(_superuser_dsn(admin_dsn, env), autocommit=True, connect_timeout=20) as conn:
         drop_worker_databases(conn, names)
         owner, oid = conn.execute(
             "select r.rolname, d.oid from pg_database d join pg_roles r on r.oid = d.datdba where d.datname = %s",
@@ -196,9 +200,5 @@ def drop_worker_databases(conn: Any, names: list[str]) -> None:
 def drop_for_workers(admin_dsn: str, names: list[str], env: Mapping[str, str]) -> None:
     import psycopg
 
-    parts = urlsplit(admin_dsn)
-    superuser = env.get("TEST_DATABASE_SUPERUSER_URL") or urlunsplit(
-        parts._replace(netloc=f"supabase_admin:postgres@{parts.hostname}:{parts.port}", path="/template1")
-    )
-    with psycopg.connect(superuser, autocommit=True, connect_timeout=20) as conn:
+    with psycopg.connect(_superuser_dsn(admin_dsn, env), autocommit=True, connect_timeout=20) as conn:
         drop_worker_databases(conn, names)
