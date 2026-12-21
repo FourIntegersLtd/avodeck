@@ -89,13 +89,16 @@ async def add_words(
     admin: psycopg.Connection, aconn: AsyncConnection, case: uuid.UUID, page: uuid.UUID, text: str
 ) -> None:
     """The page's OCR words as slice A stores them: `w1`, `w2`, ... each sealed under its own purpose."""
+    rows = []
     for n, word in enumerate(page_words(text), start=1):
         sealed = await CRYPTO.encrypt(aconn, case, word.encode(), purpose=word_purpose(page, f"w{n}"))
-        admin.execute(
+        rows.append((page, case, n, f"w{n}", sealed))
+    with admin.cursor() as cur:
+        cur.executemany(
             "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
             " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, array[0,0,1,0,1,1,0,1]::real[], "
             "0.99, 'ocr')",
-            (page, case, n, f"w{n}", sealed),
+            rows,
         )
 
 

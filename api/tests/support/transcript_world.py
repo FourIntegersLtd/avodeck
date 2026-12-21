@@ -80,6 +80,7 @@ async def add_page(
     row = 0
     for spec in specs:
         first = n + 1
+        rows = []
         for line in spec.lines:
             x = 60.0
             for word in line.split():
@@ -88,15 +89,16 @@ async def add_page(
                 x1 = x + 11.0 * len(word)
                 y = 80.0 + row * LINE_HEIGHT
                 sealed = await crypto.encrypt(aconn, case, word.encode(), purpose=word_purpose(page, wid))
-                await aconn.execute(
-                    "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
-                    " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s::real[], 0.99, "
-                    "'ocr')",
-                    (page, case, n, wid, sealed, [x, y, x1, y, x1, y + 24.0, x, y + 24.0]),
-                )
+                rows.append((page, case, n, wid, sealed, [x, y, x1, y, x1, y + 24.0, x, y + 24.0]))
                 built.word_ids.append(wid)
                 x = x1 + 10.0
             row += 1
+        async with aconn.cursor() as cur:
+            await cur.executemany(
+                "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+                " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s::real[], 0.99, 'ocr')",
+                rows,
+            )
         entry = uuid.uuid4()
         await aconn.execute(
             "insert into app.record_entries (id, page_id, bundle_id, kind, first_n, last_n, author_role, specialty,"

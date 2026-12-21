@@ -30,7 +30,6 @@ import httpx
 import pikepdf
 import psycopg
 
-from app.core import sandbox
 from app.core.ai.answers import AnswerBook
 from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
@@ -48,6 +47,7 @@ from tests.support.db import ClientFor
 from tests.support.files import CHUNK, build_app
 from tests.support.jobs import FINISHED, isolated_registry, open_worker, statuses
 from tests.support.packs import REPO
+from tests.support.parser_children import kept_children
 from tests.support.uploads import run_finalize
 
 ROOT = FIXTURES / "pipeline"
@@ -434,9 +434,12 @@ async def harness(
     headers = {"cookie": cookie_header(session), CSRF_HEADER: session.csrf, "origin": APP_ORIGIN}
     try:
         with pipeline.wiring.use(services):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="https://test", headers=headers
-            ) as client:
+            async with (
+                kept_children(),
+                httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="https://test", headers=headers
+                ) as client,
+            ):
                 yield Harness(
                     admin=admin,
                     api_db=api_db,
@@ -453,7 +456,6 @@ async def harness(
                     names=list(names),
                 )
     finally:
-        await sandbox.stop()  # the parser pool belongs to this test's event loop (DP-09)
         await worker_db.close()
 
 

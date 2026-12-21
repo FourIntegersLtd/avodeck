@@ -27,11 +27,14 @@ h = lifecycle.h  # the same harness fixtures
 storage = lifecycle.storage
 
 TIMEOUT = 6.0
+# The child that replaces a killed one imports these before it takes a call. Otherwise their import (spaCy among them)
+# counts against TIMEOUT, and on a busy machine it alone can use all of it. The live timeout is 120 s.
+IMPORTED_FIRST = ("app.features.pipeline.parsing", "app.features.pipeline.duplicates")
 
 
 @pytest.fixture(autouse=True)
 async def short_timeout() -> AsyncIterator[None]:
-    await sandbox.start(SandboxSettings(pool_size=2, timeout_seconds=TIMEOUT))
+    await sandbox.start(SandboxSettings(pool_size=2, timeout_seconds=TIMEOUT), prewarm=IMPORTED_FIRST)
     yield
     await sandbox.stop()
 
