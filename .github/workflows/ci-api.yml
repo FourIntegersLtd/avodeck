@@ -161,7 +161,7 @@ jobs:
           done
           exit 1
       # Node and pnpm: the red-then-green check runs web test commits with vitest.
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with: { package_json_file: web/package.json }
       - uses: actions/setup-node@v7
         with: { node-version: "20" }  # no pnpm cache: nothing here installs web packages, and an empty cache path fails the post step
