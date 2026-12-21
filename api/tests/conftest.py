@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import os
 import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
@@ -250,6 +251,18 @@ def _zz_kinds_email_in_database_tests(request: pytest.FixtureRequest, monkeypatc
         from app.core import notifications
 
         monkeypatch.setattr(notifications, "EMAIL_KINDS", notifications.EMAIL_KINDS | _ZZ_EMAIL_KINDS)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_left_by_the_last_file(request: pytest.FixtureRequest) -> None:
+    """Which files a parallel worker runs, and in what order, differs from run to run, so a test must not see what
+    an earlier file left in the process: a feature's cached services (`services._current`: the first job builds them
+    from whatever the environment was) or a setting (`app.job_case_id`) on the shared `admin` connection."""
+    for name, module in list(sys.modules.items()):
+        if name.startswith("app.features.") and name.endswith(".services") and hasattr(module, "configure"):
+            module.configure(None)
+    if "admin" in request.fixturenames:
+        request.getfixturevalue("admin").execute("reset all")
 
 
 @pytest.fixture(autouse=True)
