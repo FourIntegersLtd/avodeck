@@ -880,9 +880,9 @@ def main(out_root):
         path = render(it, tmp, seed=1000 + n_item)
         reader = PdfReader(path)
         for k, pg in enumerate(reader.pages):
+            placed = writer.add_page(pg)
             if it.overlay is not None:
-                pg.merge_page(PdfReader(it.overlay.save(tmp)).pages[0])
-            writer.add_page(pg)
+                placed.merge_page(PdfReader(it.overlay.save(tmp)).pages[0])  # pypdf merges only onto a writer's page
             lay.add(path, k, it.overlay.save(tmp) if it.overlay is not None else None)
             pos += 1
             info = it.pages[k]

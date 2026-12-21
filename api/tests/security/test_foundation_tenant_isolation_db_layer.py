@@ -506,6 +506,7 @@ OWNER_BLIND: set[str] = {
     "deletion_ledger",  # server-only tables: no select policy for a signed-in person at all
     "job_steps",
     "pipeline_batches",
+    "pipeline_job_retries",  # migration 0144: RLS on, every grant revoked; only the retry function touches it
     "pipeline_runs",
     "rate_limit_hits",
     "support_accounts",

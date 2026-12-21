@@ -125,6 +125,33 @@ async def test_reads_cannot_be_changed_or_removed(
     assert len(reads_of(admin, world["case"])) == 1
 
 
+def test_the_edit_history_goes_only_with_its_page(
+    admin: psycopg.Connection, worker_dsn: str, world: dict[str, Any]
+) -> None:
+    """Typing, page changes and removed flags (0228) cannot be deleted by hand, even by an administrator, but do
+    not stop their page from being removed: a case purge failed on them until 0236."""
+    page, expert = world["pages"][1], world["expert"]
+    fact = add_fact(admin, world["case"], page)
+    inserts = {
+        "page_transcriptions": ("(page_id, person_id, text) values (%s, %s, 'x')", (page, expert)),
+        "page_changes": ("(page_id, person_id, field, new_value) values (%s, %s, 'relevance', 'x')", (page, expert)),
+        "fact_flag_history": (
+            "(page_id, flagged_by, fact_id, flagged_for, flagged_at) values (%s, %s, %s, 'points', now())",
+            (page, expert, fact),
+        ),
+    }
+    for table, (values, params) in inserts.items():
+        admin.execute(f"insert into app.{table} {values}", params)
+        with pytest.raises(psycopg.Error, match=f"{table} is append-only"):
+            admin.execute(f"delete from app.{table} where page_id = %s", (page,))
+    with psycopg.connect(worker_dsn) as conn:
+        conn.execute("select set_config('app.job_case_id', %s, false)", (str(world["case"]),))
+        conn.execute("select app.purge_case(%s)", (world["case"],))
+    for table in inserts:
+        left = admin.execute(f"select count(*) from app.{table} where page_id = %s", (page,)).fetchone()
+        assert left == (0,), table
+
+
 async def test_a_second_read_keeps_the_first_and_adds_its_dwell(
     api_db: Database, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:

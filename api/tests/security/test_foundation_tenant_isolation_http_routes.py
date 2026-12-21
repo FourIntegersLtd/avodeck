@@ -27,15 +27,17 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import psycopg
 import pytest
 from fastapi.dependencies.models import Dependant
 
 from app.core.auth.permissions import CASE_ACTIONS, allowed
+from tests.support.isolation_files import STORED_BEFORE_WRITE, STORED_FILES, dl_env  # noqa: F401  (fixture)
 from tests.support.isolation_http import (  # noqa: F401  (fixtures)
     RouteCase,
+    assert_owner_is_let_in,
     changed_tables,
     fill_path,
+    fresh,
     iso_app,
     iso_seed,
     iso_send,
@@ -47,7 +49,7 @@ from tests.support.isolation_http import (  # noqa: F401  (fixtures)
     victim_fingerprint,
     walk_routes,
 )
-from tests.support.isolation_world import IsolationWorld, build_isolation_world
+from tests.support.isolation_world import IsolationWorld
 
 pytestmark = pytest.mark.anyio
 
@@ -200,23 +202,9 @@ async def test_the_victims_named_expert_reaches_the_same_routes(path, iso_world,
     assert 200 <= response.status_code < 300, f"GET {path}: status {response.status_code}"
 
 
-# Coverage control: the victim's own named expert calls every GET route that names a victim object. A 404 there
-# would mean the attacker's 404 above proves nothing for that route (the object is not where the route looks), so
-# it must be listed in `CONTROL_NOT_REACHABLE` with the reason.
-_ARTEFACT = "reads a stored or derived artefact the world builder does not create: "
-CONTROL_NOT_REACHABLE: dict[str, str] = {
-    "/v1/cases/{case_id}/deletion-certificate": _ARTEFACT + "no certificate exists for an open case",
-    "/v1/cases/{case_id}/documents/{document_id}/file": _ARTEFACT + "the document's file in storage",
-    "/v1/cases/{case_id}/pages/{page_no}/image": _ARTEFACT + "the page image in storage",
-    "/v1/cases/{case_id}/pages/{page_no}/thumbnail": _ARTEFACT + "the page thumbnail in storage",
-    "/v1/cases/{case_id}/clips/{clip_id}/image": _ARTEFACT + "the clip's sealed picture in storage (fails closed: 404)",
-    "/v1/cases/{case_id}/instructions/{version_id}/pages": _ARTEFACT + "the instruction letter's page images",
-    "/v1/cases/{case_id}/instructions/{version_id}/pages/{page_number}": _ARTEFACT + "the letter's page image",
-    "/v1/cases/{case_id}/export/{job_id}/download": _ARTEFACT + "an export job's file (the seeded job is not one)",
-    "/v1/cases/{case_id}/transcript/download/{job_id}": _ARTEFACT + "a transcript download job's file",
-    "/v1/cases/{case_id}/report/preview/{page}": _ARTEFACT + "a built report preview page",
-    "/v1/cases/{case_id}/report/versions/{version_id}/download": _ARTEFACT + "a report version's docx/pdf file",
-}
+# Coverage control: the victim's own named expert calls every GET route that names a victim object. A 404 or a server
+# error there would mean the attacker's 404 above proves nothing for that route, so it is a failure. The routes that
+# serve a stored file have one stored first (`STORED_FILES`).
 # Routes the named expert may not call by design (the organisation's owner or admin only: anyone else gets 404).
 CONTROL_AS_OWNER = {"/v1/organisations/{org_id}/billing-profile/bank-details"}
 _CONTROL_GETS = [
@@ -233,41 +221,34 @@ STREAMING: dict[str, str] = {
 }
 
 
-@pytest.fixture
-def fresh(admin: psycopg.Connection, iso_seed) -> IsolationWorld:  # type: ignore[no-untyped-def]
-    """A new victim, attacker, outsider and staff person, for a test whose request changes things."""
-    return build_isolation_world(admin, iso_seed)
-
-
 def _control_person(world: IsolationWorld, path: str) -> uuid.UUID:
     owner = path in CONTROL_AS_OWNER or path.startswith("/v1/organisations")
     return world.victim.people["owner" if owner else "expert"]
 
 
 @pytest.mark.parametrize("case", _CONTROL_GETS)
-async def test_the_named_expert_is_not_told_404_on_their_own_objects(case, iso_world, iso_send):  # type: ignore[no-untyped-def]
-    if case.path in CONTROL_NOT_REACHABLE:
-        pytest.skip(CONTROL_NOT_REACHABLE[case.path])
+async def test_the_named_expert_is_not_told_404_on_their_own_objects(case, iso_world, iso_send, dl_env):  # type: ignore[no-untyped-def]
     url, _ = fill_path(case.path, iso_world.victim)
+    params = sample_query(case.route)
+    if case.path in STORED_FILES:
+        stored = await STORED_FILES[case.path](dl_env, iso_world.victim)
+        url, params = stored.url(iso_world.victim), {**params, **stored.params}
     who = _control_person(iso_world, case.path)
     try:
-        response = await iso_send(who, "GET", url, params=sample_query(case.route), timeout=3)
+        response = await iso_send(who, "GET", url, params=params, timeout=3)
     except TimeoutError:
         if case.path in STREAMING:
             return
         pytest.fail(f"GET {case.path}: no answer within 3 seconds and the route is not listed as a stream")
     detail = _error_of(response)
     assert response.status_code != 404, f"GET {case.path}: the named expert's own object gets 404 ({detail})"
-    if response.status_code >= 500:
-        pytest.skip(
-            f"the owner's own object gives {response.status_code} ({detail}): a seeded placeholder, not a route"
-        )
+    assert response.status_code < 500, f"GET {case.path}: the named expert gets {response.status_code} ({detail})"
 
 
 # The same control for every route that changes something: the victim's named expert (or organisation owner) sends a
 # valid request for their own objects in a FRESH world (so a delete or a status change cannot affect the next test),
-# with the state the route needs seeded by `own_context`. The route must answer neither 404 nor 5xx; where it does,
-# the test is skipped with the status and the error, so a 404 for a stranger on that route is not read as proof.
+# with the state the route needs seeded by `own_context`. The route must answer neither 404 nor 5xx, except for
+# the few routes `assert_owner_is_let_in` names with their exact answer.
 _WRITE_CONTROLS = [
     pytest.param(c, id=f"{c.method} {c.path}")
     for c in walk_routes()
@@ -281,7 +262,9 @@ _NO_BODY = ("GET", "DELETE")
 
 
 @pytest.mark.parametrize("case", _WRITE_CONTROLS)
-async def test_the_named_expert_is_let_through_on_every_write_route(case, fresh, iso_send, iso_seed, admin):  # type: ignore[no-untyped-def]
+async def test_the_named_expert_is_let_through_on_every_write_route(  # type: ignore[no-untyped-def]
+    case, fresh, iso_send, iso_seed, admin, dl_env
+):
     w = fresh
     ctx = own_context(admin, iso_seed, w.victim, case.method, case.path)
     url, _ = fill_path(case.path, w.victim, overrides=ctx.path)
@@ -289,6 +272,8 @@ async def test_the_named_expert_is_let_through_on_every_write_route(case, fresh,
     if isinstance(body, dict):
         body = {**body, **ctx.body}
     who = w.victim.people[ctx.persona] if ctx.persona else _control_person(w, case.path)
+    if (case.method, case.path) in STORED_BEFORE_WRITE:
+        await STORED_BEFORE_WRITE[(case.method, case.path)](dl_env, w.victim)
     try:
         response = await iso_send(
             who,
@@ -301,9 +286,7 @@ async def test_the_named_expert_is_let_through_on_every_write_route(case, fresh,
         )
     except TimeoutError:
         return  # a stream opened: the named expert got in
-    detail = _error_of(response)
-    if response.status_code == 404 or response.status_code >= 500:
-        pytest.skip(f"the owner's own request gets {response.status_code} ({detail})")
+    assert_owner_is_let_in(case.method, case.path, response)
 
 
 # --- people on the victim's own team: what the permissions matrix says, route by route -------------------------------

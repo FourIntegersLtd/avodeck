@@ -25,14 +25,18 @@ from typing import Any
 
 import pytest
 
+from app.core.packs import MergedPack
+from tests.support.isolation_files import STORED_BEFORE_WRITE, STORED_FILES, dl_env  # noqa: F401  (fixture)
 from tests.support.isolation_http import (  # noqa: F401  (fixtures)
-    RouteCase,
+    GUIDELINE,
+    assert_owner_is_let_in,
     body_with_id,
     changed_tables,
     fill_path,
     foreign_body_fields,
     foreign_query_fields,
     foreign_value,
+    fresh,
     iso_app,
     iso_seed,
     iso_send,
@@ -81,40 +85,35 @@ MIXED = [
 ]
 
 
-# Routes whose own-object control cannot succeed for a reason that is not about tenancy (the 404 they give says
-# nothing about the id): the reason is recorded here, and a skip is allowed only for a route in this table.
-CONTROL_NOT_REACHABLE_A = {
-    ("DELETE", "/v1/cases/{case_id}/documents/{document_id}"): (
-        "AUDIT-11 NEW-4: no DELETE policy on app.documents for app_api, so no document can ever be deleted "
-        "(see test_the_named_expert_can_delete_a_document_of_their_own_case)"
-    ),
-}
-
-
 def _sender(w, ctx, path: str):  # type: ignore[no-untyped-def]
     return w.attacker.people[ctx.persona] if ctx.persona else _persona(w, path)
 
 
 @pytest.mark.parametrize("case", MIXED)
-async def test_a_victims_sub_resource_under_my_own_case_is_not_found(case, iso_world, iso_send, iso_seed, admin):  # type: ignore[no-untyped-def]
-    w = iso_world
+async def test_a_victims_sub_resource_under_my_own_case_is_not_found(case, fresh, iso_send, iso_seed, admin, dl_env):  # type: ignore[no-untyped-def]
+    w = fresh
     mine_ctx = own_context(admin, iso_seed, w.attacker, case.method, case.path)
     theirs = own_context(admin, iso_seed, w.victim, case.method, case.path)  # the victim has the same state
     victim_path = {k: v for k, v in theirs.path.items() if k != "case_id"}
     foreign, _ = fill_path(case.path, w.victim, case_from=w.attacker, overrides=victim_path)
     made_up, _ = fill_path(case.path, w.victim, case_from=w.attacker, random_objects=True)
+    own, _ = fill_path(case.path, w.attacker, overrides=mine_ctx.path)
+    query = sample_query(case.route)
+    if case.path in STORED_FILES:  # both sides really have the file
+        stored, victims = [await STORED_FILES[case.path](dl_env, t) for t in (w.attacker, w.victim)]
+        own, foreign = stored.url(w.attacker), victims.url(w.attacker)
+        query = {**query, **stored.params}
     body = sample_body(case.route) if case.method not in _NO_BODY else None
     if isinstance(body, dict):
         body = {**body, **mine_ctx.body}
     who = _sender(w, mine_ctx, case.path)
+    if (case.method, case.path) in STORED_BEFORE_WRITE:
+        for tenant in (w.attacker, w.victim):
+            await STORED_BEFORE_WRITE[(case.method, case.path)](dl_env, tenant)
     before = victim_fingerprint(admin, w.victim)
     try:
-        real = await iso_send(
-            who, case.method, foreign, json=body, params=sample_query(case.route), headers=theirs.headers, timeout=15
-        )
-        fake = await iso_send(
-            who, case.method, made_up, json=body, params=sample_query(case.route), headers=theirs.headers, timeout=15
-        )
+        real = await iso_send(who, case.method, foreign, json=body, params=query, headers=theirs.headers, timeout=15)
+        fake = await iso_send(who, case.method, made_up, json=body, params=query, headers=theirs.headers, timeout=15)
     except TimeoutError:
         pytest.fail(f"{case.method} {case.path}: the request opened a stream and never answered")
     after = victim_fingerprint(admin, w.victim)
@@ -127,20 +126,9 @@ async def test_a_victims_sub_resource_under_my_own_case_is_not_found(case, iso_w
         f"{where}: {real.status_code} for a real id, {fake.status_code} for a made-up one"
     )
     # Control (after the checks above, so it cannot hide a failure): the attacker's OWN object on the same route
-    # must be found and accepted. If it is not, the 404 above says nothing about the id: that is a failure unless the
-    # route is in CONTROL_NOT_REACHABLE_A with its reason (then the test is reported as skipped).
-    own, _ = fill_path(case.path, w.attacker, overrides=mine_ctx.path)
-    mine = await iso_send(
-        who, case.method, own, json=body, params=sample_query(case.route), headers=mine_ctx.headers, timeout=15
-    )
-    key = (case.method, case.path)
-    if key in CONTROL_NOT_REACHABLE_A:
-        assert mine.status_code == 404, f"{where}: the control now answers {mine.status_code}: remove it from the table"
-        pytest.skip(CONTROL_NOT_REACHABLE_A[key])
-    if mine.status_code == 404:
-        pytest.skip(f"the attacker's own object is not found either ({_error_of(mine)}): the route cannot tell")
-    if mine.status_code >= 500:  # the seeded sealed values are placeholders that cannot be decrypted (fixture)
-        pytest.skip(f"the attacker's own object gives {mine.status_code}: the seeded sealed value is a placeholder")
+    # must be found and accepted. If it is not, the 404 above says nothing about the id.
+    mine = await iso_send(who, case.method, own, json=body, params=query, headers=mine_ctx.headers, timeout=15)
+    assert_owner_is_let_in(case.method, case.path, mine)
 
 
 # --- B. the victim's id in a body field ---------------------------------------------------------------------------
@@ -171,8 +159,8 @@ _STAFF_ONLY_FIELDS = {("POST", "/v1/support/custody-transfers", "case_id")}
 
 
 @pytest.mark.parametrize(("case", "field"), BODY_FIELDS)
-async def test_b_victims_id_in_a_body_field_is_refused(case, field, iso_world, iso_send, iso_seed, admin):  # type: ignore[no-untyped-def]
-    w = iso_world
+async def test_b_victims_id_in_a_body_field_is_refused(case, field, fresh, iso_send, iso_seed, admin):  # type: ignore[no-untyped-def]
+    w = fresh
     value = foreign_value(field, w.victim)
     if value is None:
         assert field in UNSEEDED_FIELDS, f"{field}: no victim value and not listed as unseeded"
@@ -212,9 +200,9 @@ async def test_b_victims_id_in_a_body_field_is_refused(case, field, iso_world, i
     )
     # Control: the attacker's OWN object in the same field must be accepted. If it is refused the same way, the
     # request never reached the id check (state, shape or role came first): a failure for the fields in
-    # REQUIRED_CONTROLS, otherwise reported as skipped.
+    # REQUIRED_CONTROLS, and for any other field when the two refusals are the same.
     own_value = ctx.body.get(field, foreign_value(field, w.attacker))
-    mine_body = {**real_body, field: _like(base[field], str(own_value))}
+    mine_body = {**real_body, field: own_value if isinstance(own_value, list) else _like(base[field], str(own_value))}
     mine = await iso_send(who, case.method, url, json=mine_body, params=query, headers=ctx.headers, timeout=15)
     if key in REQUIRED_CONTROLS:
         assert mine.status_code < 300, (
@@ -222,8 +210,9 @@ async def test_b_victims_id_in_a_body_field_is_refused(case, field, iso_world, i
             "refusal above says nothing about the id"
         )
     elif mine.status_code >= 400 and (mine.status_code, _error_of(mine)) == (real.status_code, _error_of(real)):
-        pytest.skip(
-            f"the attacker's own id is refused the same way ({mine.status_code} {_error_of(mine)}): not reached"
+        pytest.fail(
+            f"{where}: the attacker's own id is refused the same way ({mine.status_code} {_error_of(mine)}): the "
+            "request never reached the id check"
         )
 
 
@@ -243,7 +232,11 @@ QUERY_FIELDS = [
 
 
 @pytest.mark.parametrize(("case", "field"), QUERY_FIELDS)
-async def test_c_victims_id_in_the_query_string_is_refused(case, field, iso_world, iso_send, iso_seed, admin):  # type: ignore[no-untyped-def]
+async def test_c_victims_id_in_the_query_string_is_refused(  # type: ignore[no-untyped-def]
+    case, field, iso_world, iso_send, iso_seed, admin, monkeypatch
+):
+    # The fixture packs list no guideline, so the route would answer 404 to everyone: give them one.
+    monkeypatch.setattr(MergedPack, "guidelines", lambda pack: [GUIDELINE])
     w = iso_world
     value = foreign_value(field, w.victim)
     if value is None:
@@ -283,8 +276,9 @@ async def test_c_victims_id_in_the_query_string_is_refused(case, field, iso_worl
             timeout=15,
         )
         if (mine.status_code, _error_of(mine)) == (real.status_code, _error_of(real)):
-            pytest.skip(
-                f"the attacker's own id is refused the same way ({mine.status_code} {_error_of(mine)}): not reached"
+            pytest.fail(
+                f"{where}: the attacker's own id is refused the same way ({mine.status_code} {_error_of(mine)}): the "
+                "request never reached the id check"
             )
 
 

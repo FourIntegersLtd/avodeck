@@ -1,14 +1,10 @@
 """Real stored files for the cross-tenant download tests (`tests/security/..._tenant_isolation_downloads.py`).
 
-The shared isolation app (`isolation_http.iso_app`) is built without a file store the tests can reach, and the
-seeded rows hold placeholder ciphertext (`b"sealed"`), so even the owner is answered 404, 500 or 503 on a download.
-Here the app gets a local S3 stand-in (moto, as the upload tests use) and a case-key provider the test also holds,
-and each `seed_*` function puts a REAL sealed file in the store under the path the route reads, points the tenant's
-row at it, and returns what the named expert must receive (`Obj`). Every file carries a token unique to its tenant
-and its call, so a test can tell whose bytes a response holds. Everything is synthetic; nothing resembles a record.
-
-`iso_app` here replaces the one in `isolation_http` (a test module imports this one, so `iso_send`, which asks for a
-fixture called `iso_app`, builds its requests against this app).
+The seeded rows of the two-tenant world name files that are not in the store, so even the owner is answered 404 on a
+download. Each `seed_*` function here puts a REAL sealed file in the app's store (moto, as the upload tests use) under
+the path the route reads, points the tenant's row at it, and returns what the named expert must receive (`Obj`). Every
+file carries a token unique to its tenant and its call, so a test can tell whose bytes a response holds. Everything is
+synthetic; nothing resembles a record.
 """
 
 from __future__ import annotations
@@ -30,13 +26,15 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 
-from app.core.crypto import CaseCrypto, LocalKeyProvider, SecretBox
+from app.core.contracts.document_words import page_pdf_path
+from app.core.crypto import CaseCrypto, SecretBox
+from app.core.pdf import render_page, split_pages
 from app.core.storage import CaseFileStorage, case_prefix, upload_prefix
 from tests.support.contracts import add_report_version
+from tests.support.isolation_seal import CRYPTO
 from tests.support.isolation_world import IsolationWorld, Tenant
 from tests.support.seed import Seed
 
-CRYPTO = CaseCrypto(LocalKeyProvider.generate())
 _COUNTER = itertools.count(7001)  # page numbers and version numbers no other seeder uses
 
 
@@ -81,40 +79,9 @@ def token_for(tenant: Tenant, what: str) -> str:
 
 
 @pytest.fixture(scope="module")
-async def iso_app(api_dsn: str, auth_env: dict[str, str]) -> AsyncIterator[FastAPI]:
-    from app.core.auth.supabase import SupabaseAuth
-    from app.core.config import auth_settings
-    from app.core.db import Database
-    from app.core.email import OutboxMailer
-    from app.main import create_app
-    from tests.support.files import local_storage
-    from tests.support.packs import FIXTURE
-
-    database = Database(api_dsn, max_size=4)
-    await database.open()
-    storage = await local_storage(auth_env)
-    try:
-        yield create_app(
-            database=database,
-            region=str(FIXTURE.raw("jurisdiction", "pack.yaml")["cell"]),
-            auth=SupabaseAuth(auth_settings(auth_env)),
-            mailer=OutboxMailer(),
-            storage=storage,
-            crypto=CRYPTO,
-        )
-    finally:
-        await storage.aclose()
-        await database.close()
-
-
-@pytest.fixture(scope="module")
 async def dl_env(iso_app: FastAPI, admin: psycopg.Connection, admin_dsn: str, iso_seed: Seed) -> AsyncIterator[Env]:
-    from app.features.report.services import ReportServices, configure
-
-    configure(ReportServices(crypto=CRYPTO, storage=iso_app.state.storage))  # the spot check mails through it
     async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as aconn:
         yield Env(admin=admin, seed=iso_seed, aconn=aconn, storage=iso_app.state.storage)
-    configure(None)
 
 
 async def put_sealed(env: Env, case: uuid.UUID, path: str, data: bytes) -> None:
@@ -181,6 +148,12 @@ async def seed_page(env: Env, t: Tenant) -> tuple[Obj, Obj]:
     )
 
 
+async def store_page_pdf(env: Env, t: Tenant) -> None:
+    """The one-page PDF of the tenant's page, which cutting the page in two reads."""
+    page = uuid.UUID(t.ids["page"])
+    await put_sealed(env, t.case, page_pdf_path(t.case, page), pdf_of(token_for(t, "page-pdf")))
+
+
 async def seed_page_image(env: Env, t: Tenant) -> Obj:
     return (await seed_page(env, t))[0]
 
@@ -206,6 +179,58 @@ async def seed_document_file(env: Env, t: Tenant) -> Obj:
         (document, t.case),
     )
     return Obj(f"/documents/{document}/file", plain, (token.encode(),), "application/octet-stream")
+
+
+async def seed_clip(env: Env, t: Tenant) -> Obj:
+    """A new clip of the tenant's page with its stored picture (a clip's picture can never be changed)."""
+    from app.features.reader.clips_repo import clips_path
+
+    clip = uuid.uuid4()
+    token = token_for(t, "clip")
+    picture = jpeg_of(token)
+    path = clips_path(t.case, clip)
+    await put_sealed(env, t.case, path, picture)
+    env.admin.execute(
+        "insert into app.clips (id, case_id, page_id, region, image_path, sha256, width_px, height_px, created_by)"
+        " values (%s, %s, %s, array[0, 0, 0.5, 0.5], %s, %s, 10, 10, %s)",
+        (clip, t.case, t.ids["page"], path, sha(picture), t.expert),
+    )
+    return Obj(f"/clips/{clip}/image", picture, (token.encode(),), "image/jpeg")
+
+
+async def _instruction_letter(env: Env, t: Tenant) -> tuple[str, bytes]:
+    """A new version of the instructions with a stored, scanned one-page letter: (path of its pages, the PDF)."""
+    pdf = pdf_of(token_for(t, "letter"))
+    document = env.seed.document(t.case)
+    prefix = upload_prefix(t.case, uuid.uuid4())
+    await put_sealed(env, t.case, f"{prefix}/00001", pdf)
+    env.admin.execute(
+        "update app.documents set storage_path = %s, sha256 = %s where id = %s", (prefix, sha(pdf), document)
+    )
+    env.admin.execute(
+        "insert into app.document_scans (document_id, bundle_id, clean)"
+        " values (%s, (select bundle_id from app.cases where id = %s), true)",
+        (document, t.case),
+    )
+    version = _one(
+        env.admin,
+        "insert into app.instruction_versions (case_id, version_no, kind, document_id)"
+        " values (%s, %s, 'letter', %s) returning id",
+        t.case,
+        next(_COUNTER),
+        document,
+    )
+    return f"/instructions/{version}/pages", pdf
+
+
+async def seed_letter_page_count(env: Env, t: Tenant) -> Obj:
+    path, _ = await _instruction_letter(env, t)
+    return Obj(path, b'{"page_count":1}', (), "application/json")
+
+
+async def seed_letter_page(env: Env, t: Tenant) -> Obj:
+    path, pdf = await _instruction_letter(env, t)
+    return Obj(f"{path}/1", render_page(split_pages(pdf)[0]), (), "image/png")
 
 
 async def seed_report(env: Env, t: Tenant) -> tuple[Obj, Obj, Obj]:
@@ -430,6 +455,28 @@ async def seed_spot_check_rows(env: Env, t: Tenant) -> None:
     env.admin.execute("update app.citations set value_snapshot = %s where case_id = %s", (sealed, t.case))
     env.admin.execute(f"update app.pages set image_path = null where bundle_id = {bundle}", (t.case,))
     env.admin.execute(f"delete from app.ocr_words where bundle_id = {bundle}", (t.case,))
+
+
+_CASE = "/v1/cases/{case_id}"
+# Routes that serve a stored file or something made from one: even the owner is told 404 until it has been stored.
+STORED_FILES: dict[str, Seeder] = {
+    _CASE + "/clips/{clip_id}/image": seed_clip,
+    _CASE + "/deletion-certificate": seed_certificate,
+    _CASE + "/documents/{document_id}/file": seed_document_file,
+    _CASE + "/export/{job_id}/download": seed_export_zip,
+    _CASE + "/instructions/{version_id}/pages": seed_letter_page_count,
+    _CASE + "/instructions/{version_id}/pages/{page_number}": seed_letter_page,
+    _CASE + "/pages/{page_no}/image": seed_page_image,
+    _CASE + "/pages/{page_no}/thumbnail": seed_page_thumbnail,
+    _CASE + "/report/preview/{page}": seed_report_preview,
+    _CASE + "/report/versions/{version_id}/download": seed_report_docx,
+    _CASE + "/transcript/download/{job_id}": seed_transcript_file,
+    _CASE + "/trial-pack/latest/download": seed_trial_pack_download,
+}
+
+
+# Routes that change something and first read a stored file.
+STORED_BEFORE_WRITE = {("POST", _CASE + "/pages/{page_id}/split"): store_page_pdf}
 
 
 def world_tenants(world: IsolationWorld) -> tuple[Tenant, Tenant]:

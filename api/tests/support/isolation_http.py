@@ -26,6 +26,7 @@ from pydantic import TypeAdapter
 
 from tests.support.auth import APP_ORIGIN, CSRF_HEADER, cookie_header
 from tests.support.contracts import add_report_version
+from tests.support.isolation_seal import CRYPTO
 from tests.support.isolation_world import IsolationWorld, Tenant, build_isolation_world
 from tests.support.seed import Seed
 
@@ -546,14 +547,13 @@ def _b_policy(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
     return OwnContext(body={"required_template_id": t.ids["template"]})
 
 
+# The fixture packs list no guideline, so a test that needs the route to answer patches `MergedPack.guidelines` with it.
+GUIDELINE = {"code": "zz-guideline", "version_label": "1", "in_force_from": "2020-01-01"}
+
+
 @_own("GET", "/v1/guidelines/in-force")
 def _b_guidelines(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
-    from app.core.packs import default_library
-
-    rows = default_library().combine("zz-test", "zz-case", "zz-specialty").guidelines()
-    if not rows:  # the fixture packs list no guideline, so no own value can be found: the control skips
-        return OwnContext()
-    return OwnContext(query={"code": str(rows[0]["code"]), "date": str(rows[0]["in_force_from"])})
+    return OwnContext(query={"code": GUIDELINE["code"], "date": GUIDELINE["in_force_from"]})
 
 
 @_own("PUT", _CASE + "/pages/{page_id}/duplicate")
@@ -599,9 +599,95 @@ def _b_lint(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
     return OwnContext(path={"question_id": t.ids["opinion_question"]})
 
 
+@_own("POST", _CASE + "/documents/append")
+def _b_append(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    """A document of the case that has not been cut into pages yet."""
+    return OwnContext(body={"document_ids": [str(seed.document(t.case))]})
+
+
+@_own("POST", _CASE + "/expert-meetings")
+def _b_meeting(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    return OwnContext(body={"discussion_on": "2026-06-01"})  # a date the fixture pack's holiday calendar covers
+
+
+@_own("POST", _CASE + "/focus/suggest-terms")
+def _b_suggest_terms(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    return OwnContext(body={"issue_id": t.ids["focus_issue"]})
+
+
+@_own("POST", _CASE + "/links")
+def _b_case_link(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    return OwnContext(body={"linked_case_id": str(seed.case(t.org, t.expert))})
+
+
+@_own("POST", _CASE + "/withdraw")
+def _b_withdraw(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    """The world's case already has a withdrawal row (one per case), so this uses a new case without one."""
+    return OwnContext(path={"case_id": str(seed.case(t.org, t.expert))})
+
+
+@_own("POST", _CASE + "/instructing-party-requests")
+def _b_told_of_quarantine(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    """Page 2 is a confirmed quarantine, so a request can tell them about it."""
+    page = _one(
+        admin,
+        "insert into app.page_quarantines (case_id, bundle_id, page_id, reason, suggested_by)"
+        " select %s, bundle_id, id, 'zz_reason', %s from app.pages"
+        " where bundle_id = (select bundle_id from app.cases where id = %s) and bundle_page_no = 2 returning page_id",
+        t.case,
+        t.expert,
+        t.case,
+    )
+    admin.execute(
+        "update app.page_quarantines set status = 'confirmed', confirmed_by = %s, confirmed_at = now()"
+        " where page_id = %s",
+        (t.expert, page),
+    )
+    return OwnContext(body={"quarantined_page_ids": [str(page)]})
+
+
 def own_context(admin: psycopg.Connection, seed: Seed, tenant: Tenant, method: str, path: str) -> OwnContext:
     builder = OWN_CONTEXT.get((method, path))
     return builder(admin, seed, tenant) if builder else OwnContext()
+
+
+# --- what the owner gets where a route cannot succeed here ------------------------------------------------------------
+
+# The owner is let in and then told the feature is not available: (status, error code). A stranger gets 404 on the same
+# route, so the control still proves what it should. A route that starts to work must leave the table.
+UNAVAILABLE_TO_OWNER: dict[tuple[str, str], tuple[int, str]] = {
+    ("POST", _CASE + "/focus/spot-check/add-word"): (503, "not_available"),
+    ("POST", _CASE + "/questions/{question_id}/opinion/lint"): (503, "processing_paused"),  # no model in these tests
+    ("POST", _CASE + "/report/word-import"): (501, "not_built_yet"),
+}
+# Routes that answer even the owner 404, for a known reason that is not about tenancy (reported as skipped).
+NOT_FOUND_FOR_OWNER: dict[tuple[str, str], str] = {
+    ("DELETE", _CASE + "/documents/{document_id}"): (
+        "AUDIT-11 NEW-4: no DELETE policy on app.documents for app_api, so no document can ever be deleted "
+        "(see test_the_named_expert_can_delete_a_document_of_their_own_case)"
+    ),
+}
+
+
+def assert_owner_is_let_in(method: str, path: str, response: httpx.Response) -> None:
+    """The control: the owner's own object must be found and handled, or the stranger's 404 proves nothing.
+
+    A 4xx other than 404 is enough: the stranger sends the same request and must get 404, not that answer."""
+    where, status = f"{method} {path}", response.status_code
+    try:
+        error = response.json()["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        error = None
+    if (method, path) in UNAVAILABLE_TO_OWNER:
+        expected = UNAVAILABLE_TO_OWNER[(method, path)]
+        assert (status, error) == expected, f"{where}: now answers {status} {error}: update UNAVAILABLE_TO_OWNER"
+        return
+    if (method, path) in NOT_FOUND_FOR_OWNER:
+        assert status == 404, f"{where}: now answers {status}: remove it from NOT_FOUND_FOR_OWNER"
+        pytest.skip(NOT_FOUND_FOR_OWNER[(method, path)])
+    assert status != 404, f"{where}: the owner's own object is not found ({error})"
+    assert status not in (401, 403), f"{where}: the owner is refused with {status} ({error})"
+    assert status < 500, f"{where}: the owner gets {status} ({error})"
 
 
 # --- fixtures --------------------------------------------------------------------------------------------------------
@@ -609,13 +695,22 @@ def own_context(admin: psycopg.Connection, seed: Seed, tenant: Tenant, method: s
 Sender = Callable[..., Awaitable[httpx.Response]]
 
 
+@pytest.fixture
+def fresh(admin: psycopg.Connection, iso_seed: Seed) -> IsolationWorld:
+    """A new victim, attacker, outsider and staff person, for a test whose request changes things."""
+    return build_isolation_world(admin, iso_seed)
+
+
 @pytest.fixture(scope="module")
 async def iso_app(api_dsn: str, auth_env: dict[str, str]) -> AsyncIterator[FastAPI]:
+    from app.core import jobs
     from app.core.auth.supabase import SupabaseAuth
     from app.core.config import auth_settings
-    from app.core.crypto import CaseCrypto, LocalKeyProvider
     from app.core.db import Database
     from app.core.email import OutboxMailer
+    from app.core.packs import default_library
+    from app.core.scan import scanner_from_env
+    from app.features.pipeline import wiring
     from app.main import create_app
     from tests.support.files import local_storage
     from tests.support.packs import FIXTURE
@@ -623,15 +718,26 @@ async def iso_app(api_dsn: str, auth_env: dict[str, str]) -> AsyncIterator[FastA
     database = Database(api_dsn, max_size=4)
     await database.open()
     storage = await local_storage(auth_env)  # this checkout's own local Supabase storage, as the upload tests use
+    pipeline = wiring.PipelineServices(  # no OCR and no model: nothing here may call one
+        storage=storage,
+        crypto=CRYPTO,
+        scanner=scanner_from_env({}),
+        ocr=None,
+        kit=None,
+        packs=default_library(),
+        registry=jobs.registry,
+        identity=wiring.identity_with(CRYPTO),
+    )
     try:
-        yield create_app(  # the cell of the fixture packs, so creating a case offers the fixture combination
-            database=database,
-            region=str(FIXTURE.raw("jurisdiction", "pack.yaml")["cell"]),
-            auth=SupabaseAuth(auth_settings(auth_env)),
-            mailer=OutboxMailer(),
-            storage=storage,
-            crypto=CaseCrypto(LocalKeyProvider.generate()),
-        )
+        with wiring.use(pipeline):
+            yield create_app(  # the cell of the fixture packs, so creating a case offers the fixture combination
+                database=database,
+                region=str(FIXTURE.raw("jurisdiction", "pack.yaml")["cell"]),
+                auth=SupabaseAuth(auth_settings(auth_env)),
+                mailer=OutboxMailer(),
+                storage=storage,
+                crypto=CRYPTO,  # the key the seeded values are sealed with
+            )
     finally:
         await storage.aclose()
         await database.close()

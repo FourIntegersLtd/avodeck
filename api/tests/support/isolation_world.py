@@ -19,12 +19,19 @@ from dataclasses import dataclass, field
 import psycopg
 
 from tests.support.case_rows import SEEDERS, CaseWorld
+from tests.support.isolation_seal import seal_tenant
 from tests.support.seed import Seed
 
 ORG_ROLES = ("owner", "admin", "expert", "assistant", "viewer")
 # Flags in front of the staff-only routes (`routes_support.py` custody transfers; `core/routes/support.py` job resume
 # and requeue) and of the focused-review routes (`features/reader/focus_routes.py`, decision 0039: 404 while off).
-SUPPORT_FLAGS = ("support_custody_transfer", "support_job_resume", "support_job_requeue", "focus_filter")
+SUPPORT_FLAGS = (
+    "support_custody_transfer",
+    "support_job_resume",
+    "support_job_requeue",
+    "focus_filter",
+    "focus_ai_terms",
+)
 
 
 @dataclass(frozen=True)
@@ -132,7 +139,8 @@ _STAMPS = {
     " where case_id = %(case)s",
     "comments.body": "update app.comments set body = %(m)s where case_id = %(case)s",
     "consultation_notes.body": "update app.consultation_notes set body = %(m)s where case_id = %(case)s",
-    "court_directions.text": "update app.court_directions set text = %(m)s where case_id = %(case)s",
+    # encrypted: a placeholder, which `seal_tenant` replaces with the sealed marker
+    "court_directions.text": "update app.court_directions set text = 'sealed'::bytea where case_id = %(case)s",
     "hearings.venue": "update app.hearings set venue = %(m)s where case_id = %(case)s",
     "assumptions.text_verbatim": "update app.assumptions set text_verbatim = %(m)s where case_id = %(case)s",
     "findings.reason": "update app.findings set reason = %(m)s where case_id = %(case)s",
@@ -188,6 +196,7 @@ def build_tenant(admin: psycopg.Connection, seed: Seed, name: str) -> tuple[Tena
     try:
         for column, statement in _STAMPS.items():
             stamped[column] = admin.execute(statement, params).rowcount
+        stamped.update(seal_tenant(admin, case, marker))
     finally:
         admin.execute("reset session_replication_role")
     ids: dict[str, str] = {}
@@ -266,7 +275,8 @@ def build_isolation_world(admin: psycopg.Connection, seed: Seed) -> IsolationWor
     seed.support_staff(staff)
     # The staff routes sit behind a feature flag that answers 404 while it is off. With the flag on for everyone
     # who is tested, a 404 for a non-staff person can only come from the staff check.
-    # The issues in play (`focus_filter`) answer 404 while the flag is off, so it is on too.
+    # The issues in play (`focus_filter`) and their suggested words (`focus_ai_terms`) answer 404 while the flag
+    # is off, so they are on too.
     for person in (*victim.people.values(), *attacker.people.values(), outsider, staff):
         for key in SUPPORT_FLAGS:
             seed.flag(key, "person", person)

@@ -11,8 +11,8 @@ C. The dictation WebSocket (L8): an attacker cannot connect; a member removed wh
 D. Idempotency-Key: one person's key and answer are never replayed to another person, on another case, or after
    access is gone.
 E. Downloads: every route that hands out a file, with the victim's ids, and with the attacker's own case plus the
-   victim's object id. A test is skipped (reason "no positive control") when the legitimate owner gets 404 too:
-   the local test cell has no stored files, so the 404 says nothing about the id.
+   victim's object id. This module's app has no stored files, so for some routes the owner gets 404 too; those must
+   be in `PROVEN_WITH_A_REAL_FILE`, whose tests store the file, serve it to its owner and refuse everyone else.
 F. The e-sign webhook (L6).
 G. The colleague spot-check link (T9), after the case or the report has moved on.
 H. The same signed-in session before and after each change of access: case member removed, organisation membership
@@ -51,6 +51,7 @@ from app.core.jobs import JobContext
 from app.core.notify import CaseNotifier
 from app.core.speech import RecordedSpeech, TranscriptSegment
 from app.features.report.spot_checks import code_hash, items_path, seal, token_hash
+from tests.security.test_foundation_tenant_isolation_downloads import ROUTES as FILE_ROUTES
 from tests.support.ai import cell
 from tests.support.auth import cookie_header
 from tests.support.case_rows import CaseWorld, fill_every_case_table
@@ -628,6 +629,28 @@ DOWNLOADS: list[tuple[str, str, dict[str, str]]] = [
     ("transcript download", "/v1/cases/{case}/transcript/download/{job}", {}),
     ("case files", "/v1/cases/{case}/files", {}),
 ]
+# Download here -> the route in `test_foundation_tenant_isolation_downloads.py` that has the owner's control.
+PROVEN_WITH_A_REAL_FILE = {
+    "page image": "page_image",
+    "thumbnail": "page_thumbnail",
+    "page as PDF (report preview)": "report_preview_page",
+    "original document": "document_file",
+    "report PDF": "report_pdf",
+    "report DOCX": "report_docx",
+    "invoice PDF": "invoice_pdf",
+    "export ZIP": "export_zip",
+    "certificate of deletion": "deletion_certificate",
+    "offline witness-box copy": "offline_package_download",
+    "transcript download": "transcript_download",
+}
+
+
+def _control_is_elsewhere(name: str) -> None:
+    assert PROVEN_WITH_A_REAL_FILE.get(name) in {route.name for route in FILE_ROUTES}, (
+        f"{name}: the owner is refused here as well, and no test in the downloads module serves them the file"
+    )
+
+
 _OBJECTS = ("{page}", "{doc}", "{version}", "{invoice}", "{job}", "{pkg}")
 
 
@@ -666,7 +689,7 @@ async def test_e_attacker_gets_404_for_a_victims_download(
     except Exception:  # noqa: BLE001 - the owner got past access and the handler failed on the filled rows: a control
         return
     if mine.status_code == 404:
-        pytest.skip(f"no positive control: the owner gets 404 for {name} too (no stored file in the test cell)")
+        _control_is_elsewhere(name)
 
 
 @pytest.mark.parametrize(
@@ -697,16 +720,15 @@ async def test_e_the_attackers_case_with_a_victims_object_id_is_not_served_and_i
     )
     own = await attacker.get(_fill(template, world.attacker.case, world.attacker), params=query)
     if own.status_code == baseline.status_code:
-        pytest.skip(f"no positive control: the attacker's own object answers like a made-up id for {name}")
+        _control_is_elsewhere(name)
 
 
-async def test_e_the_signature_image_is_the_signed_in_persons_own(world: World, client_for: ClientFor) -> None:
-    victim = await (await client_for(world.victim.expert)).get("/v1/me/signature/image")
-    attacker = await (await client_for(world.attacker.expert)).get("/v1/me/signature/image")
-    assert attacker.status_code in (200, 404)
-    if victim.status_code != 200:
-        pytest.skip("no positive control: the victim's own signature image is not served in the test cell")
-    assert attacker.content != victim.content
+async def test_e_a_person_without_a_signature_is_not_shown_another_persons(world: World, client_for: ClientFor) -> None:
+    """Nobody here has drawn one, so everybody gets 404. With two stored signatures, each person is served only their
+    own: `test_the_signature_image_is_only_ever_the_signed_in_persons_own` in the downloads module."""
+    for person in (world.victim.expert, world.attacker.expert):
+        response = await (await client_for(person)).get("/v1/me/signature/image")
+        assert response.status_code == 404 and _nothing_came_back(response)
 
 
 # --- F. the e-sign webhook -----------------------------------------------------------------------------------------
