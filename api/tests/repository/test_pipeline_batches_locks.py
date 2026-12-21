@@ -50,7 +50,9 @@ def wait_blocked(admin: psycopg.Connection, name: str, timeout: float = 15) -> N
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         row = admin.execute(
-            "select 1 from pg_stat_activity where application_name = %s and wait_event_type = 'Lock'", (name,)
+            "select 1 from pg_stat_activity where datname = current_database() and application_name = %s"
+            " and wait_event_type = 'Lock'",
+            (name,),
         ).fetchone()
         if row is not None:
             return

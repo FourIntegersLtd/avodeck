@@ -85,12 +85,18 @@ def in_database(dsn: str, database: str) -> str:
     return urlunsplit(urlsplit(dsn)._replace(path=f"/{database}"))
 
 
-def check_clone_source(admin_dsn: str, env: Mapping[str, str]) -> None:
+def check_clone_source(repo: Path, admin_dsn: str, env: Mapping[str, str]) -> None:
     """Copying a database closes every connection to it for a moment: never the app or founder database.
 
-    A CI runner's database is its own, whatever its port."""
+    A GitHub runner's database is its own, whatever its port. Everywhere the database must be the one this
+    checkout's config.toml describes, because the Auth service restarted afterwards is found there."""
     port = str(urlsplit(admin_dsn).port or "")
-    if port in SHARED_DB_PORTS and env.get("CI") != "true":
+    own = str(_config(repo)["db"]["port"])
+    if port != own:
+        raise RuntimeError(f"TEST_DATABASE_ADMIN_URL is on port {port}, but supabase/config.toml says {own}.")
+    if str(urlsplit(_superuser_dsn(admin_dsn, env)).port or "") != port:
+        raise RuntimeError("TEST_DATABASE_SUPERUSER_URL is not on the same Supabase as TEST_DATABASE_ADMIN_URL.")
+    if port in SHARED_DB_PORTS and env.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError(
             f"Port {port} is the app or founder database, so the tests will not copy it for a parallel run. "
             "Run in parallel from a worktree with its own Supabase, or run without `-n`."
@@ -105,7 +111,7 @@ def _superuser_dsn(admin_dsn: str, env: Mapping[str, str]) -> str:
     )
 
 
-def clone_for_workers(admin_dsn: str, count: int, env: Mapping[str, str]) -> list[str]:
+def clone_for_workers(repo: Path, admin_dsn: str, count: int, env: Mapping[str, str]) -> list[str]:
     """Make `test_gw0` .. `test_gw<count-1>` as copies of the database `admin_dsn` names; returns their names.
 
     `create database .. template` needs the source to have no connections, so for well under a second the
@@ -115,7 +121,7 @@ def clone_for_workers(admin_dsn: str, count: int, env: Mapping[str, str]) -> lis
     import psycopg
     from psycopg import sql
 
-    check_clone_source(admin_dsn, env)
+    check_clone_source(repo, admin_dsn, env)
     source = urlsplit(admin_dsn).path.lstrip("/")
     names = [name for i in range(count) if (name := worker_database(f"gw{i}"))]
     with psycopg.connect(_superuser_dsn(admin_dsn, env), autocommit=True, connect_timeout=20) as conn:

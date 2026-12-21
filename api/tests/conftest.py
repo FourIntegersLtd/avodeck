@@ -77,7 +77,7 @@ def pytest_configure_node(node: Any) -> None:
     if _WORKER_DSNS not in config.stash:
         base = _dsns()
         count = int(config.option.numprocesses)
-        names = clone_for_workers(base["TEST_DATABASE_ADMIN_URL"], count, os.environ)
+        names = clone_for_workers(REPO, base["TEST_DATABASE_ADMIN_URL"], count, os.environ)
         restart_auth(REPO)
         config.stash[_WORKER_DSNS] = {
             f"gw{i}": {k: in_database(v, name) for k, v in base.items()} for i, name in enumerate(names)

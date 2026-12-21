@@ -24,8 +24,9 @@ on:
   workflow_dispatch:
 
 # A newer push cancels the older, now-pointless run, on main too: the newer run tests everything the older one would.
+# The event is in the name so that a push to main never cancels the Monday run, nor the Monday run a push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -71,8 +72,7 @@ jobs:
           [ "$DRAFT" = "true" ] && decide false false "draft pull request (the suite runs when it is marked ready for review)"
           if [ "$EVENT" = "push" ]; then
             # This job leaves the marker only after every step passed on a pull request. A failed look-up runs the suite.
-            if run=$(gh api "repos/$REPO/actions/artifacts?name=tested-tree-$tree&per_page=1" \
-                --jq '.artifacts[] | select(.expired | not) | .workflow_run.id') && [ -n "$run" ]; then
+            if run=$(scripts/already_tested.sh "tested-tree-$tree" ci-api.yml) && [ -n "$run" ]; then
               decide false false "this exact code already passed on a pull request (run $run)"
             fi
           fi
@@ -144,11 +144,12 @@ jobs:
           docker logs clamav | tail -20; exit 1
 
       # Every test, the guards (tests/guards) among them. `-m "not serial_db"` and `-m serial_db` are the two halves
-      # of one collection; the step after them proves that together they ran every test exactly once.
+      # of one collection. `loadfile` keeps a file on one worker, because some files end with a test that reads what
+      # the others did. The step after them proves that together they ran every test exactly once.
       - name: Tests, on ${{ env.WORKERS }} workers with a database each
         if: env.RUN_TESTS == 'true'
         working-directory: api
-        run: poetry run pytest -q -n "$WORKERS" -m "not serial_db" --cov=app --durations=25 --junitxml=../out/parallel.xml
+        run: poetry run pytest -q -n "$WORKERS" --dist loadfile -m "not serial_db" --cov=app --durations=25 --junitxml=../out/parallel.xml
       - name: Tests that need the real database, one at a time
         if: env.RUN_TESTS == 'true'
         working-directory: api
@@ -156,7 +157,9 @@ jobs:
       - name: Coverage floor (85, as `make -C api test`)
         if: env.RUN_TESTS == 'true'
         working-directory: api
-        run: poetry run coverage report --fail-under=85 | tail -5
+        run: |
+          set -o pipefail   # without it the step has the exit code of `tail`, and the floor is never enforced
+          poetry run coverage report --fail-under=85 | tail -5
       - name: Every collected test ran exactly once
         if: env.RUN_TESTS == 'true'
         run: |

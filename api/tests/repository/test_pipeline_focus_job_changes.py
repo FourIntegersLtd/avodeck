@@ -245,7 +245,7 @@ class WatchingEmbedder(FixedEmbedder):
         while True:
             row = self.admin.execute(
                 "select count(*) from pg_stat_activity"
-                " where usename = 'app_worker' and state like 'idle in transaction%%'"
+                " where datname = current_database() and usename = 'app_worker' and state like 'idle in transaction%%'"
             ).fetchone()
             count = int(row[0]) if row else -1
             if count == 0 or time.monotonic() > deadline:

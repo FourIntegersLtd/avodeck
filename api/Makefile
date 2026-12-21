@@ -24,7 +24,7 @@ test:           ## every API and worker test, with the coverage floor
 # need the real database (`serial_db`: the Auth service writes only there). Never from the main checkout: the
 # copy closes every connection to the database for a moment (tests/support/local_supabase.py refuses).
 test-parallel:  ## make test-parallel N=4: the same tests and floor, several at a time
-	COVERAGE_CORE=sysmon poetry run pytest -q -n $(or $(N),4) -m "not serial_db" --cov=app
+	COVERAGE_CORE=sysmon poetry run pytest -q -n $(or $(N),4) --dist loadfile -m "not serial_db" --cov=app
 	COVERAGE_CORE=sysmon poetry run pytest -q -m serial_db --cov=app --cov-append --cov-fail-under=85
 
 test-unit:

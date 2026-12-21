@@ -71,7 +71,8 @@ async def test_the_listener_reconnects_after_its_connection_drops_and_wakes_ever
     with notifier.watch(case) as event:
         event.clear()
         killed = admin.execute(
-            "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name = %s",
+            "select count(pg_terminate_backend(pid)) from pg_stat_activity"
+            " where datname = current_database() and application_name = %s",
             (LISTENER_APPLICATION_NAME,),
         ).fetchone()
         assert killed is not None and killed[0] == 1

@@ -169,7 +169,11 @@ def release(admin: psycopg.Connection, upload: str) -> None:
 async def waiters(admin: psycopg.Connection, count: int) -> None:
     """Wait until `count` calls are queued on an advisory lock."""
     for _ in range(400):
-        queued = row(admin, "select count(*) from pg_locks where locktype = 'advisory' and not granted")
+        queued = row(
+            admin,
+            "select count(*) from pg_locks where locktype = 'advisory' and not granted"
+            " and database = (select oid from pg_database where datname = current_database())",
+        )
         if queued is not None and queued[0] >= count:  # type: ignore[operator]
             return
         await asyncio.sleep(0.05)
