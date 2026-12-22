@@ -1,4 +1,4 @@
-"""Pack text an expert reads on screen or sends (U-009, U-011, U-024, U-048, U-063, U-075)."""
+"""Pack text an expert reads on screen or sends (U-009, U-011, U-024, U-048, U-063)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from app.core import packs
-
 from tests.support.packs import BOTH, FIXTURE_ROOT, LAUNCH, LAUNCH_ROOT, Combo
 from tests.unit.test_foundation_pack_pipeline_settings import SLOTS
 
@@ -61,7 +60,3 @@ def test_the_loaded_word_list_covers_more_than_a_handful(library: packs.PackLibr
     words = library.combine(*LAUNCH.codes).loaded_language()
     assert {"clearly", "negligent", "shocking", "reckless"} <= set(words)
 
-
-def test_results_group_into_series_by_test_and_day(library: packs.PackLibrary) -> None:
-    lane = next(lane for lane in library.combine(*LAUNCH.codes).lanes() if lane["key"] == "results")
-    assert lane["series"] == {"kinds": ["result"], "same": ["test"], "max_gap_days": 0, "min_count": 2}

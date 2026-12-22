@@ -35,12 +35,13 @@ subject_representatives:
   minor: litigation friend
 # Screen 08b: the email draft asking the instructing party for missing records. The expert edits
 # and sends it. Slots: {case_reference}, {missing_items}, {clearer_copies}, {expert_name}, plus pack
-# words such as {instructing_party}. Patient-free: no names, identifier numbers or dates of birth.
+# words such as {instructing_party}. {greeting} is who the letter greets: the caller may
+# pass a name, else the instructing party word. Patient-free: no names, identifier numbers or dates of birth.
 instructing_party_request:
   label: Ask the solicitor
   subject: "Medical records request: {case_reference}"
   body: |-
-    Dear {instructing_party},
+    Dear {greeting},
 
     Thank you for the records in this case ({case_reference}). Having gone through the bundle, I need the following before I can finish my report.
 
@@ -55,6 +56,7 @@ instructing_party_request:
 # Screen 08b: paragraphs the draft carries before its sign-off. Slots: {pages} (page numbers, comma
 # separated) and pack words such as {instructing_party}. Patient-free.
 request_notes:
+  page_reference: "p. {page}"
   quarantine: >-
     I have set aside these pages because they appear to belong to someone else: {pages}. Please check
     them and send the right records if any of them are part of this case.

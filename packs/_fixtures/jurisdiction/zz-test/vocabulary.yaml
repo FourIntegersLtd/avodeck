@@ -16,7 +16,7 @@ instructing_party_request:
   label: Ask the carrier
   subject: "Records needed - {case_reference}"
   body: |-
-    To the {instructing_party},
+    To the {greeting},
 
     For file {case_reference} please supply:
     {missing_items}
@@ -26,6 +26,7 @@ instructing_party_request:
 
     {expert_name}
 request_notes:
+  page_reference: "leaf {page}"
   quarantine: >-
     Withheld as another subject's records: {pages}. {instructing_party} to confirm.
   translation: >-
