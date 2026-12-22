@@ -1,13 +1,13 @@
 // S18 Sign and send: the declaration from the pack, the confirm box, signing and serving behind the code (step-up),
 // downloads, and a served report shown locked and read-only with its servings.
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { t } from "../../foundation/i18n";
 import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { launchWords } from "../setup/testing";
-import { declarations, failedCheck, finalCheck, reportOut, serve, V1, versionOut, type PackRun } from "./testing";
+import { casePack, declarations, finalCheck, partyWord, reportOut, serve, V1, versionOut, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/sign`;
@@ -20,7 +20,6 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     serve(run, { check: finalCheck() });
     const { container } = renderAt(url);
     expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"] })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
     for (const d of declarations(run)) for (const part of d.text.split("\n\n")) expect(screen.getByText(part)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: M["report.sign.download_word"]! })).toHaveAttribute("href", expect.stringContaining(`/v1/cases/${CASE_A}/report/versions/${V1}/download?format=docx`));
     expect(screen.getByRole("link", { name: M["report.sign.download_pdf"]! })).toHaveAttribute("href", expect.stringContaining("format=pdf"));
@@ -29,18 +28,46 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   });
 });
 
-test("with no report yet, there is nothing to sign", async () => {
+test("the old sign address opens the check screen, and nothing is offered to sign with no report", async () => {
   serve("launch", { report: null });
   renderAt(url);
-  expect(await screen.findByText(M["report.sign.nothing"]!)).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: M["report.check.run"]! })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: SUBMIT })).toBeNull();
 });
 
-test("if the final check has not passed, it says so and points to the check", async () => {
-  serve("launch", { check: failedCheck() });
+test("it names who the report goes to, from the case's parties", async () => {
+  serve("launch", { check: finalCheck() });
+  const type = (casePack("launch").instructing_party_types[0] as { key: string }).key;
+  server.use(http.get("/v1/cases/:caseId/instructing-parties", () => json({ current: [{ type_key: type, name: "Alex Reed", firm: "Reed and Co", email: "alex@example.test" }], history: [], joint: false } as never)));
   renderAt(url);
-  expect(await screen.findByText(M["report.sign.not_ready"]!)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: M["report.sign.go_check"]! })).toHaveAttribute("href", `/cases/${CASE_A}/final-check`);
+  expect(await screen.findByText(`This report goes to Alex Reed at alex@example.test, the ${partyWord("launch")}.`)).toBeInTheDocument();
+});
+
+test("a greyed Sign button says why in words", async () => {
+  serve("launch", { check: finalCheck() });
+  const { user } = renderAt(url);
+  const button = await screen.findByRole("button", { name: SUBMIT });
+  expect(button).toHaveAccessibleDescription("Tick the box above to sign.");
+  await user.click(screen.getByRole("checkbox", { name: CONFIRM }));
+  expect(screen.queryByText("Tick the box above to sign.")).toBeNull();
+});
+
+test("the saved-signature line shows only when a signature really loads", async () => {
+  serve("launch", { check: finalCheck() });
+  renderAt(url);
+  const image = await screen.findByRole("img", { name: M["report.sign.signature_alt"]! });
+  expect(screen.queryByText(M["report.sign.signature_body"]!)).toBeNull();
+  fireEvent.load(image);
+  expect(screen.getByText(M["report.sign.signature_body"]!)).toBeInTheDocument();
+});
+
+test("with no saved signature it says so and leads to the profile", async () => {
+  serve("launch", { check: finalCheck() });
+  renderAt(url);
+  fireEvent.error(await screen.findByRole("img", { name: M["report.sign.signature_alt"]! }));
+  expect(screen.getByText(M["report.sign.signature_none"]!)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: M["report.sign.signature_add"]! })).toHaveAttribute("href", "/profile");
+  expect(screen.queryByText(M["report.sign.signature_body"]!)).toBeNull();
 });
 
 test("signing needs the confirm box ticked, asks for the code, and then shows the locked report", async () => {
@@ -144,7 +171,7 @@ test("a ready report says so in the title with how many checks passed, and shows
   serve("launch", { check: finalCheck() });
   renderAt(url);
   expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
-  expect(screen.getByText("All 2 checks passed.")).toBeInTheDocument();
+  expect(screen.getByText("2 passed")).toBeInTheDocument();
   const doc = screen.getByRole("region", { name: "Draft 1" });
   expect(within(doc).getByText(/^31 pages/)).toBeInTheDocument();
   expect(within(doc).getByText("Version dated 18 October 2026")).toBeInTheDocument();

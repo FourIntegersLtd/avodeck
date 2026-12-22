@@ -15,7 +15,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     serve(run, { check: failedCheck() });
     const { container } = renderAt(url);
     expect(await screen.findByRole("img", { name: "1 of 3 checks passed" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: /^Final check/ })).toHaveTextContent("Final check: 1 thing to fix");
+    expect(screen.getByRole("heading", { level: 1, name: /^Final check/ })).toHaveTextContent("Final check: 1 to fix, 1 passed, 1 not checked yet");
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
     expect(await axeViolations(container)).toEqual([]);
   });
@@ -42,19 +42,19 @@ test("a check that could not run shows in the same list with its own words", asy
 
 test("the passed checks are one list with no heading card, and a count at the right", async () => {
   serve("launch", { check: finalCheck() });
-  renderAt(url);
-  const list = await screen.findByRole("list", { name: M["report.check.passed"]! });
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: "See what passed" }));
+  const list = screen.getByRole("list", { name: M["report.check.passed"]! });
   const rows = within(list).getAllByRole("listitem");
   expect(rows).toHaveLength(2);
   expect(within(rows[1]!).getByText("214")).toHaveClass("av-mono");
   expect(screen.queryByRole("heading", { name: M["report.check.passed"]! })).toBeNull();
 });
 
-test("See all N checks sits on the last row as a link-styled button", async () => {
-  const results = Array.from({ length: 9 }, (_, i) => checkResult({ key: `c${i}`, text: `Passed check ${i}` }));
-  serve("launch", { check: finalCheck({ results }) });
+test("See what passed is a link-styled button", async () => {
+  serve("launch", { check: finalCheck() });
   renderAt(url);
-  expect(await screen.findByRole("button", { name: "See all 9 checks" })).toHaveClass("av-text-link");
+  expect(await screen.findByRole("button", { name: "See what passed" })).toHaveClass("av-text-link");
 });
 
 test("the spot-check is one link; its form opens only when asked for", async () => {
@@ -67,19 +67,19 @@ test("the spot-check is one link; its form opens only when asked for", async () 
   expect(await screen.findByLabelText(M["report.check.spot_email"]!)).toBeInTheDocument();
 });
 
-test("while something fails the bar says so beside a grey Sign and send; Check again stays reachable", async () => {
+test("while something fails the bar says so, and Check my report is the way on", async () => {
   serve("launch", { check: failedCheck() });
   renderAt(url);
   expect(await screen.findByText("Fix 1 thing first")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: M["report.check.sign"]! })).toBeDisabled();
-  expect(screen.getByRole("button", { name: M["report.check.run_again"]! })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: M["report.check.run"]! })).toBeInTheDocument();
 });
 
 test("a clean run offers Sign and send as the one main action, with an arrow", async () => {
   serve("launch", { check: finalCheck() });
   renderAt(url);
-  const sign = await screen.findByRole("link", { name: M["report.check.sign"]! });
+  const sign = await screen.findByRole("button", { name: /^Sign and send to the / });
   expect(sign.querySelector("svg")).not.toBeNull();
+  expect(screen.getByRole("button", { name: M["report.check.run"]! })).toHaveClass("av-text-link");
 });
 
 test("each thing to fix has an explanation line: the pack's own words, else the screen's words for that check", async () => {
@@ -114,8 +114,9 @@ test("a passed check's count carries its unit word, and a pair reads 'n of total
       ],
     }),
   });
-  renderAt(url);
-  const rows = within(await screen.findByRole("list", { name: M["report.check.passed"]! })).getAllByRole("listitem");
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: "See what passed" }));
+  const rows = within(screen.getByRole("list", { name: M["report.check.passed"]! })).getAllByRole("listitem");
   expect(within(rows[0]!).getByText("214 facts")).toHaveClass("av-mono");
   expect(within(rows[1]!).getByText("1 quote")).toBeInTheDocument();
   expect(within(rows[2]!).getByText("1,231 of 1,231 pages")).toBeInTheDocument();
