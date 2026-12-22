@@ -1537,16 +1537,16 @@ async def clearer_copy_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[
     return [(r[0], int(r[1])) for r in await cur.fetchall()]
 
 
-async def request_wording_facts(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[str, str]:
-    """The case's label and the named expert's name ('' if not set)."""
+async def named_expert_name(conn: AsyncConnection, case_id: uuid.UUID) -> str:
+    """The named expert's name ('' if not set)."""
     cur = await conn.execute(
-        "select c.label, coalesce(p.full_name, '') from app.cases c left join app.people p on p.id = c.named_expert_id"
+        "select coalesce(p.full_name, '') from app.cases c left join app.people p on p.id = c.named_expert_id"
         " where c.id = %s",
         (case_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    return row[0], row[1]
+    return row[0]
 
 
 async def case_due_date(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date | None:
