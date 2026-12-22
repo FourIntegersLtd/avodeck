@@ -57,6 +57,8 @@ export interface FactCardProps {
   onSaveEdit: () => void;
   onCancelEdit: () => void;
   onFlag: () => void;
+  /** Take back a check marked as correct (decision 0042). */
+  onUndo?: () => void;
   timelineDraft?: string | null;
   onStartTimelineDate?: () => void;
   onTimelineDateChange?: (value: string) => void;
@@ -313,6 +315,11 @@ export function FactCard(p: FactCardProps) {
           {checked && (
             <Button variant="quiet" disabled={p.busy} onClick={p.onFlag}>
               {fact.flagged ? w("fact.points_against_off") : w("fact.points_against")}
+            </Button>
+          )}
+          {fact.status === "verified" && p.onUndo && (
+            <Button variant="quiet" disabled={p.busy} onClick={p.onUndo}>
+              {w("fact.undo")}
             </Button>
           )}
         </>

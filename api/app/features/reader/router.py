@@ -73,6 +73,7 @@ router = make_router(prefix="/v1/cases/{case_id}", tags=["reader"])
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
 Verify = Annotated[CaseAccess, Depends(require_case_access("fact.verify"))]
+Undo = Annotated[CaseAccess, Depends(require_case_access("undo_check"))]
 Transcribe = Annotated[CaseAccess, Depends(require_case_access("page.transcribe"))]
 
 # (from, action) -> to, as docs/spec/state-machines.md allows
@@ -612,6 +613,42 @@ async def move_fact(
     assert after is not None
     logged_at = await repo.log_check(conn, case_id, scope.person_id, "move", before, after, new_page_id=target)
     return out.model_copy(update={"verified_by": scope.person_id, "verified_at": logged_at})
+
+
+@router.post("/facts/{fact_id}/undo", response_model=FactOut)
+async def undo_check(
+    case_id: uuid.UUID,
+    fact_id: uuid.UUID,
+    access: Undo,
+    version: IfMatch,
+    response: Response,
+    conn: DbConn,
+    scope: CurrentScope,
+) -> FactOut:
+    """Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact."""
+    before = await _checkable(conn, case_id, fact_id, version, scope)
+    if before["status"] != "verified":
+        raise ApiError("conflict", "Only a fact marked as correct can be undone.", 409)
+    if await repo.relied_on(conn, fact_id):
+        raise ApiError("fact_relied_on", "This is used in your points or report, so it stays checked.", 409)
+    after = await repo.change_fact(
+        conn,
+        fact_id,
+        version,
+        status="suggested",
+        value=before["value"],
+        word_ids=before["word_ids"],
+        page_id=before["page_id"],
+        bbox=before["bbox"],
+        fields=before["fields"],
+        event_date=before["event_date"],
+    )
+    out = _changed(response, after)
+    assert after is not None
+    await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=False)
+    await repo.log_check(conn, case_id, scope.person_id, "undo", before, after)
+    await audit.record(conn, action="fact.check_undone", target=f"fact:{fact_id}", case_id=case_id)
+    return out.model_copy(update={"needs_recheck": False})
 
 
 @router.post("/facts/{fact_id}/flag-point", response_model=FlagOut)

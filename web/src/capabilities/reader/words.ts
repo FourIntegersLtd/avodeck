@@ -127,6 +127,7 @@ const WORDS = {
   "fact.set_timeline_date": "Set date on timeline",
   "fact.timeline_date_label": "Date on timeline",
   "fact.undo": "Undo",
+  "read.error.fact_relied_on": "This is used in your points or report, so it stays checked.",
   "fact.why_not": "Why not? (optional)",
   "fact.mark_not_right": "Mark as not right",
   "fact.right_words": "The right words",

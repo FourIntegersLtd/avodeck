@@ -444,6 +444,13 @@ async def flag_unsupported(
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
 
 
+async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
+    """Whether something written rests on the fact: a citation, a point or the Points against flag (0237)."""
+    cur = await conn.execute("select app.fact_relied_on(%s)", (fact_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def change_fact(
     conn: AsyncConnection,
     fact_id: uuid.UUID,

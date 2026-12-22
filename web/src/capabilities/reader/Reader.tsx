@@ -14,6 +14,7 @@ import { casePath, count, periodRange, sourceLabel } from "./data";
 import { dateFieldKey, suggestTimelineDate } from "./timelineDate";
 import { allowed, editableFields, FactCard, fieldTypes } from "./FactCard";
 import { FactList } from "./FactList";
+import { caseProgressChanged } from "../../foundation/lib/caseProgress";
 import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./splitPane";
 import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights } from "./Highlights";
@@ -264,6 +265,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       }
       setRead(true);
       noteRead(caseId, pageNo);
+      caseProgressChanged(caseId);
       await loadFacts();
       progress.reload();
     } catch (error) {
@@ -321,6 +323,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       setEditing(null);
       setTimelineDraft(null);
       advanceFrom(list, next.id);
+      caseProgressChanged(caseId);
       await loadFacts(); // the server recounts progress and highlights
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
@@ -454,6 +457,35 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     const valueChanged = editing.text.trim() !== (f.value ?? "").trim();
     return !(editing.words.length === 0 && (valueChanged || f.needs_recheck) && editing.text.trim() !== "");
   };
+
+  async function undoCheck(fact: Fact) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      // until regenerated
+      const path = "/v1/cases/{case_id}/facts/{fact_id}/undo" as "/v1/cases/{case_id}/facts/{fact_id}/verify";
+      const next = await unwrap(
+        api.POST(path, {
+          params: { path: { case_id: caseId, fact_id: fact.id } },
+          headers: ifMatch(`"${fact.version}"`),
+        } as never),
+      ) as Fact;
+      setFacts((list) => (list ?? []).map((f) => (f.id === next.id ? { ...next, related: f.related } : f)));
+      setFocus(next.id);
+      caseProgressChanged(caseId);
+      await loadFacts();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        setNotice(w("read.error.stale"));
+        await loadFacts();
+      } else {
+        setNotice(error instanceof ApiError && error.code === "fact_relied_on" ? w("read.error.fact_relied_on") : errorMessage(error));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function toggleFlag(fact: Fact) {
     if (busy) return;
@@ -680,6 +712,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onEditEventDate={(value) => setEditing((e) => e && { ...e, eventDate: value })}
       onSaveEdit={() => saveEdit(f)}
       onCancelEdit={() => { setEditing(null); setFormError(null); }}
+      onUndo={() => void undoCheck(f)}
       onFlag={() => (f.flagged ? void toggleFlag(f) : setSendingAgainst(f))}
       timelineDraft={timelineDraft?.id === f.id ? timelineDraft.value : null}
       onStartTimelineDate={() => {
