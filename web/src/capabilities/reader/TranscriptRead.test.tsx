@@ -2,6 +2,7 @@
 // Under both pack sets.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { formatList } from "../../foundation/i18n/dates";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import type { Schemas } from "../../foundation/platform-client";
@@ -197,7 +198,7 @@ describe.each([
     const many = Array.from({ length: 60 }, (_, i) => entry(i + 1));
     mockTranscript("preparing", many, [], [], { waiting_for: "entries", waiting_pages: Array.from({ length: 30 }, (_, i) => i + 101), total_pages: 90, extracted_pages: 90, prepared_pages: 60 });
     const { user } = renderAt(PATH);
-    expect(await screen.findByText("Not in this list yet: 30 pages, starting with pages 101, 102, 103, 104, 105, 106, 107 and 108. They join it when Avodeck has read them.")).toBeVisible();
+    expect(await screen.findByText(`Not in this list yet: 30 pages, starting with pages ${formatList([101, 102, 103, 104, 105, 106, 107, 108], pack.locale)}. They join it when Avodeck has read them.`)).toBeVisible();
     expect(screen.getAllByLabelText(/^Entry on page /)).toHaveLength(50);
     await user.click(screen.getByRole("button", { name: "Show more entries" }));
     await waitFor(() => expect(screen.getAllByLabelText(/^Entry on page /)).toHaveLength(60));
