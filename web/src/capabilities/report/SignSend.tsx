@@ -1,14 +1,14 @@
-// S18 Sign and send (docs/design/screens/S18-SignSend.dc.html): the document and the saved signature, the
-// declaration wording from the pack, one confirm box, signing (behind the code), a note on who it goes to, then
-// marking it as sent (also behind the code); a served report is shown locked and read-only with where it went.
-import { useState, type ReactNode } from "react";
-import { useParams } from "react-router-dom";
+// S18 Sign and send (docs/design/screens/S18-SignSend.dc.html), shown on the final check's screen: the document and
+// the saved signature, the declaration wording from the pack, one confirm box, signing (behind the code), who it goes
+// to, then marking it as sent (also behind the code); a served report is shown locked and read-only with where it went.
+import { useState } from "react";
+import { Navigate } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, apiOrigin, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, Checkbox, Dialog, IconTile, LinkButton, LoadError, Loading, Notice, TextField } from "../../foundation/ui";
+import { Button, Checkbox, Dialog, LinkButton, Notice, TextField } from "../../foundation/ui";
 import { downloadPath, longDate, today, useLocale } from "./shared";
 import { w } from "./words";
 
@@ -16,35 +16,6 @@ type Version = Schemas["VersionOut"];
 const VIAS = ["email", "post", "portal", "hand", "other"] as const;
 const SIGN_ERRORS = ["final_check_needed", "final_check_failed", "citation_problems", "declaration_not_acknowledged", "signature_unavailable", "not_built", "already_served", "not_locked", "hash_mismatch"] as const;
 const ERRORS: Record<string, string> = Object.fromEntries(SIGN_ERRORS.map((code) => [code, `report.sign.error.${code}`]));
-
-async function latestCheck(caseId: string): Promise<Schemas["FinalCheckOut"] | null> {
-  try {
-    return await unwrap(api.GET("/v1/cases/{case_id}/report/final-check/latest", { params: { path: { case_id: caseId } } }));
-  } catch (err) {
-    if (err instanceof ApiError && err.code === "not_found") return null;
-    throw err;
-  }
-}
-
-export function SignSend() {
-  const { caseId = "" } = useParams();
-  const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/SignSend#SignSend:report" });
-  const check = useResource(() => latestCheck(caseId), [caseId]);
-  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/SignSend#SignSend:pack" });
-  if (report.error || check.error || pack.error) return <div className="av-page"><LoadError onRetry={() => { report.reload(); check.reload(); pack.reload(); }} /></div>;
-  if (report.data === undefined || check.data === undefined || !pack.data) return <div className="av-page"><Loading /></div>;
-  const version = report.data?.version ?? null;
-  if (!version) {
-    return (
-      <div className="av-page rp-page rp-page--narrow">
-        <h1 className="rp-title">{w("sign.title")}</h1>
-        <Notice><p>{w("sign.nothing")}</p></Notice>
-        <div className="rp-bar"><span /><LinkButton to={`/cases/${caseId}/report`}>{w("report.title")}</LinkButton></div>
-      </div>
-    );
-  }
-  return <SignView caseId={caseId} version={version} check={check.data} declarations={pack.data.declarations} onChanged={report.reload} />;
-}
 
 function Paper() {
   return (
@@ -56,19 +27,17 @@ function Paper() {
   );
 }
 
-function SignView({ caseId, version, check, declarations, onChanged }: { caseId: string; version: Version; check: Schemas["FinalCheckOut"] | null; declarations: Schemas["CasePack"]["declarations"]; onChanged: () => void }) {
+/** `/sign` is the final check's screen: the sign section appears there once nothing fails. */
+export function SignSend() {
+  return <Navigate to="../final-check" relative="path" replace />;
+}
+
+function Document({ version, ready }: { version: Version; ready: boolean }) {
   const locale = useLocale();
   const { pack } = useCaseFrame();
   const status = version.status;
-  const ready = !!check && check.passed && check.current;
   const appendices = (pack.report_appendices ?? []).length;
-  const downloads = (
-    <div className="av-row">
-      <a className="av-button av-button--secondary" href={`${apiOrigin()}${downloadPath(caseId, version.id, "docx")}`}>{w("sign.download_word")}</a>
-      <a className="av-button av-button--secondary" href={`${apiOrigin()}${downloadPath(caseId, version.id, "pdf")}`}>{w("sign.download_pdf")}</a>
-    </div>
-  );
-  const doc = (
+  return (
     <section className="rp-card rp-doc" aria-labelledby="doc-title">
       <Paper />
       <div>
@@ -84,42 +53,34 @@ function SignView({ caseId, version, check, declarations, onChanged }: { caseId:
       </div>
     </section>
   );
+}
+
+function Downloads({ caseId, versionId }: { caseId: string; versionId: string }) {
+  return (
+    <div className="av-row">
+      <a className="av-button av-button--secondary" href={`${apiOrigin()}${downloadPath(caseId, versionId, "docx")}`}>{w("sign.download_word")}</a>
+      <a className="av-button av-button--secondary" href={`${apiOrigin()}${downloadPath(caseId, versionId, "pdf")}`}>{w("sign.download_pdf")}</a>
+    </div>
+  );
+}
+
+/** A report that has been signed: mark it as sent, see where it went, withdraw it, or move on to the invoice. */
+export function AfterSigning({ caseId, version, onChanged }: { caseId: string; version: Version; onChanged: () => void }) {
+  const status = version.status;
   return (
     <div className="av-page rp-page rp-page--narrow">
-      <div className="rp-hero rp-hero--small">
-        {status === "draft" && ready && (
-          <IconTile tone="mint">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-              <path d="M5 12.5l4.5 4.5L19 7.5" />
-            </svg>
-          </IconTile>
-        )}
-        <div>
-          <h1 className="rp-title">{status === "draft" && ready ? w("sign.title_ready") : w("sign.title")}</h1>
-          {status === "draft" && ready && check && <p className="rp-lead">{w("sign.checks_passed", { count: check.results.length })}</p>}
-        </div>
-      </div>
-      {status === "draft" && (
-        <>
-          {!ready && (
-            <Notice tone="amber">
-              <LinkButton variant="secondary" to={`/cases/${caseId}/final-check`}>{w("sign.go_check")}</LinkButton>
-            </Notice>
-          )}
-          <Draft caseId={caseId} doc={doc} declarations={declarations} downloads={downloads} onDone={onChanged} />
-        </>
-      )}
-      {status !== "draft" && <div className="rp-pair">{doc}</div>}
+      <h1 className="rp-title">{w("sign.title")}</h1>
+      <div className="rp-pair"><Document version={version} ready /></div>
       {status === "locked" && (
         <>
-          {downloads}
+          <Downloads caseId={caseId} versionId={version.id} />
           <Serve caseId={caseId} versionId={version.id} onDone={onChanged} />
         </>
       )}
       {(status === "served" || status === "withdrawn") && (
         <>
           <Notice tone="mint"><p>{w("sign.served_note")}</p></Notice>
-          {downloads}
+          <Downloads caseId={caseId} versionId={version.id} />
           <Servings caseId={caseId} versionId={version.id} />
           <div className="rp-bar">
             {status === "served" ? <Withdraw caseId={caseId} versionId={version.id} onDone={onChanged} /> : <span />}
@@ -138,7 +99,8 @@ function signatureLine(p: Schemas["Profile"]): string {
   return [named, registration].filter(Boolean).join(" · ");
 }
 
-function Draft({ caseId, doc, declarations, downloads, onDone }: { caseId: string; doc: ReactNode; declarations: Schemas["CasePack"]["declarations"]; downloads: ReactNode; onDone: () => void }) {
+/** The sign section of a report whose check passed. */
+export function SignPanel({ caseId, version, declarations, onDone }: { caseId: string; version: Version; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void }) {
   const stepUp = useStepUp();
   const { item, pack } = useCaseFrame();
   const [confirmed, setConfirmed] = useState(false);
@@ -146,11 +108,15 @@ function Draft({ caseId, doc, declarations, downloads, onDone }: { caseId: strin
   const [error, setError] = useState<{ message: string; code: string; action: ErrorAction | null } | null>(null);
   const [read, setRead] = useState(false);
   const [signed, setSigned] = useState(false);
-  const [noPicture, setNoPicture] = useState(false);
+  const [picture, setPicture] = useState<"loading" | "shown" | "none">("loading");
   const me = useResource(() => unwrap(api.GET("/v1/me/profile")), [], { cache: "report/SignSend#Draft:me" });
   const vocabulary = pack.vocabulary as Record<string, unknown>;
   const declarationName = typeof vocabulary.declaration_name === "string" ? vocabulary.declaration_name : null;
-  const party = (pack.instructing_party_types as Array<{ key: string; label?: string }>).find((p) => p.key === item.instructing_party_type)?.label ?? null;
+  const partyName = (key: string | null | undefined) => (pack.instructing_party_types as Array<{ key: string; label?: string }>).find((p) => p.key === key)?.label ?? null;
+  // Who it goes to is the case's current instructing party (slice C's record).
+  const parties = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/instructing-parties", { params: { path: { case_id: caseId } } })), [caseId]);
+  const to = parties.data?.current[0] ?? null;
+  const party = partyName(to?.type_key ?? item.instructing_party_type);
 
   const sign = async () => {
     setError(null);
@@ -180,14 +146,20 @@ function Draft({ caseId, doc, declarations, downloads, onDone }: { caseId: strin
 
   return (
     <>
+      <h2 className="rp-title">{w("sign.title")}</h2>
       <div className="rp-pair">
-        {doc}
+        <Document version={version} ready />
         <section className="rp-card rp-signature" aria-labelledby="sig-title">
           <h3 id="sig-title" className="rp-card__title">{w("sign.signature")}</h3>
-          {noPicture ? (
-            <p className="av-muted">{w("sign.signature_body")}</p>
-          ) : (
-            <img className="rp-signature__image" src={`${apiOrigin()}/v1/me/signature/image`} alt={w("sign.signature_alt")} onError={() => setNoPicture(true)} />
+          {picture !== "none" && (
+            <img className="rp-signature__image" src={`${apiOrigin()}/v1/me/signature/image`} alt={w("sign.signature_alt")} onLoad={() => setPicture("shown")} onError={() => setPicture("none")} />
+          )}
+          {picture === "shown" && <p className="av-muted">{w("sign.signature_body")}</p>}
+          {picture === "none" && (
+            <>
+              <p>{w("sign.signature_none")}</p>
+              <LinkButton variant="secondary" to="/profile">{w("sign.signature_add")}</LinkButton>
+            </>
           )}
           {me.data?.full_name && <p className="rp-signature__line">{signatureLine(me.data)}</p>}
         </section>
@@ -203,6 +175,7 @@ function Draft({ caseId, doc, declarations, downloads, onDone }: { caseId: strin
         </div>
         <Checkbox label={declarationName ? w("sign.confirm", { declaration: declarationName.toLowerCase() }) : w("sign.confirm_plain")} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
       </section>
+      {to && party && <p className="rp-note">{to.email ? w("sign.to", { name: to.name, email: to.email, party }) : w("sign.to_no_email", { name: to.name, party })}</p>}
       <p className="rp-note">{party ? w("sign.note", { party }) : w("sign.note_plain")}</p>
       {error && (
         <Notice tone="error">
@@ -214,8 +187,11 @@ function Draft({ caseId, doc, declarations, downloads, onDone }: { caseId: strin
       {read && <Notice tone="mint"><p>{w("sign.acknowledged")}</p></Notice>}
       {signed && <Notice tone="mint"><p>{w("sign.signed")}</p></Notice>}
       <div className="rp-bar">
-        {downloads}
-        <Button arrow disabled={!confirmed || busy} onClick={() => sign()}>{busy ? w("sign.signing") : party ? w("sign.submit", { party }) : w("sign.submit_plain")}</Button>
+        <Downloads caseId={caseId} versionId={version.id} />
+        <div className="rp-bar__actions">
+          {!confirmed && <span className="av-muted" id="sign-why">{w("sign.tick_first")}</span>}
+          <Button arrow disabled={!confirmed || busy} aria-describedby={confirmed ? undefined : "sign-why"} onClick={() => sign()}>{busy ? w("sign.signing") : party ? w("sign.submit", { party }) : w("sign.submit_plain")}</Button>
+        </div>
       </div>
     </>
   );
