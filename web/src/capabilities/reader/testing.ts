@@ -8,6 +8,7 @@ import { apiError, http, HttpResponse, json, server, signedIn } from "../../test
 import { CASE_ID, fact, JPEG, pageDetail, pageId, pageWords, queuePage, theCase, type PageWord } from "./testData";
 
 export interface ReaderApi {
+  sets: { page: number; facts: { id: string; version: number }[] }[];
   undos: { id: string; ifMatch: string | null }[];
   factRequests: number;
   wordRequests: number;
@@ -141,6 +142,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     entryLists: [],
     facts: opts.facts ?? [fact(1), fact(2)],
     undos: [],
+    sets: [],
     read: opts.alreadyRead ?? false,
     clipLists: 0,
     clipPosts: [],
@@ -287,6 +289,14 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       const next = { ...current, status: "suggested" as const, version: current.version + 1 };
       api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
       return json(next, 200);
+    }),
+    http.post(`${c}/pages/:n/facts/check`, async ({ params, request }) => {
+      const body = (await request.json()) as { facts: { id: string; version: number }[] };
+      api.sets.push({ page: Number(params.n), facts: body.facts });
+      if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
+      const ids = new Set(body.facts.map((f) => f.id));
+      api.facts = api.facts.map((f) => (ids.has(f.id) ? { ...f, status: "verified" as const, version: f.version + 1 } : f));
+      return json({ facts: api.facts.filter((f) => ids.has(f.id)) }, 200);
     }),
     http.get(`${c}/questions`, ({ request }) => {
       const all = opts.questions ?? [{ id: QUESTION_1, number: 1, short_title: "First question" }, { id: QUESTION_2, number: 2, short_title: "Second question" }];
