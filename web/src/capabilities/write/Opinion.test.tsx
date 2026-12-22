@@ -29,9 +29,9 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     expect(screen.getByRole("button", { name: /Bleeding for 3 weeks.*p\.118/ })).toBeInTheDocument();
     expect(screen.getByText("Guidance one")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: M["write.opinion.points_open"]! })).toHaveAttribute("href", `/cases/${CASE_A}/points?q=${Q1}`);
-    const group = screen.getByRole("group", { name: M["write.opinion.view"]! });
+    const group = screen.getByRole("radiogroup", { name: M["write.opinion.view"]! }); // pills, not tabs: one choice
     expect(screen.getByRole("heading", { name: M["write.opinion.view"]! })).toBeInTheDocument();
-    for (const v of views(run)) expect(within(group).getByRole("button", { name: v.label })).toBeInTheDocument();
+    for (const v of views(run)) expect(within(group).getByRole("radio", { name: v.label })).toBeInTheDocument();
     expect(screen.getByText(M["write.opinion.yours_only"]!)).toBeInTheDocument();
     expect(screen.getByText(workspace(run).legal_test)).toBeInTheDocument();
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
@@ -67,7 +67,7 @@ test("the view, the provisional flag and the test text are saved with the opinio
   const { sent, record } = serve("launch");
   save(sent, record);
   const { user } = renderAt(url);
-  await user.click(await screen.findByRole("button", { name: views("launch")[2]!.label }));
+  await user.click(await screen.findByRole("radio", { name: views("launch")[2]!.label }));
   await user.click(screen.getByRole("checkbox", { name: M["write.opinion.provisional"]! }));
   // The pack's test is shown as the board does; the expert's own wording sits behind a button.
   expect(screen.queryByLabelText(M["write.opinion.test"]!)).not.toBeInTheDocument();
@@ -343,4 +343,24 @@ test("a link with a sentence lands on that sentence", async () => {
   renderAt(`${url}&sentence=1`);
   await screen.findByRole("region", { name: M["write.opinion.checks"] });
   await waitFor(() => expect(document.activeElement?.id).toBe("flagged-6"));
+});
+
+test("the pack's test shows headings and words, never markdown marks, and the promise is said once", async () => {
+  serve("launch", { workspace: workspace("launch", { legal_test: "## First heading\nOne **strong** line.\n\n## Second heading\nAnother line." }) });
+  renderAt(url);
+  expect(await screen.findByRole("heading", { name: "First heading" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Second heading" })).toBeInTheDocument();
+  expect(screen.getByText("One strong line.")).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/##|\*\*/);
+  expect(screen.getAllByText(/never write/i)).toHaveLength(1);
+});
+
+test("while the words are being checked it says Checking, not that they passed", async () => {
+  const { sent, record } = serve("launch", { workspace: workspace("launch", { opinion: opinionOut({ body: "Start" }) }) });
+  save(sent, record);
+  const { user } = renderAt(url);
+  const region = await screen.findByRole("region", { name: M["write.opinion.checks"] });
+  await user.type(screen.getByLabelText(M["write.opinion.editor"]!), " more");
+  expect(within(region).getByText(M["write.opinion.checking"]!)).toBeInTheDocument();
+  expect(within(region).queryByText(M["write.opinion.check_uncited_ok"]!)).not.toBeInTheDocument();
 });
