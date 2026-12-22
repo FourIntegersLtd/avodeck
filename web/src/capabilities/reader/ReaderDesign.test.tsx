@@ -6,7 +6,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { CASE_ID, fact, factId } from "./testData";
-import { mockReader, moreTools } from "./testing";
+import { keysOn, mockReader, moreTools } from "./testing";
 import "./index";
 
 const PATH = `/cases/${CASE_ID}/read/118`;
@@ -84,6 +84,7 @@ describe.each([
   });
 
   test("the keyboard hints are C, N and the arrow, and those keys work", async () => {
+    keysOn();
     const api = mockReader(pack, { alreadyRead: true, lastPage: 119 });
     const { user } = renderAt(PATH);
     await screen.findByRole("article", { name: /Dr P consultation/ });

@@ -9,7 +9,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { CASE_ID, fact } from "./testData";
-import { mockReader } from "./testing";
+import { keysOn, mockReader } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -105,6 +105,7 @@ test("a clearer copy not read yet asks to read it first, with a link to it", asy
 });
 
 test("while words are chosen on the clearer copy, the turn keys leave the page underneath alone", async () => {
+  keysOn();
   const api = mockReader(launchPack, { alreadyRead: true, facts: [checkedFact()], clearer: { page: 900, read: true, words: clearerWords } });
   const { user } = renderAt(PATH);
   const c = await card(/Dr P consultation/);

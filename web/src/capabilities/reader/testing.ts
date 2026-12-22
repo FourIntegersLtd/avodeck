@@ -1,5 +1,6 @@
 // Test stand-in for the reader API (MSW). It keeps the server's blind-read rule: facts answer 423 until
 // the page's read is recorded. Imported by the reader tests only.
+import { setSaveKeys } from "./viewer";
 import { screen } from "@testing-library/react";
 import { vi } from "vitest";
 import type { UserEvent } from "@testing-library/user-event";
@@ -409,4 +410,9 @@ export async function moreTools(user: UserEvent): Promise<HTMLElement> {
 export async function openFind(user: UserEvent): Promise<void> {
   await screen.findByRole("toolbar", { name: "Page view" });
   if (!screen.queryByRole("searchbox", { name: "Find words in the bundle" })) await user.click(screen.getByRole("button", { name: "Find" }));
+}
+
+/** The single keys that save are off until switched on in Keyboard shortcuts (U-054). */
+export function keysOn(): void {
+  setSaveKeys(true);
 }

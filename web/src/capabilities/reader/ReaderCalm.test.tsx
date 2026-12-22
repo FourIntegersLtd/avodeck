@@ -9,7 +9,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetSearch } from "./search";
 import { forgetView } from "./viewer";
 import { CASE_ID, fact } from "./testData";
-import { mockReader } from "./testing";
+import { keysOn, mockReader } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -156,6 +156,7 @@ describe("a fact card", () => {
   });
 
   test("keys 3 and 1 still open the change form and correct", async () => {
+    keysOn();
     const api = mockReader(launchPack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     const c = await screen.findByRole("article", { name: /Dr P consultation/ });

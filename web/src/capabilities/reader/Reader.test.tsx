@@ -7,7 +7,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { CASE_ID, fact, factId } from "./testData";
-import { mockReader, QUESTION_1, QUESTION_2 } from "./testing";
+import { keysOn, mockReader, QUESTION_1, QUESTION_2 } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -202,6 +202,7 @@ describe.each([
   });
 
   test("keys: R marks read, 1/2/3 act on the focused suggestion, J and K move between pages", async () => {
+    keysOn();
     const api = mockReader(pack);
     const { user, router } = renderAt(PATH);
     await screen.findByRole("button", { name: "I've read this page" });
@@ -269,6 +270,7 @@ describe.each([
   });
 
   test("keys are ignored while typing in a box", async () => {
+    keysOn();
     const api = mockReader(pack, { alreadyRead: true });
     const { user, router } = renderAt(PATH);
     const c = await screen.findByRole("article", { name: /Dr P consultation/ });

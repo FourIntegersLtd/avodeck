@@ -9,7 +9,7 @@ import { axeViolations, renderAt } from "../../test/render";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetView } from "./viewer";
 import { CASE_ID, EXPERT_ACTIONS, theCase } from "./testData";
-import { mockReader, moreTools } from "./testing";
+import { keysOn, mockReader, moreTools } from "./testing";
 import { json, http, server } from "../../test/api";
 import "./index";
 
@@ -66,6 +66,7 @@ describe.each([
     });
 
     test("T turns right, Shift+T turns left and U undoes; not while typing", async () => {
+      keysOn();
       const api = mockReader(pack);
       const { user } = renderAt(PATH);
       await screen.findByRole("img", { name: "Page 118" });
@@ -89,6 +90,7 @@ describe.each([
     });
 
     test("the highlights and the word picker turn with the page, inside the same turned box", async () => {
+      keysOn();
       mockReader(pack, { alreadyRead: true });
       const { user } = renderAt(PATH);
       await screen.findByRole("article", { name: /Dr P consultation/ });
