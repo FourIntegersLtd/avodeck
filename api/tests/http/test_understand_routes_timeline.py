@@ -26,6 +26,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.core.packs import default_library
+from app.features.understand import services
 from app.features.understand.guidelines import in_force
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, FIXTURE, LAUNCH, Combo
@@ -463,3 +464,41 @@ async def test_launch_guidance_for_the_planted_consultation_date(client_for: Cli
     expected = in_force(case.pack.guidelines(), code, date(2024, 5, 15))
     assert expected is not None
     assert resp.json()["version_label"] == expected["version_label"]
+
+
+async def test_a_date_before_birth_or_after_today_is_not_placed_and_is_listed_to_check(
+    client_for: ClientFor, seed: Seed
+) -> None:
+    async def born(conn: Any, case_id: uuid.UUID) -> list[date]:
+        return [date(1960, 2, 1)]
+
+    case = Case(seed)
+    kind = _plain_lanes(case.pack)[0]["kinds"][0]
+    misread = case.fact(kind, date(1186, 3, 4), page=1)
+    ahead = case.fact(kind, date(2999, 1, 1), page=2)
+    good = case.fact(kind, date(2024, 5, 1), page=3)
+    on_birthday = case.fact(kind, date(1960, 2, 1), page=4)
+    client = await client_for(case.expert)
+    services.configure(
+        services.UnderstandServices(
+            kit=None, crypto=None, embedder=None, packs=default_library(), dates_of_birth=born
+        )
+    )
+    try:
+        body = (await client.get(f"/v1/cases/{case.id}/timeline")).json()
+        windowed = (
+            await client.get(f"/v1/cases/{case.id}/timeline", params={"from": "2024-01-01", "to": "2024-12-31"})
+        ).json()
+        ribbon = (await client.get(f"/v1/cases/{case.id}/timeline/overview")).json()
+    finally:
+        services.configure(None)
+    placed = {e["fact_id"] for lane in body["lanes"] for e in lane["events"]}
+    assert placed == {str(good), str(on_birthday)}
+    assert body["unplaced"] == []
+    assert [e["fact_id"] for e in body["doubtful"]] == [str(misread), str(ahead)]
+    assert [e["fact_id"] for e in windowed["doubtful"]] == [str(misread), str(ahead)]
+    assert {r["fact_id"] for r in body["chronology"]} == placed
+    span = {"first": "1960-02-01", "last": "2024-05-01"}
+    assert body["range"] == span
+    assert ribbon["range"] == span
+    assert sum(sum(lane["counts"]) for lane in ribbon["lanes"]) == 2
