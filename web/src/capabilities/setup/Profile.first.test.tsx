@@ -30,11 +30,11 @@ function openEmpty() {
   );
 }
 
-test("an empty profile shows 0 of 5, the saves note, a why line per card and Done for now", async () => {
+test("an empty profile shows 0 of 5, the note on saving, a why line per card and Done for now", async () => {
   openEmpty();
   const { container } = renderAt("/profile");
   expect(await screen.findByRole("img", { name: "0 of 5 parts done" })).toBeInTheDocument();
-  expect(screen.getByText("Everything saves as you type. You can stop and come back at any time.")).toBeInTheDocument();
+  expect(screen.getByText("Each part has its own save button. You can stop and come back at any time.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Done for now" })).toHaveAttribute("href", "/today");
   for (const name of ["About you", "Where you've practised", "Expert training", "Your report template", "Declaration and signature"]) {
     expect(screen.getByRole("region", { name })).toBeInTheDocument();
