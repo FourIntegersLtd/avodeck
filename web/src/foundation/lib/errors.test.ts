@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { ApiError } from "../platform-client";
-import { errorAction, errorMessage } from "./errors";
+import { errorAction, errorMessage, fieldErrors, invalidFields } from "./errors";
 import { registerScreen, resetScreens } from "./screens";
 
 test("already_confirmed and questions_locked each have their own words", () => {
@@ -76,4 +76,24 @@ test("no next step is offered for other codes, or before the screen is registere
   registerScreen("S21b", ({ caseId }) => `/cases/${caseId}/correct-report`);
   expect(errorAction(new ApiError(409, "file_too_large"), "c1")).toBeNull();
   expect(errorAction(new Error("boom"), "c1")).toBeNull();
+});
+
+test("a refused save names its fields, without the body or query prefix", () => {
+  expect(invalidFields(new ApiError(422, "invalid", { fields: ["body.label", "body.parties.0.name", "query.q"] }))).toEqual(["label", "parties.0.name", "q"]);
+  expect(invalidFields(new ApiError(422, "invalid", { field: "party_role" }))).toEqual(["party_role"]);
+  expect(invalidFields(new ApiError(409, "conflict", { fields: ["body.label"] }))).toEqual([]);
+  expect(invalidFields(new Error("boom"))).toEqual([]);
+});
+
+test("each refused field has a message and there is one line for beside the button", () => {
+  const found = fieldErrors(new ApiError(422, "invalid", { fields: ["body.label", "body.due_date"] }), { label: "errors.load" });
+  expect(found.fields).toEqual({ label: t("errors.load"), due_date: t("errors.field_invalid") });
+  expect(found.summary).toBe(t("errors.check_fields"));
+  expect(found.summary).not.toBe(t("errors.generic"));
+});
+
+test("without a field list the summary is the usual message, and nothing without an error", () => {
+  expect(fieldErrors(new ApiError(422, "invalid"))).toEqual({ fields: {}, summary: t("errors.generic") });
+  expect(fieldErrors(new ApiError(0, "network_error"))).toEqual({ fields: {}, summary: t("errors.network") });
+  expect(fieldErrors(null)).toEqual({ fields: {}, summary: null });
 });
