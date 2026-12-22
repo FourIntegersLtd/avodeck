@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { CASE_ID } from "./testData";
+import { CASE_ID, fact } from "./testData";
 import { keysOn, mockReader, moreTools } from "./testing";
 import { forgetView } from "./viewer";
 import "./index";
@@ -61,10 +61,9 @@ test("they are off while a box is being drawn or a menu is open", async () => {
 
 test("they are off while a dialog is open", async () => {
   keysOn();
-  const api = mockReader(launchPack, { alreadyRead: true });
+  const api = mockReader(launchPack, { alreadyRead: true, facts: [fact(1, { status: "verified" })] });
   const { user } = renderAt(PATH);
-  const c = await article();
-  await user.click(within(c).getByRole("button", { name: "Send to Points against" }));
+  await user.click(await screen.findByRole("button", { name: "Send to Points against" }));
   await screen.findByRole("dialog");
   await user.keyboard("1tr");
   await pause();
