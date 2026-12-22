@@ -630,14 +630,28 @@ async def bounded[T](
 
 
 class _SortReport:
-    """The highest count the sort step has put on its job row, and the lock that keeps the writes in order."""
+    """The highest count the sort step has put on its job row, when this run of it began, and the lock that keeps
+    the writes in order."""
 
     def __init__(self) -> None:
         self.done = 0
+        self.started = time.monotonic()
         self.lock = asyncio.Lock()
 
 
 _sort_reports: weakref.WeakKeyDictionary[Any, _SortReport] = weakref.WeakKeyDictionary()
+
+
+def _start_sort_clock(ctx: JobContext) -> None:
+    """The time left is measured from here: a resumed job measures only the pages it reads now."""
+    _sort_reports[ctx] = _SortReport()
+
+
+def _seconds_left(report: _SortReport, total: int) -> int | None:
+    """At the rate measured so far; nothing to say before the first page or after the last."""
+    if not 0 < report.done < total:
+        return None
+    return round((time.monotonic() - report.started) / report.done * (total - report.done))
 
 
 async def _report_batch(ctx: JobContext, scope: BatchScope | None, done: int, total: int) -> None:
@@ -652,7 +666,12 @@ async def _report_batch(ctx: JobContext, scope: BatchScope | None, done: int, to
                 return
             report.done = done
             await ctx.progress(
-                min(55, 40 + 15 * done // total), step="sort", step_done=done, step_total=total, monotone=True
+                min(55, 40 + 15 * done // total),
+                eta_seconds=_seconds_left(report, total),
+                step="sort",
+                step_done=done,
+                step_total=total,
+                monotone=True,
             )
     else:
         await _tick(ctx, scope)
@@ -1359,6 +1378,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
 
     second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
     writes = asyncio.Lock()
+    if scope is None:
+        _start_sort_clock(ctx)
     try:
         await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
