@@ -179,6 +179,30 @@ describe.each([
     expect(await axeViolations(container)).toEqual([]);
   });
 
+  test("shows the entries that are ready and names the pages still waiting (U-005)", async () => {
+    mockReader(pack);
+    mockTranscript("idle", [entry(1)], [], [], { waiting_for: "pipeline", pipeline_running: false, extracted_pages: 1, total_pages: 3, waiting_pages: [2, 3], can_prepare: true });
+    const { user, container } = renderAt(PATH);
+    expect(await screen.findByLabelText("Entry on page 11")).toBeVisible();
+    expect(screen.getByText("Not in this list yet: pages 2 and 3. They join it when Avodeck has read them.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more entries" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download a copy" }));
+    expect(screen.getByRole("menuitem", { name: "Download as Word" })).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("a long list of waiting pages is cut short and counted, and more ready entries can be asked for", async () => {
+    mockReader(pack);
+    const many = Array.from({ length: 60 }, (_, i) => entry(i + 1));
+    mockTranscript("preparing", many, [], [], { waiting_for: "entries", waiting_pages: Array.from({ length: 30 }, (_, i) => i + 101), total_pages: 90, extracted_pages: 90, prepared_pages: 60 });
+    const { user } = renderAt(PATH);
+    expect(await screen.findByText("Not in this list yet: 30 pages, starting with pages 101, 102, 103, 104, 105, 106, 107 and 108. They join it when Avodeck has read them.")).toBeVisible();
+    expect(screen.getAllByLabelText(/^Entry on page /)).toHaveLength(50);
+    await user.click(screen.getByRole("button", { name: "Show more entries" }));
+    await waitFor(() => expect(screen.getAllByLabelText(/^Entry on page /)).toHaveLength(60));
+  });
+
   test("says the record is being prepared and offers no download yet", async () => {
     mockReader(pack);
     mockTranscript("preparing", []);
