@@ -29,11 +29,13 @@ const DOCS = [
   doc(4, "other", "witness.pdf", 22, 1717, "Uploaded by you", "2026-10-02"),
 ] as unknown as Schemas["BundleSummary"]["documents"];
 
-function mock(pack: Schemas["CasePack"], opts: { empty?: boolean; stage?: string; read?: number; total?: number; questions?: number } = {}) {
+function mock(pack: Schemas["CasePack"], opts: { empty?: boolean; stage?: string; carryOn?: { step: string; screens: string[] }; read?: number; total?: number; questions?: number } = {}) {
   signedIn({ pack });
   const steps = pack.workflow_steps as Array<{ key: string }>;
   server.use(
-    http.get(`/v1/cases/${CASE_ID}`, () => json({ ...theCase(), stage: opts.stage ?? steps[1]!.key })),
+    http.get(`/v1/cases/${CASE_ID}`, () =>
+      json({ ...theCase(), stage: opts.stage ?? steps[1]!.key, carry_on: opts.carryOn ?? { step: steps[1]!.key, screens: (steps[1] as { screens?: string[] }).screens ?? [] } }),
+    ),
     http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => json(summary(pack, { documents: opts.empty ? [] : DOCS, ...(opts.empty ? { pages: 0 } : {}), duplicates: 38, unreadable: 6 }))),
     http.get(`/v1/cases/${CASE_ID}/progress`, () => json({ read: opts.read ?? 412, total: opts.total ?? 1742, seconds_left: 0 })),
     http.get(`/v1/cases/${CASE_ID}/steps/progress`, () => json({ steps: [{ key: steps[1]!.key, done: 412, total: 1742, percent: 24 }] })),
@@ -109,6 +111,31 @@ describe.each([
       expect(main[0]).toHaveTextContent("Carry on reading from page 413");
       expect(main[0]).toHaveAttribute("href", `/cases/${CASE_ID}/read/413`);
     }
+  });
+
+  test("Carry on goes where the server says, not where the stage would", async () => {
+    registerScreen("close", ({ caseId }) => `/cases/${caseId}/close`);
+    mock(pack, { carryOn: { step: steps[2]!.key, screens: ["close"] } });
+    renderAt(PATH);
+    const card = await screen.findByRole("region", { name: "Where you are" });
+    expect(await within(card).findByRole("link", { name: /Carry on/ })).toHaveAttribute("href", `/cases/${CASE_ID}/close`);
+  });
+
+  test("a step is ticked only when it is finished, not because it comes before this one", async () => {
+    mock(pack, { stage: steps[2]!.key });
+    renderAt(PATH);
+    const card = await screen.findByRole("region", { name: "Where you are" });
+    const items = within(card).getAllByRole("listitem");
+    await waitFor(() => expect(items[1]).toHaveTextContent("24%"));
+    expect(items[0]!.querySelector(".pl-home__dot")).not.toBeNull();
+    expect(items[1]!.querySelector(".pl-home__dot")).not.toBeNull();
+  });
+
+  test("a file with no details says 'Not given' once", async () => {
+    mock(pack);
+    renderAt(PATH);
+    const file = (await screen.findByText("hospital.pdf")).closest("li")!;
+    expect(within(file).getAllByText("Not given")).toHaveLength(1);
   });
 
   test("About the case shows the due date, questions, copies set aside and pages we couldn't read", async () => {

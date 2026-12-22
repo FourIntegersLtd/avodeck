@@ -168,8 +168,7 @@ describe.each([
       }),
     );
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "More" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Stop preparing" }));
+    await user.click(await screen.findByRole("button", { name: "Stop preparing" }));
     expect(await screen.findByText("Preparing has stopped. Your files are kept.")).toBeVisible();
     expect(cancelled).toBe(1);
     expect(screen.getByRole("button", { name: "Start preparing" })).toBeVisible();
@@ -180,7 +179,7 @@ describe.each([
     mockCase(pack, { item: theCase({ allowed_actions: VIEWER_ACTIONS }) });
     renderAt(PATH);
     await screen.findByText("Splitting into pages");
-    expect(screen.queryByRole("menuitem", { name: "Stop preparing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop preparing" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start preparing" })).toBeNull();
   });
 
@@ -312,13 +311,13 @@ describe.each([
     expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible();
   });
 
-  test("the step being done shows its own count, and Stop sits in the More menu", async () => {
+  test("the step being done shows its own count, and Stop is a quiet button", async () => {
     mockCase(pack, { job: processingJob({ step_done: 840, step_total: 1268 }) });
-    const { user } = renderAt(PATH);
+    renderAt(PATH);
     expect(await screen.findByText("840 of 1,268")).toBeVisible();
     expect(screen.getByText(/1 voice recording was kept as it is/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "More" }));
-    expect(screen.getByRole("menuitem", { name: "Stop preparing" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Stop preparing" })).toHaveClass("av-button--quiet");
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
   });
 
   test("shows the picture, a count beside each finished step, and a lock on the note about original files", async () => {
@@ -330,6 +329,40 @@ describe.each([
     expect(within(stepRow("Setting aside copies of the same page")).queryByText("120")).toBeNull();
     expect(screen.getByText("Your original files are kept exactly as you sent them.").querySelector("svg")).not.toBeNull();
     expect(container.querySelector(".pl-preparing")).not.toBeNull();
+  });
+});
+
+describe("Preparing, one count for everything (U-057)", () => {
+  const unnumbered = () =>
+    server.use(
+      http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () =>
+        json(summary(launchPack, { pages: 0, documents: [{ id: "d0", kind: "records", filename: "f.pdf", pages: null, first_page_no: null, last_page_no: null, received_on: null, obtained_how: null, bundle_version: 1 }] as unknown as Schemas["BundleSummary"]["documents"], quarantine_suggestions: [], foreign_language: [] })),
+      ),
+    );
+
+  test("before pages are numbered it counts the files, never '0 pages'", async () => {
+    mockCase(launchPack, { job: processingJob({ step: "split", eta_seconds: null }) });
+    unnumbered();
+    renderAt(PATH);
+    expect(await screen.findByText("1 file.")).toBeVisible();
+    expect(screen.queryByText(/0 pages/)).toBeNull();
+  });
+
+  test("the pages the job is counting are the pages shown, and the bar draws the same figure", async () => {
+    mockCase(launchPack, { job: processingJob({ step: "ocr", pct: 42, eta_seconds: null, step_done: 6, step_total: 39 }) });
+    unnumbered();
+    renderAt(PATH);
+    expect(await screen.findByText("39 pages from 1 file.")).toBeVisible();
+    const bar = within(stepRow("Reading every page")).getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "6");
+    expect(bar).toHaveAttribute("aria-valuemax", "39");
+  });
+
+  test("the picture carries no tick while the work is still running", async () => {
+    mockCase(launchPack);
+    const { container } = renderAt(PATH);
+    await screen.findByRole("img", { name: "Pages being sorted" });
+    expect(container.querySelector(".pl-picture__tick")).toBeNull();
   });
 });
 

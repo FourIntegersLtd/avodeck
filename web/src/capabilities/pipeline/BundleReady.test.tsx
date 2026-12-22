@@ -255,6 +255,45 @@ describe.each([
     expect(await screen.findByText("Delivery 2: pages 1,232 to 1,271")).toBeVisible();
   });
 
+  test("a delivery with no numbered pages never says pages 0 to 0", async () => {
+    mock(pack, {
+      summary: {
+        versions: [
+          { bundle_version: 1, documents: 2, pages: 1231, first_page_no: 1, last_page_no: 1231, added_at: "2026-10-02T09:00:00Z" },
+          { bundle_version: 2, documents: 1, pages: 0, first_page_no: null, last_page_no: null, added_at: "2026-10-09T09:00:00Z" },
+        ],
+      },
+    });
+    renderAt(PATH);
+    expect(await screen.findByText("Delivery 2: no pages numbered yet")).toBeVisible();
+    expect(screen.queryByText(/pages 0 to 0/)).toBeNull();
+  });
+
+  test("asking comes after the list of what is missing", async () => {
+    mock(pack);
+    renderAt(PATH);
+    const missing = card(await screen.findByText("2 things look missing"));
+    const ask = within(missing).getByRole("link", { name: words.askLabel });
+    const last = within(missing).getByText("Practice task list after January");
+    expect(last.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("Add opens the boxes with the first one ready to type in", async () => {
+    const bare = documents().map((d) => ({ ...d, received_on: null, obtained_how: null })) as unknown as Schemas["BundleSummary"]["documents"];
+    mock(pack, { item: theCase({ allowed_actions: [...VIEWER_ACTIONS, "case.upload"] }), summary: { documents: bare } });
+    const { user } = renderAt(PATH);
+    const table = await screen.findByRole("table");
+    await user.click(within(table).getAllByRole("button", { name: /^Add details for/ })[0]!);
+    expect(screen.getByLabelText("Date received")).toHaveFocus();
+  });
+
+  test("every band of the stack says what its number counts", async () => {
+    mock(pack, { summary: { by_source: [{ source_type: sources[0] ? (sources[0] as { key: string }).key : null, pages: 1200 }, { source_type: null, pages: 1 }] } });
+    renderAt(PATH);
+    const stack = await screen.findByRole("img", { name: "Where the pages came from" });
+    expect(stack).toHaveTextContent("1 page");
+  });
+
   test("Start reading is the one main action", async () => {
     mock(pack);
     renderAt(PATH);
