@@ -64,13 +64,11 @@ test("they are off while a dialog is open", async () => {
   const api = mockReader(launchPack, { alreadyRead: true });
   const { user } = renderAt(PATH);
   const c = await article();
-  await user.click(within(c).getByRole("button", { name: "Correct" }));
-  await waitFor(() => expect(api.verifies).toHaveLength(1));
-  await user.click(within(await article()).getByRole("button", { name: "Send to Points against" }));
+  await user.click(within(c).getByRole("button", { name: "Send to Points against" }));
   await screen.findByRole("dialog");
   await user.keyboard("1tr");
   await pause();
-  expect(api.verifies).toHaveLength(1);
+  expect(api.verifies).toHaveLength(0);
   expect(api.turns).toHaveLength(0);
 });
 
