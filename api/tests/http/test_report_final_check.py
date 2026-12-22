@@ -537,3 +537,64 @@ async def test_a_failed_run_lists_the_failures_and_is_not_ready(
     assert {r["key"] for r in run["failed"]} == {"dates_cited", "all_pages_read", "findings_decided"}
     assert run["failed_count"] == 3 and run["ready"] is False
     assert all(r["outcome"] == "passed" for r in run["passed_checks"])
+
+
+@pytest.mark.usefixtures("model")
+async def test_check_my_report_builds_the_draft_first_when_there_is_none_or_it_is_out_of_date(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads)
+    client = await client_for(world.expert)
+
+    async def check_my_report() -> Any:
+        queued = await client.post(world.url("report/final-check?build=true"))
+        assert queued.status_code == 202, queued.text
+        job = queued.json()["job_id"]
+        await final_check(JobContext(worker_db, uuid.UUID(job), world.case, "final_check", 1))
+        async with worker_db.job(world.case) as conn:
+            await conn.execute("update app.jobs set status = 'running' where id = %s", (job,))
+            await conn.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (job,))
+        return (await client.get(world.url("report/final-check/latest"))).json()
+
+    def versions() -> int:
+        row = admin.execute("select count(*) from app.report_versions where case_id = %s", (world.case,)).fetchone()
+        assert row is not None
+        return int(row[0])
+
+    first = await check_my_report()
+    assert versions() == 1 and failed(first) == {} and first["current"] is True
+
+    await save_opinion(aconn, world.case, world.question, CLEAN + " Then reviewed.", ready_refs(world))
+    admin.execute("update app.opinions set updated_at = now() + interval '1 second' where case_id = %s", (world.case,))
+    again = await check_my_report()
+    assert versions() == 2 and "draft_current" not in failed(again) and again["current"] is True
+
+
+@pytest.mark.usefixtures("model")
+async def test_an_uncited_date_in_an_opinion_names_the_sentence_to_open(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads)
+    await save_opinion(aconn, world.case, world.question, "Seen. The result was filed on 19 February 2024.", [])
+    opinion = admin.execute("select id from app.opinions where question_id = %s", (world.question,)).fetchone()
+    assert opinion is not None
+    admin.execute(
+        "insert into app.lint_issues (case_id, opinion_id, opinion_version, sentence_index, type, words, source)"
+        " values (%s, %s, 1, 1, 'uncited_fact', %s, 'regex')",
+        (world.case, opinion[0], b"x"),
+    )
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+    assert failed(run)["dates_cited"]["fix"] == {"screen": "S15", "item": str(world.question), "sentence": 1}
