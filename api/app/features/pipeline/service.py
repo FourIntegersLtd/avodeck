@@ -1230,7 +1230,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if askable:
             asked = True
             answers = await ask_pages(askable)
-        for page_id, page_no in batch:
+        async def finish_page(item: tuple[uuid.UUID, int]) -> None:
+            nonlocal done
+            page_id, page_no = item
             loaded_page = loaded[page_id]
             stored, size_, latest, texts = (
                 loaded_page.stored,
@@ -1284,7 +1286,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             )
             if reason in ("no_facts", "low_coverage") or thin_entries:  # little to show: ask once more, on its own
                 again_text = extract.batch_text([(page_no, loaded_page.text)])
-                again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                async with second_asks:
+                    again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
                     again_result = extract.sort_facts(again, texts, struck)
@@ -1319,9 +1322,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         date_basis=basis,
                     )
                 )
-            async with ctx.transaction() as conn:
+            async with writes, ctx.transaction() as conn:
                 if scope is not None and not await _may_write(conn, scope, page_id):
-                    continue  # the page was set aside meanwhile: write nothing (F64)
+                    return  # the page was set aside meanwhile: write nothing (F64)
                 sealed = None
                 if output is not None:
                     first = await _first_answer(conn, services, ctx.case_id, page_id)
@@ -1348,9 +1351,14 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     refusal_codes=refusal_codes,
                 )
             done += 1
+
+        # Pages with little to show are asked again alongside each other; their writes still go one at a time.
+        await bounded(list(batch), finish_page, _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
         await _report_batch(ctx, scope, done, len(waiting))
 
+    second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
+    writes = asyncio.Lock()
     try:
         await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
