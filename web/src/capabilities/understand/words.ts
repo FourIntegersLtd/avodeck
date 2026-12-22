@@ -23,6 +23,8 @@ const WORDS = {
   "timeline.blind_read_hint": "Suggestions on pages you have not read yet stay off this view until you mark those pages as read.",
   "timeline.undated_banner": "{{count}} entries have no confirmed date yet, so they cannot sit on the calendar. Open the pages in Read and check the date on each fact.",
   "timeline.undated_banner_link": "Go to Read",
+  "timeline.doubtful": "Dates we weren't sure of",
+  "timeline.doubtful_hint": "These dates are before the date of birth or after today, so they are not on the timeline. Check each one against its page.",
   "timeline.view.board": "Board",
   "timeline.view.list": "List",
   "timeline.window.custom": "Choose dates",

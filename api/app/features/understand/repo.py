@@ -95,6 +95,9 @@ class Filters:
     question_id: uuid.UUID | None = None
     only: str | None = None
     as_seen_on: date | None = None
+    bounds: tuple[date, date] | None = None
+    """Leave out entries dated outside these days (undated entries stay); with `outside`, only those."""
+    outside: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,13 @@ def chrono_key(fact: SeenFact) -> tuple[date, int, date, uuid.UUID]:
 def _where(case_id: uuid.UUID, f: Filters, after: After | None) -> tuple[list[str], list[Any]]:
     where: list[str] = []
     args: list[Any] = []
+    if f.bounds is not None:
+        where.append(
+            "(s.event_date < %s or s.event_date > %s)"
+            if f.outside
+            else "(s.event_date is null or s.event_date between %s and %s)"
+        )
+        args += f.bounds
     if f.since is not None:
         where.append("s.event_date >= %s")
         args.append(f.since)
@@ -191,19 +201,27 @@ class Totals:
     total: int
     first: date | None
     last: date | None
+    doubtful: int = 0
 
 
-async def totals(request: Request, conn: AsyncConnection, case_id: uuid.UUID) -> Totals:
+async def totals(
+    request: Request, conn: AsyncConnection, case_id: uuid.UUID, bounds: tuple[date, date] | None = None
+) -> Totals:
+    """With `bounds`, the span of dates leaves out entries dated outside them."""
     read = await read_pages(request, conn, case_id)
     sql = (
         "select count(*) filter (where s.status in ('verified', 'edited')),"
         " count(*) filter (where s.status not in ('verified', 'edited')),"
         f" count(*) filter (where {_FLAGGED}),"
         f" count(*) filter (where not {_LINKED})),"
-        " count(*) filter (where s.event_date is null), count(*), min(s.event_date), max(s.event_date)"
+        " count(*) filter (where s.event_date is null), count(*),"
+        " min(s.event_date) filter (where s.event_date between %s and %s),"
+        " max(s.event_date) filter (where s.event_date between %s and %s),"
+        " count(*) filter (where s.event_date < %s or s.event_date > %s)"
         f" from ({_BASE}) s"
     )
-    cur = await conn.execute(sql, [case_id, case_id, list(read)])
+    earliest, latest = bounds or (date.min, date.max)
+    cur = await conn.execute(sql, [case_id, earliest, latest, earliest, latest, earliest, latest, case_id, list(read)])
     row = await cur.fetchone()
     assert row is not None
     return Totals(*row)

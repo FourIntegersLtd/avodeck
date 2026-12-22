@@ -20,7 +20,7 @@ from app.core.auth.access import CaseAccess, require_case_access
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.packs import MergedPack
-from app.features.understand import availability, gaps, guidelines, overview, repo, series
+from app.features.understand import availability, gaps, guidelines, overview, repo, series, services
 from app.features.understand.common import case_pack
 from app.features.understand.lanes import arrange, subtitle
 from app.features.understand.router import router
@@ -73,12 +73,14 @@ async def _gaps(
     pack: MergedPack,
     shown: list[repo.SeenFact],
     as_seen_on: date | None,
+    bounds: tuple[date, date],
 ) -> list[Gap]:
     """Gaps for the open things to look at; the whole dated record is read only when there is one."""
     found = await gaps.open_findings(conn, case_id)
     if not found:
         return []
-    arrived = await repo.visible_facts(request, conn, case_id, repo.Filters(as_seen_on=as_seen_on), dated_only=True)
+    within = repo.Filters(as_seen_on=as_seen_on, bounds=bounds)
+    arrived = await repo.visible_facts(request, conn, case_id, within, dated_only=True)
     return await gaps.assemble(conn, case_id, pack, found, shown, arrived)
 
 
@@ -111,7 +113,8 @@ async def timeline(
     after = _decode(cursor) if cursor else None
     if limit is None and after is not None:
         limit = PAGE_AFTER_CURSOR
-    filters = repo.Filters(since, until, status, question_id, only, as_seen_on)
+    bounds = await services.date_bounds(conn, case_id)
+    filters = repo.Filters(since, until, status, question_id, only, as_seen_on, bounds)
     facts = await repo.visible_facts(
         request, conn, case_id, filters, limit=None if limit is None else limit + 1, after=after
     )
@@ -121,8 +124,13 @@ async def timeline(
         next_cursor = _encode(repo.chrono_key(facts[-1]))
     if limit is not None:  # lanes list their entries by the date the record shows, undated last
         facts.sort(key=lambda f: (f.event_date is None, f.event_date or date.min, f.page_no, f.fact_id))
-    totals = await repo.totals(request, conn, case_id)
-    links = await repo.linked_questions(conn, case_id, [f.fact_id for f in facts])
+    totals = await repo.totals(request, conn, case_id, bounds)
+    # listed to be checked whatever the date window: a misread date falls outside every sensible one
+    doubtful = []
+    if totals.doubtful:
+        only_these = repo.Filters(None, None, status, question_id, only, as_seen_on, bounds, outside=True)
+        doubtful = await repo.visible_facts(request, conn, case_id, only_these)
+    links = await repo.linked_questions(conn, case_id, [f.fact_id for f in [*facts, *doubtful]])
     flagged = await repo.flagged_facts(conn, case_id)
 
     arriving = pack.arriving_kinds()
@@ -213,8 +221,9 @@ async def timeline(
             )
             for key, got in placed
         ],
-        gaps=await _gaps(request, conn, case_id, pack, kept, as_seen_on),
+        gaps=await _gaps(request, conn, case_id, pack, kept, as_seen_on, bounds),
         unplaced=[event(f) for f in unplaced],
+        doubtful=[event(f) for f in doubtful],
         guidance_changed=await guidelines.changed(conn, case_id, pack.guidelines()),
         next_cursor=next_cursor,
     )

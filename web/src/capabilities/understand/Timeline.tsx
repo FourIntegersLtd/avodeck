@@ -9,6 +9,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
 import { chronologyEntries } from "./chronologyEntries";
+import { DoubtfulDates } from "./DoubtfulDates";
 import { casePath, GuidanceChanged } from "./shared";
 import { splitForTrack, TimelineBoard } from "./TimelineBoard";
 import { TimelineChronology } from "./TimelineChronology";
@@ -30,6 +31,7 @@ const SPLIT_MAX = 85;
 
 
 type Event = Schemas["Event"];
+type Doubtful = { doubtful?: Event[] }; // until regenerated
 type ViewMode = "board" | "list";
 type WindowPreset = "period" | "whole" | "last_two" | "custom";
 
@@ -107,7 +109,8 @@ export function Timeline() {
   const updating = found.loading && !!data;
   const order = useMemo(() => (data ? chronologyEntries(data) : []), [data]);
   const entryId = params.get("entry");
-  const current = entryId ? order.find((e) => e.fact_id === entryId) ?? null : null;
+  const doubtful = (data as Doubtful | undefined)?.doubtful ?? [];
+  const current = entryId ? (order.find((e) => e.fact_id === entryId) ?? doubtful.find((e) => e.fact_id === entryId) ?? null) : null;
   const panelHere = current && here.some((e) => e.fact_id === current.fact_id) ? here : current ? [current] : [];
 
   const open = useCallback(
@@ -293,6 +296,7 @@ export function Timeline() {
                 <TimelineFooter caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
               </>
             )}
+            <DoubtfulDates entries={doubtful} onOpen={open} />
           </div>
           <SplitDivider areaRef={surfaceRef} value={splitPct} min={SPLIT_MIN} max={SPLIT_MAX} label={w("timeline.resize_split")} onChange={setSplitPct} />
           {current ? <TimelineInspector caseId={caseId} current={current} here={panelHere} order={order} numbers={numbers} onSelect={select} onClose={close} /> : <TimelineInspectorEmpty />}

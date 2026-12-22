@@ -103,6 +103,8 @@ class Gap(BaseModel):
 class Timeline(BaseModel):
     lanes: list[Lane]
     unplaced: list[Event]
+    doubtful: list[Event] = []
+    """Dated before the subject was born or after today: in no lane, listed for the expert to check."""
     sources: list[TimelineSource] = []
     counts: TimelineCounts | None = None
     range: Range | None = None
