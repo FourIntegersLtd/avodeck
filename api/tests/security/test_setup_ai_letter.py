@@ -733,7 +733,7 @@ async def test_I_a_wrong_but_listed_kind_is_a_suggestion_flagged_to_the_expert_a
     steered, plain_one = got["questions"]
     assert steered["kind"] == OUTSIDE and steered["outside_expertise"] is True and steered["status"] == "suggested"
     assert plain_one["kind"] == KINDS[0] and plain_one["outside_expertise"] is False  # control
-    assert "setup.questions.warning.outside_expertise" in got["warnings"]  # the expert is told on the screen
+    assert "setup.questions.warning.outside_expertise_pack" in got["warnings"]  # the expert is told on the screen
     fixed = await h.client.patch(
         url(world, f"questions/{steered['id']}"),
         json={"kind": KINDS[0], "outside_expertise": False},
