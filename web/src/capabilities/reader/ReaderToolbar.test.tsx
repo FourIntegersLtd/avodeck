@@ -55,7 +55,7 @@ describe.each([
     const panel = screen.getByRole("menu", { name: "More" });
     expect(within(panel).getByRole("group", { name: "Turning" })).toBeVisible();
     for (const name of ["Turn page", "Clip", "Turn left", "Upside down", "Undo turn", "Fit to width", "Whole page", "Make it clearer…", "Two pages side by side", "Clearer copy"]) {
-      expect(within(panel).getByRole(["Fit to width", "Whole page", "Two pages side by side"].includes(name) ? "menuitemcheckbox" : "menuitem", { name })).toBeVisible();
+      expect(within(panel).getByRole(["Fit to width", "Whole page", "Two pages side by side", "Clip"].includes(name) ? "menuitemcheckbox" : "menuitem", { name })).toBeVisible();
     }
     expect(within(panel).getByRole("menuitem", { name: "This is not this patient's page…" })).toBeVisible();
     expect(within(panel).queryByRole("button", { name: "Full screen" })).not.toBeInTheDocument();
