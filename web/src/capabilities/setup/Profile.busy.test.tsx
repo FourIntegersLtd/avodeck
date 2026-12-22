@@ -1,6 +1,6 @@
 // S02: every action shows it is working and ignores a second click while it runs.
-import { fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, test, vi } from "vitest";
+import { fireEvent, screen, within, waitFor } from "@testing-library/react";
+import { expect, afterEach, beforeEach, test, vi } from "vitest";
 import { http, HttpResponse, json, server, signedIn } from "../../test/api";
 import { me } from "../../test/fixtures";
 import { renderAt } from "../../test/render";

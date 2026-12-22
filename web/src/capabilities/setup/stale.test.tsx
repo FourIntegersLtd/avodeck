@@ -72,7 +72,7 @@ test("a role: keep the saved version drops mine and shows the saved one", async 
   const { user } = renderAt("/profile");
   const roles = await screen.findByRole("region", { name: "Where you've practised" });
   await user.click(within(roles).getByRole("button", { name: "Edit Partner" }));
-  const title = within(roles).getByLabelText("Role");
+  const title = within(roles).getByLabelText("Your role");
   await user.clear(title);
   await user.type(title, "Senior partner");
   await user.click(within(roles).getByRole("button", { name: "Save this role" }));
@@ -99,7 +99,7 @@ test("a role: keep mine sends it again with the latest version", async () => {
   const { user } = renderAt("/profile");
   const roles = await screen.findByRole("region", { name: "Where you've practised" });
   await user.click(within(roles).getByRole("button", { name: "Edit Partner" }));
-  const title = within(roles).getByLabelText("Role");
+  const title = within(roles).getByLabelText("Your role");
   await user.clear(title);
   await user.type(title, "Senior partner");
   await user.click(within(roles).getByRole("button", { name: "Save this role" }));
