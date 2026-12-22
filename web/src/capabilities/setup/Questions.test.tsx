@@ -37,7 +37,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     const options = within(kinds).getAllByRole("option").map((o) => o.textContent);
     expect(options).toHaveLength(casePack(run).question_types.length);
     expect(screen.getByRole("article", { name: "Assumption 1" })).toBeInTheDocument();
-    expect(screen.getByText("0 of 2 confirmed")).toBeInTheDocument();
+    expect(screen.getByText("0 of 2 questions and assumptions confirmed")).toBeInTheDocument();
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
     expect(await axeViolations(container)).toEqual([]);
   });
@@ -75,7 +75,7 @@ test("changing the wording keeps the letter's own words on show", async () => {
   const { user } = renderAt(`/cases/${CASE_A}/questions`);
   const card = await screen.findByRole("article", { name: "Question 1" });
   await user.click(within(card).getByRole("button", { name: "Edit wording" }));
-  const box = within(card).getByLabelText("Your wording");
+  const box = within(card).getByLabelText("Write it in your own words");
   await user.clear(box);
   await user.type(box, "Were the February results acted on?");
   await user.click(within(card).getByRole("button", { name: "Save the wording" }));
@@ -162,7 +162,7 @@ test("confirm questions stays off until every question and assumption is confirm
   const { user } = renderAt(`/cases/${CASE_A}/questions`);
   const button = await screen.findByRole("button", { name: "Confirm questions" });
   expect(button).toBeDisabled();
-  expect(screen.getByText(/Confirm the last 2 to continue/)).toBeInTheDocument();
+  expect(screen.getByText(/Confirm all 2 to continue/)).toBeInTheDocument();
   server.use(
     http.patch("/v1/cases/:caseId/questions/:id", () => {
       const next = question({ status: "confirmed", version: 2 });
@@ -260,4 +260,24 @@ test("the add button is hidden when locked", async () => {
   renderAt(`/cases/${CASE_A}/questions`);
   await screen.findByRole("article", { name: "Question 1" });
   expect(screen.queryByRole("button", { name: "Add a question we missed" })).not.toBeInTheDocument();
+});
+
+test("the warning says who marked a question as maybe outside your expertise", async () => {
+  asked("launch", { warnings: ["setup.questions.warning.outside_expertise_pack"] });
+  renderAt(`/cases/${CASE_A}/questions`);
+  expect(await screen.findByText("We've marked a question as maybe outside your expertise. Please check it. If it is, let whoever instructed you know.")).toBeInTheDocument();
+});
+
+test("when the letter was read but the questions were not found, it says that and offers to try again", async () => {
+  asked("launch", { read_failed: true, warnings: ["setup.questions.warning.questions_failed"] });
+  renderAt(`/cases/${CASE_A}/questions`);
+  expect(await screen.findByText("We read the letter but couldn't pick out your questions. Please try again.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Read the letter again" })).toBeInTheDocument();
+});
+
+test("Continue stays on the right, where the confirm button was", async () => {
+  asked("launch", { locked: true, questions: [question({ status: "confirmed" })], assumptions: [] });
+  renderAt(`/cases/${CASE_A}/questions`);
+  const link = await screen.findByRole("link", { name: "Continue" });
+  expect(link.previousElementSibling).not.toBeNull();
 });

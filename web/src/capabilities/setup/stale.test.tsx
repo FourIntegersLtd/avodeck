@@ -154,7 +154,7 @@ test("a question's wording: the choice shows both and keep mine sends the latest
   const { user } = renderAt(`/cases/${CASE_A}/questions`);
   const card = await screen.findByRole("article", { name: "Question 1" });
   await user.click(within(card).getByRole("button", { name: "Edit wording" }));
-  const box = within(card).getByLabelText("Your wording");
+  const box = within(card).getByLabelText("Write it in your own words");
   await user.clear(box);
   await user.type(box, "My wording");
   await user.click(within(card).getByRole("button", { name: "Save the wording" }));

@@ -54,6 +54,6 @@ test("S06 What you've been asked", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "What you've been asked" })).toBeVisible();
   await expect(page.getByRole("article", { name: "Question 2" }).getByText("The letter says:")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Draft a note to the / })).toBeVisible();
-  await expect(page.getByText("1 of 3 confirmed")).toBeVisible();
+  await expect(page.getByText("1 of 3 questions and assumptions confirmed")).toBeVisible();
   await expectAccessible(page);
 });

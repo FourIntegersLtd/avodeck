@@ -218,7 +218,8 @@ async def test_the_letter_gives_four_questions_and_one_assumption_in_its_own_wor
     assert all(q["source_instruction_version_id"] == added["id"] for q in got["questions"])
     assert all(q["source"] == "letter" for q in got["questions"])
     assert all(isinstance(q["page"], int) and q["page"] >= 1 for q in got["questions"])
-    assert "setup.questions.warning.outside_expertise" in got["warnings"]
+    assert "setup.questions.warning.outside_expertise_pack" in got["warnings"]
+    assert "setup.questions.warning.outside_expertise" not in got["warnings"]
 
 
 async def test_identifiers_are_out_before_the_model_sees_the_letter(
@@ -526,6 +527,8 @@ async def test_a_question_outside_expertise_keeps_only_the_packs_answer_parts(
     marked = await client.patch(path, json={"outside_expertise": True}, headers={"if-match": f'"{q["version"]}"'})
     assert marked.status_code == 200, marked.status_code
     assert marked.json()["outside_expertise_source"] == "expert"
+    warnings = (await client.get(url(world, "questions"))).json()["warnings"]
+    assert "setup.questions.warning.outside_expertise" in warnings
     assert marked.json()["answer_parts"] == flagged[0]["answer_parts"]
     cleared = await client.patch(path, json={"outside_expertise": False}, headers={"if-match": marked.headers["etag"]})
     assert cleared.json()["outside_expertise_source"] is None and cleared.json()["answer_parts"] is None

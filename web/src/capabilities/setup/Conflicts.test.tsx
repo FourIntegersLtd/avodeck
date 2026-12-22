@@ -6,7 +6,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { casePack, inCase, launchWords, note, type PackRun } from "./testing";
+import { inCase, launchWords, note, type PackRun } from "./testing";
 
 type State = {
   questions: Array<{ key: string; text: string; detail_required: boolean; answer: "yes" | "no" | null; detail: string | null }>;
@@ -44,7 +44,7 @@ function conflicts(run: PackRun, over: Partial<State> = {}) {
 }
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
-  test("asks each question with yes or no, warns about coverage, shows your balance, and passes axe", async () => {
+  test("asks each question with yes or no, warns about coverage, leaves the balance to the profile, and passes axe", async () => {
     conflicts(run);
     const { container } = renderAt(`/cases/${CASE_A}/conflicts`);
     expect(await screen.findByRole("heading", { level: 1, name: "A quick check before you start" })).toBeInTheDocument();
@@ -52,9 +52,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     expect(within(first).getByRole("radio", { name: "Yes" })).toBeInTheDocument();
     expect(within(first).getByRole("radio", { name: "No" })).toBeInTheDocument();
     expect(screen.getByText("The roles in your profile cover only part of the time this case is about. Please check you worked in this kind of setting then.")).toBeInTheDocument();
-    const balance = screen.getByRole("region", { name: "Your balance over the last 12 months" });
-    const other = casePack(run).party_roles.find((r) => r.key === "other_side")!.label!;
-    expect(await within(balance).findByText(`for the ${other}`)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Your balance over the last 12 months" })).toBeNull();
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
     expect(await axeViolations(container)).toEqual([]);
   });
