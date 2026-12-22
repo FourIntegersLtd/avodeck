@@ -33,7 +33,8 @@ export function NotThisPatient() {
   const [error, setError] = useState<string | null>(null);
   const [lookup, setLookup] = useState<string | null>(null);
   const decides = can(item, "fact.verify");
-  const name = item.label;
+  // The pack's word for the person the case is about. The case's label is private to the expert, not a name.
+  const subject = (pack.vocabulary as Record<string, unknown>).subject as string;
   const num = (n: number) => formatNumber(n, pack.locale);
   const party = partyWord(pack, item);
 
@@ -101,7 +102,7 @@ export function NotThisPatient() {
       <header className="pl-ask-head">
         <BackLink to={`/cases/${caseId}/bundle`}>{w("back")}</BackLink>
         <h1>{w("quarantine.title")}</h1>
-        <p className="pl-lead">{w("quarantine.intro", { name })}</p>
+        <p className="pl-lead">{w("quarantine.intro", { subject })}</p>
       </header>
       {!decides && <Notice><p>{w("quarantine.only_expert")}</p></Notice>}
       {error && <Notice tone="error"><p>{error}</p></Notice>}
@@ -127,8 +128,8 @@ export function NotThisPatient() {
                       value={choices[q.page_id] ?? null}
                       onChange={(v) => choose(q, v as Choice)}
                       options={[
-                        { value: "not", label: w("quarantine.not", { name }) },
-                        { value: "is", label: w("quarantine.is", { name }) },
+                        { value: "not", label: w("quarantine.not", { subject }) },
+                        { value: "is", label: w("quarantine.is", { subject }) },
                       ]}
                     />
                   )}

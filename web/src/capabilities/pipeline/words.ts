@@ -13,6 +13,8 @@ const WORDS = {
   "preparing.title": "Preparing your bundle",
   "preparing.size_one": "{{pages}} pages from {{n}} file.",
   "preparing.size_other": "{{pages}} pages from {{n}} files.",
+  "preparing.files_one": "{{n}} file.",
+  "preparing.files_other": "{{n}} files.",
   "preparing.left_one": "About {{n}} minute left.",
   "preparing.left_other": "About {{n}} minutes left.",
   "preparing.steps": "What we're doing",
@@ -41,7 +43,6 @@ const WORDS = {
   "preparing.exhibits_audio_other": "{{n}} voice recordings were kept as they are. Avodeck can't read recordings, so they're listed for you.",
   "preparing.picture": "Pages being sorted",
   "preparing.stop": "Stop preparing",
-  "preparing.more": "More",
   "ask.more": "More",
   "quarantine.choice": "Is page {{page}} this patient's?",
   "preparing.stopped": "Preparing has stopped. Your files are kept.",
@@ -149,6 +150,7 @@ const WORDS = {
   "bundle.cancel": "Cancel",
   "bundle.deliveries": "Deliveries",
   "bundle.delivery": "Delivery {{n}}: pages {{first}} to {{last}}",
+  "bundle.delivery_unnumbered": "Delivery {{n}}: no pages numbered yet",
   "bundle.start": "Start reading",
   "bundle.records_title": "Your patient records",
   "bundle.none_yet": "You haven't added the patient's records yet.",
@@ -202,11 +204,11 @@ const WORDS = {
   "ask.check": "Please check the email address and the message.",
 
   "quarantine.title": "These pages may belong to someone else",
-  "quarantine.intro": "The name or date of birth on them doesn't match {{name}}. Check each one. Nothing is hidden until you say so.",
+  "quarantine.intro": "The name or date of birth on them doesn't match the {{subject}}'s. Check each one. Nothing is hidden until you say so.",
   "quarantine.reason.identifiers_differ": "Different name",
   "quarantine.reason.not_this_person": "You set it aside",
-  "quarantine.not": "Not {{name}}'s",
-  "quarantine.is": "It is {{name}}'s",
+  "quarantine.not": "Not the {{subject}}'s",
+  "quarantine.is": "It is the {{subject}}'s",
   "quarantine.set_aside": "Set aside",
   "quarantine.undo": "Undo",
   "quarantine.undone": "Back in the bundle.",
@@ -322,3 +324,5 @@ export function wn(key: WordKey, count: number, locale: string | null | undefine
 export function wordFor(prefix: string, code: string, fallback: string): string {
   return t(`pipeline.${prefix}.${code}`, {}, fallback);
 }
+// The bell's line for this slice's notification, under the key the account screens look up.
+registerMessages({ "notifications.kind.bundle_ready": "Your bundle for {{case}} is ready." });

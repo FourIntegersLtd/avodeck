@@ -6,7 +6,7 @@ import { t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage } from "../../foundation/lib/errors";
-import { firstScreenInCase, screenPath } from "../../foundation/lib/screens";
+import { carryOnPath, screenPath, type CarryOn } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, ProgressBar, SectionIcon, StatusMark, stepLabel } from "../../foundation/ui";
@@ -78,10 +78,16 @@ export function CaseHome() {
 
   const read = progress.data?.read ?? 0;
   const total = progress.data?.total ?? 0;
-  const current = steps[currentIndex];
-  const reading = !!current?.screens?.includes("reader");
+  // Where the work actually stands, decided by the server.
+  const carryOn = (item as typeof item & { carry_on?: CarryOn | null }).carry_on; // until regenerated
+  const reading = !!carryOn?.screens.includes("reader");
   const nextPage = Math.min(read + 1, Math.max(total, 1));
-  const resume = reading ? reader(nextPage) : currentIndex >= 0 ? firstScreenInCase(current?.screens, caseId) : null;
+  const resume = reading ? reader(nextPage) : carryOnPath(carryOn, caseId);
+  // Ticked only when the step's own count is complete, as the case header does.
+  const finished = (key: string) => {
+    const p = notes[key];
+    return !!p && p.total !== null && p.total > 0 && (p.done ?? 0) >= p.total;
+  };
   const questionsPath = screenPath("questions", { caseId });
   const deleteCasePath = can(item, "case.delete_now") ? screenPath("close", { caseId }) : null; // the close screen asks, and the server decides
 
@@ -120,10 +126,10 @@ export function CaseHome() {
                       <li key={f.id} className="pl-file">
                         <span className="pl-file__name">
                           <strong>{f.filename}</strong>
-                          <span>{f.obtained_how ?? w("bundle.not_given")}</span>
+                          {(f.obtained_how || !f.received_on) && <span>{f.obtained_how ?? w("bundle.not_given")}</span>}
                         </span>
-                        <span className="av-mono pl-file__meta">{f.pages != null ? wn("home.pages", f.pages, locale) : w("bundle.not_given")}</span>
-                        <span className="pl-file__meta">{f.received_on ? w("home.received", { date: formatDate(f.received_on, locale) }) : w("bundle.not_given")}</span>
+                        {f.pages != null && <span className="av-mono pl-file__meta">{wn("home.pages", f.pages, locale)}</span>}
+                        {f.received_on && <span className="pl-file__meta">{w("home.received", { date: formatDate(f.received_on, locale) })}</span>}
                         {to ? (
                           <Link className="pl-file__open" to={to} aria-label={w("home.open_file", { name: f.filename })}>{w("home.open")}</Link>
                         ) : (
@@ -157,7 +163,7 @@ export function CaseHome() {
           <ol className="pl-home__steps" aria-label={w("home.steps")}>
             {steps.map((st, i) => (
               <li key={st.key} className="pl-home__step" aria-current={i === currentIndex ? "step" : undefined}>
-                {currentIndex >= 0 && i < currentIndex ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true" />}
+                {finished(st.key) ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true" />}
                 <span>{stepLabel(st.key)}</span>
                 <span className="av-mono pl-file__meta">{note(st.key)}</span>
               </li>
