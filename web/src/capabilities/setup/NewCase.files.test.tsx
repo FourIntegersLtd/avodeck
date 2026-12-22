@@ -2,6 +2,7 @@
 // uploading, a file can be removed, and "Prepare my bundle" is refused without records and a name.
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
+import { t } from "../../foundation/i18n";
 import { http, HttpResponse, json, server, signedIn } from "../../test/api";
 import { CASE_B, me } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
@@ -61,7 +62,7 @@ test("Prepare my bundle with nothing added says what is missing beside each box 
   await user.click(await screen.findByRole("button", { name: "Prepare my bundle" }));
   expect(screen.getByLabelText("A short name for the case")).toHaveAccessibleDescription(/Give the case a short name\./);
   expect(within(recordsBox()).getByText("Add the medical records.")).toBeInTheDocument();
-  expect(screen.getByText("Check the boxes marked above.")).toBeInTheDocument();
+  expect(screen.getByText(t("errors.check_fields"))).toBeInTheDocument();
   expect(calls).toEqual([]);
 });
 

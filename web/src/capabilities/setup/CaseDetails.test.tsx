@@ -2,6 +2,7 @@
 // saved values stay on screen, and a refused save names the box.
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
+import { t } from "../../foundation/i18n";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
@@ -103,7 +104,7 @@ test("a half-filled person is said beside the empty box and nothing is sent for 
   await save(user);
   const who = screen.getByRole("region", { name: "Who instructed you?" });
   expect(within(who).getByLabelText("Their name", { selector: "input" })).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByText("Check the boxes marked above.")).toBeInTheDocument();
+  expect(screen.getByText(t("errors.check_fields"))).toBeInTheDocument();
   expect(sent.instructing).toBeUndefined();
 });
 
@@ -115,5 +116,5 @@ test("a refused save names the box and keeps what was typed", async () => {
   await save(user);
   await waitFor(() => expect(due).toHaveAttribute("aria-invalid", "true"));
   expect(due).toHaveValue("2027-04-02");
-  expect(screen.getByText("Check the boxes marked above.")).toBeInTheDocument();
+  expect(screen.getByText(t("errors.check_fields"))).toBeInTheDocument();
 });
