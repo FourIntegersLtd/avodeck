@@ -196,3 +196,23 @@ async def test_the_saved_opinion_comes_back_with_its_open_warnings(
     opinion = (await workspace(expert, world)).json()["opinion"]
     assert opinion == saved.json()
     assert [i["type"] for i in opinion["lint"]] == ["uncited_fact"]
+
+
+async def test_checked_facts_not_linked_to_the_question_come_back_separately(
+    client_for: ClientFor, world: World, app: FastAPI, reads: Reads
+) -> None:
+    """U-004: a checked fact that is not on this question is listed apart, never among the chips."""
+    client = await client_for(world.expert)
+    url = world.url(f"questions/{world.question}/workspace")
+    try:
+        configure(WriteServices(crypto=app.state.crypto, reads=reads, links=OnlyFirst(uuid.uuid4())))
+        got = (await client.get(url)).json()
+        assert got["chips"] == []
+        assert [c["fact_id"] for c in got["unlinked"]] == [str(world.verified)]
+        assert got["unlinked"][0]["quote_verbatim"] == got["unlinked"][0]["value"]
+
+        configure(WriteServices(crypto=app.state.crypto, reads=reads, links=OnlyFirst(world.verified)))
+        got = (await client.get(url)).json()
+        assert ([c["fact_id"] for c in got["chips"]], got["unlinked"]) == ([str(world.verified)], [])
+    finally:
+        configure(None)

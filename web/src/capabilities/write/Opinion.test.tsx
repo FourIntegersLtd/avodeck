@@ -296,3 +296,20 @@ test("checks that found nothing say so, one line each, beside the one that found
   expect(within(checks).getByText(M["write.opinion.check_expertise_ok"]!)).toBeInTheDocument();
   expect(within(checks).queryByText(M["write.opinion.check_uncited_ok"]!)).not.toBeInTheDocument();
 });
+
+test("checked facts not linked to the question are listed, and one click uses one for it", async () => {
+  const other = chip({ fact_id: FACT_2, page_id: PAGE_1, page_no: 214, value: "Weight loss of a stone", quote_verbatim: "lost a stone" });
+  let linked = false;
+  const { sent, record } = serve("launch");
+  server.use(
+    http.get("/v1/cases/:caseId/questions/:q/workspace", () => json(linked ? workspace("launch", { chips: [other] }) : { ...workspace("launch", { chips: [] }), unlinked: [other] })),
+    http.post("/v1/cases/:caseId/fact-links", async ({ request }) => (await record(request), (linked = true), ok({}, 1, 201))),
+  );
+  const { user } = renderAt(url);
+  const list = await screen.findByRole("region", { name: M["write.opinion.unlinked"] });
+  expect(screen.getByText(/checked it and linked it to this question/)).toBeInTheDocument();
+  await user.click(within(list).getByRole("button", { name: M["write.opinion.use_fact"]! }));
+  await waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "POST", body: { fact_id: FACT_2, question_id: Q1 } }));
+  expect(await screen.findByRole("button", { name: /Weight loss of a stone.*p\.214/ })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: M["write.opinion.unlinked"] })).not.toBeInTheDocument();
+});

@@ -39,7 +39,7 @@ export function pointOut(over: Partial<Schemas["PointOut"]> = {}): Schemas["Poin
   return { id: "b1111111-1111-4111-8111-111111111111", side: "supports_claim", status: "suggested", origin: "ai", reason: null, dismissed_reason: null, flagged: false, version: 1, fact: pointFact(), ...over };
 }
 
-export function pointsBody(run: PackRun, over: Partial<Schemas["Points"]> = {}): Schemas["Points"] {
+export function pointsBody(run: PackRun, over: Partial<Schemas["Points"]> & { unlinked?: Schemas["PointFact"][] } = {}): Schemas["Points"] {
   const points = over.points ?? [pointOut()];
   return {
     sides: sides(run),
