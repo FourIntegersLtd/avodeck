@@ -158,3 +158,28 @@ async def test_a_job_still_waiting_stays_in_processing(h: Harness) -> None:
     await press(h)
     await sweep(h)
     assert status_of(h) == "processing"
+
+
+async def summary_of(h: Harness) -> dict[str, object]:
+    got = await h.client.get(f"/v1/cases/{h.case_id}/bundle/summary")
+    assert got.status_code == 200, got.status_code
+    return dict(got.json())
+
+
+async def test_the_bundle_summary_names_the_pages_not_yet_read(h: Harness) -> None:
+    """U-015: a job that stopped part way leaves pages the screen can name and offer to read."""
+    await h.upload(text_pdf(PAGES[:3]))
+    assert set((await h.drain()).values()) == {"done"}
+    done = await summary_of(h)
+    assert (done["unread_pages"], done["processing"]) == ([], False)
+    h.admin.execute(
+        "update app.page_analysis set extracted_at = null where page_id in"
+        " (select id from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and bundle_page_no = 2)",
+        (h.case_id,),
+    )
+    stopped = await summary_of(h)
+    assert (stopped["unread_pages"], stopped["processing"]) == ([2], False)
+    await press(h)
+    reading = await summary_of(h)
+    assert reading["processing"] is True

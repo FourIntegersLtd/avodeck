@@ -264,6 +264,15 @@ async def test_the_methodology_appendix_lists_ai_tasks_and_pages_read_and_no_con
 
 
 @pytest.mark.usefixtures("services")
+async def test_no_template_is_not_reported_as_a_template_that_could_not_be_used(
+    client_for: ClientFor, worker_db: Database, world: World
+) -> None:
+    await build_now(client_for, worker_db, world)
+    body = (await (await client_for(world.expert)).get(world.url("report"))).json()
+    assert body["version"]["template_fallback"] is False
+
+
+@pytest.mark.usefixtures("services")
 async def test_a_template_that_cannot_be_used_falls_back_to_the_standard_layout(
     client_for: ClientFor,
     worker_db: Database,
