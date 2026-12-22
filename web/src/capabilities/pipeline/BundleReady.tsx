@@ -1,6 +1,7 @@
 // Screen 08, Your bundle is ready: the API's bundle summary, with the pack's source words and colours,
 // a card for each thing the expert should know, the files table and one main action.
 import { useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { humanise } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useBusy } from "../../foundation/lib/useBusy";
@@ -69,6 +70,19 @@ export function BundleReady() {
   useOnCaseChange(retrying ? caseId : null, reload);
   const retryJob = useCaseJobs(retrying ? caseId : null)?.find((j) => j.kind === RETRY_JOB && j.status === "running") ?? null;
 
+  const navigate = useNavigate();
+  async function readPages() {
+    setRetryError(false);
+    await again.run(async () => {
+      try {
+        await unwrap(api.POST("/v1/cases/{case_id}/process", casePath(caseId)));
+        navigate(`/cases/${caseId}/preparing`);
+      } catch {
+        setRetryError(true);
+      }
+    });
+  }
+
   async function tryAgain() {
     setRetryError(false);
     await again.run(async () => {
@@ -85,7 +99,8 @@ export function BundleReady() {
 
   if (found.error) return <div className="av-page"><LoadError onRetry={found.reload} /></div>;
   if (!found.data) return <div className="av-page"><Loading /></div>;
-  const { summary: s, missing } = found.data;
+  const { missing } = found.data;
+  const s = found.data.summary as typeof found.data.summary & { unread_pages?: number[]; processing?: boolean }; // until regenerated
   const locale = pack.locale;
   const num = (n: number) => formatNumber(n, locale);
   const base = `/cases/${caseId}/bundle`;
@@ -133,7 +148,17 @@ export function BundleReady() {
     return (
       <div className="av-page av-stack">
         <h1>{w("bundle.preparing_title")}</h1>
-        <LinkButton to={`/cases/${caseId}/preparing`}>{w("bundle.to_preparing")}</LinkButton>
+        {/* With nothing running, screen 07 would send straight back here. */}
+        {s.processing === false ? (
+          can(item, "case.upload") && (
+            <>
+              {retryError && <p role="alert" className="av-field__error">{w("bundle.try_again_error")}</p>}
+              <Button busy={again.busy} disabled={again.busy} onClick={() => void readPages()}>{w("bundle.start_again")}</Button>
+            </>
+          )
+        ) : (
+          <LinkButton to={`/cases/${caseId}/preparing`}>{w("bundle.to_preparing")}</LinkButton>
+        )}
         {unopenedCard}
       </div>
     );
@@ -167,6 +192,27 @@ export function BundleReady() {
         </Notice>
       )}
       {!retrying && !paused && s.retry && notProcessed === 0 && <Notice tone="info"><p>{w("bundle.retry_all_done")}</p></Notice>}
+      {(s.unread_pages?.length ?? 0) > 0 && (
+        <Notice tone="warning">
+          <p><strong>{wn("bundle.unread", s.unread_pages!.length, locale, { pages: pageList(s.unread_pages!, locale) })}</strong></p>
+          {s.processing ? (
+            <>
+              <p>{w("bundle.unread_reading")}</p>
+              <LinkButton to={`/cases/${caseId}/preparing`} variant="secondary">{w("bundle.see_progress")}</LinkButton>
+            </>
+          ) : (
+            <>
+              <p>{w("bundle.unread_note")}</p>
+              {can(item, "case.upload") && (
+                <>
+                  {retryError && <p role="alert" className="av-field__error">{w("bundle.try_again_error")}</p>}
+                  <Button busy={again.busy} disabled={again.busy} onClick={() => void readPages()}>{w("bundle.read_unread")}</Button>
+                </>
+              )}
+            </>
+          )}
+        </Notice>
+      )}
       {!retrying && !paused && notProcessed > 0 && (
         <Notice tone="warning">
           <p><strong>{wn("bundle.not_processed", notProcessed, locale)}</strong></p>

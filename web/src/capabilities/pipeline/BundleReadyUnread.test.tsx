@@ -26,9 +26,9 @@ function mock(over: Partial<Schemas["BundleSummary"]>, pressed: string[] = []) {
 describe("Bundle ready with pages not yet read", () => {
   test("names them and reads them on request", async () => {
     const pressed: string[] = [];
-    mock({ unread_pages: [3, 4, 9], processing: false } as Partial<Schemas["BundleSummary"]>, pressed);
+    mock({ unread_pages: [3, 5, 9], processing: false } as Partial<Schemas["BundleSummary"]>, pressed);
     const { user } = renderAt(PATH);
-    expect(await screen.findByText("3 pages have not been read yet: pages 3, 4 and 9.")).toBeVisible();
+    expect(await screen.findByText("3 pages have not been read yet: pages 3, 5 and 9.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Read these pages" }));
     await waitFor(() => expect(pressed).toEqual(["process"]));
   });

@@ -639,6 +639,21 @@ async def pages_to_extract(
     return [(r[0], r[1]) for r in await cur.fetchall()]
 
 
+async def unread_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list[int]:
+    """Pages of the records the processing has not finished: no words yet, or words not yet extracted. Copies and
+    pages set aside are not pages to read (U-015)."""
+    cur = await conn.execute(
+        "select p.bundle_page_no from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + " and ((p.text_source is null and p.image_path is not null)"
+        " or (p.text_source is not null and a.extracted_at is null))"
+        " order by p.bundle_page_no",
+        (case_id,),
+    )
+    return [int(r[0]) for r in await cur.fetchall()]
+
+
 @dataclass(frozen=True)
 class StoredWord:
     word_id: str

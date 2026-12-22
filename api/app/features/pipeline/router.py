@@ -446,6 +446,17 @@ async def bundle_summary(
         failed_pages=failed,
         retrying=failed > 0 and await record_entries.entries_status(conn, case_id) == "preparing",
         retry=_retry_progress(await repo.retry_progress(conn, case_id, cost_guard())),
+        unread_pages=await repo.unread_page_numbers(conn, case_id),
+        processing=await _processing_open(conn, case_id),
+    )
+
+
+async def _processing_open(conn: DbConn, case_id: uuid.UUID) -> bool:
+    job = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
+    if job is None:
+        return False
+    return job["status"] in ("queued", "running") or (
+        job["status"] == "paused" and job["error_code"] in RESUMABLE_PAUSES
     )
 
 
