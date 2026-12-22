@@ -8,7 +8,7 @@ expert's time by workflow step, plus any adjustments; `PATCH .../time/adjust` (`
 audited adjustment that never takes a step below zero.
 
 `POST .../time/estimates` (`invoice.create`) records the expert's estimate for one or more workflow steps
-(hours, with an optional fixed fee) as new rows; the newest row per step is the estimate. `GET .../time`
+(hours, with an optional fixed fee), or one figure for the whole case, as new rows; the newest answer counts. `GET .../time`
 gives each step's estimate beside its time and, once the time on the estimated steps runs over their estimate
 by more than the jurisdiction pack's `estimate_overrun_percent`, a notice naming the instructing party in the
 pack's word. The notice never blocks anything.
@@ -31,6 +31,8 @@ from app.features.report.common import Pack, View, invalid
 from app.features.report.router import router
 
 IDLE_SECONDS = 300
+# One estimate for the whole case, in place of a split by step (no pack step may take this key).
+WHOLE_CASE = "whole_case"
 BREAK = "5 minutes"
 
 Adjust = Annotated[CaseAccess, Depends(require_case_access("invoice.create"))]
@@ -90,6 +92,8 @@ class TimeOut(BaseModel):
     estimate_hours: Decimal | None = None
     over_estimate: OverEstimate | None = None
     instructing_party: str | None = None
+    whole_case_hours: Decimal | None = None
+    whole_case_fee: Decimal | None = None
 
 
 def stage_for(pack: MergedPack, screen: str) -> str | None:
@@ -100,11 +104,17 @@ def stage_for(pack: MergedPack, screen: str) -> str | None:
 
 
 async def latest_estimates(conn: Any, case_id: uuid.UUID) -> dict[str, tuple[Decimal, Decimal | None]]:
-    """The newest estimate per workflow step: (hours, fixed fee or None)."""
+    """The estimate that counts: (hours, fixed fee or None) for the whole case, or per workflow step. A
+    whole-case figure replaces the steps given before it; steps given after it replace the figure."""
     cur = await conn.execute(
-        "select distinct on (stage) stage, hours, fee from app.time_estimates where case_id = %s"
-        " order by stage, created_at desc, id",
-        (case_id,),
+        "with latest as (select distinct on (stage) stage, hours, fee, created_at from app.time_estimates"
+        " where case_id = %s order by stage, created_at desc, id),"
+        " whole as (select created_at from latest where stage = %s),"
+        " split as (select l.* from latest l where l.stage <> %s"
+        " and l.created_at > coalesce((select created_at from whole), '-infinity'))"
+        " select stage, hours, fee from split union all"
+        " select stage, hours, fee from latest where stage = %s and not exists (select 1 from split)",
+        (case_id, WHOLE_CASE, WHOLE_CASE, WHOLE_CASE),
     )
     rows = await cur.fetchall()
     return {str(stage): (Decimal(hours), None if fee is None else Decimal(fee)) for stage, hours, fee in rows}
@@ -119,13 +129,14 @@ async def estimate_amount(conn: Any, case_id: uuid.UUID, rate: Decimal) -> Decim
     return total.quantize(Decimal("0.01"))
 
 
-def _over(pack: MergedPack, stages: list[StageTime]) -> OverEstimate | None:
+def _over(pack: MergedPack, stages: list[StageTime], whole: Decimal | None) -> OverEstimate | None:
     percent = pack.estimate_overrun_percent()
     estimated = [s for s in stages if s.estimate_hours is not None]
-    if percent is None or not estimated:
+    if percent is None or (whole is None and not estimated):
         return None
-    seconds = sum(s.seconds for s in estimated)
-    allowed = sum(Decimal(s.estimate_hours or 0) for s in estimated) * 3600 * (100 + percent)
+    seconds = sum(s.seconds for s in (stages if whole is not None else estimated))
+    hours = whole if whole is not None else sum(Decimal(s.estimate_hours or 0) for s in estimated)
+    allowed = hours * 3600 * (100 + percent)
     if Decimal(seconds) * 100 <= allowed:
         return None
     parties = pack.instructing_party_types()
@@ -151,14 +162,17 @@ async def totals(conn: Any, case_id: uuid.UUID, pack: MergedPack) -> TimeOut:
         )
         for k in keys
     ]
-    shown = [s.estimate_hours for s in stages if s.estimate_hours is not None]
+    whole, whole_fee = estimates.get(WHOLE_CASE, (None, None))
+    shown = [s.estimate_hours for s in stages if s.estimate_hours is not None] if whole is None else [whole]
     parties = pack.instructing_party_types()
     return TimeOut(
         stages=stages,
         total_seconds=sum(s.seconds for s in stages),
         adjusted=any(a for _, a in rows.values()),
         estimate_hours=sum(shown, Decimal(0)).quantize(Decimal("0.01")) if shown else None,
-        over_estimate=_over(pack, stages),
+        over_estimate=_over(pack, stages, whole),
+        whole_case_hours=whole,
+        whole_case_fee=whole_fee,
         instructing_party=str(parties[0]["label"]) if parties else None,
     )
 
@@ -218,7 +232,7 @@ async def adjust_time(case_id: uuid.UUID, body: AdjustIn, access: Adjust, conn: 
 async def add_estimates(case_id: uuid.UUID, body: EstimatesIn, access: Adjust, conn: DbConn, pack: Pack) -> TimeOut:
     keys = {str(s["key"]) for s in pack.workflow_steps()}
     stages = [e.stage for e in body.estimates]
-    if any(stage not in keys for stage in stages) or len(set(stages)) != len(stages):
+    if stages != [WHOLE_CASE] and (any(stage not in keys for stage in stages) or len(set(stages)) != len(stages)):
         raise invalid("stage")
     for e in body.estimates:
         await conn.execute(

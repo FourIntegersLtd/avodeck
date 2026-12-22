@@ -88,7 +88,7 @@ export function FinalCheck() {
     setError(null);
     setAction(null);
     try {
-      await unwrap(api.POST("/v1/cases/{case_id}/report/final-check", { params: { path: { case_id: caseId }, query: { build: true } } as never }));
+      await unwrap(api.POST("/v1/cases/{case_id}/report/final-check", { params: { path: { case_id: caseId }, query: { build: true } } as never })); // until regenerated
       wait.start();
     } catch (err) {
       setError(errorMessage(err, ERRORS));

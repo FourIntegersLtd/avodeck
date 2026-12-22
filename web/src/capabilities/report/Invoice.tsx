@@ -6,7 +6,7 @@
 // instructing party (in the pack's word), which never blocks anything.
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { errorMessage } from "../../foundation/lib/errors";
+import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
@@ -58,10 +58,14 @@ function duration(seconds: number): string {
   return w("invoice.hours", { hours: Math.floor(total / 3600), minutes: Math.floor((total % 3600) / 60) });
 }
 
-async function loadProfile(): Promise<{ profile: Schemas["BillingProfile"] | null; etag: string }> {
+type Billing = { profile: Schemas["BillingProfile"] | null; etag: string; known: Schemas["Profile"] | null };
+
+async function loadProfile(): Promise<Billing> {
   const result = await api.GET("/v1/me/billing-profile");
   const body = await unwrap(Promise.resolve(result));
-  return { profile: body.profile, etag: result.response.headers.get("etag") ?? '"0"' };
+  // New billing details start from what the profile already holds; without it they start empty.
+  const known = body.profile ? null : await unwrap(api.GET("/v1/me/profile")).catch(() => null);
+  return { profile: body.profile, etag: result.response.headers.get("etag") ?? '"0"', known };
 }
 
 /** The time card and the paper invoice side by side, then the bottom bar and the forms behind one link. */
@@ -73,13 +77,14 @@ function Workspace({ caseId }: { caseId: string }) {
   const theCase = useResource(() => unwrap(api.GET("/v1/cases/{case_id}", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/Invoice#Workspace:theCase" });
   const [expenses, setExpenses] = useState("");
   const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setError] = useState<unknown>(null);
+  const { fields, summary: error } = fieldErrors(failure, { expenses: "report.invoice.field.expenses" }, ERRORS);
   const act = async (work: () => Promise<unknown>) => {
     setError(null);
     try {
       if ((await work()) !== undefined) found.reload();
     } catch (err) {
-      setError(errorMessage(err, ERRORS));
+      setError(err);
     }
   };
   const create = () =>
@@ -105,7 +110,7 @@ function Workspace({ caseId }: { caseId: string }) {
       if (next) navigate(next);
       else found.reload();
     } catch (err) {
-      setError(errorMessage(err, ERRORS));
+      setError(err);
     }
   };
   return (
@@ -118,7 +123,7 @@ function Workspace({ caseId }: { caseId: string }) {
           <article className="rp-paper rp-paper--empty" aria-label={w("invoice.paper_title")}>
             <h3 className="rp-paper__title">{w("invoice.paper_title")}</h3>
             <p className="av-muted">{w("invoice.none")}</p>
-            <TextField label={w("invoice.expenses")} name="expenses" inputMode="decimal" value={expenses} onChange={(e) => setExpenses(e.target.value)} />
+            <TextField label={w("invoice.expenses")} name="expenses" inputMode="decimal" error={fields.expenses} value={expenses} onChange={(e) => setExpenses(e.target.value)} />
           </article>
         ) : (
           list.map((invoice) => (
@@ -143,11 +148,11 @@ function Workspace({ caseId }: { caseId: string }) {
         <summary className="av-text-link">{w("invoice.more")}</summary>
         <div className="av-stack">
           <EstimateCard caseId={caseId} />
-          <BillingForm initial={billing.data} onSaved={() => setSaved(true)} />
+          <BillingForm caseId={caseId} initial={billing.data} onSaved={() => setSaved(true)} />
           {latest && (
             <section className="av-card av-stack" aria-labelledby="another-title">
               <h3 id="another-title">{w("invoice.list")}</h3>
-              <TextField label={w("invoice.expenses")} name="expenses" inputMode="decimal" value={expenses} onChange={(e) => setExpenses(e.target.value)} />
+              <TextField label={w("invoice.expenses")} name="expenses" inputMode="decimal" error={fields.expenses} value={expenses} onChange={(e) => setExpenses(e.target.value)} />
               <div className="av-row"><Button variant="secondary" onClick={() => create()}>{w("invoice.create")}</Button></div>
             </section>
           )}
@@ -200,12 +205,15 @@ function TimeCard({ caseId }: { caseId: string }) {
   );
 }
 
-function BillingForm({ initial, onSaved }: { initial: { profile: Schemas["BillingProfile"] | null; etag: string }; onSaved: () => void }) {
+function BillingForm({ caseId, initial, onSaved }: { caseId: string; initial: Billing; onSaved: () => void }) {
+  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId]);
   const [etag, setEtag] = useState(initial.etag);
   const [missing, setMissing] = useState(initial.profile === null);
   return (
     <>
-      <BillingDetails initial={initial.profile} etag={etag} onSaved={(tag) => { setEtag(tag); setMissing(false); onSaved(); }} />
+      {pack.error ? <LoadError onRetry={pack.reload} /> : !pack.data ? <Loading inline /> : (
+        <BillingDetails initial={initial.profile} known={initial.known} packCurrency={pack.data.currency} etag={etag} onSaved={(tag) => { setEtag(tag); setMissing(false); onSaved(); }} />
+      )}
       {!missing && <BankForm initial={initial.profile?.bank ?? null} etag={etag} onSaved={setEtag} />}
     </>
   );
@@ -299,36 +307,51 @@ function EstimateCard({ caseId }: { caseId: string }) {
 
 type Entry = { hours: string; fee: string };
 
-function EstimateForm({ caseId, time }: { caseId: string; time: Schemas["TimeOut"] }) {
+type TimeWithWhole = Schemas["TimeOut"] & { whole_case_hours?: string | null; whole_case_fee?: string | null }; // until regenerated
+const WHOLE_CASE = "whole_case";
+
+function EstimateForm({ caseId, time }: { caseId: string; time: TimeWithWhole }) {
   const initial = (s: Schemas["StageTime"]): Entry => ({ hours: s.estimate_hours ?? "", fee: s.estimate_fee ?? "" });
+  const wholeOf = (t: TimeWithWhole): Entry => ({ hours: t.whole_case_hours ?? "", fee: t.whole_case_fee ?? "" });
   const [current, setCurrent] = useState(time);
+  const [whole, setWhole] = useState<Entry>(() => wholeOf(time));
   const [entries, setEntries] = useState<Record<string, Entry>>(() => Object.fromEntries(time.stages.map((s) => [s.stage, initial(s)])));
   const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
+  const [sent, setSent] = useState<string[]>([]);
+  const { fields, summary } = fieldErrors(failure, {}, ERRORS);
+  // The server names a box by its place in what was sent: estimates.0.hours.
+  const refused = (stage: string, field: keyof Entry) => (fields[`estimates.${sent.indexOf(stage)}.${field}`] ? w(`invoice.field.${field}`) : undefined);
   const set = (stage: string, field: keyof Entry, value: string) => {
     setSaved(false);
     setEntries((all) => ({ ...all, [stage]: { ...(all[stage] ?? { hours: "", fee: "" }), [field]: value } }));
   };
+  const changed = (stage: string, entry: Entry, was: Entry) => {
+    const hours = entry.hours.trim();
+    const fee = entry.fee.trim();
+    if (!hours || (hours === was.hours && fee === was.fee)) return [];
+    return [fee ? { stage, hours, fee } : { stage, hours }];
+  };
   const save = async () => {
-    setError(null);
-    const estimates = current.stages.flatMap((s) => {
-      const entry = entries[s.stage] ?? { hours: "", fee: "" };
-      const hours = entry.hours.trim();
-      const fee = entry.fee.trim();
-      const was = initial(s);
-      if (!hours || (hours === was.hours && fee === was.fee)) return [];
-      return [fee ? { stage: s.stage, hours, fee } : { stage: s.stage, hours }];
-    });
+    setFailure(null);
+    const one = changed(WHOLE_CASE, whole, wholeOf(current));
+    const estimates = one.length ? one : current.stages.flatMap((s) => changed(s.stage, entries[s.stage] ?? { hours: "", fee: "" }, initial(s)));
     if (estimates.length === 0) return;
+    setSent(estimates.map((e) => e.stage));
     try {
-      const out = await unwrap(api.POST("/v1/cases/{case_id}/time/estimates", { params: { path: { case_id: caseId } }, body: { estimates } }));
-      if (out.stages.length > 0) setCurrent(out);
+      const out: TimeWithWhole = await unwrap(api.POST("/v1/cases/{case_id}/time/estimates", { params: { path: { case_id: caseId } }, body: { estimates } }));
+      if (out.stages.length > 0) {
+        setCurrent(out);
+        setWhole(wholeOf(out));
+        setEntries(Object.fromEntries(out.stages.map((s) => [s.stage, initial(s)])));
+      }
       setSaved(true);
     } catch (err) {
-      setError(errorMessage(err, ERRORS));
+      setFailure(err);
     }
   };
   const over = current.over_estimate;
+  const split = current.stages.some((s) => s.estimate_hours);
   return (
     <section className="av-card av-stack" aria-labelledby="estimate-title">
       <h3 id="estimate-title">{w("invoice.estimate")}</h3>
@@ -339,19 +362,28 @@ function EstimateForm({ caseId, time }: { caseId: string; time: Schemas["TimeOut
           <p>{w("invoice.over_estimate", { percent: over.percent, party: over.instructing_party })}</p>
         </div>
       )}
-      {error && <Notice tone="error"><p>{error}</p></Notice>}
-      {current.stages.map((s) => (
-        <fieldset key={s.stage} className="av-stack" aria-label={stepLabel(s.stage)}>
-          <legend>{stepLabel(s.stage)}</legend>
-          <div className="av-row">
-            <TextField label={w("invoice.estimate_hours")} name={`estimate-hours-${s.stage}`} inputMode="decimal" value={entries[s.stage]?.hours ?? ""} onChange={(e) => set(s.stage, "hours", e.target.value)} />
-            <TextField label={w("invoice.estimate_fee")} name={`estimate-fee-${s.stage}`} inputMode="decimal" value={entries[s.stage]?.fee ?? ""} onChange={(e) => set(s.stage, "fee", e.target.value)} />
-          </div>
-        </fieldset>
-      ))}
+      <div className="av-row">
+        <TextField label={w("invoice.estimate_whole_hours")} name="estimate-hours-total" inputMode="decimal" error={refused(WHOLE_CASE, "hours")} value={whole.hours} onChange={(e) => { setSaved(false); setWhole({ ...whole, hours: e.target.value }); }} />
+        <TextField label={w("invoice.estimate_whole_fee")} name="estimate-fee-total" inputMode="decimal" error={refused(WHOLE_CASE, "fee")} value={whole.fee} onChange={(e) => { setSaved(false); setWhole({ ...whole, fee: e.target.value }); }} />
+      </div>
+      <details className="rp-fold rp-fold--inner" open={split || undefined}>
+        <summary className="av-text-link">{w("invoice.estimate_split")}</summary>
+        <div className="av-stack">
+          {current.stages.map((s) => (
+            <fieldset key={s.stage} className="av-stack" aria-label={stepLabel(s.stage)}>
+              <legend>{stepLabel(s.stage)}</legend>
+              <div className="av-row">
+                <TextField label={w("invoice.estimate_hours")} name={`estimate-hours-${s.stage}`} inputMode="decimal" error={refused(s.stage, "hours")} value={entries[s.stage]?.hours ?? ""} onChange={(e) => set(s.stage, "hours", e.target.value)} />
+                <TextField label={w("invoice.estimate_fee")} name={`estimate-fee-${s.stage}`} inputMode="decimal" error={refused(s.stage, "fee")} value={entries[s.stage]?.fee ?? ""} onChange={(e) => set(s.stage, "fee", e.target.value)} />
+              </div>
+            </fieldset>
+          ))}
+        </div>
+      </details>
       {current.estimate_hours && <p>{w("invoice.estimate_total", { hours: current.estimate_hours })}</p>}
       <div className="av-row">
         <Button variant="secondary" onClick={() => save()}>{w("invoice.estimate_save")}</Button>
+        {summary && <span role="alert" className="av-field__error">{summary}</span>}
         {saved && <span role="status">{w("invoice.estimate_saved")}</span>}
       </div>
     </section>
@@ -396,18 +428,33 @@ function Adjust({ caseId, stages, onClose, onSaved }: { caseId: string; stages: 
   );
 }
 
-function BillingDetails({ initial: p, etag, onSaved }: { initial: Schemas["BillingProfile"] | null; etag: string; onSaved: (etag: string) => void }) {
-  const [name, setName] = useState(p?.legal_name ?? "");
+/** "British Pound (£)": the currency by name with its sign, in the reader's language. */
+function currencyName(code: string, locale: string): string {
+  const name = new Intl.DisplayNames(locale, { type: "currency" }).of(code) ?? code;
+  const symbol = new Intl.NumberFormat(locale, { style: "currency", currency: code }).formatToParts(0).find((p) => p.type === "currency")?.value ?? code;
+  return w("invoice.currency_option", { name, symbol });
+}
+
+function currencies(first: string[]): string[] {
+  const all = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("currency") ?? [];
+  return [...new Set([...first, ...all])];
+}
+
+function BillingDetails({ initial: p, known, packCurrency, etag, onSaved }: { initial: Schemas["BillingProfile"] | null; known: Schemas["Profile"] | null; packCurrency: string; etag: string; onSaved: (etag: string) => void }) {
+  const locale = useLocale();
+  const [name, setName] = useState(p?.legal_name ?? known?.full_name ?? "");
   const [address, setAddress] = useState(p?.address ?? "");
   const [taxNumber, setTaxNumber] = useState(p?.tax_number ?? "");
   const [taxRate, setTaxRate] = useState(p?.tax_rate ?? "0");
-  const [currency, setCurrency] = useState(p?.currency ?? "");
-  const [rate, setRate] = useState(p?.hourly_rate ?? "");
+  const [currency, setCurrency] = useState(p?.currency ?? known?.currency ?? packCurrency);
+  const [rate, setRate] = useState(p?.hourly_rate ?? known?.hourly_rate ?? "");
   const [prefix, setPrefix] = useState(p?.invoice_prefix ?? "");
   const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
+  const names = ["legal_name", "address", "tax_number", "tax_rate", "currency", "hourly_rate", "invoice_prefix"];
+  const { fields, summary } = fieldErrors(failure, Object.fromEntries(names.map((n) => [n, `report.invoice.field.${n}`])), ERRORS);
   const save = async () => {
-    setError(null);
+    setFailure(null);
     setSaved(false);
     try {
       const result = await api.PUT("/v1/me/billing-profile", {
@@ -418,23 +465,38 @@ function BillingDetails({ initial: p, etag, onSaved }: { initial: Schemas["Billi
       onSaved(result.response.headers.get("etag") ?? etag);
       setSaved(true);
     } catch (err) {
-      setError(errorMessage(err, ERRORS));
+      setFailure(err);
     }
   };
+  const optionalRefused = Boolean(fields.tax_number || fields.tax_rate || fields.invoice_prefix);
   return (
     <section className="av-card av-stack" aria-labelledby="billing-title">
       <SectionIcon glyph="invoice" />
       <h3 id="billing-title">{w("invoice.billing")}</h3>
-      {error && <Notice tone="error"><p>{error}</p></Notice>}
-      <TextField label={w("invoice.billing_name")} name="legal_name" value={name} onChange={(e) => setName(e.target.value)} />
-      <TextField label={w("invoice.billing_address")} name="address" value={address} onChange={(e) => setAddress(e.target.value)} />
-      <TextField label={w("invoice.billing_tax_number")} name="tax_number" value={taxNumber} onChange={(e) => setTaxNumber(e.target.value)} />
-      <TextField label={w("invoice.billing_tax_rate")} name="tax_rate" inputMode="decimal" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} />
-      <TextField label={w("invoice.billing_currency")} name="currency" maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
-      <TextField label={w("invoice.billing_rate")} name="hourly_rate" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
-      <TextField label={w("invoice.billing_prefix")} name="invoice_prefix" value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+      <p className="av-muted">{w("invoice.billing_once")}</p>
+      <TextField label={w("invoice.billing_name")} name="legal_name" error={fields.legal_name} value={name} onChange={(e) => setName(e.target.value)} />
+      <TextField label={w("invoice.billing_address")} name="address" error={fields.address} value={address} onChange={(e) => setAddress(e.target.value)} />
+      <TextField label={w("invoice.billing_rate")} name="hourly_rate" inputMode="decimal" error={fields.hourly_rate} value={rate} onChange={(e) => setRate(e.target.value)} />
+      <div className="av-field">
+        <label className="av-field__label" htmlFor="billing-currency">{w("invoice.billing_currency")}</label>
+        {fields.currency && <p className="av-field__error" id="billing-currency-error">{fields.currency}</p>}
+        <select id="billing-currency" name="currency" className="av-input" aria-invalid={fields.currency ? true : undefined} aria-describedby={fields.currency ? "billing-currency-error" : undefined} value={currency} onChange={(e) => setCurrency(e.target.value)}>
+          {currencies([packCurrency, currency]).map((code) => (
+            <option key={code} value={code}>{currencyName(code, locale)}</option>
+          ))}
+        </select>
+      </div>
+      <details className="rp-fold rp-fold--inner" open={optionalRefused || undefined}>
+        <summary className="av-text-link">{w("invoice.billing_optional")}</summary>
+        <div className="av-stack">
+          <TextField label={w("invoice.billing_tax_number")} name="tax_number" error={fields.tax_number} value={taxNumber} onChange={(e) => setTaxNumber(e.target.value)} />
+          <TextField label={w("invoice.billing_tax_rate")} name="tax_rate" inputMode="decimal" error={fields.tax_rate} value={taxRate} onChange={(e) => setTaxRate(e.target.value)} />
+          <TextField label={w("invoice.billing_prefix")} name="invoice_prefix" error={fields.invoice_prefix} value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+        </div>
+      </details>
       <div className="av-row">
         <Button variant="secondary" onClick={() => save()}>{w("invoice.billing_save")}</Button>
+        {summary && <span role="alert" className="av-field__error">{summary}</span>}
         {saved && <span role="status">{w("invoice.billing_saved")}</span>}
       </div>
     </section>

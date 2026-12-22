@@ -1010,7 +1010,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 ### time_estimates
 | Field | In plain words |
 |---|---|
-| stage | Which part of the work (a workflow step from the pack) |
+| stage | Which part of the work (a workflow step from the pack), or `whole_case` for one figure covering the whole case |
 | hours / fee | The hours the expert expects, and a fixed fee if one was agreed |
 | created_by / created_at | Who gave the estimate and when; a change is a new row and the newest counts |
 
