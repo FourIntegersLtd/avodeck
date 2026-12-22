@@ -282,3 +282,19 @@ test("says when an entry was placed only by the kind of page the software took i
   const unknown = screen.getByRole("region", { name: "Not known when this arrived" });
   expect(within(unknown).queryByText(/Placed by the kind of page/)).toBeNull();
 });
+
+test("when nothing is known to have arrived, it says what is not known and never that nothing had arrived (U-007)", async () => {
+  inCase("launch");
+  serve(consultation({ visible: [] }));
+  open();
+  const seen = await screen.findByRole("region", { name: "What was in the record that day" });
+  expect(within(seen).getByText("We don't know when 1 entry arrived, so it is not placed here. It is listed below.")).toBeInTheDocument();
+  expect(within(seen).queryByText(/Nothing had arrived/)).not.toBeInTheDocument();
+});
+
+test("with nothing at all to place or to list, it says nothing had arrived", async () => {
+  inCase("launch");
+  serve(consultation({ visible: [], unknown: [] }));
+  open();
+  expect(await screen.findByText("Nothing had arrived in the record by this day.")).toBeInTheDocument();
+});
