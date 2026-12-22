@@ -12,6 +12,7 @@ For each question, the expert sees the facts for and against, notes what other r
 
 ## Endpoints (architecture 5.2)
 - `GET /v1/cases/{id}/questions/{q_id}/points`; `POST /v1/cases/{id}/questions/{q_id}/points/suggest` → 202; `PATCH /v1/cases/{id}/points/{point_id}`
+- `POST /v1/cases/{id}/points/from-fact` `{fact_id, question_id, side}` (`points_from_fact`, named expert): confirms the fact's link to the question and adds the point, 201; 409 already a point for that question; 422 naming the field. `GET .../points` and `.../workspace` also return `unlinked` (checked facts not on the question). `GET .../workspace` reports no check as passed while nothing is written. The opinion screen accepts `?q=<question id>&sentence=<lint sentence_index>`.
 - `PUT /v1/cases/{id}/questions/{q_id}/range-note`
 - `POST /v1/cases/{id}/witness-statements/{doc_id}/compare` → 202; `PATCH /v1/cases/{id}/witness-claims/{claim_id}`
 - `GET /v1/cases/{id}/questions/{q_id}/workspace`

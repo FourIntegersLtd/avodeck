@@ -428,6 +428,7 @@ The machinery behind everything: keys, jobs, notifications, logs.
 | `ai_request_slots` | Each attempt by a job to call Claude via Bedrock, against the requests-per-minute ceiling of its provider (Bedrock's account-wide on-demand ceiling; the direct API's own, ADR 0036); each provider has its own pool; grants go to whichever waiting job was least recently granted one, so one job cannot starve another. Worker-only. | job_id, case_id, requested_at, granted_at, in_flight, provider |
 | `job_support_actions` | Each time Avodeck support resumed a paused job or requeued a failed one, with what the job was before (so a requeue that resets attempts keeps the history). Ids and codes only; goes with its job (migration 0035). | job_id, action (resume/requeue), reason_code, from_status, error_code, attempts, person_id (staff), created_at |
 | `job_kind_actions` | The case action each job kind needs; `app.enqueue_job()` looks it up, so a caller cannot choose a weaker one. It also says whether the kind is interactive (the queue and priority are pinned by it) and how many jobs of the kind a case may have queued or running (default 5; the sixth is refused with 429 `too_many_jobs`). A slice that adds a job kind adds its row here. | kind, action, interactive, max_active |
+| `job_lock_scopes` | Job kinds that take the narrower queue lock `case:<id>:<scope>`: one at a time per case within a scope, alongside the case's other jobs. Kinds writing the same rows share a scope. A slice adds its row in its own migration. | kind, scope |
 | `scheduled_runs` | One row per daily job per date it ran, so a missed date catches up exactly once (F28). | name, run_date, started_at |
 | `uploads` | A file being sent in 8 MB chunks: which chunks have arrived, and the document it became. | case_id, person_id, kind, filename, size, sha256, chunk_size, chunk_count, received, status, document_id, append, expires_at, completed_at |
 | `notifications` | Messages shown in the app or emailed (never with patient details). | person_id, organisation_id, case_id, kind, in_app, created_at, read_at, emailed_at, held_at |
@@ -675,6 +676,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 |---|---|---|
 | GET | `/cases/{case_id}/questions/{q_id}/points` | Facts by side + unused relevant facts + accounts that differ |
 | POST | `/cases/{case_id}/questions/{q_id}/points` | Add an unused citable fact as a point (starts accepted) |
+| POST | `/cases/{case_id}/points/from-fact` | Link a checked fact to a question and add it as a point, in one step |
 | POST | `/cases/{case_id}/questions/{q_id}/points/suggest` | T-14a / T-14b (202 + job) |
 | PATCH | `/cases/{case_id}/points/{point_id}` | Move side / accept / remove |
 | PATCH | `/cases/{case_id}/relevant-facts/{relevant_id}` | Dismiss a fact T-14b suggested |
