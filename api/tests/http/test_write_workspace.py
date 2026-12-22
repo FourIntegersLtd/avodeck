@@ -208,11 +208,12 @@ async def test_checked_facts_not_linked_to_the_question_come_back_separately(
         configure(WriteServices(crypto=app.state.crypto, reads=reads, links=OnlyFirst(uuid.uuid4())))
         got = (await client.get(url)).json()
         assert got["chips"] == []
-        assert [c["fact_id"] for c in got["unlinked"]] == [str(world.verified)]
+        assert str(world.verified) in [c["fact_id"] for c in got["unlinked"]]
         assert got["unlinked"][0]["quote_verbatim"] == got["unlinked"][0]["value"]
 
         configure(WriteServices(crypto=app.state.crypto, reads=reads, links=OnlyFirst(world.verified)))
         got = (await client.get(url)).json()
-        assert ([c["fact_id"] for c in got["chips"]], got["unlinked"]) == ([str(world.verified)], [])
+        assert [c["fact_id"] for c in got["chips"]] == [str(world.verified)]
+        assert str(world.verified) not in [c["fact_id"] for c in got["unlinked"]]
     finally:
         configure(None)

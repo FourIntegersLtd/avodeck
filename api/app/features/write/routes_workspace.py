@@ -67,6 +67,7 @@ class OpinionView(BaseModel):
 class Workspace(BaseModel):
     question_id: uuid.UUID
     chips: list[Chip]
+    unlinked: list[Chip] = []  # checked, but not linked to this question (U-004)
     guidance_on: date | None
     guidance: list[WorkspaceGuidance]
     points: PointsSummary
@@ -97,23 +98,11 @@ async def workspace(
     facts = await citable(request, conn, case_id)
     linked = await current.links.linked(conn, case_id, question_id, facts)
     cur = await conn.execute(
-        "select id, bundle_page_no from app.pages where id = any(%s)", (list({f.page_id for f in linked}),)
+        "select id, bundle_page_no from app.pages where id = any(%s)", (list({f.page_id for f in facts}),)
     )
     pages = {r[0]: r[1] for r in await cur.fetchall()}
-    chips = [
-        Chip(
-            fact_id=f.id,
-            page_id=f.page_id,
-            page_no=pages[f.page_id],
-            kind=f.kind,
-            value=f.value,
-            event_date=f.event_date,
-            quote_verbatim=f.value,
-            fact_version=f.version,
-        )
-        for f in sorted(linked, key=lambda f: (pages[f.page_id], f.event_date or date.min, str(f.id)))
-        if f.value
-    ]
+    chips = _chips(linked, pages)
+    taken = {f.id for f in linked}
     if on is None:
         on = max((c.event_date for c in chips if c.event_date), default=None)
     guidance = [] if on is None else await current.guidance.in_force(conn, case_id, pack, on)
@@ -121,6 +110,7 @@ async def workspace(
     return Workspace(
         question_id=question_id,
         chips=chips,
+        unlinked=_chips([f for f in facts if f.id not in taken], pages),
         guidance_on=on,
         guidance=guidance,
         points=await _summary(conn, crypto, case_id, question_id, pack.point_sides()),
@@ -133,6 +123,24 @@ async def workspace(
         suggested=await suggested_facts(request, conn, case_id),
         can_check="fact.verify" in access.allowed_actions,
     )
+
+
+def _chips(facts: Sequence[Fact], pages: dict[uuid.UUID, int]) -> list[Chip]:
+    """The facts with words to quote, in page order, each carrying the quote a citation sends back."""
+    return [
+        Chip(
+            fact_id=f.id,
+            page_id=f.page_id,
+            page_no=pages[f.page_id],
+            kind=f.kind,
+            value=f.value,
+            event_date=f.event_date,
+            quote_verbatim=f.value,
+            fact_version=f.version,
+        )
+        for f in sorted(facts, key=lambda f: (pages[f.page_id], f.event_date or date.min, str(f.id)))
+        if f.value
+    ]
 
 
 async def _summary(

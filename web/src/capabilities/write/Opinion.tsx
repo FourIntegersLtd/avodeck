@@ -45,7 +45,7 @@ import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
 import { useWriteClips } from "./useWriteClips";
 import { w } from "./words";
 
-type Workspace = Schemas["Workspace"];
+type Workspace = Schemas["Workspace"] & { unlinked?: Schemas["Chip"][] /* until regenerated */ };
 type OpinionOut = Schemas["OpinionOut"];
 type Citation = Schemas["Citation"];
 type Fields = {
@@ -406,6 +406,16 @@ function Editor({
     void save();
   };
 
+  /** U-004: link a checked fact to this question, then read the workspace again so it is a chip. */
+  const useForQuestion = async (factId: string) => {
+    try {
+      await unwrap(api.POST("/v1/cases/{case_id}/fact-links", { params: { path: { case_id: caseId } }, body: { fact_id: factId, question_id: questionId } }));
+      reload();
+    } catch (err) {
+      setMessage(errorMessage(err));
+    }
+  };
+
   const chipFor = (n: number) =>
     space.chips.find((c) => c.fact_id === latest.current.refs[n - 1]?.fact_id);
   const recite = (n: number) => {
@@ -541,6 +551,22 @@ function Editor({
               </button>
             ))}
           </section>
+          {(space.unlinked?.length ?? 0) > 0 && (
+            <section className="av-card av-stack" aria-labelledby="unlinked-title" data-chips>
+              <h3 id="unlinked-title">{w("opinion.unlinked")}</h3>
+              <ul className="av-write-list">
+                {space.unlinked!.map((f) => (
+                  <li key={f.fact_id} className="av-write-item av-stack">
+                    <div className="av-write-item__head">
+                      <span>{f.value}</span>
+                      <PageRef page={f.page_no} />
+                    </div>
+                    <Button variant="secondary" onClick={() => useForQuestion(f.fact_id)}>{w("opinion.use_fact")}</Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div className="av-stack" data-chips>
             <Button variant="secondary" aria-expanded={clipsShown} onClick={() => setClipsShown((v) => !v)}>
               {clipsShown ? w("opinion.clips_hide") : w("opinion.clips_show")}
