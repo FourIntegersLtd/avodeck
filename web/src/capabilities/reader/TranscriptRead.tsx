@@ -6,7 +6,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { humanise, t } from "../../foundation/i18n";
-import { formatDay } from "../../foundation/i18n/dates";
+import { formatDay, formatList } from "../../foundation/i18n/dates";
 import { useCaseJobs, useOnCaseChange, waitForJob } from "../../foundation/lib/sse";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -21,6 +21,7 @@ import { PAGE_SIZE, TranscriptSection, yearId } from "./TranscriptSection";
 type Entry = Schemas["TranscriptEntryOut"];
 // Entries asked for in one go when the reader jumps to a year that is not loaded yet.
 const JUMP_LIMIT = 200;
+const NAMED_PAGES = 8; // waiting pages named before the rest are only counted
 // The jobs that get the record ready to read; their counts come live from the case stream.
 const PDF_WAIT_MS = 20 * 60_000;
 const DOCX_WAIT_MS = 3 * 60_000;
@@ -159,7 +160,7 @@ function PagePicture({ caseId, pageNo, onSeen }: { caseId: string; pageNo: numbe
 }
 
 /** `level` is the heading level of the entry's own line: 5 under a month, 4 under "No date" (which has no month). */
-function EntryCard({ entry, caseId, onSeen, level }: { entry: Entry; caseId: string; onSeen: SeenFn; level: 4 | 5 }) {
+function EntryCard({ entry, caseId, onSeen, level }: { entry: Entry; caseId: string; onSeen: SeenFn; level: 2 | 4 | 5 }) {
   const ref = useRef<HTMLElement>(null);
   const since = useRef<number | null>(null);
   // An administrative entry is folded; it counts as seen only once the reader has unfolded it.
@@ -188,7 +189,7 @@ function EntryCard({ entry, caseId, onSeen, level }: { entry: Entry; caseId: str
     };
   }, [entry.id, onSeen, open]);
   const day = entry.event_date ? formatDay(entry.event_date, undefined, "short") : w("transcript.undated");
-  const Head = level === 4 ? "h4" : "h5";
+  const Head = `h${level}` as const;
   const author = entry.author_label ? t(entry.author_label, {}, humanise(entry.author_role ?? "")) : null;
   return (
     <article ref={ref} id={`entry-${entry.id}`} tabIndex={-1} className={`rd-entry rd-entry--row${entry.folded ? " rd-entry--folded" : ""}`} aria-label={w("transcript.entry_label", { page: entry.page_no })}>
@@ -277,6 +278,19 @@ export function TranscriptRead() {
     }
   }, [caseId]);
 
+  const [ready, setReady] = useState<Entry[]>([]);
+  const [waiting, setWaiting] = useState<number[]>([]);
+  const readyWanted = useRef(PAGE_SIZE);
+  const loadReady = useCallback(async () => {
+    try {
+      const got = await unwrap(api.GET("/v1/cases/{case_id}/transcript/entries", { params: { path: { case_id: caseId }, query: { offset: 0, limit: readyWanted.current } } }));
+      setReady(got.entries);
+      setWaiting((got as typeof got & { waiting_pages?: number[] }).waiting_pages ?? []); // until regenerated
+    } catch {
+      /* the wait words stay; the next look asks again */
+    }
+  }, [caseId]);
+
   // "status" only learns how the preparation is going (it also starts it); "replace" opens a section; "append" adds to it.
   const load = useCallback(
     async (offset: number, limit: number, mode: "status" | "replace" | "append", forSection?: string): Promise<boolean> => {
@@ -288,7 +302,12 @@ export function TranscriptRead() {
         setWait(got);
         setPicturePages(got.picture_pages);
         setUnreadPages(got.unread_pages);
-        if (mode === "status" || mine !== generation.current) return true;
+        if (mode === "status") {
+          // While pages are still waited for (U-005), the entries ready so far are shown under the wait words.
+          if (got.status !== "ready") void loadReady();
+          return true;
+        }
+        if (mine !== generation.current) return true;
         entriesRef.current = mode === "replace" ? got.entries : [...entriesRef.current, ...got.entries]; // read at once by goToYear
         setEntries(entriesRef.current);
         if (mode === "replace") setEntriesFor(forSection ?? null);
@@ -298,7 +317,7 @@ export function TranscriptRead() {
         return false;
       }
     },
-    [caseId],
+    [caseId, loadReady],
   );
 
   const retryPages = useCallback(async () => {
@@ -596,6 +615,26 @@ export function TranscriptRead() {
     return <TranscriptContents coverage={outline.coverage ?? undefined} sections={sections} appendices={lists} locale={pack.locale} onRetryUnread={retryInfo.failed_pages > 0 && wait?.can_prepare === true ? () => void retry() : undefined} />;
   }
 
+  function readySoFar(): ReactNode {
+    if (ready.length === 0) return null;
+    const first = waiting.slice(0, NAMED_PAGES).map((n) => count(n, pack.locale));
+    const words =
+      waiting.length === 1
+        ? w("transcript.waiting_one_page", { pages: first[0]! })
+        : waiting.length > NAMED_PAGES
+          ? w("transcript.waiting_many", { total: count(waiting.length, pack.locale), pages: formatList(first, pack.locale) })
+          : w("transcript.waiting_pages", { pages: formatList(first, pack.locale) });
+    return (
+      <>
+        {waiting.length > 0 && <Notice tone="info"><p>{words}</p></Notice>}
+        {ready.map((entry) => <EntryCard key={entry.id} entry={entry} caseId={caseId} onSeen={seen} level={2} />)}
+        {ready.length >= readyWanted.current && (wait?.total ?? 0) > ready.length && (
+          <Button variant="secondary" onClick={async () => { readyWanted.current += PAGE_SIZE; await loadReady(); }}>{w("transcript.more")}</Button>
+        )}
+      </>
+    );
+  }
+
   if (failed && status === null) return <LoadError onRetry={() => void load(0, 1, "status")} />;
   if (status === null) return <Loading />;
   return (
@@ -633,6 +672,7 @@ export function TranscriptRead() {
       )}
       {message && <Notice tone="info"><p>{message}</p></Notice>}
       {status !== "ready" && waitState()}
+      {status !== "ready" && readySoFar()}
       {status === "ready" && view()}
     </div>
   );
