@@ -222,6 +222,7 @@
 .rd-mark-s--checked { background: var(--green); color: var(--on-accent); }
 .rd-mark-s--not_right { background: var(--red); color: var(--on-accent); }
 .rd-group { padding: var(--space-3) var(--space-2) var(--space-1); border-top: 1px solid var(--line); }
+.rd-set { list-style: none; display: grid; gap: var(--space-1); justify-items: start; padding: var(--space-2); }
 .rd-group__head { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink-soft); }
 .rd-actions--quiet .av-button--quiet { color: var(--ink-soft); }
 .rd-more-dots { min-width: 52px; flex: none; }
