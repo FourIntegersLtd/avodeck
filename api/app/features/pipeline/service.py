@@ -1635,9 +1635,9 @@ async def _ready(ctx: JobContext, services: PipelineServices) -> None:
     """Pages split in this job are ready: the case leaves `processing` and the named expert is told
     once (the kind only, never case text)."""
     async with ctx.transaction() as conn:
-        if not await repo.split_in_job(conn, ctx.case_id, ctx.job_id):
+        opened = await repo.activate_case(conn, ctx.case_id)
+        if not opened and not await repo.split_in_job(conn, ctx.case_id, ctx.job_id):
             return
-        await repo.activate_case(conn, ctx.case_id)
         expert, organisation = await repo.case_people(conn, ctx.case_id)
         await notifications.notify(
             conn, services.mailer, person_id=expert, organisation_id=organisation, kind=READY, case_id=ctx.case_id

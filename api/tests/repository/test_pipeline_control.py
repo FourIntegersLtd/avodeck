@@ -126,7 +126,8 @@ def bundle_jobs(h: Harness) -> list[tuple[str, str | None]]:
     ).fetchall()
 
 
-async def test_processing_starts_on_request(h: Harness) -> None:
+async def test_processing_starts_on_request(h: Harness, seed: Seed) -> None:
+    seed.document(h.case_id)  # "Prepare" needs a records file (state-machines.md, Case)
     sent = await h.client.post(f"/v1/cases/{h.case_id}/process")
     assert sent.status_code == 202, sent.status_code
     job = uuid.UUID(sent.json()["job_id"])
@@ -205,6 +206,7 @@ async def test_only_people_who_upload_may_start_stop_or_reprocess(
     h: Harness, seed: Seed, client_for: ClientFor
 ) -> None:
     viewer, assistant = seed.person(), seed.person()
+    seed.document(h.case_id)  # "Prepare" needs a records file
     seed.case_member(h.case_id, viewer, "viewer", added_by=h.expert)
     seed.case_member(h.case_id, assistant, "assistant", added_by=h.expert)
     stranger = await client_for(seed.person())

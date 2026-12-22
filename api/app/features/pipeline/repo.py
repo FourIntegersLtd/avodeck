@@ -1222,8 +1222,40 @@ async def split_in_job(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
     return bool(row and row[0])
 
 
-async def activate_case(conn: AsyncConnection, case_id: uuid.UUID) -> None:
-    await conn.execute("update app.cases set status = 'active' where id = %s and status = 'processing'", (case_id,))
+async def has_records_file(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """A records file is on the case and its scan has not refused it (one still waiting for its scan counts)."""
+    cur = await conn.execute(
+        "select 1 from app.documents d"
+        " where d.bundle_id = (select bundle_id from app.cases where id = %s) and d.kind = %s"
+        " and not exists (select 1 from app.document_scans s where s.document_id = d.id and not s.clean) limit 1",
+        (case_id, RECORDS_KIND),
+    )
+    return await cur.fetchone() is not None
+
+
+async def begin_processing(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    await conn.execute("update app.cases set status = 'processing' where id = %s and status = 'draft'", (case_id,))
+
+
+async def activate_case(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """A case with pages leaves `draft` or `processing` (a file added without pressing "Prepare" is processed too);
+    True when this call opened it."""
+    await conn.execute(
+        "update app.cases c set status = 'processing' where c.id = %s and c.status = 'draft'"
+        " and exists (select 1 from app.pages p where p.bundle_id = c.bundle_id)",
+        (case_id,),
+    )
+    cur = await conn.execute(
+        "update app.cases c set status = 'active' where c.id = %s and c.status = 'processing'"
+        " and exists (select 1 from app.pages p where p.bundle_id = c.bundle_id)",
+        (case_id,),
+    )
+    return cur.rowcount > 0
+
+
+async def settle_cases(conn: AsyncConnection, resumable: Sequence[str]) -> None:
+    """The housekeeping sweep over cases left in `draft` or `processing` (`app.pipeline_settle_cases`)."""
+    await conn.execute("select app.pipeline_settle_cases(%s)", (list(resumable),))
 
 
 async def case_people(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:

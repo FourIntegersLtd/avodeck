@@ -16,9 +16,9 @@ archived ──reopen──▶ active (if not past delete_after)
 
 | From → to | Trigger | Guard | Side effects |
 |---|---|---|---|
-| draft → processing | Expert presses "Prepare my bundle" | Conflicts answered; at least one records document uploaded and virus-clean | Enqueue `process_bundle`; audit |
+| draft → processing | Expert presses "Prepare my bundle" | At least one records file on the case that the virus scan has not refused (else 422 `invalid`, field `records`). The worker also makes this move when a file added without the press has been cut into pages | Enqueue `process_bundle`; audit |
 | processing → active | Worker | Job finished (with or without unreadable pages) | "Bundle ready" email; Today item |
-| processing → active* | Worker | Job failed after retries | Case opens with a "processing problem" banner and a retry button; no data lost |
+| processing → active* | Worker | Job failed after retries, or was stopped or paused for a person after pages were cut (housekeeping sweep `pipeline_settle_cases`, which also opens cases left behind). A pause the worker resumes by itself stays `processing` | Case opens with a "processing problem" banner and a retry button; no data lost |
 | active → served | `POST …/report/versions/{v}/serve` 🔒 | A locked report version exists | `report_served` event; deadlines (G) |
 | served → served | New material, questions, supplementary report | — | Stays served; new versions link via `prev_version_id` |
 | served/active → settled | Expert (`case.settle`) | — | Retention clock starts: `settled_at` set by the database |

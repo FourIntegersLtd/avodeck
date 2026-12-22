@@ -680,7 +680,11 @@ async def start_processing(
     conn: DbConn,
 ) -> JobQueued:
     """Processes whatever is not done yet: finished pages are never read again. A bundle job already queued,
-    running or paused to resume is returned instead of queueing another (BG-08)."""
+    running or paused to resume is returned instead of queueing another (BG-08). A case with no records file is
+    refused, and a draft moves to `processing` (state-machines.md, Case)."""
+    if not await repo.has_records_file(conn, case_id):
+        raise ApiError("invalid", "Add the records before preparing the bundle.", 422, fields=["records"])
+    await repo.begin_processing(conn, case_id)
     live = await repo.live_bundle_job(conn, case_id, sorted(RESUMABLE_PAUSES))
     if live is not None:
         return JobQueued(job_id=live)
