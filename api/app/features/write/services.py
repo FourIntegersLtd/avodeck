@@ -27,8 +27,10 @@ from app.features.write.ports import (
     BirthDates,
     CaseNames,
     ConfirmedLinks,
+    ContractConfirms,
     FactFlags,
     GuidanceInForce,
+    LinkConfirmer,
     NoFlags,
     NoGuidance,
     OcrWords,
@@ -45,6 +47,7 @@ from app.features.write.ports import (
 class WriteServices:
     flags: FactFlags = field(default_factory=NoFlags)
     links: QuestionLinks = field(default_factory=AllLinked)
+    confirmer: LinkConfirmer = field(default_factory=ContractConfirms)
     guidance: GuidanceInForce = field(default_factory=NoGuidance)
     kit: AiKit | None = None
     crypto: CaseCrypto | None = None

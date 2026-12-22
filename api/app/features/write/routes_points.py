@@ -3,8 +3,10 @@
 A point is a verified fact placed on a side; the sides' codes are the core's and their labels the case
 type's (`pack.point_sides()`). Facts the expert flagged on screen 09 come first, then points by side.
 The named expert moves a point, accepts it or removes it with a reason (If-Match on the point's
-version), or adds an unused citable fact as a point; each is audited. Citable facts the draft does not
-cite that T-14b picked show as relevant facts until the draft cites them; the expert can dismiss one.
+version), or adds an unused citable fact as a point; each is audited. A checked fact not yet linked to
+the question (listed as `unlinked`) is linked and placed in one step (`.../points/from-fact`, U-049).
+Citable facts the draft does not cite that T-14b picked show as relevant facts until the draft cites
+them; the expert can dismiss one.
 The database keeps the allowed status changes (migration 0500) and marks a point stale when its fact changes (0504).
 """
 
@@ -81,6 +83,7 @@ class Points(BaseModel):
     points: list[PointOut]
     live: list[PointOut]
     unused: list[PointFact]
+    unlinked: list[PointFact] = []  # checked facts not on this question yet
     relevant: list[RelevantOut]
     claims: list[ClaimOut]
     comparisons: list[ComparisonOut]
@@ -107,6 +110,10 @@ class PointAdd(BaseModel):
 
     fact_id: uuid.UUID
     side: str = Field(max_length=40)
+
+
+class PointFromFact(PointAdd):
+    question_id: uuid.UUID
 
 
 def _point(row: dict[str, Any], flagged: set[uuid.UUID]) -> PointOut:
@@ -152,14 +159,13 @@ async def list_points(
     )
     points = sorted((_point(r, flagged) for r in rows), key=lambda p: (not p.flagged, order.get(p.side, len(order))))
     used = {p.fact.id for p in points}
-    spare = [f for f in await _linked(request, conn, case_id, question_id) if f.id not in used]
-    pages = await _page_numbers(conn, {f.page_id for f in spare})
-    unused = [
-        PointFact(
-            id=f.id, page_id=f.page_id, page_no=pages[f.page_id], kind=f.kind, value=f.value, event_date=f.event_date
-        )
-        for f in sorted(spare, key=lambda f: (f.id not in flagged, pages[f.page_id]))
-    ]
+    facts = await citable(request, conn, case_id)
+    linked = await services.current().links.linked(conn, case_id, question_id, facts)
+    spare = [f for f in linked if f.id not in used]
+    on_question = used | {f.id for f in linked}
+    elsewhere = [f for f in facts if f.id not in on_question and f.value]
+    pages = await _page_numbers(conn, {f.page_id for f in [*spare, *elsewhere]})
+    unused = _listed(spare, pages, flagged)
     note = await range_note(conn, crypto, case_id, question_id, pack.range_note_prompt())
     relevant = await _relevant(conn, case_id, question_id, {f.id: f for f in unused})
     claims = await open_claims(conn, crypto, case_id)
@@ -168,12 +174,23 @@ async def list_points(
         points=points,
         live=[p for p in points if p.status != "dismissed"],
         unused=unused,
+        unlinked=_listed(elsewhere, pages, flagged),
         relevant=relevant,
         claims=claims,
         comparisons=await comparison_states(conn, case_id, pack),
         range_note=note,
         question=await question_header(conn, pack, case_id, question_id),
     )
+
+
+def _listed(facts: list[Fact], pages: dict[uuid.UUID, int], flagged: set[uuid.UUID]) -> list[PointFact]:
+    """Facts as the screen lists them: the flagged ones first, then by page."""
+    return [
+        PointFact(
+            id=f.id, page_id=f.page_id, page_no=pages[f.page_id], kind=f.kind, value=f.value, event_date=f.event_date
+        )
+        for f in sorted(facts, key=lambda f: (f.id not in flagged, pages[f.page_id]))
+    ]
 
 
 async def _relevant(
@@ -212,12 +229,19 @@ async def add_point(
     fact = next((f for f in await _linked(request, conn, case_id, question_id) if f.id == adding.fact_id), None)
     if fact is None:
         raise invalid("fact_id")
+    return await _place(conn, response, case_id, question_id, fact, adding.side)
+
+
+async def _place(
+    conn: DbConn, response: Response, case_id: uuid.UUID, question_id: uuid.UUID, fact: Fact, side: str
+) -> PointOut:
+    """Put the fact on a side as the expert's own point (409 when it already is one on this question)."""
     try:
         async with conn.transaction():
             cur = await conn.execute(
                 "insert into app.points (case_id, question_id, fact_id, side, status, origin, fact_version)"
                 " values (%s, %s, %s, %s, 'accepted', 'expert', %s) returning id",
-                (case_id, question_id, fact.id, adding.side, fact.version),
+                (case_id, question_id, fact.id, side, fact.version),
             )
     except UniqueViolation:
         raise ApiError("conflict", "This fact is already a point on this question.", 409) from None
@@ -227,6 +251,24 @@ async def add_point(
     out = (await _rows(conn, _POINT + " where p.id = %s", (row[0],)))[0]
     response.headers["ETag"] = etag(out["version"])
     return _point(out, await services.current().flags.flagged_for_points(conn, case_id))
+
+
+@router.post("/cases/{case_id}/points/from-fact", response_model=PointOut, status_code=201)
+async def point_from_fact(
+    case_id: uuid.UUID, adding: PointFromFact, request: Request, response: Response, access: Write, conn: DbConn
+) -> PointOut:
+    """U-049: link a checked fact to a question and place it on a side, in one transaction."""
+    try:
+        await require_question(conn, case_id, adding.question_id)
+    except ApiError:
+        raise invalid("question_id") from None
+    _check_side(adding.side, (await case_pack(request, conn, case_id)).point_sides())
+    fact = next((f for f in await citable(request, conn, case_id) if f.id == adding.fact_id), None)
+    if fact is None:
+        raise invalid("fact_id")
+    async with conn.transaction():
+        await services.current().confirmer.confirm(conn, case_id, fact.id, adding.question_id)
+        return await _place(conn, response, case_id, adding.question_id, fact, adding.side)
 
 
 @router.post("/cases/{case_id}/questions/{question_id}/points/suggest", response_model=Queued, status_code=202)

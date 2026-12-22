@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.db import Database
+from app.features.write.ports import ConfirmedLinks
 from app.features.write.services import WriteServices, configure
 from tests.fixtures.write.world import Reads, World, app_for, build
 from tests.support.contracts import add_question
@@ -50,7 +51,7 @@ def reads() -> Reads:
 
 @pytest.fixture(autouse=True)
 def cell() -> Iterator[None]:
-    configure(WriteServices(confirmer=Confirms()))
+    configure(WriteServices(confirmer=Confirms(), links=ConfirmedLinks()))
     yield
     configure(None)
 
@@ -109,7 +110,7 @@ async def test_already_a_point_for_the_question_is_409(client_for: ClientFor, wo
     assert (await client.post(world.url("points/from-fact"), json=body(world))).status_code == 201
     again = await client.post(world.url("points/from-fact"), json=body(world, side="supports_claim"))
     assert again.status_code == 409, again.text
-    assert again.json()["code"] == "conflict"
+    assert again.json()["error"]["code"] == "conflict"
 
 
 @pytest.mark.parametrize("state", ["suggested", "rejected", "on_unread_page", "unknown"])
@@ -120,7 +121,7 @@ async def test_only_a_checked_fact_may_be_a_point(
     client = await client_for(world.expert)
     got = await client.post(world.url("points/from-fact"), json=body(world, fact_id=str(fact)))
     assert got.status_code == 422, got.text
-    assert got.json()["fields"] == ["fact_id"]
+    assert got.json()["error"]["fields"] == ["fact_id"]
     assert links(admin, world) == []
     assert count_points(admin, world) == 0
 
@@ -134,17 +135,15 @@ async def test_a_side_or_question_that_cannot_be_used_names_its_field(
     client = await client_for(world.expert)
     got = await client.post(world.url("points/from-fact"), json=body(world, **over))
     assert got.status_code == 422, got.text
-    assert got.json()["fields"] == [which]
+    assert got.json()["error"]["fields"] == [which]
     assert links(admin, world) == []
 
 
 @pytest.mark.parametrize("who", ["co_expert", "supervisor", "assistant", "viewer", "outsider"])
-async def test_only_the_named_expert(
-    client_for: ClientFor, world: World, admin: psycopg.Connection, who: str
-) -> None:
+async def test_only_the_named_expert(client_for: ClientFor, world: World, admin: psycopg.Connection, who: str) -> None:
     client = await client_for(getattr(world, who))
     got = await client.post(world.url("points/from-fact"), json=body(world))
-    assert got.status_code == 404, got.text
+    assert got.status_code == (404 if who == "outsider" else 403), got.text
     assert count_points(admin, world) == 0
 
 

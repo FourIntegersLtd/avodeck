@@ -4,6 +4,8 @@
   The cell reads `core/contracts/fact_flags`.
 - `QuestionLinks` (D): the citable facts linked to one question. The cell keeps only the facts the expert
   confirmed for the question (`core/contracts/fact_links`); `AllLinked` is the stand-in tests use.
+- `LinkConfirmer` (D): confirms the expert's link of a checked fact to a question, for Points against (U-049),
+  through `core/contracts/fact_links.confirm_link`; this slice never writes slice D's table.
 - `CaseNames` (C): the names of the case's parties and of the subject, so `pii.strip` takes them out before
   a model call (rule 7), from `core/contracts/case_identity`.
 - `BirthDates`: the subject's date of birth, taken out the same way, from the same contract; tests may
@@ -24,12 +26,14 @@ from typing import Protocol
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
+from app.core.contracts import fact_links
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.document_words import document_words
 from app.core.contracts.fact_flags import flagged_fact_ids
 from app.core.contracts.fact_links import confirmed_links
 from app.core.contracts.facts import Fact
 from app.core.crypto import CaseCrypto
+from app.core.errors import ApiError
 from app.core.packs import MergedPack
 
 
@@ -45,6 +49,24 @@ class QuestionLinks(Protocol):
     ) -> list[Fact]:
         """Those of `facts` linked to the question."""
         ...
+
+
+class LinkConfirmer(Protocol):
+    async def confirm(
+        self, conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID, question_id: uuid.UUID
+    ) -> None:
+        """Record the expert's confirmed link on the caller's connection (and audit it)."""
+        ...
+
+
+class ContractConfirms:
+    async def confirm(
+        self, conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID, question_id: uuid.UUID
+    ) -> None:
+        write = getattr(fact_links, "confirm_link", None)
+        if write is None:  # until the contract has it: refuse rather than place a point nobody can see
+            raise ApiError("unavailable", "Adding this fact to a question is not ready.", 503)
+        await write(conn, case_id, fact_id, question_id)
 
 
 class CaseNames(Protocol):

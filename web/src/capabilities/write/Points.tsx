@@ -8,11 +8,11 @@ import { formatDue } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, DictationBar, SectionIcon, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, PageRef, TextLink, Updating } from "../../foundation/ui";
+import { Button, ChoicePills, DictationBar, SectionIcon, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, PageRef, TextLink, Updating } from "../../foundation/ui";
 import { ActionLink, KindBadge, QuestionTabs, ReasonDialog, versionTag, WithQuestion, type Chosen } from "./shared";
 import { w } from "./words";
 
-type Data = Schemas["Points"];
+type Data = Schemas["Points"] & { unlinked?: Schemas["PointFact"][] /* until regenerated */ };
 type Point = Schemas["PointOut"];
 const VERDICTS = ["supports", "contradicts", "not_addressed"] as const;
 const verdictLabel = (verdict: string) =>
@@ -29,6 +29,38 @@ function PointsLoader({ caseId, chosen }: { caseId: string; chosen: Chosen }) {
   if (found.error) return <div className="av-page"><LoadError onRetry={found.reload} /></div>;
   if (!found.data) return <div className="av-page"><Loading /></div>;
   return <PointsView caseId={caseId} chosen={chosen} initial={found.data} />;
+}
+
+/** One checked fact not on the question: "Add to a question" asks which question and which side. */
+function UnlinkedFact({ fact, chosen, sides, onAdd }: { fact: Schemas["PointFact"]; chosen: Chosen; sides: Data["sides"]; onAdd: (fact: Schemas["PointFact"], questionId: string, side: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [questionTo, setQuestionTo] = useState(chosen.current.id);
+  const [side, setSide] = useState<string | null>(null);
+  const [needed, setNeeded] = useState(false);
+  return (
+    <li className="av-write-item av-stack">
+      <div className="av-write-item__head">
+        <span>{fact.value}</span>
+        <PageRef page={fact.page_no} />
+      </div>
+      {!open && (
+        <div className="av-write-actions">
+          <Button variant="secondary" onClick={() => setOpen(true)}>{w("points.add_to_question")}</Button>
+        </div>
+      )}
+      {open && (
+        <div role="group" aria-label={w("points.add_to_question")} className="av-stack">
+          <ChoicePills label={w("points.which_question")} value={questionTo} onChange={setQuestionTo} options={chosen.all.map((q) => ({ value: q.id, label: w("tab.question", { number: q.number }) }))} />
+          <ChoicePills label={w("points.which_side")} value={side} onChange={(value) => (setSide(value), setNeeded(false))} options={sides.map((s) => ({ value: s.code, label: s.label }))} />
+          {needed && <p role="alert">{w("points.side_needed")}</p>}
+          <div className="av-write-actions">
+            <Button variant="secondary" onClick={() => (side ? onAdd(fact, questionTo, side) : setNeeded(true))}>{w("points.add_it")}</Button>
+            <Button variant="quiet" onClick={() => setOpen(false)}>{w("points.cancel")}</Button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
 }
 
 function PointsView({ caseId, chosen, initial }: { caseId: string; chosen: Chosen; initial: Data }) {
@@ -92,6 +124,18 @@ function PointsView({ caseId, chosen, initial }: { caseId: string; chosen: Chose
         throw err;
       }
       setData((d) => ({ ...d, points: [...d.points, point], live: [...d.live, point], unused: d.unused.filter((f) => f.id !== fact.id), relevant: d.relevant.filter((r) => r.fact.id !== fact.id) }));
+    });
+
+  /** U-049: link a checked fact to the chosen question and place it on a side, then show it where it went. */
+  const addFromFact = (fact: Schemas["PointFact"], questionTo: string, side: string) =>
+    attempt(async () => {
+      // Cast until regenerated: POST /v1/cases/{case_id}/points/from-fact is not in the typed client yet.
+      const post = api.POST as unknown as (path: string, init: object) => Promise<{ data?: Point; response: Response }>;
+      const point = await unwrap(post("/v1/cases/{case_id}/points/from-fact", { params: { path: { case_id: caseId } }, body: { fact_id: fact.id, question_id: questionTo, side } }));
+      setData((d) => {
+        const unlinked = d.unlinked?.filter((f) => f.id !== fact.id);
+        return questionTo === questionId ? { ...d, unlinked, points: [...d.points, point], live: [...d.live, point] } : { ...d, unlinked };
+      });
     });
 
   const dismissRelevant = (relevant: Schemas["RelevantOut"]) =>
@@ -211,6 +255,18 @@ function PointsView({ caseId, chosen, initial }: { caseId: string; chosen: Chose
           );
         })}
       </div>
+
+      {(data.unlinked?.length ?? 0) > 0 && (
+        <section className="av-card av-stack" aria-labelledby="unlinked-title">
+          <h3 id="unlinked-title">{w("points.unlinked")}</h3>
+          <p className="av-muted">{w("points.unlinked_hint")}</p>
+          <ul className="av-write-list">
+            {data.unlinked!.map((fact) => (
+              <UnlinkedFact key={fact.id} fact={fact} chosen={chosen} sides={data.sides} onAdd={addFromFact} />
+            ))}
+          </ul>
+        </section>
+      )}
 
       {data.relevant.map((r) => (
         <Notice key={r.id} tone="amber">
