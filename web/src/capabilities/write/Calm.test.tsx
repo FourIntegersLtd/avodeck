@@ -26,10 +26,10 @@ test("screen 14 keeps moving and removing a point in a menu", async () => {
   expect(await screen.findByRole("menuitem", { name: M["write.points.remove"]! })).toBeInTheDocument();
 });
 
-test("screen 15 shows exactly one primary button and the views as a segmented control", async () => {
+test("screen 15 shows exactly one primary button and the views as pills", async () => {
   serve("launch");
   const { container } = renderAt(`/cases/${CASE_A}/opinion?q=${Q1}`);
-  const group = await screen.findByRole("group", { name: M["write.opinion.view"]! });
-  for (const v of views("launch")) expect(within(group).getByRole("button", { name: v.label })).toHaveAttribute("aria-pressed");
+  const group = await screen.findByRole("radiogroup", { name: M["write.opinion.view"]! });
+  for (const v of views("launch")) expect(within(group).getByRole("radio", { name: v.label })).toHaveAttribute("aria-checked", "false");
   expect(primaries(container)).toHaveLength(1);
 });

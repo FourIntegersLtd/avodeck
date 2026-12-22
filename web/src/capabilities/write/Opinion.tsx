@@ -18,6 +18,7 @@ import {
 import {
   Button,
   Checkbox,
+  ChoicePills,
   ClipPlacingProvider,
   ClipsPanel,
   StaleChoice,
@@ -30,7 +31,6 @@ import {
   hasClipMarker,
   ProseWithFigures,
   SectionIcon,
-  SegmentedControl,
   type ClipRef,
   type ProseWithFiguresHandle,
 } from "../../foundation/ui";
@@ -210,6 +210,7 @@ function Editor({
   const [checks, setChecks] = useState<Schemas["LintCheck"][]>(space.checks ?? []);
   // Checks the model was asked to make and could not: said plainly, never shown as passed.
   const [notRun, setNotRun] = useState<string[]>(space.not_run ?? []);
+  const [asking, setAsking] = useState(false); // the model is being asked about the saved words (U-048)
   const [status, setStatus] = useState<Status>("saved");
   const [message, setMessage] = useState<string | null>(null);
   const [stale, setStale] = useState<{ saved: OpinionOut | null } | null>(null);
@@ -261,6 +262,7 @@ function Editor({
 
   const lintAgain = async () => {
     if (!version.current) return;
+    setAsking(true);
     try {
       const state = await unwrap(
         api.POST(
@@ -273,6 +275,8 @@ function Editor({
       setNotRun(state.not_run ?? []);
     } catch {
       /* the checks are only advice; the next save brings them back */
+    } finally {
+      setAsking(false);
     }
   };
 
@@ -558,6 +562,8 @@ function Editor({
   };
 
   const open = issues;
+  // The words have changed, or are being looked at: the old ticks would be about other words.
+  const checking = asking || status === "unsaved" || status === "saving";
   const sides = space.points.sides;
   return (
     <ClipPlacingProvider>
@@ -758,7 +764,7 @@ function Editor({
           <div className="av-write-columns">
             <section className="av-card av-stack">
               <h3>{w("opinion.view")}</h3>
-              <SegmentedControl
+              <ChoicePills
                 label={w("opinion.view")}
                 value={fields.view}
                 onChange={(view) => edit({ view })}
@@ -767,7 +773,7 @@ function Editor({
             </section>
             <section className="av-card av-stack">
               <h3>{w("opinion.test")}</h3>
-              <p className="av-write-test">{space.legal_test}</p>
+              <PackText text={space.legal_test} />
               {ownTest ? (
                 <div>
                   <label className="av-field__label" htmlFor="test-text">
@@ -825,10 +831,11 @@ function Editor({
                 <p>{w("opinion.check_not_run")}</p>
               </Notice>
             )}
-            {!savedBody.trim() && open.length === 0 && notRun.length === 0 && !checks.some((c) => c.passed) && (
+            {checking && <p className="av-muted" role="status">{w("opinion.checking")}</p>}
+            {!checking && !savedBody.trim() && open.length === 0 && notRun.length === 0 && !checks.some((c) => c.passed) && (
               <p className="av-muted">{w("opinion.checks_waiting")}</p>
             )}
-            {checks
+            {(checking ? [] : checks)
               .filter((c) => c.passed && c.type in PASSED_WORDS)
               .map(({ type }) => [type, PASSED_WORDS[type]!] as const)
               .map(([type, key]) => (
@@ -942,6 +949,18 @@ function Editor({
       )}
     </div>
     </ClipPlacingProvider>
+  );
+}
+
+/** A pack's own short text: its headings as headings and its lines as paragraphs, never the markdown marks. */
+function PackText({ text }: { text: string }) {
+  return (
+    <div className="av-write-test">
+      {text.split("\n").filter((line) => line.trim()).map((line, i) => {
+        const words = line.replace(/\*\*|__|`/g, "").trim();
+        return words.startsWith("#") ? <h4 key={i}>{words.replace(/^#+\s*/, "")}</h4> : <p key={i}>{words}</p>;
+      })}
+    </div>
   );
 }
 

@@ -79,6 +79,7 @@ const WORDS = {
   "opinion.page_facts": "Showing the facts on page {{page}}.",
   "opinion.page_none": "No checked fact on page {{page}} is linked to this question.",
   "opinion.all_facts": "Show all facts",
+  "opinion.checking": "Checking…",
   "opinion.unchecked": "Not checked yet",
   "opinion.unchecked_hint": "Click one to look at it on its page, check it and use it.",
   "check.title": "Check and cite",
