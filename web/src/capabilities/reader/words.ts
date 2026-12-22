@@ -127,6 +127,8 @@ const WORDS = {
   "fact.set_timeline_date": "Set date on timeline",
   "fact.timeline_date_label": "Date on timeline",
   "fact.undo": "Undo",
+  "read.check_set": "These are all right",
+  "read.error.check_set": "These could not be checked together. Check them one at a time.",
   "read.error.fact_relied_on": "This is used in your points or report, so it stays checked.",
   "fact.why_not": "Why not? (optional)",
   "fact.mark_not_right": "Mark as not right",

@@ -3,7 +3,7 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { t } from "../../foundation/i18n";
 import type { Schemas } from "../../foundation/platform-client";
-import { cx, ProgressBar } from "../../foundation/ui";
+import { Button, cx, ProgressBar } from "../../foundation/ui";
 import { kindLabel, longDate } from "./data";
 import { w } from "./words";
 
@@ -44,6 +44,8 @@ export function FactList({
   checkWhenCited = false,
   focus,
   onFocus,
+  onCheckSet,
+  busy = false,
   children,
 }: {
   pack: Schemas["CasePack"];
@@ -55,6 +57,9 @@ export function FactList({
   checkWhenCited?: boolean;
   focus: string | null;
   onFocus: (id: string) => void;
+  /** "These are all right" for one set of results on this page (decision 0041). */
+  onCheckSet?: (facts: Fact[]) => void;
+  busy?: boolean;
   /** The fact card for the open row. */
   children: (fact: Fact) => ReactNode;
 }) {
@@ -73,6 +78,25 @@ export function FactList({
     onFocus(to.id);
     list.current?.querySelector<HTMLElement>(`[data-fact="${to.id}"] .rd-row__head`)?.focus();
   }
+
+  /** The pack's measured results (a value and its unit), one set for each date, two or more to a set. */
+  function sets(group: Fact[]): Fact[][] {
+    const fields = (pack.fact_kinds.find((k) => k.key === group[0]?.kind)?.fields ?? {}) as Record<string, unknown>;
+    if (!onCheckSet || !("value" in fields && "unit" in fields)) return [];
+    const open = group.filter((f) => f.status === "suggested" && f.value);
+    const dates = Array.from(new Set(open.map((f) => f.event_date)));
+    return dates.map((d) => open.filter((f) => f.event_date === d)).filter((s) => s.length > 1);
+  }
+
+  const setButtons = (group: Fact[]) =>
+    sets(group).map((set, _, all) => (
+      <li key={`s-${set[0]!.id}`} className="rd-set">
+        {all.length > 1 && <p className="rd-hint">{longDate(set[0]!.event_date)}</p>}
+        <Button variant="secondary" disabled={busy} onClick={() => onCheckSet?.(set)}>
+          {w("read.check_set")}
+        </Button>
+      </li>
+    ));
 
   const row = (f: Fact) => {
     const open = f.id === focus;
@@ -115,8 +139,9 @@ export function FactList({
                 <h3 className="rd-group__head">{`${kindLabel(pack, g.kind)} (${g.facts.length})`}</h3>
               </li>,
               ...g.facts.map(row),
+              ...setButtons(g.facts),
             ])
-          : facts.map(row)}
+          : [...facts.map(row), ...setButtons(facts)]}
       </ul>
     </div>
   );

@@ -487,6 +487,36 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     }
   }
 
+  async function checkSet(set: Fact[]) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      // until regenerated
+      const path = "/v1/cases/{case_id}/pages/{page_no}/facts/check" as "/v1/cases/{case_id}/pages/{page_no}/read";
+      const out = (await unwrap(
+        api.POST(path, {
+          params: { path: { case_id: caseId, page_no: pageNo } },
+          body: { facts: set.map((f) => ({ id: f.id, version: f.version })) },
+        } as never),
+      )) as unknown as { facts: Fact[] };
+      const checked = new Map(out.facts.map((f) => [f.id, f]));
+      setFacts((list) => (list ?? []).map((f) => (checked.has(f.id) ? { ...checked.get(f.id)!, related: f.related } : f)));
+      caseProgressChanged(caseId);
+      await loadFacts();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        setNotice(w("read.error.stale"));
+      } else {
+        const refused = error instanceof ApiError && (error.status === 409 || error.status === 422);
+        setNotice(refused ? w("read.error.check_set") : errorMessage(error));
+      }
+      await loadFacts();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleFlag(fact: Fact) {
     if (busy) return;
     setBusy(true);
@@ -1035,7 +1065,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               {facts?.length === 0 && <p className="rd-note">{w(needsCheck ? "read.needs_check" : page.source_type ? "read.none_found" : "read.still_reading")}</p>}
               {facts && facts.length > 0 && needsCheck && <Notice tone="info">{w("read.may_have_missed")}</Notice>}
               {facts && facts.length > 0 && (
-                <FactList pack={pack} facts={facts} done={counts.done} total={counts.total} checkWhenCited={cite} focus={focusedFact?.id ?? null} onFocus={setFocus}>
+                <FactList pack={pack} facts={facts} done={counts.done} total={counts.total} checkWhenCited={cite} focus={focusedFact?.id ?? null} onFocus={setFocus} onCheckSet={(set) => void checkSet(set)} busy={busy}>
                   {renderCard}
                 </FactList>
               )}
