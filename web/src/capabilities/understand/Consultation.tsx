@@ -373,7 +373,7 @@ export function Consultation() {
           <section aria-labelledby="consult-seen" className="av-card av-stack av-understand-card">
             <SectionIcon glyph="person" />
             <h2 id="consult-seen">{c.seen_title ?? w("consultation.seen")}</h2>
-            {c.visible.length === 0 ? <p className="av-muted">{w("consultation.seen_none")}</p> : <SeenEntries items={c.visible} visitPage={c.entry.page_no} onChange={change} />}
+            {c.visible.length === 0 ? <p className="av-muted">{c.unknown.length > 0 ? w("consultation.seen_unknown", { count: c.unknown.length }) : w("consultation.seen_none")}</p> : <SeenEntries items={c.visible} visitPage={c.entry.page_no} onChange={change} />}
             <details className="av-understand-later" open={!asSeen || undefined}>
               <summary>{w("consultation.later", { count: c.later_count })}</summary>
               {c.later.length === 0 ? (

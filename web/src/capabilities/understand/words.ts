@@ -132,6 +132,8 @@ const WORDS = {
   "consultation.hint": "Anything that arrived later is kept out of sight.",
   "consultation.seen": "What was in the record that day",
   "consultation.seen_none": "Nothing had arrived in the record by this day.",
+  "consultation.seen_unknown_one": "We don't know when {{count}} entry arrived, so it is not placed here. It is listed below.",
+  "consultation.seen_unknown_other": "We don't know when {{count}} entries arrived, so they are not placed here. They are listed below.",
   "consultation.on_this_page": "On this page",
   "consultation.from_other_pages": "From other pages ({{count}})",
   "consultation.page_group": "Page {{page}}",
