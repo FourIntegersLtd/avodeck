@@ -89,9 +89,7 @@ def _professions(request: Request, jurisdiction: str | None) -> list[Profession]
 
 async def _today(conn: DbConn, request: Request) -> date:
     """Today where the person works (their jurisdiction's timezone, else the cell's first)."""
-    cur = await conn.execute(
-        "select default_jurisdiction from app.experts where person_id = app.current_person_id()"
-    )
+    cur = await conn.execute("select default_jurisdiction from app.experts where person_id = app.current_person_id()")
     row = await cur.fetchone()
     packs = library(request).jurisdictions_in(cell(request))
     pack = next((p for p in packs if row is not None and p.code == row[0]), packs[0])

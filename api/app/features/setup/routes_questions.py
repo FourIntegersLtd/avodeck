@@ -235,8 +235,11 @@ async def list_questions(
         warnings.append("setup.questions.warning.letter_blocked")
     if read_failed:
         # one message about the letter: if the other reading of it found things, it was not unreadable
-        key = "questions_failed" if await _letter_was_read(conn, case_id) else "read_failed"
-        warnings.append(f"setup.questions.warning.{key}")
+        warnings.append(
+            "setup.questions.warning.questions_failed"
+            if await _letter_was_read(conn, case_id)
+            else "setup.questions.warning.read_failed"
+        )
     if reopened:
         warnings.append("setup.questions.warning.reopened")
     if latest and latest["document_id"] is None and not locked:
