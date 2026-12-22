@@ -46,8 +46,10 @@ test("with no billing details it says so and saves them with version 0", async (
   server.use(http.put("/v1/me/billing-profile", async ({ request }) => (await record(request), etagged({ profile: profile() }, 1))));
   const { user } = renderAt(url);
   expect(await screen.findByText(M["report.invoice.billing_missing"]!)).toBeInTheDocument();
-  await user.type(screen.getByLabelText(M["report.invoice.billing_name"]!), "Dr Jane Morgan");
-  await user.type(screen.getByLabelText(M["report.invoice.billing_currency"]!), "GBP");
+  const name = screen.getByLabelText(M["report.invoice.billing_name"]!);
+  await user.clear(name);
+  await user.type(name, "Dr Jane Morgan");
+  await user.selectOptions(screen.getByLabelText(M["report.invoice.billing_currency"]!), "GBP");
   await user.type(screen.getByLabelText(M["report.invoice.billing_rate"]!), "180");
   await user.click(screen.getByRole("button", { name: M["report.invoice.billing_save"]! }));
   await waitFor(() =>
@@ -275,4 +277,53 @@ test("once sent, the intro says who it went to and when, from the serving record
   });
   renderAt(url);
   expect(await screen.findByText("Sent to the Party on 18 October 2026. We kept count of your time as you worked.")).toBeInTheDocument();
+});
+
+test("a refused billing detail is named beside its box, with one line beside the Save button", async () => {
+  serve("launch");
+  server.use(http.put("/v1/me/billing-profile", () => apiError(422, "invalid", { fields: ["body.tax_rate", "body.hourly_rate"] })));
+  const { user } = renderAt(url);
+  const rate = await screen.findByLabelText(M["report.invoice.billing_rate"]!);
+  const save = screen.getByRole("button", { name: M["report.invoice.billing_save"]! });
+  await user.click(save);
+  await waitFor(() => expect(rate).toHaveAttribute("aria-invalid", "true"));
+  expect(rate).toHaveAccessibleDescription(M["report.invoice.field.hourly_rate"]!);
+  expect(screen.getByLabelText(M["report.invoice.billing_tax_rate"]!)).toHaveAccessibleDescription(M["report.invoice.field.tax_rate"]!);
+  expect(within(save.parentElement!).getByRole("alert")).toBeInTheDocument();
+});
+
+test.each<PackRun>(["launch", "fixture"])("under the %s packs the currency starts as the pack's, named with its sign", async (run) => {
+  serve(run, { profile: null });
+  renderAt(url);
+  const currency = await screen.findByLabelText(M["report.invoice.billing_currency"]!);
+  const code = casePack(run).currency;
+  expect(currency.tagName).toBe("SELECT");
+  await waitFor(() => expect(currency).toHaveValue(code));
+  const chosen = (currency as HTMLSelectElement).selectedOptions[0]!.textContent!;
+  expect(chosen).toContain(new Intl.DisplayNames("en-GB", { type: "currency" }).of(code)!);
+  expect(chosen).toMatch(/\(.+\)$/);
+  expect(M["report.invoice.billing_currency"]).not.toMatch(/letters/);
+});
+
+test("new billing details start from your profile, and say they are asked once", async () => {
+  serve("launch", { profile: null });
+  server.use(http.get("/v1/me/profile", () => json({ full_name: "Jane Morgan", hourly_rate: "175.00", currency: "EUR" } as never)));
+  renderAt(url);
+  expect(await screen.findByLabelText(M["report.invoice.billing_name"]!)).toHaveValue("Jane Morgan");
+  expect(screen.getByLabelText(M["report.invoice.billing_rate"]!)).toHaveValue("175.00");
+  expect(screen.getByLabelText(M["report.invoice.billing_currency"]!)).toHaveValue("EUR");
+  expect(screen.getByText(M["report.invoice.billing_once"]!)).toBeInTheDocument();
+});
+
+test("one figure for the estimate; splitting by step is behind its own link", async () => {
+  const { sent, record } = serve("launch");
+  server.use(http.post("/v1/cases/:caseId/time/estimates", async ({ request }) => (await record(request), json({ adjusted: false, total_seconds: 0, stages: [], estimate_hours: "20.00", whole_case_hours: "20.00", whole_case_fee: null, over_estimate: null, instructing_party: null }))));
+  const { user } = renderAt(url);
+  const split = (await screen.findByText(M["report.invoice.estimate_split"]!)).closest("details") as HTMLDetailsElement;
+  expect(split.open).toBe(false);
+  const total = screen.getByLabelText(M["report.invoice.estimate_whole_hours"]!);
+  expect(split).not.toContainElement(total);
+  await user.type(total, "20");
+  await user.click(screen.getByRole("button", { name: M["report.invoice.estimate_save"]! }));
+  await waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "POST", body: { estimates: [{ stage: "whole_case", hours: "20" }] } }));
 });

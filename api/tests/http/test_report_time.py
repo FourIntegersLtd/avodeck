@@ -188,3 +188,33 @@ async def test_time_names_the_instructing_party_in_the_packs_word(client_for: Cl
     resp = await (await client_for(world.expert)).get(world.url("time"))
     assert resp.status_code == 200, resp.text
     assert resp.json()["instructing_party"] == (str(parties[0]["label"]) if parties else None)
+
+
+async def test_one_estimate_for_the_whole_case_replaces_the_split_and_a_later_split_replaces_it(
+    client_for: ClientFor, world: World, admin: psycopg.Connection
+) -> None:
+    """U-077: one figure for the case, splitting by step is optional."""
+    first, second = (str(s["key"]) for s in steps(world.combo)[:2])
+    expert = await client_for(world.expert)
+
+    async def estimate(*entries: dict[str, str]) -> dict[str, Any]:
+        resp = await expert.post(world.url("time/estimates"), json={"estimates": list(entries)})
+        assert resp.status_code == 200, resp.text
+        body: dict[str, Any] = resp.json()
+        return body
+
+    await estimate({"stage": first, "hours": "3"}, {"stage": second, "hours": "4"})
+    whole = await estimate({"stage": "whole_case", "hours": "20", "fee": "1500"})
+    assert whole["estimate_hours"] == "20.00"
+    assert (whole["whole_case_hours"], whole["whole_case_fee"]) == ("20.00", "1500.00")
+    assert all(s["estimate_hours"] is None for s in whole["stages"]), "the older split no longer counts"
+
+    split = await estimate({"stage": second, "hours": "5"})
+    assert split["estimate_hours"] == "5.00", "steps given before the whole-case figure do not come back"
+    assert (split["whole_case_hours"], split["whole_case_fee"]) == (None, None)
+
+    mixed = await expert.post(
+        world.url("time/estimates"),
+        json={"estimates": [{"stage": "whole_case", "hours": "1"}, {"stage": first, "hours": "1"}]},
+    )
+    assert mixed.status_code == 422, "one figure or a split, not both at once"
