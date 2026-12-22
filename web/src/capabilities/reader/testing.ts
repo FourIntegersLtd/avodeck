@@ -13,6 +13,7 @@ export interface ReaderApi {
   reads: Array<{ page: number; body: { dwell_seconds: number } }>;
   verifies: Array<{ id: string; ifMatch: string | null; body: Record<string, unknown> }>;
   flags: Array<{ id: string; method: string }>;
+  points: unknown[];
   puts: Array<{ page: number; body: Record<string, unknown> }>;
   patches: Array<{ page: number; body: Record<string, unknown> }>;
   rotations: Array<{ pageId: string; body: Record<string, unknown> }>;
@@ -99,11 +100,18 @@ export interface ReaderOpts {
   holdEntryRead?: Promise<void>;
   /** Holds the full-size picture until it is called (to test the screen before the picture is shown). */
   holdImage?: Promise<void>;
+  /** The questions the expert has confirmed (default two). */
+  questions?: Array<{ id: string; number: number; short_title: string }>;
+  /** Making a point is refused with this status and code (default: it works). */
+  pointRefused?: { status: number; code: string };
   /** The case's clips when it opens (default none). */
   clips?: Array<Schemas["ClipOut"]>;
   /** The entry read is refused with this status and code (default: it works). */
   entryReadRefused?: { status: number; code: string };
 }
+
+export const QUESTION_1 = "00000000-0000-0000-0000-0000000000b1";
+export const QUESTION_2 = "00000000-0000-0000-0000-0000000000b2";
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
 export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): ReaderApi {
@@ -114,6 +122,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     reads: [],
     verifies: [],
     flags: [],
+    points: [],
     puts: [],
     patches: [],
     rotations: [],
@@ -268,6 +277,15 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       };
       api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
       return json(next, 200);
+    }),
+    http.get(`${c}/questions`, ({ request }) => {
+      const all = opts.questions ?? [{ id: QUESTION_1, number: 1, short_title: "First question" }, { id: QUESTION_2, number: 2, short_title: "Second question" }];
+      return json({ questions: new URL(request.url).searchParams.get("answerable") === "true" ? all : [], assumptions: [] });
+    }),
+    http.post(`${c}/points/from-fact`, async ({ request }) => {
+      api.points.push(await request.json());
+      if (opts.pointRefused) return apiError(opts.pointRefused.status, opts.pointRefused.code);
+      return json({ id: QUESTION_1 }, 201);
     }),
     http.post(`${c}/facts/:id/flag-point`, ({ params }) => {
       api.flags.push({ id: String(params.id), method: "POST" });
