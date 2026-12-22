@@ -30,7 +30,7 @@ from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
 from app.features.write.common import Crypto, View, Write, case_pack, citable, invalid, not_found, require_question
-from app.features.write.lint_regex import lint, sentences
+from app.features.write.lint_regex import lint, sentences, without_clip_lines
 from app.features.write.lint_store import (
     BODY,
     LintCheck,
@@ -201,7 +201,7 @@ async def _relint(
         )
     out = await opinion_out(conn, crypto, row, facts)
     out.lint = await open_issues(conn, crypto, case_id, opinion_id)
-    out.checks = checks_for(out.lint)
+    out.checks = checks_for(out.lint, written=bool(without_clip_lines(out.body).strip()))
     return out
 
 

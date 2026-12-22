@@ -29,6 +29,7 @@ from app.features.write.common import (
     question_header,
     require_question,
 )
+from app.features.write.lint_regex import without_clip_lines
 from app.features.write.lint_store import LintCheck, checks_for, checks_not_run, open_issues
 from app.features.write.ports import WorkspaceGuidance
 from app.features.write.router import router
@@ -117,7 +118,7 @@ async def workspace(
         views=[OpinionView(**v) for v in pack.opinion_views()],
         legal_test=pack.legal_tests(),
         opinion=opinion,
-        checks=opinion.checks if opinion else checks_for([]),
+        checks=opinion.checks if opinion else checks_for([], written=False),
         not_run=opinion.not_run if opinion else [],
         question=await question_header(conn, pack, case_id, question_id),
         suggested=await suggested_facts(request, conn, case_id),
@@ -169,5 +170,5 @@ async def _opinion(
     out = await opinion_out(conn, crypto, row, facts)
     out.lint = await open_issues(conn, crypto, case_id, row["id"])
     out.not_run = await checks_not_run(conn, case_id, row["id"])
-    out.checks = checks_for(out.lint, out.not_run)
+    out.checks = checks_for(out.lint, out.not_run, written=bool(without_clip_lines(out.body).strip()))
     return out

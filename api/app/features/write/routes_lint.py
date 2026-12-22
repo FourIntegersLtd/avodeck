@@ -35,7 +35,7 @@ from app.features.write.common import (
     refused,
     require_question,
 )
-from app.features.write.lint_regex import sentences
+from app.features.write.lint_regex import sentences, without_clip_lines
 from app.features.write.lint_store import (
     BODY,
     CHECKED,
@@ -62,10 +62,11 @@ class LintOut(BaseModel):
     not_run: list[str] = []  # checks the model was asked to make and could not: never shown as passed
 
 
-async def _state(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, opinion_id: uuid.UUID) -> LintOut:
+async def _state(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, opinion_id: uuid.UUID, body: str) -> LintOut:
     now = await open_issues(conn, crypto, case_id, opinion_id)
     skipped = await checks_not_run(conn, case_id, opinion_id)
-    return LintOut(issues=now, open_issues=now, checks=checks_for(now, skipped), not_run=skipped)
+    written = bool(without_clip_lines(body).strip())
+    return LintOut(issues=now, open_issues=now, checks=checks_for(now, skipped, written=written), not_run=skipped)
 
 
 class LintDismiss(BaseModel):
@@ -97,7 +98,7 @@ async def lint_opinion(
     said = sentences(body)
     if said:
         await _ask(request, conn, crypto, case_id, opinion_id, version, said, refs)
-    return await _state(conn, crypto, case_id, opinion_id)
+    return await _state(conn, crypto, case_id, opinion_id, body)
 
 
 @router.get("/cases/{case_id}/questions/{question_id}/opinion/lint", response_model=LintOut)
@@ -105,12 +106,13 @@ async def lint_state(case_id: uuid.UUID, question_id: uuid.UUID, access: View, c
     """The opinion's open warnings and which checks passed, without asking the model again."""
     await require_question(conn, case_id, question_id)
     cur = await conn.execute(
-        "select id from app.opinions where case_id = %s and question_id = %s", (case_id, question_id)
+        "select id, body from app.opinions where case_id = %s and question_id = %s", (case_id, question_id)
     )
     row = await cur.fetchone()
     if row is None:
-        return LintOut(issues=[], open_issues=[], checks=checks_for([]))
-    return await _state(conn, crypto, case_id, row[0])
+        return LintOut(issues=[], open_issues=[], checks=checks_for([], written=False))
+    body = (await crypto.decrypt(conn, case_id, bytes(row[1]), purpose=BODY)).decode()
+    return await _state(conn, crypto, case_id, row[0], body)
 
 
 async def _ask(

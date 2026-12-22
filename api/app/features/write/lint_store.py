@@ -43,11 +43,14 @@ CHECKED = "opinion.model_checked"
 UNCHECKED = "opinion.model_check_failed"
 
 
-def checks_for(open_now: list[LintIssueOut], not_run: list[str] | None = None) -> list[LintCheck]:
+def checks_for(
+    open_now: list[LintIssueOut], not_run: list[str] | None = None, *, written: bool = True
+) -> list[LintCheck]:
     """Each kind of check the model and the pattern check make. A check passes when it ran and no warning of it
-    is open; one that could not be run (`not_run`) has not passed."""
+    is open; one that could not be run (`not_run`) has not passed, and nothing has passed while nothing is `written`."""
     skipped = not_run or []
-    return [LintCheck(type=t, passed=t not in skipped and not any(i.type == t for i in open_now)) for t in LINT_TYPES]
+    return [LintCheck(type=t, passed=written and t not in skipped and not any(i.type == t for i in open_now)) for
+    t in LINT_TYPES]
 
 
 async def checks_not_run(conn: DbConn, case_id: uuid.UUID, opinion_id: uuid.UUID) -> list[str]:

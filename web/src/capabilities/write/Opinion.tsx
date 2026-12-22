@@ -4,7 +4,7 @@
 // It saves by itself (If-Match on the version), asks which version to keep when another window saved first,
 // shows the checks (warnings only) and lists earlier versions.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
@@ -59,6 +59,8 @@ type Fields = {
 };
 type Status = "saved" | "unsaved" | "saving" | "failed" | "stopped";
 const MARKER = /\[\[cite:(\d+)\]\]/g;
+/** The page number in words the expert typed by hand ("page 1", "p. 12"): not a citation (U-062). */
+const typedPage = (words: string) => /\b(?:pages?|pp?\.?)\s*(\d+)/i.exec(words)?.[1];
 const CLIP_LINE = /^[ \t]*\[\[clip:\d+\]\][ \t]*$/gm;
 /** The words only: a clip's marker line is a picture, not something to read. */
 const hideClips = (text: string) => text.replace(CLIP_LINE, "");
@@ -407,7 +409,7 @@ function Editor({
   };
 
   /** U-004: link a checked fact to this question, then read the workspace again so it is a chip. */
-  const useForQuestion = async (factId: string) => {
+  const linkToQuestion = async (factId: string) => {
     try {
       await unwrap(api.POST("/v1/cases/{case_id}/fact-links", { params: { path: { case_id: caseId } }, body: { fact_id: factId, question_id: questionId } }));
       reload();
@@ -415,6 +417,38 @@ function Editor({
       setMessage(errorMessage(err));
     }
   };
+
+  // U-062: "Add the page" opens the fact list on that page, with the caret at the end of the sentence.
+  const [pageFilter, setPageFilter] = useState<number | null>(null);
+  const factsTitle = useRef<HTMLHeadingElement>(null);
+  const onPage = <T extends { page_no: number }>(list: T[]) => (pageFilter === null ? list : list.filter((f) => f.page_no === pageFilter));
+  const addPage = (issue: Schemas["LintIssueOut"]) => {
+    const page = typedPage(issue.words);
+    if (!page) {
+      // No page to look up: land on the sentence in the marked copy.
+      const mark = document.getElementById(`flagged-${issue.sentence_start}`);
+      mark?.focus();
+      mark?.scrollIntoView?.({ block: "center" });
+      return;
+    }
+    setPageFilter(Number(page));
+    const body = latest.current.body;
+    const end = Math.min(issue.sentence_end ?? body.length, body.length);
+    prose.current?.placeCaret(body, /[.!?]/.test(body[end - 1] ?? "") ? end - 1 : end);
+    factsTitle.current?.focus();
+    factsTitle.current?.scrollIntoView?.({ block: "center" });
+  };
+  // A "Fix it" link may name a sentence (?sentence=n): land on it, once.
+  const [params] = useSearchParams();
+  useEffect(() => {
+    const wanted = params.get("sentence");
+    const issue = wanted === null ? undefined : (space.opinion?.lint ?? []).find((i) => i.sentence_index === Number(wanted));
+    if (issue?.sentence_start == null) return;
+    const mark = document.getElementById(`flagged-${issue.sentence_start}`);
+    mark?.focus();
+    mark?.scrollIntoView?.({ block: "center" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const chipFor = (n: number) =>
     space.chips.find((c) => c.fact_id === latest.current.refs[n - 1]?.fact_id);
@@ -532,14 +566,20 @@ function Editor({
       <div className="av-write-split">
         <aside className="av-stack" data-chips>
           <section className="av-card" aria-labelledby="chips-title" data-chips>
-            <h3 id="chips-title">
+            <h3 id="chips-title" ref={factsTitle} tabIndex={-1}>
               {w("opinion.facts", { number: question.number })}
             </h3>
             <p className="av-muted">{w("opinion.facts_hint")}</p>
             {space.chips.length === 0 && (
               <p className="av-muted">{w("opinion.facts_empty")}</p>
             )}
-            {space.chips.map((chip) => (
+            {pageFilter !== null && (
+              <div className="av-stack">
+                <p>{w(onPage(space.chips).length > 0 ? "opinion.page_facts" : "opinion.page_none", { page: pageFilter })}</p>
+                <Button variant="quiet" onClick={() => setPageFilter(null)}>{w("opinion.all_facts")}</Button>
+              </div>
+            )}
+            {onPage(space.chips).map((chip) => (
               <button
                 key={chip.fact_id}
                 type="button"
@@ -555,13 +595,13 @@ function Editor({
             <section className="av-card av-stack" aria-labelledby="unlinked-title" data-chips>
               <h3 id="unlinked-title">{w("opinion.unlinked")}</h3>
               <ul className="av-write-list">
-                {space.unlinked!.map((f) => (
+                {onPage(space.unlinked!).map((f) => (
                   <li key={f.fact_id} className="av-write-item av-stack">
                     <div className="av-write-item__head">
                       <span>{f.value}</span>
                       <PageRef page={f.page_no} />
                     </div>
-                    <Button variant="secondary" onClick={() => useForQuestion(f.fact_id)}>{w("opinion.use_fact")}</Button>
+                    <Button variant="secondary" onClick={() => linkToQuestion(f.fact_id)}>{w("opinion.use_fact")}</Button>
                   </li>
                 ))}
               </ul>
@@ -766,15 +806,9 @@ function Editor({
                     { words: issue.words },
                   )}
                 </p>
+                {issue.type === "uncited_fact" && typedPage(issue.words) && <p>{w("opinion.typed_page")}</p>}
                 {issue.type === "uncited_fact" && issue.sentence_start != null && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      const mark = document.getElementById(`flagged-${issue.sentence_start}`);
-                      mark?.focus();
-                      mark?.scrollIntoView?.({ block: "center" });
-                    }}
-                  >
+                  <Button variant="secondary" onClick={() => addPage(issue)}>
                     {w("opinion.add_page")}
                   </Button>
                 )}
@@ -790,6 +824,9 @@ function Editor({
               <Notice tone="warning">
                 <p>{w("opinion.check_not_run")}</p>
               </Notice>
+            )}
+            {!savedBody.trim() && open.length === 0 && notRun.length === 0 && !checks.some((c) => c.passed) && (
+              <p className="av-muted">{w("opinion.checks_waiting")}</p>
             )}
             {checks
               .filter((c) => c.passed && c.type in PASSED_WORDS)
