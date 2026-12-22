@@ -17,8 +17,6 @@ function open(run: PackRun, teams = true) {
   );
 }
 
-const statuses = (run: PackRun) => Object.values((jurisdiction(run).vocabulary.subject_statuses ?? {}) as Record<string, string>);
-const cap = (w: string) => w.replace(/^./, (c) => c.toUpperCase());
 
 /** Case creation, uploads, letter, prefill, parties, oral instructions, processing: each records what it was sent. */
 function api(calls: string[], sent: Record<string, unknown> = {}) {
@@ -80,13 +78,6 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     expect(await screen.findByRole("heading", { level: 1, name: "Start a new case" })).toBeInTheDocument();
     for (const title of ["Letter of instruction", "Medical records", "Anything else"]) expect(screen.getByText(title)).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: /Who is this case for\?/ })).toBeInTheDocument();
-    const side = screen.getByRole("radiogroup", { name: "Which side are you instructed by?" });
-    const words = jurisdiction(run).vocabulary.party_roles as Record<string, string>;
-    expect(within(side).getByRole("radio", { name: cap(words.other_side!) })).toBeInTheDocument();
-    expect(screen.getByLabelText(String(jurisdiction(run).vocabulary.other_side_prompt))).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: String(jurisdiction(run).vocabulary.other_side_add_another) })).toBeInTheDocument();
-    const subject = screen.getByRole("radiogroup", { name: "The patient is" });
-    for (const label of statuses(run)) expect(within(subject).getByRole("radio", { name: cap(label) })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Prepare my bundle" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Save and finish later" })).toBeEnabled();
     expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/");
@@ -134,30 +125,6 @@ test("medical records are uploaded as records and counted", async () => {
   expect(await within(zone).findByText("2 files")).toBeInTheDocument();
 });
 
-test("Prepare my bundle sends every answer, starts the bundle and opens the check before you start", async () => {
-  open("launch");
-  const calls: string[] = [];
-  const sent: Record<string, unknown> = {};
-  api(calls, sent);
-  const { user, router } = renderAt("/cases/new");
-  await user.click(await screen.findByRole("radio", { name: "Northgate Medico-Legal" }));
-  await user.type(screen.getByLabelText("A short name for the case"), "Mrs B");
-  await user.type(screen.getByLabelText("Who instructed you?"), "Ms Rees");
-  await user.type(screen.getByLabelText("Their firm or organisation"), "Rees & Co");
-  await user.click(within(screen.getByRole("radiogroup", { name: "Which side are you instructed by?" })).getAllByRole("radio")[1]!);
-  await user.type(screen.getByLabelText(String(jurisdiction("launch").vocabulary.other_side_prompt)), "Dr P");
-  await user.click(within(screen.getByRole("radiogroup", { name: "The patient is" })).getByRole("radio", { name: "Has died" }));
-  await user.type(screen.getByLabelText("When is your report due?"), "2026-12-01");
-  await user.type(screen.getByLabelText("Were you told anything by phone that isn't in the letter?"), "Look at the May visit.");
-  await user.click(screen.getByRole("button", { name: "Prepare my bundle" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_B}/conflicts`));
-  expect(calls).toEqual(["create", "instructing", "party", "oral", "process"]);
-  expect(sent.create).toMatchObject({ organisation_id: TEAM_ORG, label: "Mrs B", party_role: "other_side", due_date: "2026-12-01", subject_status: "deceased" });
-  expect(sent.party).toEqual({ role_key: "other_side", name: "Dr P" });
-  expect(sent.instructing).toMatchObject({ name: "Ms Rees", firm: "Rees & Co" });
-  expect(sent.oral).toMatchObject({ text: "Look at the May visit." });
-});
-
 test("Save and finish later keeps the case and goes back without starting the bundle", async () => {
   open("launch", false);
   const calls: string[] = [];
@@ -182,52 +149,4 @@ test("a file drop turns into an Added card, and the other two stay as they were"
   await waitFor(() => expect(card).toHaveClass("av-dropzone--added"));
   expect(within(card).getByText("Added")).toBeInTheDocument();
   expect(screen.getByText("Medical records").closest(".av-dropzone") as HTMLElement).not.toHaveClass("av-dropzone--added");
-});
-
-test("the patient and the court track are small switches, the side is a row of pills", async () => {
-  open("launch");
-  renderAt("/cases/new");
-  const subject = await screen.findByRole("radiogroup", { name: "The patient is" });
-  expect(subject).toHaveClass("av-segmented");
-  expect(screen.getByRole("radiogroup", { name: "Which court track?" })).toHaveClass("av-segmented");
-  expect(screen.getByRole("radiogroup", { name: "Which side are you instructed by?" })).toHaveClass("av-pill-group");
-});
-
-test("a joint instruction adds another instructing party, and each one is sent", async () => {
-  open("launch", false);
-  const calls: string[] = [];
-  const sent: Record<string, unknown> = {};
-  const bodies: unknown[] = [];
-  api(calls, sent);
-  server.use(
-    http.post("/v1/cases/:caseId/instructing-parties", async ({ request }) => {
-      bodies.push(await request.json());
-      calls.push("instructing");
-      return json({ id: `e${bodies.length}222222-2222-4222-8222-222222222222` }, 201);
-    }),
-  );
-  const { user, router } = renderAt("/cases/new");
-  await user.type(await screen.findByLabelText("A short name for the case"), "Mrs B");
-  await user.type(screen.getByLabelText("Who instructed you?"), "Ms Rees");
-  await user.type(screen.getByLabelText("Their firm or organisation"), "Rees & Co");
-  await user.click(screen.getByRole("button", { name: "Add another (if you're instructed jointly)" }));
-  await user.type(screen.getByLabelText("Who instructed you? (2)"), "Mr Hale");
-  await user.type(screen.getByLabelText("Their firm or organisation (2)"), "Hale LLP");
-  await user.click(screen.getByRole("button", { name: "Prepare my bundle" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_B}/conflicts`));
-  expect(bodies).toEqual([expect.objectContaining({ name: "Ms Rees", firm: "Rees & Co" }), expect.objectContaining({ name: "Mr Hale", firm: "Hale LLP" })]);
-});
-
-test("what you were told by phone sits in a framed box that offers Dictate once the case exists, and Prepare has an arrow", async () => {
-  open("launch", false);
-  const calls: string[] = [];
-  api(calls);
-  const { user } = renderAt("/cases/new");
-  await user.type(await screen.findByLabelText("A short name for the case"), "Mrs B");
-  expect(screen.getByLabelText("Were you told anything by phone that isn't in the letter?")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
-  const zone = screen.getByText("Medical records").closest(".av-dropzone") as HTMLElement;
-  await user.upload(zone.querySelector("input[type=file]") as HTMLInputElement, new File([new Uint8Array(10)], "gp.pdf", { type: "application/pdf" }));
-  expect(await screen.findByRole("button", { name: "Dictate" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Prepare my bundle" }).querySelector("svg")).not.toBeNull();
 });

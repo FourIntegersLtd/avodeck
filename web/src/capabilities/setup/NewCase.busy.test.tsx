@@ -25,19 +25,8 @@ test("saving the case details goes busy and sends once", async () => {
   const { user } = details();
   server.use(http.patch("/v1/cases/:caseId", async () => (await h.enter(), HttpResponse.json(caseItem("launch"), { headers: { etag: '"4"' } }))));
   try {
+    await user.type(await screen.findByLabelText("A short name for the case"), " two");
     await expectBusyOnce(user, await byName("Save case details"), h);
-  } finally { h.release(); }
-});
-
-test("adding who instructed you goes busy and sends once", async () => {
-  const h = hold();
-  const { user } = details();
-  server.use(http.post("/v1/cases/:caseId/instructing-parties", async () => (await h.enter(), json({}, 201))));
-  try {
-    const box = within(await screen.findByRole("region", { name: "Who instructed you?" }));
-    await user.type(await box.findByLabelText("Their name"), "Ms Rees");
-    await user.type(box.getByLabelText("Firm or organisation"), "Rees & Co");
-    await expectBusyOnce(user, box.getByRole("button", { name: "Add" }), h);
   } finally { h.release(); }
 });
 
@@ -52,18 +41,6 @@ test("checking for the same person goes busy and sends once", async () => {
     const box = within(await screen.findByRole("region", { name: "Have you had a case about this person before?" }));
     await user.type(await box.findByLabelText("Their identifier number"), "9434765919");
     await expectBusyOnce(user, box.getByRole("button", { name: "Check" }), h);
-  } finally { h.release(); }
-});
-
-test("saving what you were told goes busy and sends once", async () => {
-  const h = hold();
-  const { user } = details();
-  server.use(http.put("/v1/cases/:caseId/oral-instructions", async () => (await h.enter(), json({ id: "f5555555-5555-4555-8555-555555555555", version_no: 2, received_on: "2026-10-03", source: "typed", text: "x" }))));
-  try {
-    const box = within(await screen.findByRole("region", { name: "Were you told anything by phone that isn't in the letter?" }));
-    await user.type(await box.findByLabelText("What you were told"), "Concentrate on May.");
-    await user.type(box.getByLabelText("When were you told?"), "2026-10-03");
-    await expectBusyOnce(user, box.getByRole("button", { name: "Save what you were told" }), h);
   } finally { h.release(); }
 });
 

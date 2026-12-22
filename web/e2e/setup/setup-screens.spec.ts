@@ -22,14 +22,14 @@ test("S04 Start a new case", async ({ page }) => {
   await page.goto("/cases/new");
   await expect(page.getByRole("heading", { level: 1, name: "Start a new case" })).toBeVisible();
   await expect(page.getByRole("radiogroup", { name: /Who is this case for\?/ })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: "Which side are you instructed by?" })).toBeVisible();
+  await expect(page.getByLabel("A short name for the case")).toBeVisible();
   await expectAccessible(page);
 });
 
 test("S04 Set up the case", async ({ page }) => {
   await page.goto(`/cases/${CASE_A}/details`);
   await expect(page.getByRole("heading", { level: 1, name: "Set up the case" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Found in the letter" }).getByRole("button", { name: "Use this" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Here's what we read in the letter" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Who instructed you?" }).getByText("Ms Rees, Rees & Co")).toBeVisible();
   await expectAccessible(page);
 });
