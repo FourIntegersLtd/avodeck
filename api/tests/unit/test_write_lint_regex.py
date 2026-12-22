@@ -77,3 +77,9 @@ def test_a_long_opinion_is_checked_in_under_200_ms() -> None:
     issues = lint(body, LOADED)
     assert time.perf_counter() - started < 0.2
     assert len(issues) == 2000
+
+
+def test_a_typed_page_number_is_quoted_with_the_word_before_it() -> None:
+    """U-062: a page number typed by hand is not a citation; the screen says how to add one."""
+    assert found("The ulcer was noted (page 1).") == [(0, "uncited_fact", "page 1")]
+    assert found("See p. 12 for this.") == [(0, "uncited_fact", "p. 12")]

@@ -313,3 +313,34 @@ test("checked facts not linked to the question are listed, and one click uses on
   expect(await screen.findByRole("button", { name: /Weight loss of a stone.*p\.214/ })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: M["write.opinion.unlinked"] })).not.toBeInTheDocument();
 });
+
+test("an empty opinion has no ticks and says when the checks run", async () => {
+  serve("launch", { workspace: workspace("launch", { checks: checksFor().map((c) => ({ ...c, passed: false })) }) });
+  renderAt(url);
+  const region = await screen.findByRole("region", { name: M["write.opinion.checks"] });
+  expect(within(region).getByText(M["write.opinion.checks_waiting"]!)).toBeInTheDocument();
+  expect(within(region).queryByText(M["write.opinion.check_uncited_ok"]!)).not.toBeInTheDocument();
+});
+
+test("a typed page number says how to add it, and Add the page shows that page's facts", async () => {
+  const body = "Noted (page 214).";
+  const issue = lintIssue({ words: "page 214", sentence_start: 0, sentence_end: body.length });
+  serve("launch", { workspace: workspace("launch", { opinion: opinionOut({ body, lint: [issue] }) }) });
+  const { user } = renderAt(url);
+  const region = await screen.findByRole("region", { name: M["write.opinion.checks"] });
+  expect(within(region).getByText(M["write.opinion.typed_page"]!)).toBeInTheDocument();
+  await user.click(within(region).getByRole("button", { name: M["write.opinion.add_page"]! }));
+  expect(screen.queryByRole("button", { name: /Bleeding for 3 weeks/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Iron deficiency on file/ })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: M["write.opinion.all_facts"]! }));
+  expect(screen.getByRole("button", { name: /Bleeding for 3 weeks/ })).toBeInTheDocument();
+});
+
+test("a link with a sentence lands on that sentence", async () => {
+  const body = "Fine. Seen in 2024.";
+  const issue = lintIssue({ sentence_index: 1, sentence_start: 6, sentence_end: body.length, words: "2024" });
+  serve("launch", { workspace: workspace("launch", { opinion: opinionOut({ body, lint: [issue] }) }) });
+  renderAt(`${url}&sentence=1`);
+  await screen.findByRole("region", { name: M["write.opinion.checks"] });
+  await waitFor(() => expect(document.activeElement?.id).toBe("flagged-6"));
+});
