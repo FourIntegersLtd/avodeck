@@ -20,7 +20,7 @@ Changes canvas board `S09-Reader`, which offers only one check at a time.
 2. It works only after the page is marked as read (rule 3: 423 `blind_read` otherwise).
 3. The browser sends explicit fact ids. The server refuses the whole request if any id is not a suggested fact of that page; it never expands a set itself.
 4. Each fact gets its own `fact_verifications` row and audit row, as if checked one by one (rule 2 still runs on each).
-5. Action `fact.verify`, named expert.
+5. Action `bulk_check`, named expert.
 
 ## Not decided here
 
