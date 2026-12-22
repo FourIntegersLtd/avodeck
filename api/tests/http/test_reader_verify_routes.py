@@ -686,11 +686,18 @@ def _cite_in_opinion(admin: psycopg.Connection, world: dict[str, Any], fact_id: 
 
 def _make_point(admin: psycopg.Connection, world: dict[str, Any], fact_id: str, status: str = "accepted") -> None:
     question = add_question(admin, world["case"], status="confirmed")
-    admin.execute(
-        "insert into app.points (case_id, question_id, fact_id, side, status, dismissed_reason, origin, fact_version)"
-        " values (%s, %s, %s, 'neutral', %s, %s, 'expert', 2)",
-        (world["case"], question, fact_id, status, "not relevant" if status == "dismissed" else None),
-    )
+    # A dismissed point starts as the assistant's suggestion: the database refuses one that starts dismissed.
+    origin, first = ("expert", "accepted") if status == "accepted" else ("ai", "suggested")
+    row = admin.execute(
+        "insert into app.points (case_id, question_id, fact_id, side, status, origin, fact_version)"
+        " values (%s, %s, %s, 'neutral', %s, %s, 2) returning id",
+        (world["case"], question, fact_id, first, origin),
+    ).fetchone()
+    assert row is not None
+    if status == "dismissed":
+        admin.execute(
+            "update app.points set status = 'dismissed', dismissed_reason = 'not relevant' where id = %s", (row[0],)
+        )
 
 
 def _flag(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> None:
