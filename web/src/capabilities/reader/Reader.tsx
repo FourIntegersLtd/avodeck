@@ -30,7 +30,7 @@ import { loadSearch, loadTools, saveSearch, saveTools, type SearchResult, type T
 import { loadStripHidden, loadView, saveStripHidden, saveView } from "./viewer";
 import { inPageOrder, TypedWordToggles, WordToggles, type PageWord } from "./WordPicker";
 import { w } from "./words";
-import { ChevronIcon, ClipIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, ViewIcon } from "./icons";
+import { ChevronIcon, ClipIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, DotsIcon, TurnLeftIcon, UpsideDownIcon, UndoIcon, FitWidthIcon, WholePageIcon, TwoPagesIcon, ClearerCopyIcon, NotPatientIcon, KeyboardIcon } from "./icons";
 
 
 type Fact = Schemas["FactOut"];
@@ -728,7 +728,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       noChevron
       trigger={
         <>
-          <ViewIcon />
+          <DotsIcon />
           {w("read.more_tools")}
           <ChevronIcon dir={more ? "up" : "down"} />
         </>
@@ -736,23 +736,25 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     >
       {canTurn && (
         <MenuSection label={w("read.more.turning")}>
-          <MenuRow icon={<TurnIcon />} onClick={pick(() => turnPage(-90))}>{w("read.turn_left")}</MenuRow>
-          <MenuRow icon={<TurnIcon />} onClick={pick(() => turnPage(180))}>{w("read.upside_down")}</MenuRow>
-          <MenuRow icon={<TurnIcon />} disabled={turnsBefore.length === 0} onClick={pick(undoTurn)}>{w("read.undo_turn")}</MenuRow>
+          <MenuRow icon={<TurnIcon />} onClick={pick(() => turnPage(90))}>{w("read.turn_page")}</MenuRow>
+          <MenuRow icon={<TurnLeftIcon />} onClick={pick(() => turnPage(-90))}>{w("read.turn_left")}</MenuRow>
+          <MenuRow icon={<UpsideDownIcon />} onClick={pick(() => turnPage(180))}>{w("read.upside_down")}</MenuRow>
+          <MenuRow icon={<UndoIcon />} disabled={turnsBefore.length === 0} onClick={pick(undoTurn)}>{w("read.undo_turn")}</MenuRow>
         </MenuSection>
       )}
       <MenuSection label={w("read.more.size")}>
-        <MenuRow icon={<ViewIcon />} pressed={view.fit === "width"} onClick={pick(() => setFit("width"))}>{w("read.fit_width")}</MenuRow>
-        <MenuRow icon={<ViewIcon />} pressed={view.fit === "page"} onClick={pick(() => setFit("page"))}>{w("read.whole_page")}</MenuRow>
+        <MenuRow icon={<FitWidthIcon />} pressed={view.fit === "width"} onClick={pick(() => setFit("width"))}>{w("read.fit_width")}</MenuRow>
+        <MenuRow icon={<WholePageIcon />} pressed={view.fit === "page"} onClick={pick(() => setFit("page"))}>{w("read.whole_page")}</MenuRow>
       </MenuSection>
       <MenuSection label={w("read.more.view")}>
-        <MenuRow icon={<ViewIcon />} pressed={tools.twoPages} onClick={pick(() => setTools((t) => ({ ...t, twoPages: !t.twoPages })))}>{w("read.two_pages")}</MenuRow>
-        <MenuRow icon={<ViewIcon />} disabled={busy} onClick={pick(() => void askClearerCopy())}>{w("read.clearer")}</MenuRow>
+        <MenuRow icon={<TwoPagesIcon />} pressed={tools.twoPages} onClick={pick(() => setTools((t) => ({ ...t, twoPages: !t.twoPages })))}>{w("read.two_pages")}</MenuRow>
+        <MenuRow icon={<ClearerCopyIcon />} disabled={busy} onClick={pick(() => void askClearerCopy())}>{w("read.clearer")}</MenuRow>
         <MenuRow icon={<SlidersIcon />} onClick={pick(() => setClearer(true))}>{w("read.clearer_view")}</MenuRow>
       </MenuSection>
       <MenuSection label={w("read.more.page")}>
-        <MenuLink icon={<ChevronIcon dir="right" />} to={`/cases/${caseId}/bundle/not-this-patient?page=${pageNo}`}>{w("read.not_patient")}</MenuLink>
-        <MenuRow icon={<ChevronIcon dir={keys ? "up" : "down"} />} keepOpen aria-expanded={keys} aria-controls="rd-keys" onClick={() => setKeys((o) => !o)}>{w("read.keys.heading")}</MenuRow>
+        <MenuRow icon={<ClipIcon />} pressed={clipping} onClick={pick(() => setClipping((on) => !on))}>{w("clips.button")}</MenuRow>
+        <MenuLink icon={<NotPatientIcon />} to={`/cases/${caseId}/bundle/not-this-patient?page=${pageNo}`}>{w("read.not_patient")}</MenuLink>
+        <MenuRow icon={<KeyboardIcon />} keepOpen aria-expanded={keys} aria-controls="rd-keys" onClick={() => setKeys((o) => !o)}>{w("read.keys.heading")}</MenuRow>
         {keys && (
           <div id="rd-keys" className="rd-keys" role="group" aria-label={w("read.keys.heading")}>
             <p className="rd-hints">
@@ -827,12 +829,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </Button>
         </form>
         <div className="rd-view">
-          {canTurn && (
-            <Button variant="secondary" className="rd-tool" onClick={() => turnPage(90)}>
-              <TurnIcon />
-              {w("read.turn_page")}
-            </Button>
-          )}
           <span className="rd-cap rd-view__group">
             <Button variant="secondary" className="rd-tool" aria-label={w("read.zoom_out")} disabled={view.fit === "zoom" && view.zoom <= ZOOM_MIN} onClick={() => zoomBy(-ZOOM_STEP)}>
               −
@@ -848,10 +844,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             <FindIcon />
             {w("read.find")}
           </Button>
-          <Button variant="secondary" className="rd-tool" aria-pressed={clipping} onClick={() => setClipping((on) => !on)}>
-            <ClipIcon />
-            {w("clips.button")}
-          </Button>
           {filter && (
             <Button variant="secondary" className="rd-tool rd-view__chip" aria-expanded={clearer} aria-controls="rd-clearer" onClick={() => setClearer(true)}>
               <SlidersIcon />
@@ -863,12 +855,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             <FullScreenIcon leave={tools.full} />
           </Button>
         </div>
-        {gotoError && (
-          <p id="rd-goto-error" className="rd-goto__error" role="alert">
-            {gotoError}
-          </p>
-        )}
       </div>
+      {gotoError && (
+        <p id="rd-goto-error" className="rd-goto__error" role="alert">
+          {gotoError}
+        </p>
+      )}
       {clipping && <div ref={setClipBar} />}
       {find.open && (
         <div
