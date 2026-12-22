@@ -3,21 +3,27 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import Query, Request, Response
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.http import DbConn, IfMatch, etag, stale
-from app.features.setup.common import CODE, invalid, library, not_found
+from app.features.setup.common import CODE, cell, invalid, library, not_found
 from app.features.setup.router import router
 
 PACK_CODE = r"^[a-z][a-z0-9-]{0,39}$"
 
 # --- profile -------------------------------------------------------------------------------------------
+
+
+class Profession(BaseModel):
+    code: str
+    registration_bodies: list[str]
 
 
 class Profile(BaseModel):
@@ -33,6 +39,9 @@ class Profile(BaseModel):
     default_jurisdiction: str | None
     missing_steps: list[str] = Field(
         description="Onboarding steps still to do, in order: about, roles, training, template, signature.",
+    )
+    professions: list[Profession] = Field(
+        default_factory=list, description="The professions to choose from, and who registers each (from the pack)."
     )
 
 
@@ -67,7 +76,29 @@ _EXPERT_FIELDS = (
 )
 
 
-async def _profile(conn: DbConn) -> tuple[Profile, int]:
+def _professions(request: Request, jurisdiction: str | None) -> list[Profession]:
+    """The person's jurisdiction, else every jurisdiction of this cell."""
+    packs = library(request).jurisdictions_in(cell(request))
+    bodies: dict[str, list[str]] = {}
+    for pack in [p for p in packs if p.code == jurisdiction] or packs:
+        for code, names in pack.meta.get("registration_bodies", {}).items():
+            known = bodies.setdefault(str(code), [])
+            known += [str(n) for n in names if str(n) not in known]
+    return [Profession(code=c, registration_bodies=n) for c, n in bodies.items()]
+
+
+async def _today(conn: DbConn, request: Request) -> date:
+    """Today where the person works (their jurisdiction's timezone, else the cell's first)."""
+    cur = await conn.execute(
+        "select default_jurisdiction from app.experts where person_id = app.current_person_id()"
+    )
+    row = await cur.fetchone()
+    packs = library(request).jurisdictions_in(cell(request))
+    pack = next((p for p in packs if row is not None and p.code == row[0]), packs[0])
+    return datetime.now(ZoneInfo(str(pack.meta["timezone"]))).date()
+
+
+async def _profile(conn: DbConn, request: Request) -> tuple[Profile, int]:
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             "select p.full_name, e.profession, coalesce(e.specialties, '{}') as specialties, e.registration_body,"
@@ -89,12 +120,13 @@ async def _profile(conn: DbConn) -> tuple[Profile, int]:
     tag = int(row.pop("tag"))
     done = row.pop("done_steps")
     missing = [step for step, ok in zip(_STEPS, done, strict=True) if not ok]
-    return Profile(**row, version=tag, missing_steps=missing), tag
+    professions = _professions(request, row["default_jurisdiction"])
+    return Profile(**row, version=tag, missing_steps=missing, professions=professions), tag
 
 
 @router.get("/me/profile", response_model=Profile)
-async def get_profile(conn: DbConn, response: Response) -> Profile:
-    profile, tag = await _profile(conn)
+async def get_profile(request: Request, conn: DbConn, response: Response) -> Profile:
+    profile, tag = await _profile(conn, request)
     response.headers["etag"] = etag(tag)
     return profile
 
@@ -103,13 +135,18 @@ async def get_profile(conn: DbConn, response: Response) -> Profile:
 async def update_profile(
     body: ProfileUpdate, if_match: IfMatch, request: Request, conn: DbConn, response: Response
 ) -> Profile:
-    _, tag = await _profile(conn)
+    current, tag = await _profile(conn, request)
     if if_match != tag:
         raise stale()
     changes = body.model_dump(exclude_unset=True)
     known = set(library(request).codes("specialty"))
     if any(s not in known for s in changes.get("specialties") or []):
         raise invalid("specialties")
+    profession = changes.get("profession")
+    if profession is not None and profession != current.profession:
+        jurisdiction = changes.get("default_jurisdiction") or current.default_jurisdiction
+        if profession not in {p.code for p in _professions(request, jurisdiction)}:
+            raise invalid("profession")
     if "full_name" in changes:
         await conn.execute(
             "update app.people set full_name = %s where id = app.current_person_id()", (changes.pop("full_name"),)
@@ -123,7 +160,7 @@ async def update_profile(
         " where person_id = app.current_person_id()",
         changes,
     )
-    profile, tag = await _profile(conn)
+    profile, tag = await _profile(conn, request)
     response.headers["etag"] = etag(tag)
     return profile
 
@@ -206,6 +243,8 @@ async def list_roles(conn: DbConn) -> list[Role]:
 @router.post("/me/roles", status_code=201, response_model=Role)
 async def create_role(body: RoleCreate, request: Request, conn: DbConn, response: Response) -> Role:
     _check_setting(request, body.specialty, body.setting)
+    if body.started_on > await _today(conn, request):
+        raise invalid("started_on")
     role_id = uuid.uuid4()
     await conn.execute(
         "insert into app.expert_roles (id, expert_id, specialty, role_title, setting, period)"
@@ -225,6 +264,8 @@ async def update_role(
     merged = {**row, **body.model_dump(exclude_unset=True)}
     if merged["ended_on"] is not None and merged["ended_on"] < merged["started_on"]:
         raise invalid("ended_on")
+    if merged["started_on"] != row["started_on"] and merged["started_on"] > await _today(conn, request):
+        raise invalid("started_on")
     _check_setting(request, merged["specialty"], merged["setting"])
     await conn.execute(
         "update app.expert_roles set role_title = %s, setting = %s, period = daterange(%s, %s, '[]') where id = %s",

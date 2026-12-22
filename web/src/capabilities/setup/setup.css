@@ -53,7 +53,8 @@
 .av-setup-qrow .av-pill { min-width: 86px; justify-content: center; padding: 0 var(--space-4); cursor: default; }
 .av-setup-qrow .av-pill svg { display: none; }
 .av-setup-qrow label.av-pill { cursor: pointer; }
-.av-setup-balance > .av-row { flex-wrap: nowrap; align-items: baseline; }
+.av-setup-balance > .av-row { flex-wrap: wrap; align-items: baseline; }
+.av-setup-balance { min-width: 0; }
 .av-setup-balance > .av-row p { margin: 0; text-align: right; }
 .av-setup-balance .av-stacked__legend svg { order: 0; }
 .av-setup-balance .av-stacked__legend .av-mono { order: 1; }
@@ -120,7 +121,7 @@
 .av-setup-oral .av-field__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .av-setup-oral .av-textarea { min-height: 120px; }
 .av-setup-plus { margin-right: 6px; }
-.av-setup-balance > .av-row h2 { font-size: var(--text-large); flex: none; }
+.av-setup-balance > .av-row h2 { font-size: var(--text-large); }
 
 .av-setup-tile__detail { font-weight: 400; color: var(--muted); }
 

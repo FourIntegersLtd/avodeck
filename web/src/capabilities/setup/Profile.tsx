@@ -10,7 +10,8 @@ import {
   type PointerEvent,
 } from "react";
 import { humanise, t } from "../../foundation/i18n";
-import { errorMessage } from "../../foundation/lib/errors";
+import { useConfirm } from "../../foundation/lib/confirm";
+import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import {
   api,
@@ -63,29 +64,42 @@ async function optional<T>(load: () => Promise<T>): Promise<T | null> {
   }
 }
 
+/** The wording of the person's jurisdiction, even before they have chosen a default one. */
+const getDeclaration = (jurisdiction: string | undefined) =>
+  api.GET("/v1/me/declaration", {
+    params: { query: jurisdiction ? { jurisdiction } : {} },
+  });
+
+// until regenerated
+type Profession = { code: string; registration_bodies: string[] };
+
 export function Profile() {
   const found = useResource(async () => {
-    const [profile, packs, roles, training, template, declaration, signature] =
+    const [profile, packs] = await Promise.all([
+      withEtag(api.GET("/v1/me/profile")),
+      unwrap(api.GET("/v1/packs")),
+    ]);
+    const code =
+      profile.data.default_jurisdiction ?? packs[0]?.jurisdiction.code;
+    const [roles, training, template, declaration, signature, jurisdiction] =
       await Promise.all([
-        withEtag(api.GET("/v1/me/profile")),
-        unwrap(api.GET("/v1/packs")),
         unwrap(api.GET("/v1/me/roles")),
         unwrap(api.GET("/v1/me/training")),
         optional(() => withEtag(api.GET("/v1/me/template"))),
-        optional(() => withEtag(api.GET("/v1/me/declaration"))),
+        optional(() => withEtag(getDeclaration(code))),
         optional(() =>
           unwrap(api.GET("/v1/me/signature/image", { parseAs: "blob" })),
         ),
+        code
+          ? optional(() =>
+              unwrap(
+                api.GET("/v1/jurisdictions/{code}", {
+                  params: { path: { code } },
+                }),
+              ),
+            )
+          : null,
       ]);
-    const code =
-      profile.data.default_jurisdiction ?? packs[0]?.jurisdiction.code;
-    const jurisdiction = code
-      ? await optional(() =>
-          unwrap(
-            api.GET("/v1/jurisdictions/{code}", { params: { path: { code } } }),
-          ),
-        )
-      : null;
     return {
       profile,
       packs,
@@ -133,8 +147,20 @@ function ProfileView(props: ViewProps) {
   const [signed, setSigned] = useState(props.signed);
   const [about, setAbout] = useState(props.profile.data);
   const [savedSomething, setSavedSomething] = useState(false);
+  // Parts whose last save was refused: the page never says "all saved" while there is one.
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [balanceOpen, setBalanceOpen] = useState(false);
-  const noteSaved = () => setSavedSomething(true);
+  const setRefused = (part: string, refused: boolean) =>
+    setFailed((now) => {
+      const next = new Set(now);
+      if (refused) next.add(part);
+      else next.delete(part);
+      return next;
+    });
+  const saved = (part: string) => {
+    setRefused(part, false);
+    setSavedSomething(true);
+  };
   // The server says which steps are still to do; ask again whenever something on this page changes.
   const [missing, setMissing] = useState<readonly string[]>(
     props.profile.data.missing_steps,
@@ -208,7 +234,7 @@ function ProfileView(props: ViewProps) {
         </div>
       </div>
       <Notice>
-        <p>{t("setup.profile.saves_note")}</p>
+        <p>{sw("profile.note")}</p>
       </Notice>
       <div className="av-setup-pair av-setup-pair--top">
         <AboutYou
@@ -218,15 +244,17 @@ function ProfileView(props: ViewProps) {
           done={aboutDone}
           onSaved={(p) => {
             setAbout(p);
-            noteSaved();
+            saved("about");
           }}
+          onRefused={(refused) => setRefused("about", refused)}
         />
         <Roles
           current={firstOpen === 1}
           roles={roles}
           setRoles={setRoles}
           specialty={specialty}
-          onSaved={noteSaved}
+          onSaved={() => saved("roles")}
+          onRefused={(refused) => setRefused("roles", refused)}
         />
       </div>
       <div className="av-setup-pair av-setup-pair--top">
@@ -234,13 +262,15 @@ function ProfileView(props: ViewProps) {
           current={firstOpen === 2}
           items={training}
           setItems={setTraining}
-          onSaved={noteSaved}
+          onSaved={() => saved("training")}
+          onRefused={(refused) => setRefused("training", refused)}
         />
         <TemplateSection
           current={firstOpen === 3}
           template={template}
           setTemplate={setTemplate}
-          onSaved={noteSaved}
+          onSaved={() => saved("template")}
+          onRefused={(refused) => setRefused("template", refused)}
         />
       </div>
       <div className="av-setup-pair av-setup-pair--top">
@@ -250,9 +280,10 @@ function ProfileView(props: ViewProps) {
           signed={signed}
           onSigned={() => {
             setSigned(true);
-            noteSaved();
+            saved("signature");
           }}
-          onSaved={noteSaved}
+          onSaved={() => saved("declaration")}
+          onRefused={(part, refused) => setRefused(part, refused)}
         />
         <section
           aria-labelledby="setup-goes-with-you"
@@ -284,7 +315,7 @@ function ProfileView(props: ViewProps) {
         </section>
       </div>
       <div className="av-row av-setup-actions av-setup-done">
-        {savedSomething && (
+        {savedSomething && failed.size === 0 && (
           <span className="av-setup-savedall">
             <svg
               width="16"
@@ -320,13 +351,18 @@ function AboutYou({
   packs,
   done,
   onSaved,
+  onRefused,
 }: {
   current: boolean;
   initial: Tagged<Schemas["Profile"]>;
   packs: Schemas["PackCombination"][];
   done: boolean;
   onSaved: (p: Schemas["Profile"]) => void;
+  onRefused: (refused: boolean) => void;
 }) {
+  const [refusal, setRefusal] = useState<Record<string, string>>({});
+  const professions =
+    (initial.data as { professions?: Profession[] }).professions ?? [];
   const [saved, setSaved] = useState(initial);
   const [form, setForm] = useState(initial.data);
   const [editing, setEditing] = useState(!done);
@@ -340,12 +376,42 @@ function AboutYou({
   const field = (name: AboutFields) => ({
     name,
     value: form[name] ?? "",
+    error: refusal[name],
     onChange: (e: ChangeEvent<HTMLInputElement>) =>
       setForm({ ...form, [name]: e.target.value }),
   });
+  const bodiesOf = (code: string) =>
+    professions.find((p) => p.code === code)?.registration_bodies ?? [];
+  /** The placeholder, the pack's list, and whatever is saved now if the list no longer has it. */
+  const choices = (
+    empty: string,
+    values: string[],
+    now: string | null | undefined,
+    label: (v: string) => string,
+  ) => [
+    { value: "", label: empty },
+    ...(now && !values.includes(now) ? [now, ...values] : values).map(
+      (value) => ({ value, label: label(value) }),
+    ),
+  ];
+  const chooseProfession = (code: string) => {
+    const bodies = bodiesOf(code);
+    const body = form.registration_body ?? "";
+    setForm({
+      ...form,
+      profession: code,
+      registration_body:
+        bodies.length === 1
+          ? bodies[0]!
+          : bodies.includes(body)
+            ? body
+            : "",
+    });
+  };
   const [stale, setStale] = useState<Tagged<Schemas["Profile"]> | null>(null);
   const send = async (base: Tagged<Schemas["Profile"]>) => {
     setMessage(null);
+    setRefusal({});
     const changes: Schemas["ProfileUpdate"] = {};
     for (const key of [
       "full_name",
@@ -382,7 +448,10 @@ function AboutYou({
           /* fall through to the plain message */
         }
       }
-      setMessage({ tone: "error", text: errorMessage(err) });
+      const { fields, summary } = fieldErrors(err);
+      setRefusal(fields);
+      onRefused(true);
+      setMessage({ tone: "error", text: summary ?? errorMessage(err) });
     }
   };
   const sending = useBusy();
@@ -440,13 +509,33 @@ function AboutYou({
               autoComplete="name"
               {...field("full_name")}
             />
-            <TextField
+            <Select
               label={t("setup.about.profession")}
-              {...field("profession")}
+              name="profession"
+              error={refusal.profession}
+              value={form.profession ?? ""}
+              options={choices(
+                sw("about.choose_profession"),
+                professions.map((p) => p.code),
+                form.profession,
+                humanise,
+              )}
+              onChange={(e) => chooseProfession(e.target.value)}
             />
-            <TextField
+            <Select
               label={t("setup.about.registration_body")}
-              {...field("registration_body")}
+              name="registration_body"
+              error={refusal.registration_body}
+              value={form.registration_body ?? ""}
+              options={choices(
+                sw("about.choose_body"),
+                bodiesOf(form.profession ?? ""),
+                form.registration_body,
+                (v) => v,
+              )}
+              onChange={(e) =>
+                setForm({ ...form, registration_body: e.target.value })
+              }
             />
             <TextField
               label={t("setup.about.registration_number")}
@@ -485,6 +574,9 @@ function AboutYou({
                 onClick={() => {
                   setForm(saved.data);
                   setEditing(false);
+                  setRefusal({});
+                  setMessage(null);
+                  onRefused(false);
                 }}
               >
                 {t("setup.cancel")}
@@ -495,6 +587,10 @@ function AboutYou({
       ) : (
         <dl className="av-setup-summary av-setup-two">
           {summary(t("setup.about.full_name"), shown.full_name ?? "")}
+          {summary(
+            t("setup.about.profession"),
+            shown.profession ? humanise(shown.profession) : "",
+          )}
           {summary(t("setup.about.registration_body"), registered)}
           {summary(
             t("setup.about.specialties"),
@@ -530,6 +626,28 @@ function AboutYou({
   );
 }
 
+/** Today on this computer, as a date box writes it. */
+const todayIso = () => new Date().toLocaleDateString("en-CA");
+
+type RoleForm = { role_title: string; started_on: string; ended_on: string };
+
+/** What is wrong with a role form, box by box, before it is sent. */
+function roleProblems(f: RoleForm, savedStart?: string): Record<string, string> {
+  const found: Record<string, string> = {};
+  if (!f.role_title.trim()) found.role_title = sw("roles.need_title");
+  if (!f.started_on) found.started_on = sw("roles.need_from");
+  else if (f.started_on > todayIso() && f.started_on !== savedStart)
+    found.started_on = sw("roles.future");
+  if (f.ended_on && f.started_on && f.ended_on < f.started_on)
+    found.ended_on = sw("roles.before_start");
+  return found;
+}
+
+const ROLE_WORDS = {
+  started_on: "setup.roles.future",
+  ended_on: "setup.roles.before_start",
+};
+
 const year = (iso: string | null | undefined) =>
   iso ? iso.slice(0, 4) : t("setup.roles.now");
 
@@ -539,13 +657,38 @@ function Roles({
   setRoles,
   specialty,
   onSaved,
+  onRefused,
 }: {
   current: boolean;
   roles: Schemas["Role"][];
   setRoles: (r: Schemas["Role"][]) => void;
   specialty: string;
   onSaved: () => void;
+  onRefused: (refused: boolean) => void;
 }) {
+  const confirm = useConfirm();
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const refuse = (err: unknown) => {
+    const { fields, summary } = fieldErrors(err, ROLE_WORDS, {
+      invalid: "setup.roles.invalid",
+    });
+    setProblems(fields);
+    setError(summary);
+    onRefused(true);
+  };
+  /** True when the form can be sent; otherwise the boxes say what is missing. */
+  const ready = (f: RoleForm, savedStart?: string) => {
+    const found = roleProblems(f, savedStart);
+    setProblems(found);
+    return Object.keys(found).length === 0;
+  };
+  const closeForms = () => {
+    setAdding(false);
+    setEditing(null);
+    setProblems({});
+    setError(null);
+    onRefused(false);
+  };
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({
     role_title: "",
@@ -557,6 +700,7 @@ function Roles({
   const add = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!ready(form)) return;
     try {
       const role = await unwrap(
         api.POST("/v1/me/roles", {
@@ -573,7 +717,7 @@ function Roles({
       setAdding(false);
       setForm({ role_title: "", started_on: "", ended_on: "" });
     } catch (err) {
-      setError(errorMessage(err, { invalid: "setup.roles.invalid" }));
+      refuse(err);
     }
   };
   const [editing, setEditing] = useState<string | null>(null);
@@ -584,6 +728,8 @@ function Roles({
   });
   const startEdit = (r: Schemas["Role"]) => {
     setError(null);
+    setProblems({});
+    setAdding(false);
     setEditing(r.id);
     setEdit({
       role_title: r.role_title,
@@ -625,12 +771,13 @@ function Roles({
           /* fall through to the plain message */
         }
       }
-      setError(errorMessage(err, { invalid: "setup.roles.invalid" }));
+      refuse(err);
     }
   };
   const sending = useBusy();
   const saveEdit = (e: FormEvent, r: Schemas["Role"]) => {
     e.preventDefault();
+    if (!ready(edit, r.started_on)) return;
     void sending.run(() => send(r, r.version));
   };
   const takeSavedRole = (latest: Schemas["Role"]) => {
@@ -644,7 +791,16 @@ function Roles({
     started_on?: string | null;
     ended_on?: string | null;
   }) => `${r.role_title}, ${year(r.started_on)} – ${year(r.ended_on)}`;
-  const remove = async (id: string) => {
+  const remove = async (id: string, name: string) => {
+    if (
+      !(await confirm({
+        title: sw("remove.title", { name }),
+        message: sw("remove.message"),
+        confirmLabel: sw("remove.yes"),
+        danger: true,
+      }))
+    )
+      return;
     try {
       await unwrap(
         api.DELETE("/v1/me/roles/{role_id}", {
@@ -672,11 +828,13 @@ function Roles({
               <li key={r.id} className="av-setup-line">
                 <form
                   className="av-stack"
+                  noValidate
                   onSubmit={(e) => void saveEdit(e, r)}
                 >
                   <TextField
-                    label={t("setup.roles.edit_role")}
+                    label={t("setup.roles.role")}
                     name="role_title"
+                    error={problems.role_title}
                     required
                     value={edit.role_title}
                     onChange={(e) =>
@@ -688,14 +846,17 @@ function Roles({
                     name="started_on"
                     type="date"
                     required
+                    max={todayIso()}
+                    error={problems.started_on}
                     value={edit.started_on}
                     onChange={(e) =>
                       setEdit({ ...edit, started_on: e.target.value })
                     }
                   />
                   <TextField
-                    label={t("setup.roles.edit_until")}
+                    label={t("setup.roles.to")}
                     hint={t("setup.roles.to_hint")}
+                    error={problems.ended_on}
                     name="ended_on"
                     type="date"
                     value={edit.ended_on}
@@ -707,10 +868,10 @@ function Roles({
                     <Button type="submit" busy={sending.busy}>
                       {t("setup.roles.save")}
                     </Button>
-                    <Button variant="quiet" onClick={() => setEditing(null)}>
+                    <Button variant="quiet" onClick={closeForms}>
                       {t("setup.cancel")}
                     </Button>
-                    <Button variant="quiet" onClick={() => remove(r.id)}>
+                    <Button variant="quiet" onClick={() => remove(r.id, r.role_title)}>
                       {t("setup.remove", { name: r.role_title })}
                     </Button>
                   </div>
@@ -744,11 +905,13 @@ function Roles({
       {adding ? (
         <form
           className="av-stack"
+          noValidate
           onSubmit={(e) => void adding_.run(() => add(e))}
         >
           <TextField
             label={t("setup.roles.role")}
             name="role_title"
+            error={problems.role_title}
             required
             value={form.role_title}
             onChange={(e) => setForm({ ...form, role_title: e.target.value })}
@@ -758,6 +921,8 @@ function Roles({
             name="started_on"
             type="date"
             required
+            max={todayIso()}
+            error={problems.started_on}
             value={form.started_on}
             onChange={(e) => setForm({ ...form, started_on: e.target.value })}
           />
@@ -766,6 +931,7 @@ function Roles({
             hint={t("setup.roles.to_hint")}
             name="ended_on"
             type="date"
+            error={problems.ended_on}
             value={form.ended_on}
             onChange={(e) => setForm({ ...form, ended_on: e.target.value })}
           />
@@ -773,7 +939,7 @@ function Roles({
             <Button type="submit" busy={adding_.busy}>
               {t("setup.roles.add_this")}
             </Button>
-            <Button variant="quiet" onClick={() => setAdding(false)}>
+            <Button variant="quiet" onClick={closeForms}>
               {t("setup.cancel")}
             </Button>
           </div>
@@ -789,7 +955,12 @@ function Roles({
         </EmptyBox>
       ) : (
         <div>
-          <LinkAction onClick={() => setAdding(true)}>
+          <LinkAction
+            onClick={() => {
+              closeForms();
+              setAdding(true);
+            }}
+          >
             <span aria-hidden="true" className="av-setup-plus">
               +
             </span>
@@ -819,12 +990,16 @@ function Training({
   items,
   setItems,
   onSaved,
+  onRefused,
 }: {
   current: boolean;
   items: Schemas["Training"][];
   setItems: (r: Schemas["Training"][]) => void;
   onSaved: () => void;
+  onRefused: (refused: boolean) => void;
 }) {
+  const confirm = useConfirm();
+  const [problems, setProblems] = useState<Record<string, string>>({});
   const [managing, setManaging] = useState(false);
   const [form, setForm] = useState({ title: "", year: "" });
   const [error, setError] = useState<string | null>(null);
@@ -832,6 +1007,13 @@ function Training({
   const add = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    const found: Record<string, string> = {};
+    if (!form.title.trim()) found.title = sw("training.need_title");
+    const when = form.year.trim();
+    if (when && !(/^\d{4}$/.test(when) && +when >= 1900 && +when <= 2200))
+      found.year = sw("training.bad_year");
+    setProblems(found);
+    if (Object.keys(found).length) return;
     try {
       const item = await unwrap(
         api.POST("/v1/me/training", {
@@ -845,10 +1027,24 @@ function Training({
       onSaved();
       setForm({ title: "", year: "" });
     } catch (err) {
-      setError(errorMessage(err));
+      const { fields, summary } = fieldErrors(err, {
+        year: "setup.training.bad_year",
+      });
+      setProblems(fields);
+      setError(summary);
+      onRefused(true);
     }
   };
-  const remove = async (id: string) => {
+  const remove = async (id: string, name: string) => {
+    if (
+      !(await confirm({
+        title: sw("remove.title", { name }),
+        message: sw("remove.message"),
+        confirmLabel: sw("remove.yes"),
+        danger: true,
+      }))
+    )
+      return;
     try {
       await unwrap(
         api.DELETE("/v1/me/training/{training_id}", {
@@ -878,7 +1074,7 @@ function Training({
               <span className="av-setup-line__title">{i.title}</span>
               {i.year && <span className="av-mono av-muted">{i.year}</span>}
               {managing && (
-                <Button variant="quiet" onClick={() => remove(i.id)}>
+                <Button variant="quiet" onClick={() => remove(i.id, i.title)}>
                   {t("setup.remove", { name: i.title })}
                 </Button>
               )}
@@ -904,11 +1100,13 @@ function Training({
       {open && (
         <form
           className="av-stack"
+          noValidate
           onSubmit={(e) => void adding_.run(() => add(e))}
         >
           <TextField
             label={t("setup.training.course")}
             name="title"
+            error={problems.title}
             required
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -916,6 +1114,7 @@ function Training({
           <TextField
             label={t("setup.training.year")}
             name="year"
+            error={problems.year}
             inputMode="numeric"
             value={form.year}
             onChange={(e) => setForm({ ...form, year: e.target.value })}
@@ -951,11 +1150,13 @@ function TemplateSection({
   template,
   setTemplate,
   onSaved,
+  onRefused,
 }: {
   current: boolean;
   template: Tagged<Template> | null;
   setTemplate: (t: Tagged<Template>) => void;
   onSaved: () => void;
+  onRefused: (refused: boolean) => void;
 }) {
   const [matching, setMatching] = useState(false);
   const [mapping, setMapping] = useState<Record<number, string>>({});
@@ -991,6 +1192,7 @@ function TemplateSection({
       setTemplate(next);
       onSaved();
     } catch (err) {
+      onRefused(true);
       setMessage({
         tone: "error",
         text: errorMessage(err, { invalid: "setup.template.not_word" }),
@@ -1047,6 +1249,7 @@ function TemplateSection({
           /* fall through to the plain message */
         }
       }
+      onRefused(true);
       setMessage({ tone: "error", text: errorMessage(err) });
     }
   };
@@ -1199,12 +1402,14 @@ function DeclarationSection({
   signed,
   onSigned,
   onSaved,
+  onRefused,
 }: {
   current: boolean;
   declaration: Tagged<Schemas["Declaration"]> | null;
   signed: boolean;
   onSigned: () => void;
   onSaved: () => void;
+  onRefused: (part: "declaration" | "signature", refused: boolean) => void;
 }) {
   const [reviewing, setReviewing] = useState(false);
   const [current, setCurrent] = useState(declaration);
@@ -1240,12 +1445,13 @@ function DeclarationSection({
     } catch (err) {
       if (err instanceof ApiError && err.code === "stale") {
         try {
-          setStale(await withEtag(api.GET("/v1/me/declaration")));
+          setStale(await withEtag(getDeclaration(base.data.jurisdiction)));
           return;
         } catch {
           /* fall through to the plain message */
         }
       }
+      onRefused("declaration", true);
       setMessage({
         tone: "error",
         text: errorMessage(err, { locked: "setup.declaration.locked" }),
@@ -1355,7 +1561,11 @@ function DeclarationSection({
           <p>{message.text}</p>
         </Notice>
       )}
-      <SignaturePad signed={signed} onSigned={onSigned} />
+      <SignaturePad
+        signed={signed}
+        onSigned={onSigned}
+        onRefused={() => onRefused("signature", true)}
+      />
       {stale && (
         <StaleChoice
           draft={Object.values(additions)
@@ -1382,9 +1592,11 @@ function DeclarationSection({
 function SignaturePad({
   signed,
   onSigned,
+  onRefused,
 }: {
   signed: boolean;
   onSigned: () => void;
+  onRefused: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
@@ -1439,6 +1651,7 @@ function SignaturePad({
       );
       onSigned();
     } catch (err) {
+      onRefused();
       setError(errorMessage(err, { invalid: "setup.signature.not_picture" }));
     }
   };
@@ -1485,12 +1698,10 @@ function SignaturePad({
       {open && (
         <div className="av-stack">
           <h3>{t("setup.signature.title")}</h3>
-          {signed ? (
+          {signed && (
             <Notice tone="success">
               <p>{t("setup.signature.saved")}</p>
             </Notice>
-          ) : (
-            <p className="av-muted">{t("setup.signature.intro")}</p>
           )}
           <canvas
             ref={canvas}

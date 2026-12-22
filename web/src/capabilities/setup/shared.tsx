@@ -92,14 +92,19 @@ export function TextArea({ label, hint, error, ...box }: { label: string; hint?:
   );
 }
 
-export function Select({ label, options, ...select }: { label: string; options: Option[] } & Omit<SelectHTMLAttributes<HTMLSelectElement>, "id">) {
+export function Select({ label, options, error, ...select }: { label: string; options: Option[]; error?: string } & Omit<SelectHTMLAttributes<HTMLSelectElement>, "id">) {
   const id = useId();
   return (
     <div className="av-field">
       <label className="av-field__label" htmlFor={id}>
         {label}
       </label>
-      <select id={id} className="av-input" {...select}>
+      {error && (
+        <p className="av-field__error" id={`${id}-error`}>
+          {error}
+        </p>
+      )}
+      <select id={id} className="av-input" aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} {...select}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}

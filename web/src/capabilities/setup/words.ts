@@ -3,6 +3,18 @@
 import { registerMessages, t } from "../../foundation/i18n";
 
 const WORDS = {
+  "about.choose_profession": "Choose your profession",
+  "about.choose_body": "Choose who you are registered with",
+  "profile.note": "Each part has its own save button. You can stop and come back at any time.",
+  "roles.need_title": "Type your role.",
+  "roles.need_from": "Choose the date you started.",
+  "roles.future": "This date is in the future. Choose today or an earlier day.",
+  "roles.before_start": "This date is before the date you started.",
+  "training.need_title": "Type the course name.",
+  "training.bad_year": "Type the year as four numbers, like 2019.",
+  "remove.title": "Remove {{name}}?",
+  "remove.message": "This takes it off your profile.",
+  "remove.yes": "Remove",
   "upload.saved": "Saved: {{files}}.",
   "upload.not_saved": "Not saved: {{files}}.",
   "questions.changed": "A question changed while you were here. We've shown the latest. Please check them and confirm again.",
