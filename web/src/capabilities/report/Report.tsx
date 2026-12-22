@@ -1,8 +1,9 @@
 // S16 Your report (docs/design/screens/S16-Report.dc.html): the numbered sections at the left (headings from the
-// pack's labels), the chosen section as a paper page in the middle, what the court requires and the methodology
-// note at the right. The server decides every change; edits send the version this screen saw.
+// pack's labels) with the methodology note under them, and the chosen section as a paper page you type into. What
+// the court requires is answered on the final check. The server decides every change; edits send the version this
+// screen saw.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { humanise } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { screenPath } from "../../foundation/lib/screens";
@@ -32,7 +33,9 @@ export function ReportScreen() {
   const [error, setError] = useState<string | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [styleVersion, setStyleVersion] = useState<number | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
+  // The final check's "Fix it" names the section to open.
+  const [search] = useSearchParams();
+  const [chosen, setChosen] = useState<string | null>(search.get("item"));
   const [refused, setRefused] = useState(false);
   const { busy: styling, run: guard } = useBusy();
   // Clips (decision 0040): always on, nothing reads a flag.
@@ -132,24 +135,11 @@ export function ReportScreen() {
       {version?.template_fallback && <Notice tone="amber"><p>{w("report.fallback")}</p></Notice>}
 
       <div className="rp-report">
-        <Contents sections={data.sections} selected={selected?.key ?? null} onChoose={setChosen} appendices={appendices} />
-        {centre}
-        <aside className="rp-side">
-          <section className="rp-card" aria-labelledby="checklist-title">
-            <h2 id="checklist-title" className="rp-card__title">{w("report.checklist")}</h2>
-            <ul className="rp-needs">
-              {data.checklist.items.map((entry) => (
-                <li key={entry.key} className={`rp-need${entry.done ? "" : " rp-need--todo"}`}>
-                  {entry.done ? <TickIcon /> : <RingIcon />}
-                  <span className="av-visually-hidden">{entry.done ? w("report.checklist_item_done") : w("report.checklist_item_todo")}</span>
-                  <span>{entry.text ?? humanise(entry.key)}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="av-muted rp-small">{w("report.checklist_done", { done: data.checklist.done, total: data.checklist.total })}</p>
-          </section>
+        <div className="rp-side">
+          <Contents sections={data.sections} selected={selected?.key ?? null} onChoose={setChosen} appendices={appendices} />
           <Methodology caseId={caseId} locale={locale} />
-        </aside>
+        </div>
+        {centre}
       </div>
 
       <div className="rp-bar">
@@ -176,14 +166,6 @@ function TickIcon() {
   );
 }
 
-function RingIcon() {
-  return (
-    <svg className="rp-ring" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5">
-      <circle cx="12" cy="12" r="9" />
-    </svg>
-  );
-}
-
 function Contents({ sections, selected, onChoose, appendices }: { sections: Report["sections"]; selected: string | null; onChoose: (key: string) => void; appendices: string[] }) {
   const nameOf = useSectionName();
   return (
@@ -205,7 +187,10 @@ function Contents({ sections, selected, onChoose, appendices }: { sections: Repo
                   <span className="av-visually-hidden">{w("report.section.done")}</span>
                 </>
               ) : (
-                <span className="rp-contents__todo">{w("report.section.todo")}</span>
+                <>
+                  <span className="rp-dot" aria-hidden="true" />
+                  <span className="av-visually-hidden">{w("report.section.todo")}</span>
+                </>
               )}
             </li>
           );
@@ -223,32 +208,39 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
   // No built report yet answers 404: that is the empty section, not a failure.
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/paragraphs", { params: { path: { case_id: caseId }, query: { section: section.key } } })).catch((err: unknown) => { if (err instanceof ApiError && err.status === 404) return { paragraphs: [] as Schemas["ParagraphOut"][] }; throw err; }), [caseId, section.key, data.version?.id], { cache: "report/Report#Paper:found" });
   const updating = found.loading && !!found.data;
+  const writable = section.key !== REVIEW_SCOPE && !data.locked;
   return (
     <div className="rp-centre">
       <section className="rp-paper av-busy-dim" aria-label={w("report.paper")} aria-live="polite" aria-busy={updating}>
         {updating && <Updating label={w("report.updating")} />}
         <h2 className="rp-paper__heading">{`${number}. ${name}`}</h2>
         {section.key === REVIEW_SCOPE && <p className="rp-paper__note">{w("report.scope.intro")}</p>}
-        {found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : found.data.paragraphs.length === 0 ? (
-          <p className="rp-paper__empty">{w("report.section.empty")}</p>
-        ) : (
-          found.data.paragraphs.map((p) => (
-            <div key={p.para_no} className="rp-para">
-              <span className="rp-para__no">{`${number}.${p.para_no}`}</span>
-              <span>{p.text}</span>
-            </div>
-          ))
+        {editing ? (
+          <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} clips={clips} />
+        ) : found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : (
+          // Clicking the page is a shortcut for the Write button below, which is the keyboard's way in.
+          <div className={writable ? "rp-paper__body rp-paper__body--writable" : "rp-paper__body"} onClick={writable ? () => setEditing(true) : undefined}>
+            {found.data.paragraphs.length === 0 ? (
+              <p className="rp-paper__empty">{w("report.section.empty")}</p>
+            ) : (
+              found.data.paragraphs.map((p) => (
+                <div key={p.para_no} className="rp-para">
+                  <span className="rp-para__no">{`${number}.${p.para_no}`}</span>
+                  <span>{p.text}</span>
+                </div>
+              ))
+            )}
+          </div>
         )}
       </section>
       <div className="rp-under">
-        <span className="av-badge">{section.written ? w("report.section.written") : section.generated ? w("report.section.generated") : w("report.section.todo")}</span>
-        {section.key !== REVIEW_SCOPE && (
+        <span className="av-muted">{section.written ? w("report.section.written") : section.generated ? w("report.section.generated") : w("report.section.todo")}</span>
+        {writable && (
           <Button variant="secondary" aria-label={`${section.written ? w("report.section.edit") : w("report.section.write")} ${name}`} onClick={() => setEditing(!editing)}>
             {section.written ? w("report.section.edit") : w("report.section.write")}
           </Button>
         )}
       </div>
-      {editing && <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} clips={clips} />}
       {data.version && <Preview caseId={caseId} pages={data.version.page_count ?? 1} />}
     </div>
   );
