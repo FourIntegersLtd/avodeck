@@ -239,9 +239,36 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     return row[0] if row else None
 
 
+async def _stale(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether "Check my report" has to build first: no draft; something written or set since it was built; or
+    it has been checked already, so whatever the expert fixed since (their details, a signature) is printed."""
+    version_id = await latest_draft(conn, case_id)
+    if version_id is None:
+        return True
+    cur = await conn.execute(
+        "select v.created_at < greatest("
+        " (select max(updated_at) from app.opinions where case_id = v.case_id),"
+        " (select max(updated_at) from app.report_section_texts where case_id = v.case_id),"
+        " (select max(updated_at) from app.report_settings where case_id = v.case_id))"
+        " or exists (select 1 from app.final_check_runs r where r.report_version_id = v.id)"
+        " from app.report_versions v where v.id = %s",
+        (version_id,),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 @registry.kind("final_check", interactive=True, changes_case=False)
 async def final_check(ctx: JobContext) -> None:
+    async def build_first(conn: AsyncConnection) -> None:
+        cur = await conn.execute(
+            "select 1 from app.report_settings where case_id = %s and build_for_job = %s", (ctx.case_id, ctx.job_id)
+        )
+        if await cur.fetchone() is not None and await _stale(conn, ctx.case_id):
+            await build(conn, ctx.case_id, ctx.job_id)
+
     async def work(conn: AsyncConnection) -> None:
         await check(conn, ctx.case_id, ctx.job_id)
 
+    await ctx.step("build", build_first)
     await ctx.step("check", work)
