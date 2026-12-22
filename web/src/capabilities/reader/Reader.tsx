@@ -20,6 +20,7 @@ import { Highlights } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusOn } from "../../foundation/lib/focus";
 import { MyNotes } from "./MyNotes";
+import { AgainstDialog } from "./AgainstDialog";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
 import { forgetClipImages, saveClip, useClips, type Clip, type Rect } from "./clips";
@@ -195,6 +196,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [gotoError, setGotoError] = useState<string | null>(null);
   const [why, setWhy] = useState(false);
   const [timelineDraft, setTimelineDraft] = useState<{ id: string; value: string } | null>(null);
+  const [sendingAgainst, setSendingAgainst] = useState<Fact | null>(null);
   // Finding words, two pages side by side and full screen: held for the visit, from page to page.
   const [tools, setTools] = useState<Tools>(loadTools);
   const [beside, setBeside] = useState<number | null>(null);
@@ -678,7 +680,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onEditEventDate={(value) => setEditing((e) => e && { ...e, eventDate: value })}
       onSaveEdit={() => saveEdit(f)}
       onCancelEdit={() => { setEditing(null); setFormError(null); }}
-      onFlag={() => toggleFlag(f)}
+      onFlag={() => (f.flagged ? void toggleFlag(f) : setSendingAgainst(f))}
       timelineDraft={timelineDraft?.id === f.id ? timelineDraft.value : null}
       onStartTimelineDate={() => {
         setEditing(null);
@@ -1037,6 +1039,19 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </Button>
         )}
       </footer>
+      {sendingAgainst && (
+        <AgainstDialog
+          caseId={caseId}
+          factId={sendingAgainst.id}
+          sides={pack.point_sides}
+          onClose={() => setSendingAgainst(null)}
+          onAdded={(already) => {
+            const fact = sendingAgainst;
+            setSendingAgainst(null);
+            void toggleFlag({ ...fact, flagged: false }).then(() => already && setNotice(w("against.already")));
+          }}
+        />
+      )}
     </div>
   );
 }

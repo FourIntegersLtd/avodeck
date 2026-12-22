@@ -158,8 +158,7 @@ export function FactCard(p: FactCardProps) {
       {recheck && <p className="rd-note">{w("fact.recheck")}</p>}
       {fact.flagged && (
         <p className="rd-cuts">
-          <strong>{w("fact.cuts_against")}</strong>
-          <span>{w("fact.in_points_against")}</span>
+          <strong>{w("fact.in_points_against")}</strong>
         </p>
       )}
 
