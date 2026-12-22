@@ -101,6 +101,7 @@ const WORDS = {
   "read.related_checked": "{{value}} · checked by you",
   "read.related_open": "{{value}} · not checked yet",
   "read.keys.heading": "Keyboard shortcuts",
+  "read.keys.switch": "Use single keys to mark and turn pages",
   "read.keys.correct": "correct",
   "read.keys.not_right": "not right",
   "read.keys.next": "next page",
