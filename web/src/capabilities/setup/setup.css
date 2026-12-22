@@ -149,3 +149,13 @@
 .av-setup-word--on { border-color: var(--green); background: var(--mint); }
 .av-setup-addword { align-items: flex-end; }
 .av-setup-issue__actions { flex-wrap: wrap; }
+
+/* Stepping back is serious but not the thing to press: a red outline. */
+.av-setup-stepback {
+  border: 2px solid var(--red);
+  color: var(--red);
+}
+
+.av-setup-progress {
+  width: 100%;
+}

@@ -190,6 +190,13 @@ async def _issues_failed(conn: DbConn, case_id: uuid.UUID, latest: dict[str, Any
     )
 
 
+async def _letter_was_read(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """The reading that fills in the case details has finished for this case."""
+    cur = await conn.execute("select exists (select 1 from app.prefill_runs where case_id = %s)", (case_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 @router.get("/cases/{case_id}/questions", response_model=Questions)
 async def list_questions(
     case_id: uuid.UUID,
@@ -227,15 +234,20 @@ async def list_questions(
     if blocked:
         warnings.append("setup.questions.warning.letter_blocked")
     if read_failed:
-        warnings.append("setup.questions.warning.read_failed")
+        # one message about the letter: if the other reading of it found things, it was not unreadable
+        key = "questions_failed" if await _letter_was_read(conn, case_id) else "read_failed"
+        warnings.append(f"setup.questions.warning.{key}")
     if reopened:
         warnings.append("setup.questions.warning.reopened")
     if latest and latest["document_id"] is None and not locked:
         warnings.append("setup.questions.warning.letter_without_file")
     if latest and latest["rejected"]:
         warnings.append("setup.questions.warning.rejected")
-    if any(q.outside_expertise for q in questions):
+    flagged_by = {q.outside_expertise_source for q in questions if q.outside_expertise}
+    if "expert" in flagged_by:
         warnings.append("setup.questions.warning.outside_expertise")
+    elif flagged_by:
+        warnings.append("setup.questions.warning.outside_expertise_pack")
     return Questions(
         instruction_version_id=latest["id"] if latest else None,
         version_no=latest["version_no"] if latest else None,

@@ -154,6 +154,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     if (name && free("name")) setPerson((p) => (p.name ? p : { ...p, name }));
     const type = suggested("instructing_party_type");
     if (type && free("type")) setTypeKey(type);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers; `suggested` reads that answer
   }, [prefill.data]);
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
