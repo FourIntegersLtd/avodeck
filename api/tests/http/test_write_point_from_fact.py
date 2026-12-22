@@ -26,18 +26,6 @@ from tests.support.seed import Seed
 pytestmark = pytest.mark.anyio
 
 
-class Confirms:
-    """The fact-links contract's write, standing in: a confirmed link on the caller's connection."""
-
-    async def confirm(self, conn: Any, case_id: uuid.UUID, fact_id: uuid.UUID, question_id: uuid.UUID) -> None:
-        await conn.execute(
-            "insert into app.fact_question_links (case_id, fact_id, question_id, source, status, decided_by,"
-            " decided_at) values (%s, %s, %s, 'expert', 'confirmed', app.current_person_id(), now())"
-            " on conflict (case_id, fact_id, question_id) do update set status = 'confirmed'",
-            (case_id, fact_id, question_id),
-        )
-
-
 @pytest.fixture(params=BOTH, ids=["launch", "fixture"])
 def combo(request: pytest.FixtureRequest) -> Combo:
     combo: Combo = request.param
@@ -51,7 +39,7 @@ def reads() -> Reads:
 
 @pytest.fixture(autouse=True)
 def cell() -> Iterator[None]:
-    configure(WriteServices(confirmer=Confirms(), links=ConfirmedLinks()))
+    configure(WriteServices(links=ConfirmedLinks()))
     yield
     configure(None)
 

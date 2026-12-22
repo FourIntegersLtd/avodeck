@@ -33,7 +33,6 @@ from app.core.contracts.fact_flags import flagged_fact_ids
 from app.core.contracts.fact_links import confirmed_links
 from app.core.contracts.facts import Fact
 from app.core.crypto import CaseCrypto
-from app.core.errors import ApiError
 from app.core.packs import MergedPack
 
 
@@ -63,10 +62,7 @@ class ContractConfirms:
     async def confirm(
         self, conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID, question_id: uuid.UUID
     ) -> None:
-        write = getattr(fact_links, "confirm_link", None)
-        if write is None:  # until the contract has it: refuse rather than place a point nobody can see
-            raise ApiError("unavailable", "Adding this fact to a question is not ready.", 503)
-        await write(conn, case_id, fact_id, question_id)
+        await fact_links.confirm_link(conn, case_id, fact_id, question_id)
 
 
 class CaseNames(Protocol):

@@ -30,6 +30,6 @@ test("screen 15 shows exactly one primary button and the views as pills", async 
   serve("launch");
   const { container } = renderAt(`/cases/${CASE_A}/opinion?q=${Q1}`);
   const group = await screen.findByRole("radiogroup", { name: M["write.opinion.view"]! });
-  for (const v of views("launch")) expect(within(group).getByRole("radio", { name: v.label })).toHaveAttribute("aria-checked", "false");
+  for (const v of views("launch")) expect(within(group).getByRole("radio", { name: v.label })).not.toBeChecked();
   expect(primaries(container)).toHaveLength(1);
 });

@@ -13,15 +13,16 @@ The database keeps the allowed status changes (migration 0500) and marks a point
 from __future__ import annotations
 
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import psycopg
-from fastapi import Request, Response
+from fastapi import Depends, Request, Response
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
+from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.facts import Fact
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
@@ -253,9 +254,12 @@ async def _place(
     return _point(out, await services.current().flags.flagged_for_points(conn, case_id))
 
 
+FromFact = Annotated[CaseAccess, Depends(require_case_access("points_from_fact"))]
+
+
 @router.post("/cases/{case_id}/points/from-fact", response_model=PointOut, status_code=201)
 async def point_from_fact(
-    case_id: uuid.UUID, adding: PointFromFact, request: Request, response: Response, access: Write, conn: DbConn
+    case_id: uuid.UUID, adding: PointFromFact, request: Request, response: Response, access: FromFact, conn: DbConn
 ) -> PointOut:
     """U-049: link a checked fact to a question and place it on a side, in one transaction."""
     try:
