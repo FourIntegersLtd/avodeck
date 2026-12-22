@@ -6,7 +6,7 @@ import { http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { casePack, caseItem, launchWords } from "../setup/testing";
-import { checklistItems, reportOut, sectionKeys, sectionLabel, serve, type PackRun } from "./testing";
+import { reportOut, sectionKeys, sectionLabel, serve, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/report`;
@@ -82,15 +82,16 @@ test("a to-do section says so in small words; a section part-way through shows h
   expect(within(items[2]!).getByText(M["report.report.section.done"]!)).toBeInTheDocument();
 });
 
-test("what the court requires marks each item done or still to do, and the count sits under them", async () => {
-  serve("launch");
+test("each section has a tick when done and a dot when still to do", async () => {
+  const sections = sectionKeys("launch").map((key, i) => ({ key, written: i === 0, generated: false }));
+  serve("launch", { report: reportOut("launch", { sections: sections as never }) });
   renderAt(url);
-  const card = await screen.findByRole("region", { name: M["report.report.checklist"]! });
-  const rows = within(card).getAllByRole("listitem");
-  expect(rows).toHaveLength(checklistItems("launch").length);
-  expect(within(rows[0]!).getByText(M["report.report.checklist_item_done"]!)).toBeInTheDocument();
-  expect(within(rows[1]!).getByText(M["report.report.checklist_item_todo"]!)).toBeInTheDocument();
-  expect(rows[1]).toHaveClass("rp-need--todo");
+  const items = within(await screen.findByRole("list", { name: M["report.report.contents"]! })).getAllByRole("listitem");
+  expect(items[0]!.querySelector(".rp-tick")).not.toBeNull();
+  expect(items[1]!.querySelector(".rp-dot")).not.toBeNull();
+  expect(within(items[1]!).getByText(M["report.report.section.todo"]!)).toHaveClass("av-visually-hidden");
+  expect(screen.queryByRole("list", { name: "What the court requires" })).toBeNull();
+  expect(document.querySelector(".rp-under .av-badge")).toBeNull();
 });
 
 test("the methodology note is shown in full with the wording behind a link, and counts with separators", async () => {

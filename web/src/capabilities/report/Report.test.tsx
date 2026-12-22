@@ -14,14 +14,12 @@ import { REPORT_MESSAGES as M } from "./words";
 const url = `/cases/${CASE_A}/report`;
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
-  test("lists the pack's sections and what the court requires, and passes axe", async () => {
+  test("lists the pack's sections, leaves what the court requires to the final check, and passes axe", async () => {
     serve(run);
     const { container } = renderAt(url);
     expect(await screen.findByRole("heading", { level: 1, name: M["report.report.title"] })).toBeInTheDocument();
     for (const key of sectionKeys(run)) expect(await screen.findByText(sectionLabel(run, key))).toBeInTheDocument();
-    const checklist = screen.getByRole("region", { name: M["report.report.checklist"] });
-    for (const item of checklistItems(run)) expect(within(checklist).getByText(item.text ?? humanise(item.key))).toBeInTheDocument();
-    expect(within(checklist).getByText(`1 of ${checklistItems(run).length} done`)).toBeInTheDocument();
+    for (const item of checklistItems(run)) expect(screen.queryByText(item.text ?? humanise(item.key))).toBeNull();
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
     expect(await axeViolations(container)).toEqual([]);
   });
@@ -363,4 +361,21 @@ describe("the review-scope appendix (decision 0039)", () => {
     await screen.findByRole("heading", { level: 1, name: M["report.report.title"] });
     expect(screen.queryByText(M["report.report.section.review_scope"]!)).toBeNull();
   });
+});
+
+test("clicking the paper lets you type right there", async () => {
+  const key = sectionKeys("launch")[0]!;
+  serve("launch", { paragraphs: [{ para_no: 1, section: key, text: "First cited paragraph.", question_id: null }] });
+  server.use(http.get("/v1/cases/:caseId/report/sections/:key", () => etagged({ key, body: "My first words", citations: [], version: 5 }, 5)));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByText("First cited paragraph."));
+  const paper = screen.getByRole("region", { name: M["report.report.paper"]! });
+  expect(await within(paper).findByLabelText(`Your words for ${sectionLabel("launch", key)}`)).toHaveValue("My first words");
+});
+
+test("the address can name the section to open (the final check's Fix it)", async () => {
+  const second = sectionKeys("launch")[1]!;
+  serve("launch");
+  renderAt(`${url}?item=${second}`);
+  expect(await screen.findByRole("heading", { name: `2. ${sectionLabel("launch", second)}` })).toBeInTheDocument();
 });
