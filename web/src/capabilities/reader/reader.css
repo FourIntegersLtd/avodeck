@@ -82,8 +82,8 @@
 .rd-page { position: relative; }
 .rd-page__image { display: block; width: 100%; height: auto; }
 .rd-page__image--empty { aspect-ratio: 5 / 7; background: var(--line); }
-.rd-mark { position: absolute; background: color-mix(in srgb, var(--highlighter) 45%, transparent); outline: 2px solid var(--highlighter-border); border-radius: 2px; pointer-events: none; }
-.rd-mark--focus { background: color-mix(in srgb, var(--highlighter) 80%, transparent); outline: 3px solid var(--amber-bright); }
+.rd-mark { position: absolute; outline: 2px solid var(--amber); border-radius: 2px; pointer-events: none; }
+.rd-mark--focus { outline: 4px solid var(--amber-bright); }
 .rd-card { padding: var(--space-2) 0 var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); outline: none; }
 .rd-kind { margin: 0; color: var(--ink-soft); }
 .rd-value { margin: 0; font-size: 21px; }
@@ -222,6 +222,11 @@
 .rd-mark-s--checked { background: var(--green); color: var(--on-accent); }
 .rd-mark-s--not_right { background: var(--red); color: var(--on-accent); }
 .rd-group { padding: var(--space-3) var(--space-2) var(--space-1); border-top: 1px solid var(--line); }
+.rd-tabs { position: sticky; top: 0; z-index: 2; padding: var(--space-3) 0 var(--space-2); background: var(--surface); }
+.rd-done { display: grid; gap: var(--space-2); justify-items: start; padding: var(--space-3); border-radius: 16px; background: var(--mint); }
+.rd-done p { margin: 0; font-weight: 700; }
+.rd-side .rd-fact .rd-actions:not(.rd-actions--quiet) { position: sticky; bottom: 0; z-index: 1; background: inherit; }
+.rd-side .rd-cliptray__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
 .rd-set { list-style: none; display: grid; gap: var(--space-1); justify-items: start; padding: var(--space-2); }
 .rd-group__head { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink-soft); }
 .rd-actions--quiet .av-button--quiet { color: var(--ink-soft); }

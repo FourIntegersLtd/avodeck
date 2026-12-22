@@ -9,7 +9,7 @@ import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP } from "../../foundation/ui";
+import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, SegmentedControl, LinkButton } from "../../foundation/ui";
 import { casePath, count, periodRange, sourceLabel } from "./data";
 import { dateFieldKey, suggestTimelineDate } from "./timelineDate";
 import { allowed, editableFields, FactCard, fieldTypes } from "./FactCard";
@@ -123,6 +123,7 @@ const typing = (t: EventTarget | null) => {
   return !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
 };
 
+type PanelTab = "page" | "notes" | "clips";
 type KeyPress = { key: string; shift: boolean };
 /** Single keys that save something: off until the expert switches them on (U-054). */
 const SAVING_KEYS = new Set(["t", "u", "r", "c", "1"]);
@@ -204,6 +205,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [timelineDraft, setTimelineDraft] = useState<{ id: string; value: string } | null>(null);
   const [sendingAgainst, setSendingAgainst] = useState<Fact | null>(null);
   const [saveKeys, setKeysOn] = useState(loadSaveKeys);
+  const [tab, setTab] = useState<PanelTab>("page");
   /** Keys pressed while the page was still loading, done in order once it is here. */
   const pending = useRef<KeyPress[]>([]);
   // Finding words, two pages side by side and full screen: held for the visit, from page to page.
@@ -666,7 +668,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   function runKey({ key, shift }: KeyPress): boolean {
     // A letter that saves something waits for the switch, and never acts over a menu or a box being drawn.
     if (SAVING_KEYS.has(key) && (!saveKeys || more || clipping || document.querySelector('[role="menu"]'))) return false;
-    const target = openFact(facts, focus, cite);
+    // The facts' keys work only while the facts are in view.
+    const target = tab === "page" ? openFact(facts, focus, cite) : null;
     if (key === "t" || key === "u") {
       // Not while words are chosen on the clearer copy: that view shows another page, and this one is hidden.
       if (moving) return false;
@@ -725,11 +728,20 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     }
   });
 
+  // A page-number message is about the last thing typed: the next thing done puts it away.
+  useEffect(() => {
+    if (!gotoError) return;
+    const clear = () => setGotoError(null);
+    document.addEventListener("click", clear);
+    return () => document.removeEventListener("click", clear);
+  }, [gotoError]);
+
   if (detail.error) return <LoadError onRetry={detail.reload} />;
   if (!detail.data || flags.data === undefined) return <Loading />;
   const page = detail.data;
   const left = progress.data ? Math.max(0, progress.data.total - progress.data.read) : 0;
   const hard = queue.data ? queue.data.total - queue.data.done : 0;
+  const allRead = read && !!progress.data && progress.data.total > 0 && left === 0;
   const focusedFact = openFact(facts, focus, cite);
   const besideNo = beside ?? page.superseded_by_page_no ?? nextPage ?? (pageNo > 1 ? pageNo - 1 : null);
 
@@ -1081,7 +1093,16 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           {info && !notice && <Notice tone="success">{info}</Notice>}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
-          {facts === null ? (
+          <div className="rd-tabs">
+            <SegmentedControl label={w("read.panel")} value={tab} onChange={(v) => setTab(v as PanelTab)} options={(["page", "notes", "clips"] as const).map((value) => ({ value, label: w(`read.panel.${value}`) }))} />
+          </div>
+          {tab === "page" && allRead && (
+            <div className="rd-done">
+              <p>{w("read.all_read", { total: count(progress.data!.total, pack.locale) })}</p>
+              <LinkButton variant="secondary" to={`/cases/${caseId}/timeline`}>{w("read.see_timeline")}</LinkButton>
+            </div>
+          )}
+          {tab !== "page" ? null : facts === null ? (
             <div className="rd-blind">
               <EyeIcon />
               <h2>{w("read.read_first")}</h2>
@@ -1103,8 +1124,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               )}
             </>
           )}
-          <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />
-          {canNote ? <MyNotes caseId={caseId} pageNo={pageNo} trailing={hardLink} /> : hardLink && <div className="rd-notes"><div className="rd-notes__line">{hardLink}</div></div>}
+          {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />}
+          {canNote ? <MyNotes caseId={caseId} pageNo={pageNo} trailing={hardLink} tab={tab} /> : tab === "page" && <div className="rd-notes"><div className="rd-notes__line">{hardLink}</div></div>}
         </aside>
       </div>
 
@@ -1119,7 +1140,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
                 <strong>{w("read.read_count", { read: readCount, total: count(progress.data.total, pack.locale) })}</strong>
                 {left > 0 && <span className="rd-progress__left"> {w("read.to_go", { left: count(left, pack.locale) })}</span>}
               </p>
-              <ProgressBar max={progress.data.total || 1} value={progress.data.read} label={w("read.progress_done", { read: progress.data.read, total: progress.data.total })} />
+              <ProgressBar max={progress.data.total || 1} value={progress.data.read} label={[w("read.progress_done", { read: progress.data.read, total: progress.data.total }), left === 0 ? w("read.progress_every") : ""].join(" ").trim()} />
             </>
           )}
         </div>
