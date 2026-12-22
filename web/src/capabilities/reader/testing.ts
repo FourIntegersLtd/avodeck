@@ -416,3 +416,8 @@ export async function openFind(user: UserEvent): Promise<void> {
 export function keysOn(): void {
   setSaveKeys(true);
 }
+
+/** Opens one of the panel's three tabs beside the page. */
+export async function openTab(user: UserEvent, name: "On this page" | "My notes" | "My clips"): Promise<void> {
+  await user.click(await screen.findByRole("button", { name }));
+}

@@ -9,7 +9,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetSearch } from "./search";
 import { forgetView } from "./viewer";
 import { CASE_ID, fact } from "./testData";
-import { keysOn, mockReader } from "./testing";
+import { keysOn, mockReader, openTab } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -43,6 +43,7 @@ describe("the right side", () => {
     const api = mockReader(launchPack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     const aside = await side();
+    await openTab(user, "My notes");
     const row = await within(aside).findByRole("button", { name: "Add a note" });
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(within(aside).queryByRole("textbox", { name: "Your note on this page" })).not.toBeInTheDocument();
@@ -58,8 +59,9 @@ describe("the right side", () => {
 
   test("a page with a note says so on the row", async () => {
     mockReader(launchPack, { alreadyRead: true, notes: [{ page_no: 118, bookmarked: false, note: "Check the dose" }] });
-    renderAt(PATH);
+    const { user } = renderAt(PATH);
     const aside = await side();
+    await openTab(user, "My notes");
     expect(await within(aside).findByRole("button", { name: "Your note on this page" })).toHaveAttribute("aria-expanded", "false");
   });
 

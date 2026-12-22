@@ -120,7 +120,7 @@ describe.each([
       await search(user, "chest pain");
       expect(await screen.findByRole("img", { name: "Page 12" })).toBeVisible();
       const strip = screen.getByRole("search", { name: "Find words in the bundle" });
-      expect(within(strip).getByText("Page 1 of 3")).toBeVisible();
+      expect(within(strip).getByText("Result 1 of 3")).toBeVisible();
       await user.click(within(strip).getByRole("button", { name: "Show all" }));
       expect(within(screen.getByRole("list", { name: "Pages with these words" })).getByRole("link", { name: "Page 12 · 3 times" })).toHaveAttribute("aria-current", "page");
       expect(screen.getAllByTestId(/^search-hit-/)).toHaveLength(1);
@@ -140,7 +140,7 @@ describe.each([
       const { user } = renderAt(PATH);
       await screen.findByRole("img", { name: "Page 118" });
       await search(user, "chest");
-      expect(await screen.findByText("Page 4 of 4")).toBeVisible();
+      expect(await screen.findByText("Result 4 of 4")).toBeVisible();
       expect(screen.getByRole("img", { name: "Page 118" })).toBeVisible();
       expect(screen.getAllByTestId(/^search-hit-/)).toHaveLength(1);
     });
@@ -167,7 +167,7 @@ describe.each([
       const { user, container } = renderAt(PATH);
       await screen.findByRole("img", { name: "Page 118" });
       await search(user, "chest");
-      await screen.findByText("Page 4 of 4");
+      await screen.findByText("Result 4 of 4");
       await user.click(screen.getByRole("button", { name: "More" }));
       expect(await axeViolations(container)).toEqual([]);
     });
