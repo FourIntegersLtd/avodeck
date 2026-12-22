@@ -166,6 +166,21 @@ class MoveIn(BaseModel):
     word_ids: list[str] = Field(min_length=1, max_length=400)
 
 
+class CheckSetItem(BaseModel):
+    id: uuid.UUID
+    version: int
+
+
+class CheckSetIn(BaseModel):
+    """One set of results, each fact named with the version the expert saw (decision 0041)."""
+
+    facts: list[CheckSetItem] = Field(min_length=1, max_length=200)
+
+
+class CheckSetOut(BaseModel):
+    facts: list[FactOut]
+
+
 class FlagOut(BaseModel):
     fact_id: uuid.UUID
     flagged: bool

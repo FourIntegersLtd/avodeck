@@ -6,6 +6,8 @@ and one date, each at the version sent; otherwise nothing at all changes. Each f
 own check-log row and audit row.
 """
 
+# ruff: noqa: F811 (the fixtures of the checking tests are imported and then named as arguments)
+
 from __future__ import annotations
 
 import uuid
@@ -57,7 +59,9 @@ def _statuses(admin: psycopg.Connection, ids: list[uuid.UUID]) -> list[str]:
     return [admin.execute("select status from app.facts where id = %s", (i,)).fetchone()[0] for i in ids]  # type: ignore[index]
 
 
-async def check(client: httpx.AsyncClient, w: dict[str, Any], pairs: list[tuple[Any, int]], n: int = 118) -> httpx.Response:
+async def check(
+    client: httpx.AsyncClient, w: dict[str, Any], pairs: list[tuple[Any, int]], n: int = 118
+) -> httpx.Response:
     body = {"facts": [{"id": str(i), "version": v} for i, v in pairs]}
     return await client.post(f"{base(w)}/pages/{n}/facts/check", json=body)
 

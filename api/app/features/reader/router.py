@@ -11,6 +11,7 @@ import io
 import logging
 import uuid
 from collections.abc import Sequence
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, Query, Request, Response
@@ -38,6 +39,8 @@ from app.features.reader import search as bundle_search
 from app.features.reader.repo import DATE_BASIS_EXPERT
 from app.features.reader.schemas import (
     Box,
+    CheckSetIn,
+    CheckSetOut,
     FactList,
     FactOut,
     FlagOut,
@@ -74,6 +77,7 @@ router = make_router(prefix="/v1/cases/{case_id}", tags=["reader"])
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
 Verify = Annotated[CaseAccess, Depends(require_case_access("fact.verify"))]
 Undo = Annotated[CaseAccess, Depends(require_case_access("undo_check"))]
+BulkCheck = Annotated[CaseAccess, Depends(require_case_access("bulk_check"))]
 Transcribe = Annotated[CaseAccess, Depends(require_case_access("page.transcribe"))]
 
 # (from, action) -> to, as docs/spec/state-machines.md allows
@@ -440,6 +444,99 @@ async def _shows(
     return new
 
 
+async def _resolved_date(
+    request: Request,
+    conn: DbConn,
+    case_id: uuid.UUID,
+    before: dict,  # type: ignore[type-arg]
+    fields: dict,  # type: ignore[type-arg]
+    word_ids: list[str],
+) -> tuple[date | None, str | None]:
+    """The date an undated fact gets as it is checked, and how it was read; both None when there is none."""
+    library: PackLibrary = request.app.state.packs
+    resolved, basis = await timeline_date.resolve_for_verify(
+        conn, _crypto(request), library, case_id, before["page_id"], before["kind"], fields, word_ids
+    )
+    return (None, None) if resolved is None else (resolved, basis)
+
+
+async def _results_kinds(request: Request, conn: DbConn, case_id: uuid.UUID) -> set[str]:
+    """The pack's kinds that are a measured result: a value and its unit."""
+    codes = await repo.case_codes(conn, case_id)
+    if codes is None:
+        raise _fact_not_found()
+    library: PackLibrary = request.app.state.packs
+    return {k["key"] for k in library.for_case(codes).fact_kinds() if {"value", "unit"} <= set(k.get("fields", {}))}
+
+
+@router.post("/pages/{page_no}/facts/check", response_model=CheckSetOut)
+async def check_set(
+    case_id: uuid.UUID,
+    page_no: int,
+    body: CheckSetIn,
+    access: BulkCheck,
+    request: Request,
+    conn: DbConn,
+    scope: CurrentScope,
+) -> CheckSetOut:
+    """ "These are all right" (decision 0041): every named suggestion, each checked as if pressed one by one.
+
+    Anything wrong with any one of them raises, so the request's transaction keeps none of it."""
+    if not await repo.has_read(conn, case_id, page_no, scope.person_id):
+        raise blind_read()
+    if len({item.id for item in body.facts}) != len(body.facts):
+        raise _invalid()
+    found = []
+    for item in body.facts:
+        before = await repo.fact(conn, case_id, item.id)
+        if before is None or before["page_no"] != page_no:
+            raise _fact_not_found()
+        if before["version"] != item.version:
+            raise stale()
+        found.append(before)
+    kinds = await _results_kinds(request, conn, case_id)
+    one_set = {(f["kind"], f["event_date"]) for f in found}
+    if len(one_set) != 1 or found[0]["kind"] not in kinds or any(f["status"] != "suggested" for f in found):
+        raise ApiError("conflict", "These cannot be checked together.", 409)
+    out = []
+    for before in found:
+        if before["value"]:
+            await _shows(request, conn, case_id, before["page_id"], before["value"], before["word_ids"])
+        event_date, date_basis = before["event_date"], None
+        if event_date is None:
+            event_date, date_basis = await _resolved_date(
+                request, conn, case_id, before, before["fields"], before["word_ids"]
+            )
+        after = await repo.change_fact(
+            conn,
+            before["id"],
+            before["version"],
+            status="verified",
+            value=before["value"],
+            word_ids=before["word_ids"],
+            page_id=before["page_id"],
+            bbox=before["bbox"],
+            fields=before["fields"],
+            event_date=event_date,
+            date_basis=date_basis,
+        )
+        if after is None:
+            raise stale()
+        if before["needs_recheck"]:
+            await repo.set_flag(conn, case_id, before["id"], RECHECK, scope.person_id, on=False)
+        correction_id = (
+            None if after["value"] is None else await repo.correction_cited(conn, before["page_id"], after["word_ids"])
+        )
+        logged_at = await repo.log_check(
+            conn, case_id, scope.person_id, "correct", before, after, correction_id=correction_id
+        )
+        await audit.record(conn, action="fact.bulk_checked", target=f"fact:{before['id']}", case_id=case_id)
+        out.append(
+            FactOut(**{**after, "needs_recheck": False, "verified_by": scope.person_id, "verified_at": logged_at})
+        )
+    return CheckSetOut(facts=out)
+
+
 @router.post("/facts/{fact_id}/verify", response_model=FactOut)
 async def verify_fact(
     case_id: uuid.UUID,
@@ -507,20 +604,7 @@ async def verify_fact(
             event_date = body.event_date
     date_basis = None
     if before["event_date"] is None and event_date is None and body.action in ("correct", "edit"):
-        library: PackLibrary = request.app.state.packs
-        resolved, basis = await timeline_date.resolve_for_verify(
-            conn,
-            _crypto(request),
-            library,
-            case_id,
-            before["page_id"],
-            before["kind"],
-            fields,
-            word_ids,
-        )
-        if resolved is not None:
-            event_date = resolved
-            date_basis = basis
+        event_date, date_basis = await _resolved_date(request, conn, case_id, before, fields, word_ids)
     elif event_date is not None and event_date != before["event_date"] and "event_date" in body.model_fields_set:
         # A date the expert types, or changes, is theirs: never labelled as read from the page (PV-03).
         date_basis = DATE_BASIS_EXPERT
