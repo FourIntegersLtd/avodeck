@@ -32,7 +32,8 @@ describe("the right side", () => {
     mockReader(launchPack, { alreadyRead: true });
     renderAt(PATH);
     const aside = await side();
-    expect(aside.firstElementChild).toContainElement(within(aside).getByRole("heading", { level: 2, name: "What we found on this page" }));
+    expect(aside.firstElementChild).toContainElement(within(aside).getByRole("group", { name: "Beside the page" }));
+    expect(await within(aside).findByRole("heading", { level: 2, name: "What we found on this page" })).toBeVisible();
     const notes = aside.querySelector(".rd-notes");
     expect(notes).not.toBeNull();
     expect(aside.lastElementChild).toBe(notes);

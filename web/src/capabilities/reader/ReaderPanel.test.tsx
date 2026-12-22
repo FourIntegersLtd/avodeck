@@ -27,11 +27,11 @@ test("three tabs, opening on the facts of this page", async () => {
   const tabs = within(side).getByRole("group", { name: "Beside the page" });
   expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["On this page", "My notes", "My clips"]);
   expect(within(tabs).getByRole("button", { name: "On this page" })).toHaveAttribute("aria-pressed", "true");
-  expect(await within(side).findByRole("article", { name: /Anusol/ })).toBeVisible();
+  expect(await within(side).findByRole("article", { name: /Dr P consultation/ })).toBeVisible();
   expect(within(side).queryByRole("button", { name: "Add a note" })).not.toBeInTheDocument();
   expect(within(side).queryByRole("region", { name: "Clips" })).not.toBeInTheDocument();
   await openTab(user, "My notes");
-  expect(within(side).queryByRole("article", { name: /Anusol/ })).not.toBeInTheDocument();
+  expect(within(side).queryByRole("article", { name: /Dr P consultation/ })).not.toBeInTheDocument();
   await user.click(await within(side).findByRole("button", { name: "Add a note" }));
   expect(within(side).getByRole("textbox", { name: "Your note on this page" })).toBeVisible();
   expect(await axeViolations(container)).toEqual([]);
@@ -51,13 +51,13 @@ test("after the last page is read a closing card points to the timeline", async 
   renderAt(PATH);
   expect(await screen.findByText("All 10 pages read.")).toBeVisible();
   expect(screen.getByRole("link", { name: "Next: see the timeline" })).toHaveAttribute("href", `/cases/${CASE_ID}/timeline`);
-  expect(screen.getByRole("progressbar")).toHaveAccessibleName("Pages you've read: 10 of 10. You've read every page.");
+  expect(screen.getByRole("progressbar", { name: "Pages you've read: 10 of 10. You've read every page." })).toBeInTheDocument();
 });
 
 test("with pages still to read there is no closing card and the bar does not claim them all (U-021)", async () => {
   mockReader(launchPack, { alreadyRead: true });
   renderAt(PATH);
-  expect(await screen.findByRole("progressbar")).toHaveAccessibleName("Pages you've read: 3 of 10.");
+  expect(await screen.findByRole("progressbar", { name: "Pages you've read: 3 of 10." })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Next: see the timeline" })).not.toBeInTheDocument();
 });
 

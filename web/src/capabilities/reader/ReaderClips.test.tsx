@@ -34,6 +34,7 @@ function uniqueUrls() {
 /** The object URL of the first clip picture on the tray, once it has arrived. */
 async function thumbUrl(): Promise<string> {
   let url = "";
+  fireEvent.click(await screen.findByRole("button", { name: "My clips" }));
   await waitFor(() => {
     url = screen.getByRole("img", { name: "Clip from page 118" }).getAttribute("src") ?? "";
     expect(url).not.toBe("");
