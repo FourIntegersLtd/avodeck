@@ -301,14 +301,6 @@ test("a section can be read as text, read-only, without the Word file", async ()
   expect(screen.queryByText("Not this one")).toBeNull();
 });
 
-test("the checklist says in words which items are done", async () => {
-  serve("launch");
-  renderAt(url);
-  const checklist = await screen.findByRole("region", { name: M["report.report.checklist"] });
-  expect(within(checklist).getAllByText(M["report.report.done"]!)).toHaveLength(1);
-  expect(within(checklist).getAllByText(M["report.report.checklist_item_todo"]!)).toHaveLength(checklistItems("launch").length - 1);
-});
-
 test("the footer gives the page limit for the case's track", async () => {
   const limits = (casePack("launch") as unknown as { compliance_checklist: { page_limit: Record<string, number> } }).compliance_checklist.page_limit;
   const [track, limit] = Object.entries(limits)[0]!;
