@@ -146,9 +146,20 @@ async def scan_document(ctx: JobContext) -> None:
             if added and not result.clean:
                 await audit.record(conn, action="document.infected", target=f"document:{doc.id}", case_id=ctx.case_id)
     async with ctx.transaction() as conn:
-        if await repo.clean_unsplit(conn, ctx.case_id):
+        if await _needs_reading(conn, ctx.case_id, {doc.id for doc in waiting}):
             await services.registry.enqueue(conn, ctx.case_id, PROCESS_BUNDLE)
     await ctx.progress(100, step="scan")
+
+
+async def _needs_reading(conn: AsyncConnection, case_id: uuid.UUID, scanned: set[uuid.UUID]) -> bool:
+    """A letter scanned while records wait their turn must not queue them a second time (U-069). Records this run
+    scanned are queued unless a read has yet to start; older unsplit ones only if nothing is queued or running."""
+    unsplit = {doc.id for doc in await repo.clean_unsplit(conn, case_id)}
+    if not unsplit:
+        return False
+    if unsplit & scanned:
+        return not await repo.bundle_queued(conn, case_id)
+    return not await repo.bundle_under_way(conn, case_id)
 
 
 @contextlib.asynccontextmanager

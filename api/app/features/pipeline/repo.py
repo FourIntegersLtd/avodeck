@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
 from app.core.contracts import record_entries
+from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
 
@@ -70,6 +71,25 @@ async def clean_unsplit(conn: AsyncConnection, case_id: uuid.UUID) -> list[Docum
         (case_id, RECORDS_KIND),
     )
     return [Document(r[0], r[1], r[2], r[3], r[4]) for r in await cur.fetchall()]
+
+
+async def bundle_queued(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether a read of this case's records is waiting to start, and so will find every file scanned by then."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = %s and status = 'queued')",
+        (case_id, PROCESS_BUNDLE),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def bundle_under_way(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = %s and status in ('queued', 'running'))",
+        (case_id, PROCESS_BUNDLE),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def lock_bundle_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> None:
@@ -1546,7 +1566,7 @@ async def named_expert_name(conn: AsyncConnection, case_id: uuid.UUID) -> str:
     )
     row = await cur.fetchone()
     assert row is not None
-    return row[0]
+    return str(row[0])
 
 
 async def case_due_date(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date | None:

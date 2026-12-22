@@ -73,7 +73,7 @@ async def settle_cases(conn: AsyncConnection) -> None:
 
 
 def register(registry: jobs.JobRegistry) -> None:
-    registry.kind(SCAN_DOCUMENT)(scan_document)
+    registry.kind(SCAN_DOCUMENT, interactive=True)(scan_document)
     registry.kind(PROCESS_BUNDLE)(process_bundle)
     registry.kind(READ_PAGE_BATCH, changes_case=False)(read_page_batch)
     registry.sweep("pipeline_heal_runs")(heal_runs)
