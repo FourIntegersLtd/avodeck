@@ -8,6 +8,7 @@ import { apiError, http, HttpResponse, json, server, signedIn } from "../../test
 import { CASE_ID, fact, JPEG, pageDetail, pageId, pageWords, queuePage, theCase, type PageWord } from "./testData";
 
 export interface ReaderApi {
+  undos: { id: string; ifMatch: string | null }[];
   factRequests: number;
   wordRequests: number;
   reads: Array<{ page: number; body: { dwell_seconds: number } }>;
@@ -139,6 +140,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     entryReads: [],
     entryLists: [],
     facts: opts.facts ?? [fact(1), fact(2)],
+    undos: [],
     read: opts.alreadyRead ?? false,
     clipLists: 0,
     clipPosts: [],
@@ -275,6 +277,14 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
         value: body.action === "edit" && body.new_value != null ? String(body.new_value) : current.value,
         fields: body.action === "edit" && body.fields != null ? { ...current.fields, ...(body.fields as Record<string, unknown>) } : current.fields,
       };
+      api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
+      return json(next, 200);
+    }),
+    http.post(`${c}/facts/:id/undo`, ({ params, request }) => {
+      api.undos.push({ id: String(params.id), ifMatch: request.headers.get("If-Match") });
+      if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
+      const current = api.facts.find((f) => f.id === params.id)!;
+      const next = { ...current, status: "suggested" as const, version: current.version + 1 };
       api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
       return json(next, 200);
     }),

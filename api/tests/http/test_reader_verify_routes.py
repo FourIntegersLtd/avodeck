@@ -31,6 +31,7 @@ from app.core.db import Database
 from app.core.http import etag
 from app.features.pipeline.paths import word_purpose
 from tests.fixtures.stub_facts import load_stub_facts
+from tests.support.contracts import add_question
 from tests.support.db import scope_for
 from tests.support.facts_seed import insert_fact
 from tests.support.packs import BOTH, LAUNCH, Combo
@@ -611,3 +612,119 @@ async def test_highlights_leave_out_facts_marked_not_right_and_stay_behind_the_b
     after = (await client.get(f"{base(world)}/pages/118/facts")).json()
     assert fact["id"] not in [h["id"] for h in after["highlights"]]
     assert fact["id"] in [f["id"] for f in after["facts"]]
+
+
+# Undoing a check (decision 0042): verified goes back to suggested while nothing written rests on it.
+
+
+async def _checked(world: dict[str, Any], action: str = "correct", **body: Any) -> dict[str, Any]:
+    client = world["client"]
+    await read(client, world)
+    fact = (await facts(client, world))[0]
+    response = await act(client, world, fact, action=action, **body)
+    assert response.status_code == 200, response.text
+    return response.json()  # type: ignore[no-any-return]
+
+
+async def test_undo_takes_a_check_back_and_keeps_the_history(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    client = world["client"]
+    checked = await _checked(world)
+
+    response = await act(client, world, checked, "undo")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "suggested" and body["version"] == checked["version"] + 1
+    assert body["value"] == checked["value"] and body["word_ids"] == checked["word_ids"]
+    assert body["verified_by"] is None and body["verified_at"] is None
+    assert response.headers["etag"] == etag(body["version"])
+    assert [r[0] for r in log(admin, checked["id"])] == ["correct", "undo"]
+    again = next(f for f in await facts(client, world) if f["id"] == checked["id"])
+    assert again["status"] == "suggested" and again["verified_by"] is None
+    audited = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'fact.check_undone' and target = %s",
+        (world["case"], f"fact:{checked['id']}"),
+    ).fetchone()
+    assert audited == (1,)
+
+    # It can be checked again.
+    assert (await act(client, world, body, action="correct")).json()["status"] == "verified"
+
+
+async def test_only_a_checked_fact_that_was_not_changed_can_be_undone(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    client = world["client"]
+    await read(client, world)
+    fact = (await facts(client, world))[0]
+    assert (await act(client, world, fact, "undo")).status_code == 409
+    rejected = (await act(client, world, fact, action="not_right")).json()
+    assert (await act(client, world, rejected, "undo")).status_code == 409
+
+
+async def test_only_the_named_expert_undoes_a_check(client_for: Any, world: dict[str, Any]) -> None:
+    checked = await _checked(world)
+    assistant = await client_for(world["assistant"])
+    assert (await act(assistant, world, checked, "undo")).status_code == 403
+
+
+async def test_undo_needs_the_current_version(world: dict[str, Any]) -> None:
+    checked = await _checked(world)
+    stale_copy = {**checked, "version": checked["version"] - 1}
+    assert (await act(world["client"], world, stale_copy, "undo")).status_code == 412
+
+
+def _cite_in_opinion(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> None:
+    question = add_question(admin, world["case"], status="confirmed")
+    admin.execute(
+        "insert into app.opinions (case_id, question_id, body, citation_refs)"
+        " values (%s, %s, %s, jsonb_build_array(jsonb_build_object('fact_id', %s::text)))",
+        (world["case"], question, b"sealed", fact_id),
+    )
+
+
+def _make_point(admin: psycopg.Connection, world: dict[str, Any], fact_id: str, status: str = "accepted") -> None:
+    question = add_question(admin, world["case"], status="confirmed")
+    admin.execute(
+        "insert into app.points (case_id, question_id, fact_id, side, status, dismissed_reason, origin, fact_version)"
+        " values (%s, %s, %s, 'neutral', %s, %s, 'expert', 2)",
+        (world["case"], question, fact_id, status, "not relevant" if status == "dismissed" else None),
+    )
+
+
+def _flag(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> None:
+    admin.execute(
+        "insert into app.fact_flags (case_id, fact_id, flagged_for, person_id) values (%s, %s, 'points', %s)",
+        (world["case"], fact_id, world["expert"]),
+    )
+
+
+@pytest.mark.parametrize("rely", [_cite_in_opinion, _make_point, _flag])
+async def test_a_fact_that_something_rests_on_keeps_its_check(
+    admin: psycopg.Connection, world: dict[str, Any], rely: Any
+) -> None:
+    checked = await _checked(world)
+    rely(admin, world, checked["id"])
+
+    response = await act(world["client"], world, checked, "undo")
+    assert response.status_code == 409 and response.json()["error"]["code"] == "fact_relied_on"
+    assert [r[0] for r in log(admin, checked["id"])] == ["correct"]
+
+
+async def test_a_dismissed_point_does_not_hold_the_check(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    checked = await _checked(world)
+    _make_point(admin, world, checked["id"], status="dismissed")
+    assert (await act(world["client"], world, checked, "undo")).status_code == 200
+
+
+async def test_the_database_refuses_to_uncheck_a_relied_on_fact_too(
+    admin: psycopg.Connection, api_db: Database, world: dict[str, Any]
+) -> None:
+    checked = await _checked(world)
+    _make_point(admin, world, checked["id"])
+    with pytest.raises(psycopg.DatabaseError, match="relied on"):
+        async with api_db.request(scope_for(world["expert"])) as conn:
+            await conn.execute("update app.facts set status = 'suggested' where id = %s", (checked["id"],))
