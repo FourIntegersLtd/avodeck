@@ -573,3 +573,14 @@ describe("the calm layout", () => {
     expect(within(panel).getByText("Placed by the kind of page we took it for, not confirmed. Please check the page.")).toBeInTheDocument();
   });
 });
+
+test("a date before birth or after today is listed under Dates we weren't sure of, and opens (U-052)", async () => {
+  inCase("launch");
+  const misread = event({ fact_id: "f5555555-5555-4555-8555-555555555555", kind: "letter", page_no: 7, event_date: "1186-03-04", available_at: null, summary: "misread entry" });
+  serve({ ...timeline(), doubtful: [misread] } as ReturnType<typeof timeline>);
+  const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+  const section = await screen.findByRole("region", { name: "Dates we weren't sure of" });
+  expect(within(section).getByText("p.7")).toBeInTheDocument();
+  await user.click(within(section).getByRole("button", { name: /Letter · 4 March 1186/ }));
+  expect(await screen.findByRole("complementary", { name: "The entry you opened" })).toBeInTheDocument();
+});
