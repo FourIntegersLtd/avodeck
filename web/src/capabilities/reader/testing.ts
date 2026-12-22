@@ -361,10 +361,10 @@ export function withPointerEvents(): void {
 
 /** The "More tools" panel of the page toolbar, opened if it is closed (it closes once a tool is picked). */
 export async function moreTools(user: UserEvent): Promise<HTMLElement> {
-  const open = screen.queryByRole("menu", { name: "View" });
+  const open = screen.queryByRole("menu", { name: "More" });
   if (open) return open;
-  await user.click(await screen.findByRole("button", { name: "View" }));
-  return screen.getByRole("menu", { name: "View" });
+  await user.click(await screen.findByRole("button", { name: "More" }));
+  return screen.getByRole("menu", { name: "More" });
 }
 
 /** Opens "Find" on the page toolbar, if it is not open already. */

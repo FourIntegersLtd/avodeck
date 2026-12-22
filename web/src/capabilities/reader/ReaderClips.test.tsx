@@ -10,7 +10,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetView } from "./viewer";
 import { forgetClipImages } from "./clips";
 import { CASE_ID } from "./testData";
-import { mockReader, withPointerEvents } from "./testing";
+import { mockReader, moreTools, withPointerEvents } from "./testing";
 import "./index";
 
 beforeEach(async () => {
@@ -65,31 +65,33 @@ describe.each([
     { when: "the flag row is set off", flags: { clips: false } },
   ])("the Clip button and the tray show, and the list is asked for, when $when", async ({ flags }) => {
     const api = mockReader(pack, { flags, clips: [clip(1, 118, "Blood test")] });
-    renderAt(PATH);
+    const { user } = renderAt(PATH);
     await screen.findByRole("toolbar", { name: "Page view" });
-    expect(await screen.findByRole("button", { name: "Clip" })).toBeInTheDocument();
+    expect(within(await moreTools(user)).getByRole("menuitemcheckbox", { name: "Clip" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
     expect(await screen.findByRole("region", { name: "Clips" })).toBeInTheDocument();
     expect(api.clipLists).toBeGreaterThan(0);
   });
 
-  test("the Clip button is at least 52px tall and switches the tool on and off", async () => {
+  test("Clip under More switches the tool on and off", async () => {
     mockReader(pack, {});
     const { user } = renderAt(PATH);
-    const button = await screen.findByRole("button", { name: "Clip" });
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    expect(button.className).toContain("rd-tool");
+    const clipRow = async () => within(await moreTools(user)).getByRole("menuitemcheckbox", { name: "Clip" });
+    const row = await clipRow();
+    expect(row).toHaveAttribute("aria-checked", "false");
     expect(screen.queryByTestId("clip-surface")).not.toBeInTheDocument();
-    await user.click(button);
-    expect(button).toHaveAttribute("aria-pressed", "true");
+    await user.click(row);
     expect(screen.getByTestId("clip-surface")).toBeInTheDocument();
-    await user.click(button);
+    const again = await clipRow();
+    expect(again).toHaveAttribute("aria-checked", "true");
+    await user.click(again);
     expect(screen.queryByTestId("clip-surface")).not.toBeInTheDocument();
   });
 
   test("a drawn box is saved for this page and the tray shows it at once", async () => {
     const api = mockReader(pack, {});
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Clip" }));
+    await user.click(within(await moreTools(user)).getByRole("menuitemcheckbox", { name: "Clip" }));
     const surface = screen.getByTestId("clip-surface");
     fireEvent.pointerDown(surface, { clientX: 100, clientY: 400, button: 0, pointerId: 1 });
     fireEvent.pointerMove(surface, { clientX: 600, clientY: 800, pointerId: 1 });
@@ -106,8 +108,8 @@ describe.each([
   test("a clip is saved with the turn the page is shown in, not the one last saved for the page", async () => {
     const api = mockReader(pack, {});
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Turn page" }));
-    await user.click(await screen.findByRole("button", { name: "Clip" }));
+    await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Turn page" }));
+    await user.click(within(await moreTools(user)).getByRole("menuitemcheckbox", { name: "Clip" }));
     const surface = screen.getByTestId("clip-surface");
     fireEvent.pointerDown(surface, { clientX: 100, clientY: 400, button: 0, pointerId: 1 });
     fireEvent.pointerMove(surface, { clientX: 600, clientY: 800, pointerId: 1 });
@@ -115,7 +117,7 @@ describe.each([
     await user.click(screen.getByRole("button", { name: "Save clip" }));
     await waitFor(() => expect(api.clipPosts).toHaveLength(1));
     expect(api.clipPosts[0]!.body.turn).toBe(90);
-    await user.click(screen.getByRole("button", { name: "Turn page" })); // and turned again later: the mark follows the page
+    await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Turn page" })); // and turned again later: the mark follows the page
     await waitFor(() => expect(screen.getAllByTestId("clip-mark")).toHaveLength(1));
     const mark = screen.getByTestId("clip-mark");
     // Drawn 90 turned as x 0.1-0.6, y 0.2-0.4; shown 180 turned (90 more) it lies at x 0.6-0.8, y 0.1-0.6.
@@ -181,7 +183,7 @@ describe.each([
   test("saving a clip does not mark the page as read", async () => {
     const api = mockReader(pack, {});
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Clip" }));
+    await user.click(within(await moreTools(user)).getByRole("menuitemcheckbox", { name: "Clip" }));
     const surface = screen.getByTestId("clip-surface");
     fireEvent.pointerDown(surface, { clientX: 100, clientY: 400, button: 0, pointerId: 1 });
     fireEvent.pointerMove(surface, { clientX: 600, clientY: 800, pointerId: 1 });

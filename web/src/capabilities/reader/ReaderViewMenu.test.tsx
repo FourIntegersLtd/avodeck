@@ -25,9 +25,9 @@ async function open() {
   mockReader(launchPack);
   const { user } = renderAt(PATH);
   const bar = await screen.findByRole("toolbar", { name: "Page view" });
-  const view = within(bar).getByRole("button", { name: "View" });
+  const view = within(bar).getByRole("button", { name: "More" });
   await user.click(view);
-  return { user, bar, view, menu: await screen.findByRole("menu", { name: "View" }) };
+  return { user, bar, view, menu: await screen.findByRole("menu", { name: "More" }) };
 }
 
 describe("The View menu", () => {
@@ -53,7 +53,7 @@ describe("The View menu", () => {
     expect(within(menu).getByRole("menuitemcheckbox", { name: "Fit to width" })).toHaveAttribute("aria-checked", "true");
     await user.click(within(menu).getByRole("menuitemcheckbox", { name: "Whole page" }));
     await user.click(view);
-    const again = await screen.findByRole("menu", { name: "View" });
+    const again = await screen.findByRole("menu", { name: "More" });
     expect(within(again).getByRole("menuitemcheckbox", { name: "Whole page" })).toHaveAttribute("aria-checked", "true");
     expect(within(again).getByRole("menuitemcheckbox", { name: "Fit to width" })).toHaveAttribute("aria-checked", "false");
   });
@@ -61,16 +61,16 @@ describe("The View menu", () => {
   test("picking Two pages side by side ticks it and closes the menu", async () => {
     const { user, menu, view } = await open();
     await user.click(within(menu).getByRole("menuitemcheckbox", { name: "Two pages side by side" }));
-    expect(screen.queryByRole("menu", { name: "View" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
     expect(view).toHaveFocus();
     await user.click(view);
-    expect(within(await screen.findByRole("menu", { name: "View" })).getByRole("menuitemcheckbox", { name: "Two pages side by side" })).toHaveAttribute("aria-checked", "true");
+    expect(within(await screen.findByRole("menu", { name: "More" })).getByRole("menuitemcheckbox", { name: "Two pages side by side" })).toHaveAttribute("aria-checked", "true");
   });
 
   test("Escape closes it and returns focus to View", async () => {
     const { user, view } = await open();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("menu", { name: "View" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
     expect(view).toHaveFocus();
   });
 
@@ -79,8 +79,8 @@ describe("The View menu", () => {
     server.use(http.get(`/v1/cases/${CASE_ID}`, () => json(theCase({ allowed_actions: EXPERT_ACTIONS.filter((a) => a !== "page.rotate") }))));
     const { user } = renderAt(PATH);
     const bar = await screen.findByRole("toolbar", { name: "Page view" });
-    await user.click(within(bar).getByRole("button", { name: "View" }));
-    const menu = await screen.findByRole("menu", { name: "View" });
+    await user.click(within(bar).getByRole("button", { name: "More" }));
+    const menu = await screen.findByRole("menu", { name: "More" });
     expect(within(menu).queryByRole("menuitem", { name: "Turn left" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Upside down" })).not.toBeInTheDocument();
     expect(within(menu).getByRole("menuitemcheckbox", { name: "Whole page" })).toBeVisible();
@@ -89,7 +89,7 @@ describe("The View menu", () => {
   test("Make it clearer opens its own panel beside the page, and a chip shows while a setting is not normal", async () => {
     const { user, bar, menu } = await open();
     await user.click(within(menu).getByRole("menuitem", { name: "Make it clearer…" }));
-    expect(screen.queryByRole("menu", { name: "View" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
     const panel = screen.getByRole("group", { name: "Make it clearer" });
     expect(document.querySelector(".rd-bar")).not.toContainElement(panel);
     expect(within(bar).queryByRole("button", { name: "Clearer view on" })).not.toBeInTheDocument();

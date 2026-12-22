@@ -34,12 +34,10 @@ describe("The toolbar", () => {
     expect(within(bar).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Page before",
       "Page after",
-      "Turn page",
       "Zoom out",
       "Zoom in",
       "Find",
-      "Clip",
-      "View",
+      "More",
       "Full screen",
     ]);
     expect(within(bar).getByRole("textbox", { name: "Go to page" })).toHaveValue("118");

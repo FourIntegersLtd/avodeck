@@ -36,11 +36,11 @@ async function expectAligned(page: Page, turn: number) {
   for (let i = 0; i < BBOXES.length; i++) await expectOver(boxes.nth(i), frame, turnedBox(BBOXES[i]!, turn));
 }
 
-/** Tools other than Turn page, zoom and Find words sit in the More tools panel, which sits beside the "Page view" bar and closes after a pick. */
+/** Tools other than zoom and Find words sit in the More menu, which sits beside the "Page view" bar and closes after a pick. */
 async function moreTool(page: Page, name: string) {
-  const more = page.getByRole("toolbar", { name: "Page view" }).getByRole("button", { name: "View" });
+  const more = page.getByRole("toolbar", { name: "Page view" }).getByRole("button", { name: "More" });
   if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
-  const menu = page.getByRole("menu", { name: "View", exact: true });
+  const menu = page.getByRole("menu", { name: "More", exact: true });
   await menu.getByRole("menuitem", { name, exact: true }).or(menu.getByRole("menuitemcheckbox", { name, exact: true })).click();
 }
 
@@ -55,10 +55,9 @@ for (const { name, pack } of PACKS) {
     test("09 turning keeps every highlight over its words at 90, 180, 270 and after each undo", async ({ page }) => {
       const seen = await stubReader(page, pack);
       await openRead(page);
-      const bar = page.getByRole("toolbar", { name: "Page view" });
       await expectAligned(page, 0);
       for (const turn of [90, 180, 270]) {
-        await bar.getByRole("button", { name: "Turn page" }).click();
+        await moreTool(page, "Turn page");
         await expectAligned(page, turn);
       }
       for (const turn of [180, 90, 0]) {
@@ -77,7 +76,7 @@ for (const { name, pack } of PACKS) {
     test("09 the word picker's words sit over the page's words on a turned page", async ({ page }) => {
       await stubReader(page, pack);
       await openRead(page);
-      await page.getByRole("toolbar", { name: "Page view" }).getByRole("button", { name: "Turn page" }).click();
+      await moreTool(page, "Turn page");
       await page.getByRole("button", { name: "Change a detail" }).click();
       const frame = (await page.getByTestId("page-turn").boundingBox())!;
       for (const word of WORDS) await expectOver(page.getByRole("button", { name: word.text, exact: true }), frame, turnedBox(word.box!, 90));
@@ -148,8 +147,8 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1024, height: 700 }])
     test("09 opens over the page, fully on screen, with nothing covering its last item", async ({ page }) => {
       await stubReader(page, PACKS[0]!.pack);
       await openRead(page);
-      await page.getByRole("toolbar", { name: "Page view" }).getByRole("button", { name: "View" }).click();
-      const menu = page.getByRole("menu", { name: "View", exact: true });
+      await page.getByRole("toolbar", { name: "Page view" }).getByRole("button", { name: "More" }).click();
+      const menu = page.getByRole("menu", { name: "More", exact: true });
       await expect(menu).toBeVisible();
       const box = (await menu.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);

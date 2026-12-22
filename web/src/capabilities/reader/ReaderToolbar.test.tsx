@@ -11,7 +11,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetSearch } from "./search";
 import { forgetView } from "./viewer";
 import { CASE_ID, EXPERT_ACTIONS, theCase } from "./testData";
-import { mockReader } from "./testing";
+import { mockReader, moreTools } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -29,37 +29,35 @@ describe.each([
   { name: "launch packs", pack: launchPack },
   { name: "fixture packs", pack: fixturePack },
 ])("The page toolbar under the $name", ({ pack }: { pack: Schemas["CasePack"] }) => {
-  test("shows only the page capsule, Turn page, zoom, Find, Clip, View and Full screen; the rest wait under More tools", async () => {
+  test("shows only the page capsule, zoom, Find, More and Full screen; the rest wait under More tools", async () => {
     mockReader(pack);
     const { user } = renderAt(PATH);
     const bar = await screen.findByRole("toolbar", { name: "Page view" });
     expect(within(bar).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Page before",
       "Page after",
-      "Turn page",
       "Zoom out",
       "Zoom in",
       "Find",
-      "Clip",
-      "View",
+      "More",
       "Full screen",
     ]);
-    for (const name of ["Two pages side by side", "Fit to width", "Whole page", "Make it clearer…", "Clearer copy", "Turn left", "Upside down", "Undo turn"]) {
+    for (const name of ["Turn page", "Clip", "Two pages side by side", "Fit to width", "Whole page", "Make it clearer…", "Clearer copy", "Turn left", "Upside down", "Undo turn"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
-    expect(screen.queryByRole("link", { name: "Not this patient's page…" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "This is not this patient's page…" })).not.toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Find words in the bundle" })).not.toBeInTheDocument();
 
-    const more = within(bar).getByRole("button", { name: "View" });
+    const more = within(bar).getByRole("button", { name: "More" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     await user.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
-    const panel = screen.getByRole("menu", { name: "View" });
+    const panel = screen.getByRole("menu", { name: "More" });
     expect(within(panel).getByRole("group", { name: "Turning" })).toBeVisible();
-    for (const name of ["Turn left", "Upside down", "Undo turn", "Fit to width", "Whole page", "Make it clearer…", "Two pages side by side", "Clearer copy"]) {
+    for (const name of ["Turn page", "Clip", "Turn left", "Upside down", "Undo turn", "Fit to width", "Whole page", "Make it clearer…", "Two pages side by side", "Clearer copy"]) {
       expect(within(panel).getByRole(["Fit to width", "Whole page", "Two pages side by side"].includes(name) ? "menuitemcheckbox" : "menuitem", { name })).toBeVisible();
     }
-    expect(within(panel).getByRole("menuitem", { name: "Not this patient's page…" })).toBeVisible();
+    expect(within(panel).getByRole("menuitem", { name: "This is not this patient's page…" })).toBeVisible();
     expect(within(panel).queryByRole("button", { name: "Full screen" })).not.toBeInTheDocument();
     // Go to page stays on show, beside the source.
     expect(screen.getByRole("textbox", { name: "Go to page" })).toBeVisible();
@@ -68,9 +66,9 @@ describe.each([
   test("Turn page turns the page a quarter clockwise at once and saves it", async () => {
     const api = mockReader(pack);
     const { user } = renderAt(PATH);
-    const bar = await screen.findByRole("toolbar", { name: "Page view" });
+    await screen.findByRole("toolbar", { name: "Page view" });
     await screen.findByRole("img", { name: "Page 118" });
-    await user.click(within(bar).getByRole("button", { name: "Turn page" }));
+    await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Turn page" }));
     expect(screen.getByTestId("page-turn")).toHaveAttribute("data-turn", "90");
     await waitFor(() => expect(api.turns).toEqual([{ page: 118, body: { degrees: 90 } }]));
   });
@@ -79,17 +77,17 @@ describe.each([
     mockReader(pack);
     const { user } = renderAt(PATH);
     const bar = await screen.findByRole("toolbar", { name: "Page view" });
-    const more = within(bar).getByRole("button", { name: "View" });
+    const more = within(bar).getByRole("button", { name: "More" });
     await user.click(more);
-    expect(screen.getByRole("menu", { name: "View" })).toBeVisible();
+    expect(screen.getByRole("menu", { name: "More" })).toBeVisible();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("menu", { name: "View" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(more).toHaveFocus();
 
     await user.click(more);
-    await user.click(within(screen.getByRole("menu", { name: "View" })).getByRole("menuitemcheckbox", { name: "Two pages side by side" }));
-    expect(screen.queryByRole("menu", { name: "View" })).not.toBeInTheDocument();
+    await user.click(within(screen.getByRole("menu", { name: "More" })).getByRole("menuitemcheckbox", { name: "Two pages side by side" }));
+    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
     expect(await screen.findByRole("img", { name: "Page 119" })).toBeVisible();
   });
 
@@ -98,10 +96,10 @@ describe.each([
     server.use(http.get(`/v1/cases/${CASE_ID}`, () => json(theCase({ allowed_actions: EXPERT_ACTIONS.filter((a) => a !== "page.rotate") }))));
     const { user } = renderAt(PATH);
     const bar = await screen.findByRole("toolbar", { name: "Page view" });
-    expect(within(bar).queryByRole("button", { name: "Turn page" })).not.toBeInTheDocument();
-    await user.click(within(bar).getByRole("button", { name: "View" }));
-    const panel = screen.getByRole("menu", { name: "View" });
+    await user.click(within(bar).getByRole("button", { name: "More" }));
+    const panel = screen.getByRole("menu", { name: "More" });
     expect(within(panel).queryByRole("group", { name: "Turning" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("menuitem", { name: "Turn page" })).not.toBeInTheDocument();
     expect(within(panel).queryByRole("menuitem", { name: "Turn left" })).not.toBeInTheDocument();
     expect(within(panel).getByRole("menuitemcheckbox", { name: "Fit to width" })).toBeVisible();
   });
@@ -170,7 +168,7 @@ describe.each([
       await screen.findByRole("img", { name: "Page 118" });
       await search(user, "chest");
       await screen.findByText("Page 4 of 4");
-      await user.click(screen.getByRole("button", { name: "View" }));
+      await user.click(screen.getByRole("button", { name: "More" }));
       expect(await axeViolations(container)).toEqual([]);
     });
   });

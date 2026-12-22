@@ -30,11 +30,11 @@ describe.each([
     test("Turn page, Turn left and Upside down turn the page at once and save how it is turned", async () => {
       const api = mockReader(pack);
       const { user } = renderAt(PATH);
-      const bar = await screen.findByRole("toolbar", { name: "Page view" });
+      await screen.findByRole("toolbar", { name: "Page view" });
       await screen.findByRole("img", { name: "Page 118" });
       expect(turned()).toHaveAttribute("data-turn", "0");
 
-      await user.click(within(bar).getByRole("button", { name: "Turn page" }));
+      await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Turn page" }));
       expect(turned()).toHaveAttribute("data-turn", "90");
       await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Upside down" }));
       expect(turned()).toHaveAttribute("data-turn", "270");
@@ -51,12 +51,12 @@ describe.each([
     test("Undo turn puts back the turn before, one step at a time", async () => {
       const api = mockReader(pack);
       const { user } = renderAt(PATH);
-      const bar = await screen.findByRole("toolbar", { name: "Page view" });
+      await screen.findByRole("toolbar", { name: "Page view" });
       const undo = async () => within(await moreTools(user)).getByRole("menuitem", { name: "Undo turn" });
       expect(await undo()).toHaveAttribute("aria-disabled", "true");
       await user.keyboard("{Escape}");
-      await user.click(within(bar).getByRole("button", { name: "Turn page" }));
-      await user.click(within(bar).getByRole("button", { name: "Turn page" }));
+      await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Turn page" }));
+      await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Turn page" }));
       await user.click(await undo());
       expect(turned()).toHaveAttribute("data-turn", "90");
       await user.click(await undo());
