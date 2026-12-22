@@ -110,14 +110,10 @@ export function CaseHeader({
       >
         <ol className="av-steps">
           {steps.map((step, i) => {
-            const state =
-              currentIndex < 0
-                ? "todo"
-                : i < currentIndex
-                  ? "done"
-                  : i === currentIndex
-                    ? "current"
-                    : "todo";
+            // A tick means the step is finished, never only that it comes before this one.
+            const counted = progress?.[step.key];
+            const finished = !!counted && counted.total > 0 && counted.done >= counted.total;
+            const state = i === currentIndex ? "current" : finished ? "done" : "todo";
             const to = bar ? stepPath(step, caseId) : null;
             const inner = (
               <span className="av-step__pill">

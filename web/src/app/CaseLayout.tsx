@@ -1,6 +1,7 @@
-import { useContext } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { Link, Navigate, useMatches, useOutlet, useParams } from "react-router-dom";
 import { t } from "../foundation/i18n";
+import { onCaseProgressChanged } from "../foundation/lib/caseProgress";
 import { caseSubtitle, stepFor, type CaseFrame, type CaseScreenHandle } from "../foundation/lib/caseFrame";
 import { firstScreenInCase } from "../foundation/lib/screens";
 import { caseActions } from "../foundation/lib/slots";
@@ -41,6 +42,12 @@ export function CaseLayout() {
   const progress = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/progress", { params: { path: { case_id: caseId } } })), [caseId, screenKey], { cache: "app/CaseLayout#CaseLayout:progress" });
   // Per-step progress for every pill, counted by the server from the case's own records.
   const stepProgress = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/steps/progress", { params: { path: { case_id: caseId } } })), [caseId, screenKey], { cache: "app/CaseLayout#CaseLayout:stepProgress" });
+  const recount = useRef(() => {});
+  recount.current = () => {
+    progress.reload();
+    stepProgress.reload();
+  };
+  useEffect(() => onCaseProgressChanged((id) => id === caseId && recount.current()), [caseId]);
   // Time is kept on every screen a pack step holds; the server decides what counts and which step it is.
   useTimeHeartbeat(caseId, found.data && screenKey && stepFor(found.data.pack, screenKey) ? screenKey : null);
   const me = useContext(SessionContext)?.me;

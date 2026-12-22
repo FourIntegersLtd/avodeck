@@ -17,8 +17,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
+from app.core.contracts.today import CarryOn
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, router, stale
+from app.core.stage import stage_and_carry_on
 
 cases_router = router(prefix="/v1/cases", tags=["cases"])
 
@@ -27,27 +29,6 @@ _COLUMNS = (
     " party_role, instructing_party_type, court_track, due_date, subject_status, period_start, period_end, status,"
     " on_hold, stage, version, created_at, updated_at"
 )
-
-# Where a case is in the pack's workflow when nothing has recorded a step yet: before the bundle is ready it
-# is at the first step, once served at the last, and in between at the step after the first (positions, not
-# step names, so any pack's steps work; rule 11).
-_EARLY = ("draft", "processing")
-_LATE = ("served", "settled", "archived", "withdrawn", "deleted")
-
-
-def _stage(request: Request, row: dict[str, object]) -> str | None:
-    if row.get("stage"):
-        return str(row["stage"])
-    pack = request.app.state.packs.combine(row["jurisdiction"], row["case_type"], row["specialty"])
-    keys = [str(s["key"]) for s in pack.workflow_steps()]
-    if not keys:
-        return None
-    if row["status"] in _EARLY:
-        return keys[0]
-    if row["status"] in _LATE:
-        return keys[-1]
-    return keys[min(1, len(keys) - 1)]
-
 
 class Case(BaseModel):
     id: uuid.UUID
@@ -68,6 +49,7 @@ class Case(BaseModel):
     status: str
     on_hold: bool
     stage: str | None = None
+    carry_on: CarryOn | None = None
     created_at: datetime
     updated_at: datetime
     allowed_actions: list[str]
@@ -209,7 +191,7 @@ async def _is_nameable(conn: DbConn, organisation_id: uuid.UUID, person_id: uuid
 
 def _case(request: Request, row: dict[str, object], access: CaseAccess, response: Response) -> Case:
     response.headers["etag"] = etag(int(row.pop("version")))  # type: ignore[call-overload]
-    row["stage"] = _stage(request, row)
+    row["stage"], row["carry_on"] = stage_and_carry_on(request.app.state.packs, row)
     return Case(**row, allowed_actions=list(access.allowed_actions))  # type: ignore[arg-type]
 
 

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { formatWeekdayDate, hourIn, t } from "../../foundation/i18n";
 import { safeLocale } from "../../foundation/i18n/dates";
-import { hasScreen, screenPath } from "../../foundation/lib/screens";
+import { carryOnPath, hasScreen, screenPath, type CarryOn } from "../../foundation/lib/screens";
 import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -81,7 +81,7 @@ function Calm({ data, timezone, locale }: { data: Schemas["Today"]; timezone: st
                 {pick.stage && <span className="av-muted"> {stepLabel(pick.stage)}</span>}
               </p>
             </div>
-            <LinkButton to={caseHref(pick.case_id)} variant="secondary">
+            <LinkButton to={carryOnPath((pick as { carry_on?: CarryOn | null }).carry_on /* until regenerated */, pick.case_id) ?? caseHref(pick.case_id)} variant="secondary">
               {t("today.pickup.open")}
             </LinkButton>
           </section>

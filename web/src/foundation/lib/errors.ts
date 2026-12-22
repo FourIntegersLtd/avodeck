@@ -44,6 +44,30 @@ export function errorMessage(error: unknown, own: Record<string, string> = {}): 
 }
 
 /** A next step a screen shows beside the error words, as a link button. */
+/** The boxes a refused save (422 `invalid`) names, as the server sends them minus where they were sent. */
+export function invalidFields(error: unknown): string[] {
+  if (!(error instanceof ApiError) || error.code !== "invalid") return [];
+  const { fields, field } = error.extra;
+  const names = Array.isArray(fields) ? fields : [field];
+  return names.flatMap((n) => (typeof n === "string" && n ? [n.replace(/^(body|query|path)\./, "")] : []));
+}
+
+export interface FieldErrors {
+  /** Field name to the message to show beside its box. */
+  fields: Record<string, string>;
+  /** The one line to show beside the button, or null when there is no error. */
+  summary: string | null;
+}
+
+/** For a form: a message for each refused box and one line for beside the button. `words` maps a field name
+ * to the screen's i18n key for it; `own` maps error codes, as for `errorMessage`. */
+export function fieldErrors(error: unknown, words: Record<string, string> = {}, own: Record<string, string> = {}): FieldErrors {
+  if (!error) return { fields: {}, summary: null };
+  const names = invalidFields(error);
+  const fields = Object.fromEntries(names.map((n) => [n, t(words[n] ?? "errors.field_invalid")]));
+  return { fields, summary: names.length ? t("errors.check_fields") : errorMessage(error, own) };
+}
+
 export interface ErrorAction {
   label: string;
   to: string;

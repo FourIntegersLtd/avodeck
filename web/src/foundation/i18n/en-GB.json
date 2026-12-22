@@ -49,6 +49,8 @@
   "app.route_error.action": "Reload the page",
   "app.case.coming": "This part of the case is not ready yet.",
   "app.case.back": "Back to Today",
+  "errors.check_fields": "Nothing was saved. Please check the boxes marked above.",
+  "errors.field_invalid": "Please check this.",
   "errors.generic": "Something went wrong. Please try again.",
   "errors.network": "We can't reach Avodeck just now. Please check your internet connection and try again.",
   "errors.busy": "Avodeck is busy. Please try again in a moment.",
