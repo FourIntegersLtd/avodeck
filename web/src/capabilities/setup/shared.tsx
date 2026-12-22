@@ -252,9 +252,11 @@ export async function uploadFiles(
   kind: string,
   after?: (file: File, documentId: string) => Promise<void>,
   options?: UploadOptions,
+  onStart?: (file: File) => void,
 ): Promise<UploadOutcome> {
   const out: UploadOutcome = { saved: [], failed: [] };
   for (const file of files) {
+    onStart?.(file);
     try {
       const documentId = await uploadFile(caseId, file, kind, options);
       await after?.(file, documentId);
