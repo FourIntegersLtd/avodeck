@@ -640,3 +640,11 @@ test("a served case says nothing about a missing report", async () => {
   await screen.findByRole("checkbox", { name: /Every version of your report/ });
   expect(screen.queryByText(/No report has been served/)).not.toBeInTheDocument();
 });
+
+// R-12: no email is sent when the records are ready, so the screen must not promise one.
+test("a case still being prepared says this page will show when the records are ready, and promises no email", async () => {
+  serve({ item: theCase({ status: "processing" }), close: summary({ status: "processing", settled_at: null, ever_served: false }) });
+  renderClose();
+  expect(await screen.findByText("You can close this case once the records are ready. This page will show when they are.")).toBeInTheDocument();
+  expect(screen.queryByText(/email/i)).not.toBeInTheDocument();
+});
