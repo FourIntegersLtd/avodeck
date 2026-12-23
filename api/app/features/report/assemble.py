@@ -672,17 +672,14 @@ def _opinions(
 
 
 async def _conflicts(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
-    """The report's conflicts section under the pack's heading: its sentence when none is declared, else the
-    statement the expert's declaration produced (screen 05) with what they disclosed. Nothing until it is declared,
+    """The report's conflicts section under the pack's heading: the statement the expert was shown and declared
+    (screen 05; R6-02), with what they disclosed. Nothing until it is declared,
     or once an answer has changed since: the final check then asks for it again."""
     declared = await profile.conflict_declaration(conn, case_id)
     if declared is None or declared.out_of_date:
         return []
     conflicts, wording = pack.conflicts(), pack.conflicts_wording()
-    if declared.outcome == "disclosed":
-        opening = conflicts["statement"].get(declared.outcome) or wording["declared"]
-    else:
-        opening = wording["none"]
+    opening = conflicts["statement"][declared.outcome]
     out = [Para(wording["heading"]), Para(" ".join(str(opening).split()))]
     if declared.outcome == "disclosed":
         asked = {str(q["key"]): str(q["text"]) for q in conflicts["questions"]}
