@@ -87,6 +87,8 @@ const WORDS = {
   "read.notes.note": "Your note on this page",
   "read.notes.save": "Save note",
   "read.notes.saved": "Note saved.",
+  "read.notes.delete": "Delete note",
+  "read.notes.deleted": "Note deleted. Press Save note to keep it after all.",
   "read.notes.list_button": "All your notes ({{count}})",
   "read.notes.add": "Add a note",
   "read.notes.list": "Your bookmarks and notes",
@@ -129,6 +131,9 @@ const WORDS = {
   "read.error.invalid_fields": "Those details don't fit this kind of fact.",
 
   "fact.correct": "Correct",
+  "fact.headings_ours": "Avodeck sorted these under headings. Check them against the page.",
+  "fact.marked_correct": "Marked as correct.",
+  "fact.undo_last": "Undo the last check",
   "fact.not_right": "Not right",
   "fact.change": "Change a detail",
   "fact.more": "More for this fact",

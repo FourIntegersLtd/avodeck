@@ -144,6 +144,7 @@ export function FactCard(p: FactCardProps) {
           ))}
         </dl>
       )}
+      {fields.length > 0 && p.editing === null && <p className="rd-hint">{w("fact.headings_ours")}</p>}
       {(fact.related ?? []).map((r) => {
         const live = p.allFacts?.find((f) => f.id === r.fact_id)?.status ?? r.status;
         const done = live === "verified" || live === "edited";

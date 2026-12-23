@@ -151,6 +151,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), []);
   const cite = flags.data === true;
   const [read, setRead] = useState(false);
+  const [lastChecked, setLastChecked] = useState<string | null>(null);
   // The API client is not regenerated for this field yet (R2-09).
   const receivedDay = (detail.data as { received_day?: string | null } | undefined)?.received_day;
   const focused = useFocusOn(caseId); // the staff flag and the expert's choice for the case
@@ -350,6 +351,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       setFacts(list);
       setEditing(null);
       setTimelineDraft(null);
+      setLastChecked(action === "correct" ? next.id : null);
       advanceFrom(list, next.id);
       caseProgressChanged(caseId);
       await loadFacts(); // the server recounts progress and highlights
@@ -500,6 +502,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       );
       setFacts((list) => (list ?? []).map((f) => (f.id === next.id ? { ...next, related: f.related } : f)));
       setFocus(next.id);
+      setLastChecked(null);
       caseProgressChanged(caseId);
       await loadFacts();
     } catch (error) {
@@ -823,6 +826,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onCancelTimelineDate={() => { setTimelineDraft(null); setFormError(null); }}
     />
   );
+  // Only while it is on this page and still checked: turning the page drops it with the page's facts.
+  const checkedJustNow = tab === "page" ? facts?.find((f) => f.id === lastChecked && f.status === "verified") : undefined;
   const hardLink = (
     <>
       <Link className="rd-hard" to={`/cases/${caseId}/read/transcript`}>
@@ -834,7 +839,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         </Link>
       )}
       {hard > 0 && (
-        <Link className="rd-hard" to={`/cases/${caseId}/read/couldnt-read`}>
+        <Link className="rd-hard rd-hard--warn" to={`/cases/${caseId}/read/couldnt-read`}>
           {w("read.couldnt_read", { count: hard })}
         </Link>
       )}
@@ -1119,6 +1124,15 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         <aside className="rd-side" aria-label={w("read.found")}>
           {notice && <Notice tone="error">{notice}</Notice>}
           {info && !notice && <Notice tone="success">{info}</Notice>}
+          {/* The queue has moved on, so the check just made can be taken back from here. */}
+          {checkedJustNow && (
+            <div className="rd-done" role="status">
+              <p>{w("fact.marked_correct")}</p>
+              <Button variant="quiet" disabled={busy} onClick={() => void undoCheck(checkedJustNow)}>
+                {w("fact.undo_last")}
+              </Button>
+            </div>
+          )}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
           <div className="rd-tabs">
