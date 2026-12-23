@@ -369,6 +369,9 @@ a.av-page-ref { color: var(--green); }
 .av-needs__title { font-size: 19px; font-weight: 700; }
 .av-today__head { align-items: flex-end; }
 .av-today__new { font-size: 18px; padding: 0 26px; }
+/* Grey reads as switched off (N-031): beside another main button it is outlined instead. */
+.av-today__new.av-button--secondary { background: var(--surface); border-color: var(--green); color: var(--green-dark); }
+.av-button:not([disabled]):active { transform: translateY(1px); }
 .av-case-card__name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
 .av-badge--org { background: var(--blue-tint); color: var(--blue); border-radius: 12px; }
 .av-today__balance { text-align: center; }

@@ -76,7 +76,7 @@ def _zone(name: str | None) -> str:
 _CARDS = """
 select c.id as case_id, c.label, c.organisation_id, o.name as organisation_name, o.kind as organisation_kind,
        c.status, c.stage, c.due_date, c.party_role, c.jurisdiction, c.case_type, c.specialty,
-       coalesce(a.case_role, a.org_role) as your_role, c.on_hold,
+       coalesce(a.case_role, a.org_role) as your_role, c.on_hold, c.created_at,
        coalesce(c.due_date < (now() at time zone %(zone)s)::date and c.status <> 'served'
                 and not app.case_ever_served(c.id), false) as late
 from app.cases c

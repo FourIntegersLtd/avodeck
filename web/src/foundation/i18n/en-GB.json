@@ -322,6 +322,7 @@
   "today.week.empty": "Nothing due this week",
   "today.week.open": "See what is due this week",
   "today.week.due": "Due",
+  "today.case.started": "Started {{date}}",
   "today.pickup.title": "Pick up where you left off",
   "today.pickup.open": "Open this case",
   "today.glance.title": "At a glance",
