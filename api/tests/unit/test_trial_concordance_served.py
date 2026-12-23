@@ -18,7 +18,7 @@ async def test_the_answer_says_whether_the_report_is_served(monkeypatch: pytest.
     async def no_bundle(conn: object, case_id: uuid.UUID) -> None:
         return None
 
-    async def require(conn: object, case_id: uuid.UUID) -> uuid.UUID:
+    async def require(conn: object, case_id: uuid.UUID, **rule: object) -> uuid.UUID:
         if not served:
             raise ApiError("not_served", "The report has not been served yet.", 409)
         return uuid.uuid4()
