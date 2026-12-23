@@ -93,6 +93,7 @@ _SCREEN_ONLY_VOCABULARY = frozenset(
         "coverage_question",
         "company_registration_place",
         "company_registered_office",
+        "court_number",
     }
 )
 CHECK_KIND_LISTS = ("action_kinds", "acknowledged_kinds", "followup_kinds", "or_kinds")
