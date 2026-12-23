@@ -284,11 +284,17 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
       navigate(`/cases/${id}/details`);
     });
   };
-  const later = () =>
+  const later = () => {
+    // Nothing to keep yet: say so rather than make an empty case.
+    if (!label.trim() && !Object.values(added).some((files) => files.length)) {
+      setError(sw("new_case.need_name_or_file"));
+      return;
+    }
     void guard(async () => {
       await saveName();
       navigate("/");
     });
+  };
 
   /** What one box shows under its words: the file being sent, what is in, and what is missing. */
   const inside = (kind: Kind) => (

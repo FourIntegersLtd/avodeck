@@ -39,6 +39,7 @@ const WORDS = {
   "new_case.needed": "We need the medical records and a short name. You can add anything else later.",
   "new_case.need_name": "Give the case a short name.",
   "new_case.need_records": "Add the medical records.",
+  "new_case.need_name_or_file": "Add a name or a file first.",
   "new_case.remove_file": "Remove {{name}}",
   "new_case.stop_file": "Stop and remove {{name}}",
   "details.read_title": "Here's what we read in the letter",
