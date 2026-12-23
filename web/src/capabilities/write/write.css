@@ -16,9 +16,6 @@
 .av-write-chip { display: flex; justify-content: space-between; gap: var(--space-3); width: 100%; min-height: var(--button-min-height); padding: var(--space-2) var(--space-3); border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .av-write-chip:hover { background: var(--green-tint); }
 .av-write-badge { display: inline-block; padding: 2px var(--space-3); border-radius: 999px; background: var(--green-tint); color: var(--green-dark); font-weight: 700; }
-.av-write-radio { display: flex; align-items: center; gap: var(--space-3); min-height: var(--button-min-height); padding: var(--space-2) var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius); margin-top: var(--space-2); cursor: pointer; font-weight: 700; }
-.av-write-radio:has(input:checked) { background: var(--green-tint); border-color: var(--green); }
-.av-write-radio input { width: 24px; height: 24px; flex: none; }
 .av-write-fieldset { border: 0; margin: 0; padding: 0; }
 .av-write-fieldset legend { font-size: var(--text-h2); font-weight: 700; padding: 0; }
 .av-write-excerpt { max-height: 4.6em; overflow: hidden; margin: var(--space-1) 0; white-space: pre-wrap; }
