@@ -95,3 +95,9 @@ Measured or reproduced unless marked otherwise.
 - **Timing lines (0.1).** Pull request 394. Tests, coverage and the red-then-green check pass.
 - **Blocked.** The dependency audit fails on every pull request since 22 Dec: advisory GHSA-rr9w-vmjp-9cg9 on Pillow `ImageMath`, with no fixed release. `ImageMath` is not used by our code or dependencies. Pull request 396 adds the audit entry; it waits for the founder to merge or approve.
 - **Railway.** Read on 23 Dec, nothing changed: `worker` `WORKER_CONCURRENCY=4`, `WORKER_DB_POOL_MAX=6`, `WORKER_QUEUE_POOL_MAX=2`, `WORKER_QUEUES=interactive,bulk`; `worker-interactive` 2, 2, 2, `interactive`; `BEDROCK_RPM_LIMIT=200`, `BEDROCK_CONCURRENCY=50` on all three; the page-batch and OCR settings are unset (defaults).
+
+## Status on 23 Dec 2026, evening
+
+- PR #395 (picture hash) is now the crash fix only: one maths thread per parser child, and a page whose hash failed is not retried in the same job. The late-comparison change was taken out with revert commits after the second review found it would add about 32 s per 1,000 pages (modelled, 8 ms round trip) and could leave a copy pointing at a copy. It stays an open accuracy fault: a page whose hash failed in an earlier job is never checked as a copy once hashed. To be redone separately.
+- Recorded accuracy check (900 synthetic pages, recorded answers, local): 14 passed on `main` plus the audit entry, and 14 passed on the final PR #395 tree (`57f8d5ac`). The tests assert thresholds (source types at least 98%, precision at least 0.95); they print no per-metric numbers.
+- CI on PR #394 and PR #395: every step passes except `pip-audit`, which fails on every pull request since the Pillow advisory of 22 Dec (GHSA-rr9w-vmjp-9cg9, no fixed release). PR #396 adds the audit entry. Nothing is merged until it is, so nothing has been deployed or measured on production after a change, and no Railway setting has been changed.
