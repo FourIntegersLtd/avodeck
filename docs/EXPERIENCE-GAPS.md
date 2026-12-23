@@ -25,8 +25,8 @@ area that already has rows; fix the rows.
 - **U-001** · BLOCKS · fixed `9b108870`, `4d3044da` · Profile "Save your details" answers "Something went wrong"; nothing saves. `C/setup/Profile.tsx:444`, `F/setup/routes_profile.py:48`, `W/foundation/lib/errors.ts:43`
 - **U-049** · BLOCKS · fixed `aa5515d0`, `03eb85f7` · A fact sent to Points against shows nowhere: not in Points against, not in Your opinion. `F/reader/router.py:618`, `F/write/routes_points.py:200`, `C/write/Points.tsx:154`
 - **U-004** · BLOCKS · fixed `bc96c12a` · Your opinion says "No facts are ready to cite yet" after facts were checked. `F/write/ports.py:115`, `C/write/words.ts:67`, `C/write/Opinion.tsx:529`
-- **U-002** · BLOCKS · fixed `009d8170` · The reader leaves a strip about 170 px tall for the page. `C/reader/reader.css:18`, `C/reader/Reader.tsx:803`
-- **U-003** · BLOCKS · fixed `bc4a9d07`, `d65c532c` · "Prepare my bundle" with nothing filled in creates an empty case. `C/setup/NewCase.tsx:286`
+- **U-002** · BLOCKS · partly fixed `009d8170` (re-audit 23 Dec: about 300 px of page at 890 x 699; at 390 wide the page starts at the bottom, see N-027, N-048) · The reader leaves a strip about 170 px tall for the page. `C/reader/reader.css:18`, `C/reader/Reader.tsx:803`
+- **U-003** · BLOCKS · partly fixed `bc4a9d07`, `d65c532c` (re-audit 23 Dec: "Save and finish later" on an empty form still makes an empty case, see N-012) · "Prepare my bundle" with nothing filled in creates an empty case. `C/setup/NewCase.tsx:286`
 - **U-005** · BLOCKS · fixed `716125d5` · "Read by transcript" shows no entries while any page is still waiting. `F/reader/transcript_routes.py:76`
 - **U-006** · BLOCKS · fixed `069fb4eb`, `d65c532c` · The close screen has no closing button and no reason, for a case not yet ready. `C/close/Close.tsx:480`
 
@@ -35,28 +35,28 @@ area that already has rows; fix the rows.
 - **U-018** · WRONG · fixed `9b108870` · A role may start in the future. `F/setup/routes_profile.py`, `C/setup/Profile.tsx:758`
 - **U-022** · WRONG · fixed `bc4a9d07` · Saving a new case name leaves the old name in the header. `C/setup/NewCase.tsx:884`
 - **U-028** · WRONG · fixed `9b108870`, `499cb05a` · "Everything saves as you type." beside a save button; the summary drops profession and number. `W/foundation/i18n/en-GB.json`, `C/setup/Profile.tsx`
-- **U-033** · ROUGH · fixed `bc4a9d07` · Empty required fields show the browser's own bubble. `C/setup/NewCase.tsx:923`
+- **U-033** · ROUGH · partly fixed `bc4a9d07` (re-audit 23 Dec: the identifier "Check" still shows the browser's bubble, see N-026) · Empty required fields show the browser's own bubble. `C/setup/NewCase.tsx:923`
 - **U-034** · ROUGH · fixed `bc4a9d07` · Case details is five forms with separate save buttons. `C/setup/NewCase.tsx:923`, `C/setup/SubjectIdentity.tsx:72`
 - **U-047** · ROUGH · fixed `bc4a9d07` · The letter's due date shows as "2025-12-04" and differs from the saved date with no note. `C/setup/NewCase.tsx:1107`
-- **U-050** · WRONG · fixed `4a563d5d`, `dde00ccc`, `cc2f5db9` · "We couldn't read the letter" while case details lists what was found in it; the letter waits behind the bundle. `F/setup/jobs.py:150`, `F/setup/routes_questions.py:165`, `A/core/jobs.py:147`
+- **U-050** · WRONG · open, was fixed `4a563d5d`, `dde00ccc`, `cc2f5db9` (re-audit 23 Dec: "couldn't pick out your questions" twice while case details was filled from the same letter, see N-004) · "We couldn't read the letter" while case details lists what was found in it; the letter waits behind the bundle. `F/setup/jobs.py:150`, `F/setup/routes_questions.py:165`, `A/core/jobs.py:147`
 - **U-059** · WRONG · fixed `dde00ccc`, `d9d11d46` · Issues tab says "You've switched off…" on a new case where nothing was switched. `C/setup/Issues.tsx:26`, `C/setup/Questions.tsx:57`
-- **U-060** · WRONG · fixed `dde00ccc` · "You've marked a question as maybe outside your expertise" before the expert touched anything; "Confirm the last 5"; the main button changes sides; "Your wording" under "the letter's own words". `F/setup/routes_questions.py:237`, `C/setup/Questions.tsx:203`
-- **U-070** · WRONG · fixed `9b108870` · Profile: "All changes saved" after a failed save; two green buttons; labels differ between add and edit; a role is removed on one click; the balance card overflows; signature instruction twice; no declaration shown. `C/setup/Profile.tsx:137`, `C/setup/setup.css:56`
-- **U-072** · ROUGH · fixed `bc4a9d07` · New case: upload status sits below all boxes with no file name; no way to remove a file or an added party; lone star; dark "Dictate". `C/setup/NewCase.tsx:500`, `W/foundation/ui/DropZone.tsx`
-- **U-073** · ROUGH · fixed `dde00ccc` · Conflicts: no progress line; "6 questions" where the sixth cannot be pressed; balance text between questions and button; "Step back" is bare text. `C/setup/Conflicts.tsx:117`
-- **U-074** · ROUGH · fixed `bc4a9d07` · Case details: date of birth is free text; boxes empty after saving; "Use this / Not this" vanish with no message. `C/setup/SubjectIdentity.tsx:45`, `C/setup/NewCase.tsx:1150`
+- **U-060** · WRONG · open, was fixed `dde00ccc` (re-audit 23 Dec: the banner appears after only choosing the kind "Causation"; "Confirm the last one"; the main button changes sides; "Write it in your own words" under "the letter's own words", see N-017) · "You've marked a question as maybe outside your expertise" before the expert touched anything; "Confirm the last 5"; the main button changes sides; "Your wording" under "the letter's own words". `F/setup/routes_questions.py:237`, `C/setup/Questions.tsx:203`
+- **U-070** · WRONG · partly fixed `9b108870` (re-audit 23 Dec: "Saved" still follows an empty save, see N-040; removing a role not tried) · Profile: "All changes saved" after a failed save; two green buttons; labels differ between add and edit; a role is removed on one click; the balance card overflows; signature instruction twice; no declaration shown. `C/setup/Profile.tsx:137`, `C/setup/setup.css:56`
+- **U-072** · ROUGH · partly fixed `bc4a9d07` (re-audit 23 Dec: an added instructing party cannot be removed or edited, see N-038) · New case: upload status sits below all boxes with no file name; no way to remove a file or an added party; lone star; dark "Dictate". `C/setup/NewCase.tsx:500`, `W/foundation/ui/DropZone.tsx`
+- **U-073** · ROUGH · partly fixed `dde00ccc` (re-audit 23 Dec: no progress line; "5 questions" above six rows, the sixth not pressable) · Conflicts: no progress line; "6 questions" where the sixth cannot be pressed; balance text between questions and button; "Step back" is bare text. `C/setup/Conflicts.tsx:117`
+- **U-074** · ROUGH · partly fixed `bc4a9d07` (re-audit 23 Dec: date of birth is still free text) · Case details: date of birth is free text; boxes empty after saving; "Use this / Not this" vanish with no message. `C/setup/SubjectIdentity.tsx:45`, `C/setup/NewCase.tsx:1150`
 
 ## 3. Bundle and preparing (slice A)
 
 - **U-015** · WRONG · fixed `97144712` · The "18 of 900 not read" warning leads to a screen that does not mention them. `F/pipeline/router.py:434`, `C/pipeline/BundleReady.tsx:142`
-- **U-023** · WRONG · fixed `e088e11b` · "Delivery 1: pages 0 to 0"; "Not given" three times. `C/pipeline/BundleReady.tsx:251`, `C/pipeline/CaseHome.tsx:104`
+- **U-023** · WRONG · partly fixed `e088e11b` (re-audit 23 Dec: case home still shows "Not given" for the letter and "Instructions · 1 file · 0 pages", see N-051) · "Delivery 1: pages 0 to 0"; "Not given" three times. `C/pipeline/BundleReady.tsx:251`, `C/pipeline/CaseHome.tsx:104`
 - **U-024** · WRONG · fixed `7fcb518a`, `99c5ee74` · The private short name goes into the email to the instructing party; "Dear solicitor"; bare "(819)". `F/pipeline/router.py:567`, `packs/jurisdiction/gb-eaw/vocabulary.yaml`
 - **U-025** · WRONG · fixed `7fcb518a` · "Need more time?" offers a date a month in the past. `F/pipeline/router.py:587`
 - **U-031** · ROUGH · fixed `e088e11b` · The file name wraps one letter per line at 967 px. `C/pipeline/pipeline.css:160`
 - **U-053** · WRONG · fixed `e088e11b` · "Add" on the bundle table shows no box to fill. `C/pipeline/BundleReady.tsx:339`
-- **U-057** · WRONG · fixed `e088e11b` · Preparing: "0 pages from 2 files" after 39 were counted; a tick while running; bar and number disagree. `C/pipeline/Preparing.tsx:38`, `C/pipeline/icons.tsx:29`
+- **U-057** · WRONG · partly fixed `e088e11b` (re-audit 23 Dec: "31 pages from 2 files" counts one file's pages, see N-020) · Preparing: "0 pages from 2 files" after 39 were counted; a tick while running; bar and number disagree. `C/pipeline/Preparing.tsx:38`, `C/pipeline/icons.tsx:29`
 - **U-066** · WRONG · fixed `e088e11b` · The private short name is shown as the patient's name ("It is Mrs A's"). `C/pipeline/NotThisPatient.tsx:36`
-- **U-069** · WRONG · partly fixed `ec16758c`, `f6570bcd`, `84590a25` (the letter no longer waits, thin pages are re-asked together, Preparing shows time left; the 25 s a page was not measured: no timing rows locally and the production model limits are unknown, see section 11) · Preparing ran at about 25 seconds a page with no estimate; measure first, production limits unknown. `F/pipeline/service.py:1283`, `A/core/config.py:518`
+- **U-069** · WRONG · partly fixed `ec16758c`, `f6570bcd`, `84590a25` (re-audit 23 Dec: 7 to 10 s a page; no estimate for the first two minutes, then "About 1 minute left" for over a minute, see N-020) · Preparing ran at about 25 seconds a page with no estimate; measure first, production limits unknown. `F/pipeline/service.py:1283`, `A/core/config.py:518`
 - **U-080** · ROUGH · fixed `e088e11b` · Bundle ready: "Ask" sits above the list of what is missing; stack labels "10 pages" then a bare "1". `C/pipeline/BundleReady.tsx:226`, `C/pipeline/SourceStack.tsx`
 
 ## 4. Reading (slice B)
@@ -67,34 +67,34 @@ area that already has rows; fix the rows.
 - **U-036** · ROUGH · fixed `009d8170` · The notes block covers the facts list in a short panel. `C/reader/reader.css:246`
 - **U-037** · ROUGH · fixed `0a02631d` · A page-number error stays on screen through later actions. `C/reader/Reader.tsx:569`
 - **U-054** · WRONG · fixed `6cdd2a70` · Stray single letters turned a page upside down and marked a fact checked; keys are dropped while a page loads. `C/reader/Reader.tsx:593`
-- **U-067** · WRONG · fixed `1a916bac`, `02ac2467` · A handwritten page read with guesses shown as plain fact; couldn't-read screen says "0 of 0 done… All done", its error sits far from the box, "we didn't send it" unexplained. `F/pipeline/words.py:25`, `C/reader/FactCard.tsx:128`, `C/reader/CouldntRead.tsx:194`
-- **U-068** · ROUGH · fixed `700ef9f8`, `d14179b5`, `c8cdae89`, `0a02631d`, `47b9c46d` · Silence after the last page; yellow fill hides handwriting; empty "Clips" heading; no undo of a check; no way to check a set. `C/reader/Reader.tsx:1025`, `C/reader/reader.css:85`, `C/reader/ClipsTray.tsx:52`, `F/reader/schemas.py:155`
+- **U-067** · WRONG · partly fixed `1a916bac`, `02ac2467` (re-audit 23 Dec: couldn't-read screen says none beside two pages marked hard to read, see N-011) · A handwritten page read with guesses shown as plain fact; couldn't-read screen says "0 of 0 done… All done", its error sits far from the box, "we didn't send it" unexplained. `F/pipeline/words.py:25`, `C/reader/FactCard.tsx:128`, `C/reader/CouldntRead.tsx:194`
+- **U-068** · ROUGH · partly fixed `700ef9f8`, `d14179b5`, `c8cdae89`, `0a02631d`, `47b9c46d` (re-audit 23 Dec: no undo of a check and no "These are all right" seen (page 10 had three results)) · Silence after the last page; yellow fill hides handwriting; empty "Clips" heading; no undo of a check; no way to check a set. `C/reader/Reader.tsx:1025`, `C/reader/reader.css:85`, `C/reader/ClipsTray.tsx:52`, `F/reader/schemas.py:155`
 
 ## 5. Timeline and things to look at (slice D)
 
-- **U-007** · WRONG · fixed `f7e35425` · "Nothing had arrived in the record by this day" for a patient with records from 1986. `F/understand/as_seen.py:36`, `C/understand/Consultation.tsx:376`
-- **U-038** · ROUGH · fixed `2077aa79`, `53dde601` · Fourteen controls above the first timeline entry; entries cut short. `C/understand/Timeline.tsx:173`
+- **U-007** · WRONG · open, was fixed `f7e35425` (re-audit 23 Dec: "We don't know when 20 entries arrived, so they are not placed here" for records from 1995; the as-seen date gives 0 entries, see N-007, N-009) · "Nothing had arrived in the record by this day" for a patient with records from 1986. `F/understand/as_seen.py:36`, `C/understand/Consultation.tsx:376`
+- **U-038** · ROUGH · partly fixed `2077aa79`, `53dde601` (re-audit 23 Dec: entries are still cut short with "…") · Fourteen controls above the first timeline entry; entries cut short. `C/understand/Timeline.tsx:173`
 - **U-052** · WRONG · fixed `cb054cf6`, `99a177db` · One misread date stretches the ruler from 1186 to 1921. `F/understand/repo.py:203`, `F/understand/overview.py:47`, `C/understand/TimelineRibbon.tsx:46`
-- **U-075** · ROUGH · partly fixed `2077aa79`, `53dde601`, `90cbef9a`, `ed7a798b`, `87532731`, `d82c7dbf`, `bb588487` (everything but the 20 s load: one repeated pack read was removed, the delay itself was not reproduced locally, recheck on the deployed cell) · Timeline: 20 s "Loading…" (cause not proven); "on on…"; board first; one row per blood result; "Not linked to a question" on a consultation a question names. `F/understand/routes_timeline.py:81`, `C/understand/Timeline.tsx:47`, `C/understand/storyLayout.ts:40`
+- **U-075** · ROUGH · partly fixed `2077aa79`, `53dde601`, `90cbef9a`, `ed7a798b`, `87532731`, `d82c7dbf`, `bb588487` (re-audit 23 Dec: one row per prescription; every entry "Not linked to a question") · Timeline: 20 s "Loading…" (cause not proven); "on on…"; board first; one row per blood result; "Not linked to a question" on a consultation a question names. `F/understand/routes_timeline.py:81`, `C/understand/Timeline.tsx:47`, `C/understand/storyLayout.ts:40`
 
 ## 6. Opinion and points against (slice E)
 
 - **U-011** · WRONG · fixed `99c5ee74`, `928fa6a0` · "## Breach of duty" shown with hash marks, then a build note. `packs/jurisdiction/gb-eaw/legal_tests.md`, `C/write/Opinion.tsx:704`
 - **U-027** · WRONG · fixed `67d7eeb0` · A clip shows "In report" and "Add to report" together. `W/foundation/ui/ClipsPanel.tsx:54`
 - **U-048** · ROUGH · fixed `928fa6a0`, `99c5ee74` · Checks appear five seconds after typing with no "Checking…"; only "obviously" flagged. `C/write/Opinion.tsx:125`, `packs/case-type/clin-neg-breach/opinion.yaml`
-- **U-062** · WRONG · fixed `42f6b3fb`, `cdc5b597` · Three green ticks on an empty box; a typed "(page 1)" is not counted and nothing says why; "Add the page" adds nothing; "Fix it" opens the screen at the top. `F/write/lint_store.py:46`, `C/write/Opinion.tsx:752`, `C/report/FinalCheck.tsx:188`
+- **U-062** · WRONG · partly fixed `42f6b3fb`, `cdc5b597` (re-audit 23 Dec: "Add the page" still adds nothing; a typed "(page 1)" not tried) · Three green ticks on an empty box; a typed "(page 1)" is not counted and nothing says why; "Add the page" adds nothing; "Fix it" opens the screen at the top. `F/write/lint_store.py:46`, `C/write/Opinion.tsx:752`, `C/report/FinalCheck.tsx:188`
 
 ## 7. Report, final check, sign, invoice (slice F)
 
 - **U-009** · WRONG · fixed `99c5ee74`, `87532731`, `4ebe7fa1` · A check titled "Every item in report.yaml required_contents is addressed"; others read like a test log. `packs/jurisdiction/gb-eaw/final_checks.yaml`, `C/report/FinalCheck.tsx:28`
 - **U-013** · WRONG · fixed `184c8cd1` · "Your template could not be used" when no template was uploaded. `F/report/docx_out.py:218`
 - **U-014** · WRONG · fixed `4ebe7fa1` · "Your saved signature will be added" when none is saved. `C/report/SignSend.tsx:187`
-- **U-026** · WRONG · fixed `758e337c`, `4ebe7fa1`, `744c0d6a` · "We've checked your report" above "You haven't run the final check yet"; build, check and sign on three screens. `C/report/FinalCheck.tsx:107`
+- **U-026** · WRONG · partly fixed `758e337c`, `4ebe7fa1`, `744c0d6a` (re-audit 23 Dec: building is its own screen; "Check my report" there does not run the check; the "Sign and send" tab does nothing, see N-002, N-024) · "We've checked your report" above "You haven't run the final check yet"; build, check and sign on three screens. `C/report/FinalCheck.tsx:107`
 - **U-055** · WRONG · fixed `5eb91363` · Billing save with bad values shows nothing near the button. `C/report/Invoice.tsx:421`
 - **U-063** · WRONG · fixed `4ebe7fa1` · "15 of 23" beside "7 things to fix"; one check not run is counted nowhere. `C/report/FinalCheck.tsx:92`, `F/report/checks.py:577`
-- **U-064** · WRONG · fixed `758e337c`, `4ebe7fa1` · Sign and send gives no reason for the orange box or the greyed button and does not say who the report goes to. `C/report/SignSend.tsx:104`
-- **U-065** · WRONG · fixed `01c5e70c` · "What the court requires" is all unticked while "Declarations" is ticked; writing a section is far from the paper. `F/report/routes_build.py:212`, `C/report/Report.tsx:194`
-- **U-077** · ROUGH · fixed `5eb91363`, `bd37dcdd` · Invoice: "Currency (three letters)", ten boxes, billing details asked per case. `C/report/Invoice.tsx:340`
+- **U-064** · WRONG · partly fixed `758e337c`, `4ebe7fa1` (re-audit 23 Dec: the "Sign and send" tab does nothing with no reason while checks fail, see N-002) · Sign and send gives no reason for the orange box or the greyed button and does not say who the report goes to. `C/report/SignSend.tsx:104`
+- **U-065** · WRONG · partly fixed `01c5e70c` (re-audit 23 Dec: the nine court parts still start unticked for the expert to tick by hand, see N-039) · "What the court requires" is all unticked while "Declarations" is ticked; writing a section is far from the paper. `F/report/routes_build.py:212`, `C/report/Report.tsx:194`
+- **U-077** · ROUGH · partly fixed `5eb91363`, `bd37dcdd` (re-audit 23 Dec: currency is a list of about 150 names, see N-034) · Invoice: "Currency (three letters)", ten boxes, billing details asked per case. `C/report/Invoice.tsx:340`
 
 ## 8. Court, trial, close (slices G, I, H)
 
@@ -102,30 +102,30 @@ area that already has rows; fix the rows.
 - **U-010** · WRONG · fixed `58b3922a`, `069fb4eb` · Header shows "close.status.draft" and "Clin neg breach". `C/close/words.ts:14`, `W/foundation/lib/caseFrame.ts:31`
 - **U-012** · WRONG · fixed `e0f22492` · "Make the trial pack" does nothing and gives no reason. `F/trial/routes_pack.py:213`, `C/trial/TrialPack.tsx`
 - **U-042** · ROUGH · fixed `ba3389d3`, `069fb4eb` · In "Pause deletion" the first choice sits beside "Why?". `W/foundation/ui/styles.css:244`, `C/close/close.css:2`
-- **U-056** · WRONG · fixed `d7394663`, `766d1a5e` · Before a report is sent: an experts' discussion is accepted, the supplementary report gives a generic error, "Put on hold" acts on one click. `F/trial/routes_meetings.py:295`, `C/after-serving/Addendum.tsx:16`, `C/after-serving/CourtOrders.tsx:167`
-- **U-076** · ROUGH · fixed `d9d11d46`, `766d1a5e` · Ten Court tabs before a report exists; "Add the file first" with no link; capitals and a fourth choice style. `W/foundation/ui/CaseHeader.tsx:63`, `C/after-serving/Questions.tsx:334`
+- **U-056** · WRONG · partly fixed `d7394663`, `766d1a5e` (re-audit 23 Dec: "Put on hold" not pressed; court actions open before a report, see N-046) · Before a report is sent: an experts' discussion is accepted, the supplementary report gives a generic error, "Put on hold" acts on one click. `F/trial/routes_meetings.py:295`, `C/after-serving/Addendum.tsx:16`, `C/after-serving/CourtOrders.tsx:167`
+- **U-076** · ROUGH · open, was fixed `d9d11d46`, `766d1a5e` (re-audit 23 Dec: ten Court tabs on the close and court-orders screens of an unsent or empty case, see N-046) · Ten Court tabs before a report exists; "Add the file first" with no link; capitals and a fourth choice style. `W/foundation/ui/CaseHeader.tsx:63`, `C/after-serving/Questions.tsx:334`
 
 ## 9. Shell, Today, account, across screens (foundation, slice O)
 
 - **U-016** · WRONG · fixed `67d7eeb0` · "Change" beside Password sends an email on one click. `C/account/Account.tsx:161`
 - **U-017** · WRONG · fixed `693de332`, `3ba4b37d`, `bc4a9d07` · A past due date is accepted and a late report is flagged nowhere. `A/core/routes/cases.py:82`, `A/core/routes/today.py:112`
-- **U-019** · WRONG · fixed `4d3044da`, `e088e11b` · Unfinished steps carry a tick; "Carry on" differs between case home and Today. `W/foundation/ui/CaseHeader.tsx:116`, `A/core/routes/cases.py:38`
-- **U-020** · WRONG · fixed `dde00ccc`, `4ebe7fa1` · Counts disagree between screens (questions, profile parts, final check, pages). `F/setup/routes_questions.py:217`, `F/report/checks.py:423`
-- **U-030** · ROUGH · fixed `67d7eeb0` · Two blank seconds on every full load. `W/app/routes.tsx:14`
-- **U-032** · ROUGH · fixed `67d7eeb0` · Today, Cases and Help disappear inside a case. `W/foundation/ui/AppShell.tsx`
+- **U-019** · WRONG · open, was fixed `4d3044da`, `e088e11b` (re-audit 23 Dec: "Prepare 2 of 2" ticked then "2 of 5"; Today says "Read" and case home "Carry on reading from page 31" for a case at Final check, see N-010, N-051) · Unfinished steps carry a tick; "Carry on" differs between case home and Today. `W/foundation/ui/CaseHeader.tsx:116`, `A/core/routes/cases.py:38`
+- **U-020** · WRONG · open, was fixed `dde00ccc`, `4ebe7fa1` (re-audit 23 Dec: see N-010, N-041, N-031) · Counts disagree between screens (questions, profile parts, final check, pages). `F/setup/routes_questions.py:217`, `F/report/checks.py:423`
+- **U-030** · ROUGH · open, was fixed `67d7eeb0` (re-audit 23 Dec: a full load of Today showed bare "Loading…" with no header for about 2 s, seen once) · Two blank seconds on every full load. `W/app/routes.tsx:14`
+- **U-032** · ROUGH · open, was fixed `67d7eeb0` (re-audit 23 Dec: inside a case the header has no Today, Messages or Help) · Today, Cases and Help disappear inside a case. `W/foundation/ui/AppShell.tsx`
 - **U-039** · ROUGH · fixed `ab7862ad`, `0d298951` · See U-058.
 - **U-040** · ROUGH · fixed `67d7eeb0` · "Where you're signed in" lists raw browser strings. `A/core/auth/session.py:158`, `C/account/Account.tsx:256`
 - **U-041** · ROUGH · closed (accessible names exist in code; recheck in the next browser pass) · Icons with no words.
-- **U-043** · ROUGH · fixed `bc4a9d07`, `6627d73a`, `5316887b` · Three date styles; mixed typefaces; labels in capitals. `W/foundation/i18n/dates.ts`
-- **U-044** · ROUGH · fixed `ba3389d3`, `6627d73a`, `5316887b` · Text under 17 px and links under 52 px. `W/foundation/ui/styles.css:406`
+- **U-043** · ROUGH · open, was fixed `bc4a9d07`, `6627d73a`, `5316887b` (re-audit 23 Dec: "6 Dec", "15 January 2027", "04/12/2025", "Feb 2023 – Feb 2025", "2026-12-23" in the report; typewriter counts, serif quotes) · Three date styles; mixed typefaces; labels in capitals. `W/foundation/i18n/dates.ts`
+- **U-044** · ROUGH · partly fixed `ba3389d3`, `6627d73a`, `5316887b` (re-audit 23 Dec: text links on Messages are 26 px tall) · Text under 17 px and links under 52 px. `W/foundation/ui/styles.css:406`
 - **U-045** · ROUGH · fixed `67d7eeb0` · Help "Send" greyed with no reason; "Help" not highlighted. `C/today/Help.tsx:46`
 - **U-046** · ROUGH · fixed `3ba4b37d` · "See what is due this week" beside "Nothing due this week". `C/today/Today.tsx:148`
-- **U-051** · WRONG · fixed `4d3044da` · Step bar reads "Read 0%" until the expert leaves the reader; "Prepare" ticked at "0 of 4". `W/app/CaseLayout.tsx:41`, `W/foundation/ui/CaseHeader.tsx:88`
+- **U-051** · WRONG · partly fixed `4d3044da` (re-audit 23 Dec: "Prepare" ticked at "2 of 2", then "2 of 5", see N-010) · Step bar reads "Read 0%" until the expert leaves the reader; "Prepare" ticked at "0 of 4". `W/app/CaseLayout.tsx:41`, `W/foundation/ui/CaseHeader.tsx:88`
 - **U-058** · WRONG · fixed `ab7862ad`, `0d298951`, `e088e11b`, `766d1a5e`, `35b193b3` · Messages read "Something changed in …", even for "your bundle is ready". `C/account/Messages.tsx:14`
 - **U-061** · WRONG · fixed `3ba4b37d` · Your cases: "Where you are" is empty; a search changes the footer and the counts. `A/core/routes/today.py:75`, `C/today/Cases.tsx:131`
 - **U-071** · ROUGH · fixed `67d7eeb0`, `35b193b3` · Account: the code is asked before the box is checked; three names for the code; a floating notice; no "Saved" on preferences; team settings for a practice of one. `C/account/Account.tsx:141`, `W/foundation/lib/stepUp.tsx:76`, `C/organisations/OrganisationSettings.tsx:115`
-- **U-078** · ROUGH · fixed `693de332`, `3ba4b37d` · Today is a flat list mixing cases; the wrong case under "Pick up where you left off"; a bare number on the bell. `C/today/Today.tsx`, `W/foundation/ui/AppShell.tsx:158`
-- **U-079** · ROUGH · partly fixed `ba3389d3`, `ae41c27d` (one pick-one look, the shared bottom bar and red outlines are in; the letter and timeline viewers still use their own page viewer, not the reader's) · Three "pick one" styles; no fixed main button; two page viewers; text links doing a button's job. `W/foundation/ui/SegmentedControl.tsx`, `W/foundation/ui/Choices.tsx`, `W/foundation/ui/PageViewer.tsx`
+- **U-078** · ROUGH · partly fixed `693de332`, `3ba4b37d` (re-audit 23 Dec: "Pick up where you left off" names the wrong step; the profile reminder sits under a case, see N-031) · Today is a flat list mixing cases; the wrong case under "Pick up where you left off"; a bare number on the bell. `C/today/Today.tsx`, `W/foundation/ui/AppShell.tsx:158`
+- **U-079** · ROUGH · open, was fixed `ba3389d3`, `ae41c27d` (re-audit 23 Dec: six pick-one looks (N-029); the letter viewer has its own unstyled controls (N-023)) · Three "pick one" styles; no fixed main button; two page viewers; text links doing a button's job. `W/foundation/ui/SegmentedControl.tsx`, `W/foundation/ui/Choices.tsx`, `W/foundation/ui/PageViewer.tsx`
 - **U-081** · ROUGH · fixed `3ba4b37d` · "How a case works" names the last step differently from the case screen; "Close" and "Got it" together. `C/today/HowCaseWorks.tsx:68`
 
 ## 10. Copy
@@ -167,6 +167,104 @@ Fixed: both passes' copy tables (build text, jargon, vague, machine-sounding), b
 - "Mrs A": test opinion text in question 1, page 26 marked read, one letter fact marked correct, a built report.
 - One password reset email, which can be ignored.
 
+## 13. Re-audit, 23 Dec 2026 (deployed UK cell, two browser sessions, case "Reaudit 23 Dec")
+
+Seen at 890 x 699 and 962 x 763, six screens at 390 wide. Paths are added by the owner who traces each
+row. Old rows re-marked above: 34 confirmed fixed, 23 partly, 10 not fixed, 14 not checked (U-005,
+U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-066, U-071, R-12).
+
+### 13.1 BLOCKS, in fix order
+
+- **N-001** · BLOCKS · open · Typed letters and referrals give no facts ("We couldn't pick anything out of this page") on at least 11 of 31 pages, though Find locates their words; the timeline is empty for the period the claim is about and nothing says so. Slice A.
+- **N-038** · BLOCKS · open · The report would go to the address "abc": case details accepts it (N-019), then shows the instructing party as plain text with no edit, no remove and no email; a second party with a real address does not change the sign panel's line. Slices C, F.
+- **N-039** · BLOCKS · open · The draft PDF has no title page, court or claim number, expert name or registration, or conflicts section (a declaration was entered); the chosen view is nowhere; "Documents list" omits the letter; headings read "Cv"; the "every part the court asks for" check passes on nine hand-ticked boxes. Slice F.
+- **N-003** · BLOCKS · open · "How I carried out this review" prints raw lines in the court report: "T-04 - model claude-sonnet-4-6 - region anthropic-direct - prompt version 2026-10-17.1 - 1 calls". Slice F. See also the region check in 13.5.
+- **N-002** · BLOCKS · open · The "Sign and send" tab does nothing and gives no reason while the profile lacks a name, number or signature; `/sign` lands on Final check. Slice F.
+
+### 13.2 WRONG
+
+- **N-004** · WRONG · open · Questions: "couldn't pick out your questions" twice for a letter with a numbered "Questions" paragraph; the third read took over 2 minutes; "Confirm questions" says the letter is still being read while the footer says "Everything is confirmed"; the letter's questions then duplicate hand-typed ones, with no delete. Slice C.
+- **N-005** · WRONG · open · A handwritten "21/10/24" is read as 21 October 1924. Slice A.
+- **N-006** · WRONG · open · Reader: a mouse click on "More" lands on "Upside down" and turns the page. Slice B.
+- **N-007** · WRONG · open · Timeline "As the GP saw it on" 15/05/2024 shows 0 of 0 entries; no button clears the date. Slice D.
+- **N-008** · WRONG · open · "Add a question we missed" keeps the last question's text, so the next one is typed inside it; the garbled text is kept as "The letter says:"; an added question cannot be deleted. Slice C.
+- **N-009** · WRONG · open · Hospital entries are labelled "GP visits"; "As the GP saw it" and "What the GP had in front of them" on a day-unit entry. Slice D.
+- **N-010** · WRONG · open · Step counts change without the work changing ("Write 0 of 4" on an empty case, "0 of 6", "3 of 9"; "Prepare 2 of 2" ticked, then "2 of 5"); Your cases and Today say "Read" for a case at Final check. Foundation.
+- **N-011** · WRONG · open · "There were no pages we couldn't read" while two pages say "hard for us to read" and 11 gave nothing. Slice B.
+- **N-012** · WRONG · open · "Save and finish later" on an empty form creates an empty "New case" with no message. Slice C.
+- **N-013** · WRONG · open · Bundle summary says "Sorted by source and date"; the reader runs in upload order. Slice A.
+- **N-014** · WRONG · open · Ask for what's missing drafts an email with two empty lists, and "Send from my email" records a request that was never sent. Slice A.
+- **N-015** · WRONG · open · Clicking a fact puts "[[cite:1]]" into the opinion box. Slice E.
+- **N-016** · WRONG · open · A causation question offers the breach views and the breach test. Slice E.
+- **N-017** · WRONG · open · Choosing the kind "Causation" makes the card say "You marked this question as outside your expertise". Slice C.
+- **N-018** · WRONG · open · The firm is put in "Their name"; defendants, patient name and date of birth are in the letter and none is filled. Slice C.
+- **N-019** · WRONG · open · "abc" is accepted as an email address; "Date received" accepts 1 January 2030 with no warning and no "Saved". Slices C, A.
+- **N-020** · WRONG · open · Preparing: "31 pages from 2 files" (one file's pages); "Last change just now" for 20 s; "About 1 minute left" for over a minute; no estimate for the first two minutes. Slice A.
+- **N-021** · WRONG · open · Reader "Keyboard shortcuts" does nothing. Slice B.
+- **N-022** · WRONG · open · Timeline header "38 entries", footer "Showing 1 of 37"; the question filter offers Q1 to Q5 when two exist. Slice D.
+- **N-040** · WRONG · open · Profile: "Save your details" on an empty form answers "Saved"; "abc" is accepted as a registration number. Slice C.
+- **N-041** · WRONG · open · A question counts as answered on a chosen view with an empty box and not on text with no view; an out-of-expertise causation question needs a breach verdict; the count changes only after a reload. Slice E.
+- **N-042** · WRONG · needs-check · Opinion text typed then "Next question" about 4 s later was gone on return (box focused by script; repeat by hand). Slice E.
+- **N-043** · WRONG · open · Ticking the nine court-part boxes quickly gives "Something went wrong" and keeps one tick. Slice F.
+- **N-044** · WRONG · open · Code box: "Carry on" when empty answers "Something went wrong"; "before this" names nothing; the button behind already reads "Signing…". Foundation, slice F.
+
+### 13.3 ROUGH
+
+- **N-023** · ROUGH · open · The letter viewer on Questions has lost its styling, is 385 px wide, and its toolbar slides off on zoom. Foundation, slice C.
+- **N-024** · ROUGH · open · "Check my report" on Your report only opens Final check; stale results stay until re-run; each card's heading states the opposite of its problem. Slice F.
+- **N-025** · ROUGH · open · With all confirmed, question 2 still shows "Confirm"; "Save the wording" confirms without saying so. Slice C.
+- **N-026** · ROUGH · open · "Nothing was saved. Please check the boxes marked above." at the bottom with no move to the box; old errors stay after the fix; a browser bubble on the identifier "Check"; conflicts shows a red error before typing. Slice C, foundation.
+- **N-027** · ROUGH · open · At 890 wide: 210 px header, about 300 px of page in the reader, the wheel scrolls the page box, sticky footers cover 150 px, menus open as full-width sheets, missing margins, cut-off Find list, overlapping buttons on the chart panel. Foundation, slices B, D.
+- **N-028** · ROUGH · open · A mistyped case address says "We couldn't load this. Please try again." Foundation.
+- **N-029** · ROUGH · open · Six "pick one" styles. Foundation.
+- **N-030** · ROUGH · open · Two identical "Your bundle for MA test is ready" messages. Slice A, foundation.
+- **N-031** · ROUGH · open · Today: "Your profile has 4 things missing" under a case against "0 of 5 done"; two unnamed "New case" rows; "Start a new case" looks switched off and gives no sign of the press. Foundation.
+- **N-032** · ROUGH · open · "We weren't sure of these words" does not show which words. Slice B.
+- **N-033** · ROUGH · open · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
+- **N-034** · ROUGH · open · Currency lists every world currency. Slices F, C.
+- **N-035** · ROUGH · open · "A note to send" has no Copy, Send or Close. Slice C.
+- **N-036** · ROUGH · open · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
+- **N-037** · ROUGH · open · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
+- **N-045** · ROUGH · open · "Download PDF" replaces Avodeck in the same tab, titled "(anonymous)"; "Download Word" gives no sign. Slice F.
+- **N-046** · ROUGH · open · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
+- **N-047** · ROUGH · open · An empty case: reader "We couldn't load this", timeline "Nothing matches", report with 14 sections to do; each should say "Add the records first". Slices B, D, F.
+- **N-048** · ROUGH · open · At 390 wide the header, step bar and tabs take 430 to 615 px of 699. Foundation.
+- **N-049** · ROUGH · open · Help is one form with no guidance, phone number or links to terms and privacy. Foundation.
+- **N-050** · ROUGH · open · Profile shows saved answers inside what look like empty boxes; "3 of 5 done" counts optional parts; eight sessions that cannot be told apart; "Remove my custodian" with none set; Escape does not close change-email. Slice C, foundation.
+- **N-051** · ROUGH · open · Case home: "Instructions · 1 file · 0 pages", "Carry on reading from page 31" with every page read; three looks for a destructive action. Slice A, foundation.
+
+### 13.4 Smaller items (all ROUGH)
+
+- **A-01** · ROUGH · open · Dialogs do not close on a click outside; two inline forms do not close on Escape. Foundation.
+- **A-02** · ROUGH · open · Conflicts: "Not known yet" looks like a button; "5 questions" above six rows. Slice C.
+- **A-03** · ROUGH · open · "Answer timing only" makes no visible change; "Got a further letter or phone call? Add it" lands at the top of case details. Slice C.
+- **A-04** · ROUGH · open · Opinion: no jump between questions and no "previous"; "Earlier versions" opens below the fold with no restore; "Your view" twice. Slice E.
+- **A-05** · ROUGH · open · Your cases: no column headings at 890; dates with no year; the footer names the side two ways. Foundation.
+- **A-06** · ROUGH · open · Bundle summary: no example for "How it was obtained"; an empty save closes silently; "Not added" and "Add" run together; the stack cannot be clicked. Slice A.
+- **A-07** · ROUGH · open · New case: no length limit on the name; no percentage while sending; lands on case details, not Preparing. Slice C.
+- **A-08** · ROUGH · open · Case details: two boxes labelled "Their name"; three names for one person; Enter submits the form; no date format in the error; one save button at the bottom of 15 boxes. Slice C.
+- **A-09** · ROUGH · open · Reader: every word is a tab stop; no delete of a note; no mark unread; link colour; "Whole page" gives 32%; "?" or a click reopened More. Slice B.
+- **A-10** · ROUGH · open · Fact cards file text under "History", "Examination" by the system's judgement; mixed typefaces. Slices A, B.
+- **A-11** · ROUGH · open · Timeline opens on a window hiding 17 of 38 entries; an undated entry shows "1/7/9% 02:10"; chart columns cut off. Slice D.
+- **A-12** · ROUGH · open · "Points against" holds both sides; the question picker cuts both questions to the same words. Slice E.
+- **A-13** · ROUGH · open · Report: editor buttons in the paper's serif; no hint per section; the chronology prints the date twice; "[p.31]" on an opinion sentence; paragraph numbers begin mid-section. Slice F.
+- **A-14** · ROUGH · open · "Ages agree with the date of birth: We couldn't check this yet" never resolves; buttons behind the code box turn into links. Slice F.
+- **A-15** · ROUGH · open · Time shown "0 h 17 m" after about 25 minutes. Slice F.
+- **A-16** · ROUGH · open · Court actions open on a case with no report. See N-046.
+- **A-17** · ROUGH · open · Case home: "Where you are" looks like radio buttons; a red "Remove" beside "Open". Slice A.
+- **A-18** · ROUGH · open · Account: no gap between "Send the links" and "Cancel"; "Start a team" for a practice of one. Foundation, slice O.
+- **A-19** · ROUGH · open · Messages: 26 px links; "Mark as read" touches the card edge. Foundation.
+- **A-20** · ROUGH · open · Deleting an empty draft asks for the phone code. Slice H.
+
+### 13.5 Needs a check outside the code, and decisions wanted
+
+- **Region (rule 5):** the report appendix shows a call logged as model `claude-sonnet-4-6`, region `anthropic-direct`. Founder to confirm which model route the deployed UK cell uses; if it is not the London in-region one, that is a data-residency fault, not a wording fault.
+- N-042: repeat by hand.
+- Not tested at all (needs the phone code or a sign-out): sign and send, the recipient's email, the locked sent report, every Court tab after sending, supplementary report, trial pack, witness box offline, close, retention, certificate, delete, invoice, the Word file, sign-in tests, transcript, "not this patient", clips, dictation, keyboard-only, 200% zoom, 967 wide.
+- Proposals needing a product decision (not built until decided): ask for name, number and signature at first sign-in; letter and details on one full-width screen; collapse the case header in the reader; "None of these apply" on conflicts; timeline opens on the whole record; rename "Points against" to "Points for and against"; "served" to "sent" (the glossary decision of 22 Dec keeps "served").
+- Test data to remove from the live account: cases "Reaudit 23 Dec" (`4ae14877…`) and empty "New case" (`d6a71359…`); profile test values (registration number 1234567, hourly rate 200, role "GP partner (test)", the drawn signature).
+
+
 ## Sessions log
 
 | Date | Session | Rows | Commit |
@@ -177,3 +275,4 @@ Fixed: both passes' copy tables (build text, jargon, vague, machine-sounding), b
 | 23 Dec 2026 | Batch 3: Today, account, shared patterns, copy | U-016, U-017, U-027, U-030, U-032, U-039 to U-046, U-058, U-061, U-071, U-078, U-079, U-081, copy | `693de332`..`5316887b` |
 | 23 Dec 2026 | Full API run (14,541 passed): two foundation tests brought in line with decisions 0042 and U-003, setup answers re-recorded | R-15, R-16 | `4e067602`, `d6a9e295` |
 | 23 Dec 2026 | Correctness review (strongest model) and quality review of the whole range, fixes by each owner | R-01 to R-14 | `31ec571d`..`babbb810` |
+| 23 Dec 2026 | Re-audit of the deployed cell, two browser sessions: rows recorded, old rows re-marked | N-001 to N-051, A-01 to A-20, 33 U rows | this commit |
