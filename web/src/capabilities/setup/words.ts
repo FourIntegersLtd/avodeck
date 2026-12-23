@@ -73,7 +73,6 @@ const WORDS = {
   "questions.saved": "Your wording is saved. Confirm it when you're ready.",
   "questions.saved_confirmed": "Your wording is saved, and this is now confirmed.",
   "notes.copy": "Copy the text",
-  "notes.copied": "Copied.",
   "notes.send": "Send from my email",
   "notes.close": "Close",
   "questions.progress_all": "{{done}} of {{total}} questions and assumptions confirmed",

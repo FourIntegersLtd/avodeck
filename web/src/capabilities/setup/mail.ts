@@ -1,6 +1,2 @@
-// Opens the expert's own email program (kept apart so tests can watch it instead of leaving the page).
-export const mail = {
-  open(href: string): void {
-    window.location.assign(href);
-  },
-};
+// The one mail opener (foundation), still importable from here by this slice's note test.
+export { mail } from "../../foundation/lib/mail";

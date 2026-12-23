@@ -8,7 +8,6 @@ case route depends on `require_case_access` (rule 9). Pack keys are checked agai
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -21,6 +20,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
 from app.core.case_hold import release_case_hold
+from app.core.contracts.email_address import EMAIL_MAX, is_email
 from app.core.contracts.instructing_parties import ORAL_INSTRUCTION_PURPOSE
 from app.core.contracts.members import case_member_names
 from app.core.crypto import CaseCrypto, subject_key_hash
@@ -312,19 +312,15 @@ class InstructingParties(BaseModel):
     history: list[InstructingParty]
 
 
-# name@domain.ending: no spaces, one "@", a dot in the domain and no empty part between dots.
-_EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)*\.[^@\s.]{2,}")
-
-
 def _email(value: str | None) -> str | None:
     """An empty box is no address; anything else must be one, or the report would be sent nowhere."""
     value = (value or "").strip()
-    if value and not _EMAIL.fullmatch(value):
+    if value and not is_email(value):
         raise ValueError("not an email address")
     return value or None
 
 
-Email = Annotated[str | None, Field(max_length=320), AfterValidator(_email)]
+Email = Annotated[str | None, Field(max_length=EMAIL_MAX), AfterValidator(_email)]
 
 
 class InstructingPartyIn(BaseModel):
