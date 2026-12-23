@@ -40,7 +40,7 @@ from app.core.ai import pii
 from app.core.contracts.focus import ROUTES, AcceptedTerm, FocusPeriod, RouteKey
 from app.core.packs import REPO, MergedPack, PackLibrary, default_library
 from app.evals import focus_vectors
-from app.features.pipeline import focus, focus_codes, focus_meaning
+from app.features.pipeline import focus, focus_codes, focus_meaning, focus_rule_route
 from app.features.setup.focus import pack_terms
 
 Row = dict[str, Any]
@@ -164,6 +164,17 @@ def _codes(bundle: Bundle) -> Inputs:
     search = focus_codes.CodeSearch.from_pack(bundle.pack, _topics(bundle))
     if search is None:
         raise NotRun(focus_codes.NO_LIST)
+    return {row["id"]: {"raised": search.raises(_entry(row))} for row in bundle.rows}
+
+
+@route("rules")
+def _rules(bundle: Bundle) -> Inputs:
+    """The bundles hold no extracted facts, so this shows what the rules find in the words alone."""
+    if not bundle.terms:
+        raise NotRun(NO_TOPIC)
+    search = focus_rule_route.RuleSearch.from_pack(bundle.pack, _topics(bundle))
+    if search is None:
+        raise NotRun(focus_rule_route.NO_RULES)
     return {row["id"]: {"raised": search.raises(_entry(row))} for row in bundle.rows}
 
 

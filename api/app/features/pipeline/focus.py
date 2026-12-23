@@ -29,7 +29,7 @@ in as arguments from the packs and the expert's terms (rule 11).
 from __future__ import annotations
 
 import math
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -37,7 +37,19 @@ from typing import Any
 from app.core.contracts.focus import AcceptedTerm, CoreReason, FocusPeriod, MentionLabel, RouteKey
 from app.features.pipeline.focus_words import Place, Search, Text, Word, normalise, phrase_of, within_one_edit
 
-__all__ = ["Entry", "Hit", "Raise", "Rules", "Scored", "Search", "Word", "normalise", "score_entry", "within_one_edit"]
+__all__ = [
+    "Entry",
+    "EntryFact",
+    "Hit",
+    "Raise",
+    "Rules",
+    "Scored",
+    "Search",
+    "Word",
+    "normalise",
+    "score_entry",
+    "within_one_edit",
+]
 
 SIMILARITY_POSSIBLE = 0.60  # a page this close to an issue is `possible`
 SIMILARITY_WITH_KIND = 0.45  # ... when a fact of one of the topic's kinds was read on the entry
@@ -69,6 +81,18 @@ class Rules:
 
 
 @dataclass(frozen=True)
+class EntryFact:
+    """A fact read from the entry, with its fields as extracted (or as the expert corrected them)."""
+
+    kind: str
+    fields: Mapping[str, Any]
+    word_ids: tuple[str, ...]
+
+    def __repr__(self) -> str:  # never show page text
+        return f"EntryFact({self.kind})"
+
+
+@dataclass(frozen=True)
 class Entry:
     entry_id: Hashable
     page_id: Hashable
@@ -80,6 +104,7 @@ class Entry:
     words: tuple[Word, ...]
     fact_kinds: tuple[str, ...] = ()
     event_date: date | None = None  # the date printed in the entry (`record_entries.event_date`)
+    facts: tuple[EntryFact, ...] = ()  # empty when nothing was extracted from it, or nothing asked for them
 
     def __repr__(self) -> str:
         return f"Entry({self.entry_id})"

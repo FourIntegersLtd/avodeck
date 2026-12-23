@@ -14,9 +14,9 @@ embedder answers and the stored page vectors come from the same model. When neit
 Each search (route) leaves a run record beside the scores (decision 0048): `ran`, `partial` (some entries could not be
 looked at), `failed` (none could) or `off` (not in the version's routes, or nothing to look for), with the counts, so a
 meaning search that did not answer is stated and not only logged. A route the version froze and that is still `off` had
-nothing to look for: the codes search when the pack lists no code for the case's topics. What a route raised replaces
-that route's earlier raises for the entries it looked at and nothing else: a failed run removes nothing and lowers no
-entry.
+nothing to look for: the codes or the rules search when the pack lists none for the case's topics. What a route raised
+replaces that route's earlier raises for the entries it looked at and nothing else: a failed run removes nothing and
+lowers no entry.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus) and by `queue_scoring` when a
 bundle finishes, or entries are split, and the case already has a confirmed focus. One job waits per case: queueing
@@ -58,6 +58,7 @@ from app.features.pipeline import (
     focus_meaning,
     focus_raises_repo,
     focus_repo,
+    focus_rule_route,
     repo,
 )
 from app.features.pipeline.focus_search import EntrySearch, RankedSearch
@@ -73,6 +74,7 @@ SEARCHES: tuple[RouteKey, ...] = (
     "words",
     "codes",
     "meaning",
+    "rules",
 )  # the routes this job carries out; any other is recorded as off
 
 
@@ -118,6 +120,8 @@ async def score_focus(ctx: JobContext) -> None:
         facts = await focus_repo.fact_words(conn, ctx.case_id)
         routes = set(settings.routes)
         topics = {t.topic_key for t in terms if t.topic_key is not None}
+        by_rules = _rules(routes, pack, topics, ctx.case_id)
+        read = await focus_repo.entry_facts(conn, ctx.case_id) if by_rules.covered is not None else {}
         by_entry = "meaning" in routes and settings.meaning_by_entry
         issues = await focus_issues(conn, ctx.case_id, version.version) if by_entry else []
         queries = focus.issue_queries(terms) if "meaning" in routes and not by_entry else {}
@@ -130,7 +134,7 @@ async def score_focus(ctx: JobContext) -> None:
         focus.Search.from_pack(pack),
         "words" in routes and bool(terms),
     )
-    searches = [_codes(routes, pack, topics, ctx.case_id)]
+    searches = [_codes(routes, pack, topics, ctx.case_id), by_rules]
     if by_entry:
         asked = focus_meaning.questions(pack, sorted(topics), [issue.text for issue in issues])
         searches.append(await _meaning(ctx, services, pack, who, entries, asked, meaning_started))
@@ -145,7 +149,7 @@ async def score_focus(ctx: JobContext) -> None:
             for page_id in pages[start : start + PAGES_PER_TRANSACTION]:
                 words = await _open_words(conn, ctx.case_id, services, page_id)
                 for row in by_page[page_id]:
-                    entry = _entry(row, words, facts.get(page_id, ()))
+                    entry = _entry(row, words, facts.get(page_id, ()), read.get(page_id, ()))
                     if entry.words:
                         with_words.add(row.entry_id)
                     scored.append(
@@ -216,6 +220,13 @@ def _codes(routes: Collection[RouteKey], pack: Any, topics: Collection[str], cas
     return EntrySearch("codes", search.raises if search else None)
 
 
+def _rules(routes: Collection[RouteKey], pack: Any, topics: Collection[str], case_id: uuid.UUID) -> EntrySearch:
+    search = focus_rule_route.RuleSearch.from_pack(pack, topics) if "rules" in routes else None
+    if search is None and "rules" in routes:
+        log.info("rules search not run for case %s: %s", case_id, focus_rule_route.NO_RULES)
+    return EntrySearch("rules", search.raises if search else None)
+
+
 async def _meaning(
     ctx: JobContext,
     services: PipelineServices,
@@ -281,6 +292,7 @@ def _entry(
     row: focus_repo.EntryRow,
     words: PageWords,
     facts: Any,
+    read: Collection[focus.EntryFact],
 ) -> focus.Entry:
     inside = words_of(row, words)
     ids = {w.word_id for w in inside}
@@ -296,6 +308,7 @@ def _entry(
         words=inside,
         fact_kinds=kinds,
         event_date=row.event_date,
+        facts=tuple(fact for fact in read if ids.intersection(fact.word_ids)),
     )
 
 

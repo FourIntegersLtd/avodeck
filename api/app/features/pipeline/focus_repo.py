@@ -16,7 +16,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.features.pipeline.focus import BANDS, Scored
+from app.features.pipeline.focus import BANDS, EntryFact, Scored
 
 
 @dataclass(frozen=True)
@@ -87,6 +87,19 @@ async def fact_words(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUI
     out: dict[uuid.UUID, list[tuple[str, frozenset[str]]]] = {}
     for page_id, kind, word_ids in await cur.fetchall():
         out.setdefault(page_id, []).append((kind, frozenset(word_ids or ())))
+    return out
+
+
+async def entry_facts(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUID, list[EntryFact]]:
+    """For each page, the facts read on it with their fields, for the rules search. Rejected ones are left out."""
+    cur = await conn.execute(
+        "select page_id, kind, fields, word_ids from app.facts where case_id = %s and status <> 'rejected'"
+        " order by page_id, id",
+        (case_id,),
+    )
+    out: dict[uuid.UUID, list[EntryFact]] = {}
+    for page_id, kind, fields, word_ids in await cur.fetchall():
+        out.setdefault(page_id, []).append(EntryFact(kind, fields or {}, tuple(word_ids or ())))
     return out
 
 
