@@ -9,12 +9,13 @@ does not know fails as `unknown_check` so a new pack rule never passes silently.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import hashlib
 import json
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -597,10 +598,10 @@ async def _statement_exact(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S16", DECLARATIONS)] if missing else [])
 
 
-# The required parts a build can find, each with the report section that holds it (only where the case's packs have
-# that section). Every other part cannot be detected, so it stays a tick the expert makes.
-# TODO(rule 11): these section keys belong in the packs, as a `section` field on each required-content item of the
-# compliance checklist. Any paragraph counts as found, however short: presence is all the build can prove.
+# The required parts a build can find: each is looked for in the report section the pack names for it
+# (`section` on the required-content item). A part the pack names no section for, or names one the case's packs do not
+# have, cannot be detected, so it stays a tick the expert makes.
+# The fallback holds the launch pack's sections until every pack names them (rule 11).
 _FOUND_IN = {
     "qualifications": "cv",
     "instructions": "instructions",
@@ -612,13 +613,25 @@ _FOUND_IN = {
 
 def found_in(pack: MergedPack) -> dict[str, str]:
     keys = set(section_keys(pack))
-    return {part: section for part, section in _FOUND_IN.items() if section in keys}
+    named = {
+        str(item["key"]): item.get("section") or _FOUND_IN.get(str(item["key"]))
+        for item in pack.compliance_checklist()["items"]
+    }
+    return {part: str(section) for part, section in named.items() if section in keys}
+
+
+def built_sections(paragraphs: Iterable[tuple[str, str]]) -> set[str]:
+    """The sections of a built report (`section`, `text`) that say something: a single word is not content."""
+    words: collections.Counter[str] = collections.Counter()
+    for section, text in paragraphs:
+        words[section] += len(text.split())
+    return {section for section, n in words.items() if n > 1}
 
 
 async def _required_contents(i: Inputs, r: Result) -> Result:
     items = [str(item["key"]) for item in i.pack.compliance_checklist()["items"]]
     found = found_in(i.pack)
-    built = {p.section for p in i.paragraphs}
+    built = built_sections((p.section, p.text) for p in i.paragraphs)
     met = [found[k] in built if k in found else k in i.addressed for k in items]
     return r.failing([fix("S16", found.get(key, key)) for key, done in zip(items, met, strict=True) if not done])
 

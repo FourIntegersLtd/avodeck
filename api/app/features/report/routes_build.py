@@ -34,7 +34,7 @@ from app.features.report.assemble import (
     section_keys,
     template_order,
 )
-from app.features.report.checks import found_in
+from app.features.report.checks import built_sections, found_in
 from app.features.report.common import (
     Build,
     Crypto,
@@ -213,10 +213,15 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     track_label = (tracks.get(track) if isinstance(tracks, dict) else None) or track
     found = found_in(pack)
     cur = await conn.execute(
-        "select distinct section from app.report_paragraphs where report_version_id = %s",
-        (versions[0].id if versions else None,),
+        "select section, text from app.report_paragraphs where report_version_id = %s and section = any(%s)",
+        (versions[0].id if versions else None, list(set(found.values()))),
     )
-    built = {r[0] for r in await cur.fetchall()}
+    built = built_sections(
+        [
+            (s, (await crypto.decrypt(conn, case_id, bytes(t), purpose=PARAGRAPH_PURPOSE)).decode())
+            for s, t in await cur.fetchall()
+        ]
+    )
     items = [
         ChecklistItem(
             key=i["key"],

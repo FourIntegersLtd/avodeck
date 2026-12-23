@@ -14,7 +14,6 @@ stored hash (409 `hash_mismatch`).
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -29,6 +28,7 @@ from app.core.auth.step_up import check_step_up
 from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
+from app.core.contracts.email_address import is_email
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.errors import ApiError
 from app.core.http import DbConn
@@ -94,14 +94,11 @@ def conflict(code: str, message: str) -> ApiError:
     return ApiError(code, message, 409)
 
 
-EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]+")
-
-
 async def require_recipient_address(conn: Any, case_id: uuid.UUID) -> None:
     """Before an email serving: the report goes to the newest current instructing party, so refuse when there is
     none or their email address is not one (N-038). Signing needs no address: the report may not go by email."""
     current = await instructing_party_contacts(conn, case_id)
-    if not current or not EMAIL.fullmatch(current[-1].email or ""):
+    if not current or not is_email(current[-1].email):
         raise conflict(
             "recipient_email_invalid",
             "There is no real email address for the person this report goes to. Add or correct it in case details.",

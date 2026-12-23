@@ -29,6 +29,7 @@ from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_names import party_names
 from app.core.contracts.citations import Citation, differs
 from app.core.contracts.clips import ClipImage, ClipRef, ClipRow, ClipUnavailable, clip_image, clip_rows
+from app.core.contracts.conflict_detail import CONFLICT_DETAIL_PURPOSE
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.instructing_parties import instructing_party_contacts, instructing_party_requests
@@ -50,8 +51,6 @@ GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS
 SECTION_PURPOSE = "report_section_text"
 PARAGRAPH_PURPOSE = "report_paragraph"
 VALUE_PURPOSE = "report_citation_value"
-# The purpose slice C seals a conflict answer's detail under (private there; a contracts constant is requested).
-CONFLICT_DETAIL_PURPOSE = "conflict_detail"
 QUOTE_PURPOSE = "report_citation_quote"
 
 _MARKER = re.compile(r"\[\[cite:(\d+)\]\]")
