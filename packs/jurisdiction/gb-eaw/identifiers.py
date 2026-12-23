@@ -50,8 +50,13 @@ STREET_ADDRESS = re.compile(
     rf"(?:(?:[,\s]+{_WORD}){{1,4}}(?=[,\s]+(?i:{UK_POSTCODE.pattern})))?"
 )
 # A date written after a date-of-birth label ("DOB: 12/03/1961", "Date of birth 12 March 1961").
-_DATE = r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+[A-Za-z]{3,9}[\s.\-/,]+\d{2,4}"
-DOB_LABELLED = re.compile(r"\b(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth|Born(?:\s+on)?)\s*[:\-]?\s*(" + _DATE + r")", re.I)
+_DATE = (
+    r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|"
+    r"\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+[A-Za-z]{3,9}[\s.\-/,]+\d{2,4}"
+)
+DOB_LABELLED = re.compile(
+    r"\b(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth|Born(?:\s+on)?)\s*[:\-]?\s*(" + _DATE + r")", re.I
+)
 # UK phone numbers: +44 / 0044 / leading 0, then 9-10 digits in groups. (?<!\w) not \b so a leading "+" works.
 UK_PHONE = re.compile(r"(?<![\w£$€,.])(?:(?:\+44|0044)\s*\(?0?\)?|0)\s*[1-9]\d{1,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b")
 # Hospital, record, MRN and patient numbers: mask the value, keep the label.
@@ -67,7 +72,7 @@ def valid_nhs_number(digits: str) -> bool:
     """NHS number check digit (modulus 11)."""
     if len(digits) != 10 or not digits.isdigit():
         return False
-    total = sum(int(d) * w for d, w in zip(digits[:9], range(10, 1, -1)))
+    total = sum(int(d) * w for d, w in zip(digits[:9], range(10, 1, -1), strict=False))
     check = 11 - (total % 11)
     if check == 11:
         check = 0
