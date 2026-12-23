@@ -44,6 +44,7 @@
           "primary_care_record": "GP record"
         },
         "subject": "claimant",
+        "subject_identifier": "NHS number",
         "subject_representatives": {
           "deceased": "personal representative",
           "minor": "litigation friend"
