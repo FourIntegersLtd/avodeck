@@ -28,6 +28,7 @@ from app.core.contracts.opinions import TEST_TEXT_PURPOSE
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
+from app.features.write.answering import asked_of, views_for
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
 from app.features.write.common import (
     Crypto,
@@ -164,6 +165,13 @@ async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: OpinionIn) -> N
             raise ApiError("clip_unknown", "A picture in the text is not one of this case's.", 409, clip=position)
 
 
+async def _offered(conn: DbConn, pack: MergedPack, question_id: uuid.UUID, saving: OpinionIn) -> OpinionIn:
+    """The save without a view this question's kind is not offered (an earlier save or version may carry one)."""
+    kind, outside = await asked_of(conn, question_id)
+    codes = {v["code"] for v in views_for(pack, kind, outside=outside)}
+    return saving if saving.view in codes else saving.model_copy(update={"view": None})
+
+
 async def _check(
     request: Request,
     conn: DbConn,
@@ -290,6 +298,7 @@ async def save_opinion(
     saving = saving.model_copy(update={"citation_refs": cleaned_quotes(saving.citation_refs)})
     kept = _saved_refs(current)
     pack, facts = await _check(request, conn, case_id, saving, kept)
+    saving = await _offered(conn, pack, question_id, saving)
     saving = saving.model_copy(update={"citation_refs": stamp_versions(saving.citation_refs, facts, kept)})
     try:
         async with conn.transaction():
@@ -375,6 +384,7 @@ async def restore_version(
     if current["version"] != if_match:
         raise await _stale(conn, crypto, current, restoring)
     pack, facts = await _check(request, conn, case_id, restoring, restoring.citation_refs)
+    restoring = await _offered(conn, pack, current["question_id"], restoring)
     row = await _write(conn, crypto, case_id, current["question_id"], current, restoring, restored_from=version_no)
     response.headers["ETag"] = etag(row["version"])
     return await _relint(conn, crypto, row, restoring.body, pack, facts)

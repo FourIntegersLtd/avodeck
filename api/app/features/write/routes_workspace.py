@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from app.core.contracts.facts import Fact
 from app.core.http import DbConn
 from app.features.write import services
+from app.features.write.answering import asked_of, test_for, views_for
 from app.features.write.common import (
     Crypto,
     QuestionHeader,
@@ -108,6 +109,7 @@ async def workspace(
         on = max((c.event_date for c in chips if c.event_date), default=None)
     guidance = [] if on is None else await current.guidance.in_force(conn, case_id, pack, on)
     opinion = await _opinion(conn, crypto, case_id, question_id, facts)
+    kind, outside = await asked_of(conn, question_id)
     return Workspace(
         question_id=question_id,
         chips=chips,
@@ -115,8 +117,8 @@ async def workspace(
         guidance_on=on,
         guidance=guidance,
         points=await _summary(conn, crypto, case_id, question_id, pack.point_sides()),
-        views=[OpinionView(**v) for v in pack.opinion_views()],
-        legal_test=pack.legal_tests(),
+        views=[OpinionView(**v) for v in views_for(pack, kind, outside=outside)],
+        legal_test=test_for(pack, kind, outside=outside),
         opinion=opinion,
         checks=opinion.checks if opinion else checks_for([], written=False),
         not_run=opinion.not_run if opinion else [],

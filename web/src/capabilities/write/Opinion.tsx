@@ -325,7 +325,7 @@ function Editor({
             body: f.body,
             citation_refs: f.refs,
             clip_refs: f.clips,
-            view: f.view,
+            view: space.views.some((v) => v.code === f.view) ? f.view : null,
             provisional: f.provisional,
             test_text: f.test || null,
           },
@@ -819,15 +819,17 @@ function Editor({
           />
 
           <div className="av-write-columns">
-            <section className="av-card av-stack">
-              <h3>{w("opinion.view")}</h3>
-              <ChoicePills
-                label={w("opinion.view")}
-                value={fields.view}
-                onChange={(view) => edit({ view })}
-                options={space.views.map((v) => ({ value: v.code, label: v.label }))}
-              />
-            </section>
+            {space.views.length > 0 && (
+              <section className="av-card av-stack">
+                <h3>{w("opinion.view")}</h3>
+                <ChoicePills
+                  label={w("opinion.view")}
+                  value={fields.view}
+                  onChange={(view) => edit({ view })}
+                  options={space.views.map((v) => ({ value: v.code, label: v.label }))}
+                />
+              </section>
+            )}
             <section className="av-card av-stack">
               <h3>{w("opinion.test")}</h3>
               <PackText text={space.legal_test} />
