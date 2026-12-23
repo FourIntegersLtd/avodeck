@@ -56,7 +56,8 @@ def t06(pack: MergedPack) -> AiTask:
         "properties": {
             **copied,
             "kind": {"type": "string", "enum": kinds},
-            "short_title": {"type": "string", "minLength": 1, "maxLength": 80},
+            # nullable: strict tool use makes an optional property required and nullable (core/ai/strict.py)
+            "short_title": {"type": ["string", "null"], "minLength": 1, "maxLength": 80},
         },
     }
     assumption = {
@@ -74,7 +75,10 @@ def t06(pack: MergedPack) -> AiTask:
             "assumptions": {"type": "array", "maxItems": 60, "items": assumption},
         },
     }
-    return AiTask(task_id="T-06", prompt_version=version, model="sonnet", system=system, schema=schema)
+    # every copied word is cited by id, so a long letter needs far more than the default output
+    return AiTask(
+        task_id="T-06", prompt_version=version, model="sonnet", system=system, schema=schema, max_tokens=16_000
+    )
 
 
 def t06b(pack: MergedPack) -> AiTask:

@@ -330,6 +330,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | source | Who found this question: `letter` (AI extraction) or `expert` (the doctor added it) |
 | number | Its number in the letter |
 | text_verbatim | The exact words of the question |
+| removed_at | When the expert removed a question they added. A removed question is kept and hidden from the app |
 | short_title | A label of at most 40 characters for tabs and lists: the model's label, or the first clause of the question when it gave none. A label only; never replaces the question |
 | source_word_ids[] | Where those words are in the letter, as proof |
 | para_ref | The paragraph of the letter |

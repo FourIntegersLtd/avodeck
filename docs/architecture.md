@@ -550,6 +550,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/files` | The case's uploaded files with `page_count` read from the PDF page tree (no OCR; null when unknown) | `case.view_content` |
 | PATCH | `/cases/{case_id}/questions/{q_id}` | Confirm / edit wording / change kind | |
 | PATCH | `/cases/{case_id}/assumptions/{a_id}` | Confirm / edit | |
+| DELETE | `/cases/{case_id}/questions/{question_id}` | Remove a question the expert added (hidden, not erased) | Not one that was in a confirmed set; `If-Match` |
 | POST | `/cases/{case_id}/questions/confirm-all` | Lock the question set | Required before writing |
 | POST | `/cases/{case_id}/questions/read-again` | Queue `extract_questions` again after a failed reading (202 + job; 409 if nothing is waiting to be read or a reading is under way) | `case.upload` |
 | GET | `/cases/{case_id}/focus` | **Planned (decision 0039, flag `focus_filter`).** The issues in play, their words and the current focus version | `case.view_content` |

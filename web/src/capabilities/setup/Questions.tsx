@@ -92,6 +92,17 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
     }
   };
 
+  const remove = async (target: QuestionItem) => {
+    setError(null);
+    try {
+      await unwrap(api.DELETE("/v1/cases/{case_id}/questions/{question_id}", { params: { path: { case_id: caseId, question_id: target.id } }, headers: ifMatch(versionTag(target.version)) }));
+      setNote(null);
+    } catch (err) {
+      setError(errorMessage(err, { stale: "setup.questions.changed" }));
+    }
+    reload();
+  };
+
   return (
     <div className="av-page av-page--wide av-stack">
       <div className="av-row av-row--spread av-setup-title">
@@ -153,6 +164,9 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           item={q}
           locked={asked.locked}
           onSeen={() => goToPage(q.page)}
+          onRemove={q.removable ? () => remove(q) : undefined}
+          twin={questions.find((x) => x.id === q.same_as && x.removable)}
+          onRemoveTwin={remove}
           onChange={(next) => {
             setQuestions(questions.map((x, j) => (j === i ? (next as QuestionItem) : x)));
             reload();
@@ -214,9 +228,9 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           ) : (
             <>
               <span className="av-setup-footer__hint">
-                {toConfirm(done, total)} · <TextLink to={`/cases/${caseId}/details`}>{t("setup.questions.further")}</TextLink>
+                {waitingFor(asked) ?? toConfirm(done, total)} · <TextLink to={`/cases/${caseId}/details`}>{t("setup.questions.further")}</TextLink>
               </span>
-              <Button arrow disabled={done < total} onClick={() => confirmAll()}>
+              <Button arrow disabled={done < total || waitingFor(asked) !== null} onClick={() => confirmAll()}>
                 {t("setup.questions.confirm_all")}
               </Button>
             </>
@@ -225,6 +239,13 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
       )}
     </div>
   );
+}
+
+/** A letter not read yet holds the whole set back, whatever is confirmed so far. */
+function waitingFor(asked: Schemas["Questions"]): string | null {
+  if (!asked.unread) return null;
+  if (asked.reading) return sw("questions.wait_reading");
+  return asked.read_failed ? sw("questions.wait_failed") : sw("questions.wait_blocked");
 }
 
 /** What is left before the set can be confirmed, under the button. */
@@ -247,8 +268,14 @@ function ItemCard({
   party,
   onDraft,
   onSeen,
+  onRemove,
+  twin,
+  onRemoveTwin,
 }: {
   onSeen?: () => void;
+  onRemove?: () => void | Promise<void>;
+  twin?: QuestionItem;
+  onRemoveTwin?: (target: QuestionItem) => void | Promise<void>;
   pack?: Schemas["CasePack"];
   party?: string;
   onDraft?: () => void | Promise<void>;
@@ -262,6 +289,7 @@ function ItemCard({
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState(item.confirmed_text ?? item.text_verbatim);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
   const headingId = `setup-${kind}-${item.id}`;
 
   const [pending, setPending] = useState<Change>({});
@@ -345,6 +373,14 @@ function ItemCard({
       )}
       {kind === "question" && (item as QuestionItem).source === "expert" && <p className="av-small av-muted">{t("setup.questions.you_added")}</p>}
       {item.para_ref && <p className="av-mono av-muted av-setup-ref">{t("setup.questions.from_paragraph", { ref: item.para_ref })}</p>}
+      {twin && !locked && (
+        <Notice tone="warning">
+          <p>{sw("questions.same_as", { number: twin.number })}</p>
+          <Button variant="secondary" onClick={() => void onRemoveTwin?.(twin)}>
+            {sw("questions.keep_letters")}
+          </Button>
+        </Notice>
+      )}
       {outside && <OutsideExpertise question={item as QuestionItem} pack={pack} locked={locked} party={party} onAnswer={() => save({ confirm: true })} onDraft={onDraft} />}
       {editing && (
         <form
@@ -377,6 +413,21 @@ function ItemCard({
           <Button variant="quiet" onClick={() => setEditing(true)}>
             {t("setup.questions.change_wording")}
           </Button>
+          {onRemove &&
+            (removing ? (
+              <>
+                <Button variant="secondary" onClick={() => void onRemove()}>
+                  {sw("questions.delete_yes")}
+                </Button>
+                <Button variant="quiet" onClick={() => setRemoving(false)}>
+                  {sw("questions.delete_keep")}
+                </Button>
+              </>
+            ) : (
+              <Button variant="quiet" onClick={() => setRemoving(true)}>
+                {sw("questions.delete")}
+              </Button>
+            ))}
         </div>
       )}
       {stale && (

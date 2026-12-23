@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, Query, Request, Response
@@ -32,7 +33,7 @@ from app.core.pdf import render_page, split_pages
 from app.features.setup import focus
 from app.features.setup.common import CODE, invalid, not_found
 from app.features.setup.jobs import read_document, scan_verdict
-from app.features.setup.letter import short_title
+from app.features.setup.letter import same_question, short_title
 from app.features.setup.notes import NoteDraft, NoteItem, NoteTopic, draft
 from app.features.setup.router import router
 from app.features.setup.routes_case import Crypto, ViewContent, _pack, conflict
@@ -68,6 +69,10 @@ class QuestionOut(BaseModel):
     )
     status: str
     version: int
+    same_as: uuid.UUID | None = Field(
+        default=None, description="On a letter question not yet confirmed: the expert's added question it repeats."
+    )
+    removable: bool = Field(default=False, description="The expert added it and can still delete it.")
 
 
 class AssumptionOut(BaseModel):
@@ -97,6 +102,7 @@ class Questions(BaseModel):
     version_no: int | None
     locked: bool
     reading: bool = Field(description="A letter is still being read.")
+    unread: bool = Field(default=False, description="A letter is not read yet, so the set cannot be confirmed.")
     read_failed: bool = Field(default=False, description="Reading a letter failed; it can be read again.")
     reopened: bool = Field(description="A new letter added a question to a confirmed set; confirm again.")
     rejected: int = Field(description="Suggestions refused because their words were not in the letter.")
@@ -122,7 +128,7 @@ _Q = (
     "select id, instruction_version_id, source_instruction_version_id, source,"
     " number, text_verbatim, confirmed_text, short_title, source_word_ids, para_ref,"
     " kind,"
-    " outside_expertise, outside_expertise_source, answer_parts, status, version from app.questions"
+    " outside_expertise, outside_expertise_source, answer_parts, status, version, created_at from app.questions"
 )
 _A = (
     "select id, instruction_version_id, source_instruction_version_id,"
@@ -209,7 +215,11 @@ async def list_questions(
     latest = await _latest(conn, case_id)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"{_Q} where case_id = %s order by number, id", (case_id,))  # noqa: S608
-        questions = [_question(r) for r in await cur.fetchall()]
+        rows = await cur.fetchall()
+        questions = [_question(r) for r in rows]
+        await cur.execute("select max(locked_at) as at from app.instruction_versions where case_id = %s", (case_id,))
+        last_lock = (await cur.fetchone() or {}).get("at")
+        _mark_own(questions, rows, last_lock, bool(latest and latest["locked"]))
         await cur.execute(f"{_A} where case_id = %s order by number, id", (case_id,))  # noqa: S608
         assumptions = [AssumptionOut(**r) for r in await cur.fetchall()]
     cited = [(q.para_ref, q.id, "question", q.text_verbatim, q.outside_expertise) for q in questions if q.para_ref] + [
@@ -256,6 +266,7 @@ async def list_questions(
         version_no=latest["version_no"] if latest else None,
         locked=locked,
         reading=reading,
+        unread=unread,
         read_failed=read_failed,
         reopened=reopened,
         rejected=int(latest["rejected"]) if latest else 0,
@@ -266,6 +277,21 @@ async def list_questions(
         total=total,
         letter=letter,
     )
+
+
+def _mark_own(
+    questions: list[QuestionOut], rows: list[dict[str, Any]], last_lock: datetime | None, locked: bool
+) -> None:
+    """Which questions the expert may delete (those added since any confirmed set, as `app.question_remove`
+    allows), and which letter questions not yet confirmed repeat one of them."""
+    for q, row in zip(questions, rows, strict=True):
+        q.removable = not locked and q.source == "expert" and (last_lock is None or row["created_at"] > last_lock)
+    mine = [q for q in questions if q.removable]
+    for q in questions:
+        if q.source != "expert" and q.status == "suggested":
+            q.same_as = next(
+                (m.id for m in mine if same_question(m.text_verbatim, m.para_ref, q.text_verbatim, q.para_ref)), None
+            )
 
 
 class QuestionUpdate(BaseModel):
@@ -454,6 +480,23 @@ async def add_question(
     out = _question(await _row(conn, _Q, new_id, case_id))
     response.headers["etag"] = etag(out.version)
     return out
+
+
+@router.delete("/cases/{case_id}/questions/{question_id}", status_code=204)
+async def delete_question(
+    case_id: uuid.UUID, question_id: uuid.UUID, access: Confirm, if_match: IfMatch, conn: DbConn
+) -> Response:
+    """Take out a question the expert added (kept, hidden: migration 0382)."""
+    row = await _row(conn, _Q, question_id, case_id)
+    if row["version"] != if_match:
+        raise stale()
+    await _refuse_if_locked(conn, case_id)
+    cur = await conn.execute("select app.question_remove(%s)", (question_id,))
+    removed = await cur.fetchone()
+    if not (removed and removed[0]):
+        raise conflict("Only a question you added, before you confirmed the questions, can be deleted.")
+    await audit.record(conn, action="question.removed", target=f"question:{question_id}", case_id=case_id)
+    return Response(status_code=204)
 
 
 class Confirmed(BaseModel):

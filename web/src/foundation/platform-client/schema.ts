@@ -2965,7 +2965,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Question
+         * @description Take out a question the expert added (kept, hidden: migration 0382).
+         */
+        delete: operations["delete_question_v1_cases__case_id__questions__question_id__delete"];
         options?: never;
         head?: never;
         /** Update Question */
@@ -11753,6 +11757,17 @@ export interface components {
             /** Para Ref */
             para_ref: string | null;
             /**
+             * Removable
+             * @description The expert added it and can still delete it.
+             * @default false
+             */
+            removable: boolean;
+            /**
+             * Same As
+             * @description On a letter question not yet confirmed: the expert's added question it repeats.
+             */
+            same_as?: string | null;
+            /**
              * Short Title
              * @description A label of at most 40 characters for tabs and lists (the model's, else its first clause).
              */
@@ -11855,6 +11870,12 @@ export interface components {
              * @description All questions and assumptions in the set, whatever `answerable` says.
              */
             total: number;
+            /**
+             * Unread
+             * @description A letter is not read yet, so the set cannot be confirmed.
+             * @default false
+             */
+            unread: boolean;
             /** Version No */
             version_no: number | null;
             /**
@@ -23137,6 +23158,47 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReadAgain"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_question_v1_cases__case_id__questions__question_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
+            path: {
+                case_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
