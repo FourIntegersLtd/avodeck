@@ -122,7 +122,7 @@ Sorting status shown by the reader: scoring -> ready, or partial while some entr
 |---|---|---|
 | unmarked → relevant / not_relevant | Named expert, reader (screen 09c) | `focus.spot_check`; the draw is seeded and made once per focus version; the entry's page must be read first; an answer is never changed |
 
-A "relevant" mark may add a word (focus term, origin `expert`), which makes a new focus version, re-scores the entries, and starts a new sample for that version. The final check `spot_check_done` passes when a sample was drawn for the current version and every item of it is marked (built; reads the real `focus_spot_checks` row: an empty not-matched pile is a draw of no entries and passes, F134; no row yet does not, F132).
+A "relevant" mark may add a word (focus term, origin `expert`), which makes a new focus version, re-scores the entries, and starts a new sample for that version. The final check `spot_check_done` passes when a sample of a hundred entries (or every one that can be seen) was drawn for the current version and every item of it is marked; a finished check of the old five does not pass and asks for the records to be sorted again, and one with words waiting to be applied does not pass either (decision 0048) (built; reads the real `focus_spot_checks` row: an empty not-matched pile is a draw of no entries and passes, F134; no row yet does not, F132).
 
 ## Second reading (`second_readings.status`)
 
@@ -283,7 +283,7 @@ unchecked → matches / wrong_page / wrong_value / not_on_page / contradicted (w
 
 ## Search run (`focus_route_runs.status`; decision 0048, flag `focus_filter`)
 
-Written once at the end of a sort, for each search of the focus version: `ran` (it looked at every entry), `partial` (some entries could not be looked at), `failed` (none could, for example the meaning model did not answer) or `off` (not in the version's searches, or nothing to look for). There is no waiting state: a search with no row has not run. A new sort of the same version replaces the row, so any status may follow any other. `scoring_status` is `ready` when the newest sort job finished and every search the version froze has a row, whatever its status; a failed sort job is never `ready`. A version confirmed before searches were recorded has none to wait for.
+Written once at the end of a sort, for each search of the focus version: `ran` (it looked at every entry), `partial` (some entries could not be looked at), `failed` (none could, for example the meaning model did not answer) or `off` (not in the version's searches, or nothing to look for). There is no waiting state: a search with no row has not run. A new sort of the same version replaces the row, so any status may follow any other. `scoring_status` is `ready` when the newest sort job finished and every search the version froze has a row, whatever its status; a failed sort job is never `ready`. A version confirmed before searches were recorded has none to wait for; for the final check `core_read_in_full` it counts as not sorted under these rules (`sort_again_needed`).
 
 ## Focus spot check (`focus_spot_checks.answered_at`)
 

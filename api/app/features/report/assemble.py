@@ -41,6 +41,7 @@ from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
 from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
+from app.features.report.scope_facts import current_spot_check, fact_lines, pile_in_sight, scope_facts
 from app.features.report.words import by_number, counted, page_ranges, section_label, word
 
 OPINION = "opinion"
@@ -458,7 +459,7 @@ async def assemble(
         else:
             paragraphs = []
         blocks.append(Block(key, paragraphs))
-    scope = await review_scope(conn, case_id, reads, language)
+    scope = await review_scope(conn, case_id, reads, pack)
     if scope is not None:
         blocks.append(Block(REVIEW_SCOPE, scope))
     if style == "paragraph":
@@ -521,15 +522,17 @@ async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focu
 
 
 async def review_scope(
-    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, language: str
+    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, pack: MergedPack
 ) -> list[Para] | None:
     """What the expert reviewed, in words: the records read in full, those read through an entry, those opened and
-    not read and those not opened (page numbers only), the issues and words used, the spot check, and what the AI
-    did. None when the appendix does not apply. It holds the expert's own issue words, which they confirmed, and no
-    record text."""
+    not read and those not opened (page numbers only), the issues and words used, the spot check, the facts of the
+    sort (`scope_facts`: must-read entries, entries opened, searches, earlier checks) and what the AI did.
+    None when the appendix does not apply. It holds the expert's own issue words, which they confirmed, and no record
+    text."""
     version = await review_scope_active(conn, case_id)
     if version is None:
         return None
+    language = pack.language
     states = await page_states(conn, case_id)
     pages = {pid: s for pid, s in states.items() if not s.set_aside}
     cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
@@ -601,7 +604,9 @@ async def review_scope(
             out.append(Para(word(language, "scope_issue", number=issue.number, text=issue.text, words=", ".join(used))))
         else:
             out.append(Para(word(language, "scope_issue_no_words", number=issue.number, text=issue.text)))
-    out.append(Para(await _spot_check_line(conn, case_id, version, language)))
+    out.append(Para(await _spot_check_line(conn, case_id, language)))
+    facts = await scope_facts(conn, case_id, version, read=read, opened=read | (served & set(pages)), pages=set(pages))
+    out += [Para(line) for line in fact_lines(facts, pack)]
     out.append(Para(word(language, "scope_ai")))
     # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept
     if any(t.origin == "ai" for t in terms):
@@ -615,17 +620,15 @@ async def review_scope(
     return out
 
 
-async def _spot_check_line(
-    conn: AsyncConnection, case_id: uuid.UUID, version: focus.FocusVersion, language: str
-) -> str:
+async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str) -> str:
     """What the spot check of the not-matched pile says: not yet done, nothing to sample, the whole pile (it was no
     bigger than the sample) or a sample chosen at random. A check smaller than intended says so: the intended
     size counts entries on pages set aside, the pile read here does not."""
-    spot = await focus.spot_check_outcome(conn, case_id)
-    if not spot.done:
+    spot = await current_spot_check(conn, case_id)
+    if spot is None or not spot.done:
         return word(language, "scope_spot_none")
-    pile = (await focus.entry_bands(conn, case_id, version.version)).counts["none"]
-    meant = await focus.spot_check_intended(conn, case_id)
+    pile = await pile_in_sight(conn, case_id)
+    meant = min(spot.sample_size, await focus.spot_check_intended(conn, case_id))
     smaller = spot.drawn < meant
     aside = smaller and pile < meant  # fewer can be seen than the check was meant to cover: pages were set aside
     intended = counted(language, "entry", meant)
@@ -634,7 +637,7 @@ async def _spot_check_line(
             return word(language, "scope_spot_all_aside", intended=intended)
         return word(language, "scope_spot_none" if smaller else "scope_spot_nothing")
     # the whole pile: all that can be seen now, or all there was when a page was set aside after it was looked at
-    whole = spot.drawn == pile or (spot.drawn == meant and meant < focus.SPOT_CHECK_SAMPLE_SIZE)
+    whole = spot.drawn == pile or (spot.drawn == meant and meant < spot.sample_size)
     key = "scope_spot_short" if aside else "scope_spot_whole" if whole else "scope_spot"
     line = word(
         language,

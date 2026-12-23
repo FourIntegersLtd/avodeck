@@ -29,6 +29,7 @@ from app.core.contracts.citations import Citation, CitationProblem, citation_pro
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog
+from app.core.contracts.record_entries import entries_for_case
 from app.core.contracts.step_meters import answered_count
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
@@ -52,6 +53,7 @@ from app.features.report.assemble import (
     writing_sha,
 )
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
+from app.features.report.scope_facts import current_spot_check, pile_in_sight
 from app.features.report.words import months, word
 
 CORE = (
@@ -73,6 +75,7 @@ CORE = (
     "declaration_acknowledged",
     "age_consistent",
 )
+FOCUSED = ("core_read_in_full", "review_scope_stated", "spot_check_done")  # in `all_pages_read`'s place
 MAX_FIXES = 50
 
 _NUMERIC = re.compile(r"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-](\d{4}|\d{2}))\b")
@@ -330,11 +333,12 @@ async def scope_problems(
     reads: PageReadLog | None,
     version_id: uuid.UUID,
 ) -> bool:
-    """Whether the reading checks of the final check would fail now: for a focused review `review_scope_stated` (the
-    built appendix still says what the read log and the confirmed focus say) and `spot_check_done`, otherwise
-    `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no longer true."""
+    """Whether the reading checks of the final check would fail now: for a focused review `core_read_in_full`,
+    `review_scope_stated` (the built appendix still says what the read log and the confirmed focus say) and
+    `spot_check_done`, otherwise `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no
+    longer true."""
     i = await gather(conn, case_id, pack, crypto, reads, version_id)
-    keys = ("review_scope_stated", "spot_check_done") if i.focused else ("all_pages_read",)
+    keys = FOCUSED if i.focused else ("all_pages_read",)
     return any([(await CORE_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
 
 
@@ -503,7 +507,7 @@ async def _review_scope_stated(i: Inputs, r: Result) -> Result:
     a page read, a spot-check mark or a new focus version since the build means the report must be built again.
     It also keeps the unreadable-page and records-still-processing guards of `all_pages_read`."""
     stored = [p.text for p in i.paragraphs if p.section == REVIEW_SCOPE]
-    now = await review_scope(i.conn, i.case_id, i.reads, i.pack.language)
+    now = await review_scope(i.conn, i.case_id, i.reads, i.pack)
     fixes = [] if now is not None and stored == [p.text for p in now] else [fix("S16", "build")]
     # The page gate's other two guards stay (PV-15): a page that cannot be read and has no typing, and records that
     # are still being processed, block signing here as they do in `all_pages_read`.
@@ -513,18 +517,53 @@ async def _review_scope_stated(i: Inputs, r: Result) -> Result:
     return r.failing(fixes)
 
 
+async def _core_read_in_full(i: Inputs, r: Result) -> Result:
+    """Every must-read entry (decision 0048) is on a page the named expert has read, pages set aside left out. A
+    version sorted before the core was worked out, or one whose sort failed or is under way, never passes: what an
+    earlier sort left may not be the whole core. Two unread entries on one page are one place to go; `checked` and
+    `total` count entries."""
+    sort = await focus.scoring_status(i.conn, i.case_id)
+    if sort == "scoring":
+        r.code = "sorting"
+        return r.failing([fix("S07", "processing")])
+    if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
+        return _sort_again(r)
+    ids = {c.entry_id for c in await focus.core_entries(i.conn, i.case_id)}
+    core = [
+        e
+        for e in await entries_for_case(i.conn, i.case_id)
+        if e.id in ids and (page := i.states.get(e.page_id)) is not None and not page.set_aside
+    ]
+    read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
+    unread = sorted(e.page_no for e in core if e.page_id not in read)
+    return r.counted(len(core) - len(unread), "entry", len(core)).failing([fix("S09", no) for no in unread])
+
+
+def _sort_again(r: Result) -> Result:
+    """The version follows the old rules: the expert sets the period and confirms the issues again (decision 0048)."""
+    r.code = "sort_again_needed"
+    return r.failing([fix("issues", "confirm")])
+
+
 async def _spot_check_done(i: Inputs, r: Result) -> Result:
     """A sample of the records that did not match the issues was drawn for the current focus and the expert marked
-    every item in it. A draw below its intended size while entries that can be seen are still undrawn is not finished:
-    opening the spot check draws them (a draw short only because pages are set aside is finished, and the appendix
-    says so)."""
-    outcome = await focus.spot_check_outcome(i.conn, i.case_id)
-    done = outcome.done
-    if done and outcome.drawn < await focus.spot_check_intended(i.conn, i.case_id):
-        done = (await focus.entry_bands(i.conn, i.case_id)).counts["none"] <= outcome.drawn
-    return r.counted(outcome.relevant + outcome.not_relevant, "entry", outcome.drawn).failing(
-        [] if done else [fix("S09", "spot_check")]
-    )
+    every item in it. It covers `SPOT_CHECK_SAMPLE_SIZE` entries or all that can be seen (a draw short only because
+    pages are set aside is finished, and the appendix says so). A shorter one is not finished: opening the spot check
+    draws the rest, unless it was made under the old, smaller size, which is never topped up. Words found during the
+    check must be applied first: they make a new version, with a draw of its own (decision 0048)."""
+    spot = await current_spot_check(i.conn, i.case_id)
+    if spot is None:
+        return r.counted(0, "entry", 0).failing([fix("S09", "spot_check")])
+    r.counted(spot.relevant + spot.not_relevant, "entry", spot.drawn)
+    if spot.words_waiting:
+        r.code = "words_waiting"
+        return r.failing([fix("S09", "spot_check")])
+    enough = min(focus.SPOT_CHECK_SAMPLE_SIZE, await pile_in_sight(i.conn, i.case_id))
+    if spot.done and spot.drawn >= enough:
+        return r
+    if spot.sample_size < focus.SPOT_CHECK_SAMPLE_SIZE and spot.drawn >= spot.sample_size:
+        return _sort_again(r)
+    return r.failing([fix("S09", "spot_check")])
 
 
 async def _findings_decided(i: Inputs, r: Result) -> Result:
@@ -758,6 +797,7 @@ CORE_CHECKS: dict[str, Check] = {
     "facts_unchanged_since_cited": _facts_unchanged,
     "quotes_verbatim": _quotes_verbatim,
     "all_pages_read": _all_pages_read,
+    "core_read_in_full": _core_read_in_full,
     "review_scope_stated": _review_scope_stated,
     "spot_check_done": _spot_check_done,
     "findings_decided": _findings_decided,
@@ -782,13 +822,11 @@ PACK_CHECKS: dict[str, Check] = {
 
 
 def core_keys(focused: bool) -> list[str]:
-    """The core checks in order; with a confirmed focus the two review-scope checks stand in `all_pages_read`'s place
+    """The core checks in order; with a confirmed focus the focused-review checks stand in `all_pages_read`'s place
     (the expert reviews the records the issues point to, not every page)."""
     if not focused:
         return list(CORE)
-    return [
-        k for key in CORE for k in (("review_scope_stated", "spot_check_done") if key == "all_pages_read" else (key,))
-    ]
+    return [k for key in CORE for k in (FOCUSED if key == "all_pages_read" else (key,))]
 
 
 async def run_checks(i: Inputs) -> list[Result]:
