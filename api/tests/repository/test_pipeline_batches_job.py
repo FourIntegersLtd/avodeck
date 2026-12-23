@@ -276,7 +276,9 @@ async def test_the_anchor_is_the_latest_printed_date_when_the_sort_was_planned(
     storage: CaseFileStorage,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fixed = dt.date(2019, 5, 17)
+    # The anchor is the later of this stored date and what the waiting pages print, so the stand-in is later
+    # than every date in the subset.
+    fixed = dt.date(2026, 6, 30)
     asked: list[dt.date | None] = []
 
     async def latest(conn: Any, case_id: uuid.UUID) -> dt.date | None:
