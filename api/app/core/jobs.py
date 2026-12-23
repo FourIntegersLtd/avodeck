@@ -77,8 +77,8 @@ SweepHandler = Callable[[AsyncConnection], Awaitable[None]]
 DatabaseSweepHandler = Callable[["Database"], Awaitable[None]]
 
 # F5: pauses the worker resumes by itself, because the service comes back without anyone acting.
-RESUMABLE_PAUSES = frozenset({"service_busy", "model_unavailable"})
-# BG-06: the pause codes under which a queue row may start a `paused` job. The two above resume themselves; `resuming`
+RESUMABLE_PAUSES = frozenset({"service_busy", "model_unavailable", "key_service_unreachable"})
+# BG-06: the pause codes under which a queue row may start a `paused` job. The ones above resume themselves; `resuming`
 # is what the shutdown pause and every person-driven or support resume set (`app.resume_paused_job`,
 # `app.support_job_action`); `busy_processing` is the page-batch waiter the pipeline sweep hands back (it checks
 # again, and pauses again if the run is still busy). A job paused for anything else (`cost_guard`, `cancelled`)
