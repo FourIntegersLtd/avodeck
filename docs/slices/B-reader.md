@@ -151,3 +151,10 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 - [x] The cut uses the turn the expert saw (`turn` in the request, stored as `rotation`); an oversize or bomb picture is "nothing to cut from"; one PDFium lock (`app.core.pdf.PDFIUM_LOCK`) for the API process; the image route fails closed (404, F143); the tray refetches on focus and visibility; pictures are let go on leaving the case and on sign-out.
 - [ ] No `clips.changed` server-sent event: the case has no event stream yet.
 - [ ] Placing a clip in the report is slice F's.
+
+## UX audit fixes (2026-12-22, decisions 0041 to 0046)
+
+- Undo a check: `POST /cases/{id}/facts/{fact_id}/undo` (named expert, action `undo_check`). Refused once an opinion, citation, point or Points against flag rests on the fact. The log takes the action `undo` (migration 0237).
+- Bulk check: `POST /cases/{id}/pages/{n}/facts/check` (named expert, action `bulk_check`), only after the page is read.
+- Keys that save something are off until switched on under "Keyboard shortcuts"; the setting lasts for the visit.
+- The side panel is three tabs: On this page, My notes, My clips. A card says when the computer was not sure of the cited words (`unsure_words`, confidence below 0.6).
