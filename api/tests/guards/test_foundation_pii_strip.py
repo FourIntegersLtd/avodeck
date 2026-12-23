@@ -352,8 +352,9 @@ def test_named_houses_are_removed_in_any_case(library: PackLibrary, address: str
 
 def test_a_small_letter_drive_is_removed_only_when_anchored(library: PackLibrary) -> None:
     pack = merged(library, LAUNCH)
-    assert_gone(pii.strip("12 meadow drive, oxted RH8 0AA", pack=pack).text, "meadow drive")
-    assert pii.strip("12 meadow drive, oxted", pack=pack).text == "12 meadow drive, oxted"
+    written = "12 meadow drive, oxted"
+    assert_gone(pii.strip(f"{written} RH8 0AA", pack=pack).text, "meadow drive")
+    assert pii.strip(written, pack=pack).text == written
 
 
 @pytest.mark.parametrize(
@@ -396,7 +397,5 @@ def test_text_with_no_anchored_address_comes_through_unchanged(library: PackLibr
         ("Home address: Sunny Bank Cottage, asthma", "Home address: [ADDRESS_1], asthma"),
     ],
 )
-def test_an_anchored_address_loses_only_its_house_and_street(
-    library: PackLibrary, written: str, expected: str
-) -> None:
+def test_an_anchored_address_loses_only_its_house_and_street(library: PackLibrary, written: str, expected: str) -> None:
     assert pii.strip(written, pack=merged(library, LAUNCH)).text == expected

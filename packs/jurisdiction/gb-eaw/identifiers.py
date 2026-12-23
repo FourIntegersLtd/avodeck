@@ -1,4 +1,5 @@
 """Patient identifier recognisers for England and Wales (used by core/ai/pii.py)."""
+
 from __future__ import annotations
 
 import re
@@ -10,7 +11,10 @@ NHS_CANDIDATE = re.compile(rf"\b(\d{{3}}){_NOISE}(\d{{3}}){_NOISE}(\d{{4}})\b")
 # An address is removed only when anchored (R6-01): an address label before it, or a postcode after it, on the same
 # line. Only its flat, house number or name and street words are removed; the town and every other word stay.
 # Anything unanchored is left, as it may be clinical text. No part of a rule crosses a line break.
-_STREET_WORDS = "Street Road Lane Avenue Crescent Gardens Terrace Mews Parade St Rd Ave Close Drive Court Way Place Grove Square Park Row Walk".split()
+_STREET_WORDS = (
+    "Street Road Lane Avenue Crescent Gardens Terrace Mews Parade St Rd Ave Close Drive Court Way Place Grove "
+    "Square Park Row Walk"
+).split()
 # Ordinary words too ("close", "way"): a capital or all capitals, unless the whole street is in small letters.
 _STREET = f"(?:{'|'.join(_STREET_WORDS + [w.upper() for w in _STREET_WORDS])})"
 # A dose, unit, interval, month or title is never part of a street name ("48 HOURS CLOSE", "3 March Court").
@@ -66,9 +70,7 @@ LABELLED_ADDRESS = re.compile(
 )
 # Between an address and the postcode that anchors it: a few words at most (a town, a county), on one line and
 # within one sentence.
-_TO_POSTCODE = (
-    rf"(?=(?:[ \t,]+(?:St\.|[A-Za-z][A-Za-z'’\-]*)){{0,4}}[ \t,]+(?i:{UK_POSTCODE.pattern}))"
-)
+_TO_POSTCODE = rf"(?=(?:[ \t,]+(?:St\.|[A-Za-z][A-Za-z'’\-]*)){{0,4}}[ \t,]+(?i:{UK_POSTCODE.pattern}))"
 POSTCODED_ADDRESS = re.compile(
     rf"(?<![\w/.:\-'’])(?P<address>{_NUMBERED}|{_QUALIFIER}{_NAME}{_GAP}{_HOUSE}{_NEXT_STREET}){_TO_POSTCODE}"
 )
