@@ -1,6 +1,7 @@
 // S17 Final check: what failed with a "Fix it" way in, what passed, the tone warnings as places (never edits),
 // running the check, and the colleague spot-check (link once, the code by email).
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { delay } from "msw";
 import { describe, expect, test } from "vitest";
 import { humanise, t } from "../../foundation/i18n";
 import { apiError, http, json, server } from "../../test/api";
@@ -245,4 +246,32 @@ test("a part the build can find is not a tick: a missing one links to its sectio
   expect(boxes[0]).toHaveAccessibleName("The literature relied on");
   expect(within(card).getByRole("link", { name: "Write: A summary of the conclusions reached" })).toHaveAttribute("href", `/cases/${CASE_A}/report?item=summary`);
   expect(within(card).queryByText("The substance of the instructions")).toBeNull();
+});
+
+test("ticking court parts quickly keeps every tick and shows no error (N-043)", async () => {
+  const items = checklistItems("launch").slice(0, 3);
+  const fix = { screen: "S16", item: "final-check" };
+  serve("launch", { check: finalCheck({ passed: false, results: [checkResult({ key: "required_contents_present", source: "pack", text: "Every part the court asks for", outcome: "failed", count: 1, fix, fixes: [fix] })] }) });
+  // A server that behaves as the real one: a save from an older version is refused.
+  let saved = settingsOut();
+  server.use(
+    http.patch("/v1/cases/:caseId/report/settings", async ({ request }) => {
+      const body = (await request.json()) as { addressed: string[] };
+      if (request.headers.get("if-match") !== `"${saved.version}"`) return apiError(412, "stale");
+      saved = settingsOut({ addressed: body.addressed, version: saved.version + 1 });
+      const answer = saved;
+      await delay(50); // the next tick lands before this save's answer does
+      return json(answer);
+    }),
+  );
+  const { user } = renderAt(url);
+  const card = await screen.findByRole("listitem", { name: "Every part the court asks for" });
+  const boxes = await within(card).findAllByRole("checkbox");
+  await user.click(boxes[0]!);
+  await user.click(boxes[1]!);
+  await user.click(boxes[2]!);
+  await waitFor(() => expect(saved.addressed).toEqual(items.map((i) => i.key)));
+  for (const box of boxes.slice(0, 3)) expect(box).toBeChecked();
+  await act(() => delay(200));
+  expect(card.textContent).not.toMatch(/went wrong/i);
 });
