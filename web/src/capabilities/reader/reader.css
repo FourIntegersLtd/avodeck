@@ -422,3 +422,5 @@
   .rd-foot { padding-block: 0; }
   .rd-foot p { margin: 0; }
 }
+.rd-page-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; }
+.rd-page-links a { display: inline-flex; align-items: center; min-height: var(--button-min-height); }

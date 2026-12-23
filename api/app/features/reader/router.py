@@ -139,7 +139,8 @@ async def unreadable_pages(case_id: uuid.UUID, access: View, conn: DbConn) -> Un
         )
         for r in await repo.unreadable_pages(conn, case_id)
     ]
-    return UnreadableQueue(pages=pages, done=sum(p.done for p in pages), total=len(pages))
+    hard = await repo.hard_page_numbers(conn, case_id)
+    return UnreadableQueue(pages=pages, done=sum(p.done for p in pages), total=len(pages), hard_pages=hard)
 
 
 @router.get("/pages/{page_no}", response_model=PageDetail)

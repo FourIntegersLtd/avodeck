@@ -207,6 +207,9 @@ class UnreadableQueue(BaseModel):
     pages: list[UnreadablePage]
     done: int
     total: int
+    hard_pages: list[int] = Field(
+        default_factory=list, description="Pages that were read but hard to read, to be read carefully."
+    )
 
 
 class TranscriptionIn(BaseModel):
