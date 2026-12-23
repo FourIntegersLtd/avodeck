@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { http, json, server } from "../../test/api";
-import { inCase, overview, timeline } from "./testing";
+import { consultation, FACT_1, inCase, overview, timeline } from "./testing";
 
 function serve(body = timeline()) {
   const seen: URL[] = [];
@@ -33,4 +33,16 @@ describe("N-007 the chosen day can be cleared", () => {
     expect(field).toHaveValue("");
     await waitFor(() => expect(seen.at(-1)!.searchParams.get("as_seen_on")).toBeNull());
   });
+});
+
+test("N-009 an entry from someone else's records is not called what the clinician saw", async () => {
+  inCase("launch");
+  server.use(
+    http.get("/v1/cases/:caseId/consultations/:factId", () => json({ ...consultation(), own_record: false, seen_title: null, unseen_title: null })),
+    http.get("/v1/cases/:caseId/consultations/:factId/later-notes", () => json({ notes: [] })),
+  );
+  renderAt(`/cases/${CASE_A}/consultation/${FACT_1}`);
+  expect(await screen.findByRole("heading", { name: "What was in the record that day" })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /^As it stood on / })).toBeInTheDocument();
+  expect(screen.queryByText(/Seen on the day/)).not.toBeInTheDocument();
 });
