@@ -101,9 +101,10 @@ def page_schema(pack: MergedPack) -> dict[str, Any]:
             "if": {"properties": {"kind": {"const": kind["key"]}}},
             "then": {
                 "properties": {
+                    # not closed here: the base shape below already is, and another kind's field (a letter
+                    # given a clinician's name) must not throw the whole page away. `checked_fields` drops it.
                     "fields": {
                         "type": "object",
-                        "additionalProperties": False,
                         "properties": {
                             name: {"type": _FIELD_TYPES.get(str(t), ["string", "null"]), "maxLength": _SPAN}
                             for name, t in kind.get("fields", {}).items()
@@ -284,7 +285,8 @@ def checked_fields(
     resolved: dt.date | None,
     pack: MergedPack,
 ) -> dict[str, Any]:
-    """The fact's fields the page supports; any other is dropped, never stored as the model gave it (rule 2).
+    """The fact's fields the page supports; any other is dropped, never stored as the model gave it (rule 2),
+    as is a field its kind does not have.
 
     A text field is kept only when its words are found in the words the fact cites, or in the page's own words (a
     clinician's name printed on another line); text found nowhere on the page is dropped (`provenance.supported`). A
@@ -296,7 +298,10 @@ def checked_fields(
     cited = [w for w in word_ids if w in words]
     date_name = dates.date_field(pack, kind)
     out: dict[str, Any] = {}
+    own: Collection[str] = next((k.get("fields", {}) for k in pack.fact_kinds() if k["key"] == kind), {})
     for name, value in fields.items():
+        if name not in own:
+            continue
         if value is None or isinstance(value, bool):
             out[name] = value
         elif not isinstance(value, str) or not value.strip():
