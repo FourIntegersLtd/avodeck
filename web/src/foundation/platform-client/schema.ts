@@ -873,7 +873,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Piles */
+        /**
+         * List Piles
+         * @description One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.
+         */
         get: operations["list_piles_v1_cases__case_id__entries_get"];
         put?: never;
         post?: never;
@@ -1505,6 +1508,27 @@ export interface paths {
          * @description Set or change the period the expert reads in full (decision 0048). It waits for the next confirm, like a word.
          */
         put: operations["set_period_v1_cases__case_id__focus_period_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/searches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Searches
+         * @description How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.
+         *     A version confirmed before runs were recorded lists none, so nothing untrue is said of it.
+         */
+        get: operations["list_searches_v1_cases__case_id__focus_searches_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -8619,6 +8643,35 @@ export interface components {
              */
             start: string;
         };
+        /**
+         * FocusSearchOut
+         * @description How one search of the version went, in counts of entries. `not_finished`: nothing is recorded for it yet.
+         */
+        FocusSearchOut: {
+            /** Considered */
+            considered: number;
+            /** Not Covered */
+            not_covered: number;
+            /** Raised */
+            raised: number;
+            /**
+             * Route
+             * @enum {string}
+             */
+            route: "words" | "codes" | "meaning" | "rules" | "ai_read";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ran" | "partial" | "failed" | "off" | "not_finished";
+        };
+        /** FocusSearchesOut */
+        FocusSearchesOut: {
+            /** Focus Version */
+            focus_version: number | null;
+            /** Searches */
+            searches: components["schemas"]["FocusSearchOut"][];
+        };
         /** FocusSpotCheckOut */
         FocusSpotCheckOut: {
             /** Answered */
@@ -11501,6 +11554,16 @@ export interface components {
         };
         /** PileList */
         PileList: {
+            /**
+             * Core Read
+             * @default 0
+             */
+            core_read: number;
+            /**
+             * Core Total
+             * @default 0
+             */
+            core_total: number;
             /** Counts */
             counts: {
                 [key: string]: number;
@@ -17494,6 +17557,7 @@ export interface operations {
         parameters: {
             query?: {
                 pile?: ("match" | "possible" | "always" | "unreadable" | "none" | "unsorted") | null;
+                core?: boolean;
                 cursor?: number;
                 limit?: number;
             };
@@ -19247,6 +19311,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FocusPeriodOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_searches_v1_cases__case_id__focus_searches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusSearchesOut"];
                 };
             };
             /** @description Validation Error */

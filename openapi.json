@@ -7418,6 +7418,82 @@
         "title": "FocusPeriodOut",
         "type": "object"
       },
+      "FocusSearchOut": {
+        "description": "How one search of the version went, in counts of entries. `not_finished`: nothing is recorded for it yet.",
+        "properties": {
+          "considered": {
+            "title": "Considered",
+            "type": "integer"
+          },
+          "not_covered": {
+            "title": "Not Covered",
+            "type": "integer"
+          },
+          "raised": {
+            "title": "Raised",
+            "type": "integer"
+          },
+          "route": {
+            "enum": [
+              "words",
+              "codes",
+              "meaning",
+              "rules",
+              "ai_read"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ran",
+              "partial",
+              "failed",
+              "off",
+              "not_finished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route",
+          "status",
+          "considered",
+          "raised",
+          "not_covered"
+        ],
+        "title": "FocusSearchOut",
+        "type": "object"
+      },
+      "FocusSearchesOut": {
+        "properties": {
+          "focus_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Version"
+          },
+          "searches": {
+            "items": {
+              "$ref": "#/components/schemas/FocusSearchOut"
+            },
+            "title": "Searches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "focus_version",
+          "searches"
+        ],
+        "title": "FocusSearchesOut",
+        "type": "object"
+      },
       "FocusSpotCheckOut": {
         "properties": {
           "answered": {
@@ -15184,6 +15260,16 @@
       },
       "PileList": {
         "properties": {
+          "core_read": {
+            "default": 0,
+            "title": "Core Read",
+            "type": "integer"
+          },
+          "core_total": {
+            "default": 0,
+            "title": "Core Total",
+            "type": "integer"
+          },
           "counts": {
             "additionalProperties": {
               "type": "integer"
@@ -28501,6 +28587,7 @@
     },
     "/v1/cases/{case_id}/entries": {
       "get": {
+        "description": "One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.",
         "operationId": "list_piles_v1_cases__case_id__entries_get",
         "parameters": [
           {
@@ -28535,6 +28622,16 @@
                 }
               ],
               "title": "Pile"
+            }
+          },
+          {
+            "in": "query",
+            "name": "core",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Core",
+              "type": "boolean"
             }
           },
           {
@@ -31236,6 +31333,60 @@
         "summary": "Set Period",
         "tags": [
           "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/searches": {
+      "get": {
+        "description": "How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.\nA version confirmed before runs were recorded lists none, so nothing untrue is said of it.",
+        "operationId": "list_searches_v1_cases__case_id__focus_searches_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusSearchesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "List Searches",
+        "tags": [
+          "reader"
         ]
       }
     },
