@@ -102,7 +102,7 @@ area that already has rows; fix the rows.
 - **U-010** · WRONG · fixed `58b3922a`, `069fb4eb` · Header shows "close.status.draft" and "Clin neg breach". `C/close/words.ts:14`, `W/foundation/lib/caseFrame.ts:31`
 - **U-012** · WRONG · fixed `e0f22492` · "Make the trial pack" does nothing and gives no reason. `F/trial/routes_pack.py:213`, `C/trial/TrialPack.tsx`
 - **U-042** · ROUGH · fixed `ba3389d3`, `069fb4eb` · In "Pause deletion" the first choice sits beside "Why?". `W/foundation/ui/styles.css:244`, `C/close/close.css:2`
-- **U-056** · WRONG · partly fixed `d7394663`, `766d1a5e` (re-audit 23 Dec: "Put on hold" not pressed; court actions open before a report, see N-046) · Before a report is sent: an experts' discussion is accepted, the supplementary report gives a generic error, "Put on hold" acts on one click. `F/trial/routes_meetings.py:295`, `C/after-serving/Addendum.tsx:16`, `C/after-serving/CourtOrders.tsx:167`
+- **U-056** · WRONG · partly fixed `d7394663`, `766d1a5e`, `e5692130` (an experts' discussion is still accepted before a report is served, trial) · Before a report is sent: an experts' discussion is accepted, the supplementary report gives a generic error, "Put on hold" acts on one click. `F/trial/routes_meetings.py:295`, `C/after-serving/Addendum.tsx:16`, `C/after-serving/CourtOrders.tsx:167`
 - **U-076** · ROUGH · open, was fixed `d9d11d46`, `766d1a5e` (re-audit 23 Dec: ten Court tabs on the close and court-orders screens of an unsent or empty case, see N-046) · Ten Court tabs before a report exists; "Add the file first" with no link; capitals and a fourth choice style. `W/foundation/ui/CaseHeader.tsx:63`, `C/after-serving/Questions.tsx:334`
 
 ## 9. Shell, Today, account, across screens (foundation, slice O)
@@ -150,7 +150,7 @@ Fixed: both passes' copy tables (build text, jargon, vague, machine-sounding), b
 - **R-11** · ROUGH · fixed `64fdce4b`, `cc2f5db9` · Link suggestions ran only from a button; they now run when questions are confirmed and when a fact is checked.
 - **R-12** · ROUGH · open · A case opened with no readable pages sends no email, though Preparing says "we'll email you". Needs new message wording (foundation and pipeline).
 - **R-13** · ROUGH · open · Quality review leftovers: reader and write each hold a copy of the "which question, which side" picker; two "today" helpers; no shared currency-name helper.
-- **R-14** · ROUGH · open · The report build lock covers slice F builds only, not the supplementary report's rows (slice G).
+- **R-14** · ROUGH · fixed `e5692130` · The report build lock covers slice F builds only, not the supplementary report's rows (slice G).
 - **R-15** · WRONG · open · already on `main`, not caused by this branch · An organisation owner or admin who is not on the case can get "Something went wrong" downloading a sent invoice: they may record payment but cannot read the case key. The fix widens `case_keys` access, so it needs a decision and a review. `supabase/migrations/0006_foundation_ai_and_keys.sql:52`, `F/report/routes_invoices.py`
 - **R-16** · ROUGH · fixed `4e067602` · caused by `ae41c27d` · A new pack vocabulary word changed every recorded letter request in setup's tests; re-recorded.
 
@@ -226,7 +226,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-036** · ROUGH · open · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
 - **N-037** · ROUGH · fixed `84ad58cc` · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
 - **N-045** · ROUGH · open · "Download PDF" replaces Avodeck in the same tab, titled "(anonymous)"; "Download Word" gives no sign. Slice F.
-- **N-046** · ROUGH · open · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
+- **N-046** · ROUGH · partly fixed `e5692130` (questions, new records, the other expert's report and changes now say nothing has been served and offer no action; court orders, hearings, hold and withdraw stay open on purpose, as directions come first; left: the tab strip, foundation; unserved states on the close and trial screens) · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
 - **N-047** · ROUGH · partly fixed `68eb0124`, `515ada0c` (reader and timeline done; the report screen is left) · An empty case: reader "We couldn't load this", timeline "Nothing matches", report with 14 sections to do; each should say "Add the records first". Slices B, D, F.
 - **N-048** · ROUGH · open · At 390 wide the header, step bar and tabs take 430 to 615 px of 699. Foundation.
 - **N-049** · ROUGH · open · Help is one form with no guidance, phone number or links to terms and privacy. Foundation.
@@ -250,7 +250,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-13** · ROUGH · open · Report: editor buttons in the paper's serif; no hint per section; the chronology prints the date twice; "[p.31]" on an opinion sentence; paragraph numbers begin mid-section. Slice F.
 - **A-14** · ROUGH · open · "Ages agree with the date of birth: We couldn't check this yet" never resolves; buttons behind the code box turn into links. Slice F.
 - **A-15** · ROUGH · open · Time shown "0 h 17 m" after about 25 minutes. Slice F.
-- **A-16** · ROUGH · open · Court actions open on a case with no report. See N-046.
+- **A-16** · ROUGH · closed (decided 23 Dec: court orders and hearings stay open before a report because directions come first; the rest is refused, `e5692130`) · Court actions open on a case with no report. See N-046.
 - **A-17** · ROUGH · fixed `375b90b6` · Case home: "Where you are" looks like radio buttons; a red "Remove" beside "Open". Slice A.
 - **A-18** · ROUGH · open · Account: no gap between "Send the links" and "Cancel"; "Start a team" for a practice of one. Foundation, slice O.
 - **A-19** · ROUGH · open · Messages: 26 px links; "Mark as read" touches the card edge. Foundation.
@@ -299,3 +299,4 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 | 23 Dec 2026 | Review fixes from report, setup and foundation; shared pieces for dates, email, page links and notes. The server tests for the review fixes have not had a full green run (shared test database, no local sign-in service) | N-002, N-003, N-038, N-044, R2-01, R2-04, R2-05, R2-13, R2-14 fixed; N-039, R2-02, R2-03 partly | `bb5ba876` |
 | 23 Dec 2026 | Caused by `c1b7074d`: after-serving tests that serve by email with no instructing party now fail; sent to the after-serving owner as a test-setup repair | R2-04 follow-up | open |
 | 23 Dec 2026 | Bundle step batch: sent note kept, old dates put right (migration 0152), one ready notice (0153), case home. The client types need regenerating for the opened request | R2-06, N-005, N-030, N-051, A-17 fixed; A-06, N-033, R2-09, R2-10, R2-12 partly | `b835cc14` |
+| 23 Dec 2026 | After serving: test setup repaired after the sign fix (`bfdc4166`), nothing-served states, build lock shared with the supplementary report. Route tests not run locally | R-14 fixed; A-16 closed; N-046, U-056 partly | `e5692130` |
