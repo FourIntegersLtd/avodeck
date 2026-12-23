@@ -370,7 +370,8 @@ describe("the review-scope appendix (decision 0039)", () => {
     for (const line of lines) expect(await screen.findByText(line)).toBeInTheDocument();
     const shown = lines.map((line) => document.body.textContent!.indexOf(line));
     expect(shown).toEqual([...shown].sort((a, b) => a - b));
-    expect(document.body.textContent).not.toMatch(CLAIMS);
+    // The paper only: the page viewer beside it shows its zoom as "100%".
+    expect(screen.getByRole("region", { name: M["report.report.paper"]! }).textContent).not.toMatch(CLAIMS);
   });
 
   test("none of this slice's words claims how well the sorting works", () => {
