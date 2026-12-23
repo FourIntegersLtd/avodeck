@@ -16,6 +16,7 @@ import pytest
 import app.main  # noqa: F401 - every slice registers its entry points (the answered count is slice E's)
 from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
+from app.core.auth.access import check_case_access
 from app.core.db import Database
 from app.core.errors import ApiError
 from app.core.jobs import JobContext
@@ -109,7 +110,8 @@ class Case:
 
     async def latest(self, person: uuid.UUID | None = None) -> Any:
         async with self.api_db.request(scope_for(person or self.world.expert)) as conn:
-            return await latest_final_check(self.world.case, None, conn, CRYPTO, self.pack)
+            access = await check_case_access(conn, self.world.case, "case.view_content")
+            return await latest_final_check(self.world.case, access, conn, CRYPTO, self.pack)
 
     async def sign(self) -> Any:
         async with self.api_db.request(scope_for(self.world.expert)) as conn:
@@ -173,3 +175,23 @@ async def test_the_title_page_and_signature_block_carry_the_same_name(
     assert word(ready.pack.language, "title_expert", name="Zed Quill") in lines
     assert "Zed Quill" in lines, "the signature block"
     assert not [line for line in lines if "Test Person" in line]
+
+
+# R4-02: writing changed after the check is not what was checked ------------------------------------------------
+
+
+@pytest.mark.parametrize("table", ["opinions", "report_section_texts"])
+async def test_writing_changed_after_the_check_refuses_signing_and_is_not_current(ready: Case, table: str) -> None:
+    ready.admin.execute(
+        f"update app.{table} set updated_at = now() + interval '1 second' where case_id = %s",  # noqa: S608
+        (ready.world.case,),
+    )
+    assert await ready.refused() == "final_check_needed"
+    run = await ready.latest()
+    assert run.current is False and run.ready is False
+
+
+async def test_an_unchanged_case_reads_as_current_to_everyone_who_may_see_it(ready: Case) -> None:
+    w = ready.world
+    for person in (w.expert, w.co_expert, w.assistant, w.viewer):
+        assert (await ready.latest(person)).current is True, person
