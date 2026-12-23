@@ -10,7 +10,8 @@ import { renderAt } from "../../test/render";
 test("a due date on Your cases says the year", async () => {
   signedIn({ today: today({ cases: [caseCard({ case_id: CASE_A, label: "Mrs A", due_date: "2027-02-19" })] }) });
   renderAt("/cases");
-  expect(await screen.findByText("19 Feb")).toBeInTheDocument();
+  expect(await screen.findByText("19 Feb 2027")).toBeInTheDocument();
+  // And the year is on the screen itself, under the day.
   expect(screen.getByText("2027")).toBeInTheDocument();
 });
 
