@@ -20,6 +20,7 @@ async def answer_group(
     group: Sequence[Page],
     ask: Callable[[Sequence[Page]], Awaitable[Mapping[str, Any] | None]],
     refused: Callable[[Page, Mapping[str, Any]], bool],
+    answered: dict[int, Mapping[str, Any]] | None = None,
 ) -> dict[int, Mapping[str, Any]]:
     """The answers for the group's pages, by page number.
 
@@ -31,7 +32,11 @@ async def answer_group(
     An answer cut off at the output cap (`OutputTruncated`) is never asked again whole: it counts as no answer,
     so the group is split in half and each half asked; a page cut off on its own is given up (the caller has
     already tried a wider cap).
+
+    Every page answered is also put in `answered` as it arrives, so the caller still has them when a later ask
+    raises (a pause).
     """
+    answered = {} if answered is None else answered
     found: dict[int, Mapping[str, Any]] = {}
     for _ in range(2):
         try:
@@ -44,12 +49,14 @@ async def answer_group(
         if not got and found:
             break  # an empty second answer does not undo the pages the first one gave
         found = got
+        answered.update(got)
         if not found and len(group) > 1:
             half = len(group) // 2
-            return {**await answer_group(group[:half], ask, refused), **await answer_group(group[half:], ask, refused)}
+            first = await answer_group(group[:half], ask, refused, answered)
+            return {**first, **await answer_group(group[half:], ask, refused, answered)}
         if raw is not None and all(page[1] in found and not refused(page, found[page[1]]) for page in group):
             break
     left_out = [page for page in group if page[1] not in found]
     if left_out and len(group) > 1:
-        found = {**found, **await answer_group(left_out, ask, refused)}
+        found = {**found, **await answer_group(left_out, ask, refused, answered)}
     return found

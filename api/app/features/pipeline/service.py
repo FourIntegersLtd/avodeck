@@ -614,6 +614,9 @@ async def bounded[T](
 ) -> None:
     """Run `work` on every item, at most `limit` at once; the first error stops the rest.
 
+    A pause (`ProcessingPaused`) is not cut short: no new item starts, items already running finish (their model
+    calls are already paid for), then the pause is raised.
+
     With `stop`, it is asked before each item starts: once it says yes, no new item starts, items
     already running finish, and the job pauses with reason `cancelled`.
 
@@ -622,27 +625,36 @@ async def bounded[T](
     """
     gate = asyncio.Semaphore(limit)
     stopped = False
+    paused: ProcessingPaused | None = None
     run = steplog.current() if label is not None else None
 
+    async def run_one(item: T) -> None:
+        if run is None or label is None:
+            await work(item)
+            return
+        started = time.perf_counter()
+        try:
+            await work(item)
+        except Exception as exc:
+            page = label(item)
+            if not run.has_failed(page):
+                outcome = "paused" if isinstance(exc, ProcessingPaused) else "failed"
+                run.page_failed(page, exc, outcome, (time.perf_counter() - started) * 1000)
+            raise
+        run.page_ok(label(item), (time.perf_counter() - started) * 1000)
+
     async def one(item: T) -> None:
-        nonlocal stopped
+        nonlocal stopped, paused
         async with gate:
+            if paused is not None:
+                return
             if stopped or (stop is not None and await stop()):
                 stopped = True
                 return
-            if run is None or label is None:
-                await work(item)
-                return
-            started = time.perf_counter()
             try:
-                await work(item)
-            except Exception as exc:
-                page = label(item)
-                if not run.has_failed(page):
-                    outcome = "paused" if isinstance(exc, ProcessingPaused) else "failed"
-                    run.page_failed(page, exc, outcome, (time.perf_counter() - started) * 1000)
-                raise
-            run.page_ok(label(item), (time.perf_counter() - started) * 1000)
+                await run_one(item)
+            except ProcessingPaused as exc:
+                paused = paused or exc
 
     tasks = [asyncio.create_task(one(item)) for item in items]
     try:
@@ -652,6 +664,8 @@ async def bounded[T](
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+    if paused is not None:
+        raise paused
     if stopped:
         raise ProcessingPaused("cancelled")
 
@@ -1120,8 +1134,9 @@ async def _page_words(
     return [
         (
             w.word_id,
-            (await services.crypto.decrypt(conn, case_id, w.sealed, purpose=paths.word_purpose(page_id, w.word_id)))
-            .decode(),
+            (
+                await services.crypto.decrypt(conn, case_id, w.sealed, purpose=paths.word_purpose(page_id, w.word_id))
+            ).decode(),
         )
         for w in await repo.words_of(conn, page_id)
         if not w.struck
@@ -1226,6 +1241,17 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     entry_floor = services.kit.settings.entry_coverage_floor
     batches = [waiting[i : i + size] for i in range(0, len(waiting), size)]
     done = 0
+    paused: ProcessingPaused | None = None  # the first pause any batch met: no call is started after it
+
+    async def ask(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        nonlocal paused
+        if paused is not None:
+            raise paused
+        try:
+            return await _ask(*args, **kwargs)
+        except ProcessingPaused as exc:
+            paused = exc
+            raise
 
     async def one_batch(batch: Sequence[tuple[uuid.UUID, int]]) -> None:
         with steplog.batch_usage([page_no for _, page_no in batch]) as usage:
@@ -1243,7 +1269,12 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         answers: dict[int, Mapping[str, Any]] = {}
         asked = False
 
-        async def ask_pages(group: Sequence[tuple[uuid.UUID, int]]) -> dict[int, Mapping[str, Any]]:
+        def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
+            return bool(extract.sort_facts(answer, loaded[page[0]].texts, loaded[page[0]].struck).refused)
+
+        async def ask_pages(
+            group: Sequence[tuple[uuid.UUID, int]], answered: dict[int, Mapping[str, Any]]
+        ) -> dict[int, Mapping[str, Any]]:
             """One call for the group, asked twice if a page failed provenance. A group with no usable answer
             at all (cut off at the output limit) is split in half and each half asked again, down to single
             pages, so one oversized answer never costs the pages their extraction."""
@@ -1273,7 +1304,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
 
                 async def on_bedrock(sub: Sequence[tuple[uuid.UUID, int]]) -> Mapping[str, Any] | None:
                     usage.asked(len(sub))
-                    return await _ask(
+                    return await ask(
                         ctx, services, bedrock_task, pack, who, text_of(sub), subject_of(sub), "bedrock",
                         cut_off_raises=True,
                     )  # fmt: skip
@@ -1281,7 +1312,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 found: dict[int, Mapping[str, Any]] = {}
                 size_ = max(1, fits)
                 for i in range(0, len(part), size_):
-                    found.update(await answer_group(part[i : i + size_], on_bedrock, refused))
+                    found.update(await answer_group(part[i : i + size_], on_bedrock, refused, answered))
                 return {"pages": list(found.values())} if found else None
 
             async def ask_group(part: Sequence[tuple[uuid.UUID, int]]) -> Mapping[str, Any] | None:
@@ -1289,28 +1320,35 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 text, part_subject = text_of(part), subject_of(part)
                 try:
                     try:
-                        return await _ask(ctx, services, task, pack, who, text, part_subject, None, cut_off_raises=True)
+                        return await ask(ctx, services, task, pack, who, text, part_subject, None, cut_off_raises=True)
                     except OutputTruncated:
                         # A page cut off on its own is asked once with the provider's wider cap (and, if it is
                         # still cut off, given up by `answer_group`); a group is split by `answer_group`.
                         wider = limits.widest_output_tokens
                         if len(part) > 1 or wider <= task.max_tokens:
                             raise
-                        return await _ask(
+                        return await ask(
                             ctx, services, replace(task, max_tokens=wider), pack, who, text, part_subject, None,
                             cut_off_raises=True,
                         )  # fmt: skip
                 except TooLargeForFallback as too_large:
                     return await ask_bedrock(part, too_large.pages_per_call)
 
-            def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
-                return bool(extract.sort_facts(answer, loaded[page[0]].texts, loaded[page[0]].struck).refused)
+            return await answer_group(group, ask_group, refused, answered)
 
-            return await answer_group(group, ask_group, refused)
-
+        unanswered: set[uuid.UUID] = set()  # pages a pause left without a complete answer: read again later
         if askable:
             asked = True
-            answers = await ask_pages(askable)
+            answered: dict[int, Mapping[str, Any]] = {}
+            try:
+                answers = await ask_pages(askable, answered)
+            except ProcessingPaused:
+                answers = {
+                    no: answered[no]
+                    for page_id, no in askable
+                    if no in answered and not refused((page_id, no), answered[no])
+                }
+                unanswered = {page_id for page_id, no in askable if no not in answers}
 
         async def finish_page(item: tuple[uuid.UUID, int]) -> None:
             nonlocal done
@@ -1368,8 +1406,11 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             )
             if reason in ("no_facts", "low_coverage") or thin_entries:  # little to show: ask once more, on its own
                 again_text = extract.batch_text([(page_no, loaded_page.text)])
-                async with second_asks:
-                    again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                try:
+                    async with second_asks:
+                        again_raw = await ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                except ProcessingPaused:
+                    return  # the second ask is still owed: the page is left to be read again
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
                     again_result = extract.sort_facts(again, texts, struck)
@@ -1436,9 +1477,11 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             done += 1
 
         # Pages with little to show are asked again alongside each other; their writes still go one at a time.
-        await bounded(list(batch), finish_page, _width(CONCURRENCY))
+        await bounded([item for item in batch if item[0] not in unanswered], finish_page, _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
         await _report_batch(ctx, scope, done, len(waiting))
+        if paused is not None:
+            raise paused
 
     second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
     writes = asyncio.Lock()
