@@ -1,11 +1,11 @@
 import { matchRoutes, Navigate, type RouteObject } from "react-router-dom";
 import { setRoutePrefetcher } from "../foundation/lib/routePrefetch";
-import { Loading } from "../foundation/ui";
 import { ConfirmEmail } from "./auth/ConfirmEmail";
 import { ResetPassword } from "./auth/ResetPassword";
 import { SignIn } from "./auth/SignIn";
 import { capabilityCaseRoutes, capabilityOfflineRoutes, capabilityRoutes } from "./capabilityRoutes";
 import { CaseLayout } from "./CaseLayout";
+import { LoadingPage } from "./LoadingPage";
 import { NotFound } from "./NotFound";
 import { RequireSession } from "./RequireSession";
 import { RouteError } from "./RouteError";
@@ -16,7 +16,7 @@ export const routes: RouteObject[] = [
     path: "/",
     element: <Root />,
     errorElement: <RouteError />,
-    hydrateFallbackElement: <Loading />,
+    hydrateFallbackElement: <LoadingPage />,
     children: [
       { index: true, element: <Navigate to="/today" replace /> },
       { path: "sign-in", element: <SignIn /> },

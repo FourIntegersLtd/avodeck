@@ -254,6 +254,17 @@ export function CaseHeader({
         </ul>
       </nav>
     );
+  // The rest of the app, which the case bar would otherwise hide.
+  const help = screenPath("help");
+  const places = (
+    <nav aria-label={t("ui.case_header.places")} className="av-case-bar__places">
+      <ul>
+        <li><Link className="av-text-link" to="/today">{t("app.nav.today")}</Link></li>
+        <li><Link className="av-text-link" to="/messages">{t("app.nav.messages")}</Link></li>
+        {help && <li><Link className="av-text-link" to={help}>{t("app.nav.help")}</Link></li>}
+      </ul>
+    </nav>
+  );
   if (!bar) {
     return (
       <div className="av-case-header">
@@ -282,11 +293,12 @@ export function CaseHeader({
           {!compact && subtitle && <span className="av-case-bar__sub">{subtitle}</span>}
         </div>
         {!compact && pills}
-        {compact && pills && (
+        {compact && (
           <button ref={stepsButton} type="button" className="av-case-bar__toggle" aria-expanded={open} aria-controls={panelId} onClick={() => setOpenFor(open ? null : place)}>
             {t("ui.case_header.steps_toggle")}
           </button>
         )}
+        {!compact && places}
         {actions && actions.length > 0 && caseId ? (
           <AvatarMenu person={person} settingsTo={`/cases/${caseId}/team`} />
         ) : (
@@ -304,6 +316,7 @@ export function CaseHeader({
         <div id={panelId} className="av-case-bar__panel" onClick={(e) => (e.target as Element).closest("a") && setOpenFor(null)}>
           {pills}
           {row}
+          {places}
         </div>
       )}
     </>

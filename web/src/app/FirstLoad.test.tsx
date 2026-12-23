@@ -8,7 +8,7 @@ test("a full load shows the brand header above the loading words", async () => {
   signedIn();
   server.use(http.get("/v1/me", () => new Promise<never>(() => {})));
   renderAt("/today");
-  const banner = await screen.findByRole("banner");
-  expect(within(banner).getByText("Avodeck")).toBeInTheDocument();
+  const head = await screen.findByTestId("loading-head");
+  expect(within(head).getByText("Avodeck")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
 });
