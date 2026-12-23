@@ -7,16 +7,13 @@ UK_POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b", re.I)
 # OCR leaves stray marks between the groups ("999.447 1015", "999 .447 1015", "999:447 1015"): up to two of them.
 _NOISE = r"[\s.:·-]{0,2}"
 NHS_CANDIDATE = re.compile(rf"\b(\d{{3}}){_NOISE}(\d{{3}}){_NOISE}(\d{{4}})\b")
-# A street address: an optional flat, a house number, up to four name words and a street word, then the town
-# when a postcode follows. The number, name and street word stay on one line. A dose, unit, interval, month or
-# title is never part of a street name ("48 HOURS CLOSE", "3 March Court", "14 Dr Peter Lane"): a rare address
-# shape is left to the postcode rule rather than eating clinical text.
-# Street words that are ordinary words too ("close", "way") need a capital; the others are taken in any case.
-_PLAIN_STREET = "Street Road Lane Avenue Crescent Gardens Terrace Mews Parade".split()
-_OTHER_STREET = "St Rd Ave Close Drive Court Way Place Grove Square Park Row Walk".split()
-_STREET = (
-    f"(?:(?i:{'|'.join(_PLAIN_STREET)})|{'|'.join(_OTHER_STREET + [w.upper() for w in _OTHER_STREET])})"
-)
+# An address is removed only when anchored (R6-01): an address label before it, or a postcode after it, on the same
+# line. Only its flat, house number or name and street words are removed; the town and every other word stay.
+# Anything unanchored is left, as it may be clinical text. No part of a rule crosses a line break.
+_STREET_WORDS = "Street Road Lane Avenue Crescent Gardens Terrace Mews Parade St Rd Ave Close Drive Court Way Place Grove Square Park Row Walk".split()
+# Ordinary words too ("close", "way"): a capital or all capitals, unless the whole street is in small letters.
+_STREET = f"(?:{'|'.join(_STREET_WORDS + [w.upper() for w in _STREET_WORDS])})"
+# A dose, unit, interval, month or title is never part of a street name ("48 HOURS CLOSE", "3 March Court").
 _NOT_NAME = (
     "January February March April May June July August September October November December "
     "Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Dr Mr Mrs Ms Miss Prof "
@@ -26,7 +23,7 @@ _NOT_NAME = (
     "month months year years yr yrs time times daily weekly monthly nightly"
 ).split()
 _SMALL_WORDS = (
-    "a an and at by down for from her his in into is my no of off on or out per same side their to up was with"
+    "a an and at by down for from her his in into is my no of off on or out per same side their to up was with the"
 ).split()
 
 
@@ -37,46 +34,43 @@ def _not(words: list[str]) -> str:
 _GAP = r"[^\S\n]+"  # spaces on one line
 _TAIL = r"(?:['’\-][A-Za-z]+)*\.?"
 _WORD = rf"{_not(_NOT_NAME + _SMALL_WORDS)}[A-Z][A-Za-z]*{_TAIL}"
-# All in small letters ("12 high street"): one or two words before a plain street word.
-_SMALL_WORD = rf"{_not(_NOT_NAME + _SMALL_WORDS + ['the'])}[a-z]+{_TAIL}"
+_SMALL_WORD = rf"{_not(_NOT_NAME + _SMALL_WORDS)}[a-z]+{_TAIL}"
 _NUMBER = r"\d{1,4}[A-Za-z]?"
-STREET_ADDRESS = re.compile(
-    r"(?<![\w/.:\-])"
-    r"(?:(?i:Flat|Apartment|Apt|Unit)[^\S\n]+\w{1,4}[^\S\n]*,?[^\S\n]*)?"
-    rf"(?!(?:19|20)\d\d\b){_NUMBER}(?:[^\S\n]?[-–][^\S\n]?{_NUMBER})?[^\S\n]*,?{_GAP}"
-    rf"(?:(?:(?:{_WORD}{_GAP}){{1,4}}{_STREET}"
-    rf"|(?:{_SMALL_WORD}{_GAP}){{1,2}}(?i:{'|'.join(_PLAIN_STREET)}))\b"
+_FLAT = r"(?:(?i:Flat|Apartment|Apt|Unit)[^\S\n]+\w{1,4}[^\S\n]*,?[^\S\n]*)?"
+_NUMBERED = (
+    rf"{_FLAT}(?!(?:19|20)\d\d\b){_NUMBER}(?:[^\S\n]?[-–][^\S\n]?{_NUMBER})?[^\S\n]*,?{_GAP}"
+    rf"(?:(?:{_WORD}{_GAP}){{1,4}}{_STREET}\b"
+    # all in small letters ("12 high street"); a syringe drive is not a street
+    rf"|(?:(?!syringe\b){_SMALL_WORD}{_GAP}){{1,2}}(?i:{'|'.join(_STREET_WORDS)})\b"
     rf"|(?:(?i:The){_GAP})?(?i:Broadway)\b)"  # a street whose name is the whole of it
-    rf"(?:(?:[,\s]+{_WORD}){{1,4}}(?=[,\s]+(?i:{UK_POSTCODE.pattern})))?"
 )
-# All in small letters before "close" or "way", which are ordinary words too ("2 wounds healing close, no
-# infection"): only after words that say an address follows, or where a postcode ends it.
-_SMALL_STREET = rf"{_NUMBER}{_GAP}(?:{_SMALL_WORD}{_GAP}){{1,2}}(?:close|way)\b"
-_AFTER_TOWN = rf"(?=(?:[,\s]+[A-Za-z]+){{0,2}}[,\s]+(?i:{UK_POSTCODE.pattern}))"
-SMALL_CLOSE_OR_WAY = re.compile(
-    rf"(?:(?i:\b(?:(?:lives?|living|resides?|residing)\s+at|address|home)\b[ \t]*:?)[ \t]*(?P<cued>{_SMALL_STREET})"
-    rf"|(?<![\w/.:\-])(?P<posted>{_SMALL_STREET}){_AFTER_TOWN})"
-)
-# "12 meadow drive, oxted": a town ends the line or sentence. A syringe drive is not one.
-SMALL_DRIVE = re.compile(
-    rf"(?<![\w/.:\-]){_NUMBER}{_GAP}(?:(?!syringe\b){_SMALL_WORD}{_GAP}){{1,2}}drive\b"
-    rf"(?=[^\S\n]*,[^\S\n]*[a-z]+[^\S\n]*(?:[.\n]|$))"
-)
-# A house with a name and no number, in any case: only when a street or a postcode follows ("Rose Cottage,
-# Mill Lane"). The name is one word, with "the", "old" and the like before it: anything further back is left, as
-# it may be an allergy or a drug (R5-01), so the first word of a longer house name stays.
+# A house with a name and no number ("Rose Cottage"), then the street after it on the same line.
 _HOUSE = r"(?i:Cottages?|House|Farm|Lodge|Villa|Barn|Bungalow|Rectory|Vicarage)\b"
 _QUALIFIER = rf"(?:(?i:the|old|little|upper|lower){_GAP})*"
 _NAME = rf"(?:{_WORD}|{_SMALL_WORD})(?<!\.)"
-_STREET_NEXT = (
-    rf"(?:{_NUMBER}[^\S\n]*,?{_GAP})?"
-    rf"(?:(?:{_WORD}{_GAP}){{1,3}}{_STREET}\b"
-    rf"|(?:{_SMALL_WORD}{_GAP}){{1,3}}(?i:{'|'.join(_PLAIN_STREET)})\b)"
+_NEXT_STREET = (
+    rf"(?:[^\S\n]*,[^\S\n]*(?:{_NUMBERED}"
+    rf"|(?:{_WORD}{_GAP}){{1,3}}{_STREET}\b"
+    rf"|(?:{_SMALL_WORD}{_GAP}){{1,3}}(?i:{'|'.join(_STREET_WORDS)})\b))?"
 )
-NAMED_HOUSE = re.compile(
-    rf"(?<![\w'’\-]){_QUALIFIER}{_NAME}{_GAP}{_HOUSE}"
-    rf"(?:(?:[,\n][^\S\n]*[A-Za-z]+){{0,2}}(?=[,\s]+(?i:{UK_POSTCODE.pattern}))"
-    rf"|[,\n][^\S\n]*{_STREET_NEXT})"
+# A label says an address follows, so a house name may be up to three words. A postcode says less: one word only,
+# as anything further back may be an allergy or a drug (R5-01).
+_LABEL = (
+    r"(?<![\w'’])(?:(?i:(?:lives?|living|resides?|residing)[ \t]+at)\b[ \t]*:?"
+    r"|(?i:address)[ \t]*:"
+    r"|(?:Address|ADDRESS)\b"  # "to address 3 ulcers" is not a label
+    r"|(?i:(?:home|postal|current|new|her|his|their)[ \t]+address)\b(?:[ \t]+(?:is|of)\b)?[ \t]*:?)[ \t]*"
+)
+LABELLED_ADDRESS = re.compile(
+    rf"{_LABEL}(?P<address>{_NUMBERED}|{_QUALIFIER}(?:{_NAME}{_GAP}){{1,3}}?{_HOUSE}{_NEXT_STREET})"
+)
+# Between an address and the postcode that anchors it: a few words at most (a town, a county), on one line and
+# within one sentence.
+_TO_POSTCODE = (
+    rf"(?=(?:[ \t,]+(?:St\.|[A-Za-z][A-Za-z'’\-]*)){{0,4}}[ \t,]+(?i:{UK_POSTCODE.pattern}))"
+)
+POSTCODED_ADDRESS = re.compile(
+    rf"(?<![\w/.:\-'’])(?P<address>{_NUMBERED}|{_QUALIFIER}{_NAME}{_GAP}{_HOUSE}{_NEXT_STREET}){_TO_POSTCODE}"
 )
 # A date written after a date-of-birth label ("DOB: 12/03/1961", "Date of birth 12 March 1961").
 _DATE = (
@@ -123,11 +117,9 @@ def find_identifiers(text: str) -> list[tuple[int, int, str]]:
         spans.append((m.start(1), m.end(1), "HOSPITAL_NUMBER"))
     for m in UK_POSTCODE.finditer(text):
         spans.append((m.start(), m.end(), "POSTCODE"))
-    for pattern in (STREET_ADDRESS, SMALL_DRIVE, NAMED_HOUSE):
+    for pattern in (LABELLED_ADDRESS, POSTCODED_ADDRESS):
         for m in pattern.finditer(text):
-            spans.append((m.start(), m.end(), "ADDRESS"))
-    for m in SMALL_CLOSE_OR_WAY.finditer(text):
-        spans.append((*m.span(m.lastgroup or 0), "ADDRESS"))
+            spans.append((*m.span("address"), "ADDRESS"))
     for m in DOB_LABELLED.finditer(text):
         spans.append((m.start(1), m.end(1), "DATE_OF_BIRTH"))
     return spans
