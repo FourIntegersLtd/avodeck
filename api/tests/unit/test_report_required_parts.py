@@ -38,9 +38,16 @@ async def test_the_section_the_pack_names_is_where_the_part_is_looked_for() -> N
 
 
 async def test_a_one_word_section_does_not_count_as_the_part() -> None:
-    assert await unmet(pack({"key": "summary"}), [("summary", "Done.")]) == ["summary"]
-    assert await unmet(pack({"key": "summary"}), [("summary", "Done."), ("summary", "  ")]) == ["summary"]
-    assert await unmet(pack({"key": "summary"}), [("summary", "Care fell short.")]) == []
+    named = pack({"key": "summary", "section": "summary"})
+    assert await unmet(named, [("summary", "Done.")]) == ["summary"]
+    assert await unmet(named, [("summary", "Done."), ("summary", "  ")]) == ["summary"]
+    assert await unmet(named, [("summary", "Care fell short.")]) == []
+
+
+async def test_a_part_the_pack_names_no_section_for_stays_a_hand_tick() -> None:
+    unnamed = pack({"key": "summary"})
+    assert checks.found_in(unnamed) == {}
+    assert await unmet(unnamed, [], ticked=("summary",)) == []
 
 
 async def test_a_part_naming_a_section_the_case_does_not_have_stays_a_hand_tick() -> None:
