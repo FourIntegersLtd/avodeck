@@ -149,6 +149,7 @@ async def test_the_case_pack_follows_the_cases_packs(client_for: ClientFor, seed
     body = await case_pack(client_for, seed, combo)
     jurisdiction, case_type = combo.raw("jurisdiction", "pack.yaml"), combo.raw("case-type", "pack.yaml")
     vocab = combo.raw("jurisdiction", "vocabulary.yaml")
+    assert body["case_type_name"] == combo.raw("case-type", "pack.yaml")["name"]
     assert body["versions"]["jurisdiction"] == f"{combo.jurisdiction}@{jurisdiction['version']}"
     assert (body["timezone"], body["date_order"]) == (jurisdiction["timezone"], jurisdiction["date_order"])
     assert body["party_roles"] == [{"key": k, "label": vocab["party_roles"][k]} for k in case_type["party_roles"]]
