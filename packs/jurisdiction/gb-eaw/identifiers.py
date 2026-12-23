@@ -49,16 +49,34 @@ STREET_ADDRESS = re.compile(
     rf"|(?:(?i:The){_GAP})?(?i:Broadway)\b)"  # a street whose name is the whole of it
     rf"(?:(?:[,\s]+{_WORD}){{1,4}}(?=[,\s]+(?i:{UK_POSTCODE.pattern})))?"
 )
-# All in small letters before "close" or "way", which are ordinary words too: only where a comma or a postcode
-# says an address is being written ("12 meadow close, ..."; not "2 eyes close to the screen").
+# All in small letters before "close" or "way", which are ordinary words too ("2 wounds healing close, no
+# infection"): only after words that say an address follows, or where a postcode ends it.
+_SMALL_STREET = rf"{_NUMBER}{_GAP}(?:{_SMALL_WORD}{_GAP}){{1,2}}(?:close|way)\b"
+_AFTER_TOWN = rf"(?=(?:[,\s]+[A-Za-z]+){{0,2}}[,\s]+(?i:{UK_POSTCODE.pattern}))"
 SMALL_CLOSE_OR_WAY = re.compile(
-    rf"(?<![\w/.:\-]){_NUMBER}{_GAP}(?:{_SMALL_WORD}{_GAP}){{1,2}}(?:close|way)\b"
-    rf"(?=[^\S\n]*,|\s+(?i:{UK_POSTCODE.pattern}))"
+    rf"(?:(?i:\b(?:(?:lives?|living|resides?|residing)\s+at|address|home)\b[ \t]*:?)[ \t]*(?P<cued>{_SMALL_STREET})"
+    rf"|(?<![\w/.:\-])(?P<posted>{_SMALL_STREET}){_AFTER_TOWN})"
 )
-# A house with a name and no number: only when a street or a postcode follows ("Rose Cottage, Mill Lane").
+# "12 meadow drive, oxted": a town ends the line or sentence. A syringe drive is not one.
+SMALL_DRIVE = re.compile(
+    rf"(?<![\w/.:\-]){_NUMBER}{_GAP}(?:(?!syringe\b){_SMALL_WORD}{_GAP}){{1,2}}drive\b"
+    rf"(?=[^\S\n]*,[^\S\n]*[a-z]+[^\S\n]*(?:[.\n]|$))"
+)
+# A house with a name and no number, in any case: only when a street or a postcode follows ("Rose Cottage,
+# Mill Lane"). The name is one word, with "the", "old" and the like before it: anything further back is left, as
+# it may be an allergy or a drug (R5-01), so the first word of a longer house name stays.
+_HOUSE = r"(?i:Cottages?|House|Farm|Lodge|Villa|Barn|Bungalow|Rectory|Vicarage)\b"
+_QUALIFIER = rf"(?:(?i:the|old|little|upper|lower){_GAP})*"
+_NAME = rf"(?:{_WORD}|{_SMALL_WORD})(?<!\.)"
+_STREET_NEXT = (
+    rf"(?:{_NUMBER}[^\S\n]*,?{_GAP})?"
+    rf"(?:(?:{_WORD}{_GAP}){{1,3}}{_STREET}\b"
+    rf"|(?:{_SMALL_WORD}{_GAP}){{1,3}}(?i:{'|'.join(_PLAIN_STREET)})\b)"
+)
 NAMED_HOUSE = re.compile(
-    rf"(?:{_WORD}{_GAP}){{1,3}}(?:Cottage|House|Farm|Lodge|Villa|Barn)\b"
-    rf"(?:(?=[,\n]\s*(?i:{UK_POSTCODE.pattern}))|[,\n][^\S\n]*(?:{_WORD}{_GAP}){{1,3}}{_STREET}\b)"
+    rf"(?<![\w'’\-]){_QUALIFIER}{_NAME}{_GAP}{_HOUSE}"
+    rf"(?:(?:[,\n][^\S\n]*[A-Za-z]+){{0,2}}(?=[,\s]+(?i:{UK_POSTCODE.pattern}))"
+    rf"|[,\n][^\S\n]*{_STREET_NEXT})"
 )
 # A date written after a date-of-birth label ("DOB: 12/03/1961", "Date of birth 12 March 1961").
 _DATE = (
@@ -105,9 +123,11 @@ def find_identifiers(text: str) -> list[tuple[int, int, str]]:
         spans.append((m.start(1), m.end(1), "HOSPITAL_NUMBER"))
     for m in UK_POSTCODE.finditer(text):
         spans.append((m.start(), m.end(), "POSTCODE"))
-    for pattern in (STREET_ADDRESS, SMALL_CLOSE_OR_WAY, NAMED_HOUSE):
+    for pattern in (STREET_ADDRESS, SMALL_DRIVE, NAMED_HOUSE):
         for m in pattern.finditer(text):
             spans.append((m.start(), m.end(), "ADDRESS"))
+    for m in SMALL_CLOSE_OR_WAY.finditer(text):
+        spans.append((*m.span(m.lastgroup or 0), "ADDRESS"))
     for m in DOB_LABELLED.finditer(text):
         spans.append((m.start(1), m.end(1), "DATE_OF_BIRTH"))
     return spans
