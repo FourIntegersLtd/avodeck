@@ -730,6 +730,8 @@ async def confirm_focus(
     row = await cur.fetchone()
     if not row or not row[0]:
         raise ApiError("no_issues", "There is no issue to confirm.", 409)
+    if await _period(conn, case_id) is None:
+        raise ApiError("invalid", "Set the period you will read in full first.", 422)
     pack = await _pack(request, conn, case_id)
     async with conn.cursor(row_factory=dict_row) as cur0:
         await cur0.execute(
