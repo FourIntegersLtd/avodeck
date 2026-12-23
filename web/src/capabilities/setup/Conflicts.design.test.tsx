@@ -156,16 +156,22 @@ const WITHOUT_WORD = {
   "with no word for them": () => json({ ...casePack("launch"), vocabulary: {} }),
 };
 
+/** The case frame asks for the pack first and needs it; only the screen's own request goes without. */
+function screenPack(answer: () => Response | Promise<never>) {
+  let asked = 0;
+  server.use(http.get("/v1/cases/:caseId/pack", () => (asked++ === 0 ? json(casePack("launch")) : answer())));
+}
+
 test.each(Object.entries(WITHOUT_WORD))("a match is still shown when the pack is %s", async (_state, answer) => {
   open("launch", { other_cases: { checked: 2, matches: 1, organisations: ["Northgate"] } });
-  server.use(http.get("/v1/cases/:caseId/pack", answer));
+  screenPack(answer);
   renderAt(`/cases/${CASE_A}/conflicts`);
   expect(await screen.findByText("1 of your other cases is about the same person. Please look at it before you go on.")).toBeInTheDocument();
 });
 
 test.each(Object.entries(WITHOUT_WORD))("no match is still reported when the pack is %s", async (_state, answer) => {
   open("launch");
-  server.use(http.get("/v1/cases/:caseId/pack", answer));
+  screenPack(answer);
   renderAt(`/cases/${CASE_A}/conflicts`);
   expect(await screen.findByText("We've also checked 3 of your other cases, in Northgate and Your practice, for the same person: no matches.")).toBeInTheDocument();
 });
