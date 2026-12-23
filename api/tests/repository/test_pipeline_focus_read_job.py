@@ -146,6 +146,15 @@ def freeze(admin: psycopg.Connection, h: Any, *routes: str, number: int = 1, **e
     return add_focus_version(admin, h.case_id, number, h.expert, snapshot)
 
 
+class Dated(Rows):
+    """Entries with a date outside the period. One with no date is in the must-read core, which is never asked about."""
+
+    async def entry(self, *args: Any, **kwargs: Any) -> Any:
+        made = await super().entry(*args, **kwargs)
+        self.admin.execute("update app.record_entries set event_date = '2010-02-02' where id = %s", (made[0],))
+        return made
+
+
 def reads(admin: psycopg.Connection, h: Any) -> dict[uuid.UUID, tuple[str, str | None]]:
     found = admin.execute("select entry_id, status, grade from app.focus_ai_reads where case_id = %s", (h.case_id,))
     return {r[0]: (r[1], r[2]) for r in found.fetchall()}
@@ -167,7 +176,7 @@ def jobs_of(admin: psycopg.Connection, h: Any) -> list[str]:
 async def test_it_asks_only_about_what_nothing_else_raised_and_can_only_raise(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     by_words, _ = await rows.entry("zzword zzclear")
     unreadable, _ = await rows.entry("zz zzclear", confidence=0.0)
     clear, _ = await rows.entry("zz zzclear zz")
@@ -202,7 +211,7 @@ async def test_it_asks_only_about_what_nothing_else_raised_and_can_only_raise(
 async def test_an_entry_of_the_must_read_core_is_never_asked_about(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     core, _ = await rows.entry("zz zzclear")
     other, _ = await rows.entry("zz zz")
     admin.execute("update app.record_entries set event_date = '2020-02-02' where id = %s", (core,))
@@ -216,7 +225,7 @@ async def test_an_entry_of_the_must_read_core_is_never_asked_about(
 async def test_identifiers_never_reach_the_model_and_no_word_reaches_a_log(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, caplog: pytest.LogCaptureFixture
 ) -> None:
-    await Rows(admin, seed, h).entry(f"{PERSON} zzsecretword zzclear")
+    await Dated(admin, seed, h).entry(f"{PERSON} zzsecretword zzclear")
     freeze(admin, h, issue_text=f"Whether {PERSON} was seen")
     reader.script = [RuntimeError("zzsecretword")]
     with caplog.at_level(logging.DEBUG):
@@ -235,7 +244,7 @@ async def test_identifiers_never_reach_the_model_and_no_word_reaches_a_log(
 async def test_a_bad_answer_is_asked_for_once_more_then_counted_as_not_covered(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, name: str
 ) -> None:
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     bad, _ = await rows.entry("zz zz zz")
     good, _ = await rows.entry("zz zz")
     freeze(admin, h)
@@ -253,7 +262,7 @@ async def test_a_bad_answer_is_asked_for_once_more_then_counted_as_not_covered(
 async def test_an_answer_outside_the_schema_is_never_stored(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, name: str
 ) -> None:
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     await rows.entry("zz zz zz")
     await rows.entry("zz zz")
     freeze(admin, h)
@@ -267,7 +276,7 @@ async def test_an_answer_outside_the_schema_is_never_stored(
 async def test_a_model_that_is_not_there_is_a_failed_search_with_its_count_and_the_sort_still_opens(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     entries = [(await rows.entry("zz zzclear"))[0] for _ in range(3)]
     freeze(admin, h)
     reader.script = [ModelUnavailable("zz")] * 10
@@ -286,7 +295,7 @@ async def test_a_job_that_died_carries_on_where_it_stopped(
 ) -> None:
     monkeypatch.setattr(focus_read, "MAX_ENTRIES", 2)
     monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     for _ in range(4):
         await rows.entry("zz zzclear")
     freeze(admin, h)
@@ -309,7 +318,7 @@ async def test_a_job_that_died_carries_on_where_it_stopped(
 async def test_sorting_again_asks_nothing_twice_and_lowers_nothing(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     linked, _ = await rows.entry("zz zzclear")
     await rows.entry("zz zz")
     freeze(admin, h)
@@ -322,7 +331,7 @@ async def test_sorting_again_asks_nothing_twice_and_lowers_nothing(
 
 
 async def test_a_new_version_asks_again(h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader) -> None:
-    await Rows(admin, seed, h).entry("zz zzclear")
+    await Dated(admin, seed, h).entry("zz zzclear")
     freeze(admin, h)
     await run(h)
     freeze(admin, h, number=2)
@@ -333,7 +342,7 @@ async def test_a_new_version_asks_again(h: Any, admin: psycopg.Connection, seed:
 async def test_with_the_flag_off_nothing_is_asked_and_the_run_says_off(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    await Rows(admin, seed, h).entry("zz zzclear")
+    await Dated(admin, seed, h).entry("zz zzclear")
     freeze(admin, h)
     set_flag(admin, False)
     await run(h)
@@ -345,7 +354,7 @@ async def test_with_the_flag_off_nothing_is_asked_and_the_run_says_off(
 async def test_a_flag_switched_off_while_the_job_waited_stops_it(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    await Rows(admin, seed, h).entry("zz zzclear")
+    await Dated(admin, seed, h).entry("zz zzclear")
     freeze(admin, h)
     set_flag(admin, False)
     await run(h)
@@ -358,7 +367,7 @@ async def test_a_flag_switched_off_while_the_job_waited_stops_it(
 async def test_a_version_that_did_not_freeze_the_search_is_never_read(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    await Rows(admin, seed, h).entry("zz zzclear")
+    await Dated(admin, seed, h).entry("zz zzclear")
     freeze(admin, h, "words")
     await run(h)
     assert reader.requests == [] and jobs_of(admin, h) == []
@@ -368,7 +377,7 @@ async def test_a_version_that_did_not_freeze_the_search_is_never_read(
 async def test_with_nothing_left_to_ask_about_the_search_ran(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    await Rows(admin, seed, h).entry("zzword zz")
+    await Dated(admin, seed, h).entry("zzword zz")
     freeze(admin, h)
     await run(h)
     assert reader.requests == []
@@ -378,7 +387,7 @@ async def test_with_nothing_left_to_ask_about_the_search_ran(
 async def test_a_large_case_is_read_a_batch_at_a_time(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
-    rows = Rows(admin, seed, h)
+    rows = Dated(admin, seed, h)
     for _ in range(12):
         await rows.entry("zz zz")
     freeze(admin, h)
