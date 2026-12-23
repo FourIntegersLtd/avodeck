@@ -66,6 +66,10 @@ export interface ReaderOpts {
   /** What the server says about the page's progress, when a test needs it to differ from the facts. */
   counts?: { done: number; total: number };
   queue?: Schemas["UnreadablePage"][];
+  /** Pages that were read but hard to read (default none). */
+  hardPages?: number[];
+  /** What the bundle summary says gave no facts (default none). */
+  noFacts?: { failed?: number[]; empty?: number[] };
   /** The page's words (default: `pageWords()`). */
   words?: PageWord[];
   /** The case's last page number (the page list answers no page after it). */
@@ -172,7 +176,13 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json({ job_id: "00000000-0000-4000-8000-000000000009" }, 202);
     }),
     http.get(`${c}/pages/:n/second-reading`, () => json(asked ? (opts.secondReading ?? { status: "queued", reason: null, lines: [] }) : { status: "none", reason: null, lines: [] })),
-    http.get(`${c}/pages/unreadable`, () => json({ pages: queue, done: queue.filter((p) => p.done).length, total: queue.length })),
+    http.get(`${c}/pages/unreadable`, () => json({ pages: queue, done: queue.filter((p) => p.done).length, total: queue.length, hard_pages: opts.hardPages ?? [] })),
+    http.get(`${c}/bundle/summary`, () => {
+      const failed_pages = opts.noFacts?.failed ?? [];
+      const empty_pages = opts.noFacts?.empty ?? [];
+      const pages = [...failed_pages, ...empty_pages].sort((a, b) => a - b);
+      return json({ no_facts: { count: pages.length, pages, failed_pages, empty_pages } });
+    }),
     http.get(`${c}/pages`, ({ request }) => {
       const query = new URL(request.url).searchParams;
       api.listRequests.push(query.toString());
