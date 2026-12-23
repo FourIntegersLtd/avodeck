@@ -291,6 +291,8 @@ function ItemCard({
   const [error, setError] = useState<string | null>(null);
   const [paraRef, setParaRef] = useState(item.para_ref ?? "");
   const [removing, setRemoving] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const confirmed = item.status === "confirmed" || item.status === "edited";
   const headingId = `setup-${kind}-${item.id}`;
 
   const [pending, setPending] = useState<Change>({});
@@ -313,6 +315,7 @@ function ItemCard({
               }),
             );
       onChange(next);
+      setSaved(change.text === undefined ? null : sw(next.status === "suggested" ? "questions.saved" : "questions.saved_confirmed"));
       setEditing(false);
       setStale(null);
     } catch (err) {
@@ -356,7 +359,7 @@ function ItemCard({
             <strong>{t("setup.questions.assumption_label")}</strong>
           )}
         </div>
-        {item.status === "confirmed" && (
+        {confirmed && (
           <strong className="av-setup-confirmed">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
               <path d="M5 12l5 5 9-10" />
@@ -411,9 +414,14 @@ function ItemCard({
           <p>{error}</p>
         </Notice>
       )}
+      {saved && !editing && (
+        <Notice tone="success">
+          <p>{saved}</p>
+        </Notice>
+      )}
       {!locked && !editing && (
         <div className="av-row">
-          {item.status !== "confirmed" && <Button variant="secondary" onClick={() => save({ confirm: true })}>{t("setup.questions.confirm")}</Button>}
+          {!confirmed && <Button variant="secondary" onClick={() => save({ confirm: true })}>{t("setup.questions.confirm")}</Button>}
           <Button variant="quiet" onClick={() => setEditing(true)}>
             {t("setup.questions.change_wording")}
           </Button>
@@ -513,7 +521,7 @@ function OutsideExpertise({
       )}
       {!locked && (
         <div className="av-row">
-          {parts && question.status !== "confirmed" && (
+          {parts && question.status === "suggested" && (
             <Button variant="secondary" onClick={onAnswer}>
               {t("setup.questions.answer_only", { parts })}
             </Button>

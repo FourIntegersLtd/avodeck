@@ -65,6 +65,8 @@ const WORDS = {
   "questions.expertise_ask": "Is this outside your expertise as a {{profession}}?",
   "questions.yes": "Yes",
   "questions.no": "No",
+  "questions.saved": "Your wording is saved. Confirm it when you're ready.",
+  "questions.saved_confirmed": "Your wording is saved, and this is now confirmed.",
   "questions.progress_all": "{{done}} of {{total}} questions and assumptions confirmed",
   "questions.confirm_all_n": "Confirm all {{count}} to continue",
   "questions.box_label": "Write it in your own words",
