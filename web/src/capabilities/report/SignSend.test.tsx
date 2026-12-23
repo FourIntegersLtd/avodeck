@@ -1,7 +1,7 @@
 // S18 Sign and send: the declaration from the pack, the confirm box, signing and serving behind the code (step-up),
 // downloads, and a served report shown locked and read-only with its servings.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { t } from "../../foundation/i18n";
 import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
@@ -136,6 +136,21 @@ test("a signed report can be marked as sent with the date and how", async () => 
   await user.selectOptions(screen.getByLabelText(M["report.sign.sent_via"]!), "post");
   await user.click(screen.getByRole("button", { name: M["report.sign.serve"]! }));
   await waitFor(() => expect(sent).toContainEqual({ method: "POST", path: `/v1/cases/${CASE_A}/report/versions/${V1}/serve`, body: { served_on: "2026-11-28", sent_via: "post", recipient_party_id: null }, ifMatch: null }));
+});
+
+test("the date sent starts as today on this device, not the day in Greenwich", async () => {
+  vi.stubEnv("TZ", "Pacific/Auckland");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-01T13:00:00Z"));
+  try {
+    const { sent, record } = serve("launch", { report: withStatus("launch", "locked"), check: finalCheck() });
+    server.use(http.post("/v1/cases/:caseId/report/versions/:v/serve", async ({ request }) => (await record(request), json({ id: V1, status: "served" }))));
+    const { user } = renderAt(url);
+    expect(await screen.findByLabelText<HTMLInputElement>(M["report.sign.served_on"]!)).toHaveValue("2026-01-02");
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
 });
 
 test("a served report is read-only: status Served, no sign or serve, its servings, and the way on to the invoice", async () => {
