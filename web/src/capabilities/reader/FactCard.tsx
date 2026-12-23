@@ -15,6 +15,8 @@ export interface FactCardProps {
   allFacts?: Schemas["FactOut"][];
   focused: boolean;
   busy: boolean;
+  /** The words of this suggestion the computer was not sure of, as it read them. */
+  unsureWords?: string[];
   editing: string | null;
   editingFields: Record<string, string> | null;
   /** While changing: whether Save may go (a "Please check" fact needs words chosen first). */
@@ -158,7 +160,18 @@ export function FactCard(p: FactCardProps) {
       })}
       {fact.cites_correction && <p className="rd-read-by-you">{w("fact.read_by_you")}</p>}
       {recheck && <p className="rd-note">{w("fact.recheck")}</p>}
-      {fact.status === "suggested" && fact.unsure_words && <p className="rd-unsure">{w("fact.unsure")}</p>}
+      {fact.status === "suggested" && fact.unsure_words && (
+        <div className="rd-unsure">
+          <p>{w("fact.unsure")}</p>
+          {p.unsureWords && p.unsureWords.length > 0 && (
+            <p className="rd-unsure__words">
+              {p.unsureWords.map((text, i) => (
+                <mark key={i}>{text}</mark>
+              ))}
+            </p>
+          )}
+        </div>
+      )}
       {fact.flagged && (
         <p className="rd-cuts">
           <strong>{w("fact.in_points_against")}</strong>

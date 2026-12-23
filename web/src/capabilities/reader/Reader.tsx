@@ -17,7 +17,7 @@ import { FactList } from "./FactList";
 import { caseProgressChanged } from "../../foundation/lib/caseProgress";
 import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./splitPane";
 import { BundleSearch, SearchMarks } from "./BundleSearch";
-import { Highlights } from "./Highlights";
+import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusOn } from "../../foundation/lib/focus";
 import { MyNotes } from "./MyNotes";
@@ -259,6 +259,21 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       else setNotice(errorMessage(error));
     }
   }, [caseId, pageNo, factFromUrl]);
+
+  // The words behind "we weren't sure": asked for only when a suggestion has some (the page is then read).
+  const unsureIds = (facts ?? []).flatMap((f) => (f.status === "suggested" ? (f.unsure_word_ids ?? []) : []));
+  const wantWords = unsureIds.length > 0 && pageWords === null;
+  useEffect(() => {
+    if (!wantWords) return;
+    let live = true;
+    unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/words", { params: { path: { case_id: caseId, page_no: String(pageNo) } } })).then(
+      ({ words }) => live && setPageWords(words),
+      () => undefined, // the card still says to check the words against the page
+    );
+    return () => {
+      live = false;
+    };
+  }, [wantWords, caseId, pageNo]);
 
   // The page says whether it was read; suggestions are asked for only when it was.
   useEffect(() => {
@@ -771,6 +786,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       fact={f}
       pack={pack}
       allFacts={facts ?? []}
+      unsureWords={(f.unsure_word_ids ?? []).flatMap((id) => pageWords?.filter((x) => x.word_id === id).map((x) => x.text) ?? [])}
       focused={true}
       busy={busy}
       editing={editing?.id === f.id ? editing.text : null}
@@ -1097,6 +1113,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
                 }
               >
                 <Highlights highlights={counts.highlights} focus={focusedFact?.id ?? null} />
+                <UnsureMarks words={(pageWords ?? []).filter((x) => unsureIds.includes(x.word_id))} />
                 <SearchMarks result={found} pageNo={pageNo} />
                 <MatchMarks boxes={matched.boxes} />
                 {editing && pageWords && <WordToggles words={pageWords} chosen={editing.words} onToggle={toggleWord} />}
