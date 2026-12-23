@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 # Keywords strict mode refuses. `minItems` of 0 or 1 is kept (handled below).
@@ -53,6 +54,50 @@ _DROPPED = frozenset(
 )
 _MAPS = ("properties", "$defs", "definitions", "patternProperties")
 _LISTS = ("anyOf", "allOf", "oneOf", "prefixItems")
+
+# The published limits on the strict schemas of one request
+# (https://platform.claude.com/docs/en/build-with-claude/structured-outputs, "Schema complexity limits").
+# The grammar's size has a limit too, but no published number, so it cannot be counted here.
+MAX_STRICT_TOOLS = 20
+MAX_OPTIONAL_PARAMETERS = 24
+MAX_UNION_PARAMETERS = 16  # parameters using `anyOf` or a list of types (a nullable type is one)
+
+
+@dataclass(frozen=True)
+class StrictCounts:
+    union_parameters: int
+    optional_parameters: int
+
+    @property
+    def within_limits(self) -> bool:
+        return (
+            self.union_parameters <= MAX_UNION_PARAMETERS and self.optional_parameters <= MAX_OPTIONAL_PARAMETERS
+        )
+
+
+def strict_limits(schema: Mapping[str, Any]) -> StrictCounts:
+    """What `schema`, in the form it is sent, counts against the limits. Every node is counted, a list's item
+    as much as a named property, so the count is never below the provider's."""
+    union = int("anyOf" in schema or isinstance(schema.get("type"), list))
+    optional = len(set(schema.get("properties", {})) - set(schema.get("required", [])))
+    for child in _children(schema):
+        counts = strict_limits(child)
+        union += counts.union_parameters
+        optional += counts.optional_parameters
+    return StrictCounts(union, optional)
+
+
+def _children(node: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The schema nodes directly under `node` (never an `enum`'s values or a property's name)."""
+    found: list[Any] = []
+    for key in _MAPS:
+        if isinstance(node.get(key), dict):
+            found.extend(node[key].values())
+    for key in _LISTS:
+        if isinstance(node.get(key), list):
+            found.extend(node[key])
+    found.extend([node.get("items"), node.get("additionalProperties")])
+    return [child for child in found if isinstance(child, dict)]
 
 
 def strict_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
