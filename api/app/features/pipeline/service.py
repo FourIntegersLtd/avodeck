@@ -54,7 +54,7 @@ from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
 from app.core.config import ConfigError, document_limits, sandbox_settings
-from app.core.contracts.fact_dates import case_anchor, latest_printed_date
+from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES, transcription_purpose
@@ -1097,11 +1097,6 @@ async def _load_page(
     return _LoadedPage(stored, size, latest, texts, ordered, struck, text, page_subject(ordered), failure)
 
 
-def _page_anchor(found: Sequence[dates.Printed], latest: date | None) -> date:
-    """The date a two-digit year is read back from: the latest date printed in full in the bundle so far."""
-    return dates.bundle_anchor([*found, *([dates.Printed((), latest, None, False)] if latest is not None else [])])
-
-
 def _entries_of(
     output: Mapping[str, Any] | None,
     ordered: list[tuple[str, str]],
@@ -1113,8 +1108,8 @@ def _entries_of(
     """The page's entries that pass provenance (overlaps trimmed), an entry that holds two or more lines that
     start with different printed dates split into one entry per dated line, each dated from the dates printed
     inside it (never a birth date, recorded or printed after a birth label), and the count dropped. A two-digit
-    year is never read in a century here: the bundle's latest date is not known while pages are read in any
-    order, so the entry stays `please_check` and the repair job reads it with the whole bundle's."""
+    year is not read in a century here: the entry stays `please_check`, and the repair job, which runs after
+    the pages, reads it back from the day the bundle was received."""
     positions = {word_id: n for n, (word_id, _) in enumerate(ordered, start=1)}
     sorted_entries = extract.sort_entries(output, positions, pack)
     entries = []
@@ -1161,6 +1156,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             return 0
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
+        received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
@@ -1260,16 +1256,12 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if askable:
             asked = True
             answers = await ask_pages(askable)
+
         async def finish_page(item: tuple[uuid.UUID, int]) -> None:
             nonlocal done
             page_id, page_no = item
             loaded_page = loaded[page_id]
-            stored, size_, latest, texts = (
-                loaded_page.stored,
-                loaded_page.size,
-                loaded_page.latest,
-                loaded_page.texts,
-            )
+            stored, size_, texts = loaded_page.stored, loaded_page.size, loaded_page.texts
             ordered, struck = loaded_page.ordered, loaded_page.struck
             raw_output = answers.get(page_no) if stored else None
             output = dict(raw_output) if raw_output is not None else None
@@ -1295,7 +1287,6 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             evidence = extract.sort_evidence(output, ordered, struck, pack)
             lines = dates.line_numbers([(w.word_id, w.polygon) for w in stored])
             entries: list[Any] | None
-            anchor = _page_anchor(found, latest)
             entries, entries_rejected = _entries_of(output, ordered, struck, pack, who.dates_of_birth, lines)
             if stored and output is None:
                 entries = None  # no usable answer: not "no entries"; the page is left for a person
@@ -1335,7 +1326,15 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             for f in kept:
                 fields = dict(f.get("fields") or {})
                 when, basis, extra = date_repair.resolve_dated(
-                    str(f["kind"]), fields, f["word_ids"], ordered, struck, lines, pack, anchor=anchor
+                    str(f["kind"]),
+                    fields,
+                    f["word_ids"],
+                    ordered,
+                    struck,
+                    lines,
+                    pack,
+                    anchor=received,
+                    dates_of_birth=who.dates_of_birth,
                 )
                 when, basis = dates.checked(when, basis, who.dates_of_birth)
                 facts.append(
@@ -1995,7 +1994,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         rows = await repo.undated_facts(conn, ctx.case_id)
         entry_rows = await repo.undated_entries(conn, ctx.case_id)
-        anchor = await case_anchor(conn, ctx.case_id)
+        anchor = await repo.received_day(conn, ctx.case_id)
         who = await services.identity(conn, ctx.case_id)
     if not rows and not entry_rows:
         await ctx.progress(100, step="repair")
@@ -2048,6 +2047,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     lines,
                     pack,
                     anchor=anchor,
+                    dates_of_birth=who.dates_of_birth,
                     line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
                 )
                 if when is not None and basis is not None and basis != dates.PLEASE_CHECK:

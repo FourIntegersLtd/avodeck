@@ -380,6 +380,18 @@ def stored_name(name: str) -> str:
     return clean or "file"
 
 
+async def received_day(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date:
+    """The day the bundle was received: the latest day given on a document, or else the day it was uploaded;
+    never after today. A two-digit year is read back from it (N-005)."""
+    cur = await conn.execute(
+        "select least(current_date, max(coalesce(received_on, created_at::date))) from app.documents"
+        " where bundle_id = (select bundle_id from app.cases where id = %s)",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return row[0] if row and row[0] else dt.date.today()
+
+
 async def add_part(
     conn: AsyncConnection,
     case_id: uuid.UUID,
