@@ -1,4 +1,4 @@
-"""SQL for focused review's scores (`entry_focus_scores`, migration 0148, decision 0039).
+"""SQL for focused review's scores (`entry_focus_scores`, migrations 0148 and 0154, decisions 0039 and 0048).
 
 Reads what scoring needs (entries with their page's facts, sealed words and stored embeddings) and writes one row per
 (entry, focus version). Rows hold ids and numbers, never page text (rule 6): this module returns sealed bytes for the
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -117,14 +118,17 @@ async def store_scores(
         for each in scored
     ]
     await conn.execute(
-        "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched)"
-        " select t.entry_id, %s, %s, t.band, t.score, t.matched::jsonb"
-        " from unnest(%s::uuid[], %s::text[], %s::real[], %s::text[]) as t(entry_id, band, score, matched)"
+        "insert into app.entry_focus_scores"
+        " (entry_id, case_id, focus_version_id, band, score, matched, core, core_reason)"
+        " select t.entry_id, %s, %s, t.band, t.score, t.matched::jsonb, t.core_reason is not null, t.core_reason"
+        " from unnest(%s::uuid[], %s::text[], %s::real[], %s::text[], %s::text[])"
+        " as t(entry_id, band, score, matched, core_reason)"
         " join app.record_entries e on e.id = t.entry_id"
         " on conflict (entry_id, focus_version_id) do update set band = excluded.band, score = excluded.score,"
-        " matched = excluded.matched"
-        " where (app.entry_focus_scores.band, app.entry_focus_scores.score, app.entry_focus_scores.matched)"
-        " is distinct from (excluded.band, excluded.score, excluded.matched)",
+        " matched = excluded.matched, core = excluded.core, core_reason = excluded.core_reason"
+        " where (app.entry_focus_scores.band, app.entry_focus_scores.score, app.entry_focus_scores.matched,"
+        " app.entry_focus_scores.core_reason)"
+        " is distinct from (excluded.band, excluded.score, excluded.matched, excluded.core_reason)",
         (
             case_id,
             focus_version_id,
@@ -132,8 +136,21 @@ async def store_scores(
             [each.band for each in scored],
             [each.score for each in scored],
             matched,
+            [each.core_reason for each in scored],
         ),
     )
+
+
+async def possible_scores(
+    conn: AsyncConnection, focus_version_id: uuid.UUID, entry_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, float]:
+    """The score of each of these entries that an earlier sort of the version put in `possible`."""
+    cur = await conn.execute(
+        "select entry_id, score from app.entry_focus_scores"
+        " where focus_version_id = %s and band = 'possible' and entry_id = any(%s)",
+        (focus_version_id, list(entry_ids)),
+    )
+    return {r[0]: float(r[1]) for r in await cur.fetchall()}
 
 
 async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> EntryBands:

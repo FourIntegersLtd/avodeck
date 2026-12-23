@@ -1,4 +1,4 @@
-"""Scoring one record entry against the accepted focus terms (decision 0039). Pure: no database, no model.
+"""Scoring one record entry against the accepted focus terms (decisions 0039 and 0048). Pure: no database, no model.
 
 An entry lands in one of five piles for the confirmed focus; nothing is ever hidden, the piles only order the reading:
 
@@ -6,7 +6,8 @@ An entry lands in one of five piles for the confirmed focus; nothing is ever hid
                 everything, and keeps any matches it found.
 - `match`       a term or a short form of its topic is on the entry, as whole words (a phrase as words in a row).
                 Case, spacing, hyphens and accents are folded; one edit is forgiven in a single term word of six or more
-                letters. Negation is not read: "no chest pain" matches, and a person decides what it means.
+                letters. The pack's guarded short forms and word groups count too. A negated mention matches all the
+                same: it is labelled, and a person decides what it means.
 - `always`      the pack says this kind of entry or source type is always shown, or the entry's own date is within the
                 pack's `days_around_index` days of the index date the expert gave (inclusive; one date per entry,
                 `record_entries.event_date`). The reason is a short key: `entry_kind`, `source_type` or `index_window`.
@@ -15,6 +16,11 @@ An entry lands in one of five piles for the confirmed focus; nothing is ever hid
                 it needs less when a fact of the topic's kinds was read on the entry). It never makes a `match`.
 - `none`        nothing found. Still on the page, still readable by the expert.
 
+Two things are kept apart from the pile. The must-read core (`core_reason`): the entry's date is in the version's
+period (`period`, both ends included), it has no date (`undated`), or the pack always shows its kind (`kind`) or its
+source (`source`); a match or an unreadable page never erases it. And `raises`: every place every search found, with the
+label of a mention that reads as absent, past or about the family. A raise only ever adds; none lowers an entry.
+
 Hits hold ids only (term, page, word ids), never text (rule 6). Everything country, case type and topic specific comes
 in as arguments from the packs and the expert's terms (rule 11).
 """
@@ -22,22 +28,23 @@ in as arguments from the packs and the expert's terms (rule 11).
 from __future__ import annotations
 
 import math
-import unicodedata
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from functools import lru_cache
 from typing import Any
 
-from app.core.contracts.focus import AcceptedTerm
+from app.core.contracts.focus import AcceptedTerm, CoreReason, FocusPeriod, MentionLabel, RouteKey
+from app.features.pipeline.focus_words import Place, Search, Text, Word, normalise, phrase_of, within_one_edit
+
+__all__ = ["Entry", "Hit", "Raise", "Rules", "Scored", "Search", "Word", "normalise", "score_entry", "within_one_edit"]
 
 SIMILARITY_POSSIBLE = 0.60  # a page this close to an issue is `possible`
 SIMILARITY_WITH_KIND = 0.45  # ... when a fact of one of the topic's kinds was read on the entry
-MIN_FUZZY_LENGTH = 6  # letters a single term word needs before one edit is forgiven
 
 MATCH, POSSIBLE, ALWAYS, UNREADABLE, NONE = "match", "possible", "always", "unreadable", "none"
 BANDS = (MATCH, POSSIBLE, ALWAYS, UNREADABLE, NONE)
 ENTRY_KIND, SOURCE_TYPE, INDEX_WINDOW = "entry_kind", "source_type", "index_window"  # why an entry is `always`
+PAGE_MEANING = "page_meaning"  # the reason key of the whole-page meaning search
 
 
 @dataclass(frozen=True)
@@ -58,15 +65,6 @@ class Rules:
             min_ocr_confidence=float(pack.focus_unreadable()["min_ocr_confidence"]),
             days_around_index=int(always.get("days_around_index", 0)),
         )
-
-
-@dataclass(frozen=True)
-class Word:
-    word_id: str
-    text: str = ""
-
-    def __repr__(self) -> str:  # never show page text, not even in a failed assertion or a log line
-        return f"Word({self.word_id})"
 
 
 @dataclass(frozen=True)
@@ -94,42 +92,29 @@ class Hit:
 
 
 @dataclass(frozen=True)
+class Raise:
+    """One search's reason to show the entry: ids and keys only. There is no way to say that it was lowered."""
+
+    route: RouteKey
+    term_id: Hashable | None = None
+    reason_key: str | None = None
+    mention: MentionLabel | None = None
+    word_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Scored:
     entry_id: Hashable
     band: str
     score: float
     matched: tuple[Hit, ...]
     reason: str | None = None  # why an `always` entry is shown: a key, never text or a date
+    core_reason: CoreReason | None = None
+    raises: tuple[Raise, ...] = ()
 
-
-# Folding -----------------------------------------------------------------------------------------------
-
-
-@lru_cache(maxsize=8192)
-def normalise(text: str) -> str:
-    """Lower case, accents dropped, anything that is not a letter or digit (hyphens, slashes, punctuation) a space, and
-    runs of spaces one."""
-    folded = unicodedata.normalize("NFKD", text)
-    letters = "".join(c for c in folded if not unicodedata.combining(c))
-    return " ".join("".join(c if c.isalnum() else " " for c in letters.lower()).split())
-
-
-def within_one_edit(a: str, b: str) -> bool:
-    """True when `a` and `b` differ by one letter added, dropped or changed, or two neighbouring letters swapped."""
-    if a == b:
-        return True
-    if abs(len(a) - len(b)) > 1:
-        return False
-    if len(a) > len(b):
-        a, b = b, a
-    i = 0
-    while i < len(a) and a[i] == b[i]:
-        i += 1
-    if len(a) == len(b):
-        if a[i + 1 :] == b[i + 1 :]:
-            return True  # one letter changed
-        return i + 1 < len(a) and a[i] == b[i + 1] and a[i + 1] == b[i] and a[i + 2 :] == b[i + 2 :]  # swapped
-    return a[i:] == b[i + 1 :]  # one letter added to `a`
+    @property
+    def core(self) -> bool:
+        return self.core_reason is not None
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -149,75 +134,49 @@ def issue_queries(terms: Sequence[AcceptedTerm]) -> dict[Any, str]:
 # Matching ----------------------------------------------------------------------------------------------
 
 
-def _tokens(entry: Entry) -> tuple[list[str], list[str]]:
-    """The entry's folded tokens and the id of the word each came from (a word like "30/500" is two tokens)."""
-    tokens: list[str] = []
-    owners: list[str] = []
-    for word in entry.words:
-        for token in normalise(word.text).split():
-            tokens.append(token)
-            owners.append(word.word_id)
-    return tokens, owners
-
-
-def _find(phrase: tuple[str, ...], tokens: list[str], where: dict[str, list[int]], *, fuzzy: bool) -> int | None:
-    """Where `phrase` first starts in `tokens` as whole words in a row, or None."""
-    n = len(phrase)
-    if n == 0:
-        return None
-    for start in where.get(phrase[0], ()):
-        if tokens[start : start + n] == list(phrase):
-            return start
-    if fuzzy and n == 1 and len(phrase[0]) >= MIN_FUZZY_LENGTH:
-        word = phrase[0]
-        for at, token in enumerate(tokens):
-            if len(token) >= MIN_FUZZY_LENGTH and within_one_edit(word, token):
-                return at
-    return None
-
-
-def _words_of(owners: list[str], start: int, length: int) -> tuple[str, ...]:
-    seen: list[str] = []
-    for owner in owners[start : start + length]:
-        if owner not in seen:
-            seen.append(owner)
-    return tuple(seen)
-
-
-def _hits(entry: Entry, terms: Sequence[AcceptedTerm]) -> tuple[Hit, ...]:
-    tokens, owners = _tokens(entry)
-    if not tokens:
-        return ()
-    where: dict[str, list[int]] = {}
-    for at, token in enumerate(tokens):
-        where.setdefault(token, []).append(at)
+def _by_words(entry: Entry, terms: Sequence[AcceptedTerm], search: Search) -> tuple[tuple[Hit, ...], tuple[Raise, ...]]:
+    """The first place each term was found, which decides the pile, and every place, each a raise with its label."""
+    text = Text(entry.words)
     unique = list({t.id: t for t in terms}.values())
-    found: dict[Hashable, tuple[int, int]] = {}  # term id -> (first token, tokens in the match)
+    matched: dict[Hashable, Place] = {}
+    everywhere: dict[tuple[Hashable, Place], MentionLabel | None] = {}
+
+    def keep(term: AcceptedTerm, places: Sequence[Place]) -> None:
+        for place in places:
+            everywhere[term.id, place] = text.label(place, search.cues_for(term.topic_key))
+
     for term in unique:
-        phrase = tuple(normalise(term.term).split())
-        first = _find(phrase, tokens, where, fuzzy=True)
-        if first is not None:
-            found[term.id] = (first, len(phrase))
-    # A short form belongs to the topic (the terms that share a topic key; a term with none is a topic of its own). It
-    # is looked for once per topic and recorded as a hit on the first term of the topic that has no hit of its own:
-    # terms that found their own words already stand for the topic, so a short form then adds nothing.
+        phrase = phrase_of(term.term)
+        places = [*text.exactly(phrase), *text.nearly(phrase)]
+        if places:
+            matched[term.id] = places[0]
+        keep(term, places)
+    # A short form or a word group belongs to the topic (the terms that share a topic key; a term with none is a topic
+    # of its own). The first one found is the hit of the first term of the topic that has none of its own: terms that
+    # found their own words already stand for the topic, so it then adds nothing to the pile. Every place is a raise.
     topics: dict[Hashable, list[AcceptedTerm]] = {}
     for term in unique:
         topics.setdefault(term.topic_key if term.topic_key is not None else term.id, []).append(term)
     for group in topics.values():
-        target = next((t for t in group if t.id not in found), None)
-        if target is None:
-            continue
-        for short in dict.fromkeys(a for t in group for a in t.abbreviations):
-            form = tuple(normalise(short).split())
-            start = _find(form, tokens, where, fuzzy=False) if form else None
-            if start is not None:
-                found[target.id] = (start, len(form))
-                break
-    return tuple(
-        Hit(term_id=t.id, page_id=entry.page_id, word_ids=_words_of(owners, *found[t.id]))
-        for t in unique
-        if t.id in found
+        found = [
+            p for a in dict.fromkeys(a for t in group for a in t.abbreviations) for p in text.exactly(phrase_of(a))
+        ]
+        topic = search.topics.get(group[0].topic_key) if group[0].topic_key is not None else None
+        if topic is not None:
+            found += [p for short in topic.exact for p in text.guarded(short)]
+            found += [p for words in topic.groups for p in text.together(words)]
+        target = next((t for t in group if t.id not in matched), None)
+        if target is not None and found:
+            matched[target.id] = found[0]
+        keep(target or group[0], found)
+    return (
+        tuple(Hit(t.id, entry.page_id, text.word_ids(matched[t.id])) for t in unique if t.id in matched),
+        tuple(
+            dict.fromkeys(
+                Raise("words", term_id=term_id, mention=mention, word_ids=text.word_ids(place))
+                for (term_id, place), mention in sorted(everywhere.items(), key=lambda each: each[0][1])
+            )
+        ),
     )
 
 
@@ -237,6 +196,26 @@ def _always_reason(entry: Entry, rules: Rules, index_date: date | None) -> str |
     return None
 
 
+def _core_reason(entry: Entry, rules: Rules, period: FocusPeriod | None) -> CoreReason | None:
+    """Why the expert must read the entry whatever the searches find: the first reason that applies, or None."""
+    if entry.event_date is None:
+        return "undated"
+    if period is not None and period.start <= entry.event_date <= period.end:
+        return "period"
+    if entry.kind in rules.always_kinds:
+        return "kind"
+    if entry.source_type is not None and entry.source_type in rules.always_source_types:
+        return "source"
+    return None
+
+
+def _close(entry: Entry, terms: Sequence[AcceptedTerm], similarity: float | None) -> bool:
+    if similarity is None:
+        return False
+    topic_kinds = {k for t in terms for k in t.fact_kinds}
+    return similarity >= (SIMILARITY_WITH_KIND if topic_kinds & set(entry.fact_kinds) else SIMILARITY_POSSIBLE)
+
+
 def score_entry(
     entry: Entry,
     terms: Sequence[AcceptedTerm],
@@ -244,22 +223,31 @@ def score_entry(
     *,
     similarity: float | None = None,
     index_date: date | None = None,
+    period: FocusPeriod | None = None,
+    search: Search | None = None,
+    by_words: bool = True,
 ) -> Scored:
-    """The pile for one entry and a score for ordering inside it. `similarity` is the page's closeness to an issue from
-    the embedding signal (None when there is none): it only raises `none` to `possible`. `index_date` is the date of
-    the event the case is about (None when the expert gave none): an entry dated in the pack's window of it is
-    `always`."""
-    hits = _hits(entry, terms)
+    """The pile for one entry, a score for ordering inside it, whether it is in the must-read core, and every raise.
+
+    `similarity` is the page's closeness to an issue from the embedding signal (None when there is none): it only
+    raises `none` to `possible`. `index_date` is the date of the event the case is about (None when the expert gave
+    none): an entry dated in the pack's window of it is `always`. `period` is the version's must-read period, `search`
+    what the pack adds to the words (`Search.from_pack`), and `by_words` False leaves the words search out."""
+    hits, raises = _by_words(entry, terms, search or Search()) if by_words else ((), ())
+    close = _close(entry, terms, similarity)
+    if close:
+        raises += (Raise("meaning", reason_key=PAGE_MEANING),)
+
+    def result(band: str, score: float, reason: str | None = None) -> Scored:
+        return Scored(entry.entry_id, band, score, hits, reason, _core_reason(entry, rules, period), raises)
+
     found = 1.0 - 0.5 ** len(hits)  # more distinct terms score higher, never above 1
     if _unreadable(entry, rules):
-        return Scored(entry.entry_id, UNREADABLE, found, hits)
+        return result(UNREADABLE, found)
     if hits:
-        return Scored(entry.entry_id, MATCH, found, hits)
+        return result(MATCH, found)
     if (reason := _always_reason(entry, rules, index_date)) is not None:
-        return Scored(entry.entry_id, ALWAYS, 0.0, (), reason)
-    if similarity is not None:
-        topic_kinds = {k for t in terms for k in t.fact_kinds}
-        needed = SIMILARITY_WITH_KIND if topic_kinds & set(entry.fact_kinds) else SIMILARITY_POSSIBLE
-        if similarity >= needed:
-            return Scored(entry.entry_id, POSSIBLE, similarity, ())
-    return Scored(entry.entry_id, NONE, 0.0, ())
+        return result(ALWAYS, 0.0, reason)
+    if close and similarity is not None:
+        return result(POSSIBLE, similarity)
+    return result(NONE, 0.0)

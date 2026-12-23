@@ -1,4 +1,4 @@
-"""The `score_focus` job: sorts each record entry into a pile for the case's confirmed focus (decision 0039).
+"""The `score_focus` job: sorts each record entry into a pile for the case's confirmed focus (decisions 0039 and 0048).
 
 It runs only while focused review is on for the case (the `focus_filter` flag AND the expert's choice, read with
 `on_for_case`) and the case has a confirmed focus version, and scores the newest version. Switching a case off writes
@@ -7,6 +7,11 @@ the worker, scores the page's entries with `pipeline/focus.py`, and stores band,
 words are dropped as soon as the page is scored and are never logged. The embedding signal (a page close to an issue
 is `possible`) is used only when the embedder answers and the stored page vectors come from the same model;
 otherwise the words alone decide.
+
+Each search (route) leaves a run record beside the scores (decision 0048): `ran`, `partial` (some entries could not be
+looked at), `failed` (none could) or `off` (not in the version's routes, or nothing to look for), with the counts, so
+a meaning search that did not answer is stated and not only logged. What a route raised replaces that route's earlier
+raises for the entries it looked at and nothing else: a failed run removes nothing and lowers no entry.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus) and by `queue_scoring` when a
 bundle finishes, or entries are split, and the case already has a confirmed focus. One job waits per case: queueing
@@ -20,26 +25,34 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any
+from collections.abc import Collection
+from dataclasses import replace
+from datetime import UTC, datetime
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
 from app.core.ai import embed, pii
 from app.core.contracts.focus import (
+    RouteKey,
+    RouteRun,
+    RouteStatus,
     accepted_terms,
     current_focus_version,
     focus_index_date,
     on_for_case,
     queue_focus_scoring,
+    version_settings,
 )
 from app.core.jobs import JobContext
-from app.features.pipeline import focus, focus_repo, paths, repo
+from app.features.pipeline import focus, focus_raises_repo, focus_repo, paths, repo
 from app.features.pipeline.wiring import PipelineServices, current, registry
 
 log = logging.getLogger(__name__)
 
 SCORE_FOCUS = "score_focus"
 PAGES_PER_TRANSACTION = 20
+SEARCHES: tuple[RouteKey, ...] = ("words", "meaning")  # the routes this job carries out; any other is recorded as off
 
 
 async def enqueue_focus_scoring(
@@ -74,38 +87,110 @@ async def score_focus(ctx: JobContext) -> None:
         version = await current_focus_version(conn, ctx.case_id)
         if version is None:
             return
+        settings = await version_settings(conn, ctx.case_id, version.version)
+        assert settings is not None  # the version was read in this transaction
         terms = await accepted_terms(conn, ctx.case_id, version.version)
         index_date = await focus_index_date(conn, ctx.case_id, version.version)
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
         entries = await focus_repo.entries_to_score(conn, ctx.case_id)
         facts = await focus_repo.fact_words(conn, ctx.case_id)
-        queries = focus.issue_queries(terms)
+        routes = set(settings.routes)
+        queries = focus.issue_queries(terms) if "meaning" in routes else {}
         vectors = await focus_repo.page_vectors(conn, ctx.case_id, services.embedder.model) if queries else {}
+    meaning_started = datetime.now(UTC)
     similarity = await _similarities(vectors, queries, services, pack, who, ctx.case_id)  # no transaction is open
-    rules = focus.Rules.from_pack(pack)
+    words_started = datetime.now(UTC)
+    rules, search, by_words = (
+        focus.Rules.from_pack(pack),
+        focus.Search.from_pack(pack),
+        "words" in routes and bool(terms),
+    )
     by_page: dict[uuid.UUID, list[focus_repo.EntryRow]] = {}
     for row in entries:
         by_page.setdefault(row.page_id, []).append(row)
     pages = list(by_page)
     scored: list[focus.Scored] = []
+    with_words: set[uuid.UUID] = set()
     for start in range(0, len(pages), PAGES_PER_TRANSACTION):
         async with ctx.transaction() as conn:
             for page_id in pages[start : start + PAGES_PER_TRANSACTION]:
                 words = await _open_words(conn, ctx.case_id, services, page_id)
                 for row in by_page[page_id]:
                     entry = _entry(row, words, facts.get(page_id, ()))
+                    if entry.words:
+                        with_words.add(row.entry_id)
                     scored.append(
                         focus.score_entry(
-                            entry, terms, rules, similarity=similarity.get(page_id), index_date=index_date
+                            entry,
+                            terms,
+                            rules,
+                            similarity=similarity.get(page_id),
+                            index_date=index_date,
+                            period=settings.period,
+                            search=search,
+                            by_words=by_words,
                         )
                     )
         await ctx.progress(min(99, 100 * (start + PAGES_PER_TRANSACTION) // max(1, len(pages))), step="focus")
+    everything = {row.entry_id for row in entries}
+    with_vector = {row.entry_id for row in entries if row.page_id in similarity}
+    runs = [
+        _run("words", scored, everything, with_words if by_words else None, words_started),
+        _run("meaning", scored, everything, with_vector if queries else None, meaning_started, words_started),
+        *(_run(route, scored, everything, None, words_started) for route in settings.routes if route not in SEARCHES),
+    ]
     async with ctx.transaction() as conn:
         latest = await current_focus_version(conn, ctx.case_id)
         if latest is not None and latest.id == version.id:  # else a newer version has its own job
+            if queries:
+                before = await focus_repo.possible_scores(conn, version.id, everything - with_vector)
+                scored = [_kept(each, before) for each in scored]
             await focus_repo.store_scores(conn, ctx.case_id, version.id, scored)
+            if by_words:
+                await focus_raises_repo.replace_raises(conn, ctx.case_id, version.id, "words", scored, with_words)
+            if queries:
+                await focus_raises_repo.replace_raises(
+                    conn, ctx.case_id, version.id, "meaning", scored, with_vector, model_id=services.embedder.model
+                )
+            await focus_raises_repo.store_runs(
+                conn, ctx.case_id, version.id, runs, pack_versions=pack.versions, rule_set=settings.rule_set
+            )
     await ctx.progress(100, step="focus")
+
+
+def _run(
+    route: RouteKey,
+    scored: list[focus.Scored],
+    everything: Collection[uuid.UUID],
+    covered: Collection[uuid.UUID] | None,
+    started_at: datetime,
+    finished_at: datetime | None = None,
+) -> RouteRun:
+    """The record of one route. `covered`: the entries it could look at; None when it was off. A bundle with no
+    entries leaves nothing out, so the route ran."""
+    finished_at = finished_at or datetime.now(UTC)
+    if covered is None:
+        return RouteRun(route=route, status="off", started_at=started_at, finished_at=finished_at)
+    missed = len(everything) - len(covered)
+    status: RouteStatus = "ran" if not missed else "partial" if covered else "failed"
+    return RouteRun(
+        route=route,
+        status=status,
+        considered=len(covered),
+        raised=sum(1 for each in scored if any(found.route == route for found in each.raises)),
+        not_covered=missed,
+        started_at=started_at,
+        finished_at=finished_at,
+    )
+
+
+def _kept(scored: focus.Scored, before: dict[uuid.UUID, float]) -> focus.Scored:
+    """An entry an earlier sort of the same version found by its page's meaning stays `possible` when this sort could
+    not look at the page: a search that failed never lowers an entry."""
+    if scored.band != focus.NONE or scored.entry_id not in before:
+        return scored
+    return replace(scored, band=focus.POSSIBLE, score=before[cast(uuid.UUID, scored.entry_id)])
 
 
 async def _open_words(

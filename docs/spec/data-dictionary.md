@@ -712,6 +712,30 @@ A joint expert is one with two or more current instructing parties; no separate 
 | band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown, or an entry dated within the pack's days either side of the index date the expert gave), unreadable (could not be read) or none |
 | score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
 | matched | The ids of the listed words that were found (ids only, never text) |
+| core | The expert must read this entry whatever the searches find |
+| core_reason | Why: period (dated in the period the expert set), undated (no date), kind or source (the pack always shows that kind of entry or source). Empty when it is not in the core |
+
+### entry_focus_raises
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry that was found |
+| focus_version_id | Which confirmed list of issues the search used |
+| route | Which search found it: words, codes, meaning, rules or ai_read |
+| reason_key | A short key from a closed list saying why; empty for a word match, where the word is the reason |
+| mention | How the mention reads: negated (it was absent), historical (it was in the past) or family (a relative); empty for a plain mention. It never lowers the entry |
+| term_id | The id of the listed word it belongs to, for a word match |
+| word_ids | The ids of the words on the page (ids only, never text) |
+| model_id / prompt_version | The model that found it, and its instructions' version, when a model did |
+
+### focus_route_runs
+| Field | In plain words |
+|---|---|
+| focus_version_id | Which confirmed list of issues was searched for |
+| route | Which search |
+| status | ran (it looked at every entry), partial (some could not be looked at), failed (none could) or off (not switched on, or nothing to look for) |
+| considered / raised / not_covered | How many entries it looked at, how many of those it raised, and how many it could not look at |
+| pack_versions / rule_set | Which packs and which set of rules it ran under |
+| started_at / finished_at | When it ran |
 
 ### page_pictures_served
 | Field | In plain words |
