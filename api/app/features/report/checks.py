@@ -53,7 +53,7 @@ from app.features.report.assemble import (
     writing_sha,
 )
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
-from app.features.report.scope_facts import current_spot_check, pile_in_sight
+from app.features.report.scope_facts import current_spot_check, pile_in_sight, unsorted_entries
 from app.features.report.words import months, word
 
 CORE = (
@@ -520,7 +520,8 @@ async def _review_scope_stated(i: Inputs, r: Result) -> Result:
 async def _core_read_in_full(i: Inputs, r: Result) -> Result:
     """Every must-read entry (decision 0048) is on a page the named expert has read, pages set aside left out. A
     version sorted before the core was worked out, or one whose sort failed or is under way, never passes: what an
-    earlier sort left may not be the whole core. Two unread entries on one page are one place to go; `checked` and
+    earlier sort left may not be the whole core. An entry the sort never reached (made after it) is in no pile, so it
+    has to be read like a must-read one. Two unread entries on one page are one place to go; `checked` and
     `total` count entries."""
     sort = await focus.scoring_status(i.conn, i.case_id)
     if sort == "scoring":
@@ -529,6 +530,7 @@ async def _core_read_in_full(i: Inputs, r: Result) -> Result:
     if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
         return _sort_again(r)
     ids = {c.entry_id for c in await focus.core_entries(i.conn, i.case_id)}
+    ids |= await unsorted_entries(i.conn, i.case_id)
     core = [
         e
         for e in await entries_for_case(i.conn, i.case_id)
@@ -558,8 +560,8 @@ async def _spot_check_done(i: Inputs, r: Result) -> Result:
     if spot.words_waiting:
         r.code = "words_waiting"
         return r.failing([fix("S09", "spot_check")])
-    enough = min(focus.SPOT_CHECK_SAMPLE_SIZE, await pile_in_sight(i.conn, i.case_id))
-    if spot.done and spot.drawn >= enough:
+    left = await pile_in_sight(i.conn, i.case_id) - set(spot.entry_ids)
+    if spot.done and (spot.drawn >= focus.SPOT_CHECK_SAMPLE_SIZE or not left):
         return r
     if spot.sample_size < focus.SPOT_CHECK_SAMPLE_SIZE and spot.drawn >= spot.sample_size:
         return _sort_again(r)

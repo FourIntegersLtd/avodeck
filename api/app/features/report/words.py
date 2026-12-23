@@ -105,11 +105,15 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_period_none": "No must-read period was set.",
         "scope_core": "{period} I was to read {total} whatever the searches found: {in_period} dated in that period,"
         " {undated} with no date, {kind} of a kind that is always read, {source} from a source that is always read."
-        " I read {read} of them.",
+        " I read {read} of them. An entry counts as read when its page was read.",
         "scope_core_no_period": "{period} I was to read {total} whatever the searches found: {undated} with no date,"
-        " {kind} of a kind that is always read, {source} from a source that is always read. I read {read} of them.",
+        " {kind} of a kind that is always read, {source} from a source that is always read. I read {read} of them. An"
+        " entry counts as read when its page was read.",
         "scope_core_empty": "{period} No entry was on the list I had to read whatever the searches found.",
         "scope_core_not_sorted": "No list of must-read entries was made when these records were sorted.",
+        "scope_unsorted": "Entries that were not sorted, so no search looked at them: {total}. I read {read} of them.",
+        "scope_unlisted": "The entries on these pages could not be listed by computer, so no search looked at them:"
+        " {pages}",
         "scope_entries": "The records hold {total} on the pages that were not set aside. I opened {opened} and did not"
         " open {unopened}. An entry counts as opened when its page was opened.",
         "scope_by_type": "Entries by type: {groups}.",
@@ -119,6 +123,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_search_words": "Search for the words above",
         "scope_search_codes": "Search for codes in the records",
         "scope_search_meaning": "Search for pages close in meaning to the issues above",
+        "scope_search_meaning_by_entry": "Search for entries close in meaning to the issues above and to set questions",
         "scope_search_rules": "Search by set rules",
         "scope_search_ai_read": "Search by reading each entry",
         "scope_search_ai_read_ran": "Search by an AI model reading each entry",
@@ -127,6 +132,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         " look at {missed}.",
         "scope_run_failed": "{search}: did not run. It could not look at {missed}.",
         "scope_run_off": "{search}: switched off.",
+        "scope_run_nothing": "{search}: did not run. It had nothing to look for.",
         "scope_run_missing": "{search}: there is no record that it ran.",
         "scope_runs_none": "No record was kept of which searches ran.",
         "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} that did not match my"

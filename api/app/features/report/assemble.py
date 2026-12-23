@@ -627,7 +627,8 @@ async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: 
     spot = await current_spot_check(conn, case_id)
     if spot is None or not spot.done:
         return word(language, "scope_spot_none")
-    pile = await pile_in_sight(conn, case_id)
+    in_sight = await pile_in_sight(conn, case_id)
+    pile = len(in_sight)
     meant = min(spot.sample_size, await focus.spot_check_intended(conn, case_id))
     smaller = spot.drawn < meant
     aside = smaller and pile < meant  # fewer can be seen than the check was meant to cover: pages were set aside
@@ -637,7 +638,9 @@ async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: 
             return word(language, "scope_spot_all_aside", intended=intended)
         return word(language, "scope_spot_none" if smaller else "scope_spot_nothing")
     # the whole pile: all that can be seen now, or all there was when a page was set aside after it was looked at
-    whole = spot.drawn == pile or (spot.drawn == meant and meant < spot.sample_size)
+    # (compared by entry: pages read again make new entries, and a pile of the same size may be none of those drawn)
+    seen_all = in_sight <= set(spot.entry_ids)
+    whole = seen_all and (spot.drawn == pile or (spot.drawn == meant and meant < spot.sample_size))
     key = "scope_spot_short" if aside else "scope_spot_whole" if whole else "scope_spot"
     line = word(
         language,

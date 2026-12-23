@@ -16,9 +16,9 @@ from dataclasses import dataclass
 from psycopg import AsyncConnection
 
 from app.core.contracts import focus
-from app.core.contracts.record_entries import entries_for_case
+from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
 from app.core.packs import MergedPack
-from app.features.report.words import counted, long_date, word
+from app.features.report.words import counted, long_date, page_ranges, word
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,10 @@ class ScopeFacts:
     runs: tuple[focus.RouteRun, ...]
     checks: tuple[focus.VersionSpotCheck, ...]
     current: int
+    meaning_by_entry: bool = False  # the search by meaning compared each entry, not each whole page
+    unsorted: int = 0  # entries the sort never reached: in no pile and not in the core
+    unsorted_read: int = 0
+    unlisted: tuple[int, ...] = ()  # page numbers whose entries the computer could not list, so no search saw them
 
 
 async def scope_facts(
@@ -57,6 +61,7 @@ async def scope_facts(
     entries = [e for e in await entries_for_case(conn, case_id) if e.page_id in pages]
     page = {e.id: e.page_id for e in entries}
     core = [c for c in await focus.core_entries(conn, case_id, version.version) if c.entry_id in page]
+    unsorted = [i for i in await unsorted_entries(conn, case_id, version.version) if i in page]
     return ScopeFacts(
         period=settings.period if settings else None,
         core=tuple(c.reason for c in core),
@@ -68,7 +73,18 @@ async def scope_facts(
         runs=tuple(await focus.route_runs(conn, case_id, version.version)),
         checks=tuple(await focus.spot_check_history(conn, case_id)),
         current=version.version,
+        meaning_by_entry=settings.meaning_by_entry if settings else False,
+        unsorted=len(unsorted),
+        unsorted_read=sum(1 for i in unsorted if page[i] in read),
+        unlisted=tuple(await entries_unread_pages(conn, case_id)),
     )
+
+
+async def unsorted_entries(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> set[uuid.UUID]:
+    """The entries with no place in the sort of `version` (made after it, or not reached). Pages set aside are not
+    left out here."""
+    placed = {row.entry_id for row in (await focus.entry_bands(conn, case_id, version)).rows}
+    return {e.id for e in await entries_for_case(conn, case_id)} - placed
 
 
 async def current_spot_check(conn: AsyncConnection, case_id: uuid.UUID) -> focus.VersionSpotCheck | None:
@@ -78,11 +94,11 @@ async def current_spot_check(conn: AsyncConnection, case_id: uuid.UUID) -> focus
     return next((c for c in checks if current is not None and c.focus_version_id == current.id), None)
 
 
-async def pile_in_sight(conn: AsyncConnection, case_id: uuid.UUID) -> int:
-    """How many entries the spot check can draw from: not matched, not must-read, on a page that is not set aside."""
+async def pile_in_sight(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
+    """The entries the spot check can draw from: not matched, not must-read, on a page that is not set aside."""
     core = {c.entry_id for c in await focus.core_entries(conn, case_id)}
     rows = (await focus.entry_bands(conn, case_id)).rows
-    return sum(1 for row in rows if row.band == "none" and row.entry_id not in core)
+    return {row.entry_id for row in rows if row.band == "none" and row.entry_id not in core}
 
 
 def fact_lines(facts: ScopeFacts, pack: MergedPack) -> list[str]:
@@ -92,6 +108,7 @@ def fact_lines(facts: ScopeFacts, pack: MergedPack) -> list[str]:
     return [
         *_checks(facts, language),
         _core(facts, pack),
+        *_not_sorted(facts, language),
         *_entries(facts, pack),
         *_searches(facts, language),
         word(language, "scope_order"),
@@ -138,6 +155,16 @@ def _core(facts: ScopeFacts, pack: MergedPack) -> str:
         source=reasons["source"],
         read=facts.core_read,
     )
+
+
+def _not_sorted(facts: ScopeFacts, language: str) -> list[str]:
+    """What no search could look at: entries the sort never reached, and pages whose entries could not be listed."""
+    out = []
+    if facts.unsorted:
+        out.append(word(language, "scope_unsorted", total=facts.unsorted, read=facts.unsorted_read))
+    if facts.unlisted:
+        out.append(word(language, "scope_unlisted", pages=page_ranges(facts.unlisted)))
+    return out
 
 
 def _entries(facts: ScopeFacts, pack: MergedPack) -> list[str]:
@@ -193,13 +220,17 @@ def _searches(facts: ScopeFacts, language: str) -> list[str]:
         if run is None:
             status = "missing" if route in facts.routes else "off"
         else:
-            status = run.status
-        used_ai = route == "ai_read" and status in ("ran", "partial")
+            status = "nothing" if run.status == "off" and route in facts.routes else run.status
+        name = f"scope_search_{route}"
+        if route == "ai_read" and status in ("ran", "partial"):
+            name = "scope_search_ai_read_ran"
+        elif route == "meaning" and facts.meaning_by_entry:
+            name = "scope_search_meaning_by_entry"
         out.append(
             word(
                 language,
                 f"scope_run_{status}",
-                search=word(language, "scope_search_ai_read_ran" if used_ai else f"scope_search_{route}"),
+                search=word(language, name),
                 considered=counted(language, "entry", run.considered if run else 0),
                 raised=run.raised if run else 0,
                 missed=counted(language, "entry", run.not_covered if run else 0),
