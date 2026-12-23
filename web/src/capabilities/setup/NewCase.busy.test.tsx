@@ -30,6 +30,27 @@ test("saving the case details goes busy and sends once", async () => {
   } finally { h.release(); }
 });
 
+test("one Save sends who instructed you and what you were told once each, however often it is pressed", async () => {
+  const h = hold();
+  const { user } = details();
+  let told = 0;
+  server.use(
+    http.post("/v1/cases/:caseId/instructing-parties", async () => (await h.enter(), json({}, 201))),
+    http.put("/v1/cases/:caseId/oral-instructions", () => ((told += 1), json({}))),
+  );
+  try {
+    const who = within(await screen.findByRole("region", { name: "Who instructed you?" }));
+    await user.type(who.getByLabelText("Their name"), "Ms Rees");
+    await user.type(who.getByLabelText("Firm or organisation"), "Rees & Co");
+    await user.type(screen.getByLabelText("What you were told"), "Concentrate on May.");
+    await user.type(screen.getByLabelText("When were you told?"), "2026-10-03");
+    await expectBusyOnce(user, await byName("Save case details"), h);
+    h.release();
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect([h.count(), told]).toEqual([1, 1]);
+  } finally { h.release(); }
+});
+
 test("checking for the same person goes busy and sends once", async () => {
   const h = hold();
   const { user } = details();
