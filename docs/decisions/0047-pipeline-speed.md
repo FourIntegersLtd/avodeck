@@ -1,0 +1,97 @@
+# 0047 Pipeline speed: where the time goes and the order we remove it
+
+Date: 2026-12-23 · Status: proposed (work in progress; tables are filled in as each group is measured) · Decided by: the founder · Builds on: ADR 0036 (direct provider, temporary), ADR 0037 (capacity plan), ADR 0038 (page-batch jobs), rules 2, 3, 5, 6, 7 and 11
+
+**Problem.** A 39-page bundle takes about 16 minutes on production (25 seconds a page). The aim is 1,000 pages ready to read in 1 to 2 minutes, with no accuracy metric lower than before. Nothing had been measured: the step timing lines in `steplog.py` are written at INFO, which the production worker did not emit.
+
+Every number below is marked **production** (read from the live worker log), **local** (scratch stack, recorded answers, so our own code only) or **modelled**.
+
+## Baseline
+
+One 39-page synthetic run, production, 22 Dec 2026, 21:53:07 to 22:07:54 (14 min 47 s). Read from the timestamps of warning lines, so step edges are approximate until the step lines are live.
+
+| Window | Seconds | Share | What |
+|---|---|---|---|
+| 21:53:07 to 21:55:48 | up to 161 | 18% | scan, split, render, reading (edges not visible) |
+| 21:55:48 to about 22:00:46 | about 298 | 34% | extraction; one call takes about 80 s for about 7,000 output tokens (3 pages) |
+| 22:00:46 to 22:02:06 | 80 | 9% | not yet known |
+| 22:02:06 to 22:04:22 | 136 | 15% | copies: the picture hash crashed on all 39 pages, one every 3.6 s |
+| 22:04:22 to 22:05:42 | 80 | 9% | not yet known |
+| 22:05:42 to 22:07:54 | 132 | 15% | the same 39 crashes a second time |
+
+Causes found (production evidence, code read):
+
+1. The picture hash crashes in the sandbox child on every page (`service.py` `_duplicates`), about 3.6 s each, twice a run. No picture hash is stored, so re-scanned copies are not matched by picture on production. This is an accuracy fault as well as 30% of the run.
+2. Model calls in flight are limited by the worker's database pool, not by the provider: `min(50, WORKER_DB_POOL_MAX - 2)` is 4 with the pool at 6. Thirteen calls, four at a time, 80 s each, is about 4.5 minutes.
+3. The direct API refuses the strict form of the extraction schema, so every call is sent without it; answers then carry fact kinds that are not on the list, fail the check and are asked again (80 s each; one batch failed twice).
+4. Steps run strictly one after another; no extraction starts until every page has been read.
+
+Accuracy baseline: the recorded 900-page acceptance run (`RUN_SLOW=1 pytest tests/repository/test_pipeline_acceptance.py`). `make eval` is a stub today and returns "needs cloud accounts". The founder decided on 23 Dec 2026 that paid live runs are not part of testing, so a change that alters what is sent to a model cannot be proved here: it ships behind a setting that stays off until a live run is approved.
+
+## The floor (modelled, with vendor figures as read on 23 Dec 2026)
+
+- **Reading (Azure Document Intelligence, S0):** 15 submits a second by default, so 1,000 one-page submits take at least 67 s, plus one call's latency (median about 4 to 5 s). About 1.5 minutes. Faster needs a quota rise.
+- **Extraction:** about 2,300 output tokens a page at about 87 tokens a second is about 26 s a page and 2.3 million output tokens for 1,000 pages. Two minutes needs about 220 calls in flight and 1.15 million output tokens a minute.
+  - Direct API: the code allows 50 in flight, which is about 9 minutes whatever the pages per call. The provider's published output limits for this model class are 400,000, 1 million and 2 million tokens a minute by tier; ADR 0036 records the organisation as on the top tier, which would allow about 1.2 to 2.5 minutes if the in-flight limit were raised and the ramp agreed. Not yet confirmed for this model.
+  - Bedrock London, in-region: 5 requests a minute by default on our account, so hours. Output counts five to ten times against the token quota, and each request reserves its whole `max_tokens`. Provisioned throughput is not offered for current models in London. This route needs a quota rise before any real bundle.
+- **So:** every fact for 1,000 pages in 1 to 2 minutes is not reachable on Bedrock London without a large quota rise, and on the direct route only with the in-flight limit raised. "Ready to read in about 2 minutes, facts arriving behind" is reachable on both, because blind read (rule 3) already hides a page's facts until the page is read.
+
+## Candidates
+
+Saving is for 39 pages / 1,000 pages. Risk is to accuracy.
+
+| # | Change | Saving | Risk | Cost | Rule touched | Owner |
+|---|---|---|---|---|---|---|
+| 0.1 | Step timing lines reach the worker log | none (measurement) | none | none | 6 | foundation |
+| a1 | Picture hash no longer crashes; a failed hash is not retried in the run | 4.5 min / about 2 h | none (restores matching) | none | none | pipeline |
+| a2 | Model calls in flight follow the provider limit, not the pool | 3.5 min / large | none | none | none | pipeline, foundation |
+| a3 | Strict schema accepted (same fields and lists) | 1 to 2 min / fewer re-asks | needs proof (request changes) | none | 1 | foundation |
+| a4 | The two 80 s windows | up to 2.5 min | none if idle | none | none | pipeline |
+| a5 | One thread hop per page for word encryption; shorter first poll on reading | seconds / minutes | none | none | none | pipeline, foundation |
+| a6 | Page-batch jobs on (ADR 0038), slots and replicas raised | none / main lever | none | Railway spend | none | lead |
+| b1 | Case opens for reading when numbering and reading are done | wait falls to the reading time | needs proof (ordering, blind read) | none | 3 | pipeline, reader, setup |
+| b2 | Extraction starts per batch as its reading finishes | overlap of two steps | needs proof (neighbour pages) | none | 2 | pipeline |
+| b3 | Prompt caching of the shared prompt and pack context | input quota and cost | needs proof (identical answers) | lower | none | foundation |
+| b4 | Pages per call tuned per route | quota use | needs proof (recall on dense pages) | none | none | pipeline |
+| b5 | A byte-identical page reuses its reading | share of exact copies | needs proof (near-copies kept) | lower | 2 | pipeline |
+
+Rejected: a smaller model, a shorter prompt, lower reading quality, skipping pages, dropping the thin-page re-ask (all trade accuracy); the model batch interfaces (answers within the hour, not an interactive wait); cross-region or global model profiles (rule 5); using a scanned page's embedded text layer without a trust check (it may be someone's old, poor reading); reusing facts on a perceptual (not exact) picture match.
+
+## The two-stage idea
+
+Recommended. The expert's wait is then the reading time (about 2 minutes for 1,000 pages), not the extraction time. Blind read already makes facts invisible until a page is read, so the only new state is "facts still arriving for this page", which the server reports. Work across pages (copies, gaps, missing documents) completes behind and is shown as still running.
+
+## Targets (modelled until measured)
+
+| After | 39 pages | 1,000 pages |
+|---|---|---|
+| Today | 15 to 16 min (production) | about 7 h at the same rate (modelled) |
+| Group (a) | 2 to 3 min | 10 to 15 min on the direct route |
+| Group (b) | ready to read in under 1 min | ready to read in about 2 min; all facts in 2 to 9 min by quota |
+
+## Settings changed on Railway
+
+| Setting | Service | Old | New | When | Measured effect | To put back |
+|---|---|---|---|---|---|---|
+| (none yet) | | | | | | |
+
+## Requests only the founder can make
+
+- **Azure:** Document Intelligence transactions a second, analyze and get-result, UK South, through the "Foundry Tools quota increase request" form with the resource ID (portal, resource, Resource Management, Properties). Target: 100 analyze and 200 get-result a second.
+- **AWS:** Service Quotas, London (eu-west-2), "On-demand InvokeModel tokens per minute" and "InvokeModel requests per minute" for the in-region model in the cell config. Target for 1,000 pages in 2 minutes: 12 million tokens a minute (output counts five to ten times) and 300 requests a minute. `BEDROCK_*` stay as they are until a quota is confirmed.
+- **Model provider (direct route):** confirm the output-tokens-a-minute limit for the extraction model and agree a ramp, since a sharp burst can be refused under the limit.
+
+## Consequences
+
+Filled in as each group merges: measured before and after, anything rejected at the gate, anything that went wrong in production and how it was put right.
+
+## Findings on 23 Dec 2026
+
+Measured or reproduced unless marked otherwise.
+
+- **Picture hash (a1), cause found.** The maths libraries (OpenBLAS, through numpy and scipy) start one thread per host CPU. Together they pass the parser child's 3 GiB address-space limit and the child exits with status 1. Reproduced in the image's dependency stage with 48 CPUs; at 12 CPUs it does not crash. With one thread per child, peak memory falls from over 3 GB to about 430 MB, and the pinned hash value is unchanged. Pull request 395. Review also found an older fault: a page whose hash failed was still marked as compared, so it was never checked as a copy once hashed. Fixed in the same pull request. Why the step ran twice in the 22 Dec run is not yet known (a resume or a second job); the step lines will show it.
+- **Model calls in flight (a2).** The model call already holds no database connection (`kit.run_detached`). The cap of pool less two is a deliberate rule pinned by five tests. Two routes: raise `WORKER_DB_POOL_MAX` (no code; needs the database's connection limit), or lift the rule in code (branch `fix/pipeline-model-width`, built, not merged; needs the founder's agreement to change those five tests). Either way more calls can be in flight when the cost guard trips: about 50 calls rather than 4 may already be past it (modelled, about 1M tokens).
+- **Strict schema (a3), cause found.** The strict copy of the extraction schema for the launch packs has 72 nullable parameters; the provider's documented limit is 16. The fixture packs have 9, so tests do not show it. Smallest reshaping: send those fields as required strings with an empty value meaning absent, and map them back before our own validation, which stays the same. Counted by script, not yet tried against the provider. It changes the request, so it stays behind a setting that is off until a paid live check is approved.
+- **Timing lines (0.1).** Pull request 394. Tests, coverage and the red-then-green check pass.
+- **Blocked.** The dependency audit fails on every pull request since 22 Dec: advisory GHSA-rr9w-vmjp-9cg9 on Pillow `ImageMath`, with no fixed release. `ImageMath` is not used by our code or dependencies. Pull request 396 adds the audit entry; it waits for the founder to merge or approve.
+- **Railway.** Read on 23 Dec, nothing changed: `worker` `WORKER_CONCURRENCY=4`, `WORKER_DB_POOL_MAX=6`, `WORKER_QUEUE_POOL_MAX=2`, `WORKER_QUEUES=interactive,bulk`; `worker-interactive` 2, 2, 2, `interactive`; `BEDROCK_RPM_LIMIT=200`, `BEDROCK_CONCURRENCY=50` on all three; the page-batch and OCR settings are unset (defaults).
