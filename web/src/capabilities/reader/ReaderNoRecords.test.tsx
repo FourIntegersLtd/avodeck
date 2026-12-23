@@ -5,7 +5,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { apiError, http, json, server } from "../../test/api";
 import { launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { CASE_ID } from "./testData";
+import { CASE_ID, EXPERT_ACTIONS, theCase } from "./testData";
 import { mockReader } from "./testing";
 import "./index";
 import "../pipeline";
@@ -18,6 +18,7 @@ beforeEach(() => {
 function noPages(documents: object[]) {
   const api = mockReader(launchPack, { progress: { read: 0, total: 0, seconds_left: 0 } });
   server.use(
+    http.get("/v1/cases/:caseId", () => json(theCase({ allowed_actions: [...EXPERT_ACTIONS, "case.upload"] }))),
     http.get("/v1/cases/:caseId/pages", () => json({ pages: [], total: 0 })),
     http.get("/v1/cases/:caseId/pages/:n", () => apiError(404, "not_found")),
     http.get("/v1/cases/:caseId/bundle/summary", () => json({ pages: 0, documents })),
