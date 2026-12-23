@@ -163,3 +163,14 @@ async def test_another_cases_fact_and_question_are_both_named_and_nothing_is_wri
     one = await client.post(url, json=body(world, fact_id=theirs["fact_id"]))
     assert one.json()["error"]["fields"] == ["fact_id"]
     assert (count_points(admin, world), count_points(admin, other), links(admin, world)) == (0, 0, [])
+
+
+async def test_an_unchecked_fact_of_this_case_is_told_apart_from_one_that_is_not_in_it(
+    client_for: ClientFor, world: World
+) -> None:
+    client = await client_for(world.expert)
+    url = world.url("points/from-fact")
+    mine = await client.post(url, json=body(world, fact_id=str(world.suggested)))
+    unknown = await client.post(url, json=body(world, fact_id=str(uuid.uuid4())))
+    assert (mine.status_code, mine.json()["error"]["code"]) == (422, "not_checked")
+    assert (unknown.status_code, unknown.json()["error"]["code"]) == (422, "invalid")
