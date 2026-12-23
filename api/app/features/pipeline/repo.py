@@ -1271,14 +1271,27 @@ async def change_missing(
 
 
 async def claim_ready_notice(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
-    """True once for the pages split so far: whoever claims it tells the expert the bundle is ready."""
+    """True once for the pages split so far, and only when nothing in the bundle is still waiting to be read
+    (a records file not yet cut, a page with no picture, words or extraction): whoever claims it tells the
+    expert the bundle is ready. A page listed as lost and a file that would not open are not waited for."""
     cur = await conn.execute(
-        "insert into app.case_processing (case_id, ready_told_at) values (%s, now())"
+        "insert into app.case_processing (case_id, ready_told_at)"
+        " select c.id, now() from app.cases c where c.id = %(case)s"
+        " and not exists (select 1 from app.documents d join app.document_scans s on s.document_id = d.id"
+        "  where d.bundle_id = c.bundle_id and d.kind = %(records)s and d.unreadable_reason is null"
+        "  and s.clean and s.split_at is null)"
+        " and not exists (select 1 from app.pages p"
+        "  join app.documents d on d.id = p.document_id and d.unreadable_reason is null"
+        "  left join app.page_analysis a on a.page_id = p.id"
+        "  where p.bundle_id = c.bundle_id and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + "  and ((p.text_source is null and (p.image_path is not null or not p.unreadable))"
+        "   or (p.text_source is not null and a.extracted_at is null)))"
         " on conflict (case_id) do update set ready_told_at = now(), updated_at = now()"
         " where app.case_processing.ready_told_at is null or app.case_processing.ready_told_at <"
         " (select max(s.split_at) from app.document_scans s"
         "  where s.bundle_id = (select bundle_id from app.cases where id = excluded.case_id))",
-        (case_id,),
+        {"case": case_id, "records": RECORDS_KIND},
     )
     return cur.rowcount > 0
 
@@ -2104,10 +2117,11 @@ async def reset_undone(conn: AsyncConnection, case_id: uuid.UUID) -> None:
 
 
 async def count_quarantined(conn: AsyncConnection, case_id: uuid.UUID, page_ids: list[uuid.UUID]) -> int:
-    """How many of `page_ids` are the case's confirmed (or already deleted) quarantines."""
+    """How many of `page_ids` the case has set aside: still, already deleted, or since returned to the bundle
+    (the email that listed them was sent with them in it; a returned page is never deleted)."""
     cur = await conn.execute(
         "select count(distinct page_id) from app.page_quarantines"
-        " where case_id = %s and page_id = any(%s) and status in ('confirmed', 'purged')",
+        " where case_id = %s and page_id = any(%s) and status in ('confirmed', 'purged', 'undone')",
         (case_id, page_ids),
     )
     row = await cur.fetchone()
