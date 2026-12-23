@@ -1,6 +1,6 @@
 // S29: every action shows it is working and ignores a second click while it runs.
 import { screen, within, waitFor } from "@testing-library/react";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
