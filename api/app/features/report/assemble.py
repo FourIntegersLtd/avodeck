@@ -122,6 +122,7 @@ class Assembly:
     title: list[str] = field(default_factory=list)  # the title page: not a section, so no check reads it
     labels: dict[str, str] = field(default_factory=dict)  # the pack's heading for each section key
     front_matter_sha: str = ""  # of what was printed from case and profile details (`_Front.sha`)
+    writing_sha: str = ""  # of the opinions and sections it was built from (`_Writing.sha`)
 
     def heading(self, key: str) -> str:
         return self.labels.get(key) or section_label(key, self.language)
@@ -356,6 +357,40 @@ async def section_clips(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, 
     return {str(key): [ClipRef.model_validate(r) for r in refs] for key, refs in await cur.fetchall()}
 
 
+@dataclass(frozen=True)
+class _Writing:
+    """The expert's own words as the build reads them, once, so that what is printed and the stored hash of it
+    cannot differ."""
+
+    texts: dict[str, tuple[str, list[Citation]]]
+    clips: dict[str, list[ClipRef]]
+    opinions: list[opinions.OpinionText]
+
+    def sha(self) -> str:
+        sections = [
+            (key, text, [c.model_dump(mode="json") for c in cites]) for key, (text, cites) in sorted(self.texts.items())
+        ]
+        clips = [(key, [c.model_dump(mode="json") for c in refs]) for key, refs in sorted(self.clips.items()) if refs]
+        said = [
+            o.model_dump(mode="json", exclude={"opinion_id", "version"})
+            for o in sorted(self.opinions, key=lambda o: str(o.question_id))
+        ]
+        return hashlib.sha256(json.dumps([sections, clips, said], sort_keys=True).encode()).hexdigest()
+
+
+async def _writing(conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto) -> _Writing:
+    return _Writing(
+        texts=await section_texts(conn, case_id, crypto),
+        clips=await section_clips(conn, case_id),
+        opinions=await opinions.latest_opinions(conn, case_id, crypto),
+    )
+
+
+async def writing_sha(conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto) -> str:
+    """The hash `assemble` would store now, to compare with the one a draft was built with."""
+    return (await _writing(conn, case_id, crypto)).sha()
+
+
 async def _usable_clips(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -390,13 +425,14 @@ async def assemble(
     language = pack.language
     page_nos = usable_pages(await page_states(conn, case_id))  # a citation to any other page is `[?]` (PV-14)
     citable = await citable_facts(conn, case_id, reads)
-    texts = await section_texts(conn, case_id, crypto)
-    found = await opinions.latest_opinions(conn, case_id, crypto) if OPINION in section_keys(pack) else []
+    writing = await _writing(conn, case_id, crypto)
+    texts = writing.texts
+    found = writing.opinions if OPINION in section_keys(pack) else []
     pictures: dict[uuid.UUID, ClipImage] = {}
     usable: dict[uuid.UUID, ClipRow] | None = None
     placed: dict[str, list[ClipRef]] = {}
     if storage is not None:
-        placed = await section_clips(conn, case_id)
+        placed = writing.clips
         every = [r.clip_id for refs in placed.values() for r in refs]
         every += [r.clip_id for o in found for r in opinion_clip_refs(o)]
         usable, pictures = await _usable_clips(conn, case_id, every, storage, crypto)
@@ -437,6 +473,7 @@ async def assemble(
         unresolved=citer.unresolved,
         title=front.title,
         front_matter_sha=front.sha(),
+        writing_sha=writing.sha(),
         labels={str(s["key"]): str(s["label"]) for s in [*pack.report_sections(), *pack.report_appendices()]},
     )
 

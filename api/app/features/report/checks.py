@@ -49,9 +49,10 @@ from app.features.report.assemble import (
     section_keys,
     section_texts,
     writable_keys,
+    writing_sha,
 )
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
-from app.features.report.words import age_patterns, months, word
+from app.features.report.words import months, word
 
 CORE = (
     "report_built",
@@ -375,11 +376,14 @@ async def draft_out_of_date(
     *,
     details: bool = True,
 ) -> Literal["writing", "details"] | None:
-    """What has moved on since this draft was built: `writing` when an opinion or a report section was saved after it
-    (R4-02), `details` when the case or profile details printed in it (the expert's name among them) have changed.
+    """What has moved on since this draft was built.
+
+    `writing`: the opinions or report sections are not the ones it was built from (R4-02; R6-04: both times are
+    transaction starts, so a save in flight as the build starts is only seen by its words), or were saved after it.
+    `details`: the case or profile details printed in it (the expert's name among them) have changed.
     `details=False` leaves the second out, for a reader who cannot read the added declaration wording."""
     cur = await conn.execute(
-        "select v.created_at, b.front_matter_sha, greatest("
+        "select v.created_at, b.front_matter_sha, b.writing_sha, greatest("
         " (select max(updated_at) from app.opinions where case_id = v.case_id),"
         " (select max(updated_at) from app.report_section_texts where case_id = v.case_id))"
         " from app.report_versions v left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
@@ -387,8 +391,10 @@ async def draft_out_of_date(
     )
     row = await cur.fetchone()
     assert row is not None
-    built_at, printed_sha, written_at = row
+    built_at, printed_sha, written_sha, written_at = row
     if written_at is not None and written_at > built_at:
+        return "writing"
+    if written_sha is not None and written_sha != await writing_sha(conn, case_id, crypto):
         return "writing"
     if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
         return "details"
@@ -603,9 +609,9 @@ async def _declaration_acknowledged(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S18", "declaration")] if changed else [])
 
 
-def _stated_ages(fact: Fact, language: str) -> set[int]:
+def _stated_ages(fact: Fact, pack: MergedPack) -> set[int]:
     words = [fact.value, *(v for v in fact.fields.values() if isinstance(v, str))]
-    return {int(m.group("age")) for text in words if text for p in age_patterns(language) for m in p.finditer(text)}
+    return {int(m.group("age")) for text in words if text for p in pack.age_patterns() for m in p.finditer(text)}
 
 
 def _years_old(born: date, on: date) -> int:
@@ -622,7 +628,7 @@ async def _age_consistent(i: Inputs, r: Result) -> Result:
     wrong: list[dict[str, str]] = []
     undated = False
     for fact in i.citable.values():
-        for age in _stated_ages(fact, i.pack.language):
+        for age in _stated_ages(fact, i.pack):
             if fact.event_date is None:
                 undated = True
             elif all(abs(age - _years_old(day, fact.event_date)) > 1 for day in born):

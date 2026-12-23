@@ -7,7 +7,6 @@ No court, party or profession word appears here (rule 11); those come from the p
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from datetime import date
 from typing import Final
@@ -148,24 +147,6 @@ _MONTHS: Final[dict[str, tuple[str, ...]]] = {
         "dec",
     ),
 }
-
-
-# How an entry states someone's age in years, by language (A-14). A language with none finds no ages.
-_YEARS = r"(?:years?|yrs?)"
-_AGE: Final[dict[str, tuple[re.Pattern[str], ...]]] = {
-    "en": tuple(
-        re.compile(p, re.IGNORECASE)
-        for p in (
-            r"\b(?:aged|age\s*:)\s*(?P<age>\d{1,3})\b(?![\s-]*(?:months?|weeks?|days?|hours?|/))",
-            rf"\b(?P<age>\d{{1,3}})[\s-]*{_YEARS}[\s-]*(?:old|of\s+age)\b",
-            r"\b(?P<age>\d{1,3})[\s-]*(?:yo|y/o)\b",
-        )
-    )
-}
-
-
-def age_patterns(language: str) -> tuple[re.Pattern[str], ...]:
-    return _AGE.get(language.split("-")[0].lower(), ())
 
 
 def months(language: str) -> tuple[str, ...]:

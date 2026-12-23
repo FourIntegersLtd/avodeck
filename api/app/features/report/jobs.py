@@ -178,8 +178,8 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     await _store_rows(conn, crypto, case_id, version_id, assembly)
     await conn.execute(
         "insert into app.report_builds (report_version_id, case_id, job_id, citation_style, template_id,"
-        " template_fallback, page_count, pack_versions, clips, front_matter_sha)"
-        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " template_fallback, page_count, pack_versions, clips, front_matter_sha,"
+        " writing_sha) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             version_id,
             case_id,
@@ -191,6 +191,7 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             Jsonb(pack.versions),
             Jsonb(build_clips(assembly)),
             assembly.front_matter_sha,
+            assembly.writing_sha,
         ),
     )
     return version_id
