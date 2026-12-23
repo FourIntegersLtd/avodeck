@@ -7,7 +7,7 @@ import { apiError, http, json, server, signedIn } from "../../test/api";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { formatDay } from "../../foundation/i18n/dates";
-import { mail } from "./mail";
+import { mail } from "../../foundation/lib/mail";
 import { CASE_ID, draft, packWords, pageId, summary, theCase } from "./testData";
 
 const PATH = `/cases/${CASE_ID}/bundle/ask`;
