@@ -6,7 +6,7 @@ import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useUpload } from "../../foundation/lib/useUpload";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { BackLink, Button, ChoicePills, DictationBar, LoadError, Loading, Notice, ProgressBar, TextLink } from "../../foundation/ui";
+import { BackLink, Button, ChoicePills, DictationBar, LoadError, Loading, Notice, PageLinks, ProgressBar } from "../../foundation/ui";
 import { casePath, count, sourceLabel } from "./data";
 import { PageImage } from "./PageImage";
 import { SecondReading } from "./SecondReading";
@@ -18,22 +18,7 @@ type Queue = Schemas["UnreadableQueue"];
 type Relevance = "relevant" | "background";
 type NoFacts = Schemas["NoFacts"];
 
-/** One link to each page, to open it in the reader. */
-function PageList({ caseId, pages, title }: { caseId: string; pages: number[]; title?: string }) {
-  if (pages.length === 0) return null;
-  return (
-    <>
-      {title && <p>{title}</p>}
-      <ul className="rd-page-links">
-        {pages.map((n) => (
-          <li key={n}>
-            <TextLink to={`/cases/${caseId}/read/${n}`}>{w("unreadable.page_link", { page: n })}</TextLink>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
+const pageLabel = (page: number) => w("unreadable.page_link", { page });
 
 export function CouldntRead() {
   const { item, pack } = useCaseFrame();
@@ -326,14 +311,14 @@ export function CouldntRead() {
         <section aria-labelledby={`${hardId}-h`}>
           <h2 id={`${hardId}-h`}>{w("unreadable.hard_title")}</h2>
           <p>{w("unreadable.hard_lead")}</p>
-          <PageList caseId={caseId} pages={hardPages} />
+          <PageLinks label={pageLabel} caseId={caseId} pages={hardPages} />
         </section>
       )}
       {anyNoFacts && (
         <section aria-labelledby={`${hardId}-n`}>
           <h2 id={`${hardId}-n`}>{w("unreadable.no_facts_title")}</h2>
-          <PageList caseId={caseId} pages={failedPages} title={w("unreadable.no_facts_failed")} />
-          <PageList caseId={caseId} pages={emptyPages} title={w("unreadable.no_facts_empty")} />
+          <PageLinks label={pageLabel} caseId={caseId} pages={failedPages} title={w("unreadable.no_facts_failed")} />
+          <PageLinks label={pageLabel} caseId={caseId} pages={emptyPages} title={w("unreadable.no_facts_empty")} />
         </section>
       )}
       {noFacts === null && <Notice tone="error">{w("unreadable.no_facts_error")}</Notice>}
