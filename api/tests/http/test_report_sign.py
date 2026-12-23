@@ -671,7 +671,11 @@ async def test_signing_needs_no_address_but_sending_by_email_does(
 
 @pytest.mark.parametrize("email", [None, "abc"])
 async def test_a_report_that_will_not_go_by_email_is_signed_without_an_address(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: dict[str, Callable[[], Any]], email: str | None
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: dict[str, Callable[[], Any]],
+    email: str | None,
 ) -> None:
     instruct(admin, ready.case, "R. Tennant", email)
     await steps["build"]()

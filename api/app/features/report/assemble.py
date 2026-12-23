@@ -680,9 +680,7 @@ async def _front(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, cr
     return _Front(
         title=await _title(conn, case_id, pack, crypto),
         conflicts=await _conflicts(conn, case_id, pack, crypto),
-        added=[
-            Para(" ".join(a.text.split())) for a in await profile.declarations(conn, case_id) if a.text
-        ],
+        added=[Para(" ".join(a.text.split())) for a in await profile.declarations(conn, case_id) if a.text],
         asked=await questions.confirmed_questions(conn, case_id),
     )
 
