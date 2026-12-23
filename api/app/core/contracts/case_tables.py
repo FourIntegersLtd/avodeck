@@ -54,6 +54,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "ocr_words",
         "page_analysis",
         "page_embeddings",
+        "entry_embeddings",
         "page_reads",
         "pages",
         "prefill_runs",
@@ -134,6 +135,7 @@ BUNDLE_SCOPED_TABLES: frozenset[str] = frozenset(
         "ocr_words",
         "page_analysis",
         "page_embeddings",
+        "entry_embeddings",
         "record_entries",
         "document_parts",
         "document_scans",
@@ -238,6 +240,7 @@ PURGE_ORDER: tuple[str, ...] = (
     "ocr_words",
     "page_analysis",
     "page_embeddings",
+    "entry_embeddings",  # decision 0048: a vector goes with its entry; ordered by 9021
     "page_quarantines",
     "page_replacements",
     "missing_items",
