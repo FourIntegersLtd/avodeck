@@ -4,10 +4,11 @@
 // It saves by itself (If-Match on the version), asks which version to keep when another window saved first,
 // shows the checks (warnings only) and lists earlier versions.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
+import { formatDay, formatMoment } from "../../foundation/i18n/dates";
 import {
   api,
   ApiError,
@@ -18,6 +19,7 @@ import {
 import {
   Button,
   Checkbox,
+  ChoicePills,
   ClipPlacingProvider,
   ClipsPanel,
   StaleChoice,
@@ -30,7 +32,6 @@ import {
   hasClipMarker,
   ProseWithFigures,
   SectionIcon,
-  SegmentedControl,
   type ClipRef,
   type ProseWithFiguresHandle,
 } from "../../foundation/ui";
@@ -59,6 +60,15 @@ type Fields = {
 };
 type Status = "saved" | "unsaved" | "saving" | "failed" | "stopped";
 const MARKER = /\[\[cite:(\d+)\]\]/g;
+/** The page number in words the expert typed by hand ("page 1", "p. 12"): not a citation (U-062). */
+const typedPage = (words: string) =>
+  new RegExp(`\\b(?:${w("opinion.typed_page_words").split(",").join("|")})\\.?\\s*(\\d+)`, "i").exec(words)?.[1];
+/** Focus the flagged sentence in the marked copy and bring it into view. */
+function goToSentence(issue: Schemas["LintIssueOut"]) {
+  const mark = document.getElementById(`flagged-${issue.sentence_start}`);
+  mark?.focus();
+  mark?.scrollIntoView?.({ block: "center" });
+}
 const CLIP_LINE = /^[ \t]*\[\[clip:\d+\]\][ \t]*$/gm;
 /** The words only: a clip's marker line is a picture, not something to read. */
 const hideClips = (text: string) => text.replace(CLIP_LINE, "");
@@ -137,13 +147,7 @@ const fieldsOf = (o: OpinionOut | null): Fields => ({
   provisional: o?.provisional ?? false,
   test: o?.test_text ?? "",
 });
-const dateOf = (iso: string, withTime = false) =>
-  new Intl.DateTimeFormat(
-    undefined,
-    withTime
-      ? { dateStyle: "medium", timeStyle: "short" }
-      : { dateStyle: "long", timeZone: "UTC" },
-  ).format(new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso));
+const dateOf = (iso: string, withTime = false) => (withTime ? formatMoment(iso, undefined) : formatDay(iso, undefined));
 
 export function Opinion() {
   const { caseId = "" } = useParams();
@@ -208,6 +212,7 @@ function Editor({
   const [checks, setChecks] = useState<Schemas["LintCheck"][]>(space.checks ?? []);
   // Checks the model was asked to make and could not: said plainly, never shown as passed.
   const [notRun, setNotRun] = useState<string[]>(space.not_run ?? []);
+  const [asking, setAsking] = useState(false); // the model is being asked about the saved words (U-048)
   const [status, setStatus] = useState<Status>("saved");
   const [message, setMessage] = useState<string | null>(null);
   const [stale, setStale] = useState<{ saved: OpinionOut | null } | null>(null);
@@ -259,6 +264,7 @@ function Editor({
 
   const lintAgain = async () => {
     if (!version.current) return;
+    setAsking(true);
     try {
       const state = await unwrap(
         api.POST(
@@ -271,6 +277,8 @@ function Editor({
       setNotRun(state.not_run ?? []);
     } catch {
       /* the checks are only advice; the next save brings them back */
+    } finally {
+      setAsking(false);
     }
   };
 
@@ -406,6 +414,44 @@ function Editor({
     void save();
   };
 
+  /** U-004: link a checked fact to this question, then read the workspace again so it is a chip. */
+  const linkToQuestion = async (factId: string) => {
+    try {
+      await unwrap(api.POST("/v1/cases/{case_id}/fact-links", { params: { path: { case_id: caseId } }, body: { fact_id: factId, question_id: questionId } }));
+      reload();
+    } catch (err) {
+      setMessage(errorMessage(err));
+    }
+  };
+
+  // U-062: "Add the page" opens the fact list on that page, with the caret at the end of the sentence.
+  const [pageFilter, setPageFilter] = useState<number | null>(null);
+  const factsTitle = useRef<HTMLHeadingElement>(null);
+  const onPage = <T extends { page_no: number }>(list: T[]) => (pageFilter === null ? list : list.filter((f) => f.page_no === pageFilter));
+  const addPage = (issue: Schemas["LintIssueOut"]) => {
+    const page = typedPage(issue.words);
+    if (!page) {
+      // No page to look up: land on the sentence in the marked copy.
+      goToSentence(issue);
+      return;
+    }
+    setPageFilter(Number(page));
+    const body = latest.current.body;
+    const end = Math.min(issue.sentence_end ?? body.length, body.length);
+    prose.current?.placeCaret(body, /[.!?]/.test(body[end - 1] ?? "") ? end - 1 : end);
+    factsTitle.current?.focus();
+    factsTitle.current?.scrollIntoView?.({ block: "center" });
+  };
+  // A "Fix it" link may name a sentence (?sentence=n): land on it, once.
+  const [params] = useSearchParams();
+  useEffect(() => {
+    const wanted = params.get("sentence");
+    const issue = wanted === null ? undefined : (space.opinion?.lint ?? []).find((i) => i.sentence_index === Number(wanted));
+    if (issue?.sentence_start == null) return;
+    goToSentence(issue);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const chipFor = (n: number) =>
     space.chips.find((c) => c.fact_id === latest.current.refs[n - 1]?.fact_id);
   const recite = (n: number) => {
@@ -514,6 +560,8 @@ function Editor({
   };
 
   const open = issues;
+  // The words have changed, or are being looked at: the old ticks would be about other words.
+  const checking = asking || status === "unsaved" || status === "saving";
   const sides = space.points.sides;
   return (
     <ClipPlacingProvider>
@@ -522,14 +570,20 @@ function Editor({
       <div className="av-write-split">
         <aside className="av-stack" data-chips>
           <section className="av-card" aria-labelledby="chips-title" data-chips>
-            <h3 id="chips-title">
+            <h3 id="chips-title" ref={factsTitle} tabIndex={-1}>
               {w("opinion.facts", { number: question.number })}
             </h3>
             <p className="av-muted">{w("opinion.facts_hint")}</p>
             {space.chips.length === 0 && (
               <p className="av-muted">{w("opinion.facts_empty")}</p>
             )}
-            {space.chips.map((chip) => (
+            {pageFilter !== null && (
+              <div className="av-stack">
+                <p>{w(onPage(space.chips).length > 0 ? "opinion.page_facts" : "opinion.page_none", { page: pageFilter })}</p>
+                <Button variant="quiet" onClick={() => setPageFilter(null)}>{w("opinion.all_facts")}</Button>
+              </div>
+            )}
+            {onPage(space.chips).map((chip) => (
               <button
                 key={chip.fact_id}
                 type="button"
@@ -541,6 +595,22 @@ function Editor({
               </button>
             ))}
           </section>
+          {space.unlinked.length > 0 && (
+            <section className="av-card av-stack" aria-labelledby="unlinked-title" data-chips>
+              <h3 id="unlinked-title">{w("opinion.unlinked")}</h3>
+              <ul className="av-write-list">
+                {onPage(space.unlinked).map((f) => (
+                  <li key={f.fact_id} className="av-write-item av-stack">
+                    <div className="av-write-item__head">
+                      <span>{f.value}</span>
+                      <PageRef page={f.page_no} />
+                    </div>
+                    <Button variant="secondary" onClick={() => linkToQuestion(f.fact_id)}>{w("opinion.use_fact")}</Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div className="av-stack" data-chips>
             <Button variant="secondary" aria-expanded={clipsShown} onClick={() => setClipsShown((v) => !v)}>
               {clipsShown ? w("opinion.clips_hide") : w("opinion.clips_show")}
@@ -664,6 +734,7 @@ function Editor({
                   onOpenPage={(page) => void openPage(page)}
                   renderText={(part) => (
                     <DictationBar
+                      hideOwnWords
                       caseId={caseId}
                       context="opinion"
                       label={part.ordinal === 0 ? w("opinion.editor") : w("opinion.editor_part", { number: part.ordinal + 1 })}
@@ -692,7 +763,7 @@ function Editor({
           <div className="av-write-columns">
             <section className="av-card av-stack">
               <h3>{w("opinion.view")}</h3>
-              <SegmentedControl
+              <ChoicePills
                 label={w("opinion.view")}
                 value={fields.view}
                 onChange={(view) => edit({ view })}
@@ -701,7 +772,7 @@ function Editor({
             </section>
             <section className="av-card av-stack">
               <h3>{w("opinion.test")}</h3>
-              <p className="av-write-test">{space.legal_test}</p>
+              <PackText text={space.legal_test} />
               {ownTest ? (
                 <div>
                   <label className="av-field__label" htmlFor="test-text">
@@ -740,15 +811,9 @@ function Editor({
                     { words: issue.words },
                   )}
                 </p>
+                {issue.type === "uncited_fact" && typedPage(issue.words) && <p>{w("opinion.typed_page")}</p>}
                 {issue.type === "uncited_fact" && issue.sentence_start != null && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      const mark = document.getElementById(`flagged-${issue.sentence_start}`);
-                      mark?.focus();
-                      mark?.scrollIntoView?.({ block: "center" });
-                    }}
-                  >
+                  <Button variant="secondary" onClick={() => addPage(issue)}>
                     {w("opinion.add_page")}
                   </Button>
                 )}
@@ -765,7 +830,11 @@ function Editor({
                 <p>{w("opinion.check_not_run")}</p>
               </Notice>
             )}
-            {checks
+            {checking && <p className="av-muted" role="status">{w("opinion.checking")}</p>}
+            {!checking && !savedBody.trim() && open.length === 0 && notRun.length === 0 && !checks.some((c) => c.passed) && (
+              <p className="av-muted">{w("opinion.checks_waiting")}</p>
+            )}
+            {(checking ? [] : checks)
               .filter((c) => c.passed && c.type in PASSED_WORDS)
               .map(({ type }) => [type, PASSED_WORDS[type]!] as const)
               .map(([type, key]) => (
@@ -882,7 +951,18 @@ function Editor({
   );
 }
 
-/** The saved text read-only, with each sentence that has a check marked (citation markers shown as pages). */
+/** A pack's own short text: its headings as headings and its lines as paragraphs, never the markdown marks. */
+function PackText({ text }: { text: string }) {
+  return (
+    <div className="av-write-test">
+      {text.split("\n").filter((line) => line.trim()).map((line, i) => {
+        const words = line.replace(/\*\*|__|`/g, "").trim();
+        return words.startsWith("#") ? <h4 key={i}>{words.replace(/^#+\s*/, "")}</h4> : <p key={i}>{words}</p>;
+      })}
+    </div>
+  );
+}
+
 /** The words for a check that passed, by the check's type (the server says which passed). */
 const PASSED_WORDS: Record<string, "opinion.check_uncited_ok" | "opinion.check_loaded_ok" | "opinion.check_expertise_ok"> = {
   uncited_fact: "opinion.check_uncited_ok",
@@ -890,6 +970,7 @@ const PASSED_WORDS: Record<string, "opinion.check_uncited_ok" | "opinion.check_l
   outside_expertise: "opinion.check_expertise_ok",
 };
 
+/** The saved text read-only, with each sentence that has a check marked (citation markers shown as pages). */
 function FlaggedCopy({ body, issues, page }: { body: string; issues: Schemas["LintIssueOut"][]; page: (n: number) => number | undefined }) {
   const spans = issues
     .filter((i) => i.sentence_start != null && i.sentence_end != null && i.sentence_end <= body.length)

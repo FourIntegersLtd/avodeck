@@ -12,6 +12,7 @@ const WORDS = {
   "org.switch": "Practice or team",
   "org.mine": "My practice",
   "org.back": "Your account",
+  "org.just_you": "It is just you here. To work with a colleague, start a team, then invite them by email.",
 
   "role.owner": "Owner",
   "role.admin": "Admin",
@@ -102,7 +103,6 @@ const WORDS = {
   "rules.retention_cancel": "Cancel",
   "rules.retention_clear": "No limit",
   "rules.retention_invalid": "Type a whole number of years, from 1 to 100.",
-  "rules.not_for_personal": "Your own practice has no team rules. Your own settings in your profile apply.",
 
   "billing.title": "Invoices come from",
   "billing.line": "{{name}} · invoice numbers start with {{prefix}}",
@@ -112,10 +112,10 @@ const WORDS = {
   "billing.bank_hint": "Bank details for invoices are kept with your invoice settings.",
 
   "close_org.title": "Close {{name}} on Avodeck",
-  "close_org.body": "Only when no case is still being worked on. Served cases stay, locked, until their keep-until date.",
+  "close_org.body": "Only when no case is still being worked on. Served cases stay, locked, until the date we delete them.",
   "close_org.button": "Close this team",
   "close_org.dialog": "Close {{name}}?",
-  "close_org.dialog_body": "Nobody will be able to start new cases here. Served cases stay locked until their keep-until date. We'll ask for your 6-digit code first.",
+  "close_org.dialog_body": "Nobody will be able to start new cases here. Served cases stay locked until the date we delete them. We'll ask for your 6-digit code first.",
   "close_org.confirm": "Yes, close it",
   "close_org.keep": "Keep it open",
   "close_org.cases_open": "A case is still being worked on. Serve it, move it to another expert or close it, then try again.",
@@ -166,7 +166,7 @@ const WORDS = {
   "custodian.both": "Type both a name and an email, or leave both empty.",
   "custodian.note": "We never contact them now. We only write to them if we are shown evidence that you can't carry on.",
   "close_account.title": "Close your account",
-  "close_account.intro": "Download your work first. Cases you haven't served are deleted. Served reports stay locked until their keep-until date, because you may still be asked about them; you'll still be able to sign in to see them.",
+  "close_account.intro": "Download your work first. Cases you haven't served are deleted. Served reports stay locked until the date we delete them, because you may still be asked about them; you'll still be able to sign in to see them.",
   "close_account.cases": "Cases in your own practice that will be deleted",
   "close_account.none": "You have no unserved cases of your own, so there is nothing to export.",
   "close_account.export": "Export",
@@ -459,3 +459,9 @@ export function casesText(count: number): string {
 }
 
 registerOrganisationMessages();
+
+// The bell's lines for the one message kind this slice sends, under the keys the account screens look up.
+registerMessages({
+  "notifications.kind.case.reassigned": "{{case}} has a new named expert.",
+  "notifications.kind.case.reassigned.no_case": "One of your cases has a new named expert.",
+});

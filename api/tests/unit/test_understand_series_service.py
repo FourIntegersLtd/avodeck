@@ -6,6 +6,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from datetime import date, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,7 +19,8 @@ START = date(2024, 1, 1)
 
 
 def _lane(pack: MergedPack) -> dict[str, Any]:
-    return next(lane for lane in pack.lanes() if lane.get("series"))
+    """A lane whose rule allows a pause between issues (a lane grouping one day's repeats is tested below)."""
+    return next(lane for lane in pack.lanes() if lane.get("series", {}).get("max_gap_days", 0) > 0)
 
 
 class Rig:
@@ -116,3 +118,11 @@ def test_a_lane_without_a_rule_has_no_bars(rig: Rig) -> None:
     got = series.build(rig.pack, plain["key"], [rig.fact(0), rig.fact(5)])
     assert got.bars == [] and got.keys == {}
     assert series.build(rig.pack, "zz_no_such_lane", [rig.fact(0), rig.fact(5)]).bars == []
+
+
+def test_a_rule_with_no_allowed_pause_groups_only_entries_of_one_day(rig: Rig) -> None:
+    """The results lane's rule (same test, same day): which the pack carries, the code only applies (rule 11)."""
+    rule = {**rig.rule, "max_gap_days": 0, "min_count": 2}
+    pack: Any = SimpleNamespace(lanes=lambda: [{**rig.lane, "series": rule}])
+    got = series.build(pack, rig.lane["key"], [rig.fact(0), rig.fact(0), rig.fact(1), rig.fact(2), rig.fact(2)])
+    assert [(b.count, b.first) for b in got.bars] == [(2, START), (2, START + timedelta(days=2))]

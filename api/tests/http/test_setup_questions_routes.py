@@ -218,7 +218,8 @@ async def test_the_letter_gives_four_questions_and_one_assumption_in_its_own_wor
     assert all(q["source_instruction_version_id"] == added["id"] for q in got["questions"])
     assert all(q["source"] == "letter" for q in got["questions"])
     assert all(isinstance(q["page"], int) and q["page"] >= 1 for q in got["questions"])
-    assert "setup.questions.warning.outside_expertise" in got["warnings"]
+    assert "setup.questions.warning.outside_expertise_pack" in got["warnings"]
+    assert "setup.questions.warning.outside_expertise" not in got["warnings"]
 
 
 async def test_identifiers_are_out_before_the_model_sees_the_letter(
@@ -438,6 +439,32 @@ async def test_confirm_all_locks_the_set_and_opens_the_gate(
     assert change.status_code == 409
 
 
+async def test_confirming_the_set_asks_for_suggested_links_once(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    admin: psycopg.Connection,
+) -> None:
+    """Links are suggested as soon as the questions are confirmed, so they exist before the expert writes."""
+
+    def queued() -> int:
+        row = admin.execute(
+            "select count(*) from app.jobs where case_id = %s and kind = 'suggest_links'", (world["case"],)
+        ).fetchone()
+        assert row is not None
+        return int(row[0])
+
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    assert (await client.post(url(world, "questions/confirm-all"))).status_code == 409
+    assert queued() == 0, "a refused confirmation queues nothing"
+    await confirm_each(client, world, got)
+    assert (await client.post(url(world, "questions/confirm-all"))).status_code == 200
+    assert queued() == 1
+
+
+
 async def test_a_supplementary_letter_reopens_the_set_and_keeps_the_questions(
     client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
 ) -> None:
@@ -526,6 +553,8 @@ async def test_a_question_outside_expertise_keeps_only_the_packs_answer_parts(
     marked = await client.patch(path, json={"outside_expertise": True}, headers={"if-match": f'"{q["version"]}"'})
     assert marked.status_code == 200, marked.status_code
     assert marked.json()["outside_expertise_source"] == "expert"
+    warnings = (await client.get(url(world, "questions"))).json()["warnings"]
+    assert "setup.questions.warning.outside_expertise" in warnings
     assert marked.json()["answer_parts"] == flagged[0]["answer_parts"]
     cleared = await client.patch(path, json={"outside_expertise": False}, headers={"if-match": marked.headers["etag"]})
     assert cleared.json()["outside_expertise_source"] is None and cleared.json()["answer_parts"] is None

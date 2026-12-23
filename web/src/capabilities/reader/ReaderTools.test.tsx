@@ -10,7 +10,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetView } from "./viewer";
 import { forgetSearch } from "./search";
 import { CASE_ID, pageWords } from "./testData";
-import { mockReader, moreTools, openFind } from "./testing";
+import { mockReader, moreTools, openFind, openTab } from "./testing";
 import "./index";
 import { readFileSync } from "node:fs";
 
@@ -39,7 +39,7 @@ describe.each([
       await openFind(user);
       const find = screen.getByRole("search", { name: "Find words in the bundle" });
       await user.type(within(find).getByRole("searchbox", { name: "Find words in the bundle" }), "chest pain");
-      expect(await within(find).findByText("Page 2 of 2")).toBeVisible();
+      expect(await within(find).findByText("Result 2 of 2")).toBeVisible();
       expect(api.searches).toEqual([{ q: "chest pain" }]);
       await user.click(within(find).getByRole("button", { name: "Show all" }));
       const results = screen.getByRole("list", { name: "Pages with these words" });
@@ -65,7 +65,7 @@ describe.each([
       expect(await screen.findByRole("img", { name: "Page 12" })).toBeVisible();
       expect(screen.getAllByTestId(/^search-hit-/)).toHaveLength(1);
       // The count stays for the visit, so the expert can go on to the next page with the words.
-      expect(screen.getByText("Page 1 of 2")).toBeVisible();
+      expect(screen.getByText("Result 1 of 2")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Clear search" }));
       expect(screen.queryAllByTestId(/^search-hit-/)).toHaveLength(0);
       expect(screen.queryByRole("list", { name: "Pages with these words" })).not.toBeInTheDocument();
@@ -161,6 +161,7 @@ describe.each([
       expect(mark).not.toBeChecked();
       await user.click(mark);
       await waitFor(() => expect(mark).toBeChecked());
+      await openTab(user, "My notes");
       await user.click(screen.getByRole("button", { name: "Add a note" }));
       expect(screen.getByText("Only you see your bookmarks and notes. They are not part of the records.")).toBeVisible();
       await user.type(screen.getByRole("textbox", { name: "Your note on this page" }), "Ask about the missing letter");
@@ -178,6 +179,7 @@ describe.each([
       mockReader(pack, { notes: [{ page_no: 12, bookmarked: true, note: "" }, { page_no: 118, bookmarked: false, note: "Check the dose" }] });
       const { user } = renderAt(PATH);
       await screen.findByRole("img", { name: "Page 118" });
+      await openTab(user, "My notes");
       await user.click(await screen.findByRole("button", { name: "Your note on this page" }));
       expect(await screen.findByRole("textbox", { name: "Your note on this page" })).toHaveValue("Check the dose");
       await user.click(screen.getByRole("button", { name: "All your notes (2)" }));
@@ -185,6 +187,7 @@ describe.each([
       await user.click(within(list).getByRole("link", { name: /Page 12/ }));
       expect(await screen.findByRole("img", { name: "Page 12" })).toBeVisible();
       expect(screen.getByRole("checkbox", { name: "Bookmark this page" })).toBeChecked();
+      await openTab(user, "My notes");
       await user.click(screen.getByRole("button", { name: "Add a note" }));
       expect(screen.getByRole("textbox", { name: "Your note on this page" })).toHaveValue("");
     });
@@ -196,9 +199,10 @@ describe.each([
       await screen.findByRole("img", { name: "Page 118" });
       await openFind(user);
       await user.type(screen.getByRole("searchbox", { name: "Find words in the bundle" }), "chest");
-      await screen.findByText("Page 2 of 2");
+      await screen.findByText("Result 2 of 2");
       await user.click(within(await moreTools(user)).getByRole("menuitemcheckbox", { name: "Two pages side by side" }));
       await screen.findByRole("img", { name: "Page 119" });
+      await openTab(user, "My notes");
       await user.click(await screen.findByRole("button", { name: "Add a note" }));
       await user.click(await screen.findByRole("button", { name: "All your notes (1)" }));
       expect(await axeViolations(container)).toEqual([]);

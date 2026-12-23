@@ -91,11 +91,11 @@ test("Confirm and continue saves the answers, declares them and opens the questi
   expect(calls).toEqual(["put", "declare"]);
 });
 
-test("the title is a level-1 heading and the intro counts the questions, the role-coverage one included", async () => {
+test("the title is a level-1 heading and the intro counts the questions you can answer, not the one read from the profile", async () => {
   open("launch");
   renderAt(`/cases/${CASE_A}/conflicts`);
   expect(await screen.findByRole("heading", { level: 1, name: "A quick check before you start" })).toBeInTheDocument();
-  expect(screen.getByText(/3 questions\. Anything you declare here goes into your report's conflicts section automatically\./)).toBeInTheDocument();
+  expect(screen.getByText(/2 questions\. Anything you declare here goes into your report's conflicts section automatically\./)).toBeInTheDocument();
 });
 
 test("the role-coverage answer is drawn as Yes and No with the answer marked", async () => {
@@ -106,14 +106,20 @@ test("the role-coverage answer is drawn as Yes and No with the answer marked", a
   expect(within(row).getByText("No")).not.toHaveClass("av-pill--selected");
 });
 
-test("the balance is a bar with a legend, and stepping back is a quiet link rather than a red button", async () => {
+test("stepping back is a red outline button and the balance is not on this screen", async () => {
   open("launch");
   renderAt(`/cases/${CASE_A}/conflicts`);
-  const balance = await screen.findByRole("region", { name: "Your balance over the last 12 months" });
-  expect(await within(balance).findByRole("img", { name: "Your balance over the last 12 months" })).toBeInTheDocument();
-  const back = screen.getByRole("button", { name: "Step back from this case" });
-  expect(back).not.toHaveClass("av-button--danger");
+  const back = await screen.findByRole("button", { name: "Step back from this case" });
+  expect(back).toHaveClass("av-button--outline", "av-setup-stepback");
+  expect(screen.queryByRole("region", { name: "Who you acted for in the last 12 months" })).toBeNull();
   expect(screen.getByRole("button", { name: "Confirm and continue" }).querySelector("svg")).not.toBeNull();
+});
+
+test("a bundle still being prepared shows how far it has got", async () => {
+  open("launch");
+  server.use(http.get("/v1/cases/:caseId/process", () => json({ job: { id: "e1111111-1111-4111-8111-111111111111", kind: "process_bundle", status: "running", step: "ocr", pct: 40, eta_seconds: 240, error_code: null } })));
+  renderAt(`/cases/${CASE_A}/conflicts`);
+  expect(await screen.findByRole("progressbar", { name: "Your bundle is still being prepared: about 4 minutes left" })).toHaveAttribute("value", "40");
 });
 
 test("the conflict check says how many other cases were compared and that none matched", async () => {

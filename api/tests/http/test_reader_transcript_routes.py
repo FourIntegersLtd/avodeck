@@ -102,12 +102,27 @@ async def test_entries_not_read_yet_queue_the_job_once(
         assert body == {
             "status": "preparing", "total": 0, "entries": [], "picture_pages": [], "unread_pages": [],
             "prepared_pages": 0, "total_pages": 1, "extracted_pages": 1, "waiting_for": "entries",
-            "pipeline_running": False, "can_prepare": True,
+            "pipeline_running": False, "can_prepare": True, "waiting_pages": [1],
         }  # fmt: skip
     row = admin.execute(
         "select count(*) from app.jobs where case_id = %s and kind = 'extract_entries'", (world["case"],)
     ).fetchone()
     assert row is not None and row[0] == 1
+
+
+async def test_entries_that_are_ready_are_listed_while_other_pages_wait(
+    client_for: Any, aconn: psycopg.AsyncConnection, world: dict[str, Any]
+) -> None:
+    """U-005: one page still waiting never hides the pages that are ready; it is named instead."""
+    doc = await add_document(aconn, world["case"])
+    await add_page(aconn, CRYPTO, world["case"], doc, 1, [Spec("zz_session", ("ready words",))])
+    await add_page(aconn, CRYPTO, world["case"], doc, 2, [Spec("zz_session", ("not yet",))], analysed=False)
+    client = await client_for(world["expert"])
+    body = (await client.get(f"{base(world)}/transcript/entries")).json()
+    assert body["status"] != "ready"
+    assert body["total"] == 1 and [e["page_no"] for e in body["entries"]] == [1]
+    assert body["waiting_pages"] == [2]
+    assert body["picture_pages"] == [] and body["unread_pages"] == []
 
 
 def _extracted(admin: psycopg.Connection, w: dict[str, Any]) -> None:

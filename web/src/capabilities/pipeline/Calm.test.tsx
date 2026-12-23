@@ -36,17 +36,15 @@ describe("Bundle ready, calm", () => {
 });
 
 describe("Preparing, calm", () => {
-  test("while running there is no primary button and Stop sits in a Menu", async () => {
+  test("while running there is no primary button and Stop is a quiet button", async () => {
     mockCase([
       http.get(`/v1/cases/${CASE_ID}/process`, () => json({ job: processingJob() })),
       http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => json(summary(pack))),
     ]);
-    const { container, user } = renderAt(`/cases/${CASE_ID}/preparing`);
+    const { container } = renderAt(`/cases/${CASE_ID}/preparing`);
     await screen.findByRole("heading", { level: 1 });
     expect(primaries(container)).toHaveLength(0);
-    expect(screen.queryByRole("menuitem", { name: "Stop preparing" })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "More" }));
-    expect(screen.getByRole("menuitem", { name: "Stop preparing" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Stop preparing" })).toHaveClass("av-button--quiet");
   });
 
   test("with nothing started, Start preparing is the one primary button", async () => {

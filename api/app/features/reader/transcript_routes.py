@@ -62,6 +62,20 @@ def _not_found() -> ApiError:
     return ApiError("not_found", "Not found.", 404)
 
 
+async def _listing(
+    request: Request, conn: DbConn, case_id: uuid.UUID, offset: int, limit: int, without: list[int] | None = None
+) -> transcript.Listing:
+    crypto: CaseCrypto = request.app.state.crypto
+    library: PackLibrary = request.app.state.packs
+    return await transcript.entries(
+        conn, crypto, library, case_id, offset=offset, limit=limit, without=frozenset(without or [])
+    )
+
+
+def _entries_out(got: transcript.Listing) -> list[TranscriptEntryOut]:
+    return [TranscriptEntryOut(**{f: getattr(e, f) for f in TranscriptEntryOut.model_fields}) for e in got.entries]
+
+
 @router.get("/transcript/entries", response_model=TranscriptList)
 async def transcript_entries(
     case_id: uuid.UUID,
@@ -82,10 +96,14 @@ async def transcript_entries(
         progress = await entries_progress(conn, case_id)
         # Pages reset for a retry wait for the retry, not for the pipeline (also when the retry itself failed).
         own_wait = retrying or (status == "failed" and await retryable_unread_pages(conn, case_id) > 0)
+        # What is ready is listed meanwhile (U-005): one waiting page never hides the others.
+        waiting = await transcript.waiting_pages(conn, case_id)
+        ready = await _listing(request, conn, case_id, offset, limit, without=waiting)
         return TranscriptList(
             status=status,
-            total=0,
-            entries=[],
+            total=ready.total,
+            entries=_entries_out(ready),
+            waiting_pages=waiting,
             prepared_pages=progress.entries_done,
             total_pages=progress.required,  # set-aside copies are not waiting for anything
             extracted_pages=progress.extracted,
@@ -93,17 +111,13 @@ async def transcript_entries(
             pipeline_running=await pipeline_running(conn, case_id),
             can_prepare=can_prepare,
         )
-    crypto: CaseCrypto = request.app.state.crypto
-    library: PackLibrary = request.app.state.packs
-    got = await transcript.entries(conn, crypto, library, case_id, offset=offset, limit=limit)
+    got = await _listing(request, conn, case_id, offset, limit)
     return TranscriptList(
         status="ready",
         total=got.total,
         picture_pages=got.picture_pages,
         unread_pages=got.unread_pages,
-        entries=[
-            TranscriptEntryOut(**{f: getattr(e, f) for f in TranscriptEntryOut.model_fields}) for e in got.entries
-        ],
+        entries=_entries_out(got),
         can_prepare=can_prepare,
     )
 

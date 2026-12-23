@@ -47,13 +47,14 @@ async function stub(page: Page) {
     sides: SIDES,
     points,
     live: points,
+    unlinked: [],
     unused: [{ ...fact, id: "f9111111-1111-4111-8111-111111111111", value: "Out-of-hours call mentions tummy pain", page_no: 301 }],
     relevant: [{ id: "d1111111-1111-4111-8111-111111111111", status: "suggested", version: 1, why_relevant: "The out-of-hours call mentions tummy pain, but never reached the clinician. You may want to say whether it matters.", fact: { ...fact, id: "f9222222-2222-4222-8222-222222222222", value: "Out-of-hours call on 22 April", page_no: 301 } }],
     claims: [{ id: "c1111111-1111-4111-8111-111111111111", claim_index: 1, document_id: PAGE, expert_verdict: null, verdict: "contradicts", status: "suggested", version: 1, word_ids: [], text_verbatim: "She told the clinician she had lost weight.", facts: [{ ...fact, id: "f9333333-3333-4333-8333-333333333333", value: "Weight loss is not mentioned until August", page_no: 412 }] }],
     range_note: { prompt: "What others might reasonably do", text: "Some would treat fresh bleeding with a clear local cause conservatively at first.", version: 1, dictated_on: "2026-10-14" }, question: header,
   });
   await reply(`/questions/${Q2}/workspace`, {
-    question_id: Q2, chips: [{ fact_id: FACT, page_id: PAGE, page_no: 118, kind: "symptom", value: "Bleeding for 3 weeks", event_date: null, quote_verbatim: "bleeding" }],
+    question_id: Q2, unlinked: [], chips: [{ fact_id: FACT, page_id: PAGE, page_no: 118, kind: "symptom", value: "Bleeding for 3 weeks", event_date: null, quote_verbatim: "bleeding" }],
     guidance_on: null, guidance: [], checks: [{ type: "uncited_fact", passed: true }, { type: "loaded_language", passed: true }, { type: "outside_expertise", passed: true }], points: { sides: SIDES.map((s) => ({ ...s, count: 4 })), differ: 1 },
     views: [{ code: "v1", label: "View one" }, { code: "v2", label: "View two" }, { code: "v3", label: "View three" }], legal_test: "The pack's test of what a reasonable practitioner would have done.", opinion: null, question: header,
   });

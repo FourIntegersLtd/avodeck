@@ -9,7 +9,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetSearch } from "./search";
 import { forgetView } from "./viewer";
 import { CASE_ID, fact } from "./testData";
-import { mockReader } from "./testing";
+import { keysOn, mockReader, openTab } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -32,7 +32,8 @@ describe("the right side", () => {
     mockReader(launchPack, { alreadyRead: true });
     renderAt(PATH);
     const aside = await side();
-    expect(aside.firstElementChild).toContainElement(within(aside).getByRole("heading", { level: 2, name: "What we found on this page" }));
+    expect(aside.firstElementChild).toContainElement(within(aside).getByRole("group", { name: "Beside the page" }));
+    expect(await within(aside).findByRole("heading", { level: 2, name: "What we found on this page" })).toBeVisible();
     const notes = aside.querySelector(".rd-notes");
     expect(notes).not.toBeNull();
     expect(aside.lastElementChild).toBe(notes);
@@ -43,6 +44,7 @@ describe("the right side", () => {
     const api = mockReader(launchPack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     const aside = await side();
+    await openTab(user, "My notes");
     const row = await within(aside).findByRole("button", { name: "Add a note" });
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(within(aside).queryByRole("textbox", { name: "Your note on this page" })).not.toBeInTheDocument();
@@ -58,8 +60,9 @@ describe("the right side", () => {
 
   test("a page with a note says so on the row", async () => {
     mockReader(launchPack, { alreadyRead: true, notes: [{ page_no: 118, bookmarked: false, note: "Check the dose" }] });
-    renderAt(PATH);
+    const { user } = renderAt(PATH);
     const aside = await side();
+    await openTab(user, "My notes");
     expect(await within(aside).findByRole("button", { name: "Your note on this page" })).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -70,20 +73,20 @@ describe("the right side", () => {
     expect(within(aside).queryByText("Keyboard, if you like it")).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
     await user.keyboard("?");
-    const panel = screen.getByRole("menu", { name: "View" });
+    const panel = screen.getByRole("menu", { name: "More" });
     const keys = within(panel).getByRole("group", { name: "Keyboard shortcuts" });
     expect(within(keys).getByText("C")).toBeVisible();
     expect(within(keys).getByText(/not right/)).toBeVisible();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("menu", { name: "View" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
   });
 
   test("Keyboard shortcuts is also an item in the More tools panel", async () => {
     mockReader(launchPack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     await side();
-    await user.click(screen.getByRole("button", { name: "View" }));
-    const item = within(screen.getByRole("menu", { name: "View" })).getByRole("menuitem", { name: "Keyboard shortcuts" });
+    await user.click(screen.getByRole("button", { name: "More" }));
+    const item = within(screen.getByRole("menu", { name: "More" })).getByRole("menuitem", { name: "Keyboard shortcuts" });
     expect(item).toHaveAttribute("aria-expanded", "false");
     await user.click(item);
     expect(screen.getByRole("group", { name: "Keyboard shortcuts" })).toBeVisible();
@@ -123,7 +126,7 @@ describe("the right side", () => {
   test("a page flagged for checking with suggestions shows a notice above the facts", async () => {
     mockReader(launchPack, { alreadyRead: true, needsCheck: true });
     renderAt(PATH);
-    expect(await screen.findByText("We may have missed something on this page. Please read it carefully.")).toBeVisible();
+    expect(await screen.findByText("This page was hard for us to read, so we may have missed something. Please read it carefully.")).toBeVisible();
     await side();
   });
 });
@@ -156,6 +159,7 @@ describe("a fact card", () => {
   });
 
   test("keys 3 and 1 still open the change form and correct", async () => {
+    keysOn();
     const api = mockReader(launchPack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     const c = await screen.findByRole("article", { name: /Dr P consultation/ });

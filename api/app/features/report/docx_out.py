@@ -215,4 +215,4 @@ def render_docx(assembly: Assembly, data: bytes | None, template: ReportTemplate
             return _in_template(assembly, data, template), False
         except Exception:  # noqa: BLE001 - any template problem falls back (F16); no content is logged
             pass
-    return _standard(assembly), True
+    return _standard(assembly), template is not None

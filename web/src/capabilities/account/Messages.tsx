@@ -14,7 +14,12 @@ type Message = Schemas["Notification"];
 function words(m: Message): string {
   const key = `notifications.kind.${m.kind}`;
   const params = { case: m.case_label ?? "" };
+  // A person who can no longer see the case has no name for it: use the words written without one.
+  if (!m.case_label && hasMessage(`${key}.no_case`)) return t(`${key}.no_case`);
   if (hasMessage(key)) return t(key, params);
+  // A kind nobody has worded yet still says what it is about, from its family ("deadline.hearing").
+  const family = `messages.family.${m.kind.split(".")[0]}`;
+  if (m.case_label && hasMessage(family)) return t(family, params);
   return m.case_label ? t("messages.fallback", params) : t("messages.fallback_no_case");
 }
 

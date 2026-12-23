@@ -78,6 +78,7 @@ class FactOut(BaseModel):
     cites_correction: bool = Field(
         default=False, description="Cites words the expert read differently from the computer ('Read by you')."
     )
+    unsure_words: bool = Field(default=False, description="The computer was not sure of a cited word.")
     verified_by: uuid.UUID | None = Field(
         default=None, description="Who last checked it (right, changed or not right); none while it is only suggested."
     )
@@ -164,6 +165,21 @@ class VerifyIn(BaseModel):
 class MoveIn(BaseModel):
     to_page_no: int = Field(gt=0)
     word_ids: list[str] = Field(min_length=1, max_length=400)
+
+
+class CheckSetItem(BaseModel):
+    id: uuid.UUID
+    version: int
+
+
+class CheckSetIn(BaseModel):
+    """One set of results, each fact named with the version the expert saw (decision 0041)."""
+
+    facts: list[CheckSetItem] = Field(min_length=1, max_length=200)
+
+
+class CheckSetOut(BaseModel):
+    facts: list[FactOut]
 
 
 class FlagOut(BaseModel):
@@ -301,6 +317,8 @@ class TranscriptList(BaseModel):
     entries: list[TranscriptEntryOut]
     picture_pages: list[int] = []  # pages with no entries: read by opening the picture
     unread_pages: list[int] = []  # pages the computer could not read: read by opening the picture
+    # Pages not read into entries yet (U-005): the list holds the others meanwhile.
+    waiting_pages: list[int] = []
     # While the record is not ready (counts only, never text):
     prepared_pages: int = 0  # pages whose entries have been read (or failed)
     total_pages: int = 0

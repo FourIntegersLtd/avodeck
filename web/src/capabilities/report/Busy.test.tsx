@@ -52,7 +52,7 @@ test("running the check again is busy and sends once", async () => {
   serve("launch", { check: finalCheck() });
   server.use(http.post("/v1/cases/:caseId/report/final-check", h.handler));
   const { user } = renderAt(`/cases/${CASE_A}/final-check`);
-  const button = await screen.findByRole("button", { name: M["report.check.run_again"]! });
+  const button = await screen.findByRole("button", { name: M["report.check.run"]! });
   await user.click(button);
   await expectBusy(button);
   await user.click(button);

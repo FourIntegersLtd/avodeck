@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { caseItem, inCase } from "./testing";
+import { caseItem, identifierLabel, inCase } from "./testing";
 
 test("a check again, after this case's key is saved, leaves this case out", async () => {
   inCase("launch");
@@ -24,7 +24,7 @@ test("a check again, after this case's key is saved, leaves this case out", asyn
   );
   const { user } = renderAt(`/cases/${CASE_A}/details`);
   const same = await screen.findByRole("region", { name: "Have you had a case about this person before?" });
-  await user.type(within(same).getByLabelText("Their identifier number"), "9434765919");
+  await user.type(within(same).getByLabelText(identifierLabel("launch")), "9434765919");
   await user.click(within(same).getByRole("button", { name: "Check" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   await user.click(within(same).getByRole("button", { name: "Check" }));

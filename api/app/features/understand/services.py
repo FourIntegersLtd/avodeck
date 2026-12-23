@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 
 from psycopg import AsyncConnection
 
@@ -23,6 +23,7 @@ from app.core.ai.embed import Embedder, embedder_from_env
 from app.core.ai.kit import AiKit
 from app.core.ai.rerank import reranker_from_env
 from app.core.config import ConfigError
+from app.core.contracts.case_identity import identity_for
 from app.core.crypto import CaseCrypto, key_provider_from_env
 from app.core.errors import ProcessingPaused
 from app.core.packs import PackLibrary, default_library
@@ -89,3 +90,15 @@ def current() -> UnderstandServices:
     if _current is None:
         _current = from_env()
     return _current
+
+
+async def date_bounds(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[date, date]:
+    """The days an entry's date can fall in: from the subject's date of birth (when recorded) to today.
+    A date outside them is a misreading to check, never a place on the timeline."""
+    services = current()
+    born: Sequence[date] = []
+    if services.dates_of_birth is not None:
+        born = await services.dates_of_birth(conn, case_id)
+    elif services.crypto is not None:
+        born = (await identity_for(conn, services.crypto, case_id)).dates_of_birth
+    return min(born, default=date.min), datetime.now(UTC).date()

@@ -64,6 +64,7 @@ export function SecondReading({ caseId, pageNo }: { caseId: string; pageNo: numb
       {reading?.status === "refused" && (
         <Notice tone="amber">
           <p>{w("second.refused")}</p>
+          <p>{w("second.refused_next")}</p>
         </Notice>
       )}
       {(reading?.status === "failed" || failed) && (
@@ -72,6 +73,7 @@ export function SecondReading({ caseId, pageNo }: { caseId: string; pageNo: numb
         </Notice>
       )}
       {waiting && <p className="rd-note">{w("second.waiting")}</p>}
+      <p className="rd-note">{w("second.what")}</p>
       <Button variant="secondary" disabled={waiting} onClick={() => void ask()}>
         {w("second.ask")}
       </Button>

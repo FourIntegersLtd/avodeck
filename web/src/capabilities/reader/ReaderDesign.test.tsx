@@ -1,4 +1,4 @@
-// Screen 09 as the design canvas shows it: the toolbar (Turn page; Clearer copy and Not this patient under More tools), "Why we do
+// Screen 09 as the design canvas shows it: the toolbar (Turn page, Clearer copy and Not this patient under More), "Why we do
 // this", the related record, the progress bar and the keyboard hints. Runs under both pack sets.
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
@@ -6,7 +6,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { CASE_ID, fact, factId } from "./testData";
-import { mockReader, moreTools } from "./testing";
+import { keysOn, mockReader, moreTools } from "./testing";
 import "./index";
 
 const PATH = `/cases/${CASE_ID}/read/118`;
@@ -33,7 +33,7 @@ describe.each([
   test("Turn page turns the page a quarter at once, without reading it again", async () => {
     const api = mockReader(pack);
     const { user } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "Turn page" }));
+    await user.click(within(await moreTools(user)).getByRole("menuitem", { name: "Turn page" }));
     await waitFor(() => expect(api.turns).toEqual([{ page: 118, body: { degrees: 90 } }]));
     expect(api.rotations).toEqual([]);
     expect(screen.queryByText(/We're reading the page again/)).not.toBeInTheDocument();
@@ -50,7 +50,7 @@ describe.each([
   test("Not this patient opens the not-this-patient screen for this page", async () => {
     mockReader(pack);
     const { user } = renderAt(PATH);
-    expect(within(await moreTools(user)).getByRole("menuitem", { name: "Not this patient's page…" })).toHaveAttribute("href", `/cases/${CASE_ID}/bundle/not-this-patient?page=118`);
+    expect(within(await moreTools(user)).getByRole("menuitem", { name: "This is not this patient's page…" })).toHaveAttribute("href", `/cases/${CASE_ID}/bundle/not-this-patient?page=118`);
   });
 
   test("Why we do this explains reading first", async () => {
@@ -84,6 +84,7 @@ describe.each([
   });
 
   test("the keyboard hints are C, N and the arrow, and those keys work", async () => {
+    keysOn();
     const api = mockReader(pack, { alreadyRead: true, lastPage: 119 });
     const { user } = renderAt(PATH);
     await screen.findByRole("article", { name: /Dr P consultation/ });

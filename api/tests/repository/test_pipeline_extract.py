@@ -11,6 +11,7 @@ no content. Runs on the committed 18-page subset; messages name pages only (rule
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import re
 import uuid
@@ -671,3 +672,66 @@ async def test_a_batch_answer_cut_off_is_split_and_the_pages_are_still_extracted
         for page in h.pages():
             assert analysis(h, page["id"])["needs_human"] is False
         assert len(facts_of(h)) == 2
+
+
+class _NothingFound:
+    """A model that finds nothing on any page, so every wordy page is asked again on its own; it records how
+    many of those second asks were in flight at once."""
+
+    def __init__(self, source: str, endpoint: str) -> None:
+        self.source = source
+        self.endpoint = endpoint
+        self.requests: list[Any] = []
+        self.in_flight = 0
+        self.most_in_flight = 0
+
+    async def invoke(self, request: Any) -> Any:
+        self.requests.append(request)
+        marks = [int(n) for n in re.findall(r"=== PAGE (\d+) ===", request.text)]
+        if len(marks) == 1:
+            self.in_flight += 1
+            self.most_in_flight = max(self.most_in_flight, self.in_flight)
+            await asyncio.sleep(0.5)
+            self.in_flight -= 1
+        empty = {
+            "source_type": self.source,
+            "printed_dates": [],
+            "facts": [],
+            "references_out": [],
+            "availability_evidence": [],
+            "actions_requested_of_clinician": [],
+            "entries": [],
+        }
+        return response({"pages": [{"page_no": n, **empty} for n in marks]})
+
+
+async def test_thin_pages_are_asked_again_alongside_each_other(
+    tmp_path: Path,
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    source = default_library().combine(*LAUNCH.codes).source_types()[-1]["key"]
+    model = _NothingFound(source, cell().bedrock_endpoint)
+    opened = await _open(
+        LAUNCH,
+        FixtureStore(tmp_path / "nothing-recorded"),
+        model,
+        admin=admin,
+        api_db=api_db,
+        worker_dsn=worker_dsn,
+        auth_env=auth_env,
+        seed=seed,
+        storage=storage,
+        batch_size="3",
+    )
+    async with opened as h:
+        await h.upload(text_pdf([_wordy_lines(8), _wordy_lines(8), _wordy_lines(8)]))
+        finished = await h.drain()
+        assert set(finished.values()) == {"done"}
+    asked_alone = [r for r in model.requests if len(re.findall(r"=== PAGE \d+ ===", r.text)) == 1]
+    assert len(asked_alone) == 3, "each thin page is asked once more"
+    assert model.most_in_flight > 1, "the second asks waited for one another"

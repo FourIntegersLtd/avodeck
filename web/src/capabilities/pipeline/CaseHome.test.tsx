@@ -6,7 +6,7 @@ import { registerScreen } from "../../foundation/lib/screens";
 import type { Schemas } from "../../foundation/platform-client";
 import { http, json, server, signedIn } from "../../test/api";
 import { fixturePack, launchPack } from "../../test/fixtures";
-import { formatDate } from "./format";
+import { formatDay } from "../../foundation/i18n/dates";
 import { axeViolations, renderAt } from "../../test/render";
 import { CASE_ID, summary, theCase, VIEWER_ACTIONS } from "./testData";
 
@@ -29,11 +29,13 @@ const DOCS = [
   doc(4, "other", "witness.pdf", 22, 1717, "Uploaded by you", "2026-10-02"),
 ] as unknown as Schemas["BundleSummary"]["documents"];
 
-function mock(pack: Schemas["CasePack"], opts: { empty?: boolean; stage?: string; read?: number; total?: number; questions?: number } = {}) {
+function mock(pack: Schemas["CasePack"], opts: { empty?: boolean; stage?: string; carryOn?: { step: string; screens: string[] }; read?: number; total?: number; questions?: number } = {}) {
   signedIn({ pack });
   const steps = pack.workflow_steps as Array<{ key: string }>;
   server.use(
-    http.get(`/v1/cases/${CASE_ID}`, () => json({ ...theCase(), stage: opts.stage ?? steps[1]!.key })),
+    http.get(`/v1/cases/${CASE_ID}`, () =>
+      json({ ...theCase(), stage: opts.stage ?? steps[1]!.key, carry_on: opts.carryOn ?? { step: steps[1]!.key, screens: (steps[1] as { screens?: string[] }).screens ?? [] } }),
+    ),
     http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => json(summary(pack, { documents: opts.empty ? [] : DOCS, ...(opts.empty ? { pages: 0 } : {}), duplicates: 38, unreadable: 6 }))),
     http.get(`/v1/cases/${CASE_ID}/progress`, () => json({ read: opts.read ?? 412, total: opts.total ?? 1742, seconds_left: 0 })),
     http.get(`/v1/cases/${CASE_ID}/steps/progress`, () => json({ steps: [{ key: steps[1]!.key, done: 412, total: 1742, percent: 24 }] })),
@@ -65,7 +67,7 @@ describe.each([
     expect(within(records).getByText("practice.pdf")).toBeVisible();
     expect(within(records).getByText("Sent by the instructing party")).toBeVisible();
     expect(within(records).getByText("1,204 pages")).toBeVisible();
-    expect(records).toHaveTextContent(formatDate("2026-10-02", pack.locale));
+    expect(records).toHaveTextContent(formatDay("2026-10-02", pack.locale));
     expect(screen.getByRole("region", { name: "Letter of instruction" })).toHaveTextContent("1 file · 6 pages");
     expect(screen.getByText("Pages keep the numbers they were given, even when you add more papers later.")).toBeVisible();
     expect(await axeViolations(container)).toEqual([]);
@@ -111,13 +113,38 @@ describe.each([
     }
   });
 
+  test("Carry on goes where the server says, not where the stage would", async () => {
+    registerScreen("close", ({ caseId }) => `/cases/${caseId}/close`);
+    mock(pack, { carryOn: { step: steps[2]!.key, screens: ["close"] } });
+    renderAt(PATH);
+    const card = await screen.findByRole("region", { name: "Where you are" });
+    expect(await within(card).findByRole("link", { name: /Carry on/ })).toHaveAttribute("href", `/cases/${CASE_ID}/close`);
+  });
+
+  test("a step is ticked only when it is finished, not because it comes before this one", async () => {
+    mock(pack, { stage: steps[2]!.key });
+    renderAt(PATH);
+    const card = await screen.findByRole("region", { name: "Where you are" });
+    const items = within(card).getAllByRole("listitem");
+    await waitFor(() => expect(items[1]).toHaveTextContent("24%"));
+    expect(items[0]!.querySelector(".pl-home__dot")).not.toBeNull();
+    expect(items[1]!.querySelector(".pl-home__dot")).not.toBeNull();
+  });
+
+  test("a file with no details says 'Not given' once", async () => {
+    mock(pack);
+    renderAt(PATH);
+    const file = (await screen.findByText("hospital.pdf")).closest("li")!;
+    expect(within(file).getAllByText("Not given")).toHaveLength(1);
+  });
+
   test("About the case shows the due date, questions, copies set aside and pages we couldn't read", async () => {
     mock(pack);
     renderAt(PATH);
     const card = await screen.findByRole("region", { name: "About the case" });
     expect(await within(card).findByText("4")).toBeVisible();
     expect(card).toHaveTextContent("Report due");
-    expect(card).toHaveTextContent(formatDate("2026-11-30", pack.locale));
+    expect(card).toHaveTextContent(formatDay("2026-11-30", pack.locale));
     expect(card).toHaveTextContent("Questions you were asked");
     expect(card).toHaveTextContent("Copies set aside38 pages");
     expect(card).toHaveTextContent("Pages we couldn't read6");

@@ -11,6 +11,7 @@ F34: a corrected declaration blocks until the expert acknowledges it. Results ho
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import date, timedelta
@@ -27,6 +28,7 @@ from app.core.jobs import JobContext
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.report.assemble import PARAGRAPH_PURPOSE
+from app.features.report.jobs import build as build_draft
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.world import (
@@ -537,3 +539,140 @@ async def test_a_failed_run_lists_the_failures_and_is_not_ready(
     assert {r["key"] for r in run["failed"]} == {"dates_cited", "all_pages_read", "findings_decided"}
     assert run["failed_count"] == 3 and run["ready"] is False
     assert all(r["outcome"] == "passed" for r in run["passed_checks"])
+
+
+@pytest.mark.usefixtures("model")
+async def test_check_my_report_builds_the_draft_first_when_there_is_none_or_it_is_out_of_date(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads)
+    client = await client_for(world.expert)
+
+    async def check_my_report() -> Any:
+        queued = await client.post(world.url("report/final-check?build=true"))
+        assert queued.status_code == 202, queued.text
+        job = queued.json()["job_id"]
+        await final_check(JobContext(worker_db, uuid.UUID(job), world.case, "final_check", 1))
+        async with worker_db.job(world.case) as conn:
+            await conn.execute("update app.jobs set status = 'running' where id = %s", (job,))
+            await conn.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (job,))
+        return (await client.get(world.url("report/final-check/latest"))).json()
+
+    def versions() -> int:
+        row = admin.execute("select count(*) from app.report_versions where case_id = %s", (world.case,)).fetchone()
+        assert row is not None
+        return int(row[0])
+
+    first = await check_my_report()
+    assert versions() == 1 and failed(first) == {} and first["current"] is True
+
+    await save_opinion(aconn, world.case, world.question, CLEAN + " Then reviewed.", ready_refs(world))
+    admin.execute("update app.opinions set updated_at = now() + interval '1 second' where case_id = %s", (world.case,))
+    again = await check_my_report()
+    assert versions() == 2 and "draft_current" not in failed(again) and again["current"] is True
+
+
+@pytest.mark.usefixtures("model")
+async def test_an_uncited_date_in_an_opinion_names_the_sentence_to_open(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads)
+    await save_opinion(aconn, world.case, world.question, "Seen. The result was filed on 19 February 2024.", [])
+    opinion = admin.execute("select id from app.opinions where question_id = %s", (world.question,)).fetchone()
+    assert opinion is not None
+    admin.execute(
+        "insert into app.lint_issues (case_id, opinion_id, opinion_version, sentence_index, type, words, source)"
+        " values (%s, %s, 1, 1, 'uncited_fact', %s, 'regex')",
+        (world.case, opinion[0], b"x"),
+    )
+    await build_now(client_for, worker_db, world)
+    run = await check_now(client_for, worker_db, world)
+    assert failed(run)["dates_cited"]["fix"] == {"screen": "S15", "item": str(world.question), "sentence": 1}
+
+
+def version_numbers(admin: psycopg.Connection, w: World) -> list[int]:
+    rows = admin.execute(
+        "select version_no from app.report_versions where case_id = %s order by version_no", (w.case,)
+    ).fetchall()
+    return [int(r[0]) for r in rows]
+
+
+@pytest.mark.usefixtures("model")
+async def test_check_my_report_builds_again_so_details_changed_since_the_build_are_printed(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads)
+    await build_now(client_for, worker_db, world)  # a draft never checked: the expert's details may change now
+    queued = await (await client_for(world.expert)).post(world.url("report/final-check?build=true"))
+    assert queued.status_code == 202, queued.text
+    await final_check(JobContext(worker_db, uuid.UUID(queued.json()["job_id"]), world.case, "final_check", 1))
+    assert version_numbers(admin, world) == [1, 2]
+
+
+@pytest.mark.usefixtures("model")
+async def test_check_my_report_does_not_reuse_a_waiting_check_that_could_start_before_it_is_marked(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads)
+    await build_now(client_for, worker_db, world)
+    client = await client_for(world.expert)
+
+    async def press(query: str) -> str:
+        queued = await client.post(world.url(f"report/final-check{query}"))
+        assert queued.status_code == 202, queued.text
+        return str(queued.json()["job_id"])
+
+    plain = await press("")
+    building = await press("?build=true")
+    assert building != plain
+    # still one waiting check of each sort, however often either is pressed
+    assert await press("?build=true") == building and await press("") == plain
+    await final_check(JobContext(worker_db, uuid.UUID(building), world.case, "final_check", 1))
+    assert version_numbers(admin, world) == [1, 2]
+
+
+@pytest.mark.usefixtures("model")
+async def test_two_builds_of_one_case_at_once_take_turns(
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads)
+
+    async def other_build() -> None:
+        async with worker_db.job(world.case) as conn:
+            await build_draft(conn, world.case, None)
+
+    async with worker_db.job(world.case) as conn:
+        await build_draft(conn, world.case, None)
+        second = asyncio.create_task(other_build())
+        await asyncio.wait([second], timeout=2)  # it reaches the version number while this one is uncommitted
+    await second
+    assert version_numbers(admin, world) == [1, 2]

@@ -52,7 +52,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     serve();
     const { container } = open();
     expect(await screen.findByRole("heading", { level: 2, name: "Things to look at" })).toBeInTheDocument();
-    expect(screen.getByText("These are prompts, not findings. You decide.", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("These are things to check. The judgement is yours.", { exact: false })).toBeInTheDocument();
     expect(await screen.findByText("1 of 2 decided")).toBeInTheDocument();
     const first = screen.getByRole("article", { name: "Nothing in the record shows what followed this entry" });
     expect(within(first).getByText("p.214")).toBeInTheDocument();
@@ -210,4 +210,12 @@ test("with nothing open, says which checks were run and where entries were count
   open();
   expect(await screen.findByText("Nothing to look at just now. These checks were run:", { exact: false })).toBeInTheDocument();
   expect(screen.getByText("2 of the entries we looked at were counted as already followed up", { exact: false })).toBeInTheDocument();
+});
+
+test("the checks say in plain words which are worded softly (U-038)", async () => {
+  inCase("launch");
+  serve();
+  open();
+  expect(await screen.findByText('Checks marked "only a prompt" allow for records that only note what was found.')).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/gentle/i);
 });

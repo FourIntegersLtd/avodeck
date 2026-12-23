@@ -43,10 +43,11 @@ test("the case header marks done steps with a tick and the current step for scre
     <CaseHeader
       steps={[{ key: "prepare" }, { key: "read" }, { key: "write" }]}
       current="read"
+      progress={{ prepare: { done: 4, total: 4, percent: 100 } }}
     />,
   );
   const [prepare, read, write] = screen.getAllByRole("listitem");
-  expect(prepare).toHaveTextContent(/^Prepare$/);
+  expect(prepare).toHaveTextContent(/^Prepare4 of 4$/);
   expect(prepare!.querySelector("svg")).not.toBeNull();
   expect(read).toHaveAttribute("aria-current", "step");
   expect(read).toHaveTextContent("2Read");

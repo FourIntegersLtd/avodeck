@@ -86,8 +86,8 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
 
     // The balance uses the jurisdiction's party words.
     const words = j.vocabulary.party_roles as Record<string, string>;
-    await user.click(screen.getByRole("button", { name: "See your balance over the last 12 months" }));
-    const balance = await screen.findByRole("region", { name: "Your balance over the last 12 months" });
+    await user.click(screen.getByRole("button", { name: "See who you acted for in the last 12 months" }));
+    const balance = await screen.findByRole("region", { name: "Who you acted for in the last 12 months" });
     expect(await within(balance).findByText(`for the ${words.other_side}`)).toBeInTheDocument();
     expect(within(balance).getByText("14")).toBeInTheDocument();
 

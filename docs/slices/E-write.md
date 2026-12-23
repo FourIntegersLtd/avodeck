@@ -12,6 +12,7 @@ For each question, the expert sees the facts for and against, notes what other r
 
 ## Endpoints (architecture 5.2)
 - `GET /v1/cases/{id}/questions/{q_id}/points`; `POST /v1/cases/{id}/questions/{q_id}/points/suggest` → 202; `PATCH /v1/cases/{id}/points/{point_id}`
+- `POST /v1/cases/{id}/points/from-fact` `{fact_id, question_id, side}` (`points_from_fact`, named expert): confirms the fact's link to the question and adds the point, 201; 409 already a point for that question; 422 naming the field. `GET .../points` and `.../workspace` also return `unlinked` (checked facts not on the question). `GET .../workspace` reports no check as passed while nothing is written. The opinion screen accepts `?q=<question id>&sentence=<lint sentence_index>`.
 - `PUT /v1/cases/{id}/questions/{q_id}/range-note`
 - `POST /v1/cases/{id}/witness-statements/{doc_id}/compare` → 202; `PATCH /v1/cases/{id}/witness-claims/{claim_id}`
 - `GET /v1/cases/{id}/questions/{q_id}/workspace`
@@ -84,7 +85,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - [x] Every autosave makes a version; restoring creates a new version, never edits an old one
 - [x] Two windows: the second save gets 412 and the keep-which prompt (S9)
 - [x] Only the named expert can write opinions (403 for co-experts, supervisors and assistants)
-- [x] Points and witness claims become `stale` when an underlying fact changes
+- [x] Accepted points and witness claims become `stale` when an underlying fact changes (suggested and dismissed points keep their status, migration 0513); a point is accepted only while its fact is checked; facts are locked while a point or citation is written
 - [x] Worker jobs build their services from the cell config without `configure()`: slice B's read log and flags, slice D's confirmed links, the overlay pack's guidance, party names and statement words through `core/contracts` (fix 2026-10-18)
 - [x] Re-running the regex lint replaces only regex warnings; AI warnings stay while their words are still in the sentence
 - [x] A citation whose `[n]` marker is gone gets 422 naming `[n]`; the screen drops orphaned references and stops retrying until the next change

@@ -59,13 +59,14 @@ function Walkthrough({ keys, onClose }: { keys: string[]; onClose: () => void })
         <div key={index} className={`av-how-walk__step av-how-walk__step--${direction}`} aria-live="polite">
           <span className="av-how-walk__number" aria-hidden="true">{index + 1}</span>
           <div>
-            <h3>{t(`today.how.step.${key}.title`, {}, stepLabel(key))}</h3>
+            <h3>{stepLabel(key)}</h3>
             {text && <p>{text}</p>}
           </div>
         </div>
         {last && <p className="av-how-walk__never">{t("today.how.never")}</p>}
         <div className="av-how-walk__actions">
-          <Button variant="link" onClick={onClose}>{t("today.how.close")}</Button>
+          {/* The last step has one way to close: "Got it" (U-081). */}
+          {last ? <span /> : <Button variant="link" onClick={onClose}>{t("today.how.close")}</Button>}
           <span className="av-how-walk__nav">
             {index > 0 && (
               <Button variant="secondary" arrow="back" onClick={() => go(index - 1)}>

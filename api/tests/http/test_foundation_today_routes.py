@@ -40,6 +40,7 @@ CARD_FIELDS = {
     "specialty",
     "your_role",
     "on_hold",
+    "carry_on",
 }
 
 REGISTRY = NeedsYouRegistry()
@@ -332,3 +333,16 @@ async def test_an_incomplete_profile_is_not_ready(
     )
     ready = await _ready(client_for, world["expert"])
     assert (ready["profile"], ready["done_steps"]) == (False, 1)
+
+
+async def test_each_card_says_which_step_it_is_at_and_where_to_carry_on(
+    client_for: ClientFor, world: dict[str, uuid.UUID]
+) -> None:
+    """U-019, U-061: the same server answer as the case itself, never an empty "Where you are"."""
+    client = await client_for(world["expert"])
+    card = {c["case_id"]: c for c in (await client.get("/v1/today")).json()["cases"]}[str(world["mine"])]
+    case = (await client.get(f"/v1/cases/{world['mine']}")).json()
+    assert card["stage"] == case["stage"] == "review"
+    assert card["carry_on"] == case["carry_on"]
+    assert card["carry_on"]["step"] == "review"
+    assert card["carry_on"]["screens"][:1] == ["reader"]

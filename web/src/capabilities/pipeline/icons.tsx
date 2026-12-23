@@ -26,8 +26,6 @@ export function PagesPicture({ label }: { label: string }) {
       <rect x="28" y="18" width="46" height="58" rx="4" className="pl-picture__mid" />
       <rect x="34" y="10" width="46" height="58" rx="4" className="pl-picture__front" />
       <path d="M43 26h28M43 34h28M43 42h18" className="pl-picture__lines" />
-      <circle cx="72" cy="66" r="15" className="pl-picture__badge" />
-      <path d="M65 66l5 5 9-10" className="pl-picture__tick" />
     </svg>
   );
 }

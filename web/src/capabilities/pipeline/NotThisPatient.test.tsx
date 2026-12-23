@@ -33,6 +33,14 @@ describe.each([
   { name: "launch packs", pack: launchPack },
   { name: "fixture packs", pack: fixturePack },
 ])("Not this patient under the $name", ({ pack }) => {
+  const who = (pack.vocabulary as Record<string, string>).subject;
+
+  test("never puts the case's private label where the person's name would be", async () => {
+    mock(pack);
+    renderAt(PATH);
+    await screen.findByRole("button", { name: `Set aside 0 pages and draft the note` });
+    expect(document.querySelector(".pl-quarantine-page")).not.toHaveTextContent("Mrs A");
+  });
   test("says how many days pass before set-aside pages are deleted, from the pack", async () => {
     mock(pack);
     renderAt(PATH);
@@ -45,12 +53,12 @@ describe.each([
     const party = mock(pack);
     const { container } = renderAt(PATH);
     expect(await screen.findByRole("heading", { level: 1, name: "These pages may belong to someone else" })).toBeVisible();
-    expect(screen.getByText("The name or date of birth on them doesn't match Mrs A. Check each one. Nothing is hidden until you say so.")).toBeVisible();
+    expect(screen.getByText(`The name or date of birth on them doesn't match the ${who}'s. Check each one. Nothing is hidden until you say so.`)).toBeVisible();
     const first = pageCard(412);
     expect(within(first).getByText("Different name")).toBeVisible();
     expect(within(first).getByRole("img", { name: "Page 412" })).toBeInTheDocument();
-    expect(within(first).getByRole("button", { name: "Not Mrs A's" })).toHaveAttribute("aria-pressed", "false");
-    expect(within(first).getByRole("button", { name: "It is Mrs A's" })).toBeVisible();
+    expect(within(first).getByRole("button", { name: `Not the ${who}'s` })).toHaveAttribute("aria-pressed", "false");
+    expect(within(first).getByRole("button", { name: `It is the ${who}'s` })).toBeVisible();
     expect(screen.getByRole("heading", { name: "What happens when you set them aside" })).toBeVisible();
     expect(screen.getByText(`The ${party.label} is told.`)).toBeVisible();
     expect(screen.getByText("Page numbers stay the same.")).toBeVisible();
@@ -75,10 +83,10 @@ describe.each([
       http.post(`/v1/cases/${CASE_ID}/instructing-party-requests/draft`, () => json(draft({ label: packWords(pack).askLabel }))),
     );
     const { user, router } = renderAt(PATH);
-    await user.click(within(await screen.findByRole("heading", { name: "p.412" }).then((h) => h.closest("li")!)).getByRole("button", { name: "Not Mrs A's" }));
-    await user.click(within(pageCard(413)).getByRole("button", { name: "Not Mrs A's" }));
-    await user.click(within(pageCard(414)).getByRole("button", { name: "It is Mrs A's" }));
-    expect(within(pageCard(412)).getByRole("button", { name: "Not Mrs A's" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(await screen.findByRole("heading", { name: "p.412" }).then((h) => h.closest("li")!)).getByRole("button", { name: `Not the ${who}'s` }));
+    await user.click(within(pageCard(413)).getByRole("button", { name: `Not the ${who}'s` }));
+    await user.click(within(pageCard(414)).getByRole("button", { name: `It is the ${who}'s` }));
+    expect(within(pageCard(412)).getByRole("button", { name: `Not the ${who}'s` })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "Set aside 2 pages and draft the note" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_ID}/bundle/ask`));
     expect(posted.map((p) => p.id).sort()).toEqual([pageId(412), pageId(413)]);
@@ -90,7 +98,7 @@ describe.each([
     mock(pack, { suggestions: [suggested(412)] });
     server.use(http.delete(`/v1/cases/${CASE_ID}/pages/:pageId/quarantine`, () => json({ ...suggested(412), status: "dismissed" })));
     const { user, router } = renderAt(PATH);
-    await user.click(await screen.findByRole("button", { name: "It is Mrs A's" }));
+    await user.click(await screen.findByRole("button", { name: `It is the ${who}'s` }));
     await user.click(screen.getByRole("button", { name: "Save my choices" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_ID}/bundle`));
   });
@@ -117,7 +125,7 @@ describe.each([
     mock(pack, { actions: ["case.view_metadata", "case.view_content", "page.quarantine"] });
     renderAt(PATH);
     expect(await screen.findByText("Only the named expert can decide about these pages.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Not Mrs A's" })).toBeNull();
+    expect(screen.queryByRole("button", { name: `Not the ${who}'s` })).toBeNull();
     expect(screen.queryByRole("button", { name: /Set aside/ })).toBeNull();
   });
 
@@ -145,7 +153,7 @@ describe.each([
       http.post(`/v1/cases/${CASE_ID}/instructing-party-requests/draft`, () => json(draft({ label: packWords(pack).askLabel }))),
     );
     const { user } = renderAt(`${PATH}?page=7`);
-    await user.click(within(await screen.findByRole("heading", { name: "p.7" }).then((h) => h.closest("li")!)).getByRole("button", { name: "Not Mrs A's" }));
+    await user.click(within(await screen.findByRole("heading", { name: "p.7" }).then((h) => h.closest("li")!)).getByRole("button", { name: `Not the ${who}'s` }));
     await user.click(screen.getByRole("button", { name: "Set aside 1 page and draft the note" }));
     await waitFor(() => expect(posted).toEqual([pageId(7)]));
   });
@@ -162,7 +170,7 @@ describe.each([
       http.post(`/v1/cases/${CASE_ID}/instructing-party-requests/draft`, () => json(draft({ label: packWords(pack).askLabel }))),
     );
     const { user } = renderAt(`${PATH}?page=7`);
-    await user.click(within(await screen.findByRole("heading", { name: "p.7" }).then((h) => h.closest("li")!)).getByRole("button", { name: "Not Mrs A's" }));
+    await user.click(within(await screen.findByRole("heading", { name: "p.7" }).then((h) => h.closest("li")!)).getByRole("button", { name: `Not the ${who}'s` }));
     await user.click(screen.getByRole("button", { name: "Set aside 1 page and draft the note" }));
     await waitFor(() => expect(reasons).toHaveLength(1));
     expect(String(reasons[0])).toMatch(/^[a-z_]{1,40}$/);
@@ -176,7 +184,7 @@ describe.each([
       http.delete(`/v1/cases/${CASE_ID}/pages/:pageId/quarantine`, () => ((deleted = true), apiError(404, "not_found"))),
     );
     const { user, router } = renderAt(`${PATH}?page=7`);
-    await user.click(within(await screen.findByRole("heading", { name: "p.7" }).then((h) => h.closest("li")!)).getByRole("button", { name: "It is Mrs A's" }));
+    await user.click(within(await screen.findByRole("heading", { name: "p.7" }).then((h) => h.closest("li")!)).getByRole("button", { name: `It is the ${who}'s` }));
     await user.click(screen.getByRole("button", { name: "Save my choices" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_ID}/bundle`));
     expect(deleted).toBe(false);
@@ -206,7 +214,7 @@ describe.each([
     const decide = first.querySelector(".pl-pagecard__decide") as HTMLElement;
     await waitFor(() => expect(within(picture).getByRole("img", { name: "Page 412" }).tagName).toBe("IMG"));
     expect(asked).toContain("412");
-    expect(within(decide).getByRole("button", { name: "Not Mrs A's" })).toBeVisible();
+    expect(within(decide).getByRole("button", { name: `Not the ${who}'s` })).toBeVisible();
     // A page already set aside has no full picture any more; its small one still shows.
     await waitFor(() => expect(within(pageCard(413)).getByRole("img", { name: "Page 413" }).tagName).toBe("IMG"));
   });
@@ -218,10 +226,10 @@ describe.each([
     expect(container.querySelector(".pl-grid")).not.toBeNull();
     expect(container.querySelector(".pl-grid ~ .pl-explain-card")).not.toBeNull();
     const first = pageCard(412);
-    await user.click(within(first).getByRole("button", { name: "Not Mrs A's" }));
-    expect(within(first).getByRole("button", { name: "Not Mrs A's" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(within(first).getByRole("button", { name: "It is Mrs A's" }));
-    expect(within(first).getByRole("button", { name: "It is Mrs A's" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(first).getByRole("button", { name: `Not the ${who}'s` }));
+    expect(within(first).getByRole("button", { name: `Not the ${who}'s` })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(first).getByRole("button", { name: `It is the ${who}'s` }));
+    expect(within(first).getByRole("button", { name: `It is the ${who}'s` })).toHaveAttribute("aria-pressed", "true");
   });
 });
 

@@ -3,7 +3,7 @@
 // removed from the list after a plain question (a figure already placed in a report keeps its picture).
 import { useEffect, useState } from "react";
 import { errorMessage } from "../../foundation/lib/errors";
-import { Button } from "../../foundation/ui";
+import { Button, Menu, MenuItem } from "../../foundation/ui";
 import { clipImage, removeClip, renameClip, type Clip } from "./clips";
 import { w } from "./words";
 
@@ -50,7 +50,6 @@ export function ClipsTray({ caseId, clips, reload, onOpen }: Props) {
 
   return (
     <section className="rd-cliptray" aria-label={w("clips.tray_title")}>
-      <h2 className="rd-cliptray__title">{w("clips.tray_title")}</h2>
       {problem && (
         <p className="rd-cliptray__problem" role="alert">
           {problem}
@@ -100,27 +99,35 @@ export function ClipsTray({ caseId, clips, reload, onOpen }: Props) {
                   </div>
                 ) : (
                   <div className="rd-cliptray__actions">
-                    <Button
-                      variant="secondary"
-                      aria-label={named ? w("clips.rename_named", who) : w("clips.rename_unnamed", who)}
-                      onClick={() => {
-                        setDraft(clip.label);
-                        setAsking(null);
-                        setRenaming(clip.id);
-                      }}
+                    <Menu
+                      label={named ? w("clips.actions", who) : w("clips.actions", { name: w("clips.unnamed") })}
+                      noChevron
+                      triggerClassName="av-button av-button--quiet rd-cliptray__more"
+                      trigger={
+                        <>
+                          <span aria-hidden="true">…</span>
+                          <span className="av-visually-hidden">{w("clips.actions", { name: named ? clip.label : w("read.page_alt", { page: clip.page_no }) })}</span>
+                        </>
+                      }
                     >
-                      {w("clips.rename")}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      aria-label={named ? w("clips.remove_named", who) : w("clips.remove_unnamed", who)}
-                      onClick={() => {
-                        setRenaming(null);
-                        setAsking(clip.id);
-                      }}
-                    >
-                      {w("clips.remove")}
-                    </Button>
+                      <MenuItem
+                        onClick={() => {
+                          setDraft(clip.label);
+                          setAsking(null);
+                          setRenaming(clip.id);
+                        }}
+                      >
+                        {w("clips.rename")}
+                      </MenuItem>
+                      <MenuItem
+                        onClick={() => {
+                          setRenaming(null);
+                          setAsking(clip.id);
+                        }}
+                      >
+                        {w("clips.remove")}
+                      </MenuItem>
+                    </Menu>
                   </div>
                 )}
               </li>

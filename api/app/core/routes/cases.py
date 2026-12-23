@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import Depends, Request, Response
 from psycopg import sql
@@ -17,36 +17,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
+from app.core.contracts.today import CarryOn
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, router, stale
+from app.core.stage import stage_and_carry_on
 
 cases_router = router(prefix="/v1/cases", tags=["cases"])
 
 _COLUMNS = (
     "id, organisation_id, named_expert_id, jurisdiction, case_type, specialty, expert_role, label,"
     " party_role, instructing_party_type, court_track, due_date, subject_status, period_start, period_end, status,"
-    " on_hold, stage, version, created_at, updated_at"
+    " on_hold, stage, version, created_at, updated_at,"
+    " app.case_ever_served(id) as ever_served"
 )
-
-# Where a case is in the pack's workflow when nothing has recorded a step yet: before the bundle is ready it
-# is at the first step, once served at the last, and in between at the step after the first (positions, not
-# step names, so any pack's steps work; rule 11).
-_EARLY = ("draft", "processing")
-_LATE = ("served", "settled", "archived", "withdrawn", "deleted")
-
-
-def _stage(request: Request, row: dict[str, object]) -> str | None:
-    if row.get("stage"):
-        return str(row["stage"])
-    pack = request.app.state.packs.combine(row["jurisdiction"], row["case_type"], row["specialty"])
-    keys = [str(s["key"]) for s in pack.workflow_steps()]
-    if not keys:
-        return None
-    if row["status"] in _EARLY:
-        return keys[0]
-    if row["status"] in _LATE:
-        return keys[-1]
-    return keys[min(1, len(keys) - 1)]
 
 
 class Case(BaseModel):
@@ -68,6 +51,8 @@ class Case(BaseModel):
     status: str
     on_hold: bool
     stage: str | None = None
+    carry_on: CarryOn | None = None
+    ever_served: bool = False  # a report has been served on this case at some time
     created_at: datetime
     updated_at: datetime
     allowed_actions: list[str]
@@ -166,6 +151,8 @@ def _check_pack_values(request: Request, packs: tuple[str, str, str], values: di
 
 @cases_router.post("", status_code=201, response_model=Case)
 async def create_case(body: CaseCreate, request: Request, conn: DbConn, response: Response) -> Case:
+    if body.due_date is not None and body.due_date < await _today(conn):
+        raise _invalid("due_date")
     row = _checked(request, body)
     me = request.state.scope.person_id
     cur = await conn.execute(
@@ -200,6 +187,17 @@ async def create_case(body: CaseCreate, request: Request, conn: DbConn, response
     return _case(request, created, access, response)
 
 
+async def _today(conn: DbConn) -> date:
+    """Today where the person is (UTC when they have no known zone)."""
+    cur = await conn.execute(
+        "select (now() at time zone coalesce((select n.name from app.people p join pg_timezone_names n"
+        " on n.name = p.timezone where p.id = app.current_person_id()), 'UTC'))::date"
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return cast(date, row[0])
+
+
 async def _is_nameable(conn: DbConn, organisation_id: uuid.UUID, person_id: uuid.UUID) -> bool:
     """Whether the person is an active owner, admin or expert of the organisation (migration 0019)."""
     cur = await conn.execute("select app.is_expert_member(%s, %s)", (organisation_id, person_id))
@@ -209,7 +207,7 @@ async def _is_nameable(conn: DbConn, organisation_id: uuid.UUID, person_id: uuid
 
 def _case(request: Request, row: dict[str, object], access: CaseAccess, response: Response) -> Case:
     response.headers["etag"] = etag(int(row.pop("version")))  # type: ignore[call-overload]
-    row["stage"] = _stage(request, row)
+    row["stage"], row["carry_on"] = stage_and_carry_on(request.app.state.packs, row)
     return Case(**row, allowed_actions=list(access.allowed_actions))  # type: ignore[arg-type]
 
 

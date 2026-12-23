@@ -33,6 +33,17 @@ export function firstScreenInCase(keys: string[] | undefined, caseId: string): s
   return null;
 }
 
+/** The server's "carry on" answer for a case (`carry_on` on the case and on Today's cards). */
+export interface CarryOn {
+  step: string;
+  screens: string[];
+}
+
+/** Where "Carry on" goes: the first of the step's screens registered inside the case, else null. */
+export function carryOnPath(carryOn: CarryOn | null | undefined, caseId: string): string | null {
+  return firstScreenInCase(carryOn?.screens, caseId);
+}
+
 /** Forget every registered screen. Tests of the shell use it to prove the shell with no slice registered. */
 export function resetScreens(): void {
   screens.clear();

@@ -9,7 +9,7 @@ import { screenPath } from "../../foundation/lib/screens";
 import { useJob } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, ProgressBar, Spinner, TextLink } from "../../foundation/ui";
+import { Button, LoadError, Loading, Notice, ProgressBar, Spinner, TextLink } from "../../foundation/ui";
 import { can, casePath } from "./data";
 import { LockIcon, PagesPicture } from "./icons";
 import { w, wn } from "./words";
@@ -60,7 +60,9 @@ export function Preparing() {
     }
   }, [caseId, navigate]);
 
+  // The step last seen, starting from the job as first read, so that the first move also asks for the page total.
   const lastStep = useRef<string | null | undefined>(undefined);
+  if (lastStep.current === undefined && job) lastStep.current = job.step;
   const onUpdate = (update: Update) => {
     // The page total can be unknown until splitting is done: ask for it again when a step moves on.
     if (update.step !== undefined && lastStep.current !== undefined && update.step !== lastStep.current) info.reload();
@@ -139,10 +141,12 @@ export function Preparing() {
   const kept = info.data?.exhibits ?? [];
   const exhibits = kept.length;
   const audioOnly = exhibits > 0 && kept.every((e) => e.media_type.startsWith("audio/"));
-  const pages = info.data?.pages ?? 0;
+  // Until the pages are numbered, the count is the one the reading step is working through.
+  const counted = job && (job.step === "split" || job.step === "ocr") ? (job.step_total ?? 0) : 0;
+  const pages = info.data?.pages || counted;
   const num = (n: number) => new Intl.NumberFormat(pack.locale).format(n);
   const running = job && !finished(job.status);
-  const size = files ? wn("preparing.size", files, pack.locale, { pages: new Intl.NumberFormat(pack.locale).format(info.data?.pages ?? 0) }) : "";
+  const size = !files ? "" : pages > 0 ? wn("preparing.size", files, pack.locale, { pages: num(pages) }) : wn("preparing.files", files, pack.locale);
   const left = running && job.eta_seconds != null ? wn("preparing.left", Math.max(1, Math.ceil(job.eta_seconds / 60)), pack.locale) : "";
   const current = job ? (job.status === "done" ? STEPS.length : STEPS.indexOf(job.step as (typeof STEPS)[number])) : -1;
   const queued = job?.status === "queued";
@@ -153,11 +157,7 @@ export function Preparing() {
 
   const stopButton =
     running && uploads ? (
-      <Menu label={w("preparing.more")} trigger={w("preparing.more")}>
-        <MenuSection>
-          <MenuItem onClick={stop} disabled={busy}>{w("preparing.stop")}</MenuItem>
-        </MenuSection>
-      </Menu>
+      <Button variant="quiet" onClick={stop} disabled={busy}>{w("preparing.stop")}</Button>
     ) : null;
 
   return (
@@ -221,7 +221,7 @@ export function Preparing() {
                     {state === "done" && pages > 0 && COUNTED.has(step) && <span className="av-mono pl-step__count">{num(pages)}</span>}
                   </div>
                   <span className="av-visually-hidden">{w(`preparing.state.${state}`)}</span>
-                  {state === "current" && job.pct != null && <ProgressBar value={Math.max(0, Math.min(100, job.pct))} max={100} label={w("preparing.progress", { pct: Math.max(0, Math.min(100, job.pct)) })} />}
+                  {state === "current" && <StepBar job={job} label={w("preparing.count", { done: num(job.step_done ?? 0), total: num(job.step_total ?? 0) })} />}
                 </div>
               </li>
             );
@@ -246,6 +246,14 @@ export function Preparing() {
       </div>
     </div>
   );
+}
+
+/** The bar draws the same figure as the count beside it; a step with no count shows the job's percentage. */
+function StepBar({ job, label }: { job: Job; label: string }) {
+  if (job.step_total != null && job.step_total > 0) return <ProgressBar value={job.step_done ?? 0} max={job.step_total} label={label} />;
+  if (job.pct == null) return null;
+  const pct = Math.max(0, Math.min(100, job.pct));
+  return <ProgressBar value={pct} max={100} label={w("preparing.progress", { pct })} />;
 }
 
 function StepMark({ state }: { state: "done" | "current" | "waiting" }) {

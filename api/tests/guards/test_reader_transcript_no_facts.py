@@ -23,4 +23,7 @@ def test_the_list_carries_entries_and_nothing_about_facts() -> None:
     assert set(TranscriptList.model_fields) == {
         "status", "total", "entries", "picture_pages", "unread_pages",
         "prepared_pages", "total_pages", "extracted_pages", "waiting_for", "pipeline_running", "can_prepare",
+        "waiting_pages",
     }  # fmt: skip
+    # U-005: page numbers only, so nothing printed on a waiting page can travel in it.
+    assert TranscriptList.model_fields["waiting_pages"].annotation == list[int]

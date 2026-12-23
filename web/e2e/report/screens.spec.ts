@@ -10,14 +10,14 @@ for (const { name, pack } of PACKS) {
       await page.goto(`/cases/${CASE_A}/report`);
       await expect(page.getByRole("heading", { level: 1, name: "Your report" })).toBeVisible();
       await expect(page.getByRole("region", { name: "The report page" })).toBeVisible();
-      await expect(page.getByRole("link", { name: "Run the final check" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Check my report" })).toBeVisible();
       await checkScreen(page);
     });
 
     test("17 Final check with two things to fix", async ({ page }) => {
       await stubReport(page, pack, { check: "failed" });
       await page.goto(`/cases/${CASE_A}/final-check`);
-      await expect(page.getByRole("heading", { level: 1, name: "Final check: 1 thing to fix" })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: /^Final check: 1 to fix/ })).toBeVisible();
       await expect(page.getByRole("link", { name: "Fix it" })).toBeVisible();
       await checkScreen(page);
     });
@@ -25,7 +25,7 @@ for (const { name, pack } of PACKS) {
     test("17 Final check passed", async ({ page }) => {
       await stubReport(page, pack, { check: "passed" });
       await page.goto(`/cases/${CASE_A}/final-check`);
-      await expect(page.getByRole("heading", { level: 1, name: "Final check: all clear" })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: "Ready to sign" })).toBeVisible();
       await checkScreen(page);
     });
 

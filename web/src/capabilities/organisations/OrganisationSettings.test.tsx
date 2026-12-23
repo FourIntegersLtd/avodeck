@@ -2,6 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { apiError, http, json, server } from "../../test/api";
+import { PERSONAL_ORG } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { ADMIN_ACTIONS, invite, MEMBERS, org, OTHER, recorder, TEAM_ORG, teamWorld, THIRD } from "./testing";
 
@@ -246,4 +247,20 @@ test("the invoice card links to the bank details screen once one is registered",
   renderAt(AT);
   expect(await screen.findByRole("link", { name: "Bank details" })).toHaveAttribute("href", "/billing-profile");
   resetScreens();
+});
+
+test("a practice of one shows only what applies: one plain line and a way to invite someone", async () => {
+  teamWorld();
+  const own = org({ id: PERSONAL_ORG, name: "Jane Morgan", kind: "personal" });
+  server.use(
+    http.get(`/v1/organisations/${PERSONAL_ORG}`, () => json(own)),
+    http.get(`/v1/organisations/${PERSONAL_ORG}/members`, () => json({ members: [MEMBERS[0]!], current_members: [MEMBERS[0]!], former_members: [] })),
+  );
+  const { container } = renderAt(`/organisations/${PERSONAL_ORG}`);
+  expect(await screen.findByRole("heading", { level: 1, name: "Jane Morgan" })).toBeInTheDocument();
+  expect(screen.getByText("It is just you here. To work with a colleague, start a team, then invite them by email.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Start a team" })).toHaveAttribute("href", "/organisations/new");
+  for (const name of [/^People/, "What each role can do", "When someone leaves", /^Rules for/]) expect(screen.queryByRole("heading", { name })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send invite" })).toBeNull();
+  expect(await axeViolations(container)).toEqual([]);
 });

@@ -78,7 +78,7 @@ test("the closing note shows only on the last step, whose button finishes", asyn
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
   }
   expect(within(dialog).getByText(`Step ${keys.length} of ${keys.length}`)).toBeInTheDocument();
-  expect(within(dialog).getByRole("heading", { level: 3, name: "Take it forward" })).toBeInTheDocument();
+  expect(within(dialog).getByRole("heading", { level: 3, name: "Court" })).toBeInTheDocument();
   expect(within(dialog).getByText(note)).toBeInTheDocument();
   expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Got it" }));

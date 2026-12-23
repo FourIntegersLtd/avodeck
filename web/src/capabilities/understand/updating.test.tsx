@@ -18,11 +18,12 @@ test("changing the window shows that the timeline is updating until the new lane
     }),
     http.get("/v1/cases/:caseId/timeline/overview", () => json(overview())),
   );
-  const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+  const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
   const board = await screen.findByTestId("timeline-board");
   expect(screen.queryByText("Updating the timeline…")).not.toBeInTheDocument();
 
   hold = true;
+  await user.click(screen.getByRole("button", { name: "More" }));
   await user.click(screen.getByRole("button", { name: "Whole record" }));
   try {
     const note = await screen.findByText("Updating the timeline…");

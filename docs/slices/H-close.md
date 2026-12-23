@@ -89,3 +89,7 @@ Root checklist, plus: a synthetic case can be exported and fully deleted on stag
 - `PUT /retention` with `keep_default` is refused (422 `retention_exceeds_org_policy`) when the pack's years are longer than the limit. `return_then_delete` and `delete_now` are never longer. Settling, archiving and the daily dating run never date a case later than the limit.
 - S26 turns the `keep_default` choice off and says why (`close.keep.limited`).
 - Account closure: `core/contracts/close.py` `request_case_deletion` queues H's `delete_case`; `test_account_closure_deletion_reaches_the_delete_case_job_end_to_end` runs that job and checks the rows are gone and the certificate written.
+
+## UX audit fixes (Dec 2026)
+
+- S26 for a case in `draft` or `processing` shows what it is waiting for, a link back to the case, and (named expert, never served, not held) "Delete this case" behind confirmation and step-up; the three decisions are hidden (U-006, U-010, U-042).

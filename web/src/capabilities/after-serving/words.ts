@@ -40,7 +40,10 @@ const WORDS = {
 
   "served.title": "Your report has been served",
   "served.intro": "Sent {{date}}. This version is locked. Here's what comes next.",
-  "served.not_served": "Your report hasn't been served yet.",
+  "served.not_served": "Your report hasn't been served yet. Once it is, this is where you'll handle court orders, questions from the other side and the trial.",
+  "served.before_title": "After you serve your report",
+  "files.add": "Add the file",
+  "files.which": "Which file is it?",
   "served.locked": "Locked version",
   "served.view": "View",
   "served.hide": "Hide",
@@ -130,6 +133,7 @@ const WORDS = {
   "questions.confirm": "I have read the declaration above and it applies to these answers.",
   "questions.sign": "Sign my answers",
   "questions.signed": "Your answers are signed and locked.",
+  "questions.error.not_served": "Your report hasn't been served yet. You can sign answers once it has been.",
   "questions.error.answers_missing": "Answer every question first, or say why one cannot be answered.",
   "questions.error.already_signed": "These answers are already signed.",
   "questions.error.locked": "These answers are locked and can't be changed.",
@@ -235,13 +239,14 @@ const WORDS = {
   "change.confirm": "I have read the declaration and it applies to this supplementary report.",
   "change.sign": "Sign the supplementary report",
   "change.signed": "Your supplementary report is signed and locked.",
+  "change.error.not_served": "Your report hasn't been served yet. A supplementary report is only for a report you have served.",
   "change.error.no_changes": "Add at least one change first.",
   "change.error.already_signed": "This supplementary report is already signed.",
   "change.error.locked": "This can't be changed once it is signed.",
   "change.error.declaration_confirmed": "Please tick the box to confirm the declaration.",
 
   "orders.title": "Court orders and hearings",
-  "orders.intro": "An order from the court beats our usual dates. Add each one and we'll move your deadlines, keeping a record of every change.",
+  "orders.intro": "If the court sets a date, we use it. Add each court order and we'll move your deadlines, keeping a record of every change.",
   "orders.add": "Add a court order",
   "orders.made_on": "Date of the order",
   "orders.reference": "Reference",
@@ -262,6 +267,7 @@ const WORDS = {
   "hold.title": "Has the case been paused, or are you stepping away?",
   "hold.hint": "Putting it on hold stops reminders. Withdrawing keeps your served report locked and drafts a note to the person who instructed you.",
   "hold.put": "Put on hold",
+  "hold.put_ask": "Put this case on hold? Reminders about its dates will stop until you take it off hold.",
   "hold.resume": "Take off hold",
   "hold.withdraw": "Withdraw from the case",
   "hold.withdraw_hint": "Your served report stays locked. We'll draft a note you can send.",
@@ -321,3 +327,15 @@ export function w(key: AfterKey, params: Record<string, string | number | null |
 }
 
 registerAfterMessages();
+
+// The bell's deadline reminders (`deadline.{kind}`), in the same words the kind has on these screens.
+registerMessages(
+  Object.fromEntries(
+    Object.entries(WORDS)
+      .filter(([key]) => key.startsWith("kind."))
+      .map(([key, label]) => [
+        `notifications.kind.deadline.${key.slice("kind.".length)}`,
+        `Due soon for {{case}}: ${label.charAt(0).toLowerCase()}${label.slice(1)}.`,
+      ]),
+  ),
+);

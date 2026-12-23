@@ -11,7 +11,7 @@ export const setupRoutes: RouteObject[] = [
   { path: "cases/new", ...lazyScreen(() => import("./NewCase"), ({ NewCase }) => <NewCase />) },
 ];
 export const setupCaseRoutes: RouteObject[] = [
-  { path: "details", ...lazyScreen(() => import("./NewCase"), ({ CaseDetails }) => <CaseDetails />), handle: { screen: "new_case" } },
+  { path: "details", ...lazyScreen(() => import("./CaseDetails"), ({ CaseDetails }) => <CaseDetails />), handle: { screen: "new_case" } },
   { path: "conflicts", ...lazyScreen(() => import("./Conflicts"), ({ Conflicts }) => <Conflicts />), handle: { screen: "conflicts" } },
   { path: "questions", ...lazyScreen(() => import("./Questions"), ({ Questions }) => <Questions />), handle: { screen: "questions" } },
   { path: "issues", ...lazyScreen(() => import("./Issues"), ({ Issues }) => <Issues />), handle: { screen: "issues" } },

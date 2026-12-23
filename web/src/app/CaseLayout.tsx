@@ -1,12 +1,14 @@
-import { useContext } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { Link, Navigate, useMatches, useOutlet, useParams } from "react-router-dom";
 import { t } from "../foundation/i18n";
+import { onCaseProgressChanged } from "../foundation/lib/caseProgress";
 import { caseSubtitle, stepFor, type CaseFrame, type CaseScreenHandle } from "../foundation/lib/caseFrame";
 import { firstScreenInCase } from "../foundation/lib/screens";
 import { caseActions } from "../foundation/lib/slots";
 import { SessionContext } from "../foundation/lib/session";
 import { useTimeHeartbeat } from "../foundation/lib/timeHeartbeat";
 import { useResource } from "../foundation/lib/useResource";
+import { useFocusOn } from "../foundation/lib/focus";
 import { api, unwrap } from "../foundation/platform-client";
 import { CaseHeader, LinkButton, LoadError, Loading, Notice } from "../foundation/ui";
 import { WhereYouAre } from "./WhereYouAre";
@@ -16,7 +18,7 @@ import { WhereYouAre } from "./WhereYouAre";
 /** Where a bare case address opens: the case's home when a slice registers one, else the first registered screen
  * inside the case of the step the case is at. */
 export function caseHome(frame: Pick<CaseFrame, "item" | "pack">): string | null {
-  const stage = (frame.item as { stage?: string | null }).stage;
+  const stage = frame.item.stage;
   const steps = frame.pack.workflow_steps as Array<{ key: string; screens?: string[] }>;
   return firstScreenInCase(["case_home"], frame.item.id) ?? firstScreenInCase(steps.find((s) => s.key === stage)?.screens, frame.item.id);
 }
@@ -41,8 +43,19 @@ export function CaseLayout() {
   const progress = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/progress", { params: { path: { case_id: caseId } } })), [caseId, screenKey], { cache: "app/CaseLayout#CaseLayout:progress" });
   // Per-step progress for every pill, counted by the server from the case's own records.
   const stepProgress = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/steps/progress", { params: { path: { case_id: caseId } } })), [caseId, screenKey], { cache: "app/CaseLayout#CaseLayout:stepProgress" });
+  const recount = useRef(() => {});
+  recount.current = () => {
+    progress.reload();
+    stepProgress.reload();
+  };
+  useEffect(() => onCaseProgressChanged((id) => id === caseId && recount.current()), [caseId]);
   // Time is kept on every screen a pack step holds; the server decides what counts and which step it is.
   useTimeHeartbeat(caseId, found.data && screenKey && stepFor(found.data.pack, screenKey) ? screenKey : null);
+  // The issues screen has something to show only when focused review is on; asked only where its tab would be.
+  const loadedPack = found.data?.pack;
+  const atStep = loadedPack ? stepFor(loadedPack, screenKey) : null;
+  const hasIssuesTab = loadedPack?.workflow_steps.some((s) => s.key === atStep && (s.screens as string[] | undefined)?.includes("issues"));
+  const issuesOn = useFocusOn(hasIssuesTab ? caseId : undefined);
   const me = useContext(SessionContext)?.me;
   const person = me && (me.person.full_name || me.person.email);
   // While the case loads (or fails to) the bar still shows the logo and the avatar: it is the only bar.
@@ -79,6 +92,8 @@ export function CaseLayout() {
         steps={pack.workflow_steps as Array<{ key: string; screens?: string[] }>}
         current={stepFor(pack, screenKey)}
         screen={screenKey}
+        served={item.ever_served}
+        hidden={issuesOn || screenKey === "issues" ? [] : ["issues"]}
         title={
           <h1 className="av-case-bar__title">
             {homePath ? (
@@ -92,6 +107,7 @@ export function CaseLayout() {
         }
         subtitle={caseSubtitle(item, pack)}
         progress={pills}
+        screenWords={{ expert_meeting: String((pack.vocabulary as Record<string, unknown>).expert_meeting ?? "") }}
         person={person}
         actions={actions}
       />

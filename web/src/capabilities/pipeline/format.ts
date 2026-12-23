@@ -1,13 +1,10 @@
-// Numbers, dates, language names and page lists in the case's locale (Intl), for display only.
-import { formatDay, formatList, formatNumber as formatNumberIn, safeLocale } from "../../foundation/i18n/dates";
+// Numbers, language names and page lists in the case's locale (Intl), for display only.
+import { formatList, formatNumber as formatNumberIn, safeLocale } from "../../foundation/i18n/dates";
 import { w } from "./words";
 
 const locale = safeLocale;
 
 export const formatNumber = (n: number, tag: string | null | undefined): string => formatNumberIn(n, tag);
-
-/** A calendar date (YYYY-MM-DD) as day, short month and year. */
-export const formatDate = (iso: string, tag: string | null | undefined): string => formatDay(iso, tag, "medium");
 
 /** A language's name ("cy" -> "Welsh"), or the code when the browser does not know it. */
 export function languageName(code: string, tag: string | null | undefined): string {

@@ -504,6 +504,21 @@ def entry_date(
     page_size: int | None = None,
     anchor: dt.date | None = None,
 ) -> tuple[Any, str | None]:
+    """`_read_entry_date`, with a date before birth or after today marked to check (U-052)."""
+    when, basis = _read_entry_date(entry, ordered, struck, pack, dates_of_birth, lines, page_size, anchor)
+    return dates.checked(when, basis, dates_of_birth)
+
+
+def _read_entry_date(
+    entry: Entry,
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    pack: MergedPack,
+    dates_of_birth: Collection[dt.date] = (),
+    lines: Mapping[str, int] | None = None,
+    page_size: int | None = None,
+    anchor: dt.date | None = None,
+) -> tuple[Any, str | None]:
     """An entry's date from the dates printed inside its words, by these rules in order:
 
     1. a birth date is never an entry's date: neither a recorded one nor a date printed directly after a birth

@@ -1,6 +1,7 @@
 {
   "fixture": {
     "case_pack": {
+      "case_type_name": "Test case type",
       "checks": [
         {
           "action_kinds": [
@@ -344,7 +345,7 @@
           "zz_session_length_recorded": "zz no session length"
         },
         "instructing_party_request": {
-          "body": "To the {instructing_party},\n\nFor file {case_reference} please supply:\n{missing_items}\n\nLegible copies needed:\n{clearer_copies}\n\n{expert_name}",
+          "body": "To the {greeting},\n\nFor file {case_reference} please supply:\n{missing_items}\n\nLegible copies needed:\n{clearer_copies}\n\n{expert_name}",
           "label": "Ask the carrier",
           "subject": "Records needed - {case_reference}"
         },
@@ -392,10 +393,12 @@
           "text": "Zz: {days} more days may be needed. {instructing_party} to confirm."
         },
         "request_notes": {
+          "page_reference": "leaf {page}",
           "quarantine": "Withheld as another subject's records: {pages}. {instructing_party} to confirm.",
           "translation": "Translate for the file, pages {pages}."
         },
         "subject": "petitioner",
+        "subject_identifier": "zz-number",
         "subject_representatives": {
           "dependent": "guardian ad item"
         },
@@ -517,7 +520,7 @@
         "expert_meeting": "expert conference",
         "expert_meeting_document": "conference minute",
         "instructing_party_request": {
-          "body": "To the {instructing_party},\n\nFor file {case_reference} please supply:\n{missing_items}\n\nLegible copies needed:\n{clearer_copies}\n\n{expert_name}",
+          "body": "To the {greeting},\n\nFor file {case_reference} please supply:\n{missing_items}\n\nLegible copies needed:\n{clearer_copies}\n\n{expert_name}",
           "label": "Ask the carrier",
           "subject": "Records needed - {case_reference}"
         },
@@ -548,10 +551,12 @@
           "text": "Zz: {days} more days may be needed. {instructing_party} to confirm."
         },
         "request_notes": {
+          "page_reference": "leaf {page}",
           "quarantine": "Withheld as another subject's records: {pages}. {instructing_party} to confirm.",
           "translation": "Translate for the file, pages {pages}."
         },
         "subject": "petitioner",
+        "subject_identifier": "zz-number",
         "subject_representatives": {
           "dependent": "guardian ad item"
         },
@@ -575,6 +580,7 @@
   },
   "launch": {
     "case_pack": {
+      "case_type_name": "Clinical negligence, breach of duty",
       "checks": [
         {
           "action_kinds": [
@@ -1012,32 +1018,32 @@
         {
           "explain": "The declaration must appear word for word as the court requires.",
           "key": "statement_of_truth_exact",
-          "text": "Statement of truth present with exact wording from declarations.md"
+          "text": "Your statement of truth is included, word for word"
         },
         {
-          "explain": "The court expects every item on the list beside your report to be covered.",
+          "explain": "The court expects every item on the list on this screen to be covered.",
           "key": "required_contents_present",
-          "text": "Every item in report.yaml required_contents is addressed"
+          "text": "Your report has every part the court asks for"
         },
         {
           "explain": "Your report is longer than the court allows on this track. Shorten it, or ask the court.",
           "key": "page_limit",
-          "text": "Page count within the track limit (only if the case track has one)"
+          "text": "Your report is within the court's page limit, if there is one"
         },
         {
           "explain": "Answer the question in full, or say in a sentence that the rest is for another expert.",
           "key": "questions_answered",
-          "text": "Every question in the letter of instruction has an answer or an explained deferral"
+          "text": "Every question you were asked has an answer, or says why not"
         },
         {
           "explain": "Points against the care were found for this question. Decide each one so your report is balanced.",
           "key": "points_against_considered",
-          "text": "Points against considered for every breach question"
+          "text": "You have looked at the points against, for every question about the care"
         },
         {
           "explain": "Guidance you named was not yet in force on the date of the care. Check the dates.",
           "key": "guidance_in_force",
-          "text": "Guidance cited was in force on the date of the care in question"
+          "text": "The guidance you cite was in force on the date of the care"
         }
       ],
       "instructing_party_types": [
@@ -1064,7 +1070,17 @@
           "key": "results",
           "kinds": [
             "result"
-          ]
+          ],
+          "series": {
+            "kinds": [
+              "result"
+            ],
+            "max_gap_days": 0,
+            "min_count": 2,
+            "same": [
+              "test"
+            ]
+          }
         },
         {
           "icon": "moon",
@@ -1116,7 +1132,7 @@
         }
       ],
       "language": "en",
-      "legal_tests": "## Breach of duty\nWould a responsible body of GPs have acted as this GP did, and would that view stand up to logical scrutiny? (Bolam, as qualified by Bolitho.)\n\n## Consent and information\nWas the patient told of material risks and reasonable alternatives? (Montgomery.)\n\nShown on screen 15 as reference text. The expert writes the test in their own words in their report.",
+      "legal_tests": "## Breach of duty\nWould a responsible body of GPs have acted as this GP did, and would that view stand up to logical scrutiny? (Bolam, as qualified by Bolitho.)\n\n## Consent and information\nWas the patient told of material risks and reasonable alternatives? (Montgomery.)",
       "locale": "en-GB",
       "opinion_views": [
         {
@@ -1358,7 +1374,7 @@
           "safety_netting_recorded": "No safety-netting advice recorded"
         },
         "instructing_party_request": {
-          "body": "Dear {instructing_party},\n\nThank you for the records in this case ({case_reference}). Having gone through the bundle, I need the following before I can finish my report.\n\nRecords that appear to be missing:\n{missing_items}\n\nPages I need a clearer copy of:\n{clearer_copies}\n\nKind regards,\n{expert_name}",
+          "body": "Dear {greeting},\n\nThank you for the records in this case ({case_reference}). Having gone through the bundle, I need the following before I can finish my report.\n\nRecords that appear to be missing:\n{missing_items}\n\nPages I need a clearer copy of:\n{clearer_copies}\n\nKind regards,\n{expert_name}",
           "label": "Ask the solicitor",
           "subject": "Medical records request: {case_reference}"
         },
@@ -1432,6 +1448,7 @@
           "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether the {instructing_party} can agree to this."
         },
         "request_notes": {
+          "page_reference": "p. {page}",
           "quarantine": "I have set aside these pages because they appear to belong to someone else: {pages}. Please check them and send the right records if any of them are part of this case.",
           "translation": "These pages are not in English and need a certified translation before I can rely on them: {pages}. Please arrange this and send me the translated copies."
         },
@@ -1440,6 +1457,7 @@
           "primary_care_record": "GP record"
         },
         "subject": "claimant",
+        "subject_identifier": "NHS number",
         "subject_representatives": {
           "deceased": "personal representative",
           "minor": "litigation friend"
@@ -1632,7 +1650,7 @@
         }
       ],
       "language": "en",
-      "legal_tests": "## Breach of duty\nWould a responsible body of {clinicians} have acted as this {clinician} did, and would that view stand up to logical scrutiny? (Bolam, as qualified by Bolitho.)\n\n## Consent and information\nWas the patient told of material risks and reasonable alternatives? (Montgomery.)\n\nShown on screen 15 as reference text. The expert writes the test in their own words in their report.",
+      "legal_tests": "## Breach of duty\nWould a responsible body of {clinicians} have acted as this {clinician} did, and would that view stand up to logical scrutiny? (Bolam, as qualified by Bolitho.)\n\n## Consent and information\nWas the patient told of material risks and reasonable alternatives? (Montgomery.)",
       "locale": "en-GB",
       "name": "England and Wales",
       "timezone": "Europe/London",
@@ -1651,7 +1669,7 @@
         "expert_meeting": "experts' discussion",
         "expert_meeting_document": "joint statement",
         "instructing_party_request": {
-          "body": "Dear {instructing_party},\n\nThank you for the records in this case ({case_reference}). Having gone through the bundle, I need the following before I can finish my report.\n\nRecords that appear to be missing:\n{missing_items}\n\nPages I need a clearer copy of:\n{clearer_copies}\n\nKind regards,\n{expert_name}",
+          "body": "Dear {greeting},\n\nThank you for the records in this case ({case_reference}). Having gone through the bundle, I need the following before I can finish my report.\n\nRecords that appear to be missing:\n{missing_items}\n\nPages I need a clearer copy of:\n{clearer_copies}\n\nKind regards,\n{expert_name}",
           "label": "Ask the solicitor",
           "subject": "Medical records request: {case_reference}"
         },
@@ -1699,10 +1717,12 @@
           "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether the {instructing_party} can agree to this."
         },
         "request_notes": {
+          "page_reference": "p. {page}",
           "quarantine": "I have set aside these pages because they appear to belong to someone else: {pages}. Please check them and send the right records if any of them are part of this case.",
           "translation": "These pages are not in English and need a certified translation before I can rely on them: {pages}. Please arrange this and send me the translated copies."
         },
         "subject": "claimant",
+        "subject_identifier": "NHS number",
         "subject_representatives": {
           "deceased": "personal representative",
           "minor": "litigation friend"

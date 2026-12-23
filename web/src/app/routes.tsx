@@ -1,5 +1,6 @@
 import { matchRoutes, Navigate, type RouteObject } from "react-router-dom";
 import { setRoutePrefetcher } from "../foundation/lib/routePrefetch";
+import { Loading } from "../foundation/ui";
 import { ConfirmEmail } from "./auth/ConfirmEmail";
 import { ResetPassword } from "./auth/ResetPassword";
 import { SignIn } from "./auth/SignIn";
@@ -15,6 +16,7 @@ export const routes: RouteObject[] = [
     path: "/",
     element: <Root />,
     errorElement: <RouteError />,
+    hydrateFallbackElement: <Loading />,
     children: [
       { index: true, element: <Navigate to="/today" replace /> },
       { path: "sign-in", element: <SignIn /> },

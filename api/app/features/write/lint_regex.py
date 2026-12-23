@@ -18,11 +18,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_END = re.compile(r"(?<=[.!?])(?<!\bp\.)(?<!\bpp\.)\s+")  # "p. 12" is one sentence
 _MARKER = re.compile(r"\[\[cite:\d+\]\]")
 _CLIP_LINE = re.compile(r"^[ \t]*\[\[clip:\d+\]\][ \t\r]*$", re.MULTILINE)  # \r: Windows line endings
 _WORD = re.compile(r"\S+")
 _EDGE = ".,;:!?()[]\"'"
+_PAGE_WORDS = {"p", "pp", "page", "pages"}  # a page number typed by hand: quoted with its word (U-062)
 _MONTHS = {m.casefold() for m in (*calendar.month_name, *calendar.month_abbr) if m}
 
 
@@ -80,6 +81,8 @@ def _uncited(sentence: str) -> str | None:
     first, last = digits[0], digits[-1]
     if first > 0 and words[first - 1].group(0).strip(_EDGE).casefold() in _MONTHS:
         first -= 1  # "May 15"
+    elif first > 0 and words[first - 1].group(0).strip(_EDGE).casefold() in _PAGE_WORDS:
+        first -= 1  # "page 1"
     if last + 1 < len(words) and words[last + 1].group(0).strip(_EDGE).casefold() in _MONTHS:
         last += 1  # "3 June"
     return sentence[words[first].start() : words[last].end()].strip(_EDGE) or None

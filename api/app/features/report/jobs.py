@@ -142,6 +142,8 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     """Build a new draft of the case's report on the job's connection; returns its version id."""
     services = current()
     crypto, storage = services.case_crypto(), services.files()
+    # Builds of one case take turns (held to the end of the transaction), so each gets its own version number.
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report_build:{case_id}",))
     pack = await pack_for(conn, services.packs, case_id)
     cur = await conn.execute("select citation_style from app.report_settings where case_id = %s", (case_id,))
     row = await cur.fetchone()
@@ -241,7 +243,16 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
 
 @registry.kind("final_check", interactive=True, changes_case=False)
 async def final_check(ctx: JobContext) -> None:
+    async def build_first(conn: AsyncConnection) -> None:
+        cur = await conn.execute(
+            "select 1 from app.report_settings where case_id = %s and build_for_job = %s", (ctx.case_id, ctx.job_id)
+        )
+        # Whatever the draft prints may have changed since it was built, so "Check my report" always builds.
+        if await cur.fetchone() is not None:
+            await build(conn, ctx.case_id, ctx.job_id)
+
     async def work(conn: AsyncConnection) -> None:
         await check(conn, ctx.case_id, ctx.job_id)
 
+    await ctx.step("build", build_first)
     await ctx.step("check", work)

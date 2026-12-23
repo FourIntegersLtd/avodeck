@@ -28,7 +28,7 @@ test("cancelling the code shows that nothing was changed", async () => {
   await user.click(await screen.findByRole("button", { name: t("step_up.cancel") }));
   expect(await screen.findByText(t("step_up.cancelled"))).toBeInTheDocument();
   expect(screen.getByText("result: cancelled")).toBeInTheDocument();
-  expect(t("step_up.cancelled")).toBe("Nothing was changed. You need your security code to do this.");
+  expect(t("step_up.cancelled")).toBe("Nothing was changed. You need the 6-digit code from your phone to do this.");
 });
 
 test("the notice goes once the person tries again", async () => {

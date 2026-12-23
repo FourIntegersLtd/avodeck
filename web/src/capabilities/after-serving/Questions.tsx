@@ -2,7 +2,7 @@
 // questions as they were written with a suggested classification, the expert's own answer (If-Match), a note to the
 // instructing party, and signing the answers behind the code (step-up). The name of this screen, the party and the
 // declaration wording come from the pack.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { hasMessage, t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
@@ -12,7 +12,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, Checkbox, Dialog, DictationBox, LoadError, Loading, Notice, PageRef, TextField, useBusy } from "../../foundation/ui";
 import { WarnIcon } from "./icons";
-import { capitalise, declarationParts, keyName, longDate, Select, useLocale, useWaiting, versionTag, weekdayDate } from "./shared";
+import { capitalise, ChooseFile, declarationParts, keyName, longDate, Select, useLocale, useOpenedForm, useWaiting, versionTag, weekdayDate } from "./shared";
 import { w } from "./words";
 
 type Round = Schemas["RoundOut"];
@@ -23,6 +23,7 @@ const ERRORS: Record<string, string> = {
   answers_missing: "after_serving.questions.error.answers_missing",
   already_signed: "after_serving.questions.error.already_signed",
   locked: "after_serving.questions.error.locked",
+  not_served: "after_serving.questions.error.not_served",
   declaration_confirmed: "after_serving.questions.error.declaration_confirmed",
 };
 
@@ -330,14 +331,20 @@ function AddRound({ caseId, document, onDone }: { caseId: string; document: stri
   const [open, setOpen] = useState(false);
   if (!open) return <div><button type="button" className="av-after-linkbtn" onClick={() => setOpen(true)}>{w("questions.add")}</button></div>;
   return (
-    <section className="av-card av-stack" aria-label={w("questions.add")}>
+    <OpenedSet onClose={() => setOpen(false)}>
       {!document && <p>{w("questions.document_needed")}</p>}
+      {!document && <ChooseFile caseId={caseId} />}
       {error && <Notice tone="error"><p>{error}</p></Notice>}
       <TextField label={w("questions.received_on")} name="received_on" type="date" value={receivedOn} onChange={(e) => setReceivedOn(e.target.value)} />
       <TextField label={w("questions.answers_due_on")} name="answers_due_on" type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} />
       <div className="av-after-footer">
         <Button variant="secondary" disabled={!document || !receivedOn || !dueOn} onClick={add}>{w("questions.add_submit")}</Button>
       </div>
-    </section>
+    </OpenedSet>
   );
+}
+
+function OpenedSet({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const opened = useOpenedForm<HTMLElement>(onClose);
+  return <section {...opened} className="av-card av-stack" aria-label={w("questions.add")}>{children}</section>;
 }

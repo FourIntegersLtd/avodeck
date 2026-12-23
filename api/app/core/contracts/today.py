@@ -38,6 +38,14 @@ class NeedsYouItem(BaseModel):
     params: dict[Code, int | Code] = Field(default_factory=dict)
 
 
+class CarryOn(BaseModel, frozen=True):
+    """Where to carry on with a case: its pack step and that step's screen keys, in order. The web app opens
+    the first one registered inside the case."""
+
+    step: str
+    screens: list[str]
+
+
 class CaseCard(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -55,6 +63,8 @@ class CaseCard(BaseModel):
     specialty: str
     your_role: str | None
     on_hold: bool
+    carry_on: CarryOn | None = None
+    late: bool = False  # the report's date has gone and no report has been sent
 
 
 Provider = Callable[[AsyncConnection, list[CaseCard]], Awaitable[list[NeedsYouItem]]]

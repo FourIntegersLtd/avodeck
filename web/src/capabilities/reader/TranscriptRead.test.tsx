@@ -2,6 +2,7 @@
 // Under both pack sets.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { formatList } from "../../foundation/i18n/dates";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import type { Schemas } from "../../foundation/platform-client";
@@ -177,6 +178,30 @@ describe.each([
     expect(screen.getByRole("link", { name: "Read page by page instead" })).toHaveAttribute("href", `/cases/${CASE_ID}/read`);
     expect(screen.getAllByRole("link", { name: "See the page" })[0]).toHaveAttribute("href", `/cases/${CASE_ID}/read/11`);
     expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("shows the entries that are ready and names the pages still waiting (U-005)", async () => {
+    mockReader(pack);
+    mockTranscript("idle", [entry(1)], [], [], { waiting_for: "pipeline", pipeline_running: false, extracted_pages: 1, total_pages: 3, waiting_pages: [2, 3], can_prepare: true });
+    const { user, container } = renderAt(PATH);
+    expect(await screen.findByLabelText("Entry on page 11")).toBeVisible();
+    expect(screen.getByText("Not in this list yet: pages 2 and 3. They join it when Avodeck has read them.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more entries" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download a copy" }));
+    expect(screen.getByRole("menuitem", { name: "Download as Word" })).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("a long list of waiting pages is cut short and counted, and more ready entries can be asked for", async () => {
+    mockReader(pack);
+    const many = Array.from({ length: 60 }, (_, i) => entry(i + 1));
+    mockTranscript("preparing", many, [], [], { waiting_for: "entries", waiting_pages: Array.from({ length: 30 }, (_, i) => i + 101), total_pages: 90, extracted_pages: 90, prepared_pages: 60 });
+    const { user } = renderAt(PATH);
+    expect(await screen.findByText(`Not in this list yet: 30 pages, starting with pages ${formatList([101, 102, 103, 104, 105, 106, 107, 108], pack.locale)}. They join it when Avodeck has read them.`)).toBeVisible();
+    expect(screen.getAllByLabelText(/^Entry on page /)).toHaveLength(50);
+    await user.click(screen.getByRole("button", { name: "Show more entries" }));
+    await waitFor(() => expect(screen.getAllByLabelText(/^Entry on page /)).toHaveLength(60));
   });
 
   test("says the record is being prepared and offers no download yet", async () => {
@@ -695,7 +720,7 @@ describe.each([
       const { user } = renderAt(PATH);
       await startPdf(user);
       await finishBuild("failed");
-      const failed = await screen.findByText("We couldn't build your PDF. Nothing has been lost. Please try again.");
+      const failed = await screen.findByText("We couldn't build your PDF, but nothing has been lost. Please try again.");
       expect(screen.queryByText(BUILDING)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Download a copy" }));
       expect(await screen.findByRole("menuitem", { name: "Download as PDF" })).toBeEnabled();
@@ -704,7 +729,7 @@ describe.each([
       await finishBuild();
       expect(await screen.findByText("Your PDF has been downloaded.")).toBeVisible();
       expect(log.bodies).toEqual([{ format: "pdf" }, { format: "pdf" }]);
-      expect(screen.queryByText("We couldn't build your PDF. Nothing has been lost. Please try again.")).toBeNull();
+      expect(screen.queryByText("We couldn't build your PDF, but nothing has been lost. Please try again.")).toBeNull();
     });
 
     test("a request that fails shows words from the error and Try again", async () => {

@@ -9,6 +9,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
 import { chronologyEntries } from "./chronologyEntries";
+import { DoubtfulDates } from "./DoubtfulDates";
 import { casePath, GuidanceChanged } from "./shared";
 import { splitForTrack, TimelineBoard } from "./TimelineBoard";
 import { TimelineChronology } from "./TimelineChronology";
@@ -44,7 +45,9 @@ export function Timeline() {
   const [periodSeeded, setPeriodSeeded] = useState(false);
   const [seenOn, setSeenOn] = useState("");
   const [dayOn, setDayOn] = useState(false);
-  const [view, setView] = useState<ViewMode>("board");
+  // The list comes first; the chart is one control away and stays in the address for Back.
+  const view: ViewMode = params.get("view") === "chart" ? "board" : "list";
+  const [more, setMore] = useState(false);
   const [here, setHere] = useState<Event[]>([]);
   // How much of the surface the board takes; the divider moves it, the entry panel has the rest.
   const [splitPct, setSplitPct] = useState(SPLIT_DEFAULT);
@@ -107,7 +110,8 @@ export function Timeline() {
   const updating = found.loading && !!data;
   const order = useMemo(() => (data ? chronologyEntries(data) : []), [data]);
   const entryId = params.get("entry");
-  const current = entryId ? order.find((e) => e.fact_id === entryId) ?? null : null;
+  const doubtful = data?.doubtful ?? [];
+  const current = entryId ? (order.find((e) => e.fact_id === entryId) ?? doubtful.find((e) => e.fact_id === entryId) ?? null) : null;
   const panelHere = current && here.some((e) => e.fact_id === current.fact_id) ? here : current ? [current] : [];
 
   const open = useCallback(
@@ -136,10 +140,17 @@ export function Timeline() {
     opener.current = null;
   }, [params, setParams]);
 
+  const showAs = (next: ViewMode) => {
+    const search = new URLSearchParams(params);
+    if (next === "board") search.set("view", "chart");
+    else search.delete("view");
+    setParams(search, { replace: true });
+  };
+
   const c = data?.counts ?? lastCounts.current;
   if (data?.counts) lastCounts.current = data.counts;
   const numbers = Object.fromEntries((asked.data?.questions ?? []).map((q) => [q.id, q.number]));
-  const seenTitle = data?.as_seen_title ?? w("consultation.on_label");
+  const seenTitle = data?.as_seen_title ?? w("timeline.day_fallback");
   const switchDay = (on: boolean) => {
     setDayOn(on);
     if (!on) setSeenOn("");
@@ -171,40 +182,14 @@ export function Timeline() {
           <p className="av-muted">{w("timeline.intro")}</p>
         </div>
         <div className="av-understand-top__tools">
-          <SegmentedControl
-            label={w("timeline.view")}
-            value={view}
-            onChange={(v) => setView(v as ViewMode)}
-            options={[
-              { value: "board", label: w("timeline.view.board") },
-              { value: "list", label: w("timeline.view.list") },
-            ]}
-          />
-          <Button variant="quiet" aria-expanded={dayOn} onClick={() => switchDay(!dayOn)}>
-            {w("timeline.as_seen_toggle", { title: seenTitle })}
+          <Button variant="outline" onClick={() => showAs(view === "list" ? "board" : "list")}>
+            {w(view === "list" ? "timeline.see_chart" : "timeline.see_list")}
           </Button>
         </div>
       </div>
-      {dayOn && (
-        <div className="av-field">
-          <label className="av-field__label" htmlFor="tl-seen">{w("timeline.as_seen_on", { title: seenTitle })}</label>
-          <input id="tl-seen" className="av-input" type="date" value={seenOn} onChange={(e) => setSeenOn(e.target.value)} />
-        </div>
-      )}
 
       <div className="av-calm-card av-story-window" aria-label={w("timeline.window")} role="group">
         <div className="av-story-window__row">
-          <SegmentedControl
-            label={w("timeline.window")}
-            value={windowPreset}
-            onChange={(v) => choosePreset(v as WindowPreset)}
-            options={[
-              { value: "period", label: w("timeline.window.period") },
-              { value: "whole", label: w("timeline.window.whole") },
-              { value: "last_two", label: w("timeline.window.last_two") },
-              { value: "custom", label: w("timeline.window.custom") },
-            ]}
-          />
           {spanText && <span className="av-story-window__span">{spanText}</span>}
           {data && <span className="av-muted">{w("timeline.span_entries", { count: order.length })}</span>}
           <span className="av-story-window__menus">
@@ -226,8 +211,24 @@ export function Timeline() {
                 ))}
               </MenuSection>
             </Menu>
+            <Button variant="quiet" aria-expanded={more} onClick={() => setMore(!more)}>
+              {w("timeline.controls_more")}
+            </Button>
           </span>
         </div>
+        {more && (
+          <>
+        <SegmentedControl
+          label={w("timeline.window")}
+          value={windowPreset}
+          onChange={(v) => choosePreset(v as WindowPreset)}
+          options={[
+            { value: "period", label: w("timeline.window.period") },
+            { value: "whole", label: w("timeline.window.whole") },
+            { value: "last_two", label: w("timeline.window.last_two") },
+            { value: "custom", label: w("timeline.window.custom") },
+          ]}
+        />
         {windowPreset === "custom" && (
           <form className="av-understand-time-window__dates" onSubmit={(e) => e.preventDefault()}>
             <div className="av-field">
@@ -252,7 +253,28 @@ export function Timeline() {
             }}
           />
         )}
+        <Button variant="quiet" aria-expanded={dayOn} onClick={() => switchDay(!dayOn)}>
+          {data?.as_seen_title ? w("timeline.as_seen_toggle", { title: seenTitle }) : w("timeline.day_toggle")}
+        </Button>
+        {dayOn && (
+          <div className="av-field">
+            <label className="av-field__label" htmlFor="tl-seen">{w("timeline.as_seen_on", { title: seenTitle })}</label>
+            <input id="tl-seen" className="av-input" type="date" value={seenOn} onChange={(e) => setSeenOn(e.target.value)} />
+          </div>
+        )}
+          </>
+        )}
       </div>
+      {!more && day && (
+        <p className="av-understand-onlychip">
+          <span className="av-understand-onlychip__pill">
+            {w("timeline.as_seen_on", { title: seenTitle })} {formatDay(day, undefined)}
+            <button type="button" className="av-understand-onlychip__clear" aria-label={w("timeline.day_clear")} onClick={() => switchDay(false)}>
+              <span aria-hidden="true">×</span>
+            </button>
+          </span>
+        </p>
+      )}
       {questionId && numbers[questionId] !== undefined && (
         <p className="av-understand-onlychip">
           <span className="av-understand-onlychip__pill">
@@ -289,10 +311,11 @@ export function Timeline() {
               <TimelineBoard caseId={caseId} data={data} from={from} to={to} numbers={numbers} selectedId={current?.fact_id} windowed={from || to ? windowed.data : whole.data} onOpen={open} />
             ) : (
               <>
-                <TimelineChronology entries={order} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
+                <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
                 <TimelineFooter caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
               </>
             )}
+            <DoubtfulDates entries={doubtful} onOpen={open} />
           </div>
           <SplitDivider areaRef={surfaceRef} value={splitPct} min={SPLIT_MIN} max={SPLIT_MAX} label={w("timeline.resize_split")} onChange={setSplitPct} />
           {current ? <TimelineInspector caseId={caseId} current={current} here={panelHere} order={order} numbers={numbers} onSelect={select} onClose={close} /> : <TimelineInspectorEmpty />}

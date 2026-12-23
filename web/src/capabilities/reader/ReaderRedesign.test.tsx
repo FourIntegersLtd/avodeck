@@ -34,12 +34,10 @@ describe("The toolbar", () => {
     expect(within(bar).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Page before",
       "Page after",
-      "Turn page",
       "Zoom out",
       "Zoom in",
       "Find",
-      "Clip",
-      "View",
+      "More",
       "Full screen",
     ]);
     expect(within(bar).getByRole("textbox", { name: "Go to page" })).toHaveValue("118");
@@ -71,7 +69,7 @@ describe("The find bar", () => {
     expect(field).toHaveFocus();
     expect(within(bar).queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
     await user.type(field, "chest");
-    expect(await within(bar).findByText("Page 3 of 3")).toBeVisible();
+    expect(await within(bar).findByText("Result 3 of 3")).toBeVisible();
     expect(within(bar).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Clear search",
       "Previous page with the words",
@@ -89,7 +87,7 @@ describe("The find bar", () => {
     await user.type(within(bar).getByRole("searchbox"), "chest pain");
     expect(await screen.findByRole("img", { name: "Page 12" })).toBeVisible();
     expect(api.searches).toEqual([{ q: "chest pain" }]);
-    expect(within(bar).getByText("Page 1 of 2")).toBeVisible();
+    expect(within(bar).getByText("Result 1 of 2")).toBeVisible();
     expect(screen.getAllByTestId(/^search-hit-/)).toHaveLength(1);
   });
 
@@ -122,7 +120,7 @@ describe("The find bar", () => {
     await user.type(field, "chest");
     await waitFor(() => expect(slow).toHaveLength(1));
     await user.type(field, " pain");
-    expect(await within(bar).findByText("Page 1 of 1")).toBeVisible();
+    expect(await within(bar).findByText("Result 1 of 1")).toBeVisible();
     slow[0]!();
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByRole("img", { name: "Page 118" })).toBeVisible();
@@ -148,7 +146,7 @@ describe("The find bar", () => {
     const bar = await open(user);
     const field = within(bar).getByRole("searchbox");
     await user.type(field, "chest");
-    await within(bar).findByText("Page 3 of 3");
+    await within(bar).findByText("Result 3 of 3");
     expect(screen.getAllByTestId(/^search-hit-/).length).toBeGreaterThan(0);
     await user.click(within(bar).getByRole("button", { name: "Clear search" }));
     expect(field).toHaveValue("");
@@ -191,13 +189,12 @@ describe("The footer and the side", () => {
     expect(within(aside).queryByText(/checked/)).not.toBeInTheDocument();
   });
 
-  test("after the read the side has one quiet foot: Bookmark, Add a note and the hard-to-read link", async () => {
+  test("after the read the side has one quiet foot: Bookmark and the hard-to-read link", async () => {
     mockReader(launchPack, { alreadyRead: true });
     renderAt(PATH);
     expect(await screen.findByRole("button", { name: "Next page" })).toBeVisible();
     const aside = screen.getByRole("complementary", { name: "What we found on this page" });
     expect(await within(aside).findByRole("checkbox", { name: "Bookmark this page" })).toBeVisible();
-    expect(within(aside).getByRole("button", { name: "Add a note" })).toBeVisible();
     const link = await within(aside).findByRole("link", { name: /3 pages we couldn't read/ });
     expect(link.closest(".rd-notes")).not.toBeNull();
   });

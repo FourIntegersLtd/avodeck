@@ -16,6 +16,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -176,11 +177,12 @@ async def test_the_draft_offers_more_time_and_adds_the_packs_line_only_when_aske
 ) -> None:
     h: Harness = world["h"]
     pack = world["pack"]
-    admin.execute("update app.cases set due_date = '2026-11-30' where id = %s", (h.case_id,))
+    due = dt.date.today() + dt.timedelta(days=200)
+    admin.execute("update app.cases set due_date = %s where id = %s", (due, h.case_id))
     days = pack.request_extension_days()
     plain = (await h.client.post(draft_path(h), json={})).json()
-    after = dt.date(2026, 11, 30) - dt.timedelta(days=days)
-    assert plain["extension"] == {"days": days, "due_date": "2026-11-30", "after_date": after.isoformat()}
+    after = due - dt.timedelta(days=days)
+    assert plain["extension"] == {"days": days, "due_date": due.isoformat(), "after_date": after.isoformat()}
     line = pack.extension_request(days=str(days))
     assert line not in plain["body"]
     asked = (await h.client.post(draft_path(h), json={"extension": True})).json()
@@ -194,6 +196,64 @@ async def test_no_due_date_means_no_offer_of_more_time(world: dict[str, Any], ad
     got = (await h.client.post(draft_path(h), json={"extension": True})).json()
     assert got["extension"] is None
     assert world["pack"].extension_request(days="1") not in got["body"]
+
+
+def instructed(admin: psycopg.Connection, case_id: uuid.UUID, reference: str | None) -> None:
+    admin.execute(
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, reference)"
+        " values (%s, 'solicitor', 'Priya Raman', 'Hale and Crew', %s)",
+        (case_id, reference),
+    )
+
+
+async def test_the_draft_quotes_their_reference_and_greets_them_never_the_cases_own_label(
+    world: dict[str, Any], admin: psycopg.Connection
+) -> None:
+    h: Harness = world["h"]
+    pack = world["pack"]
+    admin.execute("update app.cases set label = 'Bluebell knee' where id = %s", (h.case_id,))
+    instructed(admin, h.case_id, "HC/2041")
+    draft = (await h.client.post(draft_path(h), json={})).json()
+    wording = pack.instructing_party_request(
+        case_reference="HC/2041", missing_items="", clearer_copies="", expert_name="", greeting="Priya Raman"
+    )
+    assert draft["subject"] == wording["subject"]
+    assert draft["body"].startswith(wording["body"].splitlines()[0])
+    assert "HC/2041" in draft["body"]
+    assert "Bluebell" not in draft["subject"] + draft["body"]
+
+
+async def test_with_no_reference_the_draft_leaves_no_empty_brackets_or_label(
+    world: dict[str, Any], admin: psycopg.Connection
+) -> None:
+    h: Harness = world["h"]
+    admin.execute("update app.cases set label = 'Bluebell knee' where id = %s", (h.case_id,))
+    draft = (await h.client.post(draft_path(h), json={})).json()
+    assert "Bluebell" not in draft["subject"] + draft["body"]
+    assert "()" not in draft["body"] and "  " not in draft["body"].replace("\n    ", "\n")
+    assert not draft["subject"].rstrip().endswith((":", "-"))
+
+
+async def test_the_draft_writes_page_numbers_in_the_packs_words(world: dict[str, Any]) -> None:
+    h: Harness = world["h"]
+    pack = world["pack"]
+    body = (await h.client.post(draft_path(h), json={})).json()["body"]
+    assert f"({pack.page_reference(1)})" in body
+    assert f"- {pack.page_reference(2)}\n- {pack.page_reference(4)}" in body
+
+
+@pytest.mark.parametrize("due_in", [3, -20])
+async def test_the_offer_of_more_time_never_names_a_date_in_the_past(
+    world: dict[str, Any], admin: psycopg.Connection, due_in: int
+) -> None:
+    h: Harness = world["h"]
+    admin.execute(
+        "update app.cases set due_date = %s where id = %s", (dt.date.today() + dt.timedelta(days=due_in), h.case_id)
+    )
+    extension = (await h.client.post(draft_path(h), json={})).json()["extension"]
+    today = dt.datetime.now(ZoneInfo(world["pack"].timezone)).date()  # the case's calendar, not this machine's
+    assert extension is None or dt.date.fromisoformat(extension["after_date"]) >= today
+    assert (extension is None) == (due_in < 0), "a report already late has no date left to protect"
 
 
 async def test_the_draft_holds_no_name_date_of_birth_or_identifier(world: dict[str, Any]) -> None:

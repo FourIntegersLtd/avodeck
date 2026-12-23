@@ -217,3 +217,38 @@ test("adding a fact that is already a point says so in plain words and shows tha
   await user.click(screen.getByRole("button", { name: M["write.points.exists_show"]! }));
   expect(document.getElementById(`point-${existing.id}`)).toHaveFocus();
 });
+
+describe("when nothing is linked to the question yet (U-049)", () => {
+  const spare = pointFact({ id: FACT_2, value: "Iron deficiency on file", page_no: 214 });
+  const empty = () => pointsBody("launch", { points: [], unused: [], unlinked: [spare] });
+
+  test("the checked facts are listed, each with a way to add it to a question and a side", async () => {
+    const { sent, record } = serve("launch", { points: empty() });
+    server.use(
+      http.post("/v1/cases/:caseId/points/from-fact", async ({ request }) => {
+        await record(request);
+        return json(pointOut({ id: "b2222222-2222-4222-8222-222222222222", status: "accepted", side: "supports_clinician", fact: spare }), 201);
+      }),
+    );
+    const { user, container } = renderAt(`${url}?q=${Q1}`);
+    const list = await screen.findByRole("region", { name: M["write.points.unlinked"]! });
+    expect(within(list).getByText("Iron deficiency on file")).toBeInTheDocument();
+    await user.click(within(list).getByRole("button", { name: M["write.points.add_to_question"]! }));
+    const form = within(list).getByRole("group", { name: M["write.points.add_to_question"]! });
+    const add = within(form).getByRole("button", { name: M["write.points.add_it"]! });
+    await user.click(add);
+    expect(sent).toEqual([]);
+    await user.click(within(form).getByRole("radio", { name: sides("launch")[1]!.label }));
+    expect(await axeViolations(container)).toEqual([]);
+    await user.click(add);
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "POST", body: { fact_id: FACT_2, question_id: Q1, side: "supports_clinician" } }));
+  });
+
+  test("no list is shown when every checked fact is already on the question", async () => {
+    serve("launch", { points: pointsBody("launch", { unlinked: [] }) });
+    renderAt(`${url}?q=${Q1}`);
+    await screen.findByRole("heading", { level: 2, name: M["write.points.title"] });
+    await screen.findByText("Bleeding for 3 weeks");
+    expect(screen.queryByRole("region", { name: M["write.points.unlinked"]! })).not.toBeInTheDocument();
+  });
+});

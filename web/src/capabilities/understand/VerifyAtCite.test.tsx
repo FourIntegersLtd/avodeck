@@ -42,8 +42,7 @@ describe("the timeline", () => {
     inCase("launch");
     flags(true);
     serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
-    await user.click(await screen.findByRole("button", { name: "List" }));
+    renderAt(`/cases/${CASE_A}/timeline`);
     const list = await screen.findByTestId("timeline-chronology");
     expect(await within(list).findAllByText(MARK)).toHaveLength(1);
     const row = within(list).getByRole("button", { name: /Result · 19 February 2024/ });
@@ -66,8 +65,7 @@ describe("the timeline", () => {
     inCase("launch");
     flags(on);
     serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
-    await user.click(await screen.findByRole("button", { name: "List" }));
+    renderAt(`/cases/${CASE_A}/timeline`);
     const list = await screen.findByTestId("timeline-chronology");
     expect(within(list).getAllByRole("button")).toHaveLength(3);
     expect(screen.queryByText(MARK)).toBeNull();

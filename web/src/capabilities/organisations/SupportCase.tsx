@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useSession } from "../../foundation/lib/session";
+import { formatDay, formatMoment } from "../../foundation/i18n/dates";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { MessageNotice, NotFoundPage, OWN_ERRORS, type Message } from "./common";
 import { w } from "./words";
@@ -12,11 +13,7 @@ import { w } from "./words";
 type Detail = Schemas["SupportCaseDetail"];
 
 function when(iso: string, locale: string | null | undefined, time = true): string {
-  try {
-    return new Intl.DateTimeFormat(locale ?? undefined, time ? { dateStyle: "medium", timeStyle: "short" } : { dateStyle: "medium" }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
+  return time ? formatMoment(iso, locale) : formatDay(iso, locale, "medium");
 }
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {

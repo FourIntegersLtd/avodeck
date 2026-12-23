@@ -37,9 +37,10 @@ test("a clip drawn on the reader is dragged into the opinion, kept after a reloa
   // 1. The reader: turn on Clip, draw a box with the real mouse, name it, save it.
   await test.step("draw and save a clip on the reader", async () => {
     await page.goto(READER);
-    const clip = page.getByRole("button", { name: "Clip", exact: true });
-    await expect(clip).toBeVisible();
-    await clip.click();
+    const more = page.getByRole("button", { name: "More", exact: true });
+    await expect(more).toBeVisible();
+    await more.click();
+    await page.getByRole("menuitemcheckbox", { name: "Clip", exact: true }).click();
     const surface = page.getByTestId("clip-surface");
     await expect(surface).toBeVisible();
     const area = (await surface.boundingBox())!;
@@ -68,8 +69,9 @@ test("a clip drawn on the reader is dragged into the opinion, kept after a reloa
     expect(Math.abs(sent.body.region.y1 - 0.32)).toBeLessThan(slack);
     expect(world.reads).toEqual([]); // cutting a clip is not reading the page
 
+    await page.getByRole("group", { name: "Beside the page" }).getByRole("button", { name: "My clips" }).click();
     const tray = page.getByRole("region", { name: "Clips" });
-    await expect(tray.getByText("The blood test")).toBeVisible();
+    await expect(tray.getByText("The blood test", { exact: true })).toBeVisible();
     await expect(tray.getByRole("img", { name: `Clip from page ${PAGE_NO}` })).toBeVisible();
     await expect(tray).toBeInViewport();
     await checkScreen(page); // the tray with a clip in it
@@ -79,7 +81,7 @@ test("a clip drawn on the reader is dragged into the opinion, kept after a reloa
   await test.step("drag the clip into the gap between two paragraphs", async () => {
     await page.goto(OPINION);
     const panel = page.getByRole("region", { name: "Clips" });
-    await expect(panel.getByText("The blood test")).toBeVisible();
+    await expect(panel.getByText("The blood test", { exact: true })).toBeVisible();
     const handle = page.getByLabel(`Drag clip from page ${PAGE_NO} into the report`);
     await expect(handle).toBeInViewport();
     await expect(pictures().first()).toBeVisible();
@@ -140,7 +142,7 @@ test("a clip drawn on the reader is dragged into the opinion, kept after a reloa
   await test.step("add to the report without dragging, then move it up", async () => {
     await page.goto(REPORT);
     const panel = page.getByRole("region", { name: "Clips" });
-    await expect(panel.getByText("The blood test")).toBeVisible();
+    await expect(panel.getByText("The blood test", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /^(Edit|Write) / }).first().click();
     const words = page.getByLabel(/^Your words for /).first();
     await expect(words).toHaveValue(SECTION_BODY);

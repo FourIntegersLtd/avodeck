@@ -20,6 +20,12 @@ export interface CaseHeaderProps {
   subtitle?: ReactNode;
   /** Whole-number percent done for the steps that can say (by step key), shown on the step's pill. */
   progress?: Record<string, { done: number; total: number; percent: number }>;
+  /** False until a report has been served: the court step then offers only its landing screen (and closing). */
+  served?: boolean;
+  /** Screen keys with nothing to show for this case: no tab, and no step pill leads to them. */
+  hidden?: string[];
+  /** Screen names the case's pack words itself (`vocabulary`), by screen key. */
+  screenWords?: Record<string, string>;
   /** The signed-in person's name, for the initials. */
   person?: string | null;
   /** Actions capabilities registered for this case (foundation/lib/slots), already filtered. */
@@ -38,6 +44,11 @@ function stepPath(
 ): string | null {
   if (!caseId) return null;
   return firstScreenInCase(step.screens, caseId);
+}
+
+/** A step is ticked only when its own count is complete; a step with nothing to count is never done. */
+export function stepFinished(counted: { done: number | null; total: number | null } | undefined): boolean {
+  return !!counted && counted.total !== null && counted.total > 0 && (counted.done ?? 0) >= counted.total;
 }
 
 /**
@@ -60,15 +71,29 @@ function stepProgressText({
     : t("ui.case_header.progress_count", { done, total });
 }
 
+// Screens of the court stage that have nothing to act on until a report is served; the landing screen says so.
+const AFTER_SERVING_ONLY = [
+  "court_orders",
+  "written_questions",
+  "new_material",
+  "correct_report",
+  "expert_meeting",
+  "court_bundle_pages",
+  "trial_pack",
+  "witness_box",
+];
+
 /** The current step's screens a click can reach: registered inside this case and needing no id. */
 export function stepScreens(
   step: { screens?: string[] } | undefined,
   caseId: string | undefined,
+  hidden: string[] = [],
 ): Array<{ key: string; to: string }> {
   if (!step || !caseId) return [];
   const seen = new Set<string>();
   const found: Array<{ key: string; to: string }> = [];
   for (const key of step.screens ?? []) {
+    if (hidden.includes(key)) continue;
     const to = screenPath(key, { caseId });
     if (
       !to ||
@@ -83,9 +108,10 @@ export function stepScreens(
   return found;
 }
 
-/** A screen's name in the row: a slice or the language file may name it, otherwise the key in plain form. */
-export function screenLabel(key: string): string {
-  return t(`screens.${key}`, {}, humanise(key));
+/** A screen's name in the row: the pack's word, else a slice's or the language file's, else the key in plain form. */
+export function screenLabel(key: string, words: Record<string, string> = {}): string {
+  const word = words[key];
+  return word ? word.charAt(0).toUpperCase() + word.slice(1) : t(`screens.${key}`, {}, humanise(key));
 }
 
 export function CaseHeader({
@@ -100,6 +126,9 @@ export function CaseHeader({
   person,
   progress,
   actions,
+  served,
+  hidden = [],
+  screenWords,
 }: CaseHeaderProps) {
   const currentIndex = steps.findIndex((s) => s.key === current);
   const pills =
@@ -110,14 +139,10 @@ export function CaseHeader({
       >
         <ol className="av-steps">
           {steps.map((step, i) => {
-            const state =
-              currentIndex < 0
-                ? "todo"
-                : i < currentIndex
-                  ? "done"
-                  : i === currentIndex
-                    ? "current"
-                    : "todo";
+            // A tick means the step is finished, never only that it comes before this one.
+            const counted = progress?.[step.key];
+            const finished = stepFinished(counted);
+            const state = i === currentIndex ? "current" : finished ? "done" : "todo";
             const to = bar ? stepPath(step, caseId) : null;
             const inner = (
               <span className="av-step__pill">
@@ -167,7 +192,8 @@ export function CaseHeader({
         </ol>
       </nav>
     );
-  const here = bar ? stepScreens(steps[currentIndex], caseId) : [];
+  const notYet = served === false ? [...hidden, ...AFTER_SERVING_ONLY] : hidden;
+  const here = bar ? stepScreens(steps[currentIndex], caseId, notYet) : [];
   const row =
     here.length < 2 ? null : (
       <nav
@@ -180,9 +206,9 @@ export function CaseHeader({
               <Link
                 to={x.to}
                 aria-current={x.key === screen ? "page" : undefined}
-                aria-label={t("ui.case_header.screen_link", { screen: screenLabel(x.key) })}
+                aria-label={t("ui.case_header.screen_link", { screen: screenLabel(x.key, screenWords) })}
               >
-                {screenLabel(x.key)}
+                {screenLabel(x.key, screenWords)}
               </Link>
             </li>
           ))}
@@ -205,6 +231,9 @@ export function CaseHeader({
           <Logo />
         </span>
         <span className="av-case-bar__divider" aria-hidden="true" />
+        <Link to={screenPath("cases") ?? "/today"} className="av-text-link av-case-bar__back">
+          {t("ui.case_header.cases")}
+        </Link>
         <div className="av-case-bar__name">
           {title}
           {subtitle && <span className="av-case-bar__sub">{subtitle}</span>}

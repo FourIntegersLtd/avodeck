@@ -5,6 +5,8 @@ import { registerMessages, t } from "../../foundation/i18n";
 const WORDS = {
   "series.issues_one": "{{count}} issue from {{first}} to {{last}}",
   "series.issues_other": "{{count}} issues from {{first}} to {{last}}",
+  "series.day_one": "{{count}} entry on {{date}}",
+  "series.day_other": "{{count}} entries on {{date}}",
 };
 
 registerMessages(Object.fromEntries(Object.entries(WORDS).map(([key, value]) => [`understand.${key}`, value])));
@@ -13,5 +15,5 @@ registerMessages(Object.fromEntries(Object.entries(WORDS).map(([key, value]) => 
 const word = (key: keyof typeof WORDS extends `${infer B}_${"one" | "other"}` ? B : never, params: Record<string, string | number>) => t(`understand.${key}`, params);
 
 export function seriesIssues(count: number, first: string, last: string): string {
-  return word("series.issues", { count, first, last });
+  return first === last ? word("series.day", { count, date: first }) : word("series.issues", { count, first, last });
 }

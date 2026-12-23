@@ -1,5 +1,6 @@
 // Test stand-in for the reader API (MSW). It keeps the server's blind-read rule: facts answer 423 until
 // the page's read is recorded. Imported by the reader tests only.
+import { setSaveKeys } from "./viewer";
 import { screen } from "@testing-library/react";
 import { vi } from "vitest";
 import type { UserEvent } from "@testing-library/user-event";
@@ -8,11 +9,14 @@ import { apiError, http, HttpResponse, json, server, signedIn } from "../../test
 import { CASE_ID, fact, JPEG, pageDetail, pageId, pageWords, queuePage, theCase, type PageWord } from "./testData";
 
 export interface ReaderApi {
+  sets: { page: number; facts: { id: string; version: number }[] }[];
+  undos: { id: string; ifMatch: string | null }[];
   factRequests: number;
   wordRequests: number;
   reads: Array<{ page: number; body: { dwell_seconds: number } }>;
   verifies: Array<{ id: string; ifMatch: string | null; body: Record<string, unknown> }>;
   flags: Array<{ id: string; method: string }>;
+  points: unknown[];
   puts: Array<{ page: number; body: Record<string, unknown> }>;
   patches: Array<{ page: number; body: Record<string, unknown> }>;
   rotations: Array<{ pageId: string; body: Record<string, unknown> }>;
@@ -99,11 +103,18 @@ export interface ReaderOpts {
   holdEntryRead?: Promise<void>;
   /** Holds the full-size picture until it is called (to test the screen before the picture is shown). */
   holdImage?: Promise<void>;
+  /** The questions the expert has confirmed (default two). */
+  questions?: Array<{ id: string; number: number; short_title: string }>;
+  /** Making a point is refused with this status and code (default: it works). */
+  pointRefused?: { status: number; code: string };
   /** The case's clips when it opens (default none). */
   clips?: Array<Schemas["ClipOut"]>;
   /** The entry read is refused with this status and code (default: it works). */
   entryReadRefused?: { status: number; code: string };
 }
+
+export const QUESTION_1 = "00000000-0000-0000-0000-0000000000b1";
+export const QUESTION_2 = "00000000-0000-0000-0000-0000000000b2";
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
 export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): ReaderApi {
@@ -114,6 +125,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     reads: [],
     verifies: [],
     flags: [],
+    points: [],
     puts: [],
     patches: [],
     rotations: [],
@@ -130,6 +142,8 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     entryReads: [],
     entryLists: [],
     facts: opts.facts ?? [fact(1), fact(2)],
+    undos: [],
+    sets: [],
     read: opts.alreadyRead ?? false,
     clipLists: 0,
     clipPosts: [],
@@ -269,6 +283,31 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
       return json(next, 200);
     }),
+    http.post(`${c}/facts/:id/undo`, ({ params, request }) => {
+      api.undos.push({ id: String(params.id), ifMatch: request.headers.get("If-Match") });
+      if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
+      const current = api.facts.find((f) => f.id === params.id)!;
+      const next = { ...current, status: "suggested" as const, version: current.version + 1 };
+      api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
+      return json(next, 200);
+    }),
+    http.post(`${c}/pages/:n/facts/check`, async ({ params, request }) => {
+      const body = (await request.json()) as { facts: { id: string; version: number }[] };
+      api.sets.push({ page: Number(params.n), facts: body.facts });
+      if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
+      const ids = new Set(body.facts.map((f) => f.id));
+      api.facts = api.facts.map((f) => (ids.has(f.id) ? { ...f, status: "verified" as const, version: f.version + 1 } : f));
+      return json({ facts: api.facts.filter((f) => ids.has(f.id)) }, 200);
+    }),
+    http.get(`${c}/questions`, ({ request }) => {
+      const all = opts.questions ?? [{ id: QUESTION_1, number: 1, short_title: "First question" }, { id: QUESTION_2, number: 2, short_title: "Second question" }];
+      return json({ questions: new URL(request.url).searchParams.get("answerable") === "true" ? all : [], assumptions: [] });
+    }),
+    http.post(`${c}/points/from-fact`, async ({ request }) => {
+      api.points.push(await request.json());
+      if (opts.pointRefused) return apiError(opts.pointRefused.status, opts.pointRefused.code);
+      return json({ id: QUESTION_1 }, 201);
+    }),
     http.post(`${c}/facts/:id/flag-point`, ({ params }) => {
       api.flags.push({ id: String(params.id), method: "POST" });
       api.facts = api.facts.map((f) => (f.id === params.id ? { ...f, flagged: true } : f));
@@ -361,14 +400,24 @@ export function withPointerEvents(): void {
 
 /** The "More tools" panel of the page toolbar, opened if it is closed (it closes once a tool is picked). */
 export async function moreTools(user: UserEvent): Promise<HTMLElement> {
-  const open = screen.queryByRole("menu", { name: "View" });
+  const open = screen.queryByRole("menu", { name: "More" });
   if (open) return open;
-  await user.click(await screen.findByRole("button", { name: "View" }));
-  return screen.getByRole("menu", { name: "View" });
+  await user.click(await screen.findByRole("button", { name: "More" }));
+  return screen.getByRole("menu", { name: "More" });
 }
 
 /** Opens "Find" on the page toolbar, if it is not open already. */
 export async function openFind(user: UserEvent): Promise<void> {
   await screen.findByRole("toolbar", { name: "Page view" });
   if (!screen.queryByRole("searchbox", { name: "Find words in the bundle" })) await user.click(screen.getByRole("button", { name: "Find" }));
+}
+
+/** The single keys that save are off until switched on in Keyboard shortcuts (U-054). */
+export function keysOn(): void {
+  setSaveKeys(true);
+}
+
+/** Opens one of the panel's three tabs beside the page. */
+export async function openTab(user: UserEvent, name: "On this page" | "My notes" | "My clips"): Promise<void> {
+  await user.click(await screen.findByRole("button", { name }));
 }

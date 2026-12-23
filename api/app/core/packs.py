@@ -486,6 +486,10 @@ class MergedPack:
         return str(self._sp["profession"])
 
     @property
+    def case_type_name(self) -> str:
+        return str(self._ct["name"])
+
+    @property
     def working_week(self) -> list[int]:
         return list(self._j["working_week"])
 
@@ -509,6 +513,10 @@ class MergedPack:
         values.setdefault("instructing_party", self.instructing_party_types()[0]["label"])
         values.update(slots)
         return str(_fill(template, values, key))
+
+    def page_reference(self, page: int) -> str:
+        """How a page number is written in the draft to the instructing party."""
+        return self._paragraph("page_reference", {"page": str(page)})
 
     def quarantine_note(self, **slots: str) -> str:
         """The paragraph telling the instructing party which pages were set aside (slot: pages)."""
@@ -541,13 +549,15 @@ class MergedPack:
         """The email draft asking the instructing party for missing records (screen 08b): label, subject, body.
 
         `slots` fill the caller's placeholders (case_reference, missing_items, clearer_copies, expert_name);
-        pack words fill the rest. A placeholder with no value raises `PackError`.
+        pack words fill the rest. `greeting` may name who the letter greets; it defaults to the instructing
+        party word. A placeholder with no value raises `PackError`.
         """
         template = self.vocabulary.get("instructing_party_request")
         if not isinstance(template, dict):
             raise PackError(f"{'+'.join(self.codes)}: no instructing_party_request wording")
         values = {k: v for k, v in self.vocabulary.items() if isinstance(v, str)}
         values.setdefault("instructing_party", self.instructing_party_types()[0]["label"])
+        values.setdefault("greeting", values["instructing_party"])
         values.update(slots)
         filled = _fill({k: template[k] for k in ("label", "subject", "body")}, values, "instructing_party_request")
         return {k: str(v) for k, v in filled.items()}

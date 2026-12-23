@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, require_case_access
+from app.core.contracts.fact_links import confirm_link
 from app.core.contracts.questions import confirmed_questions
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
@@ -110,18 +111,8 @@ async def add_link(case_id: uuid.UUID, body: LinkIn, access: Decide, response: R
     await _fact_checked(conn, case_id, body.fact_id)
     if body.question_id not in {q.id for q in await confirmed_questions(conn, case_id)}:
         raise not_found()
-    cur = await conn.execute(
-        "insert into app.fact_question_links (case_id, fact_id, question_id, source, status, decided_by, decided_at)"
-        " values (%s, %s, %s, 'expert', 'confirmed', app.current_person_id(), now())"
-        " on conflict (case_id, fact_id, question_id) do update set status = 'confirmed',"
-        " decided_by = app.current_person_id(), decided_at = now(), version = app.fact_question_links.version + 1"
-        " returning id",
-        (case_id, body.fact_id, body.question_id),
-    )
-    row = await cur.fetchone()
-    assert row is not None
-    await audit.record(conn, action="link.added", target=f"fact_question_link:{row[0]}", case_id=case_id)
-    out = await _one(conn, case_id, row[0])
+    link_id = await confirm_link(conn, case_id, body.fact_id, body.question_id)
+    out = await _one(conn, case_id, link_id)
     response.headers["etag"] = etag(out.version)
     return out
 

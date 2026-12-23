@@ -45,6 +45,7 @@ export function sessionStatus(over: Partial<Schemas["SessionStatus"]> = {}): Sch
 export function caseCard(over: Partial<Schemas["CaseCard"]> = {}): Schemas["CaseCard"] {
   return {
     case_id: CASE_A,
+    late: false,
     label: "Mrs A",
     organisation_id: PERSONAL_ORG,
     organisation_name: "Jane Morgan",

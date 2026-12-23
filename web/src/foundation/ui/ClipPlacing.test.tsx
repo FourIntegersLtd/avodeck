@@ -206,6 +206,7 @@ describe("Add to report, the way that needs no dragging", () => {
     box.setSelectionRange(0, 0);
     await user.click(addButtons()[0]!);
     expect(screen.getAllByText("In report")).toHaveLength(1);
+    expect(addButtons()[0]).toHaveTextContent("Add to report again");
     const first = screen.getByLabelText("a text 1") as HTMLTextAreaElement;
     fireEvent.focus(first);
     first.setSelectionRange(0, 0);

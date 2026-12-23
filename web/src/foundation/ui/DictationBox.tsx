@@ -11,6 +11,8 @@ export interface DictationBoxProps {
   value: string;
   onChange: (value: string) => void;
   rows?: number;
+  /** The screen already says whose words these are, so the footer does not repeat it. */
+  hideOwnWords?: boolean;
   /** The framed form of the canvas: the box with a footer holding "Your words only" and Dictate. */
   bar?: boolean;
   /** Small words beside the bar, such as "Saved as you go". */
@@ -28,7 +30,7 @@ type Problem = "unavailable" | "microphone" | null;
  * A text box the expert can type in or dictate into. Audio goes only to the API's WebSocket
  * (rule 4); the words that come back are added to the end of the box for the expert to edit.
  */
-export function DictationBox({ caseId, context, label, value, onChange, rows = 8, bar, note, textareaRef, onFocus }: DictationBoxProps) {
+export function DictationBox({ caseId, context, label, value, onChange, rows = 8, bar, note, textareaRef, onFocus, hideOwnWords }: DictationBoxProps) {
   const id = useId();
   const [state, setState] = useState<State>("idle");
   const [problem, setProblem] = useState<Problem>(null);
@@ -139,7 +141,7 @@ export function DictationBox({ caseId, context, label, value, onChange, rows = 8
         <div className="av-dictation__frame">
           <textarea id={id} className="av-textarea av-dictation__text" rows={rows} value={value} onChange={(e) => onChange(e.target.value)} ref={textareaRef} onFocus={onFocus} />
           <div className="av-dictation__footer">
-            <span className="av-dictation__own">{t("ui.dictation.own_words")}</span>
+            {!hideOwnWords && <span className="av-dictation__own">{t("ui.dictation.own_words")}</span>}
             {live}
             {note && <span className="av-dictation__note">{note}</span>}
             {button}

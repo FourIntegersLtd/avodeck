@@ -9,17 +9,19 @@ import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP } from "../../foundation/ui";
+import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, SegmentedControl, LinkButton } from "../../foundation/ui";
 import { casePath, count, periodRange, sourceLabel } from "./data";
 import { dateFieldKey, suggestTimelineDate } from "./timelineDate";
 import { allowed, editableFields, FactCard, fieldTypes } from "./FactCard";
 import { FactList } from "./FactList";
+import { caseProgressChanged } from "../../foundation/lib/caseProgress";
 import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./splitPane";
 import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusOn } from "../../foundation/lib/focus";
 import { MyNotes } from "./MyNotes";
+import { AgainstDialog } from "./AgainstDialog";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
 import { forgetClipImages, saveClip, useClips, type Clip, type Rect } from "./clips";
@@ -27,10 +29,10 @@ import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
 import { noteRead, useBundlePages } from "./bundlePages";
 import { loadSearch, loadTools, saveSearch, saveTools, type SearchResult, type Tools } from "./search";
-import { loadStripHidden, loadView, saveStripHidden, saveView } from "./viewer";
+import { loadStripHidden, loadView, saveStripHidden, saveView, loadSaveKeys, setSaveKeys } from "./viewer";
 import { inPageOrder, TypedWordToggles, WordToggles, type PageWord } from "./WordPicker";
 import { w } from "./words";
-import { ChevronIcon, ClipIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, ViewIcon } from "./icons";
+import { ChevronIcon, ClipIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, DotsIcon, TurnLeftIcon, UpsideDownIcon, UndoIcon, FitWidthIcon, WholePageIcon, TwoPagesIcon, ClearerCopyIcon, NotPatientIcon, KeyboardIcon } from "./icons";
 
 
 type Fact = Schemas["FactOut"];
@@ -121,6 +123,12 @@ const typing = (t: EventTarget | null) => {
   return !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
 };
 
+type PanelTab = "page" | "notes" | "clips";
+type KeyPress = { key: string; shift: boolean };
+/** Single keys that save something: off until the expert switches them on (U-054). */
+const SAVING_KEYS = new Set(["t", "u", "r", "c", "1"]);
+const PAGE_KEYS = new Set([...SAVING_KEYS, "j", "k", "n", "2", "3", "arrowright", "arrowleft"]);
+
 function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const { found } = find;
   const { item, pack } = useCaseFrame();
@@ -195,6 +203,11 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [gotoError, setGotoError] = useState<string | null>(null);
   const [why, setWhy] = useState(false);
   const [timelineDraft, setTimelineDraft] = useState<{ id: string; value: string } | null>(null);
+  const [sendingAgainst, setSendingAgainst] = useState<Fact | null>(null);
+  const [saveKeys, setKeysOn] = useState(loadSaveKeys);
+  const [tab, setTab] = useState<PanelTab>("page");
+  /** Keys pressed while the page was still loading, done in order once it is here. */
+  const pending = useRef<KeyPress[]>([]);
   // Finding words, two pages side by side and full screen: held for the visit, from page to page.
   const [tools, setTools] = useState<Tools>(loadTools);
   const [beside, setBeside] = useState<number | null>(null);
@@ -262,6 +275,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       }
       setRead(true);
       noteRead(caseId, pageNo);
+      caseProgressChanged(caseId);
       await loadFacts();
       progress.reload();
     } catch (error) {
@@ -319,6 +333,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       setEditing(null);
       setTimelineDraft(null);
       advanceFrom(list, next.id);
+      caseProgressChanged(caseId);
       await loadFacts(); // the server recounts progress and highlights
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
@@ -453,11 +468,70 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     return !(editing.words.length === 0 && (valueChanged || f.needs_recheck) && editing.text.trim() !== "");
   };
 
-  async function toggleFlag(fact: Fact) {
+  async function undoCheck(fact: Fact) {
     if (busy) return;
     setBusy(true);
     setNotice(null);
-    const call = fact.flagged ? api.DELETE : api.POST;
+    try {
+      const path = "/v1/cases/{case_id}/facts/{fact_id}/undo";
+      const next = await unwrap(
+        api.POST(path, {
+          params: { path: { case_id: caseId, fact_id: fact.id } },
+          headers: ifMatch(`"${fact.version}"`),
+        }),
+      );
+      setFacts((list) => (list ?? []).map((f) => (f.id === next.id ? { ...next, related: f.related } : f)));
+      setFocus(next.id);
+      caseProgressChanged(caseId);
+      await loadFacts();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        setNotice(w("read.error.stale"));
+        await loadFacts();
+      } else {
+        setNotice(error instanceof ApiError && error.code === "fact_relied_on" ? w("read.error.fact_relied_on") : errorMessage(error));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkSet(set: Fact[]) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const path = "/v1/cases/{case_id}/pages/{page_no}/facts/check";
+      const out = (await unwrap(
+        api.POST(path, {
+          params: { path: { case_id: caseId, page_no: pageNo } },
+          body: { facts: set.map((f) => ({ id: f.id, version: f.version })) },
+        }),
+      ));
+      const checked = new Map(out.facts.map((f) => [f.id, f]));
+      setFacts((list) => (list ?? []).map((f) => (checked.has(f.id) ? { ...checked.get(f.id)!, related: f.related } : f)));
+      caseProgressChanged(caseId);
+      await loadFacts();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        setNotice(w("read.error.stale"));
+      } else {
+        const refused = error instanceof ApiError && (error.status === 409 || error.status === 422);
+        setNotice(refused ? w("read.error.check_set") : errorMessage(error));
+      }
+      await loadFacts();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const toggleFlag = (fact: Fact) => setFlag(fact, !fact.flagged);
+
+  async function setFlag(fact: Fact, on: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    const call = on ? api.POST : api.DELETE;
     try {
       const out = await unwrap(call("/v1/cases/{case_id}/facts/{fact_id}/flag-point", { params: { path: { case_id: caseId, fact_id: fact.id } } }));
       setFacts((list) => (list ?? []).map((f) => (f.id === out.fact_id ? { ...f, flagged: out.flagged } : f)));
@@ -587,8 +661,35 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
 
   const nextPage = following.data ?? null;
   const go = (n: number) => n >= 1 && (n <= pageNo || n === nextPage) && navigate(`/cases/${caseId}/read/${n}`);
-  const latest = useRef({ markRead, go, act, askWhy, startEdit, facts, focus, cite, read, nextPage, turnPage, undoTurn, moving, full: tools.full, setFull, more, closeMore, openKeys, toggleStrip });
-  latest.current = { markRead, go, act, askWhy, startEdit, facts, focus, cite, read, nextPage, turnPage, undoTurn, moving, full: tools.full, setFull, more, closeMore, openKeys, toggleStrip };
+  const loading = !detail.error && (!detail.data || flags.data === undefined || (detail.data.read && facts === null));
+  const nextUnknown = following.data === undefined && !following.error;
+
+  /** Do what a key asks; false when the key has nothing to do here. */
+  function runKey({ key, shift }: KeyPress): boolean {
+    // A letter that saves something waits for the switch, and never acts over a menu or a box being drawn.
+    if (SAVING_KEYS.has(key) && (!saveKeys || more || clipping || document.querySelector('[role="menu"]'))) return false;
+    // The facts' keys work only while the facts are in view.
+    const target = tab === "page" ? openFact(facts, focus, cite) : null;
+    if (key === "t" || key === "u") {
+      // Not while words are chosen on the clearer copy: that view shows another page, and this one is hidden.
+      if (moving) return false;
+      if (key === "t") turnPage(shift ? -90 : 90);
+      else undoTurn();
+    }
+    else if (key === "[") toggleStrip();
+    else if (key === "f") setFull(!tools.full);
+    else if (key === "escape" && tools.full) setFull(false);
+    else if (key === "j" || key === "arrowright") go(nextPage ?? 0);
+    else if (key === "k" || key === "arrowleft") go(pageNo - 1);
+    else if (key === "r") void markRead();
+    else if ((key === "1" || key === "c") && target && allowed(target).correct) void act(target, "correct");
+    else if ((key === "2" || key === "n") && target && allowed(target).notRight) askWhy(target);
+    else if (key === "3" && target && allowed(target).edit) void startEdit(target);
+    else return false;
+    return true;
+  }
+  const latest = useRef({ runKey, loading, nextUnknown, more, closeMore, openKeys });
+  latest.current = { runKey, loading, nextUnknown, more, closeMore, openKeys };
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -600,43 +701,47 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         e.preventDefault();
         return;
       }
-      if (typing(e.target)) return;
+      // A dialog has the keyboard to itself.
+      if (typing(e.target) || document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
       if (e.key === "?") {
         s.openKeys();
         e.preventDefault();
         return;
       }
-      const key = e.key.toLowerCase();
-      const target = openFact(s.facts, s.focus, s.cite);
-      if (key === "t" || key === "u") {
-        // Not while words are chosen on the clearer copy: that view shows another page, and this one is hidden.
-        if (s.moving) return;
-        if (key === "t") s.turnPage(e.shiftKey ? -90 : 90);
-        else s.undoTurn();
-      }
-      else if (key === "[") s.toggleStrip();
-      else if (key === "f") s.setFull(!s.full);
-      else if (key === "escape" && s.full) s.setFull(false);
-      else if (key === "j") s.go(s.nextPage ?? 0);
-      else if (key === "k") s.go(pageNo - 1);
-      else if (key === "r") void s.markRead();
-      else if (key === "arrowright") s.go(s.nextPage ?? 0);
-      else if (key === "arrowleft") s.go(pageNo - 1);
-      else if ((key === "1" || key === "c") && target && allowed(target).correct) void s.act(target, "correct");
-      else if ((key === "2" || key === "n") && target && allowed(target).notRight) s.askWhy(target);
-      else if (key === "3" && target && allowed(target).edit) void s.startEdit(target);
-      else return;
+      const press = { key: e.key.toLowerCase(), shift: e.shiftKey };
+      const waits = s.loading || (s.nextUnknown && (press.key === "j" || press.key === "arrowright")) || pending.current.length > 0;
+      if (waits && PAGE_KEYS.has(press.key)) pending.current.push(press);
+      else if (!s.runKey(press)) return;
       e.preventDefault();
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [pageNo]);
 
+  useEffect(() => {
+    if (loading || busy) return;
+    while (pending.current.length > 0) {
+      const next = pending.current[0]!;
+      if (nextUnknown && (next.key === "j" || next.key === "arrowright")) return;
+      pending.current.shift();
+      if (runKey(next)) return;
+    }
+  });
+
+  // A page-number message is about the last thing typed: the next thing done puts it away.
+  useEffect(() => {
+    if (!gotoError) return;
+    const clear = () => setGotoError(null);
+    document.addEventListener("click", clear);
+    return () => document.removeEventListener("click", clear);
+  }, [gotoError]);
+
   if (detail.error) return <LoadError onRetry={detail.reload} />;
   if (!detail.data || flags.data === undefined) return <Loading />;
   const page = detail.data;
   const left = progress.data ? Math.max(0, progress.data.total - progress.data.read) : 0;
   const hard = queue.data ? queue.data.total - queue.data.done : 0;
+  const allRead = read && !!progress.data && progress.data.total > 0 && left === 0;
   const focusedFact = openFact(facts, focus, cite);
   const besideNo = beside ?? page.superseded_by_page_no ?? nextPage ?? (pageNo > 1 ? pageNo - 1 : null);
 
@@ -678,7 +783,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onEditEventDate={(value) => setEditing((e) => e && { ...e, eventDate: value })}
       onSaveEdit={() => saveEdit(f)}
       onCancelEdit={() => { setEditing(null); setFormError(null); }}
-      onFlag={() => toggleFlag(f)}
+      onUndo={() => void undoCheck(f)}
+      onFlag={() => (f.flagged ? void toggleFlag(f) : setSendingAgainst(f))}
       timelineDraft={timelineDraft?.id === f.id ? timelineDraft.value : null}
       onStartTimelineDate={() => {
         setEditing(null);
@@ -728,7 +834,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       noChevron
       trigger={
         <>
-          <ViewIcon />
+          <DotsIcon />
           {w("read.more_tools")}
           <ChevronIcon dir={more ? "up" : "down"} />
         </>
@@ -736,23 +842,28 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     >
       {canTurn && (
         <MenuSection label={w("read.more.turning")}>
-          <MenuRow icon={<TurnIcon />} onClick={pick(() => turnPage(-90))}>{w("read.turn_left")}</MenuRow>
-          <MenuRow icon={<TurnIcon />} onClick={pick(() => turnPage(180))}>{w("read.upside_down")}</MenuRow>
-          <MenuRow icon={<TurnIcon />} disabled={turnsBefore.length === 0} onClick={pick(undoTurn)}>{w("read.undo_turn")}</MenuRow>
+          <MenuRow icon={<TurnIcon />} onClick={pick(() => turnPage(90))}>{w("read.turn_page")}</MenuRow>
+          <MenuRow icon={<TurnLeftIcon />} onClick={pick(() => turnPage(-90))}>{w("read.turn_left")}</MenuRow>
+          <MenuRow icon={<UpsideDownIcon />} onClick={pick(() => turnPage(180))}>{w("read.upside_down")}</MenuRow>
+          <MenuRow icon={<UndoIcon />} disabled={turnsBefore.length === 0} onClick={pick(undoTurn)}>{w("read.undo_turn")}</MenuRow>
         </MenuSection>
       )}
       <MenuSection label={w("read.more.size")}>
-        <MenuRow icon={<ViewIcon />} pressed={view.fit === "width"} onClick={pick(() => setFit("width"))}>{w("read.fit_width")}</MenuRow>
-        <MenuRow icon={<ViewIcon />} pressed={view.fit === "page"} onClick={pick(() => setFit("page"))}>{w("read.whole_page")}</MenuRow>
+        <MenuRow icon={<FitWidthIcon />} pressed={view.fit === "width"} onClick={pick(() => setFit("width"))}>{w("read.fit_width")}</MenuRow>
+        <MenuRow icon={<WholePageIcon />} pressed={view.fit === "page"} onClick={pick(() => setFit("page"))}>{w("read.whole_page")}</MenuRow>
       </MenuSection>
       <MenuSection label={w("read.more.view")}>
-        <MenuRow icon={<ViewIcon />} pressed={tools.twoPages} onClick={pick(() => setTools((t) => ({ ...t, twoPages: !t.twoPages })))}>{w("read.two_pages")}</MenuRow>
-        <MenuRow icon={<ViewIcon />} disabled={busy} onClick={pick(() => void askClearerCopy())}>{w("read.clearer")}</MenuRow>
+        <MenuRow icon={<TwoPagesIcon />} pressed={tools.twoPages} onClick={pick(() => setTools((t) => ({ ...t, twoPages: !t.twoPages })))}>{w("read.two_pages")}</MenuRow>
+        <MenuRow icon={<ClearerCopyIcon />} disabled={busy} onClick={pick(() => void askClearerCopy())}>{w("read.clearer")}</MenuRow>
         <MenuRow icon={<SlidersIcon />} onClick={pick(() => setClearer(true))}>{w("read.clearer_view")}</MenuRow>
       </MenuSection>
       <MenuSection label={w("read.more.page")}>
-        <MenuLink icon={<ChevronIcon dir="right" />} to={`/cases/${caseId}/bundle/not-this-patient?page=${pageNo}`}>{w("read.not_patient")}</MenuLink>
-        <MenuRow icon={<ChevronIcon dir={keys ? "up" : "down"} />} keepOpen aria-expanded={keys} aria-controls="rd-keys" onClick={() => setKeys((o) => !o)}>{w("read.keys.heading")}</MenuRow>
+        <MenuRow icon={<ClipIcon />} pressed={clipping} onClick={pick(() => setClipping((on) => !on))}>{w("clips.button")}</MenuRow>
+        <MenuLink icon={<NotPatientIcon />} to={`/cases/${caseId}/bundle/not-this-patient?page=${pageNo}`}>{w("read.not_patient")}</MenuLink>
+        <MenuRow icon={<KeyboardIcon />} keepOpen aria-expanded={keys} aria-controls="rd-keys" onClick={() => setKeys((o) => !o)}>{w("read.keys.heading")}</MenuRow>
+        {keys && (
+          <MenuRow icon={<KeyboardIcon />} keepOpen pressed={saveKeys} onClick={() => { setSaveKeys(!saveKeys); setKeysOn(!saveKeys); }}>{w("read.keys.switch")}</MenuRow>
+        )}
         {keys && (
           <div id="rd-keys" className="rd-keys" role="group" aria-label={w("read.keys.heading")}>
             <p className="rd-hints">
@@ -827,12 +938,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </Button>
         </form>
         <div className="rd-view">
-          {canTurn && (
-            <Button variant="secondary" className="rd-tool" onClick={() => turnPage(90)}>
-              <TurnIcon />
-              {w("read.turn_page")}
-            </Button>
-          )}
           <span className="rd-cap rd-view__group">
             <Button variant="secondary" className="rd-tool" aria-label={w("read.zoom_out")} disabled={view.fit === "zoom" && view.zoom <= ZOOM_MIN} onClick={() => zoomBy(-ZOOM_STEP)}>
               −
@@ -848,10 +953,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             <FindIcon />
             {w("read.find")}
           </Button>
-          <Button variant="secondary" className="rd-tool" aria-pressed={clipping} onClick={() => setClipping((on) => !on)}>
-            <ClipIcon />
-            {w("clips.button")}
-          </Button>
           {filter && (
             <Button variant="secondary" className="rd-tool rd-view__chip" aria-expanded={clearer} aria-controls="rd-clearer" onClick={() => setClearer(true)}>
               <SlidersIcon />
@@ -863,12 +964,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             <FullScreenIcon leave={tools.full} />
           </Button>
         </div>
-        {gotoError && (
-          <p id="rd-goto-error" className="rd-goto__error" role="alert">
-            {gotoError}
-          </p>
-        )}
       </div>
+      {gotoError && (
+        <p id="rd-goto-error" className="rd-goto__error" role="alert">
+          {gotoError}
+        </p>
+      )}
       {clipping && <div ref={setClipBar} />}
       {find.open && (
         <div
@@ -992,7 +1093,16 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           {info && !notice && <Notice tone="success">{info}</Notice>}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
-          {facts === null ? (
+          <div className="rd-tabs">
+            <SegmentedControl label={w("read.panel")} value={tab} onChange={(v) => setTab(v as PanelTab)} options={(["page", "notes", "clips"] as const).map((value) => ({ value, label: w(`read.panel.${value}`) }))} />
+          </div>
+          {tab === "page" && allRead && (
+            <div className="rd-done">
+              <p>{w("read.all_read", { total: count(progress.data!.total, pack.locale) })}</p>
+              <LinkButton variant="secondary" to={`/cases/${caseId}/timeline`}>{w("read.see_timeline")}</LinkButton>
+            </div>
+          )}
+          {tab !== "page" ? null : facts === null ? (
             <div className="rd-blind">
               <EyeIcon />
               <h2>{w("read.read_first")}</h2>
@@ -1008,14 +1118,14 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
               {facts?.length === 0 && <p className="rd-note">{w(needsCheck ? "read.needs_check" : page.source_type ? "read.none_found" : "read.still_reading")}</p>}
               {facts && facts.length > 0 && needsCheck && <Notice tone="info">{w("read.may_have_missed")}</Notice>}
               {facts && facts.length > 0 && (
-                <FactList pack={pack} facts={facts} done={counts.done} total={counts.total} checkWhenCited={cite} focus={focusedFact?.id ?? null} onFocus={setFocus}>
+                <FactList pack={pack} facts={facts} done={counts.done} total={counts.total} checkWhenCited={cite} focus={focusedFact?.id ?? null} onFocus={setFocus} onCheckSet={(set) => void checkSet(set)} busy={busy}>
                   {renderCard}
                 </FactList>
               )}
             </>
           )}
-          <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />
-          {canNote ? <MyNotes caseId={caseId} pageNo={pageNo} trailing={hardLink} /> : hardLink && <div className="rd-notes"><div className="rd-notes__line">{hardLink}</div></div>}
+          {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />}
+          {canNote ? <MyNotes caseId={caseId} pageNo={pageNo} trailing={hardLink} tab={tab} /> : tab === "page" && <div className="rd-notes"><div className="rd-notes__line">{hardLink}</div></div>}
         </aside>
       </div>
 
@@ -1030,7 +1140,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
                 <strong>{w("read.read_count", { read: readCount, total: count(progress.data.total, pack.locale) })}</strong>
                 {left > 0 && <span className="rd-progress__left"> {w("read.to_go", { left: count(left, pack.locale) })}</span>}
               </p>
-              <ProgressBar max={progress.data.total || 1} value={progress.data.read} label={w("read.progress_done", { read: progress.data.read, total: progress.data.total })} />
+              <ProgressBar max={progress.data.total || 1} value={progress.data.read} label={[w("read.progress_done", { read: progress.data.read, total: progress.data.total }), left === 0 ? w("read.progress_every") : ""].join(" ").trim()} />
             </>
           )}
         </div>
@@ -1045,6 +1155,19 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </Button>
         )}
       </footer>
+      {sendingAgainst && (
+        <AgainstDialog
+          caseId={caseId}
+          factId={sendingAgainst.id}
+          sides={pack.point_sides}
+          onClose={() => setSendingAgainst(null)}
+          onAdded={(already) => {
+            const fact = sendingAgainst;
+            setSendingAgainst(null);
+            void setFlag(fact, true).then(() => already && setNotice(w("against.already")));
+          }}
+        />
+      )}
     </div>
   );
 }

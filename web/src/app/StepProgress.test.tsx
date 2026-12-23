@@ -28,5 +28,6 @@ test("each pill with something to count shows it, and the rest show nothing", as
   const bar = await screen.findByRole("banner");
   expect(await within(bar).findByText("3 of 5")).toBeInTheDocument();
   expect(within(bar).getByText("90%")).toBeInTheDocument();
-  expect(within(bar).queryAllByText(/%|of/)).toHaveLength(2);
+  // Only pill counts: the line under the case name is the pack's own words, which may contain "of".
+  expect(within(bar).queryAllByText(/^\d+%$|^\d+ of \d+$/)).toHaveLength(2);
 });

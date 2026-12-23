@@ -57,6 +57,8 @@ export interface FactCardProps {
   onSaveEdit: () => void;
   onCancelEdit: () => void;
   onFlag: () => void;
+  /** Take back a check marked as correct (decision 0042). */
+  onUndo?: () => void;
   timelineDraft?: string | null;
   onStartTimelineDate?: () => void;
   onTimelineDateChange?: (value: string) => void;
@@ -156,10 +158,10 @@ export function FactCard(p: FactCardProps) {
       })}
       {fact.cites_correction && <p className="rd-read-by-you">{w("fact.read_by_you")}</p>}
       {recheck && <p className="rd-note">{w("fact.recheck")}</p>}
+      {fact.status === "suggested" && fact.unsure_words && <p className="rd-unsure">{w("fact.unsure")}</p>}
       {fact.flagged && (
         <p className="rd-cuts">
-          <strong>{w("fact.cuts_against")}</strong>
-          <span>{w("fact.in_points_against")}</span>
+          <strong>{w("fact.in_points_against")}</strong>
         </p>
       )}
 
@@ -314,6 +316,11 @@ export function FactCard(p: FactCardProps) {
           {checked && (
             <Button variant="quiet" disabled={p.busy} onClick={p.onFlag}>
               {fact.flagged ? w("fact.points_against_off") : w("fact.points_against")}
+            </Button>
+          )}
+          {fact.status === "verified" && p.onUndo && (
+            <Button variant="quiet" disabled={p.busy} onClick={p.onUndo}>
+              {w("fact.undo")}
             </Button>
           )}
         </>

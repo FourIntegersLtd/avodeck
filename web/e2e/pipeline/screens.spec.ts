@@ -10,8 +10,7 @@ for (const { name, pack } of PACKS) {
       await page.goto(`/cases/${CASE_A}/preparing`);
       await expect(page.getByRole("heading", { level: 1, name: "Preparing your bundle" })).toBeVisible();
       await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "48");
-      await page.getByRole("button", { name: "More" }).click();
-      await expect(page.getByRole("menuitem", { name: "Stop preparing" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Stop preparing" })).toBeVisible();
       await page.keyboard.press("Escape");
       await checkScreen(page);
     });
@@ -55,7 +54,7 @@ for (const { name, pack } of PACKS) {
       await stubPipeline(page, pack);
       await page.goto(`/cases/${CASE_A}/bundle/not-this-patient`);
       await expect(page.getByRole("heading", { level: 1, name: "These pages may belong to someone else" })).toBeVisible();
-      await page.getByRole("button", { name: "Not Mrs A's" }).first().click();
+      await page.getByRole("button", { name: /^Not the .+'s$/ }).first().click();
       await expect(page.getByRole("button", { name: "Set aside 1 page and draft the note" })).toBeEnabled();
       await checkScreen(page);
     });

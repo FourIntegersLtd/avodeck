@@ -8,5 +8,3 @@ Would a responsible body of {clinicians} have acted as this {clinician} did, and
 
 ## Consent and information
 Was the patient told of material risks and reasonable alternatives? (Montgomery.)
-
-Shown on screen 15 as reference text. The expert writes the test in their own words in their report.

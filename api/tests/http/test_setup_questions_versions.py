@@ -134,6 +134,11 @@ async def test_a_failed_reading_is_shown_and_can_be_tried_again(
     got = (await client.get(url(world, "questions"))).json()
     assert got["reading"] is False and got["read_failed"] is True
     assert "setup.questions.warning.read_failed" in got["warnings"]
+    # once the other reading of the letter has found things, the letter is not said to be unreadable
+    admin.execute("insert into app.prefill_runs (case_id, kept, rejected) values (%s, 1, 0)", (world["case"],))
+    found = (await client.get(url(world, "questions"))).json()
+    assert "setup.questions.warning.questions_failed" in found["warnings"]
+    assert "setup.questions.warning.read_failed" not in found["warnings"]
     refused = await client.post(url(world, "questions/confirm-all"))
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "letter_not_read"
 

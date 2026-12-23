@@ -44,6 +44,7 @@ async def h(
 ) -> AsyncIterator[Harness]:
     expert = seed.person()
     case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
+    seed.document(case_id)  # "Prepare" needs a records file (state-machines.md, Case)
     async with harness(
         admin=admin,
         api_db=api_db,

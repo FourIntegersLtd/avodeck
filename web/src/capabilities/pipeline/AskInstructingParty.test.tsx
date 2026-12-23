@@ -6,7 +6,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, json, server, signedIn } from "../../test/api";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { formatDate } from "./format";
+import { formatDay } from "../../foundation/i18n/dates";
 import { mail } from "./mail";
 import { CASE_ID, draft, packWords, pageId, summary, theCase } from "./testData";
 
@@ -150,9 +150,9 @@ describe.each([
     );
     const { user } = renderAt(PATH);
     expect(await screen.findByText("Need more time?")).toBeVisible();
-    expect(screen.getByText(`Your report is due ${formatDate("2026-11-30", pack.locale)}. If the records arrive late, you may need more time.`)).toBeVisible();
+    expect(screen.getByText(`Your report is due ${formatDay("2026-11-30", pack.locale)}. If the records arrive late, you may need more time.`)).toBeVisible();
     expect(await screen.findByText("Body without it")).toBeVisible();
-    await user.click(screen.getByRole("checkbox", { name: `Add a line asking for 14 more days if they arrive after ${formatDate("2026-11-16", pack.locale)}` }));
+    await user.click(screen.getByRole("checkbox", { name: `Add a line asking for 14 more days if they arrive after ${formatDay("2026-11-16", pack.locale)}` }));
     expect(await screen.findByText("Body with the extra line")).toBeVisible();
     expect(asked.at(-1)).toEqual({ extension: true });
   });

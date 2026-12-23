@@ -29,6 +29,7 @@ from app.features.write.common import (
     question_header,
     require_question,
 )
+from app.features.write.lint_regex import without_clip_lines
 from app.features.write.lint_store import LintCheck, checks_for, checks_not_run, open_issues
 from app.features.write.ports import WorkspaceGuidance
 from app.features.write.router import router
@@ -67,6 +68,7 @@ class OpinionView(BaseModel):
 class Workspace(BaseModel):
     question_id: uuid.UUID
     chips: list[Chip]
+    unlinked: list[Chip] = []  # checked, but not linked to this question (U-004)
     guidance_on: date | None
     guidance: list[WorkspaceGuidance]
     points: PointsSummary
@@ -97,10 +99,36 @@ async def workspace(
     facts = await citable(request, conn, case_id)
     linked = await current.links.linked(conn, case_id, question_id, facts)
     cur = await conn.execute(
-        "select id, bundle_page_no from app.pages where id = any(%s)", (list({f.page_id for f in linked}),)
+        "select id, bundle_page_no from app.pages where id = any(%s)", (list({f.page_id for f in facts}),)
     )
     pages = {r[0]: r[1] for r in await cur.fetchall()}
-    chips = [
+    chips = _chips(linked, pages)
+    taken = {f.id for f in linked}
+    if on is None:
+        on = max((c.event_date for c in chips if c.event_date), default=None)
+    guidance = [] if on is None else await current.guidance.in_force(conn, case_id, pack, on)
+    opinion = await _opinion(conn, crypto, case_id, question_id, facts)
+    return Workspace(
+        question_id=question_id,
+        chips=chips,
+        unlinked=_chips([f for f in facts if f.id not in taken], pages),
+        guidance_on=on,
+        guidance=guidance,
+        points=await _summary(conn, crypto, case_id, question_id, pack.point_sides()),
+        views=[OpinionView(**v) for v in pack.opinion_views()],
+        legal_test=pack.legal_tests(),
+        opinion=opinion,
+        checks=opinion.checks if opinion else checks_for([], written=False),
+        not_run=opinion.not_run if opinion else [],
+        question=await question_header(conn, pack, case_id, question_id),
+        suggested=await suggested_facts(request, conn, case_id),
+        can_check="fact.verify" in access.allowed_actions,
+    )
+
+
+def _chips(facts: Sequence[Fact], pages: dict[uuid.UUID, int]) -> list[Chip]:
+    """The facts with words to quote, in page order, each carrying the quote a citation sends back."""
+    return [
         Chip(
             fact_id=f.id,
             page_id=f.page_id,
@@ -111,28 +139,9 @@ async def workspace(
             quote_verbatim=f.value,
             fact_version=f.version,
         )
-        for f in sorted(linked, key=lambda f: (pages[f.page_id], f.event_date or date.min, str(f.id)))
+        for f in sorted(facts, key=lambda f: (pages[f.page_id], f.event_date or date.min, str(f.id)))
         if f.value
     ]
-    if on is None:
-        on = max((c.event_date for c in chips if c.event_date), default=None)
-    guidance = [] if on is None else await current.guidance.in_force(conn, case_id, pack, on)
-    opinion = await _opinion(conn, crypto, case_id, question_id, facts)
-    return Workspace(
-        question_id=question_id,
-        chips=chips,
-        guidance_on=on,
-        guidance=guidance,
-        points=await _summary(conn, crypto, case_id, question_id, pack.point_sides()),
-        views=[OpinionView(**v) for v in pack.opinion_views()],
-        legal_test=pack.legal_tests(),
-        opinion=opinion,
-        checks=opinion.checks if opinion else checks_for([]),
-        not_run=opinion.not_run if opinion else [],
-        question=await question_header(conn, pack, case_id, question_id),
-        suggested=await suggested_facts(request, conn, case_id),
-        can_check="fact.verify" in access.allowed_actions,
-    )
 
 
 async def _summary(
@@ -161,5 +170,5 @@ async def _opinion(
     out = await opinion_out(conn, crypto, row, facts)
     out.lint = await open_issues(conn, crypto, case_id, row["id"])
     out.not_run = await checks_not_run(conn, case_id, row["id"])
-    out.checks = checks_for(out.lint, out.not_run)
+    out.checks = checks_for(out.lint, out.not_run, written=bool(without_clip_lines(out.body).strip()))
     return out

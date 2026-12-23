@@ -3,7 +3,8 @@
 The text layer is unusable when the page is empty of text, when most of its characters are not
 letters or digits, or when an image covers most of the page (a scan, perhaps under a typed header).
 Words are kept exactly as read; the page's confidence and handwriting come from them, and a page
-read with low confidence is marked unreadable for the expert (screen 10). Nothing is corrected.
+read with low confidence, or a handwritten one with many doubtful words, is marked unreadable for the
+expert (screen 10). Nothing is corrected.
 
 A page the expert turned is read as it was scanned and its words are turned with it (`turned`), so
 they sit where the turned picture shows them. A page the expert typed out takes its words from that
@@ -24,6 +25,8 @@ IMAGE_COVERS = 0.5  # share of the page an image must cover to count as a scan
 USABLE_CHARACTERS = 0.6  # share of a text layer's characters that must be letters or digits
 UNREADABLE_BELOW = 0.6  # mean word confidence under which the page goes to screen 10
 HANDWRITTEN_SHARE = 0.5  # share of handwritten words that marks the page as handwriting
+# Handwriting read unevenly: a fair average can hide words that were guessed (U-067).
+UNSURE_SHARE = 0.2  # share of words under UNREADABLE_BELOW that sends a handwritten page to screen 10
 
 
 def image_cover(page_pdf: bytes) -> float:
@@ -67,7 +70,8 @@ def assess(page: OcrPage, source: str) -> Reading:
         return Reading(confidence=0.0, handwriting=False, unreadable=True)
     confidence = sum(w.confidence for w in words) / len(words)
     handwriting = sum(w.handwritten for w in words) / len(words) >= HANDWRITTEN_SHARE
-    return Reading(confidence=confidence, handwriting=handwriting, unreadable=confidence < UNREADABLE_BELOW)
+    mixed = handwriting and sum(w.confidence < UNREADABLE_BELOW for w in words) / len(words) >= UNSURE_SHARE
+    return Reading(confidence=confidence, handwriting=handwriting, unreadable=mixed or confidence < UNREADABLE_BELOW)
 
 
 def _turn(polygon: tuple[float, ...], rotation: int, width: float, height: float) -> tuple[float, ...]:

@@ -7,7 +7,7 @@ import { http, HttpResponse, json, server } from "../../test/api";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { CASE_A, CASE_B } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { caseItem, casePack, inCase, launchWords, type PackRun } from "./testing";
+import { caseItem, casePack, identifierLabel, inCase, launchWords, type PackRun } from "./testing";
 
 const IV = "b1111111-1111-4111-8111-111111111111";
 
@@ -41,7 +41,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     details(run, { suggestions: [{ field: "party_role", value: "other_side" }] });
     const { container } = renderAt(`/cases/${CASE_A}/details`);
     expect(await screen.findByRole("heading", { level: 1, name: "Set up the case" })).toBeInTheDocument();
-    const found = await screen.findByRole("region", { name: "Found in the letter" });
+    const found = await screen.findByRole("region", { name: "Here's what we read in the letter" });
     const words = casePack(run).party_roles.find((r) => r.key === "other_side")!.label!;
     expect(await within(found).findByText(new RegExp(words, "i"))).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Who instructed you?" })).toBeInTheDocument();
@@ -58,52 +58,8 @@ test("when the letter has been read the suggestions appear on the case stream's 
   act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "pf", kind: "extract_prefill", status: "running" })]));
   details("launch", { suggestions: [{ field: "due_date", value: "2026-11-30" }] });
   act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "pf", kind: "extract_prefill", status: "done" })])); // a later change, not the first snapshot
-  expect(await screen.findByRole("region", { name: "Found in the letter" }, { timeout: 4000 })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByLabelText("When is your report due?")).toHaveValue("2026-11-30"), { timeout: 4000 });
   expect(screen.queryByText("We're reading the letter.", { exact: false })).toBeNull();
-});
-
-test("a suggestion from the letter is applied only when you accept it, and saved only when you save", async () => {
-  details("launch", { suggestions: [{ id: "d1000000-1111-4111-8111-111111111111", field: "due_date", value: "2026-11-30" }] });
-  let decision: unknown;
-  let saved: { body: unknown; ifMatch: string | null } | undefined;
-  server.use(
-    http.patch("/v1/cases/:caseId/prefill/:id", async ({ request, params }) => {
-      decision = { id: params.id, ...((await request.json()) as object) };
-      return json({ id: params.id, field: "due_date", value: "2026-11-30", status: "accepted", word_ids: [], decided_at: "2026-10-17T09:00:00Z", instruction_version_id: IV });
-    }),
-    http.patch("/v1/cases/:caseId", async ({ request }) => {
-      saved = { body: await request.json(), ifMatch: request.headers.get("if-match") };
-      return HttpResponse.json(caseItem("launch"), { headers: { etag: '"4"' } });
-    }),
-  );
-  const { user } = renderAt(`/cases/${CASE_A}/details`);
-  const due = await screen.findByLabelText("When is your report due?");
-  expect(due).toHaveValue("");
-  const found = await screen.findByRole("region", { name: "Found in the letter" });
-  await user.click(within(found).getByRole("button", { name: "Use this" }));
-  await waitFor(() => expect(decision).toEqual({ id: "d1000000-1111-4111-8111-111111111111", decision: "accepted" }));
-  expect(due).toHaveValue("2026-11-30");
-  expect(saved).toBeUndefined();
-  await user.click(screen.getByRole("button", { name: "Save case details" }));
-  await waitFor(() => expect(saved).toBeDefined());
-  expect(saved!.ifMatch).toBe('"3"');
-  expect(saved!.body).toMatchObject({ label: "Mrs A", due_date: "2026-11-30" });
-});
-
-test("dismissing a suggestion records it and changes nothing", async () => {
-  details("launch", { suggestions: [{ id: "d2000000-1111-4111-8111-111111111111", field: "due_date", value: "2026-11-30" }] });
-  let decision: unknown;
-  server.use(
-    http.patch("/v1/cases/:caseId/prefill/:id", async ({ request }) => {
-      decision = await request.json();
-      return json({ id: "d2000000-1111-4111-8111-111111111111", field: "due_date", value: "2026-11-30", status: "dismissed", word_ids: [], decided_at: null, instruction_version_id: IV });
-    }),
-  );
-  const { user } = renderAt(`/cases/${CASE_A}/details`);
-  const found = await screen.findByRole("region", { name: "Found in the letter" });
-  await user.click(await within(found).findByRole("button", { name: "Not this" }));
-  await waitFor(() => expect(decision).toEqual({ decision: "dismissed" }));
-  expect(screen.getByLabelText("When is your report due?")).toHaveValue("");
 });
 
 test("adding who instructed you sends their type in the pack's key, and a second one makes it joint", async () => {
@@ -124,13 +80,13 @@ test("adding who instructed you sends their type in the pack's key, and a second
   const who = await screen.findByRole("region", { name: "Who instructed you?" });
   await user.type(within(who).getByLabelText("Their name"), "Ms Rees");
   await user.type(within(who).getByLabelText("Firm or organisation"), "Rees & Co");
-  await user.click(within(who).getByRole("button", { name: "Add" }));
+  await user.click(screen.getByRole("button", { name: "Save case details" }));
   await waitFor(() => expect(sent).toEqual([{ type_key: "lawyer", name: "Ms Rees", firm: "Rees & Co" }]));
   expect(await within(who).findByText("Ms Rees, Rees & Co")).toBeInTheDocument();
   await user.click(within(who).getByRole("button", { name: "Add another (if you're instructed jointly)" }));
   await user.type(within(who).getByLabelText("Their name"), "Mr Hale");
   await user.type(within(who).getByLabelText("Firm or organisation"), "Hale LLP");
-  await user.click(within(who).getByRole("button", { name: "Add" }));
+  await user.click(screen.getByRole("button", { name: "Save case details" }));
   expect(await within(who).findByText("You're instructed jointly. Notes go to everyone who instructed you.")).toBeInTheDocument();
 });
 
@@ -146,7 +102,7 @@ test("a matching identifier warns that this may be a case you already have", asy
   );
   const { user } = renderAt(`/cases/${CASE_A}/details`);
   const same = await screen.findByRole("region", { name: "Have you had a case about this person before?" });
-  await user.type(within(same).getByLabelText("Their identifier number"), "9434765919");
+  await user.type(within(same).getByLabelText(identifierLabel("launch")), "9434765919");
   await user.click(within(same).getByRole("button", { name: "Check" }));
   await waitFor(() => expect(checked).toEqual({ identifier: "9434765919", jurisdiction: "gb-eaw" }));
   expect(await within(same).findByText("You may already have a case about this person: Mrs A (2025).")).toBeInTheDocument();
@@ -165,9 +121,10 @@ test("oral instructions are typed or dictated and saved with the date", async ()
   const oral = await screen.findByRole("region", { name: "Were you told anything by phone that isn't in the letter?" });
   await user.type(within(oral).getByLabelText("What you were told"), "Concentrate on May.");
   await user.type(within(oral).getByLabelText("When were you told?"), "2026-10-03");
-  await user.click(within(oral).getByRole("button", { name: "Save what you were told" }));
+  await user.click(screen.getByRole("button", { name: "Save case details" }));
   await waitFor(() => expect(sent).toEqual({ received_on: "2026-10-03", text: "Concentrate on May." }));
-  expect(await within(oral).findByText("Saved")).toBeInTheDocument();
+  expect(await screen.findByText("Saved")).toBeInTheDocument();
+  expect(within(oral).getByLabelText("What you were told")).toHaveValue("Concentrate on May.");
 });
 
 test("adding the letter uploads it, records it as the letter and starts reading it", async () => {

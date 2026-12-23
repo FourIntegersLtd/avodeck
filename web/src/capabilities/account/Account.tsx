@@ -111,9 +111,15 @@ function SigningIn({ email, passwordChangedAt, locale, act }: { email: string; p
   const [changing, setChanging] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [sent, setSent] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
   const { busy, run } = useBusy();
   const send = (e: FormEvent) => {
     e.preventDefault();
+    // The box is checked here, so nobody is asked for the code over a typing mistake.
+    const wrong = emailProblem(newEmail, email);
+    setProblem(wrong);
+    if (wrong) return;
     return run(() => act(async () => {
       await unwrap(api.POST("/v1/me/email-change", { body: { new_email: newEmail } }));
       setSent(true);
@@ -138,7 +144,7 @@ function SigningIn({ email, passwordChangedAt, locale, act }: { email: string; p
         </div>
         {changing && (
           <form className="av-stack" onSubmit={(e) => void send(e)} noValidate>
-            <TextField label={t("account.email.new")} name="new_email" type="email" autoComplete="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+            <TextField error={problem ? t(problem) : undefined} label={t("account.email.new")} name="new_email" type="email" autoComplete="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
             <Button type="submit" busy={busy}>{t("account.email.send")}</Button>
             <Button variant="quiet" onClick={() => setChanging(false)}>
               {t("account.email.cancel")}
@@ -155,14 +161,28 @@ function SigningIn({ email, passwordChangedAt, locale, act }: { email: string; p
             <p className="av-field__label">{t("account.password.label")}</p>
             {passwordChangedAt && <p className="av-muted">{t("account.password.changed", { when: formatRelative(new Date(passwordChangedAt), locale) })}</p>}
           </div>
-          <Button
-            variant="quiet"
-            aria-label={t("account.password.change")}
-            onClick={() => act(() => unwrap(api.POST("/v1/auth/password/forgot", { body: { email } })), "account.password.sent")}
-          >
-            {t("account.change")}
-          </Button>
+          {!resetting && (
+            <Button variant="quiet" aria-label={t("account.password.change")} onClick={() => setResetting(true)}>
+              {t("account.change")}
+            </Button>
+          )}
         </div>
+        {resetting && (
+          <div className="av-stack">
+            <p>{t("account.password.confirm", { email })}</p>
+            <Button
+              onClick={async () => {
+                await act(() => unwrap(api.POST("/v1/auth/password/forgot", { body: { email } })), "account.password.sent");
+                setResetting(false);
+              }}
+            >
+              {t("account.password.send")}
+            </Button>
+            <Button variant="quiet" onClick={() => setResetting(false)}>
+              {t("account.email.cancel")}
+            </Button>
+          </div>
+        )}
         <div className="av-row-item">
           <div className="av-row-item__text">
             <p className="av-field__label">{t("account.code.value")}</p>
@@ -175,6 +195,13 @@ function SigningIn({ email, passwordChangedAt, locale, act }: { email: string; p
       <p className="av-muted av-small">{t("account.sign_in.note")}</p>
     </section>
   );
+}
+
+function emailProblem(typed: string, current: string): string | null {
+  const address = typed.trim();
+  if (!address) return "account.email.missing";
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return "account.email.invalid";
+  return address.toLowerCase() === current.toLowerCase() ? "account.email.same" : null;
 }
 
 function BackupCodes({ act }: { act: Act }) {
@@ -253,13 +280,13 @@ function Devices({ act, locale, signOut }: { act: Act; locale: string | null | u
           {devices.data.map((d) => (
             <li key={d.id} className="av-row-item">
               <div className="av-row-item__text">
-                <p className="av-field__label">{d.device_label}</p>
+                <p className="av-field__label">{d.device_label || t("account.devices.unknown")}</p>
                 <p className="av-muted">{d.current ? t("account.devices.this_device") : formatRelative(new Date(d.last_seen_at), locale)}</p>
               </div>
               {d.current ? (
                 signOutHere
               ) : (
-                <Button variant="quiet" aria-label={t("account.devices.sign_out_one", { device: d.device_label })} onClick={() => signOutOne(d.id)}>
+                <Button variant="quiet" aria-label={t("account.devices.sign_out_one", { device: d.device_label || t("account.devices.unknown") })} onClick={() => signOutOne(d.id)}>
                   {t("account.sign_out")}
                 </Button>
               )}
@@ -283,9 +310,11 @@ function HowWeTellYou() {
   const [saved, setSaved] = useState<Record<string, Choice>>({});
   const [failed, setFailed] = useState<string | null>(null);
   const [saving, setSaving] = useState<Record<string, boolean>>({});
+  const [done, setDone] = useState(false);
   const change = async (choice: Choice, channel: (typeof CHANNELS)[number][0], on: boolean) => {
     const next = { ...choice, [channel]: on };
     setFailed(null);
+    setDone(false);
     if (saving[choice.organisation_id]) return;
     setSaving((s) => ({ ...s, [choice.organisation_id]: true }));
     setSaved((s) => ({ ...s, [choice.organisation_id]: next }));
@@ -295,6 +324,7 @@ function HowWeTellYou() {
           body: [{ organisation_id: next.organisation_id, in_app: next.in_app, email: next.email, digest: next.digest, muted_kinds: next.muted_kinds }],
         }),
       );
+      setDone(true);
     } catch (err) {
       setSaved((s) => ({ ...s, [choice.organisation_id]: choice }));
       setFailed(errorMessage(err));
@@ -327,6 +357,7 @@ function HowWeTellYou() {
           </fieldset>
         );
       })}
+      <p role="status" className="av-muted">{done ? t("account.saved") : ""}</p>
     </section>
   );
 }
@@ -339,15 +370,18 @@ function FocusDefault() {
   const [saved, setSaved] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
   if (!found.data?.available) return null;
   const on = saved ?? found.data.enabled;
   const change = async (next: boolean) => {
     if (saving) return;
     setFailed(null);
+    setDone(false);
     setSaving(true);
     setSaved(next);
     try {
       await unwrap(api.PUT("/v1/me/focus-default", { body: { enabled: next } }));
+      setDone(true);
     } catch (err) {
       setSaved(on);
       setFailed(errorMessage(err));
@@ -365,6 +399,7 @@ function FocusDefault() {
         </Notice>
       )}
       <ToggleSwitch label={t("account.focus.switch")} checked={on} disabled={saving} onChange={(next) => void change(next)} />
+      <p role="status" className="av-muted">{done ? t("account.saved") : ""}</p>
     </section>
   );
 }

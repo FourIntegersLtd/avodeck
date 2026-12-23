@@ -75,11 +75,11 @@ test("the device holds no key that opens the copy: only a key wrapped by the PIN
   for (const value of Object.values(kept!)) if (value instanceof Uint8Array) expect(contains(value, raw)).toBe(false);
   expect(new TextDecoder().decode(kept!.ciphertext as Uint8Array)).not.toContain(content.court_bundle);
   // The wrapped key on its own is not an AES key that opens the copy.
-  const wrapped = kept!.wrappedKey as Uint8Array<ArrayBuffer>;
+  const wrapped = kept!.wrappedKey as unknown as BufferSource & Uint8Array;
   const asKey = await crypto.subtle.importKey("raw", wrapped.slice(0, 32), "AES-GCM", false, ["decrypt"]);
   const additionalData = new TextEncoder().encode(`avodeck-offline:${download.id}:${download.format_version}`);
   await expect(
-    crypto.subtle.decrypt({ name: "AES-GCM", iv: kept!.iv as Uint8Array<ArrayBuffer>, additionalData }, asKey, kept!.ciphertext as Uint8Array<ArrayBuffer>),
+    crypto.subtle.decrypt({ name: "AES-GCM", iv: kept!.iv as unknown as BufferSource & Uint8Array, additionalData }, asKey, kept!.ciphertext as unknown as BufferSource & Uint8Array),
   ).rejects.toThrow();
 }, SLOW);
 

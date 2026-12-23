@@ -44,7 +44,7 @@ test("following the Cases link highlights Cases, not Today", async () => {
 test("a finished step shows a green tick and no number; the current step keeps its number", () => {
   const { container } = renderUi(
     <MemoryRouter>
-      <CaseHeader bar caseId="c1" steps={[{ key: "prepare" }, { key: "read" }, { key: "write" }]} current="read" title={<span>{"Mrs A"}</span>} />
+      <CaseHeader bar caseId="c1" steps={[{ key: "prepare" }, { key: "read" }, { key: "write" }]} current="read" progress={{ prepare: { done: 4, total: 4, percent: 100 } }} title={<span>{"Mrs A"}</span>} />
     </MemoryRouter>,
   );
   const done = container.querySelector(".av-step--done")!;

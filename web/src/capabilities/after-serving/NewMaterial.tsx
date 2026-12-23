@@ -8,7 +8,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, IconTile, LinkButton, LoadError, Loading, Notice, SectionIcon, TextField, Updating } from "../../foundation/ui";
 import { PeopleIcon, NewDocIcon, TickGreenIcon, WarnIcon } from "./icons";
-import { dayMonth, keyName, useLocale, useWaiting, versionTag } from "./shared";
+import { ChooseFile, dayMonth, keyName, useLocale, useWaiting, versionTag } from "./shared";
 import { w } from "./words";
 
 type Claim = Schemas["OpposingClaimOut"];
@@ -117,6 +117,7 @@ export function NewMaterial() {
           </div>
           {registering.waiting && <Notice><p>{w("new.registering")}</p></Notice>}
           {!document && <p>{w("new.opposing_document_needed")}</p>}
+          {!document && <ChooseFile caseId={caseId} />}
           {document && !rep && !registering.waiting && <Register caseId={caseId} document={document} onStart={() => registering.start()} />}
           {rep && <p>{w("new.checked", { count: needAttention })}</p>}
           {rep && missed > 0 && <Notice tone="error"><p>{w("new.incomplete", { count: missed })}</p></Notice>}

@@ -13,6 +13,7 @@ for (const run of PACKS) {
       await expect(page.getByRole("region", { name: "Line 1" })).toBeVisible();
       await expect(page.getByRole("region", { name: "Not on a line yet" })).toBeVisible();
       await expect(page.getByRole("list", { name: "Months" })).toBeVisible();
+      await page.getByRole("button", { name: "More", exact: true }).click();
       await expect(page.getByTestId("timeline-ribbon")).toBeVisible();
       // A card's dot is drawn in a real colour (an undefined colour token once made them invisible).
       const dot = await page.locator(".av-story-card__dot").first().evaluate((d) => {

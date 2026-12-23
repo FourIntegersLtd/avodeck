@@ -41,11 +41,11 @@ test("Edit opens the role as a form, and saving sends the change with the role's
   const { user } = renderAt("/profile");
   const roles = await screen.findByRole("region", { name: "Where you've practised" });
   await user.click(within(roles).getByRole("button", { name: "Edit Partner" }));
-  const title = within(roles).getByLabelText("Role");
+  const title = within(roles).getByLabelText("Your role");
   expect(title).toHaveValue("Partner");
   await user.clear(title);
   await user.type(title, "Senior partner");
-  await user.type(within(roles).getByLabelText(/^Until/), "2024-06-30");
+  await user.type(within(roles).getByLabelText(/^To/), "2024-06-30");
   await user.click(within(roles).getByRole("button", { name: "Save this role" }));
   await waitFor(() => expect(sent).toBeDefined());
   expect(sent).toEqual({ body: { role_title: "Senior partner", started_on: "2011-04-01", ended_on: "2024-06-30", setting: null }, ifMatch: '"3"' });

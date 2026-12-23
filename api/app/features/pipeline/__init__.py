@@ -21,7 +21,7 @@ from app.core.contracts.pipeline import (
     register_extract_page_text,
     register_process_pages,
 )
-from app.core.jobs import RESUMABLE_PAUSES
+from app.core.jobs import QUEUE_ROW_MAY_RESUME, RESUMABLE_PAUSES
 from app.features.pipeline import date_repair, record_gaps_reader, repo, wiring
 from app.features.pipeline.focus_job import SCORE_FOCUS, score_focus
 from app.features.pipeline.router import pipeline_router
@@ -66,11 +66,18 @@ async def heal_runs(conn: AsyncConnection) -> None:
     await repo.heal_runs(conn, sorted(RESUMABLE_PAUSES))
 
 
+async def settle_cases(conn: AsyncConnection) -> None:
+    """Opens the cases whose bundle job ended without doing so (`app.pipeline_settle_cases`). `resuming` and
+    `busy_processing` are pauses that carry on too."""
+    await repo.settle_cases(conn, sorted(QUEUE_ROW_MAY_RESUME))
+
+
 def register(registry: jobs.JobRegistry) -> None:
-    registry.kind(SCAN_DOCUMENT)(scan_document)
+    registry.kind(SCAN_DOCUMENT, interactive=True)(scan_document)
     registry.kind(PROCESS_BUNDLE)(process_bundle)
     registry.kind(READ_PAGE_BATCH, changes_case=False)(read_page_batch)
     registry.sweep("pipeline_heal_runs")(heal_runs)
+    registry.sweep("pipeline_settle_cases")(settle_cases)
     registry.kind(PROCESS_PAGES)(process_bundle)
     registry.kind(REPROCESS_CASE)(reprocess_case)
     registry.kind(REPAIR_FACT_DATES)(repair_fact_dates)

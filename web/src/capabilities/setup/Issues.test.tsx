@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { flagsOn, focus, focusIssue, focusTerm, inCase, launchWords, nowFocus, questions, type PackRun } from "./testing";
+import { flagsOn, focus, focusIssue, focusTerm, inCase, launchWords, nowFocus, nowFocusChoice, questions, type PackRun } from "./testing";
 
 function shown(run: PackRun, over: Parameters<typeof focus>[0] = {}, flags: string[] = ["focus_filter"]) {
   inCase(run);
@@ -334,4 +334,12 @@ describe("the date of the event the case is about", () => {
     expect(await screen.findByText("That date can't be used. It must be a day that has already happened.")).toBeInTheDocument();
     expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2999-01-01");
   });
+});
+
+test("an expert who never switched it on is not told they switched it off", async () => {
+  inCase("launch");
+  nowFocusChoice({ available: true, case_choice: null, on: false });
+  renderAt(PATH);
+  expect(await screen.findByText(/"Focus on the issues in this case" is off\./)).toBeInTheDocument();
+  expect(screen.queryByText(/You've switched off/)).toBeNull();
 });

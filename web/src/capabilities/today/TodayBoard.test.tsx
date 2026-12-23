@@ -33,7 +33,7 @@ test("a row's title starts with the case unless its words already name it", asyn
   signedIn({ today: withItems });
   renderAt("/today");
   const items = within(await screen.findByRole("region", { name: "2 things need you" })).getAllByRole("listitem");
-  expect(items[0]).toHaveTextContent("Mrs A · 127 pages still to read");
+  expect(items[0]).toHaveTextContent("Mrs A: 127 pages still to read");
   expect(items[1]).toHaveTextContent("Mr B: the final check found 2 things");
   expect(items[1]).not.toHaveTextContent("Mr B · Mr B");
 });

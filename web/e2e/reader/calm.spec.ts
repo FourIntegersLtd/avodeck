@@ -10,7 +10,7 @@ for (const { name, pack } of PACKS) {
       await page.getByRole("toolbar", { name: "Page view" }).getByRole("button", { name: "Find", exact: true }).click();
       const bar = page.getByRole("search", { name: "Find words in the bundle" });
       await bar.getByRole("searchbox").fill("chest");
-      await expect(bar.getByText("Page 1 of 2")).toBeVisible();
+      await expect(bar.getByText("Result 1 of 2")).toBeVisible();
       const row = (await bar.boundingBox())!;
       expect(row.height).toBeLessThan(90);
       const tops = await bar.locator("input, button").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top / 10)));

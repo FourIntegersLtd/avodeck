@@ -6,7 +6,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { LinkButton, Notice, PageRef, PageViewer, StatusMark } from "../../foundation/ui";
 import { useHighlight } from "./highlight";
 import { QuestionToggle } from "./QuestionChip";
-import { axisIso, entryHref, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
+import { axisIso, entryHref, NotCheckedTag, statusOf, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
 import { pageImage } from "../../foundation/lib/pageImageCache";
 import { dateMark, entryLabel, entryName } from "./TimelineBoard";
 import { w } from "./words";
@@ -64,6 +64,7 @@ export function TimelineInspector({
   onClose: () => void;
 }) {
   const word = useKindWord();
+  const pageGuess = usePageGuessWords();
   const notChecked = useNotChecked();
   const heading = useRef<HTMLHeadingElement>(null);
   const at = order.findIndex((e) => e.fact_id === current.fact_id);
@@ -72,6 +73,7 @@ export function TimelineInspector({
   const chips = current.question_ids.flatMap((id) => (numbers?.[id] === undefined ? [] : [{ id, n: numbers[id]! }]));
   const { show } = useHighlight();
   const linked = current.question_ids.length;
+  const namedBy = (current.named_by_question_ids ?? []).flatMap((id) => (numbers?.[id] === undefined ? [] : [numbers[id]!]));
   const dated = !!axisIso(current);
   const mark = dateMark([current]);
 
@@ -116,7 +118,7 @@ export function TimelineInspector({
         </p>
         {current.summary && <blockquote className="av-story-panel__summary">{current.summary}</blockquote>}
         {mark && <Notice tone="amber">{w(mark)}</Notice>}
-        {current.availability_basis === "software_label" && <Notice tone="amber">{w("availability.software_label")}</Notice>}
+        {current.availability_basis === "software_label" && <Notice tone="amber">{pageGuess(current.kind)}</Notice>}
         <dl className="av-story-panel__facts">
           <div>
             <dt>{w("timeline.inspector.page")}</dt>
@@ -125,7 +127,13 @@ export function TimelineInspector({
           <div>
             <dt>{w("timeline.inspector.question")}</dt>
             <dd className="av-story-panel__linked">
-              <span>{linked ? w("timeline.linked", { count: linked }) : w("timeline.not_linked")}</span>
+              <span>
+                {linked
+                  ? w("timeline.linked", { count: linked })
+                  : namedBy.length
+                    ? w("timeline.named_by", { count: namedBy.length, questions: namedBy.map((n) => t("ui.qchip", { n })).join(", ") })
+                    : w("timeline.not_linked")}
+              </span>
               {chips.map((c) => (
                 <QuestionToggle key={c.id} questionId={c.id} n={c.n} />
               ))}

@@ -428,6 +428,7 @@ The machinery behind everything: keys, jobs, notifications, logs.
 | `ai_request_slots` | Each attempt by a job to call Claude via Bedrock, against the requests-per-minute ceiling of its provider (Bedrock's account-wide on-demand ceiling; the direct API's own, ADR 0036); each provider has its own pool; grants go to whichever waiting job was least recently granted one, so one job cannot starve another. Worker-only. | job_id, case_id, requested_at, granted_at, in_flight, provider |
 | `job_support_actions` | Each time Avodeck support resumed a paused job or requeued a failed one, with what the job was before (so a requeue that resets attempts keeps the history). Ids and codes only; goes with its job (migration 0035). | job_id, action (resume/requeue), reason_code, from_status, error_code, attempts, person_id (staff), created_at |
 | `job_kind_actions` | The case action each job kind needs; `app.enqueue_job()` looks it up, so a caller cannot choose a weaker one. It also says whether the kind is interactive (the queue and priority are pinned by it) and how many jobs of the kind a case may have queued or running (default 5; the sixth is refused with 429 `too_many_jobs`). A slice that adds a job kind adds its row here. | kind, action, interactive, max_active |
+| `job_lock_scopes` | Job kinds that take the narrower queue lock `case:<id>:<scope>`: one at a time per case within a scope, alongside the case's other jobs. Kinds writing the same rows share a scope. A slice adds its row in its own migration. | kind, scope |
 | `scheduled_runs` | One row per daily job per date it ran, so a missed date catches up exactly once (F28). | name, run_date, started_at |
 | `uploads` | A file being sent in 8 MB chunks: which chunks have arrived, and the document it became. | case_id, person_id, kind, filename, size, sha256, chunk_size, chunk_count, received, status, document_id, append, expires_at, completed_at |
 | `notifications` | Messages shown in the app or emailed (never with patient details). | person_id, organisation_id, case_id, kind, in_app, created_at, read_at, emailed_at, held_at |
@@ -620,6 +621,8 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/pages/{page_no}/facts` | Suggested + verified facts with bounding boxes | **423** until the page is read |
 | GET | `/cases/{case_id}/pages/{page_no}/words` | The page's words (`word_id`, text, box as a share of the page; null for typed words), for choosing the words a changed fact cites, and `reading` (the page as one text, the expert's corrections in place) to start a type-out from | **423** until the page is read; `private, no-store` |
 | POST | `/cases/{case_id}/facts/{fact_id}/verify` | `{action: correct|not_right|edit, new_value?, word_ids?, reason?, fields?, event_date?, corrected_words?}` | If-Match; append-only history; edit must be in the cited words (422 `invalid`), with `corrected_words {word_ids, text}` in place of the computer's reading of those words (decision 0018); a "Please check" change needs chosen words (422 `words_needed`); `fields` only the pack kind's fields and types (422 `invalid_fields`) |
+| POST | `/cases/{case_id}/facts/{fact_id}/undo` | Undo a check: the fact goes back to suggested (decision 0042) | If-Match; named expert only; 409 once an opinion, citation, point or flag rests on it |
+| POST | `/cases/{case_id}/pages/{n}/facts/check` | Check several facts on one page together (bulk check) | Named expert only; the page is read first (423) |
 | POST / DELETE | `/cases/{case_id}/facts/{fact_id}/flag-point` | Send to Points against, or take it back | Checked facts only (409); E reads `core/contracts/fact_flags.py` |
 | POST | `/cases/{case_id}/facts/{fact_id}/move` | `{to_page_no, word_ids}`: move a fact to the clearer copy of its page | If-Match; other pages 409; clearer copy read first (423) |
 | GET | `/cases/{case_id}/progress` | Pages read / total, time estimate | |
@@ -675,6 +678,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 |---|---|---|
 | GET | `/cases/{case_id}/questions/{q_id}/points` | Facts by side + unused relevant facts + accounts that differ |
 | POST | `/cases/{case_id}/questions/{q_id}/points` | Add an unused citable fact as a point (starts accepted) |
+| POST | `/cases/{case_id}/points/from-fact` | Link a checked fact to a question and add it as a point, in one step |
 | POST | `/cases/{case_id}/questions/{q_id}/points/suggest` | T-14a / T-14b (202 + job) |
 | PATCH | `/cases/{case_id}/points/{point_id}` | Move side / accept / remove |
 | PATCH | `/cases/{case_id}/relevant-facts/{relevant_id}` | Dismiss a fact T-14b suggested |

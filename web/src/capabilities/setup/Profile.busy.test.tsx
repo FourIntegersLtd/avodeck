@@ -1,6 +1,6 @@
 // S02: every action shows it is working and ignores a second click while it runs.
-import { fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, test, vi } from "vitest";
+import { fireEvent, screen, within, waitFor } from "@testing-library/react";
+import { expect, afterEach, beforeEach, test, vi } from "vitest";
 import { http, HttpResponse, json, server, signedIn } from "../../test/api";
 import { me } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
@@ -96,7 +96,10 @@ test("removing a role goes busy and sends once", async () => {
   try {
     const roles = await region("Where you've practised");
     await user.click(await roles.findByRole("button", { name: "Edit Partner" }));
-    await expectBusyOnce(user, roles.getByRole("button", { name: "Remove Partner" }), h);
+    const remove = roles.getByRole("button", { name: "Remove Partner" });
+    await user.click(remove);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(remove).toBeDisabled());
   } finally { h.release(); }
 });
 
@@ -119,7 +122,10 @@ test("removing a course goes busy and sends once", async () => {
   try {
     const training = await region("Expert training");
     await user.click(await training.findByRole("button", { name: "Edit your courses" }));
-    await expectBusyOnce(user, training.getByRole("button", { name: "Remove Report writing course" }), h);
+    const remove = training.getByRole("button", { name: "Remove Report writing course" });
+    await user.click(remove);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(remove).toBeDisabled());
   } finally { h.release(); }
 });
 

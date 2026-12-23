@@ -33,12 +33,10 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   });
 });
 
-test("the title has a tick tile, and the document and signature are cards side by side", async () => {
+test("the document and signature are cards side by side", async () => {
   serve("launch", { check: finalCheck() });
   renderAt(url);
-  const title = await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! });
-  expect(title.parentElement?.parentElement?.querySelector(".av-icon-tile--mint")).not.toBeNull();
-  const doc = screen.getByRole("region", { name: "Draft 1" });
+  const doc = await screen.findByRole("region", { name: "Draft 1" });
   expect(within(doc).getByText(/^31 pages · \d+ appendices$/)).toBeInTheDocument();
   const signature = screen.getByRole("region", { name: M["report.sign.signature"]! });
   expect(within(signature).getByRole("img", { name: M["report.sign.signature_alt"]! })).toHaveAttribute("src", expect.stringContaining("/v1/me/signature/image"));
@@ -51,7 +49,7 @@ test("the downloads sit in the same row as the main action", async () => {
   renderAt(url);
   const word = await screen.findByRole("link", { name: M["report.sign.download_word"]! });
   const sign = screen.getByRole("button", { name: /^Sign and send to the / });
-  expect(word.parentElement?.parentElement).toBe(sign.parentElement);
+  expect(word.parentElement?.parentElement).toBe(sign.parentElement?.parentElement);
 });
 
 test("the document card is headed by the title the server built from the pack's report name and the patient label", async () => {

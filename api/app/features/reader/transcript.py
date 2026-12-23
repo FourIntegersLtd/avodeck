@@ -248,7 +248,11 @@ class _Survey:
 
 
 async def _survey(
-    conn: AsyncConnection, library: PackLibrary, case_id: uuid.UUID, only_read_by: uuid.UUID | None
+    conn: AsyncConnection,
+    library: PackLibrary,
+    case_id: uuid.UUID,
+    only_read_by: uuid.UUID | None,
+    without: frozenset[int] = frozenset(),
 ) -> _Survey | None:
     """Which entries there are and where each belongs; no text is opened (rule 6)."""
     from app.features.reader.transcript_layout import place
@@ -265,6 +269,7 @@ async def _survey(
     if only_read_by is not None:
         allowed = await PageReads().read_page_ids(conn, case_id, only_read_by)
         pages = {p: v for p, v in pages.items() if p in allowed}
+    pages = {p: v for p, v in pages.items() if v[0] not in without}
     everything = await entries_for_case(conn, case_id)
     included = pack.transcript_entry_kinds()
     known = {k["key"] for k in pack.entry_kinds()}
@@ -355,6 +360,18 @@ async def outline(conn: AsyncConnection, library: PackLibrary, case_id: uuid.UUI
     )  # fmt: skip
 
 
+async def waiting_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[int]:
+    """The numbers of the pages `entries_ready` is still waiting for."""
+    pages = await _pages_to_read(conn, case_id)
+    cur = await conn.execute(
+        "select page_id from app.page_analysis where page_id = any(%s)"
+        " and extracted_at is not null and (entries_extracted_at is not null or entries_failed_at is not null)",
+        (list(pages),),
+    )
+    done = {row[0] for row in await cur.fetchall()}
+    return sorted(no for page_id, (no, _) in pages.items() if page_id not in done)
+
+
 async def entries(
     conn: AsyncConnection,
     crypto: CaseCrypto,
@@ -365,13 +382,15 @@ async def entries(
     limit: int,
     only_read_by: uuid.UUID | None = None,
     full: bool = False,
+    without: frozenset[int] = frozenset(),
 ) -> Listing:
     """The entries to read, in section order and then date order. With `only_read_by`, only pages that person's
-    reading counts for. With `full`, an administrative entry keeps all its lines (the files print it in full); it
+    reading counts for. `without` names page numbers to leave out.
+    With `full`, an administrative entry keeps all its lines (the files print it in full); it
     stays `folded`, and the words of the pages with no entries come with the call that reaches the last entry.
     The words of a page that lie in no entry come with the entry after them (`before`), or the last entry of the
     page (`after`); every entry range of the page is considered, so paging and `only_read_by` change nothing."""
-    got = await _survey(conn, library, case_id, only_read_by)
+    got = await _survey(conn, library, case_id, only_read_by, without)
     if got is None:
         return Listing([], 0)
     pack, wanted = got.pack, got.wanted

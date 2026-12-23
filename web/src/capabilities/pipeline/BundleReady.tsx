@@ -1,6 +1,7 @@
 // Screen 08, Your bundle is ready: the API's bundle summary, with the pack's source words and colours,
 // a card for each thing the expert should know, the files table and one main action.
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { humanise } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useBusy } from "../../foundation/lib/useBusy";
@@ -10,8 +11,9 @@ import { useCaseJobs, useOnCaseChange, type LiveJob } from "../../foundation/lib
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, cx, IconTile, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, TextField, TextLink } from "../../foundation/ui";
-import { can, casePath, documentsOf, requestLabel, sourceWord } from "./data";
-import { formatDate, formatNumber, languageName, pageList } from "./format";
+import { formatDay } from "../../foundation/i18n/dates";
+import { can, casePath, documentsOf, requestLabel, sourceWord, recordsWithoutPages } from "./data";
+import { formatNumber, languageName, pageList } from "./format";
 import { AlertIcon, CopyIcon, MicIcon, OtherPersonIcon, PageIcon, SearchIcon } from "./icons";
 import { SourceStack } from "./SourceStack";
 import { w, wn, type WordKey } from "./words";
@@ -69,6 +71,19 @@ export function BundleReady() {
   useOnCaseChange(retrying ? caseId : null, reload);
   const retryJob = useCaseJobs(retrying ? caseId : null)?.find((j) => j.kind === RETRY_JOB && j.status === "running") ?? null;
 
+  const navigate = useNavigate();
+  async function readPages() {
+    setRetryError(false);
+    await again.run(async () => {
+      try {
+        await unwrap(api.POST("/v1/cases/{case_id}/process", casePath(caseId)));
+        navigate(`/cases/${caseId}/preparing`);
+      } catch {
+        setRetryError(true);
+      }
+    });
+  }
+
   async function tryAgain() {
     setRetryError(false);
     await again.run(async () => {
@@ -85,7 +100,8 @@ export function BundleReady() {
 
   if (found.error) return <div className="av-page"><LoadError onRetry={found.reload} /></div>;
   if (!found.data) return <div className="av-page"><Loading /></div>;
-  const { summary: s, missing } = found.data;
+  const { missing } = found.data;
+  const s = found.data.summary;
   const locale = pack.locale;
   const num = (n: number) => formatNumber(n, locale);
   const base = `/cases/${caseId}/bundle`;
@@ -108,20 +124,20 @@ export function BundleReady() {
   );
 
   if (s.pages === 0) {
-    const nothingAdded = s.documents.length === 0;
-    const nothingReadable = !nothingAdded && unopened.length === s.documents.length;
+    const state = recordsWithoutPages(s, pack);
     const addPapers = can(item, "case.upload") ? screenPath("add_papers", { caseId }) : null;
     const addButton = addPapers && <LinkButton to={addPapers}>{w("bundle.add_records")}</LinkButton>;
-    if (nothingAdded) {
+    if (state === "none") {
       return (
         <div className="av-page av-stack">
           <h1>{w("bundle.records_title")}</h1>
           <Notice><p>{w("bundle.none_yet")}</p></Notice>
           {addButton ?? <Notice><p>{w("bundle.waiting_for_records")}</p></Notice>}
+          {unopenedCard}
         </div>
       );
     }
-    if (nothingReadable) {
+    if (state === "unreadable") {
       return (
         <div className="av-page av-stack">
           <h1>{w("bundle.unreadable_title")}</h1>
@@ -133,7 +149,17 @@ export function BundleReady() {
     return (
       <div className="av-page av-stack">
         <h1>{w("bundle.preparing_title")}</h1>
-        <LinkButton to={`/cases/${caseId}/preparing`}>{w("bundle.to_preparing")}</LinkButton>
+        {/* With nothing running, screen 07 would send straight back here. */}
+        {s.processing === false ? (
+          can(item, "case.upload") && (
+            <>
+              {retryError && <p role="alert" className="av-field__error">{w("bundle.try_again_error")}</p>}
+              <Button busy={again.busy} disabled={again.busy} onClick={() => void readPages()}>{w("bundle.start_again")}</Button>
+            </>
+          )
+        ) : (
+          <LinkButton to={`/cases/${caseId}/preparing`}>{w("bundle.to_preparing")}</LinkButton>
+        )}
         {unopenedCard}
       </div>
     );
@@ -167,6 +193,27 @@ export function BundleReady() {
         </Notice>
       )}
       {!retrying && !paused && s.retry && notProcessed === 0 && <Notice tone="info"><p>{w("bundle.retry_all_done")}</p></Notice>}
+      {(s.unread_pages?.length ?? 0) > 0 && (
+        <Notice tone="warning">
+          <p><strong>{wn("bundle.unread", s.unread_pages!.length, locale, { pages: pageList(s.unread_pages!, locale) })}</strong></p>
+          {s.processing ? (
+            <>
+              <p>{w("bundle.unread_reading")}</p>
+              <LinkButton to={`/cases/${caseId}/preparing`} variant="secondary">{w("bundle.see_progress")}</LinkButton>
+            </>
+          ) : (
+            <>
+              <p>{w("bundle.unread_note")}</p>
+              {can(item, "case.upload") && (
+                <>
+                  {retryError && <p role="alert" className="av-field__error">{w("bundle.try_again_error")}</p>}
+                  <Button busy={again.busy} disabled={again.busy} onClick={() => void readPages()}>{w("bundle.read_unread")}</Button>
+                </>
+              )}
+            </>
+          )}
+        </Notice>
+      )}
       {!retrying && !paused && notProcessed > 0 && (
         <Notice tone="warning">
           <p><strong>{wn("bundle.not_processed", notProcessed, locale)}</strong></p>
@@ -189,9 +236,7 @@ export function BundleReady() {
             <p>{w("bundle.numbered_note", { last: num(last) })}</p>
           </Card>
           {s.duplicates > 0 && (
-            <Card icon={<CopyIcon />} title={wn("bundle.copies", s.duplicates, locale)} action={<TextLink to={`${base}/copies`}>{w("bundle.see_copies")}</TextLink>}>
-              <p>{w("bundle.copies_note")}</p>
-            </Card>
+            <Card icon={<CopyIcon />} title={wn("bundle.copies", s.duplicates, locale)} action={<TextLink to={`${base}/copies`}>{w("bundle.see_copies")}</TextLink>} />
           )}
           {suggested.length > 0 && (
             <Card icon={<OtherPersonIcon />} tone="amber" title={wn("bundle.other_person", suggested.length, locale)}>
@@ -225,20 +270,27 @@ export function BundleReady() {
             <Card
               icon={<AlertIcon />}
               tone="amber"
-              centred
               title={missing.length > 0 ? wn("bundle.missing", missing.length, locale) : wn("bundle.gaps", s.gaps, locale)}
-              action={label && can(item, "request.draft") ? <LinkButton to={`${base}/ask`} variant="secondary">{label}</LinkButton> : undefined}
               below={
-                missing.length > 0 ? (
-                  <>
-                    <ul className="pl-missing">
-                      {missing.map((m) => (
-                        <li key={m.id}>{m.description}</li>
-                      ))}
-                    </ul>
-                    {s.gaps > 0 && <p>{wn("bundle.gaps", s.gaps, locale)}</p>}
-                  </>
-                ) : undefined
+                <>
+                  {missing.length > 0 && (
+                    <>
+                      <ul className="pl-missing">
+                        {missing.map((m) => (
+                          <li key={m.id}>
+                            {w(m.reference_date ? "bundle.missing_item_dated" : "bundle.missing_item", {
+                              page: num(m.citing_page_no),
+                              what: m.description,
+                              date: m.reference_date ? formatDay(m.reference_date, locale) : "",
+                            })}
+                          </li>
+                        ))}
+                      </ul>
+                      {s.gaps > 0 && <p>{wn("bundle.gaps", s.gaps, locale)}</p>}
+                    </>
+                  )}
+                  {label && can(item, "request.draft") && <LinkButton to={`${base}/ask`} variant="secondary">{label}</LinkButton>}
+                </>
               }
             />
           )}
@@ -252,7 +304,9 @@ export function BundleReady() {
           <ul className="pl-plain pl-hairlines">
             {s.versions.map((v) => (
               <li key={v.bundle_version}>
-                {w("bundle.delivery", { n: v.bundle_version, first: num(v.first_page_no ?? 0), last: num(v.last_page_no ?? 0) })}
+                {v.first_page_no == null || v.last_page_no == null
+                  ? w("bundle.delivery_unnumbered", { n: v.bundle_version })
+                  : w("bundle.delivery", { n: v.bundle_version, first: num(v.first_page_no), last: num(v.last_page_no) })}
               </li>
             ))}
           </ul>
@@ -289,8 +343,6 @@ interface CardProps {
   icon: ReactNode;
   title: string;
   tone?: "amber" | "grey";
-  /** Centre the title against the action (a card whose list sits below). */
-  centred?: boolean;
   /** A link or button at the right of the card. */
   action?: ReactNode;
   children?: ReactNode;
@@ -298,9 +350,9 @@ interface CardProps {
   below?: ReactNode;
 }
 
-function Card({ icon, title, tone, centred, action, children, below }: CardProps) {
+function Card({ icon, title, tone, action, children, below }: CardProps) {
   return (
-    <section className={cx("av-card", "pl-card", tone === "amber" && "av-notice av-notice--amber", centred && "pl-card--centred")}>
+    <section className={cx("av-card", "pl-card", tone === "amber" && "av-notice av-notice--amber")}>
       <div className="pl-card__row">
         <IconTile tone={tone ?? "mint"}>{icon}</IconTile>
         <div className="pl-card__text">
@@ -342,6 +394,13 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
   const [when, setWhen] = useState(d.received_on ?? "");
   const [error, setError] = useState<string | null>(null);
   const save = useBusy();
+  const form = useRef<HTMLFormElement>(null);
+  // Opened from a button that may be far up the table: bring the form into view, ready to type in.
+  useEffect(() => {
+    if (!open) return;
+    form.current?.querySelector("input")?.focus();
+    form.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
   const pages = d.pages != null ? formatNumber(d.pages, locale) : d.kind !== "records" ? w("home.not_numbered") : w("bundle.not_given");
   const empty = !d.obtained_how && !d.received_on;
   const button = (label: string, aria: "bundle.add_aria" | "bundle.change_aria") =>
@@ -377,14 +436,14 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
           {empty && button(w("bundle.add"), "bundle.add_aria")}
         </td>
         <td>
-          {d.received_on ? formatDate(d.received_on, locale) : w("bundle.not_added")}
+          {d.received_on ? formatDay(d.received_on, locale) : w("bundle.not_added")}
           {change}
         </td>
       </tr>
       {open && (
         <tr>
           <td colSpan={4}>
-            <form className="av-stack pl-details" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+            <form ref={form} className="av-stack pl-details" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
               <TextField label={w("bundle.date_received")} name="received_on" type="date" value={when} onChange={(e) => setWhen(e.currentTarget.value)} />
               <TextField label={w("bundle.how_obtained")} name="obtained_how" maxLength={200} value={how} onChange={(e) => setHow(e.currentTarget.value)} />
               {error && <p role="alert" className="av-field__error">{error}</p>}

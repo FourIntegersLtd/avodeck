@@ -56,7 +56,7 @@ test("a card has radius 16, a soft shadow and no border; paper has radius 3", ()
 test("the step bar is a grey track with the current step a raised white segment and a tick on done steps", () => {
   const { container } = renderUi(
     <MemoryRouter>
-      <CaseHeader bar caseId="c1" steps={[{ key: "prepare" }, { key: "read" }, { key: "write" }]} current="read" progress={{ read: { done: 3, total: 4, percent: 75 } }} title="Mrs A" />
+      <CaseHeader bar caseId="c1" steps={[{ key: "prepare" }, { key: "read" }, { key: "write" }]} current="read" progress={{ prepare: { done: 4, total: 4, percent: 100 }, read: { done: 3, total: 4, percent: 75 } }} title="Mrs A" />
     </MemoryRouter>,
   );
   expect(rule(".av-steps")).toMatch(/background:\s*var\(--well\)/);

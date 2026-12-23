@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
@@ -23,7 +23,7 @@ from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report.assemble import PARAGRAPH_PURPOSE
 from app.features.report.checks import declaration_version
-from app.features.report.common import Build, Crypto, Pack, Queued, View, Write, not_found
+from app.features.report.common import Build, Crypto, Pack, Queued, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
 from app.features.report.router import router
 
@@ -31,6 +31,14 @@ from app.features.report.router import router
 class Fix(BaseModel):
     screen: str
     item: str
+    sentence: int | None = None  # the sentence to open on screen 15
+
+    @model_serializer(mode="wrap")
+    def _without_no_sentence(self, handler):  # type: ignore[no-untyped-def]
+        data = handler(self)
+        if data.get("sentence") is None:
+            data.pop("sentence", None)
+        return data
 
 
 class CheckResult(BaseModel):
@@ -82,21 +90,31 @@ class Acknowledged(BaseModel):
 
 
 @router.post("/cases/{case_id}/report/final-check", status_code=202, response_model=Queued)
-async def run_final_check(case_id: uuid.UUID, access: Build, conn: DbConn) -> Queued:
-    if await latest_draft(conn, case_id) is None:
+async def run_final_check(case_id: uuid.UUID, access: Build, conn: DbConn, build: bool = False) -> Queued:
+    """`?build=true` ("Check my report"): the same job builds the report first, then checks it."""
+    if build:
+        await refuse_if_served(conn, case_id)
+    elif await latest_draft(conn, case_id) is None:
         raise ApiError("not_built", "Build the report first.", 409)
-    # One waiting check per case: every click while one is queued gets that job back, so a loop of requests
-    # cannot queue a model call each (one may run and one may wait at most).
+    # One waiting check of each sort per case: every click while one is queued gets that job back, so a loop of
+    # requests cannot queue a model call each. A build only reuses the job already marked to build: marking
+    # another here would not be committed before a worker could start it.
     await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"final_check:{case_id}",))
     cur = await conn.execute(
-        "select id from app.jobs where case_id = %s and kind = 'final_check' and status = 'queued'"
+        "select id from app.jobs where case_id = %(case)s and kind = 'final_check' and status = 'queued'"
+        " and (not %(build)s or id = (select build_for_job from app.report_settings where case_id = %(case)s))"
         " order by created_at limit 1",
-        (case_id,),
+        {"case": case_id, "build": build},
     )
     waiting = await cur.fetchone()
-    if waiting is not None:
-        return Queued(job_id=waiting[0])
-    return Queued(job_id=await registry.enqueue(conn, case_id, "final_check"))
+    job_id = waiting[0] if waiting is not None else await registry.enqueue(conn, case_id, "final_check")
+    if build:
+        await conn.execute(
+            "insert into app.report_settings (case_id, build_for_job) values (%s, %s)"
+            " on conflict (case_id) do update set build_for_job = excluded.build_for_job",
+            (case_id, job_id),
+        )
+    return Queued(job_id=job_id)
 
 
 async def _acknowledged(conn: Any, case_id: uuid.UUID) -> str | None:

@@ -8,7 +8,7 @@ import { CASE_A } from "../../test/fixtures";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { axeViolations, renderAt } from "../../test/render";
 import { launchWords } from "../setup/testing";
-import { casePack, checkResult, failedCheck, finalCheck, PARA, sectionLabel, serve, spotOut, type PackRun } from "./testing";
+import { casePack, checklistItems, checkResult, failedCheck, finalCheck, PARA, sectionLabel, serve, settingsOut, spotOut, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/final-check`;
@@ -17,21 +17,22 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("shows what failed first, with a way to fix it, and passes axe", async () => {
     serve(run, { check: failedCheck() });
     const { container } = renderAt(url);
-    expect(await screen.findByRole("heading", { level: 1, name: "Final check: 1 thing to fix" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Final check: 1 to fix, 1 passed, 1 not checked yet" })).toBeInTheDocument();
     const failed = screen.getByRole("listitem", { name: "Question 4 hasn't been answered yet." });
-    expect(within(failed).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/opinion`);
+    expect(within(failed).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/opinion?q=q4`);
     expect(screen.getByText(M["report.check.not_run"]!)).toBeInTheDocument();
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
     expect(await axeViolations(container)).toEqual([]);
   });
 });
 
-test("a clean run says all clear, counts what passed and offers signing", async () => {
+test("a clean run says what passed and offers signing on the same screen", async () => {
   serve("launch", { check: finalCheck() });
   renderAt(url);
-  expect(await screen.findByRole("heading", { level: 1, name: M["report.check.title_ok"]! })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "2 of 2 checks passed" })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: M["report.check.sign"]! })).toHaveAttribute("href", `/cases/${CASE_A}/sign`);
+  expect(screen.getByText("2 passed")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^Sign and send to the / })).toBeInTheDocument();
 });
 
 test("a tone check that did not run is said so, never shown as nothing to warn about", async () => {
@@ -43,7 +44,7 @@ test("a tone check that did not run is said so, never shown as nothing to warn a
 test("a tone check that ran and found nothing shows no note", async () => {
   serve("launch", { check: finalCheck({ warnings: [], warnings_status: "done" }) });
   renderAt(url);
-  expect(await screen.findByRole("heading", { level: 1, name: M["report.check.title_ok"]! })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
   expect(screen.queryByText(M["report.check.warnings_not_run"]!)).not.toBeInTheDocument();
 });
 
@@ -51,8 +52,7 @@ test("while something fails, signing is not offered", async () => {
   serve("launch", { check: failedCheck() });
   renderAt(url);
   expect(await screen.findByText("Fix 1 thing first")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: M["report.check.sign"]! })).toBeDisabled();
-  expect(screen.queryByRole("link", { name: M["report.check.sign"]! })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Sign and send to the / })).toBeNull();
 });
 
 test("a check name falls back to the key in plain words when the API sends none", async () => {
@@ -75,15 +75,68 @@ test("before the first run it says so and runs the check, then shows the result"
   await waitFor(() => expect(FakeEventSource.open()).toHaveLength(1));
   act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "j", kind: "final_check", status: "running" })]));
   act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "j", kind: "final_check", status: "done" })])); // a later change, not the first snapshot
-  expect(await screen.findByRole("heading", { level: 1, name: M["report.check.title_ok"]! })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
 });
 
-test("running the check before a report is built points to the build", async () => {
+test("Check my report asks the server to build first, then check", async () => {
   serve("launch", { check: null });
-  server.use(http.post("/v1/cases/:caseId/report/final-check", () => apiError(409, "not_built")));
+  let asked: string | null = null;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", ({ request }) => ((asked = new URL(request.url).search), json({ job_id: "j" }, 202))));
   const { user } = renderAt(url);
-  await user.click(await screen.findByRole("button", { name: M["report.check.run"]! }));
-  expect(await screen.findByText(M["report.check.no_build"]!)).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Check my report" }));
+  await waitFor(() => expect(asked).toBe("?build=true"));
+});
+
+test("the passed checks are folded behind See what passed, each named in a sentence", async () => {
+  serve("launch", { check: finalCheck({ results: [checkResult({ key: "citations_resolve", text: null }), checkResult({ key: "report_built", text: null })] }) });
+  const { user } = renderAt(url);
+  const open = await screen.findByRole("button", { name: "See what passed" });
+  expect(screen.queryByText("Your report is built")).toBeNull();
+  await user.click(open);
+  expect(screen.getByText("Your report is built")).toBeInTheDocument();
+  expect(screen.getByText("Every fact you cite points to a page you checked")).toBeInTheDocument();
+});
+
+test("Fix it opens the exact sentence of the opinion, and the report section", async () => {
+  const opinion = { screen: "S15", item: "q4", sentence: 2 };
+  const section = { screen: "S16", item: "opinion" };
+  serve("launch", {
+    check: finalCheck({
+      passed: false,
+      results: [
+        checkResult({ key: "dates_cited", text: "A date", outcome: "failed", count: 1, fix: opinion, fixes: [opinion] }),
+        checkResult({ key: "sections_written", text: "A section", outcome: "failed", count: 1, fix: section, fixes: [section] }),
+      ],
+    }),
+  });
+  renderAt(url);
+  const date = await screen.findByRole("listitem", { name: "A date" });
+  expect(within(date).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/opinion?q=q4&sentence=2`);
+  expect(within(screen.getByRole("listitem", { name: "A section" })).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/report?item=opinion`);
+});
+
+test("what the court requires is ticked here, on the check that asks for it", async () => {
+  const fix = { screen: "S16", item: "checklist" };
+  const items = checklistItems("launch");
+  const { sent, record } = serve("launch", { check: finalCheck({ passed: false, results: [checkResult({ key: "required_contents_present", source: "pack", text: "Every part the court asks for", outcome: "failed", count: 1, fix, fixes: [fix] })] }) });
+  server.use(http.patch("/v1/cases/:caseId/report/settings", async ({ request }) => (await record(request), json(settingsOut({ addressed: [items[0]!.key], version: 4 })))));
+  const { user } = renderAt(url);
+  const card = await screen.findByRole("listitem", { name: "Every part the court asks for" });
+  const boxes = await within(card).findAllByRole("checkbox");
+  expect(boxes).toHaveLength(items.length);
+  await user.click(boxes[0]!);
+  await waitFor(() => expect(sent).toContainEqual({ method: "PATCH", path: `/v1/cases/${CASE_A}/report/settings`, body: { addressed: [items[0]!.key] }, ifMatch: '"3"' }));
+  expect(boxes[0]).toBeChecked();
+});
+
+test("changed declaration wording is read and acknowledged on the check screen", async () => {
+  let acknowledged = false;
+  serve("launch", { check: finalCheck({ passed: false, results: [checkResult({ key: "declaration_acknowledged", text: null, outcome: "failed", count: 1 })] }) });
+  server.use(http.post("/v1/cases/:caseId/report/declarations/acknowledge", () => ((acknowledged = true), json({ acknowledged: "1" }))));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: M["report.sign.acknowledge"]! }));
+  expect(await screen.findByText(M["report.sign.acknowledged_check"]!)).toBeInTheDocument();
+  expect(acknowledged).toBe(true);
 });
 
 test("an out-of-date check asks to be run again, and changed declaration wording is flagged", async () => {
@@ -91,7 +144,7 @@ test("an out-of-date check asks to be run again, and changed declaration wording
   renderAt(url);
   expect(await screen.findByText(M["report.check.out_of_date"]!)).toBeInTheDocument();
   expect(screen.getByText(M["report.check.declaration_changed"]!)).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: M["report.check.sign"]! })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Sign and send to the / })).toBeNull();
 });
 
 test("tone and expertise warnings are places in the report, with the flagged words, and nothing to accept", async () => {
@@ -141,18 +194,6 @@ test("past spot-checks show who answered, what they agreed with and any facts th
   await waitFor(() => expect(screen.queryByText(/token/i)).toBeNull());
 });
 
-test("passed checks are status rows with their counts, and the rest sit behind See all N checks", async () => {
-  const results = Array.from({ length: 9 }, (_, i) => checkResult({ key: `check_${i}`, text: `Passed check ${i}`, count: i === 0 ? 214 : 0 }));
-  serve("launch", { check: finalCheck({ results }) });
-  const { user } = renderAt(url);
-  const first = await screen.findByRole("listitem", { name: "Passed check 0" });
-  expect(within(first).getByText("214")).toBeInTheDocument();
-  expect(screen.queryByText("Passed check 8")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "See all 9 checks" }));
-  expect(screen.getByText("Passed check 8")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /See all/ })).toBeNull();
-});
-
 test("a served report refused by the final check points to the supplementary report", async () => {
   serve("launch", { check: null });
   server.use(http.post("/v1/cases/:caseId/report/final-check", () => apiError(409, "served_use_supplementary")));
@@ -179,8 +220,9 @@ test("the review-scope checks have plain names and explanations, and the spot ch
       ],
     }),
   });
-  renderAt(url);
+  const { user } = renderAt(url);
   expect(await screen.findByText(M["report.check.name.spot_check_done"]!)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "See what passed" }));
   expect(screen.getByText(M["report.check.explain.spot_check_done"]!)).toBeInTheDocument();
   expect(screen.getByText(M["report.check.name.review_scope_stated"]!)).toBeInTheDocument();
 });

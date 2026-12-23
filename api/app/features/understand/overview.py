@@ -14,7 +14,7 @@ from fastapi import Request
 from psycopg import AsyncConnection
 
 from app.core.packs import MergedPack
-from app.features.understand import repo
+from app.features.understand import repo, services
 from app.features.understand.lanes import arrange
 from app.features.understand.timeline_models import Overview, OverviewLane, Pin, Range
 
@@ -37,7 +37,8 @@ async def build(
     since: date | None = None,
     until: date | None = None,
 ) -> Overview:
-    seen = await repo.visible_facts(request, conn, case_id)
+    bounds = await services.date_bounds(conn, case_id)
+    seen = await repo.visible_facts(request, conn, case_id, repo.Filters(bounds=bounds))
     facts = [
         f
         for f in seen

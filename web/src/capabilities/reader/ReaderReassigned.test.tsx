@@ -19,7 +19,7 @@ const PATH = `/cases/${CASE_ID}/read/118`;
 test("says the case has a new named expert when suggestions are back because of it", async () => {
   mockReader(launchPack, { alreadyRead: true, reassigned: true });
   renderAt(PATH);
-  expect(await screen.findByText(/This case has a new named expert\. Every suggestion goes back to be checked again by you\. Nothing has been lost\./)).toBeInTheDocument();
+  expect(await screen.findByText(/This case has a new named expert\. Every suggestion goes back to be checked again by you, and nothing has been lost\./)).toBeInTheDocument();
 });
 
 test("says nothing about a new expert otherwise", async () => {

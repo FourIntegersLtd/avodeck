@@ -17,11 +17,14 @@ export function MyNotes({
   caseId,
   pageNo,
   trailing,
+  tab,
 }: {
   caseId: string;
   pageNo: number;
   /** Shown at the end of the same quiet line (the link to the pages we couldn't read). */
   trailing?: ReactNode;
+  /** Which tab of the side panel is open: the bookmark stays with the facts, the note and the list have their own. */
+  tab: "page" | "notes" | "clips";
 }) {
   const loaded = useResource(
     () => unwrap(api.GET("/v1/cases/{case_id}/my-notes", casePath(caseId))),
@@ -74,7 +77,8 @@ export function MyNotes({
     }
   }
 
-  if (!notes) return trailing ? <div className="rd-notes"><div className="rd-notes__line">{trailing}</div></div> : null;
+  if (tab === "clips") return null;
+  if (!notes) return tab === "page" && trailing ? <div className="rd-notes"><div className="rd-notes__line">{trailing}</div></div> : null;
   return (
     <section className="rd-notes" aria-labelledby="rd-notes-head">
       <h3 id="rd-notes-head" className="rd-sr">{w("read.notes.heading")}</h3>
@@ -83,26 +87,18 @@ export function MyNotes({
           label={w("read.notes.bookmark")}
           checked={bookmarked}
           disabled={busy}
-          onChange={(e) =>
-            void keep(
-              { bookmarked: e.target.checked, note: mine?.note ?? "" },
-              false,
-            )
-          }
+          onChange={(e) => void keep({ bookmarked: e.target.checked, note: mine?.note ?? "" }, false)}
         />
-        <Button
-          variant="quiet"
-          className="rd-notes__add"
-          aria-expanded={shown}
-          aria-controls="rd-notes-body"
-          onClick={() => setShown((o) => !o)}
-        >
-          <PencilIcon />
-          {mine?.note ? w("read.notes.note") : w("read.notes.add")}
-        </Button>
-        {trailing}
+        {tab === "page" ? (
+          trailing
+        ) : (
+          <Button variant="quiet" className="rd-notes__add" aria-expanded={shown} aria-controls="rd-notes-body" onClick={() => setShown((o) => !o)}>
+            <PencilIcon />
+            {mine?.note ? w("read.notes.note") : w("read.notes.add")}
+          </Button>
+        )}
       </div>
-      {shown && (
+      {tab === "notes" && shown && (
         <div id="rd-notes-body" className="rd-notes__body">
           <p className="rd-note">{w("read.notes.private")}</p>
           <label htmlFor="rd-my-note" className="rd-label">

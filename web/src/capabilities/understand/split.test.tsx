@@ -17,7 +17,7 @@ function serve() {
 test("the board and the panel sit either side of one divider the expert can move", async () => {
   inCase("launch");
   serve();
-  renderAt(`/cases/${CASE_A}/timeline`);
+  renderAt(`/cases/${CASE_A}/timeline?view=chart`);
   const board = await screen.findByTestId("timeline-board");
   const divider = screen.getByRole("separator", { name: "Make the timeline or the entry panel wider" });
   const surface = divider.parentElement!;
@@ -34,7 +34,7 @@ test("the board and the panel sit either side of one divider the expert can move
 test("the divider stops before either side gets too narrow", async () => {
   inCase("launch");
   serve();
-  renderAt(`/cases/${CASE_A}/timeline`);
+  renderAt(`/cases/${CASE_A}/timeline?view=chart`);
   await screen.findByTestId("timeline-board");
   const divider = screen.getByRole("separator", { name: "Make the timeline or the entry panel wider" });
   for (let i = 0; i < 60; i++) fireEvent.keyDown(divider, { key: "ArrowRight" });

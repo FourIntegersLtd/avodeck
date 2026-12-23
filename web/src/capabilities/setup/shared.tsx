@@ -92,14 +92,19 @@ export function TextArea({ label, hint, error, ...box }: { label: string; hint?:
   );
 }
 
-export function Select({ label, options, ...select }: { label: string; options: Option[] } & Omit<SelectHTMLAttributes<HTMLSelectElement>, "id">) {
+export function Select({ label, options, error, ...select }: { label: string; options: Option[]; error?: string } & Omit<SelectHTMLAttributes<HTMLSelectElement>, "id">) {
   const id = useId();
   return (
     <div className="av-field">
       <label className="av-field__label" htmlFor={id}>
         {label}
       </label>
-      <select id={id} className="av-input" {...select}>
+      {error && (
+        <p className="av-field__error" id={`${id}-error`}>
+          {error}
+        </p>
+      )}
+      <select id={id} className="av-input" aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} {...select}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
@@ -240,6 +245,13 @@ export interface UploadOutcome {
   failed: Array<{ name: string; reason: string }>;
 }
 
+/** Records an uploaded file as the case's letter (or a further one) and starts reading it. */
+export async function addLetter(caseId: string, document_id: string, further: boolean): Promise<void> {
+  const path = { params: { path: { case_id: caseId } } };
+  await unwrap(api.POST("/v1/cases/{case_id}/instructions", { ...path, body: { kind: further ? "supplementary" : "letter", document_id } }));
+  await unwrap(api.POST("/v1/cases/{case_id}/prefill", path));
+}
+
 /** Uploads each file (then runs `after` on it) and carries on past one that fails; says which were saved and which not. */
 export async function uploadFiles(
   caseId: string,
@@ -247,9 +259,11 @@ export async function uploadFiles(
   kind: string,
   after?: (file: File, documentId: string) => Promise<void>,
   options?: UploadOptions,
+  onStart?: (file: File) => void,
 ): Promise<UploadOutcome> {
   const out: UploadOutcome = { saved: [], failed: [] };
   for (const file of files) {
+    onStart?.(file);
     try {
       const documentId = await uploadFile(caseId, file, kind, options);
       await after?.(file, documentId);

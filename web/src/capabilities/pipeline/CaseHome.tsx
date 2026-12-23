@@ -6,12 +6,13 @@ import { t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage } from "../../foundation/lib/errors";
-import { firstScreenInCase, screenPath } from "../../foundation/lib/screens";
+import { carryOnPath, screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LinkButton, LoadError, Loading, ProgressBar, SectionIcon, StatusMark, stepLabel } from "../../foundation/ui";
-import { can, casePath, documentsOf, kindWord } from "./data";
-import { formatDate, formatNumber } from "./format";
+import { Button, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, StatusMark, stepLabel, stepFinished } from "../../foundation/ui";
+import { formatDay } from "../../foundation/i18n/dates";
+import { can, casePath, documentsOf, kindWord, recordsWithoutPages } from "./data";
+import { formatNumber } from "./format";
 import { w, wn } from "./words";
 
 /** The core upload kinds, in the order the board shows them; any other kind follows. */
@@ -65,9 +66,12 @@ export function CaseHome() {
   const toggle = (kind: string) => setShut((prev) => { const next = new Set(prev); if (!next.delete(kind)) next.add(kind); return next; });
   const reader = (page: number) => screenPath("reader", { caseId, params: { page } });
   const addPapers = can(item, "case.upload") ? screenPath("add_papers", { caseId }) : null;
+  // A case can be open with nothing numbered (every records file refused or unopenable): say so, never look finished.
+  const processing = s.processing;
+  const nothingRead = s.pages === 0 && !processing && recordsWithoutPages(s, pack) === "unreadable";
 
   const steps = pack.workflow_steps as Array<{ key: string; screens?: string[] }>;
-  const stage = (item as { stage?: string | null }).stage;
+  const stage = item.stage;
   const currentIndex = steps.findIndex((x) => x.key === stage);
   const notes = Object.fromEntries((stepProgress.data?.steps ?? []).map((p) => [p.key, p]));
   const note = (key: string) => {
@@ -78,10 +82,11 @@ export function CaseHome() {
 
   const read = progress.data?.read ?? 0;
   const total = progress.data?.total ?? 0;
-  const current = steps[currentIndex];
-  const reading = !!current?.screens?.includes("reader");
+  // Where the work actually stands, decided by the server.
+  const carryOn = item.carry_on;
+  const reading = !!carryOn?.screens.includes("reader");
   const nextPage = Math.min(read + 1, Math.max(total, 1));
-  const resume = reading ? reader(nextPage) : currentIndex >= 0 ? firstScreenInCase(current?.screens, caseId) : null;
+  const resume = reading ? reader(nextPage) : carryOnPath(carryOn, caseId);
   const questionsPath = screenPath("questions", { caseId });
   const deleteCasePath = can(item, "case.delete_now") ? screenPath("close", { caseId }) : null; // the close screen asks, and the server decides
 
@@ -97,6 +102,14 @@ export function CaseHome() {
             ? <LinkButton to={addPapers}>{w("home.add_first")}</LinkButton>
             : <LinkButton to={addPapers} variant="secondary">{w("home.add")}</LinkButton>)}
         </div>
+
+        {nothingRead && (
+          <Notice tone="warning">
+            <p><strong>{w("bundle.unreadable_title")}</strong></p>
+            {addPapers && <LinkButton to={addPapers}>{w("bundle.add_records")}</LinkButton>}
+            <Link className="pl-file__open" to={`/cases/${caseId}/bundle`}>{w("home.see_why")}</Link>
+          </Notice>
+        )}
 
         {groups.map((g, i) => {
           const open = !shut.has(g.kind);
@@ -120,10 +133,10 @@ export function CaseHome() {
                       <li key={f.id} className="pl-file">
                         <span className="pl-file__name">
                           <strong>{f.filename}</strong>
-                          <span>{f.obtained_how ?? w("bundle.not_given")}</span>
+                          {(f.obtained_how || !f.received_on) && <span>{f.obtained_how ?? w("bundle.not_given")}</span>}
                         </span>
-                        <span className="av-mono pl-file__meta">{f.pages != null ? wn("home.pages", f.pages, locale) : w("bundle.not_given")}</span>
-                        <span className="pl-file__meta">{f.received_on ? w("home.received", { date: formatDate(f.received_on, locale) }) : w("bundle.not_given")}</span>
+                        {f.pages != null && <span className="av-mono pl-file__meta">{wn("home.pages", f.pages, locale)}</span>}
+                        {f.received_on && <span className="pl-file__meta">{w("home.received", { date: formatDay(f.received_on, locale) })}</span>}
                         {to ? (
                           <Link className="pl-file__open" to={to} aria-label={w("home.open_file", { name: f.filename })}>{w("home.open")}</Link>
                         ) : (
@@ -157,7 +170,7 @@ export function CaseHome() {
           <ol className="pl-home__steps" aria-label={w("home.steps")}>
             {steps.map((st, i) => (
               <li key={st.key} className="pl-home__step" aria-current={i === currentIndex ? "step" : undefined}>
-                {currentIndex >= 0 && i < currentIndex ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true" />}
+                {stepFinished(notes[st.key]) ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true" />}
                 <span>{stepLabel(st.key)}</span>
                 <span className="av-mono pl-file__meta">{note(st.key)}</span>
               </li>
@@ -176,7 +189,7 @@ export function CaseHome() {
           <SectionIcon glyph="folder" />
           <h2>{w("home.about")}</h2>
           <dl className="pl-home__facts">
-            {item.due_date && <div><dt>{w("home.due")}</dt><dd className="av-mono">{formatDate(item.due_date, locale)}</dd></div>}
+            {item.due_date && <div><dt>{w("home.due")}</dt><dd className="av-mono">{formatDay(item.due_date, locale)}</dd></div>}
             {questions.data && <div><dt>{w("home.questions")}</dt><dd className="av-mono">{num(questions.data.questions.length)}</dd></div>}
             <div><dt>{w("home.copies")}</dt><dd className="av-mono">{wn("home.pages", s.duplicates, locale)}</dd></div>
             <div><dt>{w("home.unreadable")}</dt><dd className="av-mono">{num(s.unreadable)}</dd></div>

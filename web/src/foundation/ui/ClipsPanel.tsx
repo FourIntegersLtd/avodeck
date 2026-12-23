@@ -53,8 +53,8 @@ function ClipCard({ clip, loadImage }: { clip: ClipInfo; loadImage: LoadClipImag
         <span className="av-clip-card__name">{name}</span>
         {placed && <span className="av-clip-card__tag">{t("clips.in_report")}</span>}
       </div>
-      <Button variant="secondary" aria-label={t("clips.add_to_report_for", { name })} onClick={() => placing.addToReport(clip.id)}>
-        {t("clips.add_to_report")}
+      <Button variant="secondary" aria-label={t(placed ? "clips.add_again_for" : "clips.add_to_report_for", { name })} onClick={() => placing.addToReport(clip.id)}>
+        {t(placed ? "clips.add_again" : "clips.add_to_report")}
       </Button>
     </li>
   );

@@ -13,19 +13,19 @@ const unread = checkResult({ key: "clips_read", outcome: "warning", count: 1, te
 test("a picture from an unread page is shown as worth a look, with a way to the page, and signing stays open", async () => {
   serve("launch", { check: finalCheck({ results: [checkResult(), unread] }) });
   const { container } = renderAt(url);
-  expect(await screen.findByRole("heading", { level: 1, name: M["report.check.title_ok"]! })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
   const group = screen.getByRole("region", { name: M["report.check.warned"]! });
   const row = within(group).getByRole("listitem", { name: M["report.check.name.clips_read"]! });
   expect(within(row).getByText(M["report.check.explain.clips_read"]!)).toBeInTheDocument();
   expect(within(row).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/read/118`);
-  expect(screen.getByRole("link", { name: M["report.check.sign"]! })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^Sign and send to the / })).toBeInTheDocument();
   expect(await axeViolations(container)).toEqual([]);
 });
 
 test("without a warning there is no worth-a-look group", async () => {
   serve("launch", { check: finalCheck() });
   renderAt(url);
-  await screen.findByRole("heading", { level: 1, name: M["report.check.title_ok"]! });
+  await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! });
   expect(screen.queryByRole("region", { name: M["report.check.warned"]! })).toBeNull();
 });
 
@@ -35,5 +35,5 @@ test("a picture that cannot be opened fails the check, names the screen to fix a
   renderAt(url);
   const row = await screen.findByRole("listitem", { name: M["report.check.name.clips_resolve"]! });
   expect(within(row).getByText(M["report.check.explain.clips_resolve"]!)).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: M["report.check.sign"]! })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Sign and send to the / })).toBeNull();
 });

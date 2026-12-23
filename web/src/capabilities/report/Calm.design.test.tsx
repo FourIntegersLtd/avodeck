@@ -27,19 +27,19 @@ describe("one primary button per screen", () => {
     expect(primaries()).toHaveLength(1);
   });
 
-  test("S17 with something to fix: Fix it is soft grey and only the (disabled) Sign button is green", async () => {
+  test("S17 with something to fix: Fix it is soft grey and only Check my report is green", async () => {
     serve("launch", { check: failedCheck() });
     renderAt(`/cases/${CASE_A}/final-check`);
     const fix = await screen.findByRole("link", { name: M["report.check.fix"]! });
     expect(fix).toHaveClass("av-button--secondary");
     expect(primaries()).toHaveLength(1);
-    expect(primaries()[0]).toBeDisabled();
+    expect(primaries()[0]).toHaveTextContent(M["report.check.run"]!);
   });
 
   test("S17 clean: only Sign and send", async () => {
     serve("launch", { check: finalCheck() });
     renderAt(`/cases/${CASE_A}/final-check`);
-    await screen.findByRole("link", { name: M["report.check.sign"]! });
+    await screen.findByRole("button", { name: /^Sign and send to the / });
     expect(primaries()).toHaveLength(1);
   });
 

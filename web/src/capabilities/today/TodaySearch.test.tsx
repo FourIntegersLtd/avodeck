@@ -61,7 +61,8 @@ test("typing in the search box sends q to the server after a short pause", async
   await waitFor(() => expect(asked.some((q) => q.get("q") === "zz")).toBe(true));
   expect(asked.filter((q) => q.get("q") === "z")).toHaveLength(0); // debounced: no request per key
   expect(await screen.findByRole("link", { name: /Zz found/ })).toBeInTheDocument();
-  expect(screen.getByText("1 open · 3 closed")).toBeInTheDocument();
+  // U-061: a search narrows the rows, not the counts.
+  expect(screen.getByText("16 open · 3 closed")).toBeInTheDocument();
   expect(router.state.location.search).toContain("q=zz");
 });
 

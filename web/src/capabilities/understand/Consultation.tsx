@@ -10,7 +10,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, DictationBox, Dialog, LinkButton, LoadError, Loading, Notice, PageRef, PageViewer, QChip, SectionIcon, SegmentedControl, StatusBadge, Updating, useBusy } from "../../foundation/ui";
 import { Comments } from "./Comments";
-import { GuidanceChanged, longDate, NotCheckedTag, statusOf, TextArea, useCan, useKindWord, useNotChecked } from "./shared";
+import { GuidanceChanged, longDate, NotCheckedTag, statusOf, TextArea, useArrivalUnknownWords, useCan, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
 import { w } from "./words";
 import { groupByPage, splitByVisitPage } from "./consultationEntries";
 import { pageImage } from "../../foundation/lib/pageImageCache";
@@ -31,6 +31,7 @@ function StateDot({ entry }: { entry: Entry }) {
 
 function EntryRow({ entry, variant, onChange }: { entry: Entry; variant: EntryVariant; onChange?: (e: Entry) => void }) {
   const word = useKindWord();
+  const pageGuess = usePageGuessWords();
   const notChecked = useNotChecked()(entry);
   return (
     <li className="av-understand-entry av-understand-entry--compact">
@@ -44,7 +45,7 @@ function EntryRow({ entry, variant, onChange }: { entry: Entry; variant: EntryVa
         </span>
         <div className="av-understand-entry__meta">
           {variant === "known" && entry.available_at && <span className="av-muted">{w("consultation.arrived", { date: longDate(entry.available_at) })}</span>}
-          {entry.availability_basis === "software_label" && <span className="av-muted">{w("availability.software_label")}</span>}
+          {entry.availability_basis === "software_label" && <span className="av-muted">{pageGuess(entry.kind)}</span>}
           <span className="av-visually-hidden">{statusOf(entry.status) === "checked" ? t("ui.status.checked") : t("ui.status.please_check")}</span>
           {notChecked && <NotCheckedTag />}
           {entry.has_finding && <StatusBadge status="look" />}
@@ -287,6 +288,7 @@ function LaterNotes({ caseId, factId }: { caseId: string; factId: string }) {
 export function Consultation() {
   const { caseId = "", factId = "" } = useParams();
   const word = useKindWord();
+  const arrivalUnknown = useArrivalUnknownWords();
   const [changing, setChanging] = useState<Entry | null>(null);
   const [on, setOn] = useState<string | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
@@ -323,6 +325,7 @@ export function Consultation() {
   const updating = found.loading;
   const day = c.entry.event_date ?? c.entry.available_at;
   const change = can("availability.override") ? setChanging : undefined;
+  const namedBy = c.named_by_numbers;
   const pick = (value: string) => {
     setTyped(value);
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) setOn(value);
@@ -343,7 +346,9 @@ export function Consultation() {
               ))}
             </div>
           ) : (
-            <p className="av-muted">{w("timeline.not_linked")}</p>
+            <p className="av-muted">
+              {namedBy.length ? w("timeline.named_by", { count: namedBy.length, questions: namedBy.map((n) => t("ui.qchip", { n })).join(", ") }) : w("timeline.not_linked")}
+            </p>
           )}
         </div>
         <div className="av-understand-asseen">
@@ -373,7 +378,7 @@ export function Consultation() {
           <section aria-labelledby="consult-seen" className="av-card av-stack av-understand-card">
             <SectionIcon glyph="person" />
             <h2 id="consult-seen">{c.seen_title ?? w("consultation.seen")}</h2>
-            {c.visible.length === 0 ? <p className="av-muted">{w("consultation.seen_none")}</p> : <SeenEntries items={c.visible} visitPage={c.entry.page_no} onChange={change} />}
+            {c.visible.length === 0 ? <p className="av-muted">{c.unknown.length > 0 ? w("consultation.seen_unknown", { count: c.unknown.length }) : w("consultation.seen_none")}</p> : <SeenEntries items={c.visible} visitPage={c.entry.page_no} onChange={change} />}
             <details className="av-understand-later" open={!asSeen || undefined}>
               <summary>{w("consultation.later", { count: c.later_count })}</summary>
               {c.later.length === 0 ? (
@@ -389,7 +394,7 @@ export function Consultation() {
               <p className="av-muted">{w("consultation.unknown_hint")}</p>
               {c.unknown.length > 3 ? (
                 <details>
-                  <summary>{w("consultation.unknown_fold", { count: c.unknown.length })}</summary>
+                  <summary>{arrivalUnknown(c.unknown.length)}</summary>
                   <GroupedEntries items={c.unknown} visitPage={c.entry.page_no} variant="unknown" onChange={change} />
                 </details>
               ) : (

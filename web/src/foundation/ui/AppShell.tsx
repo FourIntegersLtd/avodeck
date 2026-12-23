@@ -110,7 +110,9 @@ export function AppShell({ children, name, support }: AppShellProps) {
   const nav: Array<readonly [string, string]> = support
     ? consolePath ? [["support", consolePath] as const] : []
     : [["today", "/today"], ...places];
-  const current = currentPlace(nav, useLocation());
+  const location = useLocation();
+  const { pathname } = location;
+  const current = currentPlace(nav, location);
   // A case screen has its own single bar (logo, case, steps, avatar) from the case frame.
   const inCase = useMatch("/cases/:caseId/*") !== null;
   // Always on for support staff, case screens too, so nobody mistakes this for an expert's account.
@@ -160,6 +162,8 @@ export function AppShell({ children, name, support }: AppShellProps) {
                 <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
                 <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
               </svg>
+              {/* The space keeps the word and the number apart for speech control, which matches what is on screen. */}
+              <span className="av-shell__bell-word">{t("app.nav.messages")}</span>{" "}
               {unread > 0 && (
                 <span className="av-shell__count" aria-hidden="true">
                   {unread > 99 ? "99+" : unread}
@@ -168,7 +172,7 @@ export function AppShell({ children, name, support }: AppShellProps) {
             </Link>
             )}
             {help && (
-              <Link to={help} className="av-shell__help">
+              <Link to={help} className="av-shell__help" aria-current={pathname.startsWith(help) ? "page" : undefined}>
                 {t("app.nav.help")}
               </Link>
             )}

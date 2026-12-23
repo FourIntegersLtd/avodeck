@@ -72,7 +72,7 @@ test("a role: keep the saved version drops mine and shows the saved one", async 
   const { user } = renderAt("/profile");
   const roles = await screen.findByRole("region", { name: "Where you've practised" });
   await user.click(within(roles).getByRole("button", { name: "Edit Partner" }));
-  const title = within(roles).getByLabelText("Role");
+  const title = within(roles).getByLabelText("Your role");
   await user.clear(title);
   await user.type(title, "Senior partner");
   await user.click(within(roles).getByRole("button", { name: "Save this role" }));
@@ -99,7 +99,7 @@ test("a role: keep mine sends it again with the latest version", async () => {
   const { user } = renderAt("/profile");
   const roles = await screen.findByRole("region", { name: "Where you've practised" });
   await user.click(within(roles).getByRole("button", { name: "Edit Partner" }));
-  const title = within(roles).getByLabelText("Role");
+  const title = within(roles).getByLabelText("Your role");
   await user.clear(title);
   await user.type(title, "Senior partner");
   await user.click(within(roles).getByRole("button", { name: "Save this role" }));
@@ -154,7 +154,7 @@ test("a question's wording: the choice shows both and keep mine sends the latest
   const { user } = renderAt(`/cases/${CASE_A}/questions`);
   const card = await screen.findByRole("article", { name: "Question 1" });
   await user.click(within(card).getByRole("button", { name: "Edit wording" }));
-  const box = within(card).getByLabelText("Your wording");
+  const box = within(card).getByLabelText("Write it in your own words");
   await user.clear(box);
   await user.type(box, "My wording");
   await user.click(within(card).getByRole("button", { name: "Save the wording" }));

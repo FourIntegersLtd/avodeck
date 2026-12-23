@@ -10,7 +10,7 @@ import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Callout, ChoicePills, Dialog, LoadError, Loading, Notice, SectionIcon, TextLink, useBusy } from "../../foundation/ui";
-import { Balance, NoteView, partyWords, TextArea } from "./shared";
+import { NoteView, TextArea } from "./shared";
 
 type Answer = { answer: "yes" | "no" | null; detail: string };
 
@@ -18,15 +18,14 @@ export function Conflicts() {
   const { caseId = "" } = useParams();
   const path = { params: { path: { case_id: caseId } } };
   const found = useResource(async () => {
-    const [state, pack] = await Promise.all([unwrap(api.GET("/v1/cases/{case_id}/conflicts", path)), unwrap(api.GET("/v1/cases/{case_id}/pack", path))]);
-    return { state, pack };
+    return unwrap(api.GET("/v1/cases/{case_id}/conflicts", path));
   }, [caseId]);
   if (found.error) return <div className="av-page"><LoadError onRetry={found.reload} /></div>;
   if (!found.data) return <div className="av-page"><Loading /></div>;
-  return <ConflictsView caseId={caseId} initial={found.data.state} pack={found.data.pack} />;
+  return <ConflictsView caseId={caseId} initial={found.data} />;
 }
 
-function ConflictsView({ caseId, initial, pack }: { caseId: string; initial: Schemas["Conflicts"]; pack: Schemas["CasePack"] }) {
+function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["Conflicts"] }) {
   const navigate = useNavigate();
   const stepUp = useStepUp();
   const path = { params: { path: { case_id: caseId } } };
@@ -116,7 +115,7 @@ function ConflictsView({ caseId, initial, pack }: { caseId: string; initial: Sch
       <div className="av-stack av-setup-heading">
         {job && <span className="av-setup-eyebrow">{t("setup.conflicts.eyebrow")}</span>}
         <h1>{t("setup.conflicts.title")}</h1>
-        <p className="av-muted av-setup-lead">{t("setup.conflicts.intro", { count: state.questions.length + (state.coverage_question ? 1 : 0) })}</p>
+        <p className="av-muted av-setup-lead">{t("setup.conflicts.intro", { count: state.questions.length })}</p>
         {state.other_cases.checked > 0 && (
           <p className="av-muted av-setup-lead">
             {state.other_cases.matches > 0
@@ -128,6 +127,14 @@ function ConflictsView({ caseId, initial, pack }: { caseId: string; initial: Sch
           </p>
         )}
       </div>
+      {job && (
+        <div className="av-stack">
+          <progress className="av-setup-progress" max={100} {...(job.pct != null ? { value: job.pct } : {})} aria-label={preparingText(job)} />
+          <TextLink className="av-setup-preparing" to={`/cases/${caseId}/preparing`}>
+            {preparingText(job)}
+          </TextLink>
+        </div>
+      )}
       {state.warnings.map((key) => (
         <Callout
           key={key}
@@ -180,13 +187,17 @@ function ConflictsView({ caseId, initial, pack }: { caseId: string; initial: Sch
             </div>
           );
         })}
-        {state.coverage_question && <CoverageRow question={state.coverage_question} status={state.coverage.status} />}
         {error && (
           <Notice tone="error">
             <p>{error}</p>
           </Notice>
         )}
       </section>
+      {state.coverage_question && (
+        <div className="av-card">
+          <CoverageRow question={state.coverage_question} status={state.coverage.status} />
+        </div>
+      )}
       {state.paragraph && (
         <section aria-labelledby="setup-conflict-paragraph" className="av-card av-stack">
           <SectionIcon glyph="page" />
@@ -194,24 +205,16 @@ function ConflictsView({ caseId, initial, pack }: { caseId: string; initial: Sch
           <p className="av-setup-quote">{state.paragraph}</p>
         </section>
       )}
-      <Balance words={partyWords(pack)} />
       {note && <NoteView note={note} />}
       <div className="av-row av-row--spread av-setup-actions">
-        {job ? (
-          <TextLink className="av-setup-preparing" to={`/cases/${caseId}/preparing`}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 7v5l3 2" />
-            </svg>
-            {job.eta_seconds != null ? t("setup.conflicts.preparing", { count: Math.max(1, Math.ceil(job.eta_seconds / 60)) }) : t("setup.conflicts.preparing_unknown")}
-          </TextLink>
-        ) : (
-          <span />
-        )}
+        <span />
         {!withdrawn && state.declared_at && (
-          <Button variant="secondary" onClick={() => declare(false)}>
-            {t("setup.conflicts.declare_change")}
-          </Button>
+          <div>
+            <Button variant="secondary" onClick={() => declare(false)}>
+              {t("setup.conflicts.declare_change")}
+            </Button>
+            <p className="av-muted">{t("setup.conflicts.declare_change_help")}</p>
+          </div>
         )}
         {!withdrawn && !state.declared_at && (
           <Button arrow onClick={() => declare(true)}>
@@ -221,9 +224,10 @@ function ConflictsView({ caseId, initial, pack }: { caseId: string; initial: Sch
       </div>
       {!withdrawn && (
         <div>
-          <Button variant="quiet" busy={stepping.busy} onClick={() => setLeaving(true)}>
+          <Button variant="outline" className="av-setup-stepback" busy={stepping.busy} onClick={() => setLeaving(true)}>
             {t("setup.withdraw.open")}
           </Button>
+          <p className="av-muted">{t("setup.withdraw.open_help")}</p>
         </div>
       )}
       {leaving && (
@@ -251,6 +255,10 @@ function ConflictsView({ caseId, initial, pack }: { caseId: string; initial: Sch
     </div>
   );
 }
+
+/** How long the bundle still needs, in words. */
+const preparingText = (job: { eta_seconds: number | null }) =>
+  job.eta_seconds != null ? t("setup.conflicts.preparing", { count: Math.max(1, Math.ceil(job.eta_seconds / 60)) }) : t("setup.conflicts.preparing_unknown");
 
 /** The specialty's role-coverage question, answered from the profile rather than asked again. */
 function CoverageRow({ question, status }: { question: string; status: Schemas["Coverage"]["status"] }) {

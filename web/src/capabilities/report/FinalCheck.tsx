@@ -1,26 +1,39 @@
-// S17 Final check (docs/design/screens/S17-FinalCheck.dc.html): the score ring and what failed, with a way to fix
-// it; what passed with its counts; tone and expertise warnings as places in the report (never edits); and the
-// colleague spot-check behind one link.
+// S17 Final check (docs/design/screens/S17-FinalCheck.dc.html) with S18 on the same screen: "Check my report" builds
+// the report when it is out of date and checks it; the score ring and what failed, each with a way to the exact
+// place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
+// spot-check behind one link; and, once nothing fails, signing.
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { t } from "../../foundation/i18n";
+import { humanise, t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { kindWord } from "../../foundation/lib/packWords";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
-import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, Callout, LinkButton, LoadError, Loading, Notice, ProgressRing, SectionIcon, TextField } from "../../foundation/ui";
-import { longDate, useLocale, useSectionName, useWaiting } from "./shared";
+import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
+import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, ProgressRing, SectionIcon, TextField } from "../../foundation/ui";
+import { longDate, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { Acknowledge, AfterSigning, SignPanel } from "./SignSend";
 import { w } from "./words";
 
 type Check = Schemas["FinalCheckOut"];
 type Result = Schemas["CheckResult"];
 const WARNING_TYPES = ["uncited_fact", "loaded_language", "outside_expertise"] as const;
-const SHOWN = 8;
 const ERRORS = { not_built: "report.check.no_build" };
-// A page number on the reading screen opens that page; the reader asks for it as `page`, other screens as `item`.
-const fixParams = (fix: { screen: string; item: string }) => (fix.screen === "S09" && /^\d+$/.test(fix.item) ? { item: fix.item, page: fix.item } : { item: fix.item });
+type FixAt = { screen: string; item: string; sentence?: number | null };
+
+/** The exact place a "Fix it" opens: the question (and sentence) on the opinion screen, the section on the report,
+ * the page on the reading screen. Null when the fix is to check again, on this screen. */
+function fixPath(fix: FixAt, caseId: string): string | null {
+  if (fix.screen === "S16" && fix.item === "build") return null;
+  const params: Record<string, string> = fix.screen === "S09" && /^\d+$/.test(fix.item) ? { item: fix.item, page: fix.item } : { item: fix.item };
+  const path = screenPath(fix.screen, { caseId, params }) ?? `/cases/${caseId}`;
+  const query = new URLSearchParams();
+  if ((fix.screen === "S15" || fix.screen === "opinion") && fix.item) query.set("q", fix.item);
+  if (fix.sentence != null) query.set("sentence", String(fix.sentence));
+  if (fix.screen === "S16" && fix.item !== "page_limit" && fix.item !== "lint") query.set("item", fix.item);
+  return query.size && !path.includes("?") ? `${path}?${query}` : path;
+}
 
 /** A check's name: the pack's text, else the pack's word for a fact kind of that name, else the key in plain words. */
 function useResultName() {
@@ -61,11 +74,13 @@ function AlertIcon() {
 export function FinalCheck() {
   const { caseId = "" } = useParams();
   const found = useResource(() => latest(caseId), [caseId]);
-  const wait = useWaiting(found.reload, found.data?.id ?? null);
+  const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#FinalCheck:report" });
+  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#FinalCheck:pack" });
+  const wait = useWaiting(() => { found.reload(); report.reload(); }, found.data?.id ?? null);
   const nameOf = useResultName();
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<ErrorAction | null>(null);
-  const [all, setAll] = useState(false);
+  const [showPassed, setShowPassed] = useState(false);
   const [spotOpen, setSpotOpen] = useState(false);
   const locale = useLocale();
 
@@ -73,7 +88,7 @@ export function FinalCheck() {
     setError(null);
     setAction(null);
     try {
-      await unwrap(api.POST("/v1/cases/{case_id}/report/final-check", { params: { path: { case_id: caseId } } }));
+      await unwrap(api.POST("/v1/cases/{case_id}/report/final-check", { params: { path: { case_id: caseId }, query: { build: true } } }));
       wait.start();
     } catch (err) {
       setError(errorMessage(err, ERRORS));
@@ -81,15 +96,26 @@ export function FinalCheck() {
     }
   };
 
-  if (found.error) return <div className="av-page"><LoadError onRetry={found.reload} /></div>;
-  if (found.loading && found.data === undefined) return <div className="av-page"><Loading /></div>;
+  const problem = found.error || report.error || pack.error;
+  if (problem) return <div className="av-page"><LoadError onRetry={() => { found.reload(); report.reload(); pack.reload(); }} /></div>;
+  if (found.data === undefined || report.data === undefined || !pack.data) return <div className="av-page"><Loading /></div>;
+  const version = report.data?.version ?? null;
+  if (version && version.status !== "draft") return <AfterSigning caseId={caseId} version={version} onChanged={report.reload} />;
   const check = found.data ?? null;
+  const { declarations } = pack.data;
   const failed = check?.failed ?? [];
   const notRun = check?.not_run ?? [];
   const passed = check?.passed_checks ?? [];
   const warned = check?.warned ?? [];
-  const ready = !!check?.ready;
-  const title = (check?.failed_count ?? 0) > 0 ? w("check.title_fix", { count: check?.failed_count }) : ready ? w("check.title_ok") : w("check.title");
+  const ready = !!check?.ready && !!version;
+  // The ring, the title and the lists below all count this one run's results.
+  const parts = [
+    failed.length > 0 ? w("check.sum.fix", { count: failed.length }) : null,
+    w("check.sum.passed", { count: passed.length }),
+    notRun.length > 0 ? w("check.sum.not_run", { count: notRun.length }) : null,
+    warned.length > 0 ? w("check.sum.warned", { count: warned.length }) : null,
+  ].filter(Boolean).join(", ");
+  const title = ready ? w("sign.title_ready") : failed.length > 0 ? w("check.title_result", { result: parts }) : w("check.title");
 
   return (
     <div className="av-page rp-page rp-page--narrow">
@@ -104,7 +130,8 @@ export function FinalCheck() {
         )}
         <div>
           <h1 className="rp-title">{title}</h1>
-          <p className="rp-lead">{w("check.intro")}</p>
+          {check && failed.length === 0 && <p className="rp-lead">{parts}</p>}
+          <p className="rp-lead">{check ? w("check.intro") : w("check.intro_before")}</p>
         </div>
       </div>
       {error && <Notice tone="error"><p>{error}</p>{action && <LinkButton to={action.to}>{action.label}</LinkButton>}</Notice>}
@@ -115,9 +142,13 @@ export function FinalCheck() {
 
       {(failed.length > 0 || notRun.length > 0) && (
         <ul className="rp-fixes">
-          {failed.map((r) => (
-            <Failed key={r.key} caseId={caseId} result={r} />
-          ))}
+          {failed.map((r) =>
+            r.key === "required_contents_present" && report.data ? (
+              <Contents key={r.key} caseId={caseId} result={r} items={report.data.checklist.items} />
+            ) : (
+              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
+            ),
+          )}
           {notRun.map((r) => (
             <li key={r.key} aria-label={nameOf(r)}>
               <Callout title={nameOf(r)} icon={<AlertIcon />}>
@@ -127,21 +158,23 @@ export function FinalCheck() {
           ))}
         </ul>
       )}
-      {check && passed.length > 0 && (
-        <ul className="rp-passed" aria-label={w("check.passed")}>
-          {(all ? passed : passed.slice(0, SHOWN)).map((r, i, shown) => (
-            <li key={r.key} aria-label={nameOf(r)} className="rp-passed__row">
-              <svg className="rp-tick" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M5 12.5l4.5 4.5L19 7.5" />
-              </svg>
-              <span className="rp-passed__name">{nameOf(r)}</span>
-              {counted(r, locale) && <span className="av-mono rp-passed__count">{counted(r, locale)}</span>}
-              {!all && passed.length > SHOWN && i === shown.length - 1 && (
-                <button type="button" className="av-text-link rp-linkbtn" onClick={() => setAll(true)}>{w("check.see_all", { count: passed.length })}</button>
-              )}
-            </li>
-          ))}
-        </ul>
+      {passed.length > 0 && (
+        <div>
+          <button type="button" className="av-text-link rp-linkbtn" aria-expanded={showPassed} onClick={() => setShowPassed(!showPassed)}>{w("check.see_passed")}</button>
+          {showPassed && (
+            <ul className="rp-passed" aria-label={w("check.passed")}>
+              {passed.map((r) => (
+                <li key={r.key} aria-label={nameOf(r)} className="rp-passed__row">
+                  <svg className="rp-tick" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 12.5l4.5 4.5L19 7.5" />
+                  </svg>
+                  <span className="rp-passed__name">{nameOf(r)}</span>
+                  {counted(r, locale) && <span className="av-mono rp-passed__count">{counted(r, locale)}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {warned.length > 0 && (
         <section className="rp-warned" aria-labelledby="warned-title">
@@ -149,7 +182,7 @@ export function FinalCheck() {
           <p className="av-muted">{w("check.warned_intro")}</p>
           <ul className="rp-fixes">
             {warned.map((r) => (
-              <Failed key={r.key} caseId={caseId} result={r} />
+              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
             ))}
           </ul>
         </section>
@@ -158,22 +191,21 @@ export function FinalCheck() {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
+      {ready && version && <SignPanel caseId={caseId} version={version} declarations={declarations} onDone={report.reload} />}
+
       {spotOpen && <SpotCheck caseId={caseId} />}
 
       <div className="rp-bar">
         <div className="rp-bar__actions">
           <button type="button" className="av-text-link rp-linkbtn" aria-expanded={spotOpen} onClick={() => setSpotOpen(!spotOpen)}>{w("check.spot")}</button>
-          {check && <Button variant="link" className="av-text-link rp-linkbtn" onClick={() => run()} disabled={wait.waiting}>{w("check.run_again")}</Button>}
         </div>
         <div className="rp-bar__actions">
-          {!check ? (
-            <Button onClick={() => run()} disabled={wait.waiting}>{w("check.run")}</Button>
-          ) : ready ? (
-            <LinkButton arrow to={`/cases/${caseId}/sign`}>{w("check.sign")}</LinkButton>
+          {ready ? (
+            <Button variant="link" className="av-text-link rp-linkbtn" onClick={() => run()} disabled={wait.waiting}>{w("check.run")}</Button>
           ) : (
             <>
               {failed.length > 0 && <span className="av-muted">{w("check.fix_first", { count: failed.length })}</span>}
-              <Button disabled>{w("check.sign")}</Button>
+              <Button onClick={() => run()} disabled={wait.waiting}>{w("check.run")}</Button>
             </>
           )}
         </div>
@@ -182,15 +214,46 @@ export function FinalCheck() {
   );
 }
 
-function Failed({ caseId, result }: { caseId: string; result: Result }) {
+/** "Your report has every part the court asks for": the expert ticks the parts it covers, here (U-065). */
+function Contents({ caseId, result, items }: { caseId: string; result: Result; items: Schemas["ReportOut"]["checklist"]["items"] }) {
+  const nameOf = useResultName();
+  const settings = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } } })), [caseId]);
+  const [saved, setSaved] = useState<{ addressed: string[]; version: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const at = saved ?? settings.data ?? null;
+  const toggle = async (key: string, on: boolean) => {
+    if (!at) return;
+    setError(null);
+    try {
+      const addressed = on ? [...at.addressed, key] : at.addressed.filter((k) => k !== key);
+      setSaved(await unwrap(api.PATCH("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } }, body: { addressed }, headers: ifMatch(versionTag(at.version)) })));
+    } catch (err) {
+      setError(errorMessage(err, ERRORS));
+    }
+  };
+  return (
+    <li aria-label={nameOf(result)}>
+      <Callout title={nameOf(result)} icon={<AlertIcon />}>
+        <p>{w("check.contents_intro")}</p>
+        {error && <Notice tone="error"><p>{error}</p></Notice>}
+        {at && items.map((entry) => (
+          <Checkbox key={entry.key} label={entry.text ?? humanise(entry.key)} checked={at.addressed.includes(entry.key)} onChange={(e) => toggle(entry.key, e.target.checked)} />
+        ))}
+      </Callout>
+    </li>
+  );
+}
+
+function Failed({ caseId, result, declarations }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"] }) {
   const nameOf = useResultName();
   const fix = result.fixes[0] ?? result.fix;
-  const to = fix ? (screenPath(fix.screen, { caseId, params: fixParams(fix) }) ?? `/cases/${caseId}`) : null;
+  const to = fix ? fixPath(fix, caseId) : null;
   return (
     <li aria-label={nameOf(result)}>
       <Callout title={nameOf(result)} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
         {explanation(result) && <p>{explanation(result)}</p>}
         {result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
+        {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} declarations={declarations} />}
       </Callout>
     </li>
   );

@@ -11,8 +11,8 @@ import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, Callout, LinkButton, LoadError, Loading, Notice, PageRef, SectionIcon, TextField } from "../../foundation/ui";
-import { longDate, num, partyWord, printBlob, saveBlob, tag, trialRef, vocab } from "./data";
-import { TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
+import { longDate, num, partyWord, printBlob, saveBlob, tag, trialRef, vocab, } from "./data";
+import { ServeFirst, TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
 import { forgetCopy, hasCopy, PIN_PATTERN, saveCopy } from "./offline";
 import { w, wn, type TrialKey } from "./words";
 
@@ -43,6 +43,7 @@ function Pack({ frame }: { frame: Frame }) {
   const caseLabel = preview.data?.case_label;
   const totalPages = preview.data?.total_pages ?? 0;
   const made = latest.data?.pack;
+  const served = latest.data?.served;
   return (
     <TrialPage width="s24">
       <div className="av-trial-head__text">
@@ -51,13 +52,17 @@ function Pack({ frame }: { frame: Frame }) {
           <p className="av-trial-lead">{[w("pack.lead"), made && w("pack.built", { date: longDate(made.created_at, frame.locale) })].filter(Boolean).join(" ")}</p>
         </TrialTitle>
       </div>
-      <Contents
-        frame={frame}
-        latest={latest}
-        pages={preview.data?.sections ?? []}
-        onChanged={preview.reload}
-        preview={sheets.length > 0 ? <Preview frame={frame} sheets={sheets} bundleName={vocab(frame.pack, "court_bundle")} caseLabel={caseLabel} totalPages={totalPages} /> : null}
-      />
+      {served === false ? (
+        <ServeFirst frame={frame} text={w("pack.error.not_served")} />
+      ) : (
+        <Contents
+          frame={frame}
+          latest={latest}
+          pages={preview.data?.sections ?? []}
+          onChanged={preview.reload}
+          preview={sheets.length > 0 ? <Preview frame={frame} sheets={sheets} bundleName={vocab(frame.pack, "court_bundle")} caseLabel={caseLabel} totalPages={totalPages} /> : null}
+        />
+      )}
     </TrialPage>
   );
 }
@@ -297,7 +302,6 @@ function Contents({ frame, latest, pages, onChanged, preview }: { frame: Frame; 
   );
   return (
     <>
-      {message && <Notice tone={message.tone}><p>{message.text}</p></Notice>}
       <div className="av-trial-split">
         <div className="av-stack">
           <section aria-labelledby="trial-what-goes-in" className="av-card av-trial-checklist">
@@ -327,6 +331,7 @@ function Contents({ frame, latest, pages, onChanged, preview }: { frame: Frame; 
         </Callout>
       )}
       {job && <Notice><p>{w(outcome === "slow" ? "pack.slow" : "pack.building")}</p></Notice>}
+      {message && <Notice tone={message.tone}><p>{message.text}</p></Notice>}
 
       <div className="av-trial-bar">
         <p className="av-trial-muted av-trial-bar__summary">

@@ -92,6 +92,9 @@ test("the case can be put on hold, and taken off again", async () => {
   const { user } = renderAt(url);
   expect(await screen.findByText("Has the case been paused, or are you stepping away?")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Put on hold" }));
+  expect(sent).toHaveLength(0);
+  const ask = await screen.findByRole("dialog", { name: "Put on hold" });
+  await user.click(within(ask).getByRole("button", { name: "Put on hold" }));
   await waitFor(() => expect(sent[0]).toMatchObject({ method: "POST", path: `/v1/cases/${CASE_A}/hold` }));
 });
 

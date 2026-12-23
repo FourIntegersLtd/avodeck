@@ -45,9 +45,11 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import re
 import uuid
 from typing import Annotated
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Request, Response
 
@@ -56,6 +58,7 @@ from app.core.ai import pii
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.config import cost_guard
 from app.core.contracts import record_entries
+from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
@@ -446,6 +449,17 @@ async def bundle_summary(
         failed_pages=failed,
         retrying=failed > 0 and await record_entries.entries_status(conn, case_id) == "preparing",
         retry=_retry_progress(await repo.retry_progress(conn, case_id, cost_guard())),
+        unread_pages=await repo.unread_page_numbers(conn, case_id),
+        processing=await _processing_open(conn, case_id),
+    )
+
+
+async def _processing_open(conn: DbConn, case_id: uuid.UUID) -> bool:
+    job = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
+    if job is None:
+        return False
+    return job["status"] in ("queued", "running") or (
+        job["status"] == "paused" and job["error_code"] in RESUMABLE_PAUSES
     )
 
 
@@ -564,18 +578,27 @@ async def draft_request(
         words = await crypto.decrypt(
             conn, case_id, item.description, purpose=paths.missing_description_purpose(item.id)
         )
-        lines.append(f"- {await clean(words.decode())} ({item.citing_page_no})")
+        lines.append(f"- {await clean(words.decode())} ({pack.page_reference(item.citing_page_no)})")
     unreadable = await repo.clearer_copy_pages(conn, case_id)
     unopened = await repo.unopened_documents(conn, case_id)
     foreign = await repo.foreign_pages(conn, case_id, pack.language)
-    label, expert = await repo.request_wording_facts(conn, case_id)
+    # Their own reference and name, never the case's private label (screen 08b). Two parties instructing
+    # together are greeted by the pack's word for them.
+    parties = await instructing_party_contacts(conn, case_id)
+    reference = next((p.reference.strip() for p in parties if p.reference and p.reference.strip()), "")
+    greeting = {"greeting": await clean(parties[0].name)} if len(parties) == 1 else {}
     wording = pack.instructing_party_request(
-        case_reference=await clean(label),
+        case_reference=await clean(reference) if reference else "",
         missing_items="\n".join(lines) or "-",
-        clearer_copies="\n".join([*(f"- {n}" for _, n in unreadable), *[f"- {await clean(f)}" for _, f in unopened]])
+        clearer_copies="\n".join(
+            [*(f"- {pack.page_reference(n)}" for _, n in unreadable), *[f"- {await clean(f)}" for _, f in unopened]]
+        )
         or "-",
-        expert_name=expert,
+        expert_name=await repo.named_expert_name(conn, case_id),
+        **greeting,
     )
+    if not reference:
+        wording = _without_reference(wording)
     notes = []
     set_aside = [q.page_no for q in await repo.quarantines(conn, case_id) if q.status == "confirmed"]
     if set_aside:
@@ -585,8 +608,10 @@ async def draft_request(
     days = pack.request_extension_days()
     due = await repo.case_due_date(conn, case_id)
     extension = None
-    if days is not None and due is not None:
-        extension = RequestExtension(days=days, due_date=due, after_date=due - dt.timedelta(days=days))
+    today = dt.datetime.now(ZoneInfo(pack.timezone)).date()
+    if days is not None and due is not None and due >= today:  # an overdue report has no date left to protect
+        after = max(due - dt.timedelta(days=days), today)
+        extension = RequestExtension(days=days, due_date=due, after_date=after)
         if body.extension:
             notes.append(pack.extension_request(days=str(days)))
     # The notes sit just before the template's last paragraph (its sign-off).
@@ -606,6 +631,14 @@ async def draft_request(
         translation_page_nos=[n for _, n, _ in foreign],
         extension=extension,
     )
+
+
+def _without_reference(wording: dict[str, str]) -> dict[str, str]:
+    """Tidies the gap the pack's template leaves when they have given no reference: empty brackets,
+    doubled spaces and a subject ending in its separator."""
+    tidied = {k: re.sub(r"(?<=\S) {2,}", " ", re.sub(r" ?\(\)", "", v)) for k, v in wording.items()}
+    tidied["subject"] = tidied["subject"].rstrip(" :-")
+    return tidied
 
 
 def _mailto(to: str | None, subject: str, body: str) -> str:
@@ -680,7 +713,11 @@ async def start_processing(
     conn: DbConn,
 ) -> JobQueued:
     """Processes whatever is not done yet: finished pages are never read again. A bundle job already queued,
-    running or paused to resume is returned instead of queueing another (BG-08)."""
+    running or paused to resume is returned instead of queueing another (BG-08). A case with no records file is
+    refused, and a draft moves to `processing` (state-machines.md, Case)."""
+    if not await repo.has_records_file(conn, case_id):
+        raise ApiError("invalid", "Add the records before preparing the bundle.", 422, fields=["records"])
+    await repo.begin_processing(conn, case_id)
     live = await repo.live_bundle_job(conn, case_id, sorted(RESUMABLE_PAUSES))
     if live is not None:
         return JobQueued(job_id=live)

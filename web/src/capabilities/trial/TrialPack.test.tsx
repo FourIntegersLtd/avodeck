@@ -53,11 +53,11 @@ test("saving what goes in sends the sections with the settings' version", async 
 });
 
 test("making the pack waits for the job, then shows the new pack", async () => {
-  const { sent, record } = servePack("launch", { latest: { pack: null, settings: settingsOut() } });
+  const { sent, record } = servePack("launch", { latest: { pack: null, settings: settingsOut(), served: true } });
   let done = false;
   server.use(
     http.post("/v1/cases/:caseId/trial-pack", async ({ request }) => (await record(request), json({ job_id: "a9999999-9999-4999-8999-999999999991" }, 202))),
-    http.get("/v1/cases/:caseId/trial-pack/latest", () => json({ pack: done ? packOut({ page_count: 61 }) : null, settings: settingsOut() })),
+    http.get("/v1/cases/:caseId/trial-pack/latest", () => json({ pack: done ? packOut({ page_count: 61 }) : null, settings: settingsOut(), served: true })),
   );
   const { user } = renderAt(url);
   await user.click(await screen.findByRole("button", { name: k("pack.build") }));
@@ -76,7 +76,7 @@ const shortenWait = (ms: number) =>
   vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, delay?: number, ...rest: unknown[]) => realSetTimeout(fn, delay === ms ? 20 : delay, ...rest)) as typeof setTimeout);
 
 test("a build still running when the time is up says it is slow, keeps waiting, and does not invite a second one", async () => {
-  servePack("launch", { latest: { pack: null, settings: settingsOut() } });
+  servePack("launch", { latest: { pack: null, settings: settingsOut(), served: true } });
   server.use(
     http.post("/v1/cases/:caseId/trial-pack", () => json({ job_id: PACK_JOB }, 202)),
     http.get(`/v1/jobs/${PACK_JOB}`, () => json({ id: PACK_JOB, case_id: CASE, kind: "build_trial_pack", status: "running", step: null, pct: null, eta_seconds: null, error_code: null, created_at: "", started_at: null, finished_at: null })),
@@ -98,7 +98,7 @@ test("a build still running when the time is up says it is slow, keeps waiting, 
 });
 
 test("a cancelled build says it failed and lets the pack be made again", async () => {
-  servePack("launch", { latest: { pack: null, settings: settingsOut() } });
+  servePack("launch", { latest: { pack: null, settings: settingsOut(), served: true } });
   server.use(http.post("/v1/cases/:caseId/trial-pack", () => json({ job_id: PACK_JOB }, 202)));
   const { user } = renderAt(url);
   await user.click(await screen.findByRole("button", { name: k("pack.build") }));
@@ -112,11 +112,11 @@ test("a cancelled build says it failed and lets the pack be made again", async (
 });
 
 test("a pack finished while the page was not listening is found with one question", async () => {
-  servePack("launch", { latest: { pack: null, settings: settingsOut() } });
+  servePack("launch", { latest: { pack: null, settings: settingsOut(), served: true } });
   let done = false;
   server.use(
     http.post("/v1/cases/:caseId/trial-pack", () => json({ job_id: PACK_JOB }, 202)),
-    http.get("/v1/cases/:caseId/trial-pack/latest", () => json({ pack: done ? packOut({ page_count: 61 }) : null, settings: settingsOut() })),
+    http.get("/v1/cases/:caseId/trial-pack/latest", () => json({ pack: done ? packOut({ page_count: 61 }) : null, settings: settingsOut(), served: true })),
     http.get(`/v1/jobs/${PACK_JOB}`, () => {
       done = true;
       return json({ id: PACK_JOB, case_id: CASE, kind: "build_trial_pack", status: "done", step: null, pct: null, eta_seconds: null, error_code: null, created_at: "", started_at: null, finished_at: null });
@@ -130,13 +130,13 @@ test("a pack finished while the page was not listening is found with one questio
 });
 
 test("a pack made before the court bundle changed says it needs rebuilding", async () => {
-  servePack("launch", { latest: { pack: packOut({ stale: true, stale_reason: "court_bundle_superseded" }), settings: settingsOut() } });
+  servePack("launch", { latest: { pack: packOut({ stale: true, stale_reason: "court_bundle_superseded" }), settings: settingsOut(), served: true } });
   renderAt(url);
   expect(await screen.findByText(k("pack.stale"))).toBeInTheDocument();
 });
 
 test.each(["hearing_adjourned", "hearing_changed", "new_pages", "new_served_version"])("a pack made before %s says why it needs rebuilding", async (reason) => {
-  servePack("launch", { latest: { pack: packOut({ stale: true, stale_reason: reason }), settings: settingsOut() } });
+  servePack("launch", { latest: { pack: packOut({ stale: true, stale_reason: reason }), settings: settingsOut(), served: true } });
   renderAt(url);
   expect(await screen.findByText(k("pack.stale"))).toBeInTheDocument();
   expect(screen.getByText(k(`pack.stale_reason.${reason}`))).toBeInTheDocument();
@@ -163,7 +163,7 @@ test("a current copy shows no warning", async () => {
 });
 
 test("a case not yet served cannot have a pack", async () => {
-  servePack("launch", { latest: { pack: null, settings: settingsOut() } });
+  servePack("launch", { latest: { pack: null, settings: settingsOut(), served: true } });
   server.use(http.post("/v1/cases/:caseId/trial-pack", () => apiError(409, "not_served")));
   const { user } = renderAt(url);
   await user.click(await screen.findByRole("button", { name: k("pack.build") }));
@@ -406,7 +406,7 @@ describe("the bar at the bottom", () => {
   });
 
   test("a pack that needs rebuilding offers to make it again inside the amber notice", async () => {
-    servePack("launch", { latest: { pack: packOut({ stale: true, stale_reason: "court_bundle_superseded" }), settings: settingsOut() } });
+    servePack("launch", { latest: { pack: packOut({ stale: true, stale_reason: "court_bundle_superseded" }), settings: settingsOut(), served: true } });
     renderAt(url);
     const notice = await screen.findByRole("alert");
     expect(within(notice).getByText(k("pack.stale"))).toBeInTheDocument();

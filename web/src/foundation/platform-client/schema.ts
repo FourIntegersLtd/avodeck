@@ -1257,6 +1257,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/facts/{fact_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Check
+         * @description Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact.
+         */
+        post: operations["undo_check_v1_cases__case_id__facts__fact_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/facts/{fact_id}/verify": {
         parameters: {
             query?: never;
@@ -2500,6 +2520,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/pages/{page_no}/facts/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Set
+         * @description "These are all right" (decision 0041): every named suggestion, each checked as if pressed one by one.
+         *
+         *     Anything wrong with any one of them raises, so the request's transaction keeps none of it.
+         */
+        post: operations["check_set_v1_cases__case_id__pages__page_no__facts_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/pages/{page_no}/image": {
         parameters: {
             query?: never;
@@ -2687,6 +2729,30 @@ export interface paths {
         patch: operations["update_party_v1_cases__case_id__parties__party_id__patch"];
         trace?: never;
     };
+    "/v1/cases/{case_id}/points/from-fact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Point From Fact
+         * @description U-049: link a checked fact to a question and place it on a side, in one transaction.
+         *
+         *     Both ids are looked up in this case (under the person's row-level security) before anything is written, and
+         *     every one that is not there is named, so another case's id answers like a made-up one. A fact of this case
+         *     that is not checked answers `not_checked`.
+         */
+        post: operations["point_from_fact_v1_cases__case_id__points_from_fact_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/points/{point_id}": {
         parameters: {
             query?: never;
@@ -2702,7 +2768,7 @@ export interface paths {
         head?: never;
         /**
          * Change Point
-         * @description Move a point to another side, accept it, or remove it with a reason.
+         * @description Move a point to another side, accept it (its fact must be checked), or remove it with a reason.
          */
         patch: operations["change_point_v1_cases__case_id__points__point_id__patch"];
         trace?: never;
@@ -2759,7 +2825,8 @@ export interface paths {
         /**
          * Start Processing
          * @description Processes whatever is not done yet: finished pages are never read again. A bundle job already queued,
-         *     running or paused to resume is returned instead of queueing another (BG-08).
+         *     running or paused to resume is returned instead of queueing another (BG-08). A case with no records file is
+         *     refused, and a draft moves to `processing` (state-machines.md, Case).
          */
         post: operations["start_processing_v1_cases__case_id__process_post"];
         delete?: never;
@@ -3237,7 +3304,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run Final Check */
+        /**
+         * Run Final Check
+         * @description `?build=true` ("Check my report"): the same job builds the report first, then checks it.
+         */
         post: operations["run_final_check_v1_cases__case_id__report_final_check_post"];
         delete?: never;
         options?: never;
@@ -6077,6 +6147,11 @@ export interface components {
             /** Pages */
             pages: number;
             /**
+             * Processing
+             * @default false
+             */
+            processing: boolean;
+            /**
              * Quarantine Confirmed
              * @default []
              */
@@ -6132,6 +6207,11 @@ export interface components {
              * @default []
              */
             unopened_documents: components["schemas"]["Document"][];
+            /**
+             * Unread Pages
+             * @default []
+             */
+            unread_pages: number[];
             /** Unreadable */
             unreadable: number;
             /** Versions */
@@ -6160,10 +6240,22 @@ export interface components {
             /** Versions */
             versions: components["schemas"]["BundleVersion"][];
         };
+        /**
+         * CarryOn
+         * @description Where to carry on with a case: its pack step and that step's screen keys, in order. The web app opens
+         *     the first one registered inside the case.
+         */
+        CarryOn: {
+            /** Screens */
+            screens: string[];
+            /** Step */
+            step: string;
+        };
         /** Case */
         Case: {
             /** Allowed Actions */
             allowed_actions: string[];
+            carry_on?: components["schemas"]["CarryOn"] | null;
             /** Case Type */
             case_type: string;
             /** Court Track */
@@ -6175,6 +6267,11 @@ export interface components {
             created_at: string;
             /** Due Date */
             due_date: string | null;
+            /**
+             * Ever Served
+             * @default false
+             */
+            ever_served: boolean;
             /** Expert Role */
             expert_role: string;
             /**
@@ -6222,6 +6319,7 @@ export interface components {
         };
         /** CaseCard */
         CaseCard: {
+            carry_on?: components["schemas"]["CarryOn"] | null;
             /**
              * Case Id
              * Format: uuid
@@ -6235,6 +6333,11 @@ export interface components {
             jurisdiction: string;
             /** Label */
             label: string;
+            /**
+             * Late
+             * @default false
+             */
+            late: boolean;
             /** On Hold */
             on_hold: boolean;
             /**
@@ -6390,6 +6493,8 @@ export interface components {
         };
         /** CasePack */
         CasePack: {
+            /** Case Type Name */
+            case_type_name: string;
             /** Checks */
             checks: {
                 [key: string]: unknown;
@@ -6655,6 +6760,29 @@ export interface components {
             total?: number | null;
             /** Unit */
             unit?: string | null;
+        };
+        /**
+         * CheckSetIn
+         * @description One set of results, each fact named with the version the expert saw (decision 0041).
+         */
+        CheckSetIn: {
+            /** Facts */
+            facts: components["schemas"]["CheckSetItem"][];
+        };
+        /** CheckSetItem */
+        CheckSetItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+        };
+        /** CheckSetOut */
+        CheckSetOut: {
+            /** Facts */
+            facts: components["schemas"]["FactOut"][];
         };
         /** Checklist */
         Checklist: {
@@ -7195,6 +7323,11 @@ export interface components {
             later: components["schemas"]["Entry"][];
             /** Later Count */
             later_count: number;
+            /**
+             * Named By Numbers
+             * @default []
+             */
+            named_by_numbers: number[];
             /** Note */
             note: string | null;
             /**
@@ -7824,6 +7957,11 @@ export interface components {
             has_finding: boolean;
             /** Kind */
             kind: string;
+            /**
+             * Named By Question Ids
+             * @default []
+             */
+            named_by_question_ids: string[];
             /** Page No */
             page_no: number;
             /** Question Ids */
@@ -8005,6 +8143,12 @@ export interface components {
             related?: components["schemas"]["RelatedFact"][];
             /** Status */
             status: string;
+            /**
+             * Unsure Words
+             * @description The computer was not sure of a cited word.
+             * @default false
+             */
+            unsure_words: boolean;
             /** Value */
             value: string | null;
             /**
@@ -8181,6 +8325,8 @@ export interface components {
             item: string;
             /** Screen */
             screen: string;
+            /** Sentence */
+            sentence?: number | null;
         };
         /** FlagOut */
         FlagOut: {
@@ -9164,6 +9310,8 @@ export interface components {
         /** LatestOut */
         LatestOut: {
             pack: components["schemas"]["PackOut"] | null;
+            /** Served */
+            served: boolean;
             settings: components["schemas"]["TrialPackSettingsOut"];
         };
         /** LegalStatus */
@@ -9430,6 +9578,11 @@ export interface components {
              * Format: date
              */
             send_by: string;
+            /**
+             * Send Caption
+             * @default
+             */
+            send_caption: string;
             /** Send Rule Phrase */
             send_rule_phrase?: string | null;
             /** Send Rule Ref */
@@ -9509,6 +9662,11 @@ export interface components {
              * Format: date
              */
             send_by: string;
+            /**
+             * Send Caption
+             * @default
+             */
+            send_caption: string;
             /** Send Rule Phrase */
             send_rule_phrase?: string | null;
             /** Send Rule Ref */
@@ -9554,6 +9712,8 @@ export interface components {
         MeetingsOut: {
             /** Meetings */
             meetings: components["schemas"]["MeetingSummary"][];
+            /** Served */
+            served: boolean;
         };
         /** Member */
         Member: {
@@ -11177,6 +11337,21 @@ export interface components {
             /** Value */
             value: string | null;
         };
+        /** PointFromFact */
+        PointFromFact: {
+            /**
+             * Fact Id
+             * Format: uuid
+             */
+            fact_id: string;
+            /**
+             * Question Id
+             * Format: uuid
+             */
+            question_id: string;
+            /** Side */
+            side: string;
+        };
         /** PointOut */
         PointOut: {
             /** Dismissed Reason */
@@ -11216,6 +11391,11 @@ export interface components {
             relevant: components["schemas"]["RelevantOut"][];
             /** Sides */
             sides: components["schemas"]["Side"][];
+            /**
+             * Unlinked
+             * @default []
+             */
+            unlinked: components["schemas"]["PointFact"][];
             /** Unused */
             unused: components["schemas"]["PointFact"][];
         };
@@ -11343,6 +11523,13 @@ export interface components {
             /** Requeued */
             requeued: number;
         };
+        /** Profession */
+        Profession: {
+            /** Code */
+            code: string;
+            /** Registration Bodies */
+            registration_bodies: string[];
+        };
         /** Profile */
         Profile: {
             /** Currency */
@@ -11362,6 +11549,11 @@ export interface components {
             missing_steps: string[];
             /** Profession */
             profession: string | null;
+            /**
+             * Professions
+             * @description The professions to choose from, and who registers each (from the pack).
+             */
+            professions?: components["schemas"]["Profession"][];
             /** Registration Body */
             registration_body: string | null;
             /** Registration Number */
@@ -13873,6 +14065,10 @@ export interface components {
             stages: components["schemas"]["StageTime"][];
             /** Total Seconds */
             total_seconds: number;
+            /** Whole Case Fee */
+            whole_case_fee?: string | null;
+            /** Whole Case Hours */
+            whole_case_hours?: string | null;
         };
         /** Timeline */
         Timeline: {
@@ -13886,6 +14082,11 @@ export interface components {
              */
             chronology: components["schemas"]["ChronologyRef"][];
             counts?: components["schemas"]["TimelineCounts"] | null;
+            /**
+             * Doubtful
+             * @default []
+             */
+            doubtful: components["schemas"]["Event"][];
             /** Gaps */
             gaps?: components["schemas"]["Gap"][] | null;
             /**
@@ -13946,6 +14147,8 @@ export interface components {
             closed_count: number;
             /** Due This Month */
             due_this_month: number;
+            /** Last Case Id */
+            last_case_id?: string | null;
             /** Needs You */
             needs_you: components["schemas"]["NeedsYouItem"][];
             /** Open Count */
@@ -14100,6 +14303,11 @@ export interface components {
             unread_pages: number[];
             /** Waiting For */
             waiting_for?: ("pipeline" | "entries") | null;
+            /**
+             * Waiting Pages
+             * @default []
+             */
+            waiting_pages: number[];
         };
         /**
          * TranscriptOutline
@@ -14465,6 +14673,11 @@ export interface components {
              * @default []
              */
             suggested: components["schemas"]["SuggestedFact"][];
+            /**
+             * Unlinked
+             * @default []
+             */
+            unlinked: components["schemas"]["Chip"][];
             /** Views */
             views: components["schemas"]["OpinionView"][];
         };
@@ -18087,6 +18300,49 @@ export interface operations {
             };
         };
     };
+    undo_check_v1_cases__case_id__facts__fact_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
+            path: {
+                case_id: string;
+                fact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     verify_fact_v1_cases__case_id__facts__fact_id__verify_post: {
         parameters: {
             query?: never;
@@ -21597,6 +21853,51 @@ export interface operations {
             };
         };
     };
+    check_set_v1_cases__case_id__pages__page_no__facts_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                page_no: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckSetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckSetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     page_image_v1_cases__case_id__pages__page_no__image_get: {
         parameters: {
             query?: {
@@ -22130,6 +22431,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Party"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    point_from_fact_v1_cases__case_id__points_from_fact_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PointFromFact"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PointOut"];
                 };
             };
             /** @description Validation Error */
@@ -23646,7 +23991,9 @@ export interface operations {
     };
     run_final_check_v1_cases__case_id__report_final_check_post: {
         parameters: {
-            query?: never;
+            query?: {
+                build?: boolean;
+            };
             header?: never;
             path: {
                 case_id: string;

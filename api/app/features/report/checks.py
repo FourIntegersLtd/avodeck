@@ -106,8 +106,8 @@ def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
     return content if isinstance(content, dict) else {}
 
 
-def fix(screen: str, item: object) -> dict[str, str]:
-    return {"screen": screen, "item": str(item)}
+def fix(screen: str, item: object, sentence: int | None = None) -> dict[str, Any]:
+    return {"screen": screen, "item": str(item)} | ({} if sentence is None else {"sentence": sentence})
 
 
 @dataclass
@@ -515,8 +515,16 @@ def _paragraphs(text: str) -> list[str]:
 
 async def _dates_cited(i: Inputs, r: Result) -> Result:
     language = i.pack.language
+    # the sentence screen 15 has already marked, so "Fix it" can land on it
+    cur = await i.conn.execute(
+        "select o.question_id, min(l.sentence_index) from app.lint_issues l"
+        " join app.opinions o on o.id = l.opinion_id"
+        " where l.case_id = %s and l.status = 'open' and l.type = 'uncited_fact' group by o.question_id",
+        (i.case_id,),
+    )
+    marked: dict[uuid.UUID, int] = dict(await cur.fetchall())
     fixes = [
-        fix("S15", o.question_id)
+        fix("S15", o.question_id, marked.get(o.question_id))
         for o in i.opinions
         for p in _paragraphs(o.body)
         if mentions_date(p, language) and not markers(p)

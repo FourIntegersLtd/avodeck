@@ -102,7 +102,7 @@ test("the last card names Account and security and carries the balance behind a 
   renderAt("/profile");
   expect(await screen.findByRole("heading", { name: "This profile goes with you" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Account and security" })).toHaveAttribute("href", "/account");
-  expect(screen.queryByRole("region", { name: "Your balance over the last 12 months" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Who you acted for in the last 12 months" })).toBeNull();
 });
 
 test("the signature is a one-line bar until you open it, and the role rows read Edit", async () => {

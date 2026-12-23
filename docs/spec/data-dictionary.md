@@ -539,7 +539,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | person_id | Who checked it; empty only for `remapped` rows, which the reading job writes (0207) |
 | seq | Its place in the case's list of checks |
-| action | Correct, not right, changed, moved to a clearer copy, or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
+| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check was taken back (decision 0042, 0237), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
 | old_value / new_value / reason | What it was, what it became, and why |
 | (shown to the client) | A fact read by the client carries `verified_by` and `verified_at`: the person and time of its latest check, taken from this log; empty while the fact is only suggested |
 | old_fields / new_fields | The details before and after a change |
@@ -972,6 +972,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style | Page references or paragraph references |
 | acknowledged_declaration_version | The pack declaration version the expert has read |
+| build_for_job | The final check run that must first build the report ("Check my report") |
 
 ### report_section_texts
 | Field | In plain words |
@@ -1009,7 +1010,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 ### time_estimates
 | Field | In plain words |
 |---|---|
-| stage | Which part of the work (a workflow step from the pack) |
+| stage | Which part of the work (a workflow step from the pack), or `whole_case` for one figure covering the whole case |
 | hours / fee | The hours the expert expects, and a fixed fee if one was agreed |
 | created_by / created_at | Who gave the estimate and when; a change is a new row and the newest counts |
 
@@ -1256,6 +1257,12 @@ Also: `court_bundles.missing_told_at` (when the expert told the instructing part
 | kind / action | A kind of background job and the case action a person needs to start it |
 | interactive | Whether the kind is something a person waits for (on screen) or bulk work; it decides the queue and priority the job gets, so a caller cannot choose a faster lane |
 | max_active | How many queued or running jobs of this kind one case may have at once; empty means the standard 5 |
+
+### job_lock_scopes
+| Field | In plain words |
+|---|---|
+| kind / scope | A kind of background job that waits only behind jobs of the same scope on its case, not behind all the case's jobs |
+| created_at | When the row was added |
 
 ### job_steps
 | Field | In plain words |

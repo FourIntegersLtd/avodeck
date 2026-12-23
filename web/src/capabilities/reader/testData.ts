@@ -61,6 +61,7 @@ export function pageDetail(n: number, over: Partial<Schemas["PageDetail"]> = {})
 
 export function fact(n: number, over: Partial<Schemas["FactOut"]> = {}): Schemas["FactOut"] {
   return {
+    unsure_words: false,
     id: factId(n),
     kind: "consultation",
     fields: { date: "2024-05-15" },

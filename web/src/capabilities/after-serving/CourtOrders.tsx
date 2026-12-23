@@ -5,12 +5,13 @@ import { useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { screenPath } from "../../foundation/lib/screens";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, Callout, Checkbox, Dialog, LinkButton, LoadError, Loading, Notice, SectionIcon, TextField, useBusy } from "../../foundation/ui";
-import { dateRange, keyName, longDate, Select, shortDate, useLocale, versionTag } from "./shared";
+import { dateRange, keyName, longDate, Select, shortDate, useLocale, useOpenedForm, versionTag } from "./shared";
 import { w } from "./words";
 
 const ERRORS = { stale: "after_serving.error.stale", invalid: "after_serving.error.invalid" };
@@ -74,7 +75,7 @@ export function CourtOrders() {
             <HearingRow key={`${h.id}-${h.version}`} caseId={caseId} hearing={h} locale={locale} onDone={refresh} />
           ))}
         </ul>
-        {adding === "hearing" ? <HearingForm caseId={caseId} onDone={() => { setAdding(null); refresh(); }} /> : <div><button type="button" className="av-after-linkbtn" onClick={() => setAdding("hearing")}>{w("hearings.add")}</button></div>}
+        {adding === "hearing" ? <HearingForm caseId={caseId} onClose={() => setAdding(null)} onDone={() => { setAdding(null); refresh(); }} /> : <div><button type="button" className="av-after-linkbtn" onClick={() => setAdding("hearing")}>{w("hearings.add")}</button></div>}
       </section>
 
       <section className="av-after-panel av-after-panel--roomy av-stack" aria-labelledby="orders-list">
@@ -102,7 +103,7 @@ export function CourtOrders() {
           })}
         </ul>
         {adding === "order" ? (
-          <OrderForm caseId={caseId} kinds={pack.deadline_rules.map((r) => String((r as { key: string }).key))} onDone={() => { setAdding(null); refresh(); }} />
+          <OrderForm caseId={caseId} kinds={pack.deadline_rules.map((r) => String((r as { key: string }).key))} onClose={() => setAdding(null)} onDone={() => { setAdding(null); refresh(); }} />
         ) : (
           null
         )}
@@ -167,7 +168,9 @@ function HoldOrWithdraw({ caseId, onHold, onDone }: { caseId: string; onHold: bo
   const [withdrawn, setWithdrawn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const path = { params: { path: { case_id: caseId } } };
+  const confirm = useConfirm();
   const toggle = async () => {
+    if (!onHold && !(await confirm({ title: w("hold.put"), message: w("hold.put_ask"), confirmLabel: w("hold.put") }))) return;
     setError(null);
     try {
       await unwrap(onHold ? api.POST("/v1/cases/{case_id}/resume", path) : api.POST("/v1/cases/{case_id}/hold", path));
@@ -278,7 +281,8 @@ function MoveDialog({ caseId, deadline, onClose, onDone }: { caseId: string; dea
   );
 }
 
-function OrderForm({ caseId, kinds, onDone }: { caseId: string; kinds: string[]; onDone: () => void }) {
+function OrderForm({ caseId, kinds, onDone, onClose }: { caseId: string; kinds: string[]; onDone: () => void; onClose: () => void }) {
+  const opened = useOpenedForm<HTMLFormElement>(onClose);
   const [madeOn, setMadeOn] = useState("");
   const [reference, setReference] = useState("");
   const [text, setText] = useState("");
@@ -301,7 +305,7 @@ function OrderForm({ caseId, kinds, onDone }: { caseId: string; kinds: string[];
     }
   };
   return (
-    <form className="av-stack" onSubmit={(e) => void run(() => submit(e))}>
+    <form {...opened} className="av-stack" onSubmit={(e) => void run(() => submit(e))}>
       <h4>{w("orders.add")}</h4>
       {error && <Notice tone="error"><p>{error}</p></Notice>}
       <TextField label={w("orders.made_on")} name="made_on" type="date" value={madeOn} onChange={(e) => setMadeOn(e.target.value)} />
@@ -318,7 +322,8 @@ function OrderForm({ caseId, kinds, onDone }: { caseId: string; kinds: string[];
   );
 }
 
-function HearingForm({ caseId, onDone }: { caseId: string; onDone: () => void }) {
+function HearingForm({ caseId, onDone, onClose }: { caseId: string; onDone: () => void; onClose: () => void }) {
+  const opened = useOpenedForm<HTMLFormElement>(onClose);
   const [type, setType] = useState<string>(HEARING_TYPES[0]);
   const [startsOn, setStartsOn] = useState("");
   const [endsOn, setEndsOn] = useState("");
@@ -336,7 +341,7 @@ function HearingForm({ caseId, onDone }: { caseId: string; onDone: () => void })
     }
   };
   return (
-    <form className="av-stack" onSubmit={(e) => void run(() => submit(e))}>
+    <form {...opened} className="av-stack" onSubmit={(e) => void run(() => submit(e))}>
       {error && <Notice tone="error"><p>{error}</p></Notice>}
       <Select label={w("hearings.type")} value={type} onChange={(e) => setType(e.target.value)}>
         {HEARING_TYPES.map((h) => <option key={h} value={h}>{w(`hearings.type.${h}`)}</option>)}

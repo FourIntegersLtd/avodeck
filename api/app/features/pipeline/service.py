@@ -146,9 +146,20 @@ async def scan_document(ctx: JobContext) -> None:
             if added and not result.clean:
                 await audit.record(conn, action="document.infected", target=f"document:{doc.id}", case_id=ctx.case_id)
     async with ctx.transaction() as conn:
-        if await repo.clean_unsplit(conn, ctx.case_id):
+        if await _needs_reading(conn, ctx.case_id, {doc.id for doc in waiting}):
             await services.registry.enqueue(conn, ctx.case_id, PROCESS_BUNDLE)
     await ctx.progress(100, step="scan")
+
+
+async def _needs_reading(conn: AsyncConnection, case_id: uuid.UUID, scanned: set[uuid.UUID]) -> bool:
+    """A letter scanned while records wait their turn must not queue them a second time (U-069). Records this run
+    scanned are queued unless a read has yet to start; older unsplit ones only if nothing is queued or running."""
+    unsplit = {doc.id for doc in await repo.clean_unsplit(conn, case_id)}
+    if not unsplit:
+        return False
+    if unsplit & scanned:
+        return not await repo.bundle_queued(conn, case_id)
+    return not await repo.bundle_under_way(conn, case_id)
 
 
 @contextlib.asynccontextmanager
@@ -630,14 +641,28 @@ async def bounded[T](
 
 
 class _SortReport:
-    """The highest count the sort step has put on its job row, and the lock that keeps the writes in order."""
+    """The highest count the sort step has put on its job row, when this run of it began, and the lock that keeps
+    the writes in order."""
 
     def __init__(self) -> None:
         self.done = 0
+        self.started = time.monotonic()
         self.lock = asyncio.Lock()
 
 
 _sort_reports: weakref.WeakKeyDictionary[Any, _SortReport] = weakref.WeakKeyDictionary()
+
+
+def _start_sort_clock(ctx: JobContext) -> None:
+    """The time left is measured from here: a resumed job measures only the pages it reads now."""
+    _sort_reports[ctx] = _SortReport()
+
+
+def _seconds_left(report: _SortReport, total: int) -> int | None:
+    """At the rate measured so far; nothing to say before the first page or after the last."""
+    if not 0 < report.done < total:
+        return None
+    return round((time.monotonic() - report.started) / report.done * (total - report.done))
 
 
 async def _report_batch(ctx: JobContext, scope: BatchScope | None, done: int, total: int) -> None:
@@ -652,7 +677,12 @@ async def _report_batch(ctx: JobContext, scope: BatchScope | None, done: int, to
                 return
             report.done = done
             await ctx.progress(
-                min(55, 40 + 15 * done // total), step="sort", step_done=done, step_total=total, monotone=True
+                min(55, 40 + 15 * done // total),
+                eta_seconds=_seconds_left(report, total),
+                step="sort",
+                step_done=done,
+                step_total=total,
+                monotone=True,
             )
     else:
         await _tick(ctx, scope)
@@ -1230,7 +1260,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if askable:
             asked = True
             answers = await ask_pages(askable)
-        for page_id, page_no in batch:
+        async def finish_page(item: tuple[uuid.UUID, int]) -> None:
+            nonlocal done
+            page_id, page_no = item
             loaded_page = loaded[page_id]
             stored, size_, latest, texts = (
                 loaded_page.stored,
@@ -1284,7 +1316,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             )
             if reason in ("no_facts", "low_coverage") or thin_entries:  # little to show: ask once more, on its own
                 again_text = extract.batch_text([(page_no, loaded_page.text)])
-                again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                async with second_asks:
+                    again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
                     again_result = extract.sort_facts(again, texts, struck)
@@ -1304,6 +1337,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 when, basis, extra = date_repair.resolve_dated(
                     str(f["kind"]), fields, f["word_ids"], ordered, struck, lines, pack, anchor=anchor
                 )
+                when, basis = dates.checked(when, basis, who.dates_of_birth)
                 facts.append(
                     repo.NewFact(
                         kind=str(f["kind"]),
@@ -1319,9 +1353,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         date_basis=basis,
                     )
                 )
-            async with ctx.transaction() as conn:
+            async with writes, ctx.transaction() as conn:
                 if scope is not None and not await _may_write(conn, scope, page_id):
-                    continue  # the page was set aside meanwhile: write nothing (F64)
+                    return  # the page was set aside meanwhile: write nothing (F64)
                 sealed = None
                 if output is not None:
                     first = await _first_answer(conn, services, ctx.case_id, page_id)
@@ -1341,16 +1375,23 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     task=task.task_id,
                     model_id=model_id,
                     prompt_version=task.prompt_version,
-                    printed_dates=dates.printed_dates(found),
+                    printed_dates=dates.printed_dates(found, who.dates_of_birth),
                     availability_evidence=evidence,
                     entries=entries,
                     entries_rejected=entries_rejected,
                     refusal_codes=refusal_codes,
                 )
             done += 1
+
+        # Pages with little to show are asked again alongside each other; their writes still go one at a time.
+        await bounded(list(batch), finish_page, _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
         await _report_batch(ctx, scope, done, len(waiting))
 
+    second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
+    writes = asyncio.Lock()
+    if scope is None:
+        _start_sort_clock(ctx)
     try:
         await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
@@ -1635,9 +1676,9 @@ async def _ready(ctx: JobContext, services: PipelineServices) -> None:
     """Pages split in this job are ready: the case leaves `processing` and the named expert is told
     once (the kind only, never case text)."""
     async with ctx.transaction() as conn:
-        if not await repo.split_in_job(conn, ctx.case_id, ctx.job_id):
+        opened = await repo.activate_case(conn, ctx.case_id)
+        if not opened and not await repo.split_in_job(conn, ctx.case_id, ctx.job_id):
             return
-        await repo.activate_case(conn, ctx.case_id)
         expert, organisation = await repo.case_people(conn, ctx.case_id)
         await notifications.notify(
             conn, services.mailer, person_id=expert, organisation_id=organisation, kind=READY, case_id=ctx.case_id
@@ -2011,6 +2052,8 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
                     cited = date_repair.cited_with(fact.word_ids, extra, ordered) if extra else None
+                    if dates.doubtful(when, who.dates_of_birth):
+                        basis = dates.PLEASE_CHECK
                     if await repo.set_fact_event_date(conn, ctx.case_id, fact.fact_id, when, basis, cited):
                         repaired += 1
             every, _ = extract.page_births(ordered, struck, pack, who.dates_of_birth, anchor)

@@ -130,8 +130,12 @@ async def test_the_workspace_carries_the_checks_with_or_without_an_opinion(clien
     client = await client_for(world.expert)
     path = world.url(f"questions/{world.question}/workspace")
     first = (await client.get(path)).json()
-    assert [c["passed"] for c in first["checks"]] == [True, True, True]
-    await save(client, world, '"0"', "Review was due in 3 weeks.")
+    assert [c["passed"] for c in first["checks"]] == [False, False, False]  # U-062: nothing written, nothing passed
+    state = world.url(f"questions/{world.question}/opinion/lint")
+    assert [c["passed"] for c in (await client.get(state)).json()["checks"]] == [False, False, False]
+    empty = await save(client, world, '"0"', "  ")
+    assert [c["passed"] for c in empty["checks"]] == [False, False, False]
+    await save(client, world, '"1"', "Review was due in 3 weeks.")
     later = (await client.get(path)).json()
     assert [(c["type"], c["passed"]) for c in later["checks"]][0] == ("uncited_fact", False)
     assert later["opinion"]["checks"] == later["checks"]

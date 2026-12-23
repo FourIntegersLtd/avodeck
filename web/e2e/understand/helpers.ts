@@ -32,6 +32,7 @@ export interface Stub {
 
 /** The board is the timeline's first view: wait until it has drawn. */
 export async function showTimelineMap(page: Page) {
+  await page.getByRole("button", { name: "See it as a chart" }).click();
   await expect(page.getByTestId("timeline-board")).toBeVisible();
 }
 

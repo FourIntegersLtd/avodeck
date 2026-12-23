@@ -63,6 +63,7 @@ from app.features.trial.router import router
 from app.features.trial.services import current
 from app.features.trial.statement import statement_pdf
 from app.features.trial.storage import Sealer, get_sealed, put_sealed
+from app.features.trial.words import word
 
 MeetingStatus = Literal["draft", "out_for_signature", "signed", "signed_external"]
 Deviation = Literal["consistent", "changed", "unclear"]
@@ -141,6 +142,7 @@ class MeetingSummary(BaseModel):
     send_by: date
     send_rule_ref: str
     send_rule_phrase: str | None = None
+    send_caption: str = ""  # both periods, which together give send_by
     declarations: list[str]
     prepared_sha256: str | None
     prepared_pages: int | None
@@ -156,6 +158,7 @@ class MeetingOut(MeetingSummary):
 
 class MeetingsOut(BaseModel):
     meetings: list[MeetingSummary]
+    served: bool  # false: the screen says the report must be served first
 
 
 class ItemChange(BaseModel):
@@ -193,8 +196,14 @@ def _phrase(pack: Any, key: str) -> str | None:
     return str(rule["phrase"]).replace("<days>", str(rule["days"]))
 
 
+def _send_caption(pack: Any, first: str | None, second: str | None) -> str:
+    return word(pack.language, "send_caption", first=first, second=second) if first and second else ""
+
+
 def _summary(pack: Any, row: dict[str, Any]) -> MeetingSummary:
     kind = meeting_type(pack, row["type"]) or {}
+    sign_phrase = _phrase(pack, str(kind.get("sign_deadline", "expert_meeting_signed")))
+    send_phrase = _phrase(pack, str(kind.get("send_deadline", "expert_meeting_sent")))
     return MeetingSummary(
         id=row["id"],
         type=row["type"],
@@ -204,10 +213,11 @@ def _summary(pack: Any, row: dict[str, Any]) -> MeetingSummary:
         discussion_on=row["discussion_on"],
         sign_by=row["sign_by"],
         sign_rule_ref=row["sign_rule_ref"],
-        sign_rule_phrase=_phrase(pack, str(kind.get("sign_deadline", "expert_meeting_signed"))),
+        sign_rule_phrase=sign_phrase,
         send_by=row["send_by"],
         send_rule_ref=row["send_rule_ref"],
-        send_rule_phrase=_phrase(pack, str(kind.get("send_deadline", "expert_meeting_sent"))),
+        send_rule_phrase=send_phrase,
+        send_caption=_send_caption(pack, sign_phrase, send_phrase),
         declarations=[str(d) for d in row["declarations"]],
         prepared_sha256=row["prepared_sha256"],
         prepared_pages=row["prepared_pages"],
@@ -293,11 +303,13 @@ def _report_changes(
 
 @router.post("/cases/{case_id}/expert-meetings", status_code=201, response_model=MeetingSummary)
 async def create_meeting(
-    case_id: uuid.UUID, body: MeetingIn, conn: DbConn, access: Setup, pack: Pack, response: Response
+    case_id: uuid.UUID, body: MeetingIn, conn: DbConn, access: Setup, pack: Pack, crypto: Crypto, response: Response
 ) -> MeetingSummary:
     kind = meeting_type(pack, body.type)
     if kind is None:
         raise invalid("type")
+    if await latest_served(conn, crypto, case_id) is None:
+        raise conflict("not_served", "Serve the report before setting this up.")
     if not await current().hearings.belongs(conn, case_id, body.hearing_id):
         raise invalid("hearing_id")
     sign = pack.deadline(str(kind.get("sign_deadline", "expert_meeting_signed")), body.discussion_on)
@@ -328,9 +340,10 @@ async def create_meeting(
 
 
 @router.get("/cases/{case_id}/expert-meetings", response_model=MeetingsOut)
-async def list_meetings(case_id: uuid.UUID, conn: DbConn, access: View, pack: Pack) -> MeetingsOut:
+async def list_meetings(case_id: uuid.UUID, conn: DbConn, access: View, pack: Pack, crypto: Crypto) -> MeetingsOut:
     rows = await repo.many(conn, "select * from app.expert_meetings where case_id = %s order by created_at", (case_id,))
-    return MeetingsOut(meetings=[_summary(pack, r) for r in rows])
+    served = await latest_served(conn, crypto, case_id) is not None
+    return MeetingsOut(meetings=[_summary(pack, r) for r in rows], served=served)
 
 
 class MeetingTypeOut(BaseModel):

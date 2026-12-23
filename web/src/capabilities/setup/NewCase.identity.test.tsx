@@ -54,19 +54,19 @@ test("saving sends the name, other names and date of birth, then clears the bann
   await user.type(within(region).getByLabelText("Their name"), "Zelda Quuxmore");
   await user.type(within(region).getByLabelText("Other names (optional)"), "Z Quux, Zelda Maiden");
   await user.type(within(region).getByLabelText("Date of birth"), "03/04/1960");
-  await user.click(within(region).getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save case details" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({ name: "Zelda Quuxmore", other_names: ["Z Quux", "Zelda Maiden"], date_of_birth: "03/04/1960" });
   await waitFor(() => expect(screen.queryByText(BANNER)).not.toBeInTheDocument());
-  expect(within(region).getByLabelText("Their name")).toHaveValue("");
+  expect(within(region).getByLabelText("Their name")).toHaveValue("Zelda Quuxmore");
 });
 
 test("the date of birth field says why it matters, and the intro explains the same", async () => {
   mockCase(false);
   renderAt(`/cases/${CASE_A}/details`);
   const region = await screen.findByRole("region", { name: "Who is this about?" });
-  expect(within(region).getByText(DOB_HINT)).toBeInTheDocument();
-  expect(within(region).getByLabelText("Date of birth")).toHaveAccessibleDescription(DOB_HINT);
+  expect(within(region).getByText(DOB_HINT, { exact: false })).toBeInTheDocument();
+  expect(within(region).getByLabelText("Date of birth")).toHaveAccessibleDescription(new RegExp(`^${DOB_HINT.replace(/\./g, "\\.")} For example `));
   expect(
     within(region).getByText(
       "We use this to hide their details from the reading tools and to tell their date of birth apart from the dates in the records. It is never shown again.",
@@ -98,7 +98,7 @@ test("saving with a date of birth shows a clear confirmation under the button un
   const region = await screen.findByRole("region", { name: "Who is this about?" });
   await user.type(within(region).getByLabelText("Their name"), "Zelda Quuxmore");
   await user.type(within(region).getByLabelText("Date of birth"), "03/04/1960");
-  await user.click(within(region).getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save case details" }));
   const done = await within(region).findByText("Saved. Their name and date of birth are saved.");
   expect(done.closest("[role=status]")).not.toBeNull();
   expect(screen.queryByText(DOB_BANNER)).not.toBeInTheDocument();
@@ -111,7 +111,7 @@ test("saving without a date of birth says it is not saved and asks for it", asyn
   const { user } = renderAt(`/cases/${CASE_A}/details`);
   const region = await screen.findByRole("region", { name: "Who is this about?" });
   await user.type(within(region).getByLabelText("Their name"), "Zelda Quuxmore");
-  await user.click(within(region).getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save case details" }));
   expect(
     await within(region).findByText("Saved. Their name is saved. Their date of birth is not \u2014 please add it."),
   ).toBeInTheDocument();

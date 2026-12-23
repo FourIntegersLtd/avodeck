@@ -7,7 +7,7 @@ import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { CASE_ID, fact, factId } from "./testData";
-import { mockReader } from "./testing";
+import { keysOn, mockReader, QUESTION_1, QUESTION_2 } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -153,19 +153,56 @@ describe.each([
     await waitFor(() => expect(api.factRequests).toBeGreaterThan(before));
   });
 
-  test("a checked suggestion can go to Points against and be taken back", async () => {
+  test("a checked suggestion goes to Points against on a chosen question and side, and can be taken out (U-049)", async () => {
     const api = mockReader(pack, { alreadyRead: true, facts: [fact(1, { status: "verified" }), fact(2)] });
     const { user } = renderAt(PATH);
     await screen.findByRole("article", { name: /Anusol/ });
     await user.click(screen.getByRole("button", { name: /Dr P consultation/ }));
     const c = await screen.findByRole("article", { name: /Dr P consultation/ });
     await user.click(within(c).getByRole("button", { name: "Send to Points against" }));
+    const box = await screen.findByRole("dialog", { name: "Send to Points against" });
+    expect(api.points).toHaveLength(0);
+    const send = within(box).getByRole("button", { name: "Add to Points against" });
+    await user.click(send);
+    expect(within(box).getByRole("alert")).toHaveTextContent("Choose the question and the side.");
+    expect(api.points).toHaveLength(0);
+    await user.click(within(box).getByRole("radio", { name: "2. Second question" }));
+    const side = pack.point_sides[1]!;
+    await user.click(within(box).getByRole("radio", { name: side.label }));
+    await user.click(send);
+    await waitFor(() => expect(api.points).toEqual([{ fact_id: factId(1), question_id: QUESTION_2, side: side.code }]));
     await waitFor(() => expect(api.flags).toEqual([{ id: factId(1), method: "POST" }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await user.click(await within(c).findByRole("button", { name: "Take out of Points against" }));
     await waitFor(() => expect(api.flags[1]).toEqual({ id: factId(1), method: "DELETE" }));
   });
 
+  test("with one question it is already chosen, and a fact that is already a point says so (U-049)", async () => {
+    const api = mockReader(pack, { alreadyRead: true, facts: [fact(1, { status: "verified" })], questions: [{ id: QUESTION_1, number: 1, short_title: "Only question" }], pointRefused: { status: 409, code: "already_a_point" } });
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Send to Points against" }));
+    const box = await screen.findByRole("dialog");
+    expect(await within(box).findByRole("radio", { name: "1. Only question" })).toBeChecked();
+    await user.click(within(box).getByRole("radio", { name: pack.point_sides[0]!.label }));
+    await user.click(within(box).getByRole("button", { name: "Add to Points against" }));
+    expect(await screen.findByText("This is already in Points against.")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(api.flags).toEqual([{ id: factId(1), method: "POST" }]));
+  });
+
+  test("with no confirmed question the box says so and sends nothing (U-049)", async () => {
+    const api = mockReader(pack, { alreadyRead: true, facts: [fact(1, { status: "verified" })], questions: [] });
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Send to Points against" }));
+    const box = await screen.findByRole("dialog");
+    expect(await within(box).findByText("Confirm your questions first, then send this from here.")).toBeVisible();
+    expect(within(box).getByRole("link", { name: "Go to your questions" })).toHaveAttribute("href", `/cases/${CASE_ID}/questions`);
+    expect(within(box).queryByRole("button", { name: "Add to Points against" })).not.toBeInTheDocument();
+    expect(api.points).toHaveLength(0);
+  });
+
   test("keys: R marks read, 1/2/3 act on the focused suggestion, J and K move between pages", async () => {
+    keysOn();
     const api = mockReader(pack);
     const { user, router } = renderAt(PATH);
     await screen.findByRole("button", { name: "I've read this page" });
@@ -233,6 +270,7 @@ describe.each([
   });
 
   test("keys are ignored while typing in a box", async () => {
+    keysOn();
     const api = mockReader(pack, { alreadyRead: true });
     const { user, router } = renderAt(PATH);
     const c = await screen.findByRole("article", { name: /Dr P consultation/ });

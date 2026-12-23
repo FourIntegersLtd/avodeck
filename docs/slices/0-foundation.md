@@ -265,3 +265,9 @@ Pull request 3 of the plan. Test first; the fixture twin proves rule 11.
 - `api/app/core/contracts/focus.py`: read functions for other slices (confirmed terms, current version, bands for a case). Contracts only grow.
 - Flags `verify_at_cite`, `focus_filter`, `focus_ai_terms` in `core/flags.py`, all off by default.
 - Amendment (the expert's choice, migration 0087, built): `people.focus_review_default` (Account and security switch, `GET/PUT /me/focus-default`), `focus_case_choices` (per case, named expert), `core/contracts/focus.py` `case_focus`, `on_for_case`, `require_focus_on`, `set_case_choice`, route `GET /cases/{case_id}/focus-choice`, web `useFocusOn` in `foundation/lib/focus.ts`. Slices C, A, B and F read `on_for_case` instead of the bare flag; C builds the setup switch and the route that calls `set_case_choice`.
+
+## Experience audit, batch 1 (decisions 0041 to 0046)
+
+- Table `job_lock_scopes` (migration 0088): a case-changing job kind may take a narrower case lock (`case:<id>:<scope>`), so letter reading does not wait behind the bundle. The owner of a kind adds its row in its own migration; kinds that write the same rows share a scope.
+- Actions `undo_check`, `bulk_check` and `points_from_fact` (named expert only).
+- `core/contracts/fact_links.py` `confirm_link`, and one server-side "carry on" target on `CaseCard` and `Case`.

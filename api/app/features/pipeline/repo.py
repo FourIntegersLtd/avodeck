@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
 from app.core.contracts import record_entries
+from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
 
@@ -70,6 +71,25 @@ async def clean_unsplit(conn: AsyncConnection, case_id: uuid.UUID) -> list[Docum
         (case_id, RECORDS_KIND),
     )
     return [Document(r[0], r[1], r[2], r[3], r[4]) for r in await cur.fetchall()]
+
+
+async def bundle_queued(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether a read of this case's records is waiting to start, and so will find every file scanned by then."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = %s and status = 'queued')",
+        (case_id, PROCESS_BUNDLE),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def bundle_under_way(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs where case_id = %s and kind = %s and status in ('queued', 'running'))",
+        (case_id, PROCESS_BUNDLE),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def lock_bundle_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> None:
@@ -637,6 +657,21 @@ async def pages_to_extract(
         {"case": case_id, "first": first, "last": last},
     )
     return [(r[0], r[1]) for r in await cur.fetchall()]
+
+
+async def unread_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list[int]:
+    """Pages of the records the processing has not finished: no words yet, or words not yet extracted. Copies and
+    pages set aside are not pages to read (U-015)."""
+    cur = await conn.execute(
+        "select p.bundle_page_no from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + " and ((p.text_source is null and p.image_path is not null)"
+        " or (p.text_source is not null and a.extracted_at is null))"
+        " order by p.bundle_page_no",
+        (case_id,),
+    )
+    return [int(r[0]) for r in await cur.fetchall()]
 
 
 @dataclass(frozen=True)
@@ -1222,8 +1257,40 @@ async def split_in_job(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
     return bool(row and row[0])
 
 
-async def activate_case(conn: AsyncConnection, case_id: uuid.UUID) -> None:
-    await conn.execute("update app.cases set status = 'active' where id = %s and status = 'processing'", (case_id,))
+async def has_records_file(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """A records file is on the case and its scan has not refused it (one still waiting for its scan counts)."""
+    cur = await conn.execute(
+        "select 1 from app.documents d"
+        " where d.bundle_id = (select bundle_id from app.cases where id = %s) and d.kind = %s"
+        " and not exists (select 1 from app.document_scans s where s.document_id = d.id and not s.clean) limit 1",
+        (case_id, RECORDS_KIND),
+    )
+    return await cur.fetchone() is not None
+
+
+async def begin_processing(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    await conn.execute("update app.cases set status = 'processing' where id = %s and status = 'draft'", (case_id,))
+
+
+async def activate_case(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """A case with pages leaves `draft` or `processing` (a file added without pressing "Prepare" is processed too);
+    True when this call opened it."""
+    await conn.execute(
+        "update app.cases c set status = 'processing' where c.id = %s and c.status = 'draft'"
+        " and exists (select 1 from app.pages p where p.bundle_id = c.bundle_id)",
+        (case_id,),
+    )
+    cur = await conn.execute(
+        "update app.cases c set status = 'active' where c.id = %s and c.status = 'processing'"
+        " and exists (select 1 from app.pages p where p.bundle_id = c.bundle_id)",
+        (case_id,),
+    )
+    return cur.rowcount > 0
+
+
+async def settle_cases(conn: AsyncConnection, resumable: Sequence[str]) -> None:
+    """The housekeeping sweep over cases left in `draft` or `processing` (`app.pipeline_settle_cases`)."""
+    await conn.execute("select app.pipeline_settle_cases(%s)", (list(resumable),))
 
 
 async def case_people(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
@@ -1490,16 +1557,16 @@ async def clearer_copy_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[
     return [(r[0], int(r[1])) for r in await cur.fetchall()]
 
 
-async def request_wording_facts(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[str, str]:
-    """The case's label and the named expert's name ('' if not set)."""
+async def named_expert_name(conn: AsyncConnection, case_id: uuid.UUID) -> str:
+    """The named expert's name ('' if not set)."""
     cur = await conn.execute(
-        "select c.label, coalesce(p.full_name, '') from app.cases c left join app.people p on p.id = c.named_expert_id"
+        "select coalesce(p.full_name, '') from app.cases c left join app.people p on p.id = c.named_expert_id"
         " where c.id = %s",
         (case_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    return row[0], row[1]
+    return str(row[0])
 
 
 async def case_due_date(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date | None:

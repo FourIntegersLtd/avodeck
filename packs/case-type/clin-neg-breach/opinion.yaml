@@ -8,5 +8,7 @@ opinion_views:
   - {code: within_range, label: Within the range of reasonable practice}
   - {code: at_limit, label: At the limit of reasonable practice}
   - {code: below_standard, label: "Below the standard of a reasonable {clinician}"}
-loaded_language: [clearly negligent, obviously, grossly, appalling, inexcusable, blatant]
+loaded_language: [clearly negligent, clearly, plainly, obviously, undoubtedly, without doubt, negligent, negligently,
+  grossly, appalling, appallingly, shocking, disgraceful, dreadful, inexcusable, inexcusably, blatant, blatantly,
+  reckless, careless, woeful, totally unacceptable, completely unacceptable]
 range_note_prompt: "What other {clinicians} might reasonably do"

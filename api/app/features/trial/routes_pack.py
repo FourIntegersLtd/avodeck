@@ -89,6 +89,7 @@ class PackOut(BaseModel):
 class LatestOut(BaseModel):
     settings: TrialPackSettingsOut
     pack: PackOut | None
+    served: bool  # false: the screen says the report must be served first
 
 
 class BuildQueued(BaseModel):
@@ -224,7 +225,7 @@ async def _latest_pack(conn: Any, case_id: uuid.UUID) -> dict[str, Any] | None:
 
 
 @router.get("/cases/{case_id}/trial-pack/latest", response_model=LatestOut)
-async def latest_pack(case_id: uuid.UUID, conn: DbConn, access: View) -> LatestOut:
+async def latest_pack(case_id: uuid.UUID, conn: DbConn, access: View, crypto: Crypto) -> LatestOut:
     row = await _latest_pack(conn, case_id)
     pack = None
     if row:
@@ -240,7 +241,8 @@ async def latest_pack(case_id: uuid.UUID, conn: DbConn, access: View) -> LatestO
             created_at=row["created_at"],
             section_pages=[SectionPages(**p) for p in row["section_pages"]],
         )
-    return LatestOut(settings=_settings(await _row(conn, case_id)), pack=pack)
+    served = await latest_served(conn, crypto, case_id) is not None
+    return LatestOut(settings=_settings(await _row(conn, case_id)), pack=pack, served=served)
 
 
 @router.get("/cases/{case_id}/trial-pack/preview", response_model=PreviewOut)

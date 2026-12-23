@@ -191,6 +191,8 @@ class BundleSummary(BaseModel):
     failed_pages: int = 0  # pages the model could not read; "Try these pages again" asks about just these
     retrying: bool = False  # a retry of those pages is queued or running
     retry: RetryProgress | None = None  # the latest retry run's progress, while it runs and for a while after
+    unread_pages: list[int] = []  # page numbers the processing has not finished; `/process` reads them
+    processing: bool = False  # a bundle or scan job is waiting, running or paused to carry on by itself
 
 
 class ProvenanceChange(BaseModel):

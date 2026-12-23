@@ -100,7 +100,7 @@ export function SourceStack({ rows, label, unit, format }: Props) {
           ) : (
             <text key={r.key} className="pl-stack__name pl-stack__name--short" x="184" y={b.top + 18} aria-hidden="true">
               {r.label}
-              <tspan className="pl-stack__count" dx="8">{format(r.pages)}</tspan>
+              <tspan className="pl-stack__count" dx="8">{`${format(r.pages)} ${unit(r.pages)}`}</tspan>
             </text>
           );
         })}

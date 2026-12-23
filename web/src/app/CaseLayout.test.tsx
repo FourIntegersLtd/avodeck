@@ -209,7 +209,11 @@ describe.each([
   test("shows the current route's step screens, current one marked, others linked", async () => {
     for (const key of screens) registerScreen(key, ({ caseId }) => `/cases/${caseId}/s-${key}`);
     signedIn({ pack });
-    server.use(http.get(`/v1/cases/${CASE_A}`, () => json(theCase)));
+    server.use(
+      http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
+      // Every screen of the step has a tab only when each has something to show (U-059: Issues needs focused review).
+      http.get(`/v1/cases/${CASE_A}/focus-choice`, () => json({ available: true, case_choice: null, account_default: true, on: true })),
+    );
     const router = createMemoryRouter(
       [{ path: "/cases/:caseId", element: <CaseLayout />, children: screens.map((k) => ({ path: `s-${k}`, handle: { screen: k }, element: <p>{`Screen ${k}`}</p> })) }],
       { initialEntries: [`/cases/${CASE_A}/s-${screens[1]}`] },
@@ -226,4 +230,24 @@ describe.each([
     expect(links[1]).toHaveAttribute("aria-current", "page");
     expect(links[0]).toHaveAttribute("href", `/cases/${CASE_A}/s-${screens[0]}`);
   });
+});
+
+test.each([
+  { on: false, links: 0 },
+  { on: true, links: 1 },
+])("the Issues tab shows only when there are issues to show (on: $on)", async ({ on, links }) => {
+  for (const key of ["new_case", "issues", "conflicts"]) registerScreen(key, ({ caseId }) => `/cases/${caseId}/${key}`);
+  signedIn({ pack: launchPack });
+  let asked = false;
+  server.use(
+    http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
+    http.get(`/v1/cases/${CASE_A}/focus-choice`, () => {
+      asked = true;
+      return json({ available: true, case_choice: null, account_default: on, on });
+    }),
+  );
+  renderCase(`/cases/${CASE_A}/probe`, "new_case");
+  const row = await screen.findByRole("navigation", { name: "Screens in this step" });
+  await waitFor(() => expect(asked).toBe(true));
+  await waitFor(() => expect(within(row).queryAllByRole("link", { name: /Issues/ })).toHaveLength(links));
 });

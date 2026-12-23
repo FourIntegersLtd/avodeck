@@ -190,7 +190,7 @@ async def page_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UU
         f"""select {_FACT_COLUMNS}
            from app.facts f where f.case_id = %(case)s and f.page_id = %(page)s
            order by (f.bbox ->> 'y0')::float nulls last, f.created_at, f.id""",  # noqa: S608 (fixed fragment)
-        {"case": case_id, "page": page_id, "points": POINTS, "recheck": RECHECK},
+        {"case": case_id, "page": page_id, **_FLAGS},
     )
     facts = [_row(cur, r) for r in await cur.fetchall()]
     for f in facts:
@@ -299,6 +299,9 @@ DATE_BASIS_EXPERT = "expert_entered"
 
 # `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read again.
 _FACT_COLUMNS = """f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status, f.version,
+    exists (select 1 from app.ocr_words o where o.page_id = f.page_id and o.word_id = any (f.word_ids)
+            and o.confidence < %(unsure)s and not exists (select 1 from app.word_corrections c
+            where c.page_id = f.page_id and c.superseded_at is null and o.word_id = any (c.word_ids))) as unsure_words,
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(points)s) as flagged,
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(recheck)s) as needs_recheck,
     exists (select 1 from app.word_corrections c where c.page_id = f.page_id and c.superseded_at is null
@@ -307,7 +310,8 @@ _FACT_COLUMNS = """f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_
         where v.fact_id = f.id and v.action <> 'reset' order by v.seq desc limit 1) end as verified_by,
     case when f.status <> 'suggested' then (select v.at from app.fact_verifications v
         where v.fact_id = f.id and v.action <> 'reset' order by v.seq desc limit 1) end as verified_at"""
-_FLAGS = {"points": POINTS, "recheck": RECHECK}
+UNSURE_BELOW = 0.6  # a cited word read with less confidence than this is said to be unsure (U-067)
+_FLAGS = {"points": POINTS, "recheck": RECHECK, "unsure": UNSURE_BELOW}
 
 
 async def fact(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> dict[str, Any] | None:
@@ -442,6 +446,13 @@ async def flag_unsupported(
     for fact_id, value, cited in rows:
         if not provenance.supported(value, cited, apply_corrections(words, corrections, cited=cited)):
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
+
+
+async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
+    """Whether something written rests on the fact: a citation, a point or the Points against flag (0237)."""
+    cur = await conn.execute("select app.fact_relied_on(%s)", (fact_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def change_fact(

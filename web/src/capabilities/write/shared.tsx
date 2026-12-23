@@ -67,7 +67,8 @@ export function QuestionTabs({ caseId, chosen, screen }: { caseId: string; chose
 
 /** "Q1 · February bloods" to look at, "Question 1" first for a screen reader and when there is no title yet. */
 function TabName({ number, title }: { number: number; title: string | undefined }) {
-  if (!title) return <>{w("tab.question", { number })}</>;
+  // A title cut short ("In particular…") says less than the question's number.
+  if (!title || title.endsWith("\u2026")) return <>{w("tab.question", { number })}</>;
   return (
     <>
       <span aria-hidden="true">{w("tab.question_titled", { number, title })}</span>

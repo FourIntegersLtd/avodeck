@@ -13,6 +13,7 @@ import { Button, Checkbox, LinkButton, PageViewer, LoadError, Loading, Notice, Q
 import { TextField } from "../../foundation/ui";
 import { FocusSwitch } from "./FocusSwitch";
 import { NoteView, Select, TextArea, versionTag, type Option } from "./shared";
+import { sw } from "./words";
 
 type QuestionItem = Schemas["QuestionOut"];
 type AssumptionItem = Schemas["AssumptionOut"];
@@ -98,7 +99,11 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           <h1>{t("setup.questions.title")}</h1>
           <p className="av-muted">{t("setup.questions.intro")}</p>
         </div>
-        {total > 0 && <strong className="av-setup-count">{t("setup.questions.progress", { done, total })}</strong>}
+        {total > 0 && (
+          <strong className="av-setup-count">
+            {assumptions.length > 0 ? sw("questions.progress_all", { done, total }) : t("setup.questions.progress", { done, total })}
+          </strong>
+        )}
       </div>
       <FocusSwitch caseId={caseId} choice={choice} />
       {asked.warnings.map((key) => (
@@ -202,11 +207,14 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
       {total > 0 && (
         <div className="av-row av-row--spread av-setup-footer">
           {asked.locked ? (
+            <>
+            <span />
             <LinkButton arrow to={`/cases/${caseId}/${issuesNext ? "issues" : "preparing"}`}>{t("setup.questions.continue")}</LinkButton>
+            </>
           ) : (
             <>
               <span className="av-setup-footer__hint">
-                {total > done ? t("setup.questions.last", { count: total - done }) : t("setup.questions.ready")} · <TextLink to={`/cases/${caseId}/details`}>{t("setup.questions.further")}</TextLink>
+                {toConfirm(done, total)} · <TextLink to={`/cases/${caseId}/details`}>{t("setup.questions.further")}</TextLink>
               </span>
               <Button arrow disabled={done < total} onClick={() => confirmAll()}>
                 {t("setup.questions.confirm_all")}
@@ -217,6 +225,13 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
       )}
     </div>
   );
+}
+
+/** What is left before the set can be confirmed, under the button. */
+function toConfirm(done: number, total: number): string {
+  if (done >= total) return t("setup.questions.ready");
+  if (done === 0 && total > 1) return sw("questions.confirm_all_n", { count: total });
+  return t("setup.questions.last", { count: total - done });
 }
 
 type Change = { text?: string; confirm?: boolean; kind?: string; outside_expertise?: boolean };
@@ -339,7 +354,7 @@ function ItemCard({
             void save({ text: wording.trim() });
           }}
         >
-          <TextArea label={t("setup.questions.your_wording")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
+          <TextArea label={sw("questions.box_label")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
           {extra?.(save, saving.busy)}
           <div className="av-row">
             <Button type="submit" variant="secondary" busy={saving.busy} disabled={!wording.trim()}>

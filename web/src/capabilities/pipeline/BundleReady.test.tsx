@@ -4,6 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { humanise } from "../../foundation/i18n";
 import type { Schemas } from "../../foundation/platform-client";
+import { formatDay } from "../../foundation/i18n/dates";
 import { apiError, http, json, server, signedIn } from "../../test/api";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
@@ -53,7 +54,7 @@ describe.each([
   test("copies, pages that may belong to someone else, and pages we couldn't read each get a card", async () => {
     mock(pack);
     renderAt(PATH);
-    const copies = card(await screen.findByText("37 copies set aside. Nothing deleted."));
+    const copies = card(await screen.findByText("We set aside 37 pages that are copies of other pages. They are still there if you want them."));
     expect(within(copies).getByRole("link", { name: "See them" })).toHaveAttribute("href", `/cases/${CASE_ID}/bundle/copies`);
     const other = card("4 pages may belong to someone else.");
     expect(other).toHaveTextContent("pages 412 to 415");
@@ -80,8 +81,8 @@ describe.each([
     mock(pack);
     renderAt(PATH);
     const missing = card(await screen.findByText("2 things look missing"));
-    expect(within(missing).getByText("Colonoscopy report from September")).toBeVisible();
-    expect(within(missing).getByText("Practice task list after January")).toBeVisible();
+    expect(within(missing).getByText(/Colonoscopy report from September/)).toBeVisible();
+    expect(within(missing).getByText(/Practice task list after January/)).toBeVisible();
     expect(within(missing).queryByText("An item already received")).toBeNull();
     expect(missing).toHaveTextContent("There is also 1 stretch of time with no records.");
     expect(within(missing).getByRole("link", { name: words.askLabel })).toHaveAttribute("href", `/cases/${CASE_ID}/bundle/ask`);
@@ -255,6 +256,45 @@ describe.each([
     expect(await screen.findByText("Delivery 2: pages 1,232 to 1,271")).toBeVisible();
   });
 
+  test("a delivery with no numbered pages never says pages 0 to 0", async () => {
+    mock(pack, {
+      summary: {
+        versions: [
+          { bundle_version: 1, documents: 2, pages: 1231, first_page_no: 1, last_page_no: 1231, added_at: "2026-10-02T09:00:00Z" },
+          { bundle_version: 2, documents: 1, pages: 0, first_page_no: null, last_page_no: null, added_at: "2026-10-09T09:00:00Z" },
+        ],
+      },
+    });
+    renderAt(PATH);
+    expect(await screen.findByText("Delivery 2: no pages numbered yet")).toBeVisible();
+    expect(screen.queryByText(/pages 0 to 0/)).toBeNull();
+  });
+
+  test("asking comes after the list of what is missing", async () => {
+    mock(pack);
+    renderAt(PATH);
+    const missing = card(await screen.findByText("2 things look missing"));
+    const ask = within(missing).getByRole("link", { name: words.askLabel });
+    const last = within(missing).getByText(/Practice task list after January/);
+    expect(last.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("Add opens the boxes with the first one ready to type in", async () => {
+    const bare = documents().map((d) => ({ ...d, received_on: null, obtained_how: null })) as unknown as Schemas["BundleSummary"]["documents"];
+    mock(pack, { item: theCase({ allowed_actions: [...VIEWER_ACTIONS, "case.upload"] }), summary: { documents: bare } });
+    const { user } = renderAt(PATH);
+    const table = await screen.findByRole("table");
+    await user.click(within(table).getAllByRole("button", { name: /^Add details for/ })[0]!);
+    expect(screen.getByLabelText("Date received")).toHaveFocus();
+  });
+
+  test("every band of the stack says what its number counts", async () => {
+    mock(pack, { summary: { by_source: [{ source_type: sources[0] ? (sources[0] as { key: string }).key : null, pages: 1200 }, { source_type: null, pages: 1 }] } });
+    renderAt(PATH);
+    const stack = await screen.findByRole("img", { name: "Where the pages came from" });
+    expect(stack).toHaveTextContent("1 page");
+  });
+
   test("Start reading is the one main action", async () => {
     mock(pack);
     renderAt(PATH);
@@ -268,11 +308,31 @@ describe.each([
     server.use(http.get(`/v1/cases/${CASE_ID}/missing-items`, () => json(missingList([]))));
     renderAt(PATH);
     await screen.findByText("1,231 pages, numbered 1 to 1,231.");
-    expect(screen.queryByText(/copies set aside/)).toBeNull();
+    expect(screen.queryByText(/are copies of other pages/)).toBeNull();
     expect(screen.queryByText(/may belong to someone else/)).toBeNull();
     expect(screen.queryByText(/look missing/)).toBeNull();
     expect(screen.queryByText(/couldn't read/)).toBeNull();
     expect(screen.queryByText(/couldn't open/)).toBeNull();
+  });
+
+  test("one copy is said as one, with no second line about it", async () => {
+    mock(pack, { summary: { duplicates: 1 } });
+    renderAt(PATH);
+    expect(await screen.findByText("We set aside 1 page that is a copy of another page. It is still there if you want it.")).toBeVisible();
+    expect(screen.queryByText("The same letter in two sets of records, for example.")).toBeNull();
+  });
+
+  test("a thing that looks missing is a sentence: the page that mentions it, its words and the date", async () => {
+    mock(pack);
+    server.use(
+      http.get(`/v1/cases/${CASE_ID}/missing-items`, () =>
+        json(missingList([missingItem(), missingItem({ id: "m1000000-0000-4000-8000-000000000009", description: "Practice task list", reference_date: null, citing_page_no: 7 })])),
+      ),
+    );
+    renderAt(PATH);
+    const day = formatDay("2024-09-24", pack.locale);
+    expect(await screen.findByText(`Page 1,118 mentions “Colonoscopy report from September”, dated ${day}, but we couldn't find it in the records.`)).toBeVisible();
+    expect(screen.getByText("Page 7 mentions “Practice task list”, but we couldn't find it in the records.")).toBeVisible();
   });
 
   test("someone who cannot write to the instructing party is not offered it", async () => {
@@ -301,7 +361,7 @@ describe.each([
     const other = card(await screen.findByText("4 pages may belong to someone else."));
     expect(other.querySelector(".av-icon-tile--amber")).not.toBeNull();
     expect(other).toHaveClass("av-notice--amber");
-    expect(card("37 copies set aside. Nothing deleted.").querySelector(".av-icon-tile--mint")).not.toBeNull();
+    expect(card("We set aside 37 pages that are copies of other pages. They are still there if you want them.").querySelector(".av-icon-tile--mint")).not.toBeNull();
     expect(card("1,231 pages, numbered 1 to 1,231.").querySelector(".av-icon-tile")).not.toBeNull();
   });
 

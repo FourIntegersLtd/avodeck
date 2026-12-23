@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SETUP = ROOT / "api" / "app" / "features" / "setup"
 MESSAGES = ROOT / "web" / "src" / "foundation" / "i18n" / "en-GB.json"
 
+SLICE_WORDS = ROOT / "web" / "src" / "capabilities" / "setup" / "words.ts"  # registered under `setup.`
+SLICE_KEY = re.compile(r'^\s*"([a-z0-9_.]+)":', re.MULTILINE)
+
 LITERAL = re.compile(r"(?<![f\w])\"(setup\.[a-z0-9_.]+)\"")
 FSTRING = re.compile(r"\bf\"(setup\.[^\"]*\{[^\"]*)\"")
 
@@ -35,6 +38,8 @@ EXPANSIONS: dict[str, list[str]] = {
 
 def _messages() -> dict[str, str]:
     messages: dict[str, str] = json.loads(MESSAGES.read_text(encoding="utf-8"))
+    for key in SLICE_KEY.findall(SLICE_WORDS.read_text(encoding="utf-8")):
+        messages.setdefault(f"setup.{key}", key)
     return messages
 
 

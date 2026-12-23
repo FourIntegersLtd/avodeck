@@ -7,9 +7,9 @@ import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { BackLink, Button, Checkbox, DictationBox, LoadError, Loading, Notice, SectionIcon } from "../../foundation/ui";
+import { BackLink, Button, Checkbox, ChoicePills, DictationBox, LoadError, Loading, Notice, SectionIcon } from "../../foundation/ui";
 import { TickGreenIcon } from "./icons";
-import { declarationParts, longDate, Select, useLocale, useWaiting } from "./shared";
+import { declarationParts, longDate, Select, useLocale, useOpenedForm, useWaiting } from "./shared";
 import { w } from "./words";
 
 const KINDS = ["correction", "change_of_opinion"] as const;
@@ -19,6 +19,7 @@ const ERRORS: Record<string, string> = {
   no_changes: "after_serving.change.error.no_changes",
   already_signed: "after_serving.change.error.already_signed",
   locked: "after_serving.change.error.locked",
+  not_served: "after_serving.change.error.not_served",
   declaration_confirmed: "after_serving.change.error.declaration_confirmed",
 };
 
@@ -36,6 +37,17 @@ export function AddendumScreen() {
 
   if (served.error || changes.error) return <div className="av-page"><LoadError onRetry={() => { served.reload(); changes.reload(); }} /></div>;
   if (!served.data || !changes.data) return <div className="av-page"><Loading /></div>;
+  if (!served.data.version) {
+    return (
+      <div className="av-page av-after-page av-stack">
+        <div>
+          <BackLink to={`/cases/${caseId}/served`}>{w("back")}</BackLink>
+          <h2>{w("change.title")}</h2>
+        </div>
+        <Notice><p>{w("change.error.not_served")}</p></Notice>
+      </div>
+    );
+  }
   const sup = changes.data.supplementary;
   const locked = sup?.status === "locked";
   const paras = served.data.paragraphs;
@@ -72,7 +84,7 @@ export function AddendumScreen() {
               </div>
             </details>
           )}
-          {!locked && (list.length === 0 || adding) && <AddChange caseId={caseId} paras={paras} onDone={() => { setAdding(false); changes.reload(); }} />}
+          {!locked && (list.length === 0 || adding) && <AddChange caseId={caseId} paras={paras} onClose={adding ? () => setAdding(false) : undefined} onDone={() => { setAdding(false); changes.reload(); }} />}
           <section className="av-stack" aria-labelledby="list-h">
             <h3 id="list-h" className="av-visually-hidden">{w("change.list")}</h3>
             {list.length === 0 && <p>{w("change.none")}</p>}
@@ -153,7 +165,8 @@ export function AddendumScreen() {
   );
 }
 
-function AddChange({ caseId, paras, onDone }: { caseId: string; paras: Schemas["ServedParagraph"][]; onDone: () => void }) {
+function AddChange({ caseId, paras, onDone, onClose }: { caseId: string; paras: Schemas["ServedParagraph"][]; onDone: () => void; onClose?: () => void }) {
+  const opened = useOpenedForm<HTMLElement>(onClose);
   const [paragraph, setParagraph] = useState("");
   const [kind, setKind] = useState("");
   const [text, setText] = useState("");
@@ -172,18 +185,9 @@ function AddChange({ caseId, paras, onDone }: { caseId: string; paras: Schemas["
     }
   };
   return (
-    <section className="av-stack av-after-form" aria-label={w("change.add")}>
-      <div role="radiogroup" aria-label={w("change.kind")} className="av-after-kinds">
-        {KINDS.map((k) => (
-          <label key={k} className="av-after-kind">
-            <input type="radio" name="kind" value={k} checked={kind === k} onChange={() => setKind(k)} />
-            <span>
-              <strong>{w(`change.kind.${k}`)}</strong>
-              <span className="av-muted">{w(`change.kind.${k}_hint`)}</span>
-            </span>
-          </label>
-        ))}
-      </div>
+    <section {...opened} className="av-stack av-after-form" aria-label={w("change.add")}>
+      <ChoicePills label={w("change.kind")} value={kind} onChange={setKind} options={KINDS.map((k) => ({ value: k, label: w(`change.kind.${k}`) }))} />
+      {kind && <p className="av-muted">{w(`change.kind.${kind as (typeof KINDS)[number]}_hint`)}</p>}
       <div className="av-after-pcard av-stack">
         <Select label={w("change.paragraph")} value={paragraph} onChange={(e) => setParagraph(e.target.value)}>
           <option value="" />

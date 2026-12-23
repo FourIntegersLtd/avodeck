@@ -51,6 +51,14 @@ export function saveView(view: View) {
 export function forgetView() {
   remembered = VIEW_DEFAULTS;
   stripHidden = false;
+  saveKeys = false;
+}
+
+/** Whether single keys that save something (read, turn, correct) are on. Off until switched on, for the visit. */
+let saveKeys = false;
+export const loadSaveKeys = (): boolean => saveKeys;
+export function setSaveKeys(on: boolean) {
+  saveKeys = on;
 }
 
 /** Whether the page strip is hidden. Held for the visit (the guard allows no browser storage). */
