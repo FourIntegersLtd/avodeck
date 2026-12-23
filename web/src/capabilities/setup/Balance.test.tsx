@@ -8,7 +8,7 @@ import { Balance } from "./shared";
 test("every role is shown with the pack's word, including one the code has never heard of", async () => {
   server.use(http.get("/v1/me/stats/balance", () => json({ counts: { zz_joint_word: 2, zz_side: 5 }, months: 12 })));
   renderUi(<Balance words={{ zz_joint_word: "zz neutral party", zz_side: "zz other side" }} />);
-  const region = await screen.findByRole("region", { name: "Your balance over the last 12 months" });
+  const region = await screen.findByRole("region", { name: "Who you acted for in the last 12 months" });
   expect(await within(region).findByText("for the zz neutral party")).toBeInTheDocument();
   expect(within(region).getByText("for the zz other side")).toBeInTheDocument();
 });
@@ -16,6 +16,6 @@ test("every role is shown with the pack's word, including one the code has never
 test("a role called joint is not treated differently from any other", async () => {
   server.use(http.get("/v1/me/stats/balance", () => json({ counts: { joint: 3 }, months: 12 })));
   renderUi(<Balance words={{ joint: "zz shared word" }} />);
-  const region = await screen.findByRole("region", { name: "Your balance over the last 12 months" });
+  const region = await screen.findByRole("region", { name: "Who you acted for in the last 12 months" });
   expect(await within(region).findByText("for the zz shared word")).toBeInTheDocument();
 });

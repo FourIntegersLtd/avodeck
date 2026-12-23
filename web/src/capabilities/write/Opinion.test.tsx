@@ -370,6 +370,7 @@ test("the pack's test shows headings and words, never markdown marks, and the pr
   expect(screen.getByText("One strong line.")).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/##|\*\*/);
   expect(screen.getAllByText(/never write/i)).toHaveLength(1);
+  expect(screen.queryByText("Your words only")).toBeNull();
 });
 
 test("while the words are being checked it says Checking, not that they passed", async () => {

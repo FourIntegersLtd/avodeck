@@ -111,7 +111,7 @@ test("stepping back is a red outline button and the balance is not on this scree
   renderAt(`/cases/${CASE_A}/conflicts`);
   const back = await screen.findByRole("button", { name: "Step back from this case" });
   expect(back).toHaveClass("av-button--outline", "av-setup-stepback");
-  expect(screen.queryByRole("region", { name: "Your balance over the last 12 months" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Who you acted for in the last 12 months" })).toBeNull();
   expect(screen.getByRole("button", { name: "Confirm and continue" }).querySelector("svg")).not.toBeNull();
 });
 

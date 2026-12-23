@@ -52,7 +52,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     expect(within(first).getByRole("radio", { name: "Yes" })).toBeInTheDocument();
     expect(within(first).getByRole("radio", { name: "No" })).toBeInTheDocument();
     expect(screen.getByText("The roles in your profile cover only part of the time this case is about. Please check you worked in this kind of setting then.")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Your balance over the last 12 months" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Who you acted for in the last 12 months" })).toBeNull();
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
     expect(await axeViolations(container)).toEqual([]);
   });
@@ -124,7 +124,9 @@ test("declaring something new mid-case gives a note for whoever instructed you",
     ),
   );
   const { user } = renderAt(`/cases/${CASE_A}/conflicts`);
-  await user.click(await screen.findByRole("button", { name: "Declare this change" }));
+  expect(await screen.findByText("Saves your new answers and writes a note you can send.")).toBeInTheDocument();
+  expect(screen.getByText("Stops your work on this case. We ask why before anything happens.")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Declare this change" }));
   const drafted = await screen.findByRole("region", { name: "A note to send" });
   expect(within(drafted).getByText("Something I need to tell you about this case")).toBeInTheDocument();
   expect(within(drafted).getByText("Ms Rees, Rees & Co")).toBeInTheDocument();

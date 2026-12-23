@@ -1,8 +1,9 @@
 // The S14 and S15 board details that need server data: tab titles, the question's kind label from the
 // pack, "Dictated {date}" on the range note, and the flagged sentence marked in the opinion text.
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { humanise } from "../../foundation/i18n";
+import { http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { header, lintIssue, opinionOut, pointsBody, Q1, serve, workspace, type PackRun } from "./testing";
@@ -15,6 +16,18 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     const tab = await screen.findByRole("link", { name: /Question 1/ });
     expect(tab).toHaveTextContent("Q1 · February bloods");
     expect(await screen.findByRole("link", { name: /Question 2/ })).toHaveTextContent("Q2 · 15 May visit");
+  });
+
+  test("a title cut short is not shown: the tab just says which question", async () => {
+    serve(run);
+    server.use(
+      http.get("/v1/cases/:caseId/write-progress", () =>
+        json({ questions: [{ question_id: Q1, number: 1, short_title: "In particular\u2026", points_done: false, has_opinion: false }] } as never),
+      ),
+    );
+    renderAt(`/cases/${CASE_A}/points?q=${Q1}`);
+    await waitFor(() => expect(screen.getByRole("navigation", { name: M["write.points.title"] })).toHaveTextContent("Question 1"));
+    expect(screen.getByRole("navigation", { name: M["write.points.title"] })).not.toHaveTextContent("In particular");
   });
 
   test("screen 15 names the question's kind with the pack's label and the paragraph it came from", async () => {

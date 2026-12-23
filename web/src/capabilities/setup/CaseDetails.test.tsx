@@ -6,7 +6,7 @@ import { t } from "../../foundation/i18n";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { caseItem, inCase } from "./testing";
+import { caseItem, inCase, jurisdiction } from "./testing";
 
 const IV = "b1111111-1111-4111-8111-111111111111";
 const SUGGESTION = "d1000000-1111-4111-8111-111111111111";
@@ -134,4 +134,11 @@ test("a suggestion never replaces a saved value, and saving records it as dismis
   await save(user);
   await waitFor(() => expect(sent.decision).toEqual([{ decision: "dismissed" }]));
   expect(sent.case).toBeUndefined();
+});
+
+test("the same-person box names the number with the pack's own words", async () => {
+  open();
+  const place = jurisdiction("launch");
+  server.use(http.get("/v1/jurisdictions/:code", () => json({ ...place, vocabulary: { ...place.vocabulary, subject_identifier: "zz-number" } })));
+  expect(await screen.findByLabelText("Their zz-number")).toBeInTheDocument();
 });

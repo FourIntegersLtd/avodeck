@@ -26,7 +26,7 @@ test("shows email, the code, backup codes and devices, and passes axe", async ()
   expect(await screen.findByRole("heading", { level: 1, name: "Account and security" })).toBeInTheDocument();
   expect(await screen.findByText("j.morgan@example.test")).toBeInTheDocument();
   expect(screen.getByText("6-digit code from your phone")).toBeInTheDocument();
-  expect(screen.getByText("Always on. It keeps the records safe.")).toBeInTheDocument();
+  expect(screen.getByText("Always on, to protect the records.")).toBeInTheDocument();
   const devices = await screen.findByRole("region", { name: "Where you're signed in" });
   expect(within(devices).getByText("Chrome on Windows")).toBeInTheDocument();
   expect(within(devices).getByText("This device · now")).toBeInTheDocument();
