@@ -411,7 +411,7 @@
   .rd-view { flex-wrap: wrap; min-width: 0; }
   /* The page gets the room (U-002): the bars above it close up, and nothing floats over it (N-027). */
   .rd-banner { padding-block: 0; }
-  .rd-banner__row p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .rd-banner__row p { min-width: 0; }
   .rd-bar { padding-block: 0; gap: 0 var(--space-2); }
   .rd-bar .rd-tool__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .rd-source { margin: 0; }
@@ -430,7 +430,6 @@
   main:has(> .rd > .rd-work) > .av-case-bar > .av-avatar-menu { margin-left: auto; }
   main:has(> .rd > .rd-work) .av-case-bar__sub { display: none; }
   .rd-banner { padding-block: 0; }
-  .rd-banner__row p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rd-bar { padding-block: 0; gap: var(--space-2); }
   .rd-pane { padding-block: var(--space-1); gap: var(--space-1); }
   .rd-foot { padding-block: 0; }
