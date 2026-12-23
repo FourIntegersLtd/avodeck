@@ -67,12 +67,12 @@ describe.each([
     expect(section).toHaveTextContent("The email asks for a readable copy of each.");
   });
 
-  test("sending notes the request with what it asks for, then opens the expert's own email", async () => {
+  test("opening the email notes a draft only; the request is recorded when the expert says it was sent", async () => {
     mock(pack);
-    let sent: Record<string, unknown> | null = null;
+    const posted: Array<Record<string, unknown>> = [];
     server.use(
       http.post(`/v1/cases/${CASE_ID}/instructing-party-requests`, async ({ request }) => {
-        sent = (await request.json()) as Record<string, unknown>;
+        posted.push((await request.json()) as Record<string, unknown>);
         return json({ id: "r1", mailto: MAILTO }, 201);
       }),
     );
@@ -85,16 +85,37 @@ describe.each([
     await user.type(subject, "Records for Mrs A");
     expect(await axeViolations(container)).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Send from my email" }));
-    expect(await screen.findByText("Your email is open, ready to send. We've noted the request in your case record.")).toBeVisible();
+    expect(await screen.findByText("Your email is open, ready to send. We've noted that you opened a draft, not that it was sent.")).toBeVisible();
     expect(open).toHaveBeenCalledWith(MAILTO);
-    expect(sent).toEqual({
+    const content = {
       to: "records@example.test",
       subject: "Records for Mrs A",
       body: draft().body,
       missing_item_ids: draft().missing_item_ids,
       clearer_copy_page_ids: draft().clearer_copy_page_ids,
       quarantined_page_ids: [pageId(412)],
-    });
+    };
+    expect(posted).toEqual([{ ...content, sent: false }]);
+    await user.click(screen.getByRole("button", { name: "I've sent it" }));
+    expect(await screen.findByText("We've noted in your case record that you sent the request.")).toBeVisible();
+    expect(posted.at(-1)).toEqual({ ...content, sent: true });
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  test("with nothing to ask for there is no draft and no send button", async () => {
+    mock(pack);
+    server.use(
+      http.post(`/v1/cases/${CASE_ID}/instructing-party-requests/draft`, () =>
+        json(draft({ nothing_to_ask: true, missing_item_ids: [], clearer_copy_page_ids: [], clearer_copy_page_nos: [] })),
+      ),
+    );
+    const { container } = renderAt(PATH);
+    expect(await screen.findByText("There's nothing to ask for. No records appear to be missing and no pages need a clearer copy.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Send from my email" })).toBeNull();
+    expect(screen.queryByText("Records needed - Mrs A")).toBeNull();
+    expect(screen.queryByText("We've written it for you. Change anything you like, then send it from your own email.")).toBeNull();
+    expect(screen.getByRole("link", { name: "Your bundle" })).toHaveAttribute("href", `/cases/${CASE_ID}/bundle`);
+    expect(await axeViolations(container)).toEqual([]);
   });
 
   test("an address the API refuses asks the expert to check it", async () => {
