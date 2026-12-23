@@ -4,12 +4,27 @@ import type { Schemas } from "../../foundation/platform-client";
 import { ListRow, StatusMark } from "../../foundation/ui";
 import { useHighlightAttrs } from "./highlight";
 import type { ChronologyEntry } from "./chronologyEntries";
-import { axisIso, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
+import { axisIso, longDate, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
 import { entryLabel } from "./TimelineBoard";
 import { w } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
 
 type Event = Schemas["Event"];
+type Bar = Schemas["Series"];
+type Item = { one: ChronologyEntry; same: ChronologyEntry[]; bar?: Bar };
+
+/** Entries of one series on one day (the server says which series: the lane's pack rule) share a row. */
+function byDay(rows: ChronologyEntry[], bars: Bar[]): Item[] {
+  const out = new Map<string, Item>();
+  for (const e of rows) {
+    const bar = bars.find((b) => b.key === e.series_key);
+    const id = bar ? `${bar.key}|${axisIso(e)}` : e.fact_id;
+    const item = out.get(id);
+    if (item) item.same.push(e);
+    else out.set(id, { one: e, same: [e], bar });
+  }
+  return [...out.values()];
+}
 
 
 function byMonth(entries: ChronologyEntry[]): { key: string; title: string; rows: ChronologyEntry[] }[] {
@@ -52,12 +67,39 @@ function Row({ event, selected, onOpen }: { event: ChronologyEntry; selected: bo
   );
 }
 
+function DayRow({ item, selected, onOpen }: { item: Item; selected: boolean; onOpen: (events: Event[], at?: string) => void }) {
+  const { one, same, bar } = item;
+  const unchecked = useNotChecked();
+  const attrs = useHighlightAttrs([...new Set(same.flatMap((e) => e.question_ids))]);
+  const worst = same.find((e) => e.has_finding) ? "look" : statusOf((same.find((e) => !e.checked) ?? one).status);
+  return (
+    <div className="av-calm-row" data-facts={same.map((e) => e.fact_id).join(" ")} {...attrs}>
+      <ul className="av-calm-rows">
+        <ListRow
+          mark={<StatusMark status={worst} />}
+          title={
+            <>
+              {w("timeline.list.series", { label: bar!.label, count: same.length, date: longDate(axisIso(one)) })}
+              {same.some((e) => unchecked(e)) && <> <NotCheckedTag /></>}
+            </>
+          }
+          quote={same.map((e) => e.summary).filter(Boolean).join(" · ") || undefined}
+          expanded={selected}
+          onToggle={() => onOpen(same, one.fact_id)}
+        />
+      </ul>
+    </div>
+  );
+}
+
 export function TimelineChronology({
   entries,
+  bars = [],
   selectedId,
   onOpen,
 }: {
   entries: ChronologyEntry[];
+  bars?: Bar[];
   numbers?: Record<string, number>;
   selectedId?: string | null;
   onOpen: (events: Event[], at?: string) => void;
@@ -70,9 +112,13 @@ export function TimelineChronology({
           <h4 id={`month-${month.key}`} className="av-story-month__head">
             {month.title}
           </h4>
-          {month.rows.map((event) => (
-            <Row key={event.fact_id} event={event} selected={selectedId === event.fact_id} onOpen={onOpen} />
-          ))}
+          {byDay(month.rows, bars).map((item) =>
+            item.same.length > 1 ? (
+              <DayRow key={item.one.fact_id} item={item} selected={item.same.some((e) => e.fact_id === selectedId)} onOpen={onOpen} />
+            ) : (
+              <Row key={item.one.fact_id} event={item.one} selected={selectedId === item.one.fact_id} onOpen={onOpen} />
+            ),
+          )}
         </section>
       ))}
     </section>
