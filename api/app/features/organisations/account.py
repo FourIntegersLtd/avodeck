@@ -11,7 +11,13 @@ from app.core.auth.access import not_found
 from app.core.contracts.close import case_export_done, request_case_deletion
 from app.core.errors import ApiError
 from app.features.organisations import repo
-from app.features.organisations.schemas import AccountClosed, CloseAccountCase, CloseAccountPreview, Custodian
+from app.features.organisations.schemas import (
+    AccountClosed,
+    CloseAccountCase,
+    CloseAccountPreview,
+    Custodian,
+    CustodianStatus,
+)
 from app.features.organisations.service import refusals
 
 
@@ -47,6 +53,11 @@ async def set_custodian(conn: AsyncConnection, person_id: uuid.UUID, custodian: 
     await repo.set_custodian(conn, custodian.name, custodian.email)
     await audit.record(conn, action="person.custodian_changed", target=f"person:{person_id}")
     return custodian
+
+
+async def custodian_status(conn: AsyncConnection) -> CustodianStatus:
+    name = await repo.custodian_name(conn)
+    return CustodianStatus(set=name is not None, name=name)
 
 
 async def close_preview(conn: AsyncConnection, person_id: uuid.UUID) -> CloseAccountPreview:
