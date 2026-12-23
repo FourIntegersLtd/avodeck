@@ -258,7 +258,7 @@ One instruction: who it's for, who's involved, what was asked.
 | `conflict_answer_history` | Every conflict answer as it was given or changed, written only by a database trigger; append-only. The answers behind a declaration are the latest rows before it; a newer row means the declaration is out of date. Slice C. | case_id, question_key, answer (yes/no), detail (encrypted), answered_by, created_at, recorded_at |
 | `conflict_declarations` | Each time the expert declares conflicts (at the start, or mid-case). Append-only; the latest is current. Slice C. | case_id, outcome (none/disclosed), declared_by, created_at |
 | `case_withdrawals` | Why the expert withdrew from the case (one per case; the case moves to `withdrawn` in the same transaction). Slice C. | case_id, reason (encrypted), withdrawn_by, created_at |
-| `questions` | The questions the expert has been asked to answer, word for word from the instructions. | case_id, instruction_version_id, number, text_verbatim, short_title, source_word_ids[], para_ref, kind, outside_expertise, answer_parts[], outside_expertise_source, status, confirmed_text, seeded_issue_id |
+| `questions` | The questions the expert has been asked to answer, word for word from the instructions. | case_id, instruction_version_id, number, text_verbatim, short_title, source_word_ids[], para_ref, kind, outside_expertise, answer_parts[], outside_expertise_source, status, confirmed_text, seeded_issue_id, removed_at |
 | `assumptions` | Things the instructions tell the expert to assume. | case_id, instruction_version_id, number, text_verbatim, source_word_ids[], para_ref, status, confirmed_text |
 | `instruction_extractions` | One record per letter read by `extract_questions`: counts kept and refused, whether it reopened the set. Counts only. Slice C. | instruction_version_id, case_id, job_id, questions, assumptions, rejected, reopened, model_task, prompt_version |
 | `prefill_suggestions` | Case details T-04 suggested from the letter, each citing its words, waiting for the expert to accept or dismiss. Never applied to the case by the server. Slice C. | case_id, instruction_version_id, field, value (encrypted), word_ids[], status (suggested/accepted/dismissed), decided_by, decided_at, model_task, prompt_version |
@@ -363,7 +363,7 @@ Built reports, what was frozen at signing, and who received them.
 | `report_settings` | The case's report choices: citation style and the declaration version the expert acknowledged. | case_id, citation_style, acknowledged_declaration_version |
 | `report_section_texts` | Sections the expert writes themselves (outside the opinions), sealed with the case key. | case_id, section, body, citation_refs, clip_refs, version |
 | `report_section_versions` | Every body the expert saved for a section, with who and when; never changed (audit 16, PV-12). | section_text_id, version_no, body, citation_refs, clip_refs, recorded_by, created_at |
-| `report_builds` | How each draft was built: citation style, template or fallback, page count, pack versions and a hash of the title page, conflicts statement and added declaration lines (signing refuses a draft they have moved on from). | report_version_id, job_id, citation_style, template_id, template_fallback, page_count, pack_versions, clips, front_matter_sha |
+| `report_builds` | How each draft was built: citation style, template or fallback, page count, pack versions and a hash of the title page, conflicts statement, added declaration lines and confirmed questions (signing refuses a draft they have moved on from). | report_version_id, job_id, citation_style, template_id, template_fallback, page_count, pack_versions, clips, front_matter_sha |
 
 ### 4.8 Money
 
@@ -550,7 +550,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/files` | The case's uploaded files with `page_count` read from the PDF page tree (no OCR; null when unknown) | `case.view_content` |
 | PATCH | `/cases/{case_id}/questions/{q_id}` | Confirm / edit wording / change kind | |
 | PATCH | `/cases/{case_id}/assumptions/{a_id}` | Confirm / edit | |
-| DELETE | `/cases/{case_id}/questions/{question_id}` | Remove a question the expert added (hidden, not erased) | Not one that was in a confirmed set; `If-Match` |
+| DELETE | `/cases/{case_id}/questions/{question_id}` | Remove a question the expert added (hidden, not erased) | Not one that was in a confirmed set (409 `conflict`) or one with an opinion or range note (409 `question_has_writing`); `If-Match` |
 | POST | `/cases/{case_id}/questions/confirm-all` | Lock the question set | Required before writing |
 | POST | `/cases/{case_id}/questions/read-again` | Queue `extract_questions` again after a failed reading (202 + job; 409 if nothing is waiting to be read or a reading is under way) | `case.upload` |
 | GET | `/cases/{case_id}/focus` | **Planned (decision 0039, flag `focus_filter`).** The issues in play, their words and the current focus version | `case.view_content` |
@@ -920,6 +920,7 @@ The rules in section 10 need these routes. Owner = the slice that builds them. A
 | PATCH / DELETE | `/cases/{case_id}/parties/{party_id}` | Edit or remove before serving | |
 | GET / POST | `/cases/{case_id}/instructing-parties` | Instructing parties (two for a joint expert) | |
 | PATCH | `/cases/{case_id}/instructing-parties/{ip_id}` | Change of firm (effective date) | |
+| DELETE | `/cases/{case_id}/instructing-parties/{ip_id}` | End the instruction (history kept) | 409 if already ended |
 | GET / POST | `/cases/{case_id}/instructions` | Instruction versions: letters and oral instructions | New version after lock reopens the question set |
 | GET / POST | `/cases/{case_id}/links` | Linked cases | |
 | DELETE | `/cases/{case_id}/links/{link_id}` | Remove a link | |

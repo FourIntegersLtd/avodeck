@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
-import { useStepUp } from "../../foundation/lib/stepUp";
+import { useAskingForCode, useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, apiOrigin, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Checkbox, Dialog, LinkButton, Notice, TextField } from "../../foundation/ui";
@@ -52,12 +52,11 @@ export type Unmet = { key: string; text: string; to: string | null; link: string
 /** The sign address before the report can be signed: every missing thing with its own link, and Sign off. */
 export function SignBlocked({ caseId, unmet }: { caseId: string; unmet: Unmet[] }) {
   const me = useMe();
-  const { to, bad } = useRecipient(caseId);
   const profile = me.data;
   const noDetails = !!profile && !(profile.full_name && profile.registration_body && profile.registration_number);
   const noSignature = !!profile?.missing_steps?.includes("signature");
   // blocked, yet nothing left to list: what failed has been put right since the check ran
-  const nothing = !!profile && !noDetails && !noSignature && !bad && unmet.length === 0;
+  const nothing = !!profile && !noDetails && !noSignature && unmet.length === 0;
   return (
     <section ref={(el) => el?.scrollIntoView?.()} className="rp-card av-stack" aria-labelledby="blocked-title">
       <h2 id="blocked-title" className="rp-card__title">{w("sign.title")}</h2>
@@ -81,11 +80,6 @@ export function SignBlocked({ caseId, unmet }: { caseId: string; unmet: Unmet[] 
             {u.to && <LinkButton variant="secondary" to={u.to}>{u.link}</LinkButton>}
           </li>
         ))}
-        {bad && to && (
-          <li className="av-report-item">
-            <BadAddress caseId={caseId} name={to.name} email={to.email} />
-          </li>
-        )}
         {nothing && (
           <li className="av-report-item">
             <p>{w("sign.missing.check")}</p>
@@ -173,6 +167,7 @@ export function SignPanel({ caseId, version, declarations, onDone, signing }: { 
   const { item, pack } = useCaseFrame();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const asking = useAskingForCode();
   const [error, setError] = useState<{ message: string; code: string; action: ErrorAction | null } | null>(null);
   const [read, setRead] = useState(false);
   const [signed, setSigned] = useState(false);
@@ -232,7 +227,7 @@ export function SignPanel({ caseId, version, declarations, onDone, signing }: { 
         <Checkbox label={declarationName ? w("sign.confirm", { declaration: declarationName.toLowerCase() }) : w("sign.confirm_plain")} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
       </section>
       {to && party && <p className="rp-note">{to.email ? w("sign.to", { name: to.name, email: to.email, party }) : w("sign.to_no_email", { name: to.name, party })}</p>}
-      {bad && to && <Notice tone="amber"><BadAddress caseId={caseId} name={to.name} email={to.email} /></Notice>}
+      {bad && to && <Notice tone="amber"><BadAddress caseId={caseId} name={to.name} email={to.email} /><p>{w("sign.address_blocks_email")}</p></Notice>}
       <p className="rp-note">{party ? w("sign.note", { party }) : w("sign.note_plain")}</p>
       {error && (
         <Notice tone="error">
@@ -247,7 +242,7 @@ export function SignPanel({ caseId, version, declarations, onDone, signing }: { 
         <Downloads caseId={caseId} versionId={version.id} />
         <div className="rp-bar__actions">
           {!confirmed && <span className="av-muted" id="sign-why">{w("sign.tick_first")}</span>}
-          <Button arrow disabled={!confirmed || busy || bad} aria-describedby={confirmed ? undefined : "sign-why"} onClick={() => sign()}>{busy ? w("sign.signing") : party ? w("sign.submit", { party }) : w("sign.submit_plain")}</Button>
+          <Button arrow disabled={!confirmed || busy} aria-describedby={confirmed ? undefined : "sign-why"} onClick={() => sign()}>{busy && !asking ? w("sign.signing") : party ? w("sign.submit", { party }) : w("sign.submit_plain")}</Button>
         </div>
       </div>
     </>

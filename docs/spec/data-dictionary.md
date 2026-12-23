@@ -330,14 +330,14 @@ A joint expert is one with two or more current instructing parties; no separate 
 | source | Who found this question: `letter` (AI extraction) or `expert` (the doctor added it) |
 | number | Its number in the letter |
 | text_verbatim | The exact words of the question |
-| removed_at | When the expert removed a question they added. A removed question is kept and hidden from the app |
+| removed_at | When the expert removed a question they added. A removed question is kept and hidden from the app, and the issue it gave is removed. A question with an opinion or range note on it cannot be removed |
 | short_title | A label of at most 40 characters for tabs and lists: the model's label, or the first clause of the question when it gave none. A label only; never replaces the question |
 | source_word_ids[] | Where those words are in the letter, as proof |
 | para_ref | The paragraph of the letter |
 | kind | Type of question (e.g. breach, causation) from the pack |
 | outside_expertise | Flag that it may be outside the expert's field (they decide) |
 | answer_parts[] | The parts of the question the expert answers (e.g. timing only); empty means all of it. Locked once the question is confirmed |
-| outside_expertise_source | Who says it is outside the expert's field: `pack` or `expert`; empty when it is not. Locked once confirmed |
+| outside_expertise_source | Who says it is outside the expert's field: `pack` (suggested it is) or `expert` (their yes or their no, which a change of kind then leaves alone); empty when nobody has said. Locked once confirmed |
 | status / confirmed_text | Whether the expert has confirmed it, and any tidied wording (the original is kept) |
 | seeded_issue_id | The issue this question gave once it was confirmed (or the one that already stood for the same words), while focused review is on; empty until then. It stops a question being made an issue twice and an issue the expert removed coming back |
 | version | Goes up each time the question changes |
@@ -997,7 +997,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style / template_id / template_fallback | How the draft was laid out, and whether the standard layout replaced an unusable template |
 | page_count / pack_versions | Length of the PDF and the pack versions used |
-| front_matter_sha | A fingerprint (no words) of the title page, conflicts statement and added declaration lines as printed, so a draft whose details have since changed cannot be signed |
+| front_matter_sha | A fingerprint (no words) of the title page, conflicts statement, added declaration lines and questions as printed, so a draft whose details have since changed cannot be signed |
 | clips | The pictures the draft printed (number, clip, picture fingerprint, page, place) and any picture that could not be printed or any marker left in while pictures were off (with its reason). No captions and no words |
 
 ## Money

@@ -98,12 +98,13 @@ EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]+")
 
 
 async def require_recipient_address(conn: Any, case_id: uuid.UUID) -> None:
-    """The report goes to the newest current instructing party: refuse while their email address is not one (N-038)."""
+    """Before an email serving: the report goes to the newest current instructing party, so refuse when there is
+    none or their email address is not one (N-038). Signing needs no address: the report may not go by email."""
     current = await instructing_party_contacts(conn, case_id)
-    if current and not EMAIL.fullmatch(current[-1].email or ""):
+    if not current or not EMAIL.fullmatch(current[-1].email or ""):
         raise conflict(
             "recipient_email_invalid",
-            "The email address for the person this report goes to is not a real address. Correct it in case details.",
+            "There is no real email address for the person this report goes to. Add or correct it in case details.",
         )
 
 
@@ -161,7 +162,6 @@ async def sign_report(
     row = await cur.fetchone()
     if row is None:
         raise conflict("not_built", "Build the report first.")
-    await require_recipient_address(conn, case_id)
     await _final_check_gate(conn, case_id, version_id)
     cur = await conn.execute(
         "select front_matter_sha from app.report_builds where report_version_id = %s", (version_id,)

@@ -115,6 +115,7 @@ class Assembly:
     unresolved: list[Unresolved] = field(default_factory=list)
     title: list[str] = field(default_factory=list)  # the title page: not a section, so no check reads it
     labels: dict[str, str] = field(default_factory=dict)  # the pack's heading for each section key
+    front_matter_sha: str = ""  # of what was printed from case and profile details (`_Front.sha`)
 
     def heading(self, key: str) -> str:
         return self.labels.get(key) or section_label(key, self.language)
@@ -394,13 +395,14 @@ async def assemble(
         every += [r.clip_id for o in found for r in opinion_clip_refs(o)]
         usable, pictures = await _usable_clips(conn, case_id, every, storage, crypto)
     citer = _Citer(style, citable, page_nos, usable, pack.figure_wording())
+    front = await _front(conn, case_id, pack, crypto)
     blocks: list[Block] = []
     for key in template_order(section_keys(pack), template):
         if key == OPINION:
             views = {v["code"]: v["label"] for v in pack.opinion_views()}
-            paragraphs = await _opinions(conn, case_id, found, citer, language, views)
+            paragraphs = _opinions(front.asked, found, citer, language, views)
         elif key == DECLARATIONS:
-            blocks.append(Block(key, await _declarations(conn, case_id, pack, crypto), locked=True))
+            blocks.append(Block(key, _declarations(pack, front), locked=True))
             continue
         elif key == METHODOLOGY:
             paragraphs = _methodology(await methodology(conn, case_id, reads), language)
@@ -427,17 +429,19 @@ async def assemble(
         blocks=blocks,
         pictures=pictures,
         unresolved=citer.unresolved,
-        title=await _title(conn, case_id, pack, crypto),
+        title=[text for text, _ in front.title],
+        front_matter_sha=front.sha(),
         labels={str(s["key"]): str(s["label"]) for s in [*pack.report_sections(), *pack.report_appendices()]},
     )
 
 
 async def _title(
-    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto, *, expert_name: bool = True
-) -> list[str]:
+    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto
+) -> list[tuple[str, bool]]:
     """The title page, from the case and the expert's profile: what is not recorded is left out."""
     language = pack.language
     out: list[str] = []
+    expert_line: int | None = None
     cur = await conn.execute("select label from app.cases where id = %s", (case_id,))
     row = await cur.fetchone()
     name = pack_file(pack, "report_sections.yaml").get("report_name")
@@ -454,13 +458,13 @@ async def _title(
             out.append(word(language, "title_reference", reference=to.reference))
     expert = await profile.named_expert(conn, case_id)
     if expert is not None:
-        if expert_name:
-            out.append(word(language, "title_expert", name=expert.full_name))
+        expert_line = len(out)
+        out.append(word(language, "title_expert", name=expert.full_name))
         if expert.registration_body and expert.registration_number:
             out.append(
                 word(language, "title_registration", body=expert.registration_body, number=expert.registration_number)
             )
-    return out
+    return [(text, i != expert_line) for i, text in enumerate(out)]
 
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
@@ -601,15 +605,14 @@ async def _spot_check_line(
     return line + word(language, "scope_spot_smaller_aside" if aside else "scope_spot_smaller", intended=intended)
 
 
-async def _opinions(
-    conn: AsyncConnection,
-    case_id: uuid.UUID,
+def _opinions(
+    questions_asked: Sequence[questions.Question],
     found: Sequence[opinions.OpinionText],
     citer: _Citer,
     language: str,
     views: Mapping[str, str],
 ) -> list[Para]:
-    asked = {q.id: q for q in await questions.confirmed_questions(conn, case_id)}
+    asked = {q.id: q for q in questions_asked}
     out: list[Para] = []
     for opinion in found:
         question = asked.get(opinion.question_id)
@@ -650,29 +653,51 @@ async def _conflicts(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack
     return out
 
 
+@dataclass(frozen=True)
+class _Front:
+    """What the build prints from outside the report's own text, read once so that what is printed and the stored
+    hash of it cannot differ."""
+
+    title: list[tuple[str, bool]]  # each title line, and whether the hash covers it (not the expert's name)
+    conflicts: list[Para]
+    added: list[Para]  # what the expert added to the declaration
+    asked: list[questions.Question]
+
+    def sha(self) -> str:
+        """The court's wording is not in it (a corrected declaration has its own acknowledgement, F34), nor the
+        expert's name, which signing stamps as it is on the day. The questions are: a removed or renumbered one
+        makes the draft out of date."""
+        lines = [
+            [text for text, hashed in self.title if hashed],
+            [p.text for p in self.conflicts],
+            [p.text for p in self.added],
+            [(str(q.id), q.number, q.wording) for q in self.asked],
+        ]
+        return hashlib.sha256(json.dumps(lines).encode()).hexdigest()
+
+
+async def _front(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> _Front:
+    return _Front(
+        title=await _title(conn, case_id, pack, crypto),
+        conflicts=await _conflicts(conn, case_id, pack, crypto),
+        added=[
+            Para(" ".join(a.text.split())) for a in await profile.declarations(conn, case_id) if a.text
+        ],
+        asked=await questions.confirmed_questions(conn, case_id),
+    )
+
+
 async def front_matter_sha(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> str:
-    """A hash of what the build prints from case and profile details outside the report's own text: the title page,
-    the conflicts statement and what the expert added to the declaration. The court's wording is not in it (a
-    corrected declaration has its own acknowledgement, F34), nor the expert's name, which signing stamps as it is
-    on the day."""
-    lines = [
-        await _title(conn, case_id, pack, crypto, expert_name=False),
-        [p.text for p in await _conflicts(conn, case_id, pack, crypto)],
-        [" ".join(a.text.split()) for a in await profile.declarations(conn, case_id) if a.text],
-    ]
-    return hashlib.sha256(json.dumps(lines).encode()).hexdigest()
+    """The hash `assemble` would store now, to compare with the one a draft was built with."""
+    return (await _front(conn, case_id, pack, crypto)).sha()
 
 
-async def _declarations(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
+def _declarations(pack: MergedPack, front: _Front) -> list[Para]:
     """The court's wording first, then the conflicts statement, then what the expert added."""
     out: list[Para] = []
     for declaration in pack.declarations():
         out.extend(Para(" ".join(c.split())) for c in re.split(r"\n\s*\n", declaration["text"]) if c.strip())
-    out.extend(await _conflicts(conn, case_id, pack, crypto))
-    for added in await profile.declarations(conn, case_id):
-        if added.text:
-            out.append(Para(" ".join(added.text.split())))
-    return out
+    return [*out, *front.conflicts, *front.added]
 
 
 # The kinds of help in the order the report says them, each with the AI tasks (architecture 6) it covers.

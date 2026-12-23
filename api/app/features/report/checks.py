@@ -599,6 +599,8 @@ async def _statement_exact(i: Inputs, r: Result) -> Result:
 
 # The required parts a build can find, each with the report section that holds it (only where the case's packs have
 # that section). Every other part cannot be detected, so it stays a tick the expert makes.
+# TODO(rule 11): these section keys belong in the packs, as a `section` field on each required-content item of the
+# compliance checklist. Any paragraph counts as found, however short: presence is all the build can prove.
 _FOUND_IN = {
     "qualifications": "cv",
     "instructions": "instructions",
