@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { useCaseFrame } from "../foundation/lib/caseFrame";
 import { registerScreen, resetScreens } from "../foundation/lib/screens";
-import { http, json, server, signedIn } from "../test/api";
+import { apiError, http, json, server, signedIn } from "../test/api";
 import { renderAt } from "../test/render";
 import { CASE_A, fixturePack, launchPack, PERSONAL_ORG, PERSON_ID, type Schemas } from "../test/fixtures";
 import { AppProviders } from "./AppProviders";
@@ -250,4 +250,32 @@ test.each([
   const row = await screen.findByRole("navigation", { name: "Screens in this step" });
   await waitFor(() => expect(asked).toBe(true));
   await waitFor(() => expect(within(row).queryAllByRole("link", { name: /Issues/ })).toHaveLength(links));
+});
+
+describe("a case address that does not exist (N-028)", () => {
+  async function open(status: number, code: string) {
+    signedIn({ pack: fixturePack });
+    server.use(
+      http.get(`/v1/cases/${CASE_A}`, () => apiError(status, code)),
+      http.get(`/v1/cases/${CASE_A}/pack`, () => apiError(status, code)),
+    );
+    renderCase(`/cases/${CASE_A}/probe`, "no_such_screen");
+  }
+
+  test.each([
+    [404, "not_found"],
+    [422, "invalid"],
+  ])("%i says the case cannot be found and offers Your cases, not a retry", async (status, code) => {
+    await open(status, code);
+    const said = await screen.findByText("We can't find that case.");
+    // in the message itself, not only the bar above it
+    expect(within(said.closest(".av-notice") as HTMLElement).getByRole("link", { name: "Your cases" })).toHaveAttribute("href", "/cases");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  test("any other failure still offers to try again", async () => {
+    await open(500, "server_error");
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText("We can't find that case.")).toBeNull();
+  });
 });
