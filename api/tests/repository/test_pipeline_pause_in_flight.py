@@ -37,9 +37,7 @@ def watch_bounded(monkeypatch: pytest.MonkeyPatch, kind: type[Exception]) -> asy
     reached = asyncio.Event()
     real: Any = service.bounded
 
-    async def watched(
-        items: Sequence[Any], work: Callable[[Any], Awaitable[None]], *args: Any, **kwargs: Any
-    ) -> None:
+    async def watched(items: Sequence[Any], work: Callable[[Any], Awaitable[None]], *args: Any, **kwargs: Any) -> None:
         async def one(item: Any) -> None:
             try:
                 await work(item)
