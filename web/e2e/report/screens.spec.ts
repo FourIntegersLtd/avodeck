@@ -25,7 +25,7 @@ for (const { name, pack } of PACKS) {
     test("17 Final check passed", async ({ page }) => {
       await stubReport(page, pack, { check: "passed" });
       await page.goto(`/cases/${CASE_A}/final-check`);
-      await expect(page.getByRole("heading", { level: 1, name: "Final check: all clear" })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: "Ready to sign" })).toBeVisible();
       await checkScreen(page);
     });
 
