@@ -3,7 +3,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../../foundation/i18n";
-import { http, HttpResponse, json, server, signedIn } from "../../test/api";
+import { apiError, http, HttpResponse, json, server, signedIn } from "../../test/api";
 import { CASE_B, me } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { hold } from "./busyTesting";
@@ -105,4 +105,46 @@ test("a file that was added can be removed", async () => {
   await user.click(await within(recordsBox()).findByRole("button", { name: "Remove gp.pdf" }));
   await waitFor(() => expect(within(recordsBox()).queryByText("gp.pdf")).toBeNull());
   expect(calls).toContain(`delete:${DOC}`);
+});
+
+// The pipeline moves the case on while the screen is open, and each move makes its ETag old.
+for (const press of ["Prepare my bundle", "Save and finish later"]) {
+  test(`${press}: a case that has moved on is read again and the name saved once more`, async () => {
+    const calls: string[] = [];
+    open(calls);
+    const matches: (string | null)[] = [];
+    server.use(
+      http.get("/v1/cases/:caseId", () => HttpResponse.json(caseItem("launch", { id: CASE_B }), { headers: { etag: '"7"' } })),
+      http.patch("/v1/cases/:caseId", ({ request }) => {
+        matches.push(request.headers.get("if-match"));
+        return matches.length === 1 ? apiError(412, "stale") : HttpResponse.json(caseItem("launch", { id: CASE_B }), { headers: { etag: '"8"' } });
+      }),
+    );
+    const { user, router } = renderAt("/cases/new");
+    await screen.findByLabelText("A short name for the case");
+    await addRecords(user);
+    await within(recordsBox()).findByText("gp.pdf");
+    await user.type(screen.getByLabelText("A short name for the case"), "Mrs B");
+    await user.click(screen.getByRole("button", { name: press }));
+    await waitFor(() => expect(router.state.location.pathname).not.toBe("/cases/new"));
+    expect(matches).toEqual(['"1"', '"7"']);
+  });
+}
+
+test("a name refused as old twice is said, and is not tried a third time", async () => {
+  open([]);
+  let tries = 0;
+  server.use(
+    http.get("/v1/cases/:caseId", () => HttpResponse.json(caseItem("launch", { id: CASE_B }), { headers: { etag: '"7"' } })),
+    http.patch("/v1/cases/:caseId", () => ((tries += 1), apiError(412, "stale"))),
+  );
+  const { user, router } = renderAt("/cases/new");
+  await screen.findByLabelText("A short name for the case");
+  await addRecords(user);
+  await within(recordsBox()).findByText("gp.pdf");
+  await user.type(screen.getByLabelText("A short name for the case"), "Mrs B");
+  await user.click(screen.getByRole("button", { name: "Prepare my bundle" }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(tries).toBe(2);
+  expect(router.state.location.pathname).toBe("/cases/new");
 });

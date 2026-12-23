@@ -118,3 +118,20 @@ test("a refused save names the box and keeps what was typed", async () => {
   expect(due).toHaveValue("2027-04-02");
   expect(screen.getByText(t("errors.check_fields"))).toBeInTheDocument();
 });
+
+test("a suggestion from the letter sends nothing until the case details are saved", async () => {
+  const { sent } = open({ suggestions: [{ field: "due_date", value: "2027-03-01" }] });
+  const due = await screen.findByLabelText("When is your report due?");
+  await waitFor(() => expect(due).toHaveValue("2027-03-01"));
+  expect(sent).toEqual({});
+});
+
+test("a suggestion never replaces a saved value, and saving records it as dismissed", async () => {
+  const { user, sent } = open({ due: "2027-01-05", suggestions: [{ field: "due_date", value: "2027-03-01" }] });
+  const due = await screen.findByLabelText("When is your report due?");
+  await waitFor(() => expect(due).toHaveAccessibleDescription(/The letter says 1 March 2027\./));
+  expect(due).toHaveValue("2027-01-05");
+  await save(user);
+  await waitFor(() => expect(sent.decision).toEqual([{ decision: "dismissed" }]));
+  expect(sent.case).toBeUndefined();
+});
