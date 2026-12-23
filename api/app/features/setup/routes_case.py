@@ -8,6 +8,7 @@ case route depends on `require_case_access` (rule 9). Pack keys are checked agai
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -15,7 +16,7 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, Query, Request, Response
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
@@ -302,6 +303,7 @@ class InstructingParty(BaseModel):
     effective_from: date
     effective_to: date | None
     replaces_id: uuid.UUID | None
+    version: int = Field(description="Send as If-Match to change this person.")
 
 
 class InstructingParties(BaseModel):
@@ -310,13 +312,28 @@ class InstructingParties(BaseModel):
     history: list[InstructingParty]
 
 
+# name@domain.ending: no spaces, one "@", a dot in the domain and no empty part between dots.
+_EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)*\.[^@\s.]{2,}")
+
+
+def _email(value: str | None) -> str | None:
+    """An empty box is no address; anything else must be one, or the report would be sent nowhere."""
+    value = (value or "").strip()
+    if value and not _EMAIL.fullmatch(value):
+        raise ValueError("not an email address")
+    return value or None
+
+
+Email = Annotated[str | None, Field(max_length=320), AfterValidator(_email)]
+
+
 class InstructingPartyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type_key: str = Field(pattern=KEY)
     name: str = Field(min_length=1, max_length=200)
     firm: str = Field(min_length=1, max_length=200)
-    email: str | None = Field(default=None, max_length=320)
+    email: Email = None
     reference: str | None = Field(default=None, max_length=100)
     effective_from: date | None = None
 
@@ -329,7 +346,7 @@ class InstructingPartyUpdate(BaseModel):
     type_key: str | None = Field(default=None, pattern=KEY)
     name: str | None = Field(default=None, min_length=1, max_length=200)
     firm: str | None = Field(default=None, min_length=1, max_length=200)
-    email: str | None = Field(default=None, max_length=320)
+    email: Email = None
     reference: str | None = Field(default=None, max_length=100)
     effective_from: date | None = None
 
@@ -359,7 +376,7 @@ async def _insert_ip(conn: DbConn, case_id: uuid.UUID, values: dict[str, Any]) -
 
 
 def _ip(row: dict[str, Any], response: Response) -> InstructingParty:
-    response.headers["etag"] = etag(int(row.pop("version")))
+    response.headers["etag"] = etag(int(row["version"]))
     return InstructingParty(**row)
 
 
@@ -372,8 +389,6 @@ async def list_instructing_parties(case_id: uuid.UUID, access: ViewContent, conn
             (case_id,),
         )
         rows = await cur.fetchall()
-    for r in rows:
-        r.pop("version")
     current = [InstructingParty(**r) for r in rows if r["effective_to"] is None]
     history = [InstructingParty(**r) for r in rows if r["effective_to"] is not None]
     return InstructingParties(joint=len(current) >= 2, current=current, history=history)
@@ -426,7 +441,9 @@ async def update_instructing_party(
             raise invalid(field)
     if changes.get("type_key") is not None:
         await _check_type(request, conn, case_id, changes["type_key"])
-    if "firm" in changes and changes["firm"] != old["firm"]:
+    moved = "firm" in changes and changes["firm"] != old["firm"]
+    # With no date given, a firm changed on the day the person started is a typing mistake, not a move.
+    if moved and ("effective_from" in changes or old["effective_from"] < date.today()):
         starts = changes.get("effective_from") or date.today()
         if starts <= old["effective_from"]:
             raise invalid("effective_from")
@@ -452,6 +469,29 @@ async def update_instructing_party(
         action = "case.instructing_party_changed"
     await audit.record(conn, action=action, target=f"instructing_party:{row['id']}", case_id=case_id)
     return _ip(row, response)
+
+
+@router.delete("/cases/{case_id}/instructing-parties/{ip_id}", status_code=204)
+async def remove_instructing_party(case_id: uuid.UUID, ip_id: uuid.UUID, access: EditSetup, conn: DbConn) -> Response:
+    """Ends the row: the person stays in the history and is no longer sent anything."""
+    cur = await conn.execute(
+        "select effective_from, effective_to from app.case_instructing_parties where id = %s and case_id = %s",
+        (ip_id, case_id),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        raise not_found()
+    effective_from, effective_to = row
+    if effective_to is not None:
+        raise conflict("This instruction has already ended.")
+    await conn.execute(
+        "update app.case_instructing_parties set effective_to = %s where id = %s",
+        (max(date.today(), effective_from) - timedelta(days=1), ip_id),
+    )
+    await audit.record(
+        conn, action="case.instructing_party_removed", target=f"instructing_party:{ip_id}", case_id=case_id
+    )
+    return Response(status_code=204)
 
 
 # --- instructions --------------------------------------------------------------------------------------

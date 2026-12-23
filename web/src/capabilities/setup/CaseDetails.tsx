@@ -6,6 +6,7 @@ import { useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { formatDay } from "../../foundation/i18n/dates";
 import { caseProgressChanged } from "../../foundation/lib/caseProgress";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { useSession } from "../../foundation/lib/session";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -25,6 +26,7 @@ import {
   TextField,
   useBusy,
 } from "../../foundation/ui";
+import { editChanges, InstructingPeople, type PersonEdit } from "./InstructingPeople";
 import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, withEtag, type Option } from "./shared";
 import { SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
@@ -115,6 +117,8 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   const [person, setPerson] = useState(NOBODY);
   const [typeKey, setTypeKey] = useState(types[0]?.key ?? "");
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<PersonEdit | null>(null);
+  const confirm = useConfirm();
   const [others, setOthers] = useState([""]);
   const [identity, setIdentity] = useState<Identity>({ name: "", other_names: "", born: "" });
   const [identitySaved, setIdentitySaved] = useState<{ dob: boolean; fresh: boolean } | null>(null);
@@ -188,6 +192,8 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       if (!person.name.trim()) found["instructing.name"] = sw("details.need_their_name");
       if (!person.firm.trim()) found["instructing.firm"] = sw("details.need_firm");
     }
+    if (editing && !editing.name.trim()) found["edit.name"] = sw("details.need_their_name");
+    if (editing && !editing.firm.trim()) found["edit.firm"] = sw("details.need_firm");
     if ((identity.other_names.trim() || identity.born.trim()) && !identity.name.trim())
       found["identity.name"] = sw("details.need_their_name");
     if (oral.text.trim() && !oral.on) found["oral.received_on"] = sw("details.need_date");
@@ -236,6 +242,21 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       }
       setStale(null);
       await decide();
+      part = "edit";
+      if (editing) {
+        const changes = editChanges(editing);
+        if (Object.keys(changes).length) {
+          await unwrap(
+            api.PATCH("/v1/cases/{case_id}/instructing-parties/{ip_id}", {
+              params: { path: { case_id: caseId, ip_id: editing.before.id } },
+              body: changes,
+              headers: ifMatch(`"${editing.before.version}"`),
+            }),
+          );
+          instructing.reload();
+        }
+        setEditing(null);
+      }
       part = "instructing";
       if (showPerson && person.name.trim()) {
         const email = person.email.trim();
@@ -295,17 +316,52 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           /* fall through to the plain message */
         }
       }
+      if (part === "edit" && editing && err instanceof ApiError && err.code === "stale") {
+        // Keep the typing; the next save is made against what is saved now.
+        const list = await unwrap(api.GET("/v1/cases/{case_id}/instructing-parties", path)).catch(() => null);
+        const now = list?.current.find((p) => p.id === editing.before.id);
+        instructing.reload();
+        if (now) {
+          setEditing({ ...editing, before: now });
+          const line = [now.name, now.firm, now.email ?? sw("details.no_email")].join(", ");
+          setMessage({ tone: "error", text: sw("details.person_changed", { saved: line }) });
+          return;
+        }
+        setEditing(null);
+      }
       const invalid: Record<string, string> = {
         case: "setup.case.invalid",
+        edit: "setup.instructed.invalid",
         instructing: "setup.instructed.invalid",
         party: "setup.case.invalid",
         identity: "setup.subject_identity.invalid",
         oral: "setup.oral.invalid",
       };
-      const refused = fieldErrors(err, {}, { invalid: invalid[part]! });
+      const refused = fieldErrors(err, { email: "setup.details.bad_email" }, { invalid: invalid[part]! });
       setErrors(Object.fromEntries(Object.entries(refused.fields).map(([k, v]) => [`${part}.${k}`, v])));
       setMessage({ tone: "error", text: refused.summary ?? errorMessage(err) });
     }
+  };
+  const remove = async (p: Schemas["InstructingParty"]) => {
+    const yes = await confirm({
+      title: sw("remove.title", { name: p.name }),
+      message: sw("details.remove_person"),
+      confirmLabel: sw("remove.yes"),
+      danger: true,
+    });
+    if (!yes) return;
+    setMessage(null);
+    try {
+      await unwrap(
+        api.DELETE("/v1/cases/{case_id}/instructing-parties/{ip_id}", {
+          params: { path: { case_id: caseId, ip_id: p.id } },
+        }),
+      );
+      caseProgressChanged(caseId);
+    } catch (err) {
+      setMessage({ tone: "error", text: errorMessage(err) });
+    }
+    instructing.reload();
   };
   const sending = useBusy();
   const save = (e: FormEvent) => {
@@ -371,13 +427,14 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         </Section>
         <Section id="setup-instructed" title={t("setup.instructed.title")}>
           {current.length > 0 && (
-            <ul className="av-rows av-setup-plain">
-              {current.map((p) => (
-                <li key={p.id} className="av-row-item">
-                  <span>{t("setup.party_line", { name: p.name, firm: p.firm })}</span>
-                </li>
-              ))}
-            </ul>
+            <InstructingPeople
+              people={current}
+              types={types}
+              editing={editing}
+              errors={errors}
+              onEdit={setEditing}
+              onRemove={(p) => void remove(p)}
+            />
           )}
           {instructing.data?.joint && (
             <Notice>
