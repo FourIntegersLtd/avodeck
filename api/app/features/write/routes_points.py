@@ -37,6 +37,7 @@ from app.features.write.common import (
     Write,
     case_pack,
     citable,
+    hold_facts,
     invalid,
     limit_model_calls,
     not_found,
@@ -311,7 +312,10 @@ async def change_point(
     access: Write,
     conn: DbConn,
 ) -> PointOut:
-    """Move a point to another side, accept it, or remove it with a reason."""
+    """Move a point to another side, accept it (its fact must be checked), or remove it with a reason."""
+    if change.status == "accepted":  # the fact is locked before the point: the order an undo takes them in
+        for row in await _rows(conn, "select fact_id from app.points where case_id = %s and id = %s", (case_id, point_id)):
+            await hold_facts(conn, case_id, [row["fact_id"]])
     found = await _rows(conn, "select * from app.points where case_id = %s and id = %s for update", (case_id, point_id))
     if not found:
         raise not_found()
@@ -322,6 +326,8 @@ async def change_point(
         _check_side(change.side, (await case_pack(request, conn, case_id)).point_sides())
     if change.status == "dismissed" and change.dismissed_reason is None:
         raise invalid("dismissed_reason")
+    if change.status == "accepted" and point["fact_id"] not in {f.id for f in await citable(request, conn, case_id)}:
+        raise _not_checked(409)
     actions = []
     if change.side is not None and change.side != point["side"]:
         actions.append("point.moved")

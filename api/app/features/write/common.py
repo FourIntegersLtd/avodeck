@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import date
 from typing import Annotated
 
@@ -123,6 +124,18 @@ async def require_question(conn: DbConn, case_id: uuid.UUID, question_id: uuid.U
 async def citable(request: Request, conn: DbConn, case_id: uuid.UUID) -> list[Fact]:
     """The facts an opinion may cite: slice B's read log decides which pages count (fail closed)."""
     return await citable_facts(conn, case_id, getattr(request.app.state, "page_reads", None))
+
+
+async def hold_facts(conn: DbConn, case_id: uuid.UUID, fact_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
+    """Lock these facts until the request ends, so no check is undone between reading `citable` and writing.
+
+    Call it before `citable`. Returns the ids that are facts of this case.
+    """
+    cur = await conn.execute(
+        "select id from app.facts where case_id = %s and id = any(%s) order by id for share",
+        (case_id, list(fact_ids)),
+    )
+    return {r[0] for r in await cur.fetchall()}
 
 
 # Calls that ask a model are dearer than the app's default per-endpoint limit (`API_RATE_PER_MINUTE`): a person
