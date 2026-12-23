@@ -99,7 +99,7 @@ async def test_one_unread_must_read_entry_fails_the_check_and_signing_until_its_
     assert found["fix"] == {"screen": "S09", "item": "3"} and found["fixes"] == [found["fix"]]
     assert "code" not in found or found["code"] is None
     refused = await sign(client_for, ready)
-    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
     assert unsigned(admin, ready)
 
     reads.rows.add((ready.case, ready.pages[2], 3, ready.expert))
