@@ -171,18 +171,6 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const upload = useUpload();
-  const [percent, setPercent] = useState(0);
-  /** The upload's options, also keeping how much of the file has gone. */
-  const options = () => {
-    const given = upload.options();
-    return {
-      ...given,
-      onProgress: (progress: Parameters<NonNullable<typeof given.onProgress>>[0]) => {
-        setPercent(Math.round(progress.fraction * 100));
-        given.onProgress?.(progress);
-      },
-    };
-  };
   const made = useRef<{ id: string; label: string } | null>(null);
   const etag = useRef("");
   const pack = packs[combo];
@@ -261,9 +249,8 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
           setAdded((a) => ({ ...a, [kind]: [...a[kind], { id: document_id, name: file.name }] }));
           if (kind === "records") setMissing((m) => ({ ...m, records: false }));
         },
-        options(),
+        upload.options(),
         (file) => {
-          setPercent(0);
           setSending({ kind, name: file.name });
         },
       );
@@ -322,7 +309,7 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
       {sending?.kind === kind && upload.running && (
         <>
           <p>{sending.name}</p>
-          {percent > 0 && percent < 100 && <p>{sw("new_case.percent", { percent })}</p>}
+          {upload.percent > 0 && upload.percent < 100 && <p>{sw("new_case.percent", { percent: upload.percent })}</p>}
           <UploadStatus upload={upload} stopLabel={sw("new_case.stop_file", { name: sending.name })} />
         </>
       )}
