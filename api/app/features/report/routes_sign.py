@@ -3,8 +3,7 @@
 `POST .../report/sign` (named expert, step-up) signs the case's latest draft: its latest final check must
 be for that draft and have passed (409 `final_check_needed` / `final_check_failed`), every citation must
 still stand (409 `citation_problems`), any corrected declaration must be acknowledged (409
-`declaration_not_acknowledged`, F34), the instructing party's email address must be a real one (409
-`recipient_email_invalid`) and the expert must confirm the declaration (422). Signing adds the
+`declaration_not_acknowledged`, F34) and the expert must confirm the declaration (422). Signing adds the
 signature, name and date to both files, stores each file's SHA-256 and the frozen snapshots, locks the
 version under the pack's document name ("Report 1"), records the acknowledged declaration and writes to
 the audit log. Downloads stream with `no-store`, are audited, and a locked version's file must match its
@@ -38,6 +37,7 @@ from app.features.report.checks import (
     printed_details_changed,
     scope_problems,
     standing_problems,
+    writing_changed_since,
 )
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
 from app.features.report.jobs import file_path, latest_draft
@@ -157,7 +157,7 @@ async def sign_report(
         raise conflict("not_built", "Build the report first.")
     # Lock the draft: a second sign waits here, then finds it no longer a draft.
     cur = await conn.execute(
-        "select version_no, type, docx_path, pdf_path from app.report_versions"
+        "select version_no, type, docx_path, pdf_path, created_at from app.report_versions"
         " where id = %s and status = 'draft' for update",
         (version_id,),
     )
@@ -165,6 +165,8 @@ async def sign_report(
     if row is None:
         raise conflict("not_built", "Build the report first.")
     await _final_check_gate(conn, case_id, version_id)
+    if await writing_changed_since(conn, case_id, row[4]):
+        raise conflict("final_check_needed", "Your writing has changed since the final check. Check my report again.")
     if await printed_details_changed(conn, case_id, pack, crypto, version_id):
         raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
@@ -212,7 +214,7 @@ async def sign_report(
     if sha256(image) != signature.sha256:
         raise conflict("signature_unavailable", "Your signature could not be opened.")
 
-    version_no, kind, docx_draft, pdf_draft = row
+    version_no, kind, docx_draft, pdf_draft, _ = row
     today = datetime.now(ZoneInfo(pack.timezone)).date()
     lines = [
         str(expert["full_name"] or ""),

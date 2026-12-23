@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.contracts import profile
 from app.core.contracts.reports import AFTER_SERVING_TYPES
+from app.core.contracts.served import take_report_turn
 from app.core.crypto import CaseCrypto, SecretBox
 from app.core.jobs import JobContext, registry
 from app.core.storage import CaseFileStorage, case_prefix
@@ -142,8 +143,7 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     """Build a new draft of the case's report on the job's connection; returns its version id."""
     services = current()
     crypto, storage = services.case_crypto(), services.files()
-    # Builds of one case take turns (held to the end of the transaction), so each gets its own version number.
-    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report_build:{case_id}",))
+    await take_report_turn(conn, case_id)
     pack = await pack_for(conn, services.packs, case_id)
     cur = await conn.execute("select citation_style from app.report_settings where case_id = %s", (case_id,))
     row = await cur.fetchone()

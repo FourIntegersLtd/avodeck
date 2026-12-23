@@ -51,7 +51,7 @@ from app.features.report.assemble import (
     writable_keys,
 )
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
-from app.features.report.words import months, word
+from app.features.report.words import age_patterns, months, word
 
 CORE = (
     "report_built",
@@ -382,15 +382,20 @@ async def _report_built(i: Inputs, r: Result) -> Result:
     return r.failing([] if i.paragraphs and i.page_count is not None else [fix("S16", "build")])
 
 
-async def _draft_current(i: Inputs, r: Result) -> Result:
-    cur = await i.conn.execute(
+async def writing_changed_since(conn: AsyncConnection, case_id: uuid.UUID, built_at: datetime) -> bool:
+    """Whether an opinion or a report section was saved after the draft was built (R4-02)."""
+    cur = await conn.execute(
         "select greatest((select max(updated_at) from app.opinions where case_id = %s),"
         " (select max(updated_at) from app.report_section_texts where case_id = %s))",
-        (i.case_id, i.case_id),
+        (case_id, case_id),
     )
     row = await cur.fetchone()
     changed = row[0] if row else None
-    stale = changed is not None and changed > i.version_at
+    return changed is not None and changed > built_at
+
+
+async def _draft_current(i: Inputs, r: Result) -> Result:
+    stale = await writing_changed_since(i.conn, i.case_id, i.version_at)
     if not stale and i.printed_sha is not None:
         stale = i.printed_sha != await front_matter_sha(i.conn, i.case_id, i.pack, i.crypto)
     return r.failing([fix("S16", "build")] if stale else [])
@@ -599,10 +604,34 @@ async def _declaration_acknowledged(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S18", "declaration")] if changed else [])
 
 
+def _stated_ages(fact: Fact, language: str) -> set[int]:
+    words = [fact.value, *(v for v in fact.fields.values() if isinstance(v, str))]
+    return {int(m.group("age")) for text in words if text for p in age_patterns(language) for m in p.finditer(text)}
+
+
+def _years_old(born: date, on: date) -> int:
+    return on.year - born.year - ((on.month, on.day) < (born.month, born.day))
+
+
 async def _age_consistent(i: Inputs, r: Result) -> Result:
-    # No date of birth reaches slice F yet (contract request in the slice F brief).
-    r.outcome, r.code = "not_run", "no_date_of_birth"
-    return r
+    """An age a verified fact states agrees with the date of birth on the day of that entry, one year either way
+    (A-14). A warning, not a block: the words may give someone else's age, such as a relative's."""
+    born = (await identity_for(i.conn, i.crypto, i.case_id)).dates_of_birth
+    if not born:
+        r.outcome, r.code = "not_run", "no_date_of_birth"
+        return r
+    wrong: list[dict[str, str]] = []
+    undated = False
+    for fact in i.citable.values():
+        for age in _stated_ages(fact, i.pack.language):
+            if fact.event_date is None:
+                undated = True
+            elif all(abs(age - _years_old(day, fact.event_date)) > 1 for day in born):
+                state = i.states.get(fact.page_id)
+                wrong.append(fix("S09", state.no) if state is not None else fix("S16", "build"))
+    if undated and not wrong:
+        r.outcome, r.code = "not_run", "fact_undated"
+    return r.warning(wrong)
 
 
 # pack checks -------------------------------------------------------------------------------------------------
@@ -617,22 +646,9 @@ async def _statement_exact(i: Inputs, r: Result) -> Result:
 # The required parts a build can find: each is looked for in the report section the pack names for it
 # (`section` on the required-content item). A part the pack names no section for, or names one the case's packs do not
 # have, cannot be detected, so it stays a tick the expert makes.
-# The fallback holds the launch pack's sections until every pack names them (rule 11).
-_FOUND_IN = {
-    "qualifications": "cv",
-    "instructions": "instructions",
-    "range_of_opinion": "range_of_opinion",
-    "summary": "summary",
-    "duty_and_truth": DECLARATIONS,
-}
-
-
 def found_in(pack: MergedPack) -> dict[str, str]:
     keys = set(section_keys(pack))
-    named = {
-        str(item["key"]): item.get("section") or _FOUND_IN.get(str(item["key"]))
-        for item in pack.compliance_checklist()["items"]
-    }
+    named = {str(item["key"]): item.get("section") for item in pack.compliance_checklist()["items"]}
     return {part: str(section) for part, section in named.items() if section in keys}
 
 
