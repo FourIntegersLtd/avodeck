@@ -1074,8 +1074,8 @@ async def _load_page(
 ) -> _LoadedPage:
     """A page's words opened, and the identifier-stripped one-word-per-line text T-07b is asked about.
 
-    A page-batch child passes `anchor`, the latest printed date fixed when the run was planned (`None` when the
-    bundle had none): the page is read against that, never against a query across the whole case."""
+    Extraction passes `anchor`, the bundle's latest printed date fixed before the sort (`None` when the bundle
+    prints none): the page is read against that, never against what other pages have finished."""
     async with ctx.transaction() as conn:
         stored = await repo.words_of(conn, page_id)
         size = await repo.page_size(conn, page_id)
@@ -1113,8 +1113,44 @@ async def _load_page(
     return _LoadedPage(stored, size, latest, texts, ordered, struck, text, page_subject(ordered), failure)
 
 
+async def _page_words(
+    conn: AsyncConnection, services: PipelineServices, case_id: uuid.UUID, page_id: uuid.UUID
+) -> list[tuple[str, str]]:
+    """A page's words that are not struck through, opened, in reading order."""
+    return [
+        (
+            w.word_id,
+            (await services.crypto.decrypt(conn, case_id, w.sealed, purpose=paths.word_purpose(page_id, w.word_id)))
+            .decode(),
+        )
+        for w in await repo.words_of(conn, page_id)
+        if not w.struck
+    ]
+
+
+async def _latest_date_once_read(
+    ctx: JobContext, services: PipelineServices, pack: Any, who: Any, page_ids: Sequence[uuid.UUID]
+) -> date | None:
+    """The bundle's latest printed date as it will be once `page_ids` are extracted: the later of what is stored
+    and what those pages' words print (`dates.printed_dates`, as extraction stores them). It is fixed before the
+    sort asks anything, so the order pages finish in never changes how a two-digit year is read."""
+    async with ctx.transaction() as conn:
+        stored = await latest_printed_date(conn, ctx.case_id)
+    found = [stored] if stored is not None else []
+    today = date.today()
+
+    async def one(page_id: uuid.UUID) -> None:
+        async with ctx.transaction() as conn:
+            ordered = await _page_words(conn, services, ctx.case_id, page_id)
+        printed = dates.printed_dates(dates.find(ordered, pack), who.dates_of_birth)
+        found.extend(d for d in printed if d <= today)
+
+    await bounded(page_ids, one, _width(DB_CONCURRENCY), _stop(ctx))
+    return max(found, default=None)
+
+
 def _page_anchor(found: Sequence[dates.Printed], latest: date | None) -> date:
-    """The date a two-digit year is read back from: the latest date printed in full in the bundle so far."""
+    """The date a two-digit year is read back from: the latest date printed in full in the bundle."""
     return dates.bundle_anchor([*found, *([dates.Printed((), latest, None, False)] if latest is not None else [])])
 
 
@@ -1129,8 +1165,7 @@ def _entries_of(
     """The page's entries that pass provenance (overlaps trimmed), an entry that holds two or more lines that
     start with different printed dates split into one entry per dated line, each dated from the dates printed
     inside it (never a birth date, recorded or printed after a birth label), and the count dropped. A two-digit
-    year is never read in a century here: the bundle's latest date is not known while pages are read in any
-    order, so the entry stays `please_check` and the repair job reads it with the whole bundle's."""
+    year is never read in a century here: the entry stays `please_check` and the repair job reads it."""
     positions = {word_id: n for n, (word_id, _) in enumerate(ordered, start=1)}
     sorted_entries = extract.sort_entries(output, positions, pack)
     entries = []
@@ -1163,6 +1198,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     A page with enough words but little or nothing kept (`coverage.reason_for`'s `no_facts` or
     `low_coverage`) is asked once more, on its own; the second answer replaces the first only when
     it keeps strictly more facts and is not itself refused.
+
+    The latest printed date a two-digit year is read back from is fixed before any page is asked about
+    (`_latest_date_once_read`), so it does not depend on which batches have finished.
 
     A page-batch child passes its `scope`: only its page range is extracted, the bundle's latest date is the one
     fixed at planning (`scope.date_anchor`), pages brought back from quarantine were reset by the parent, every
@@ -1198,10 +1236,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         loaded: dict[uuid.UUID, _LoadedPage] = {}
 
         async def load(item: tuple[uuid.UUID, int]) -> None:
-            if scope is None:
-                loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
-            else:
-                loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0], anchor=scope.date_anchor)
+            loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0], anchor=anchor)
 
         await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope))
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
@@ -1411,6 +1446,10 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         _start_sort_clock(ctx)
     try:
         with _database_gate(ctx):
+            if scope is None:
+                anchor = await _latest_date_once_read(ctx, services, pack, who, [page_id for page_id, _ in waiting])
+            else:
+                anchor = scope.date_anchor
             await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
@@ -1430,19 +1469,7 @@ async def _suggest_quarantine(ctx: JobContext, services: PipelineServices) -> No
 
     async def one(page_id: uuid.UUID) -> None:
         async with ctx.transaction() as conn:
-            stored = await repo.words_of(conn, page_id)
-            ordered = [
-                (
-                    w.word_id,
-                    (
-                        await services.crypto.decrypt(
-                            conn, ctx.case_id, w.sealed, purpose=paths.word_purpose(page_id, w.word_id)
-                        )
-                    ).decode(),
-                )
-                for w in stored
-                if not w.struck
-            ]
+            ordered = await _page_words(conn, services, ctx.case_id, page_id)
         found[page_id] = quarantine.identifiers(extract.plain_text(ordered), pack)
 
     await bounded(candidates, one, _width(DB_CONCURRENCY), _stop(ctx))
@@ -1853,12 +1880,18 @@ async def _plan_sort(ctx: JobContext, services: PipelineServices) -> bool:
     settings = services.batches
     await _name_language(ctx, services)
     async with ctx.transaction() as conn:
+        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+        who = await services.identity(conn, ctx.case_id)
+        waiting = [page_id for page_id, _ in await repo.pages_to_extract(conn, ctx.case_id)]
+    # Outside the locked transaction: it opens every waiting page's words. Pages brought back from quarantine
+    # are not in `waiting` yet, but their dates are still stored.
+    anchor = await _latest_date_once_read(ctx, services, pack, who, waiting)
+    async with ctx.transaction() as conn:
         # Lock order (F62): every run row of the case first, oldest first, before anything else is changed. The run is
         # `ocr_ready` here, so the top-up inside does nothing; the second call below queues the first sort children.
         await repo.start_phase(conn, ctx.job_id)
         await repo.reset_undone(conn, ctx.case_id)
         numbers = [n for _, n in await repo.pages_to_extract(conn, ctx.case_id)]
-        anchor = await latest_printed_date(conn, ctx.case_id)
         planned = page_batches.plan(
             numbers, size=settings.pages, open_ranges=await repo.open_ranges(conn, ctx.case_id, ctx.job_id)
         )
