@@ -4,6 +4,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useContext } from "react";
 import { useParams } from "react-router-dom";
+import { formatDue, t } from "../../foundation/i18n";
 import { saveBlob } from "../../foundation/lib/files";
 import { formatDay } from "../../foundation/i18n/dates";
 import { caseSubtitle, stepFor } from "../../foundation/lib/caseFrame";
@@ -14,7 +15,7 @@ import { useJobOutcome } from "../../foundation/lib/sse";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, CaseHeader, Dialog, LoadError, Loading, Notice, SectionIcon, TextField, useBusy } from "../../foundation/ui";
+import { Button, CaseHeader, Dialog, LinkButton, LoadError, Loading, Notice, SectionIcon, TextField, useBusy } from "../../foundation/ui";
 import "./close.css";
 import { w, type CloseKey } from "./words";
 
@@ -24,7 +25,7 @@ type Message = { tone: "success" | "error"; text: string } | null;
 
 const OWN_ERRORS = { conflict: "close.error.conflict", forbidden: "close.error.forbidden" };
 const HOLD_REASONS = ["appeal", "related_claim", "complaint", "other"] as const;
-const HEADINGS = new Set(["active", "served", "settled", "archived", "withdrawn", "deleted"]);
+const HEADINGS = new Set(["active", "served", "settled", "archived", "withdrawn", "deleted", "draft", "processing"]);
 
 /** A calendar date or moment with its year, in the case's locale. */
 const formatDate = (iso: string, locale: string | undefined): string => formatDay(iso, locale, "long");
@@ -35,6 +36,8 @@ export function Close() {
   const item = useResource(() => unwrap(api.GET("/v1/cases/{case_id}", { params: { path } })), [caseId], { cache: "close/Close#Close:item" });
   const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path } })), [caseId], { cache: "close/Close#Close:pack" });
   const close = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/close", { params: { path } })), [caseId], { cache: "close/Close#Close:close" });
+  // The case type's name is the pack's own; the case pack does not carry it, the list of packs does.
+  const packs = useResource(() => unwrap(api.GET("/v1/packs")), [], { cache: "close/Close#Close:packs" });
   const [message, setMessage] = useState<Message>(null);
   const me = useContext(SessionContext)?.me;
   const person = me && (me.person.full_name || me.person.email);
@@ -58,12 +61,22 @@ export function Close() {
   };
   const steps = pack.data.workflow_steps as Array<{ key: string; screens?: string[] }>;
 
+  const typeName = packs.data?.find((p) => p.case_type.code === item.data?.case_type)?.case_type.name;
+  const caseLine = !typeName
+    ? caseSubtitle(item.data, pack.data)
+    : item.data.due_date
+      ? t("ui.case_bar.sub", { type: typeName, date: formatDue(item.data.due_date, locale) })
+      : typeName;
+  // Not yet ready to close: the screen says what it is waiting for instead of asking for decisions.
+  const waiting = status === "draft" || status === "processing" ? status : null;
+  const party = partyWord(pack.data, item.data.instructing_party_type);
+
   let intro: string | null = w("intro.open");
   if (deleted) intro = null;
   else if (summary.deletion_started) intro = w("intro.deleting");
+  else if (waiting) intro = w(`intro.${waiting}`);
   else if (summary.settled_at) {
     const date = formatDate(summary.settled_at, locale);
-    const party = partyWord(pack.data, item.data.instructing_party_type);
     intro = party ? w("intro.settled_by", { party, date }) : w("intro.settled", { date });
   }
 
@@ -75,12 +88,12 @@ export function Close() {
       steps={steps}
       current={stepFor(pack.data, "close")}
       title={<span className="av-case-bar__title">{item.data.label}</span>}
-      subtitle={[caseSubtitle(item.data, pack.data), w(`status.${status}` as CloseKey)].filter(Boolean).join(" · ")}
+      subtitle={[caseLine, w(`status.${status}` as CloseKey)].filter(Boolean).join(" · ")}
       person={person}
     />
     <div className="av-page av-stack av-close">
       <div className="av-close-title">
-        {!deleted && (
+        {!deleted && !waiting && (
           <span className="av-close-title__mark" aria-hidden="true">
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
           </span>
@@ -97,6 +110,20 @@ export function Close() {
       )}
       {deleted ? (
         can("case.view_certificate") && <Certificate caseId={caseId} locale={locale} />
+      ) : waiting ? (
+        !summary.deletion_started && (
+          <>
+            {can("case.settle") && (
+              <div>
+                <LinkButton arrow to={`/cases/${caseId}/${waiting === "draft" ? "home" : "preparing"}`}>{w(`wait.${waiting}`)}</LinkButton>
+              </div>
+            )}
+            {summary.held && (
+              <Hold caseId={caseId} summary={summary} locale={locale} canHold={can("legal_hold.set")} canRelease={can("legal_hold.release")} onChanged={close.reload} />
+            )}
+            {can("case.delete_now") && !summary.ever_served && <DropCase caseId={caseId} held={summary.held} onDone={close.reload} />}
+          </>
+        )
       ) : (
         <>
           <div className="av-close-grid">
@@ -106,14 +133,14 @@ export function Close() {
               caseId={caseId}
               summary={summary}
               canDeleteNow={can("case.delete_now")}
-              party={partyWord(pack.data, item.data.instructing_party_type)}
+              party={party}
               onSaved={close.reload}
             />
           )}
-          <Proof caseLabel={item.data.label} party={partyWord(pack.data, item.data.instructing_party_type)} summary={summary} locale={locale} />
+          <Proof caseLabel={item.data.label} party={party} summary={summary} locale={locale} />
           </div>
           <Hold caseId={caseId} summary={summary} locale={locale} canHold={can("legal_hold.set")} canRelease={can("legal_hold.release")} onChanged={close.reload} />
-          {!summary.deletion_started && <Closing party={partyWord(pack.data, item.data.instructing_party_type)} caseId={caseId} status={summary.status} can={can} onDone={refresh} setMessage={setMessage} />}
+          {!summary.deletion_started && <Closing party={party} caseId={caseId} status={summary.status} can={can} onDone={refresh} setMessage={setMessage} />}
         </>
       )}
     </div>
@@ -263,13 +290,57 @@ function Option(props: { name: string; value: string; checked: boolean; disabled
   );
 }
 
+function useConfirmDelete() {
+  const confirm = useConfirm();
+  return () => confirm({ title: w("keep.confirm_title"), message: w("keep.confirm_body"), confirmLabel: w("keep.confirm_yes"), cancelLabel: w("keep.confirm_no"), danger: true });
+}
+
+/** A half-made case: there is nothing to close or keep yet, but it can be deleted (rule 10). */
+function DropCase({ caseId, held, onDone }: { caseId: string; held: boolean; onDone: () => void }) {
+  const stepUp = useStepUp();
+  const confirmDelete = useConfirmDelete();
+  const busy = useBusy();
+  const [error, setError] = useState<string | null>(null);
+  const drop = async () => {
+    if (!(await confirmDelete())) return;
+    setError(null);
+    await busy.run(async () => {
+      try {
+        const done = await stepUp(() =>
+          unwrap(api.PUT("/v1/cases/{case_id}/retention", { params: { path: { case_id: caseId } }, body: { policy: "delete_now" } })),
+        );
+        if (done) onDone();
+      } catch (err) {
+        setError(errorMessage(err, OWN_ERRORS));
+      }
+    });
+  };
+  return (
+    <Section title={w("drop.heading")}>
+      <p>{held ? w("keep.delete_now_held") : w("drop.lead")}</p>
+      {error && (
+        <Notice tone="error">
+          <p>{error}</p>
+        </Notice>
+      )}
+      {!held && (
+        <div>
+          <Button variant="secondary" disabled={busy.busy} onClick={drop}>
+            {w("drop.button")}
+          </Button>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function Keep(props: { caseId: string; summary: Summary; canDeleteNow: boolean; party: string | null; onSaved: () => void }) {
   const { summary } = props;
   const stepUp = useStepUp();
   // With nothing saved yet the usual setting is the one in force, so it shows chosen.
   const saved = summary.retention_policy ?? "keep_default";
   const [choice, setChoice] = useState<string>(saved);
-  const confirm = useConfirm();
+  const confirmDelete = useConfirmDelete();
   const busy = useBusy();
   const [message, setMessage] = useState<Message>(null);
   const limit = summary.max_retention_years ?? null;
@@ -294,8 +365,7 @@ function Keep(props: { caseId: string; summary: Summary; canDeleteNow: boolean; 
 
   const pick = async (value: string) => {
     if (value === "delete_now") {
-      const sure = await confirm({ title: w("keep.confirm_title"), message: w("keep.confirm_body"), confirmLabel: w("keep.confirm_yes"), cancelLabel: w("keep.confirm_no"), danger: true });
-      if (!sure) return;
+      if (!(await confirmDelete())) return;
       setChoice("delete_now");
       void busy.run(() => save("delete_now"));
       return;

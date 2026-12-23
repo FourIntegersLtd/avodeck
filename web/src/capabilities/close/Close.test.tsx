@@ -4,6 +4,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { expect, test, vi } from "vitest";
+import { t } from "../../foundation/i18n";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, json, server, signedIn } from "../../test/api";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
@@ -557,7 +558,7 @@ test("deleting a half-made case asks for a fresh check of who you are", async ()
   const { user } = renderClose();
   await user.click(await screen.findByRole("button", { name: CLOSE_MESSAGES["close.drop.button"] }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: CLOSE_MESSAGES["close.keep.confirm_yes"] }));
-  expect(await screen.findByRole("dialog", { name: /confirm/i })).toBeInTheDocument();
+  expect(await screen.findByRole("dialog", { name: t("step_up.title") })).toBeInTheDocument();
 });
 
 test("an administrator is told why a half-made case cannot be closed, with no delete button", async () => {
