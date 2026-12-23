@@ -61,7 +61,7 @@ test("the code is named the same way in the dialog, and the cancel notice goes a
   const { user } = renderAt("/account");
   await user.click(await screen.findByRole("button", { name: "Make new codes" }));
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText("For your safety, we ask for the 6-digit code from your phone again before this.")).toBeInTheDocument();
+  expect(within(dialog).getByText("For your safety, we ask for the 6-digit code from your phone again before you make new backup codes.")).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   const said = "Nothing was changed. You need the 6-digit code from your phone to do this.";
   expect(await screen.findByText(said)).toBeInTheDocument();

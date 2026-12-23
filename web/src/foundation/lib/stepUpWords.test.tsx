@@ -48,7 +48,7 @@ describe("the code box", () => {
     server.use(http.post("/v1/auth/mfa/verify", () => (checked++, json({ status: "signed_in" }))));
     const { user } = renderUi(<Caller action={sign} />);
     await user.click(screen.getByRole("button", { name: "Sign" }));
-    const box = await screen.findByLabelText(/code/i);
+    const box = await screen.findByLabelText("6-digit code");
     if (typed) await user.type(box, typed);
     await user.click(screen.getByRole("button", { name: "Carry on" }));
     expect(await screen.findByText(EMPTY)).toBeInTheDocument();
@@ -61,7 +61,7 @@ describe("the code box", () => {
     server.use(http.post("/v1/auth/mfa/verify", () => apiError(400, "invalid_code")));
     const { user } = renderUi(<Caller action={sign} />);
     await user.click(screen.getByRole("button", { name: "Sign" }));
-    await user.type(await screen.findByLabelText(/code/i), "000000");
+    await user.type(await screen.findByLabelText("6-digit code"), "000000");
     await user.click(screen.getByRole("button", { name: "Carry on" }));
     expect(await screen.findByText(WRONG)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Carry on" })).toBeInTheDocument();
@@ -91,7 +91,7 @@ describe("the code box", () => {
     );
     const { user } = renderUi(<Caller action={sign} />);
     await user.click(screen.getByRole("button", { name: "Sign" }));
-    await user.type(await screen.findByLabelText(/code/i), "123456");
+    await user.type(await screen.findByLabelText("6-digit code"), "123456");
     expect(screen.queryByText("Signing…")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Carry on" }));
     expect(await screen.findByText("Signing…")).toBeInTheDocument();
