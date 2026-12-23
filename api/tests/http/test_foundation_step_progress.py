@@ -11,10 +11,11 @@ from typing import Any
 
 import psycopg
 import pytest
+from fastapi import FastAPI
 from psycopg import AsyncConnection
 
 from app.core.contracts.step_meters import answered_count
-from app.core.crypto import CaseCrypto
+from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.packs import MergedPack
 from tests.support.contracts import add_fact, add_question
 from tests.support.db import ClientFor
@@ -22,6 +23,12 @@ from tests.support.packs import BOTH, Combo
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(autouse=True)
+def case_key(app: FastAPI) -> None:
+    """The writing count reads sealed opinions; the live app gets its key at start-up, which tests do not run."""
+    app.state.crypto = CaseCrypto(LocalKeyProvider.generate())
 
 
 def step_with(combo: Combo, meter: str) -> str:

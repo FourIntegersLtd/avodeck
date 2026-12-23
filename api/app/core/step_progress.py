@@ -121,9 +121,9 @@ def _step(step: dict[str, Any], counts: dict[str, Count]) -> dict[str, Any]:
     shown = [counts[m] for m in meters if m not in _TICK_ONLY]
     if not shown:
         return {**empty, "finished": done_all}
-    if any(total == 0 for _, total in shown):
-        return {**empty, "done": 0, "total": 0}
     done, total = sum(d for d, _ in shown), sum(t for _, t in shown)
+    if total == 0:
+        return {**empty, "done": 0, "total": 0}
     return {**empty, "done": done, "total": total, "percent": round(100 * done / total), "finished": done_all}
 
 
