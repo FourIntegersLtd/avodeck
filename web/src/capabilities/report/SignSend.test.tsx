@@ -7,7 +7,7 @@ import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { launchWords } from "../setup/testing";
-import { casePack, declarations, finalCheck, partyWord, reportOut, serve, V1, versionOut, type PackRun } from "./testing";
+import { casePack, declarations, failedCheck, finalCheck, partyWord, reportOut, serve, V1, versionOut, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/sign`;
@@ -200,4 +200,57 @@ test("a served report refused at signing points to the supplementary report", as
   await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
   await user.click(screen.getByRole("button", { name: SUBMIT }));
   expect(await screen.findByRole("link", { name: t("errors.served_use_supplementary_action") })).toHaveAttribute("href", `/cases/${CASE_A}/correct-report`);
+});
+
+const BLOCKED = M["report.sign.submit_plain"]!;
+const noSignature = { full_name: null, profession: null, registration_body: null, registration_number: null, specialties: [], missing_steps: ["signature"] };
+const party = (name: string, email: string | null) => ({ type_key: (casePack("launch").instructing_party_types[0] as { key: string }).key, name, firm: "abc", email });
+const parties = (...current: ReturnType<typeof party>[]) => http.get("/v1/cases/:caseId/instructing-parties", () => json({ current, history: [], joint: false } as never));
+
+test("the sign address opens with Sign off and lists each missing thing with its own link", async () => {
+  serve("launch", { check: failedCheck() });
+  server.use(http.get("/v1/me/profile", () => json(noSignature as never)));
+  renderAt(url);
+  const list = await screen.findByRole("list", { name: M["report.sign.missing_intro"]! });
+  expect(within(list).getByRole("link", { name: M["report.sign.missing.profile_link"]! })).toHaveAttribute("href", "/profile");
+  expect(within(list).getByRole("link", { name: M["report.sign.signature_add"]! })).toHaveAttribute("href", "/profile");
+  expect(within(list).getByText("Question 4 hasn't been answered yet.")).toBeInTheDocument();
+  expect(within(list).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/opinion?q=q4`);
+  expect(screen.getByRole("button", { name: BLOCKED })).toBeDisabled();
+});
+
+test("the sign address says when there is no report to sign", async () => {
+  serve("launch", { report: null });
+  renderAt(url);
+  const list = await screen.findByRole("list", { name: M["report.sign.missing_intro"]! });
+  expect(within(list).getByRole("link", { name: M["report.sign.missing.report_link"]! })).toHaveAttribute("href", `/cases/${CASE_A}/report`);
+  expect(screen.getByRole("button", { name: BLOCKED })).toBeDisabled();
+});
+
+test("it shows the newest instructing party and the address", async () => {
+  serve("launch", { check: finalCheck() });
+  server.use(parties(party("R. Tennant", "abc"), party("S. Okafor", "s.okafor@example.test")));
+  const { user } = renderAt(url);
+  expect(await screen.findByText(`This report goes to S. Okafor at s.okafor@example.test, the ${partyWord("launch")}.`)).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: CONFIRM }));
+  expect(screen.getByRole("button", { name: SUBMIT })).toBeEnabled();
+});
+
+test.each([null, "abc"])("Sign stays off while the address is %s, with a link to case details", async (email) => {
+  serve("launch", { check: finalCheck() });
+  server.use(parties(party("R. Tennant", email)));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
+  expect(screen.getByRole("button", { name: SUBMIT })).toBeDisabled();
+  expect(screen.getByRole("link", { name: M["report.sign.address_fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/details`);
+});
+
+test("a send refused for a bad address says so in words", async () => {
+  serve("launch", { report: withStatus("launch", "locked") });
+  server.use(
+    http.post("/v1/cases/:caseId/report/versions/:v/serve", () => apiError(409, "recipient_email_invalid")),
+  );
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: M["report.sign.serve"]! }));
+  expect(await screen.findByText(M["report.sign.error.recipient_email_invalid"]!)).toBeInTheDocument();
 });
