@@ -9,35 +9,33 @@ import { errorMessage } from "../../foundation/lib/errors";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LoadError, Loading, SectionIcon } from "../../foundation/ui";
+import { Button, Checkbox, LoadError, Loading, SectionIcon } from "../../foundation/ui";
 import { MessageNotice, OWN_ERRORS, useAct, type Message } from "./common";
 import { flag } from "./flags";
 import { w, type OrgKey } from "./words";
 
 const REASONS = ["help", "fault", "records"] as const;
 
-// The replacement route is not in the generated client yet, so its path is typed as a sibling route's.
-const REPLACEMENT = "/v1/cases/{case_id}/replacement" as "/v1/cases/{case_id}/named-expert";
-
 export function CaseTeam() {
-  const { item } = useCaseFrame();
+  const { item, pack } = useCaseFrame();
   const can = new Set(item.allowed_actions);
   return (
     <div className="av-page av-page--narrow av-stack">
       <h2 className="av-org-sub">{w("case_team.title")}</h2>
-      {can.has("case.reassign_named_expert") && <NamedExpert caseId={item.id} />}
+      {can.has("case.reassign_named_expert") && <NamedExpert caseId={item.id} party={(pack.instructing_party_types as Array<{ key: string; label?: string }>).find((p) => p.key === item.instructing_party_type)?.label} />}
       {can.has("support_access.grant") && <SupportCard caseId={item.id} />}
     </div>
   );
 }
 
-function NamedExpert({ caseId }: { caseId: string }) {
+function NamedExpert({ caseId, party }: { caseId: string; party?: string }) {
   const stepUp = useStepUp();
   const navigate = useNavigate();
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/named-expert/candidates", { params: { path: { case_id: caseId } } })), [caseId], { cache: "organisations/CaseTeam#NamedExpert:found" });
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState("");
   const [servedNow, setServedNow] = useState(false);
+  const [consented, setConsented] = useState(false);
   const [message, setMessage] = useState<Message>(null);
   const [moved, setMoved] = useState(false);
   const served = servedNow || (found.data?.served ?? false);
@@ -61,13 +59,33 @@ function NamedExpert({ caseId }: { caseId: string }) {
   const replace = async () => {
     setMessage(null);
     try {
-      const created = await stepUp(() => unwrap(api.POST(REPLACEMENT, { params: { path: { case_id: caseId } }, body: { person_id: chosen || (candidates[0]?.person_id ?? "") } })));
-      const next = (created as { case_id?: string } | undefined)?.case_id;
-      if (next) navigate(`/cases/${next}`);
+      const created = await stepUp(() => unwrap(api.POST("/v1/cases/{case_id}/replacement", { params: { path: { case_id: caseId } }, body: { named_expert_id: chosen, instructing_party_consented: consented } })));
+      if (created) navigate(`/cases/${created.case_id}`);
     } catch (err) {
       setMessage({ tone: "error", text: errorMessage(err, OWN_ERRORS) });
     }
   };
+
+  const missing = !chosen ? w("case_team.replacement_choose") : !consented ? w("case_team.replacement_tick") : null;
+  const picker = (
+    <>
+      {found.error && <LoadError message={w("case_team.people_error")} onRetry={found.reload} />}
+      {!found.data && !found.error && <Loading inline />}
+      <div className="av-field">
+        <label className="av-field__label" htmlFor="new-expert">
+          {w("case_team.choose")}
+        </label>
+        <select id="new-expert" className="av-input av-org-select" value={chosen} onChange={(e) => setChosen(e.target.value)}>
+          <option value="">{w("case_team.choose_none")}</option>
+          {candidates.map((m) => (
+            <option key={m.person_id} value={m.person_id}>
+              {nameOf(m)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </>
+  );
 
   return (
     <section aria-labelledby="named-expert" className="av-card av-org-card">
@@ -79,29 +97,24 @@ function NamedExpert({ caseId }: { caseId: string }) {
         <>
           <p>{w("case_team.served")}</p>
           {flag("replacement_case") && (
-            <>
+            <div className="av-stack">
               <p className="av-muted">{w("case_team.replacement_hint")}</p>
-              <Button onClick={() => replace()}>{w("case_team.replacement")}</Button>
-            </>
+              {picker}
+              <Checkbox label={party ? w("case_team.consent", { party }) : w("case_team.consent_general")} checked={consented} onChange={(e) => setConsented(e.target.checked)} />
+              {missing && (
+                <p id="replacement-missing" className="av-muted">
+                  {missing}
+                </p>
+              )}
+              <Button disabled={!!missing} aria-describedby={missing ? "replacement-missing" : undefined} onClick={() => replace()}>
+                {w("case_team.replacement")}
+              </Button>
+            </div>
           )}
         </>
       ) : open ? (
         <div className="av-stack">
-          {found.error && <LoadError message={w("case_team.people_error")} onRetry={found.reload} />}
-          {!found.data && !found.error && <Loading inline />}
-          <div className="av-field">
-            <label className="av-field__label" htmlFor="new-expert">
-              {w("case_team.choose")}
-            </label>
-            <select id="new-expert" className="av-input av-org-select" value={chosen} onChange={(e) => setChosen(e.target.value)}>
-              <option value="">{w("case_team.choose_none")}</option>
-              {candidates.map((m) => (
-                <option key={m.person_id} value={m.person_id}>
-                  {nameOf(m)}
-                </option>
-              ))}
-            </select>
-          </div>
+          {picker}
           <p className="av-muted">{w("case_team.warning")}</p>
           <div className="av-row">
             <Button variant="secondary" onClick={() => setOpen(false)}>
