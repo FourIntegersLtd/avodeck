@@ -105,10 +105,18 @@
           "focus_version": {
             "title": "Focus Version",
             "type": "integer"
+          },
+          "waiting_words": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Waiting Words",
+            "type": "array"
           }
         },
         "required": [
-          "focus_version"
+          "focus_version",
+          "waiting_words"
         ],
         "title": "AddWordOut",
         "type": "object"
@@ -7326,6 +7334,17 @@
             "title": "Pending Changes",
             "type": "boolean"
           },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FocusPeriodOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The period the expert reads in full, as they set it (none if not); it takes effect with the next confirm."
+          },
           "reading": {
             "description": "A letter is still being read, so issues may still appear.",
             "title": "Reading",
@@ -7346,6 +7365,7 @@
         },
         "required": [
           "index_date",
+          "period",
           "issues",
           "version",
           "reading",
@@ -7355,11 +7375,59 @@
         "title": "FocusOut",
         "type": "object"
       },
+      "FocusPeriodIn": {
+        "additionalProperties": false,
+        "description": "Both days, both included.",
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "FocusPeriodIn",
+        "type": "object"
+      },
+      "FocusPeriodOut": {
+        "description": "The days the expert reads in full, both included.",
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "FocusPeriodOut",
+        "type": "object"
+      },
       "FocusSpotCheckOut": {
         "properties": {
           "answered": {
             "title": "Answered",
             "type": "boolean"
+          },
+          "answered_count": {
+            "default": 0,
+            "title": "Answered Count",
+            "type": "integer"
           },
           "drawn": {
             "title": "Drawn",
@@ -7392,6 +7460,25 @@
             "default": 0,
             "title": "Intended Size",
             "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "waiting_words": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Waiting Words",
+            "type": "array"
           }
         },
         "required": [
@@ -10160,6 +10247,7 @@
         "type": "object"
       },
       "MatchedOut": {
+        "description": "One of the expert's own words that matched. `word_ids` is empty while the entry is locked.",
         "properties": {
           "page_no": {
             "title": "Page No",
@@ -14989,6 +15077,27 @@
             "title": "Band",
             "type": "string"
           },
+          "core": {
+            "title": "Core",
+            "type": "boolean"
+          },
+          "core_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "period",
+                  "undated",
+                  "kind",
+                  "source"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Core Reason"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -15018,6 +15127,10 @@
             "title": "Last Page",
             "type": "integer"
           },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
           "matched": {
             "items": {
               "$ref": "#/components/schemas/MatchedOut"
@@ -15025,9 +15138,30 @@
             "title": "Matched",
             "type": "array"
           },
+          "raises": {
+            "items": {
+              "$ref": "#/components/schemas/RaiseOut"
+            },
+            "title": "Raises",
+            "type": "array"
+          },
           "read": {
             "title": "Read",
             "type": "boolean"
+          },
+          "routes": {
+            "items": {
+              "enum": [
+                "words",
+                "codes",
+                "meaning",
+                "rules",
+                "ai_read"
+              ],
+              "type": "string"
+            },
+            "title": "Routes",
+            "type": "array"
           }
         },
         "required": [
@@ -15038,7 +15172,12 @@
           "first_page",
           "last_page",
           "read",
-          "matched"
+          "matched",
+          "core",
+          "core_reason",
+          "routes",
+          "locked",
+          "raises"
         ],
         "title": "PileEntry",
         "type": "object"
@@ -16749,6 +16888,77 @@
           "job_id"
         ],
         "title": "Queued",
+        "type": "object"
+      },
+      "RaiseOut": {
+        "description": "Why one search raised the entry: sent only once the person asking has read its page (rule 3).",
+        "properties": {
+          "mention": {
+            "anyOf": [
+              {
+                "enum": [
+                  "negated",
+                  "historical",
+                  "family"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention"
+          },
+          "reason_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Key"
+          },
+          "route": {
+            "enum": [
+              "words",
+              "codes",
+              "meaning",
+              "rules",
+              "ai_read"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "term_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Id"
+          },
+          "word_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Word Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "route",
+          "reason_key",
+          "mention",
+          "term_id",
+          "word_ids"
+        ],
+        "title": "RaiseOut",
         "type": "object"
       },
       "Range": {
@@ -19953,6 +20163,11 @@
             "title": "Answered",
             "type": "boolean"
           },
+          "answered_count": {
+            "default": 0,
+            "title": "Answered Count",
+            "type": "integer"
+          },
           "drawn": {
             "title": "Drawn",
             "type": "boolean"
@@ -19985,9 +20200,28 @@
             "title": "Intended Size",
             "type": "integer"
           },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "offer_add_word": {
             "title": "Offer Add Word",
             "type": "boolean"
+          },
+          "waiting_words": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Waiting Words",
+            "type": "array"
           }
         },
         "required": [
@@ -30600,7 +30834,7 @@
     },
     "/v1/cases/{case_id}/focus/confirm": {
       "post": {
-        "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.\n\nConfirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap\nor another tab, then sees the version the first recorded and answers that nothing changed.",
+        "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.",
         "operationId": "confirm_focus_v1_cases__case_id__focus_confirm_post",
         "parameters": [
           {
@@ -30941,6 +31175,70 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/focus/period": {
+      "put": {
+        "description": "Set or change the period the expert reads in full (decision 0048). It waits for the next confirm, like a word.",
+        "operationId": "set_period_v1_cases__case_id__focus_period_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FocusPeriodIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusPeriodOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Set Period",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/focus/spot-check": {
       "get": {
         "operationId": "read_spot_check_v1_cases__case_id__focus_spot_check_get",
@@ -30953,6 +31251,29 @@
               "format": "uuid",
               "title": "Case Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Cursor",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
@@ -31005,6 +31326,29 @@
               "title": "Case Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Cursor",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -31047,6 +31391,7 @@
     },
     "/v1/cases/{case_id}/focus/spot-check/add-word": {
       "post": {
+        "description": "Keep a word until the check is finished; nothing is sorted again yet (`apply_words`).",
         "operationId": "add_word_v1_cases__case_id__focus_spot_check_add_word_post",
         "parameters": [
           {
@@ -31131,6 +31476,29 @@
               "title": "Entry Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Cursor",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
           }
         ],
         "requestBody": {
@@ -31176,6 +31544,60 @@
           }
         },
         "summary": "Answer Spot Check",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/spot-check/apply-words": {
+      "post": {
+        "description": "Hand every collected word to setup at once, when the check is finished: one new version, one sort, one fresh\ndraw. The finished check and its answers stay on record.",
+        "operationId": "apply_words_v1_cases__case_id__focus_spot_check_apply_words_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddWordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Apply Words",
         "tags": [
           "reader"
         ]

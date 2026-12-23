@@ -1413,9 +1413,6 @@ export interface paths {
         /**
          * Confirm Focus
          * @description Record the issues and ticked words as the next focus version, unless they are what the last version holds.
-         *
-         *     Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
-         *     or another tab, then sees the version the first recorded and answers that nothing changed.
          */
         post: operations["confirm_focus_v1_cases__case_id__focus_confirm_post"];
         delete?: never;
@@ -1495,6 +1492,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/focus/period": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Period
+         * @description Set or change the period the expert reads in full (decision 0048). It waits for the next confirm, like a word.
+         */
+        put: operations["set_period_v1_cases__case_id__focus_period_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/focus/spot-check": {
         parameters: {
             query?: never;
@@ -1522,7 +1539,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add Word */
+        /**
+         * Add Word
+         * @description Keep a word until the check is finished; nothing is sorted again yet (`apply_words`).
+         */
         post: operations["add_word_v1_cases__case_id__focus_spot_check_add_word_post"];
         delete?: never;
         options?: never;
@@ -1541,6 +1561,27 @@ export interface paths {
         /** Answer Spot Check */
         put: operations["answer_spot_check_v1_cases__case_id__focus_spot_check_answers__entry_id__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/spot-check/apply-words": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Words
+         * @description Hand every collected word to setup at once, when the check is finished: one new version, one sort, one fresh
+         *     draw. The finished check and its answers stay on record.
+         */
+        post: operations["apply_words_v1_cases__case_id__focus_spot_check_apply_words_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5763,6 +5804,8 @@ export interface components {
         AddWordOut: {
             /** Focus Version */
             focus_version: number;
+            /** Waiting Words */
+            waiting_words: string[];
         };
         /** Addition */
         Addition: {
@@ -8531,6 +8574,8 @@ export interface components {
              * @description What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, and only a confirm puts them in force.
              */
             pending_changes: boolean;
+            /** @description The period the expert reads in full, as they set it (none if not); it takes effect with the next confirm. */
+            period: components["schemas"]["FocusPeriodOut"] | null;
             /**
              * Reading
              * @description A letter is still being read, so issues may still appear.
@@ -8542,10 +8587,47 @@ export interface components {
              */
             version: number | null;
         };
+        /**
+         * FocusPeriodIn
+         * @description Both days, both included.
+         */
+        FocusPeriodIn: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /**
+         * FocusPeriodOut
+         * @description The days the expert reads in full, both included.
+         */
+        FocusPeriodOut: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
         /** FocusSpotCheckOut */
         FocusSpotCheckOut: {
             /** Answered */
             answered: boolean;
+            /**
+             * Answered Count
+             * @default 0
+             */
+            answered_count: number;
             /** Drawn */
             drawn: boolean;
             /**
@@ -8562,6 +8644,13 @@ export interface components {
              * @default 0
              */
             intended_size: number;
+            /** Next Cursor */
+            next_cursor?: number | null;
+            /**
+             * Waiting Words
+             * @default []
+             */
+            waiting_words: string[];
         };
         /** FocusSuggestedOut */
         FocusSuggestedOut: {
@@ -9556,7 +9645,10 @@ export interface components {
             /** Mapping */
             mapping: components["schemas"]["MappingItem"][];
         };
-        /** MatchedOut */
+        /**
+         * MatchedOut
+         * @description One of the expert's own words that matched. `word_ids` is empty while the entry is locked.
+         */
         MatchedOut: {
             /** Page No */
             page_no: number;
@@ -11379,6 +11471,10 @@ export interface components {
              * @enum {string}
              */
             band: "match" | "possible" | "always" | "unreadable" | "none" | "unsorted";
+            /** Core */
+            core: boolean;
+            /** Core Reason */
+            core_reason: ("period" | "undated" | "kind" | "source") | null;
             /** Event Date */
             event_date: string | null;
             /** First Page */
@@ -11392,10 +11488,16 @@ export interface components {
             kind: string;
             /** Last Page */
             last_page: number;
+            /** Locked */
+            locked: boolean;
             /** Matched */
             matched: components["schemas"]["MatchedOut"][];
+            /** Raises */
+            raises: components["schemas"]["RaiseOut"][];
             /** Read */
             read: boolean;
+            /** Routes */
+            routes: ("words" | "codes" | "meaning" | "rules" | "ai_read")[];
         };
         /** PileList */
         PileList: {
@@ -11970,6 +12072,25 @@ export interface components {
              * Format: uuid
              */
             job_id: string;
+        };
+        /**
+         * RaiseOut
+         * @description Why one search raised the entry: sent only once the person asking has read its page (rule 3).
+         */
+        RaiseOut: {
+            /** Mention */
+            mention: ("negated" | "historical" | "family") | null;
+            /** Reason Key */
+            reason_key: string | null;
+            /**
+             * Route
+             * @enum {string}
+             */
+            route: "words" | "codes" | "meaning" | "rules" | "ai_read";
+            /** Term Id */
+            term_id: string | null;
+            /** Word Ids */
+            word_ids: string[];
         };
         /** Range */
         Range: {
@@ -13187,6 +13308,11 @@ export interface components {
         SpotAnswerOut: {
             /** Answered */
             answered: boolean;
+            /**
+             * Answered Count
+             * @default 0
+             */
+            answered_count: number;
             /** Drawn */
             drawn: boolean;
             /**
@@ -13203,8 +13329,15 @@ export interface components {
              * @default 0
              */
             intended_size: number;
+            /** Next Cursor */
+            next_cursor?: number | null;
             /** Offer Add Word */
             offer_add_word: boolean;
+            /**
+             * Waiting Words
+             * @default []
+             */
+            waiting_words: string[];
         };
         /** SpotCheckAnswer */
         SpotCheckAnswer: {
@@ -19092,9 +19225,56 @@ export interface operations {
             };
         };
     };
-    read_spot_check_v1_cases__case_id__focus_spot_check_get: {
+    set_period_v1_cases__case_id__focus_period_put: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FocusPeriodIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusPeriodOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_spot_check_v1_cases__case_id__focus_spot_check_get: {
+        parameters: {
+            query?: {
+                cursor?: number;
+                limit?: number;
+            };
             header?: never;
             path: {
                 case_id: string;
@@ -19134,7 +19314,10 @@ export interface operations {
     };
     draw_spot_check_v1_cases__case_id__focus_spot_check_post: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: number;
+                limit?: number;
+            };
             header?: never;
             path: {
                 case_id: string;
@@ -19218,7 +19401,10 @@ export interface operations {
     };
     answer_spot_check_v1_cases__case_id__focus_spot_check_answers__entry_id__put: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: number;
+                limit?: number;
+            };
             header?: never;
             path: {
                 case_id: string;
@@ -19239,6 +19425,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpotAnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    apply_words_v1_cases__case_id__focus_spot_check_apply_words_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddWordOut"];
                 };
             };
             /** @description Validation Error */
