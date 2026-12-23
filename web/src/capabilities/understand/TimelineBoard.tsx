@@ -255,8 +255,9 @@ export function TimelineBoard({
   const laid = useMemo(() => byDay.map((g) => ({ ...g, layout: layoutFor(g.groups, level, rows, track, toX) })), [byDay, level, rows, track, toX]);
   // Entries on a series bar are on screen too, so they count as shown and in the total.
   const onBars = lanes.reduce((n, lane) => n + seriesFacts(lane).size, 0);
-  const total = all.reduce((n, g) => n + g.events.length, 0) + onBars;
-  const shown = laid.reduce((n, l) => n + l.layout.cards.reduce((s, c) => s + c.group.events.length, 0), 0) + onBars;
+  // So do those listed under the chart for want of a date, so the foot agrees with the heading (N-022).
+  const total = all.reduce((n, g) => n + g.events.length, 0) + onBars + unplaced.length;
+  const shown = laid.reduce((n, l) => n + l.layout.cards.reduce((s, c) => s + c.group.events.length, 0), 0) + onBars + unplaced.length;
   const marks = domain ? axisMarks(domain.start, domain.end, level, track) : [];
   const density = level === "years" && windowed && windowed.months.length > 0 ? windowed : null;
   const found = data.counts?.things_to_look ?? 0;

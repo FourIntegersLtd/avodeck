@@ -57,7 +57,7 @@ export function Timeline() {
   const lastOptions = useRef<string[]>([]);
   const day = /^\d{4}-\d{2}-\d{2}$/.test(seenOn) ? seenOn : "";
 
-  const asked = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/questions", casePath(caseId))), [caseId], { cache: "understand/Timeline#Timeline:asked" });
+  const asked = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/questions", { params: { path: { case_id: caseId }, query: { answerable: true } } })), [caseId], { cache: "understand/Timeline#Timeline:asked" });
   const caseRow = useResource(() => unwrap(api.GET("/v1/cases/{case_id}", casePath(caseId))), [caseId], { cache: "understand/Timeline#Timeline:caseRow" });
   // The ribbon always shows the whole record (as it stood on the chosen day), whatever the window and filters.
   const whole = useRibbonData(caseId, day);
@@ -317,7 +317,7 @@ export function Timeline() {
             ) : (
               <>
                 <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
-                <TimelineFooter caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
+                <TimelineFooter listed caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
               </>
             )}
             <DoubtfulDates entries={doubtful} onOpen={open} />
