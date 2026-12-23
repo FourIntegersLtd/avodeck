@@ -67,6 +67,8 @@ class Lane(BaseModel):
     icon: str | None = None
     subtitle: str | None = None
     series: list[Series] | None = None
+    grouped_by_day: bool = False
+    """The list shows this lane's entries of one day as one row."""
 
 
 class TimelineSource(BaseModel):

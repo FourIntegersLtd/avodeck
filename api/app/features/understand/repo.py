@@ -289,15 +289,9 @@ async def linked_questions(
     return out
 
 
-SUMMARY_LENGTH = 80
-
-
 def summary_of(fact: SeenFact) -> str | None:
-    """A short label for an entry: the words copied from the page, cut to one line."""
-    text = " ".join((fact.value or "").split())
-    if not text:
-        return None
-    return text if len(text) <= SUMMARY_LENGTH else text[: SUMMARY_LENGTH - 1].rstrip() + "…"
+    """An entry's words as one line: the words copied from the page, whole (the screen wraps or folds them)."""
+    return " ".join((fact.value or "").split()) or None
 
 
 async def flagged_facts(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:

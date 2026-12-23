@@ -30,6 +30,11 @@ def _same(value: Any) -> str:
     return " ".join(_words(value).casefold().split())
 
 
+def by_day(pack: MergedPack, lane_key: str) -> bool:
+    """Whether the list shows a lane's entries of one day as one row: the lanes the pack gives a series rule."""
+    return any(item["key"] == lane_key and item.get("series") for item in pack.lanes())
+
+
 def build(pack: MergedPack, lane_key: str, facts: Sequence[repo.SeenFact]) -> LaneSeries:
     """The bars on one lane and, for each fact in a bar, its series key."""
     lane = next((item for item in pack.lanes() if item["key"] == lane_key), None)

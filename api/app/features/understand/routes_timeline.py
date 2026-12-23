@@ -228,6 +228,7 @@ async def timeline(
                 icon=icon_of.get(key),
                 subtitle=subtitle(pack.vocabulary, key, len(got)),
                 series=lane_series[key].bars,
+                grouped_by_day=series.by_day(pack, key),
             )
             for key, got in placed
         ],

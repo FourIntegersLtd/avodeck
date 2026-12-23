@@ -204,7 +204,7 @@ export function Timeline() {
               <TimelineBoard caseId={caseId} data={data} from={from} to={to} numbers={numbers} selectedId={current?.fact_id} windowed={from || to ? windowed.data : whole.data} onOpen={open} />
             ) : (
               <>
-                <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
+                <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} groupedLanes={data.lanes.filter((l) => (l as { grouped_by_day?: boolean }).grouped_by_day).map((l) => l.key)} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
                 <TimelineFooter listed caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
               </>
             )}

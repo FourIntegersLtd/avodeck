@@ -672,25 +672,25 @@ test("an entry a question names says so, never 'Not linked' (U-075)", async () =
   const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
   expect(await within(panel).findByText("Q2 mentions this date")).toBeInTheDocument();
   expect(within(panel).queryByText("Not linked to a question")).not.toBeInTheDocument();
+});
 
-  test("two different prescriptions on one day are one row in the list (U-075)", async () => {
-    inCase("launch");
-    const two = [1, 2].map((n) =>
-      event({ fact_id: `d${n}111111-1111-4111-8111-111111111111`, kind: "prescription", page_no: 50 + n, event_date: "2024-03-02", series_key: null, summary: `Medicine ${n}` }),
-    );
-    const lane = { key: "lane_0", label: "Lane one words", events: two, series: [], grouped_by_day: true };
-    serve(
-      timeline({
-        lanes: [lane],
-        unplaced: [],
-        chronology: two.map((e) => ({ fact_id: e.fact_id, lane_key: "lane_0", lane_label: "Lane one words" })),
-      }),
-    );
-    renderAt(`/cases/${CASE_A}/timeline`);
-    const list = await screen.findByTestId("timeline-chronology");
-    const rows = within(list).getAllByRole("button");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveAccessibleName(/Lane one words · 2 entries · 2 March 2024/);
-    expect(rows[0]).toHaveTextContent("Medicine 1 · Medicine 2");
-  });
+test("two different prescriptions on one day are one row in the list (U-075)", async () => {
+  inCase("launch");
+  const two = [1, 2].map((n) =>
+    event({ fact_id: `d${n}111111-1111-4111-8111-111111111111`, kind: "prescription", page_no: 50 + n, event_date: "2024-03-02", series_key: null, summary: `Medicine ${n}` }),
+  );
+  const lane = { key: "lane_0", label: "Lane one words", events: two, series: [], ...({ grouped_by_day: true } as object) };
+  serve(
+    timeline({
+      lanes: [lane],
+      unplaced: [],
+      chronology: two.map((e) => ({ fact_id: e.fact_id, lane_key: "lane_0", lane_label: "Lane one words" })),
+    }),
+  );
+  renderAt(`/cases/${CASE_A}/timeline`);
+  const list = await screen.findByTestId("timeline-chronology");
+  const rows = within(list).getAllByRole("button");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toHaveAccessibleName(/Lane one words · 2 entries · 2 March 2024/);
+  expect(rows[0]).toHaveTextContent("Medicine 1 · Medicine 2");
 });

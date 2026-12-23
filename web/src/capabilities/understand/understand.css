@@ -264,3 +264,6 @@
 /* S11 phone panel picture */
 /* The controls take the screen, and "Open page in Read" already shows the whole page, so the picture gets the space at full width and natural height. */
 @media (max-width: 720px) { .av-story-panel .av-pageview__bar { display: none; } .av-story-panel .av-pageview__paper { max-height: none; overflow: visible; } }
+
+/* U-038: the list shows an entry's words whole; they wrap and are never cut with an ellipsis. */
+.av-understand-chronology .av-list-row__quote { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
