@@ -121,29 +121,26 @@ describe("A-11 the timeline opens on the whole record", () => {
     expect(seen.every((u) => !u.searchParams.has("from") && !u.searchParams.has("to"))).toBe(true);
   });
 
-  // A misread date the reader could not make sense of is kept as the entry's words.
-  const junk = "1/7/9% 02:10";
-  const misread = () => timeline({ unplaced: [event({ fact_id: "f9999999-9999-4999-8999-999999999999", event_date: null, available_at: null, page_no: 301, summary: junk })] });
+  // The server sends no words for an entry whose only words are a misread date (test_understand_entry_words).
+  const misread = () => timeline({ unplaced: [event({ fact_id: "f9999999-9999-4999-8999-999999999999", event_date: null, available_at: null, page_no: 301, summary: null })] });
 
-  test("an entry with no date reads 'No date' on the chart, not the misread date", async () => {
+  test("an entry with no date and no words reads 'No date' on the chart", async () => {
     inCase("launch");
     serve(misread());
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const apart = await screen.findByRole("region", { name: "Not on a line yet" });
     expect(within(apart).getByRole("button")).toHaveTextContent("Consultation · No date");
-    expect(apart).not.toHaveTextContent(junk);
   });
 
-  test("nor does its row in the list quote the misread date", async () => {
+  test("and its row in the list reads 'No date' too", async () => {
     inCase("launch");
     serve(misread());
     renderAt(`/cases/${CASE_A}/timeline`);
     const list = await screen.findByTestId("timeline-chronology");
     expect(within(list).getByText(/Consultation · No date/)).toBeInTheDocument();
-    expect(list).not.toHaveTextContent(junk);
   });
 
-  // R4-08: words that are a well-formed date are the page's words, in either day and month order.
+  // R4-08: the words the server sends are shown as they are; the screen does not judge them.
   test.each(["03/04/2021", "12/31/21 02:10"])("an entry with no date keeps its words %s", async (words) => {
     inCase("launch");
     serve(timeline({ unplaced: [event({ fact_id: "f9999999-9999-4999-8999-999999999999", event_date: null, available_at: null, page_no: 301, summary: words })] }));

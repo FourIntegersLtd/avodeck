@@ -99,6 +99,7 @@ test("guidance not matched to the questions is folded away, not shown as if it a
   const guidance = await screen.findByRole("region", { name: "Guidance in force that day" });
   const folded = within(guidance).getByText("Other guidance in force that day, not matched to the questions (1)");
   expect(folded.closest("details")).not.toHaveAttribute("open");
+  expect(folded.closest("details")).toHaveClass("av-understand-later");
   await user.click(folded);
   expect(within(guidance).getByText("Another subject (G2)")).toBeVisible();
 });
