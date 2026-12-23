@@ -288,6 +288,32 @@ describe.each([
     expect(screen.getByLabelText("Date received")).toHaveFocus();
   });
 
+  const openDate = async () => {
+    const bare = documents().map((d) => ({ ...d, received_on: null, obtained_how: null })) as unknown as Schemas["BundleSummary"]["documents"];
+    mock(pack, { item: theCase({ allowed_actions: [...VIEWER_ACTIONS, "case.upload"] }), summary: { documents: bare } });
+    const { user } = renderAt(PATH);
+    const table = await screen.findByRole("table");
+    await user.click(within(table).getAllByRole("button", { name: /^Add details for/ })[0]!);
+    return { user, box: screen.getByLabelText("Date received") };
+  };
+
+  test("a date received in the future is refused beside the box", async () => {
+    server.use(http.patch(`/v1/cases/${CASE_ID}/documents/:id`, () => apiError(422, "invalid", { field: "received_on" })));
+    const { user, box } = await openDate();
+    await user.type(box, "2030-01-01");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That date is in the future. Enter the day you received these records.");
+    expect(screen.getByLabelText("Date received")).toBeInTheDocument();
+  });
+
+  test("saving the date received says Saved", async () => {
+    server.use(http.patch(`/v1/cases/${CASE_ID}/documents/:id`, () => json({ ...documents()[0], received_on: "2024-05-01" })));
+    const { user, box } = await openDate();
+    await user.type(box, "2024-05-01");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved")).toHaveAttribute("role", "status");
+  });
+
   test("every band of the stack says what its number counts", async () => {
     mock(pack, { summary: { by_source: [{ source_type: sources[0] ? (sources[0] as { key: string }).key : null, pages: 1200 }, { source_type: null, pages: 1 }] } });
     renderAt(PATH);

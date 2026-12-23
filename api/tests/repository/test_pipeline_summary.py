@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from typing import Any
 
@@ -183,3 +184,15 @@ async def test_provenance_changes_are_checked(world: dict[str, Any], client_for:
     assert (await expert.patch(f"{base}/{uuid.uuid4()}", json={"obtained_how": "x"})).status_code == 404
     assert (await expert.patch(f"{base}/{world['first']}", json={"obtained_how": "x" * 201})).status_code == 422
     assert (await expert.patch(f"{base}/{world['first']}", json={"received_on": "not a date"})).status_code == 422
+
+
+async def test_a_date_received_in_the_future_is_refused_and_not_saved(
+    admin: psycopg.Connection, world: dict[str, Any], client_for: ClientFor
+) -> None:
+    expert = await client_for(world["expert"])
+    refused = await expert.patch(
+        f"/v1/cases/{world['case']}/documents/{world['first']}", json={"received_on": "2030-01-01"}
+    )
+    assert (refused.status_code, refused.json()["error"]["field"]) == (422, "received_on")
+    row = admin.execute("select received_on from app.documents where id = %s", (world["first"],)).fetchone()
+    assert row is not None and row[0] != dt.date(2030, 1, 1)
