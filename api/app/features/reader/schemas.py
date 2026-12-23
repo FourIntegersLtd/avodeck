@@ -316,9 +316,9 @@ class TranscriptList(BaseModel):
     total: int
     entries: list[TranscriptEntryOut]
     picture_pages: list[int] = []  # pages with no entries: read by opening the picture
-    unread_pages: list[int] = []
+    unread_pages: list[int] = []  # pages the computer could not read: read by opening the picture
     # Pages not read into entries yet (U-005): the list holds the others meanwhile.
-    waiting_pages: list[int] = []  # pages the computer could not read: read by opening the picture
+    waiting_pages: list[int] = []
     # While the record is not ready (counts only, never text):
     prepared_pages: int = 0  # pages whose entries have been read (or failed)
     total_pages: int = 0
