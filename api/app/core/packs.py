@@ -845,6 +845,10 @@ class MergedPack:
             "page_limit": self.page_limits(),
         }
 
+    def conflicts_wording(self) -> dict[str, str]:
+        """The report's conflicts section (report.yaml `conflicts_wording`): `heading`, `none`, `declared`."""
+        return {k: str(v) for k, v in self._files["report.yaml"]["conflicts_wording"].items()}
+
     def declarations(self) -> list[dict[str, str]]:
         return [_declaration(self._files["declarations.md"])]
 
