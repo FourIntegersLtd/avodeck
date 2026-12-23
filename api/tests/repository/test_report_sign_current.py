@@ -27,7 +27,15 @@ from app.features.report.routes_final_check import latest_final_check, run_final
 from app.features.report.routes_sign import SignIn, sign_report
 from app.features.report.services import ReportServices, configure
 from app.features.report.words import word
-from tests.fixtures.report.world import CRYPTO, Reads, World, build, make_ready, store_signature
+from tests.fixtures.report.world import (
+    CRYPTO,
+    Reads,
+    World,
+    body_paragraphs,
+    build,
+    make_ready,
+    store_signature,
+)
 from tests.support.ai import CELL_ENV, cell
 from tests.support.db import scope_for
 from tests.support.files import local_storage
@@ -195,3 +203,25 @@ async def test_an_unchanged_case_reads_as_current_to_everyone_who_may_see_it(rea
     w = ready.world
     for person in (w.expert, w.co_expert, w.assistant, w.viewer):
         assert (await ready.latest(person)).current is True, person
+
+
+async def test_the_court_number_and_the_conflicts_section_are_printed_and_checked(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    w = ready.world
+    ready.admin.execute("update app.cases set court_number = 'ZZ-44/7' where id = %s", (w.case,))
+    await ready.check()
+    row = ready.admin.execute(
+        "select docx_path from app.report_versions where case_id = %s order by version_no desc limit 1", (w.case,)
+    ).fetchone()
+    assert row is not None
+    data = await CRYPTO.decrypt(aconn, w.case, await ready.storage.get(row[0]), purpose=row[0])
+    paragraphs = body_paragraphs(data)
+    assert f"{ready.pack.term('court_number')}: ZZ-44/7" in [text for _, text, _ in paragraphs]
+    declared = [text for _, text, tag in paragraphs if tag == "section:declarations"]
+    wording = ready.pack.conflicts_wording()
+    at = declared.index(wording["heading"])
+    assert declared[at + 1] == wording["none"]
+    ready.admin.execute("update app.cases set court_number = 'ZZ-45/7' where id = %s", (w.case,))
+    assert await ready.refused() == "final_check_needed"
+    assert (await ready.latest()).current is False
