@@ -53,6 +53,11 @@
       "additionalProperties": false,
       "required": ["heading", "none", "declared"]
     },
+    "age_phrases": {
+      "description": "Regular expressions, matched in any case, for how a record states someone's age in years; the number is the named group `age`. A jurisdiction with none finds no ages.",
+      "type": "array",
+      "items": {"type": "string", "pattern": "\\(\\?P<age>"}
+    },
     "required_contents": {
       "type": "array",
       "items": {

@@ -849,6 +849,10 @@ class MergedPack:
         """The report's conflicts section (report.yaml `conflicts_wording`): `heading`, `none`, `declared`."""
         return {k: str(v) for k, v in self._files["report.yaml"]["conflicts_wording"].items()}
 
+    def age_patterns(self) -> tuple[re.Pattern[str], ...]:
+        """How a record states someone's age in years (report.yaml `age_phrases`): the number is group `age`."""
+        return tuple(re.compile(p, re.IGNORECASE) for p in self._files["report.yaml"].get("age_phrases", []))
+
     def declarations(self) -> list[dict[str, str]]:
         return [_declaration(self._files["declarations.md"])]
 

@@ -8,5 +8,7 @@ conflicts_wording:
   heading: "Zz ties"
   none: "Zz none held."
   declared: "Zz held:"
+age_phrases:
+  - '\bzz-aged\s+(?P<age>\d{1,3})\b'
 required_contents:
   - {key: qualifications, text_key: zz.qualifications, section: findings}

@@ -14,6 +14,11 @@ conflicts_wording:
   heading: Conflicts of interest
   none: I have no conflict of interest to declare in this case.
   declared: I declare the following.
+# How a record states someone's age in years (regular expressions, any case; the number is the group `age`).
+age_phrases:
+  - '\b(?:aged|age\s*:)\s*(?P<age>\d{1,3})\b(?![\s-]*(?:months?|weeks?|days?|hours?|/))'
+  - '\b(?P<age>\d{1,3})[\s-]*(?:years?|yrs?)[\s-]*(?:old|of\s+age)\b'
+  - '\b(?P<age>\d{1,3})[\s-]*(?:yo|y/o)\b'
 required_contents:
   - key: qualifications
     text: Details of the expert's qualifications
