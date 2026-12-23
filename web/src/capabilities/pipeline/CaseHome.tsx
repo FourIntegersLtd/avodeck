@@ -10,8 +10,9 @@ import { carryOnPath, screenPath, type CarryOn } from "../../foundation/lib/scre
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, StatusMark, stepLabel } from "../../foundation/ui";
+import { formatDay } from "../../foundation/i18n/dates";
 import { can, casePath, documentsOf, kindWord, recordsWithoutPages } from "./data";
-import { formatDate, formatNumber } from "./format";
+import { formatNumber } from "./format";
 import { w, wn } from "./words";
 
 /** The core upload kinds, in the order the board shows them; any other kind follows. */
@@ -140,7 +141,7 @@ export function CaseHome() {
                           {(f.obtained_how || !f.received_on) && <span>{f.obtained_how ?? w("bundle.not_given")}</span>}
                         </span>
                         {f.pages != null && <span className="av-mono pl-file__meta">{wn("home.pages", f.pages, locale)}</span>}
-                        {f.received_on && <span className="pl-file__meta">{w("home.received", { date: formatDate(f.received_on, locale) })}</span>}
+                        {f.received_on && <span className="pl-file__meta">{w("home.received", { date: formatDay(f.received_on, locale) })}</span>}
                         {to ? (
                           <Link className="pl-file__open" to={to} aria-label={w("home.open_file", { name: f.filename })}>{w("home.open")}</Link>
                         ) : (
@@ -193,7 +194,7 @@ export function CaseHome() {
           <SectionIcon glyph="folder" />
           <h2>{w("home.about")}</h2>
           <dl className="pl-home__facts">
-            {item.due_date && <div><dt>{w("home.due")}</dt><dd className="av-mono">{formatDate(item.due_date, locale)}</dd></div>}
+            {item.due_date && <div><dt>{w("home.due")}</dt><dd className="av-mono">{formatDay(item.due_date, locale)}</dd></div>}
             {questions.data && <div><dt>{w("home.questions")}</dt><dd className="av-mono">{num(questions.data.questions.length)}</dd></div>}
             <div><dt>{w("home.copies")}</dt><dd className="av-mono">{wn("home.pages", s.duplicates, locale)}</dd></div>
             <div><dt>{w("home.unreadable")}</dt><dd className="av-mono">{num(s.unreadable)}</dd></div>

@@ -26,8 +26,9 @@ import {
   TextLink,
   useBusy,
 } from "../../foundation/ui";
+import { formatDay } from "../../foundation/i18n/dates";
 import { casePath } from "./data";
-import { formatDate, formatNumber } from "./format";
+import { formatNumber } from "./format";
 import { TickIcon } from "./icons";
 import { mail } from "./mail";
 import { w, wn } from "./words";
@@ -237,7 +238,7 @@ export function AskInstructingParty() {
               <h2>{w("ask.more_time")}</h2>
               <p>
                 {w("ask.more_time_due", {
-                  due: formatDate(draft.extension.due_date, pack.locale),
+                  due: formatDay(draft.extension.due_date, pack.locale),
                 })}
               </p>
               <Checkbox
@@ -246,7 +247,7 @@ export function AskInstructingParty() {
                   draft.extension.days,
                   pack.locale,
                   {
-                    after: formatDate(draft.extension.after_date, pack.locale),
+                    after: formatDay(draft.extension.after_date, pack.locale),
                   },
                 )}
                 checked={more}

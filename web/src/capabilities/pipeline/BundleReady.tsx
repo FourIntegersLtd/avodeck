@@ -11,8 +11,9 @@ import { useCaseJobs, useOnCaseChange, type LiveJob } from "../../foundation/lib
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, cx, IconTile, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, TextField, TextLink } from "../../foundation/ui";
+import { formatDay } from "../../foundation/i18n/dates";
 import { can, casePath, documentsOf, requestLabel, sourceWord, recordsWithoutPages } from "./data";
-import { formatDate, formatNumber, languageName, pageList } from "./format";
+import { formatNumber, languageName, pageList } from "./format";
 import { AlertIcon, CopyIcon, MicIcon, OtherPersonIcon, PageIcon, SearchIcon } from "./icons";
 import { SourceStack } from "./SourceStack";
 import { w, wn, type WordKey } from "./words";
@@ -235,9 +236,7 @@ export function BundleReady() {
             <p>{w("bundle.numbered_note", { last: num(last) })}</p>
           </Card>
           {s.duplicates > 0 && (
-            <Card icon={<CopyIcon />} title={wn("bundle.copies", s.duplicates, locale)} action={<TextLink to={`${base}/copies`}>{w("bundle.see_copies")}</TextLink>}>
-              <p>{w("bundle.copies_note")}</p>
-            </Card>
+            <Card icon={<CopyIcon />} title={wn("bundle.copies", s.duplicates, locale)} action={<TextLink to={`${base}/copies`}>{w("bundle.see_copies")}</TextLink>} />
           )}
           {suggested.length > 0 && (
             <Card icon={<OtherPersonIcon />} tone="amber" title={wn("bundle.other_person", suggested.length, locale)}>
@@ -278,7 +277,13 @@ export function BundleReady() {
                     <>
                       <ul className="pl-missing">
                         {missing.map((m) => (
-                          <li key={m.id}>{m.description}</li>
+                          <li key={m.id}>
+                            {w(m.reference_date ? "bundle.missing_item_dated" : "bundle.missing_item", {
+                              page: num(m.citing_page_no),
+                              what: m.description,
+                              date: m.reference_date ? formatDay(m.reference_date, locale) : "",
+                            })}
+                          </li>
                         ))}
                       </ul>
                       {s.gaps > 0 && <p>{wn("bundle.gaps", s.gaps, locale)}</p>}
@@ -431,7 +436,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
           {empty && button(w("bundle.add"), "bundle.add_aria")}
         </td>
         <td>
-          {d.received_on ? formatDate(d.received_on, locale) : w("bundle.not_added")}
+          {d.received_on ? formatDay(d.received_on, locale) : w("bundle.not_added")}
           {change}
         </td>
       </tr>
