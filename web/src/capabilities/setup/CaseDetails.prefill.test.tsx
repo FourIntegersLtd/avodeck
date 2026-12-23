@@ -122,7 +122,7 @@ test("a firm from the letter with no person's name does not hold up the save, an
   const { user, sent } = open(
     [
       { field: "instructing_party_firm", value: "Harland & Price LLP" },
-      { field: "due_date", value: "2027-06-01" },
+      { field: "court_track", value: "fast" },
     ],
     { identityRecorded: true },
   );
