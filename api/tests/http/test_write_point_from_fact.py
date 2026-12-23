@@ -146,3 +146,20 @@ async def test_the_checked_facts_not_on_the_question_are_listed_so_there_is_a_wa
     assert (await client.post(world.url("points/from-fact"), json=body(world))).status_code == 201
     after = (await client.get(url)).json()
     assert [f["id"] for f in after["unlinked"]] == [str(world.result)]
+
+
+async def test_another_cases_fact_and_question_are_both_named_and_nothing_is_written(
+    client_for: ClientFor, world: World, seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads
+) -> None:
+    """Tenant isolation: ids from another case look like made-up ids, and every bad field is named."""
+    other = build(seed, admin, combo, reads)
+    client = await client_for(world.expert)
+    url = world.url("points/from-fact")
+    theirs = {"fact_id": str(other.verified), "question_id": str(other.question)}
+    for ids in (theirs, {"fact_id": str(uuid.uuid4()), "question_id": str(uuid.uuid4())}):
+        got = await client.post(url, json=body(world, **ids))
+        assert got.status_code == 422, got.text
+        assert got.json()["error"]["fields"] == ["fact_id", "question_id"]
+    one = await client.post(url, json=body(world, fact_id=theirs["fact_id"]))
+    assert one.json()["error"]["fields"] == ["fact_id"]
+    assert (count_points(admin, world), count_points(admin, other), links(admin, world)) == (0, 0, [])
