@@ -26,7 +26,7 @@ async def test_a_new_profile_misses_every_step_and_each_one_done_drops_out(
         "/v1/me/profile",
         json={
             "full_name": "Dr Test",
-            "registration_body": "Another body",
+            "registration_body": "GMC",
             "registration_number": "1234567",
             "specialties": ["zz-specialty"],
         },

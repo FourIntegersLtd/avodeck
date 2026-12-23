@@ -46,10 +46,11 @@ async def test_a_registration_number_must_fit_the_form_the_pack_gives_for_the_bo
 
     ok = await client.patch("/v1/me/profile", json={**body, "registration_number": "ZZ1234"}, headers={"if-match": tag})
     assert ok.status_code == 200, ok.text
-    # A body with no form in the pack accepts any number.
+    # Decided 23 Dec (R4-13): a body the pack does not list is refused.
     other = await client.patch(
         "/v1/me/profile",
         json={"registration_body": "Another body", "registration_number": "abc"},
         headers={"if-match": ok.headers["etag"]},
     )
-    assert other.status_code == 200, other.text
+    assert other.status_code == 422, other.text
+    assert other.json()["error"]["fields"] == ["registration_body"]

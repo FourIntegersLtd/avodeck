@@ -26,4 +26,13 @@ def test_a_number_with_no_body_chosen_asks_for_the_body_first() -> None:
     request: Any = SimpleNamespace(app=SimpleNamespace(state=state))
     assert _registration_fault(request, LAUNCH.codes[0], None, "1234567") == "registration_body"
     assert _registration_fault(request, LAUNCH.codes[0], None, "") is None
-    assert _registration_fault(request, LAUNCH.codes[0], "Another body", "abc") is None
+    # Decided 23 Dec (R4-13): where the pack lists bodies, one not listed is refused.
+    assert _registration_fault(request, LAUNCH.codes[0], "Another body", "abc") == "registration_body"
+
+
+def test_a_body_the_pack_does_not_list_is_refused_and_a_listed_one_is_taken() -> None:
+    library = load_library(LAUNCH_ROOT, FIXTURE_ROOT)
+    state = SimpleNamespace(packs=library, region="uk")
+    request: Any = SimpleNamespace(app=SimpleNamespace(state=state))
+    assert _registration_fault(request, LAUNCH.codes[0], "Another body", "") == "registration_body"
+    assert _registration_fault(request, LAUNCH.codes[0], "HCPC", "abc") is None  # listed, with no form

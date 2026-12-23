@@ -91,16 +91,23 @@ function profile(sent: unknown[]) {
   return renderAt("/profile");
 }
 
-test("a number with no registration body chosen is not saved: the body is asked for first", async () => {
+// R4-09: the server holds the rule; the screen shows its refusal beside the box.
+test("a registration body the server refuses is asked for beside its box", async () => {
   const sent: unknown[] = [];
   const { user } = profile(sent);
+  server.use(
+    http.patch("/v1/me/profile", async ({ request }) => {
+      sent.push(await request.json());
+      return json({ error: { code: "invalid", fields: ["registration_body"] } }, 422);
+    }),
+  );
   const about = await screen.findByRole("region", { name: "About you" });
   await user.type(within(about).getByLabelText("Registration number"), "1234567");
   await user.click(within(about).getByRole("button", { name: "Save your details" }));
   const body = within(about).getByLabelText("Registered with");
   await waitFor(() => expect(body).toHaveAccessibleDescription("Choose who you're registered with first."));
   expect(body).toHaveFocus();
-  expect(sent).toEqual([]);
+  expect(sent).toHaveLength(1);
 });
 
 test("the profile has one green button", async () => {
