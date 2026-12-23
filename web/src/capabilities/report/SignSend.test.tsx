@@ -236,13 +236,25 @@ test("it shows the newest instructing party and the address", async () => {
   expect(screen.getByRole("button", { name: SUBMIT })).toBeEnabled();
 });
 
-test.each([null, "abc"])("Sign stays off while the address is %s, with a link to case details", async (email) => {
+test.each([null, "abc"])("Sign stays on while the address is %s, and says email sending needs it corrected", async (email) => {
   serve("launch", { check: finalCheck() });
   server.use(parties(party("R. Tennant", email)));
   const { user } = renderAt(url);
   await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
-  expect(screen.getByRole("button", { name: SUBMIT })).toBeDisabled();
+  expect(screen.getByRole("button", { name: SUBMIT })).toBeEnabled();
+  expect(screen.getByText("You can still sign. To send the report by email, correct the address first.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: M["report.sign.address_fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/details`);
+});
+
+test("the button does not say it is signing while the code is still being asked for", async () => {
+  serve("launch", { check: finalCheck() });
+  server.use(http.post("/v1/cases/:caseId/report/sign", () => apiError(403, "step_up_required")));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
+  const button = screen.getByRole("button", { name: SUBMIT });
+  await user.click(button);
+  await screen.findByRole("dialog", { name: "Please enter your code" });
+  expect(button).not.toHaveTextContent(M["report.sign.signing"]!);
 });
 
 test("a send refused for a bad address says so in words", async () => {

@@ -42,6 +42,7 @@ from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
+from app.features.report import jobs
 from app.features.report.assemble import pack_file
 from app.features.report.checks import declaration_version
 from app.features.report.jobs import build_report, final_check
@@ -648,24 +649,46 @@ def instruct(admin: psycopg.Connection, case: uuid.UUID, name: str, email: str |
     return row[0]  # type: ignore[no-any-return]
 
 
-@pytest.mark.parametrize("email", [None, "abc", "r.tennant@abc", "r tennant@abc.example"])
-async def test_signing_is_refused_while_the_report_has_no_real_address_to_go_to(
+def remove_instructing_parties(admin: psycopg.Connection, case: uuid.UUID) -> None:
+    admin.execute("update app.case_instructing_parties set effective_to = current_date where case_id = %s", (case,))
+
+
+@pytest.mark.parametrize("email", ["no party", None, "abc", "r.tennant@abc", "r tennant@abc.example"])
+async def test_signing_needs_no_address_but_sending_by_email_does(
     client_for: ClientFor, admin: psycopg.Connection, ready: World, email: str | None
 ) -> None:
-    instruct(admin, ready.case, "R. Tennant", email)
     client = await client_for(ready.expert)
-    resp = await client.post(ready.url("report/sign"), json=SIGN)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
+    if email == "no party":
+        remove_instructing_parties(admin, ready.case)
+    else:
+        instruct(admin, ready.case, "R. Tennant", email)
+    url = ready.url(f"report/versions/{newest(admin, ready.case)['id']}/serve")
+    resp = await client.post(url, json=served_body())
     assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
-    version = newest(admin, ready.case)
-    assert version["status"] == "draft" and version["locked_at"] is None
+    assert newest(admin, ready.case)["status"] == "locked"
+
+
+@pytest.mark.parametrize("email", [None, "abc"])
+async def test_a_report_that_will_not_go_by_email_is_signed_without_an_address(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: dict[str, Callable[[], Any]], email: str | None
+) -> None:
+    instruct(admin, ready.case, "R. Tennant", email)
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    resp = await (await client_for(ready.expert)).post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 200, resp.text
 
 
 async def test_the_address_of_the_newest_instructing_party_is_the_one_checked(
     client_for: ClientFor, admin: psycopg.Connection, ready: World
 ) -> None:
+    client = await client_for(ready.expert)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
     instruct(admin, ready.case, "R. Tennant", "abc")
     instruct(admin, ready.case, "S. Okafor", "s.okafor@abc.example")
-    resp = await (await client_for(ready.expert)).post(ready.url("report/sign"), json=SIGN)
+    url = ready.url(f"report/versions/{newest(admin, ready.case)['id']}/serve")
+    resp = await client.post(url, json=served_body())
     assert resp.status_code == 200, resp.text
 
 
@@ -690,6 +713,7 @@ async def test_sending_by_email_is_refused_without_a_real_address_but_post_is_re
         "update app.cases set label = 'ZZ another label' where id = %(case)s",
         "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
         " values (%(case)s, 'zz_type', 'S. Okafor', 'abc', 's.okafor@abc.example')",
+        "update app.questions set number = number + 10 where case_id = %(case)s",
     ],
 )
 async def test_details_printed_in_the_report_that_changed_after_the_build_block_signing(
@@ -736,3 +760,35 @@ async def test_an_email_serving_is_refused_without_a_real_address_on_every_route
     assert (await client.post(serve, json=served_body(sent_via="post"))).status_code == 200
     resp = await client.post(ready.url(f"report/versions/{version}/servings"), json=served_body())
     assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "update app.experts set registration_number = 'N-CHANGED' where person_id = %(expert)s",
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%(case)s, 'zz_type', 'S. Okafor', 'abc', 's.okafor@abc.example')",
+    ],
+)
+async def test_details_saved_while_the_report_is_being_built_block_signing(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: dict[str, Callable[[], Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The stored fingerprint is of what was printed, not of what the database says when the build ends."""
+    render = jobs.render_pdf
+
+    def save_then_render(*args: Any, **kwargs: Any) -> Any:
+        admin.execute(change, {"case": ready.case, "expert": ready.expert})
+        return render(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "render_pdf", save_then_render)
+    await steps["build"]()
+    monkeypatch.setattr(jobs, "render_pdf", render)
+    await steps["check"]()
+    resp = await (await client_for(ready.expert)).post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 409, resp.text
+    assert newest(admin, ready.case)["locked_at"] is None
