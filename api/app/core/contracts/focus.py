@@ -26,10 +26,15 @@ the reader and the report read what was confirmed through these functions:
   found in an earlier sample is never replaced by a later clean one.
 - `CoreEntry`, `EntryRaise` and `RouteRun`: the shapes of a must-read entry, one route's raise of one entry and the
   record of one route's run (decision 0048). `routes_settled(routes, runs)`: whether every enabled route has a run.
+- `core_entries(conn, case_id, version=None)`, `entry_raises(...)` and `route_runs(...)`: those records for a version
+  (default: the current one), written by slice A's sort. `entry_raises` holds each place found, with the label of a
+  mention that reads as absent, past or about the family: show neither the words nor the label of an entry before its
+  page is recorded as read (rule 3). Empty for a version sorted before the records existed.
 
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
-  sort under way or failed is never ready, even when an earlier one left scores).
+  sort under way or failed is never ready, even when an earlier one left scores, and every route the version froze
+  must have a run record).
   Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
 - `on_for_case(conn, case_id)`: whether focused review is on for the case: the staff flag `focus_filter` is on for the
@@ -636,11 +641,86 @@ async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, version: int | 
     return EntryBands(version=found.version, focus_version_id=found.id, counts=counts, rows=rows)
 
 
+async def _version_id(conn: AsyncConnection, case_id: uuid.UUID, version: int | None) -> uuid.UUID | None:
+    cur = await conn.execute(
+        "select id from app.focus_versions where case_id = %s and (%s::int is null or version = %s)"
+        " order by version desc limit 1",
+        (case_id, version, version),
+    )
+    row = await cur.fetchone()
+    return row[0] if row else None
+
+
+async def core_entries(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[CoreEntry]:
+    """The must-read core of `version` (default: the current one) in page order, pages set aside left out. [] when
+    there is no such version, it is not sorted, or the caller cannot see the case's content."""
+    cur = await conn.execute(
+        "select s.entry_id, s.core_reason from app.entry_focus_scores s"
+        " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
+        " where s.case_id = %s and s.focus_version_id = %s and s.core and not p.quarantined"
+        " order by p.bundle_page_no, e.first_n",
+        (case_id, await _version_id(conn, case_id, version)),
+    )
+    return [CoreEntry(entry_id=r[0], reason=r[1]) for r in await cur.fetchall()]
+
+
+async def entry_raises(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[EntryRaise]:
+    """Every raise of `version` (default: the current one): by page, entry and route, a route's places in the order
+    they stand on the page, pages set aside left out. [] when there is none or the caller cannot see the content."""
+    cur = await conn.execute(
+        "select r.entry_id, r.route, r.reason_key, r.mention, r.term_id, r.word_ids, r.model_id, r.prompt_version"
+        " from app.entry_focus_raises r"
+        " join app.record_entries e on e.id = r.entry_id join app.pages p on p.id = e.page_id"
+        " left join app.ocr_words w on w.page_id = e.page_id and w.word_id = r.word_ids[1]"
+        " where r.case_id = %s and r.focus_version_id = %s and not p.quarantined"
+        " order by p.bundle_page_no, e.first_n, array_position(%s::text[], r.route), w.n, r.term_id, r.reason_key,"
+        " r.id",
+        (case_id, await _version_id(conn, case_id, version), list(ROUTES)),
+    )
+    return [
+        EntryRaise(
+            entry_id=r[0],
+            route=r[1],
+            reason_key=r[2],
+            mention=r[3],
+            term_id=r[4],
+            word_ids=tuple(r[5]),
+            model_id=r[6],
+            prompt_version=r[7],
+        )
+        for r in await cur.fetchall()
+    ]
+
+
+async def route_runs(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[RouteRun]:
+    """How each route of `version` (default: the current one) went, in the order of `ROUTES`. [] when the version has
+    no run recorded or the caller cannot see the case's content."""
+    cur = await conn.execute(
+        "select route, status, considered, raised, not_covered, started_at, finished_at from app.focus_route_runs"
+        " where case_id = %s and focus_version_id = %s order by array_position(%s::text[], route)",
+        (case_id, await _version_id(conn, case_id, version), list(ROUTES)),
+    )
+    return [
+        RouteRun(
+            route=r[0],
+            status=r[1],
+            considered=r[2],
+            raised=r[3],
+            not_covered=r[4],
+            started_at=r[5],
+            finished_at=r[6],
+        )
+        for r in await cur.fetchall()
+    ]
+
+
 async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringStatus:
     """Where the sorting of the case's records stands, by its newest run: `none` (no confirmed focus), `scoring` (a
     scoring job is waiting, running or paused), `failed` (the newest job failed), `ready` (the current version has
     scores and its sort finished) or `idle` (confirmed, nothing under way, no scores). A sort under way or failed is
-    never `ready`, even when an earlier run left scores. The reader shows page order for all but `ready`."""
+    never `ready`, even when an earlier run left scores. A version that froze its routes is `ready` only once each has
+    a run record, whatever its status: a route that failed is stated, it does not lock the piles. The reader shows page
+    order for all but `ready`."""
     found = await current_focus_version(conn, case_id)
     if found is None:
         return "none"
@@ -658,4 +738,9 @@ async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringSt
         return "scoring"
     if newest == "failed":
         return "failed"
-    return "ready" if scored else "idle"
+    if not scored:
+        return "idle"
+    settings = await version_settings(conn, case_id, found.version)
+    if settings is None or settings.rule_set == 1:  # sorted before routes were recorded: none to wait for
+        return "ready"
+    return "ready" if routes_settled(settings.routes, await route_runs(conn, case_id, found.version)) else "idle"

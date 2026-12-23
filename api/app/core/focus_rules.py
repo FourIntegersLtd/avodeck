@@ -12,6 +12,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from types import MappingProxyType
 from typing import Any, Literal, get_args
 
 Outcome = Literal["below_range", "above_range", "outside_range"]
@@ -233,7 +234,9 @@ def _strings(row: Mapping[str, Any], name: str) -> tuple[str, ...]:
     return tuple(str(v) for v in row.get(name, ()))
 
 
-def _cues(base: Mapping[str, Any], extra: Mapping[str, Any]) -> MentionCues:
+def mention_cues(base: Mapping[str, Any], extra: Mapping[str, Any] = MappingProxyType({})) -> MentionCues:
+    """The pack's cues with a topic's own (`extra`) added."""
+
     def joined(label: str) -> Cues:
         rows = [data.get(label, {}) for data in (base, extra)]
         return Cues(*(tuple(dict.fromkeys(w for r in rows for w in _strings(r, s))) for s in ("before", "after")))
@@ -269,7 +272,7 @@ def topic_rules(topic: Mapping[str, Any], cues: Mapping[str, Any]) -> TopicRules
             AppointmentRule(r["key"], r["reason"], _strings(r, "fact_kinds"), _strings(r, "words"))
             for r in topic.get("appointment_rules", ())
         ),
-        mention_cues=_cues(cues, topic.get("mention_cues", {})),
+        mention_cues=mention_cues(cues, topic.get("mention_cues", {})),
         awaiting_sign_off=topic.get("clinical_sign_off") == "awaiting",
     )
 

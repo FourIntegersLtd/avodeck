@@ -729,6 +729,10 @@ class MergedPack:
             raise KeyError(topic_key)
         return focus_rules.topic_rules(topic, self._files["focus_topics.yaml"].get("mention_cues", {}))
 
+    def focus_mention_cues(self) -> focus_rules.MentionCues:
+        """The pack's own cues, without a topic's: for the words the expert typed. Empty when the pack has none."""
+        return focus_rules.mention_cues(self._files.get("focus_topics.yaml", {}).get("mention_cues", {}))
+
     def focus_rule_facts(self) -> focus_rules.RuleFacts:
         """Which fact kinds and fields the rules over results, drugs and appointments read."""
         return focus_rules.rule_facts(self._files.get("focus_topics.yaml", {}).get("rule_facts", {}))
