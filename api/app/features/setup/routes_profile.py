@@ -93,6 +93,15 @@ def _number_fits(request: Request, jurisdiction: str | None, body: str | None, n
     return not forms or any(re.fullmatch(form, number) for form in forms)
 
 
+def _registration_fault(request: Request, jurisdiction: str | None, body: str | None, number: str) -> str | None:
+    """The field to put right: the body when a number has none to belong to, else a number that does not fit."""
+    if not number:
+        return None
+    if not body and any(p.registration_bodies for p in _professions(request, jurisdiction)):
+        return "registration_body"
+    return None if _number_fits(request, jurisdiction, body, number) else "registration_number"
+
+
 def _professions(request: Request, jurisdiction: str | None) -> list[Profession]:
     bodies: dict[str, list[str]] = {}
     for pack in _jurisdictions(request, jurisdiction):
@@ -159,8 +168,8 @@ async def update_profile(
     if "registration_number" in changes or "registration_body" in changes:
         number = changes.get("registration_number", current.registration_number)
         issuer = changes.get("registration_body", current.registration_body)
-        if number and not _number_fits(request, jurisdiction, issuer, number):
-            raise invalid("registration_number")
+        if fault := _registration_fault(request, jurisdiction, issuer, number or ""):
+            raise invalid(fault)
     known = set(library(request).codes("specialty"))
     if any(s not in known for s in changes.get("specialties") or []):
         raise invalid("specialties")

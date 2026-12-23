@@ -28,6 +28,7 @@ import {
 } from "../../foundation/ui";
 import { editChanges, InstructingPeople, type PersonEdit } from "./InstructingPeople";
 import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, useRefused, withEtag, type Option } from "./shared";
+import { writtenDate } from "./born";
 import { dateExample, SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
 
@@ -105,9 +106,6 @@ interface Props {
 const NOBODY = { name: "", firm: "", email: "" };
 
 /** The suggested date of birth written in the pack's date order, which is how the server reads the box. */
-const bornShown = (iso: string, locale: string) =>
-  new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(iso));
-
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 function DetailsView({ caseId, item, pack, place }: Props) {
@@ -170,7 +168,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   const suggested = (field: string) => suggestions.find((s) => s.field === field)?.value;
   const allSuggested = (field: string) => suggestions.filter((s) => s.field === field).map((s) => s.value);
   const born = suggested("subject_date_of_birth");
-  const letterBorn = born ? bornShown(born, pack.locale) : "";
+  const letterBorn = born ? writtenDate(born, pack.date_order) : "";
   const current = instructing.data?.current ?? [];
   const showPerson = adding || (Boolean(instructing.data) && current.length === 0);
   const otherSide = (parties.data ?? []).filter((p) => p.role_key === "other_side");
@@ -405,7 +403,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         oral: "setup.oral.invalid",
       };
       const refused = fieldErrors(err, { email: "setup.details.bad_email" }, { invalid: invalid[part]! });
-      const lines = Object.entries(refused.fields).map(([k, v]) => [`${part}.${k}`, k === "date_of_birth" ? sw("details.bad_born", { date: dateExample(locale) }) : v]);
+      const lines = Object.entries(refused.fields).map(([k, v]) => [`${part}.${k}`, k === "date_of_birth" ? sw("details.bad_born", { date: dateExample(pack.date_order) }) : v]);
       setErrors(Object.fromEntries(lines));
       setMessage({ tone: "error", text: refused.summary ?? errorMessage(err) });
     }
@@ -533,7 +531,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
                 />
               )}
               <TextField
-                label={t("setup.instructed.name")}
+                label={sw("instructed.name")}
                 name="instructing_name"
                 {...hint(fromLetter("instructing_party_name", person.name, (v) => v))}
                 {...bad("instructing.name")}
@@ -609,7 +607,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         </Section>
         <SubjectIdentity
           subject={subject.data}
-          locale={locale}
+          dateOrder={pack.date_order}
           value={identity}
           notes={{
             name: fromLetter("subject_name", identity.name, (v) => v),
@@ -625,7 +623,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         >
           {statuses.length > 0 && (
             <Choice
-              legend={t("setup.new_case.subject_is")}
+              legend={sw("identity.subject_is")}
               {...hint(vocabulary.subject_status_hint ? String(vocabulary.subject_status_hint) : undefined)}
               name="subject_status"
               segmented

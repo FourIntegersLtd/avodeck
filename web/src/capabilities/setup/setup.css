@@ -155,3 +155,5 @@
 .av-setup-contents {
   display: contents;
 }
+.av-setup-born { align-items: start; flex-wrap: wrap; }
+.av-setup-born input { width: 6em; }

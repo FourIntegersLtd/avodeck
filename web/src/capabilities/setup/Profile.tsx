@@ -454,6 +454,20 @@ function AboutYou({
     const currency = form.currency ?? (rate ? packCurrency : "");
     if (currency && currency !== base.data.currency)
       changes.currency = currency;
+    // A number belongs to a registration body: with none chosen it is not saved.
+    if (
+      (changes.registration_number || "registration_body" in changes) &&
+      form.registration_number?.trim() &&
+      !form.registration_body &&
+      professions.some((p) => p.registration_bodies.length > 0)
+    ) {
+      setRefusal({
+        registration_body: sw("about.need_body"),
+        ...(form.profession ? {} : { profession: sw("about.need_profession") }),
+      });
+      onRefused(true);
+      return;
+    }
     // Nothing typed on a profile that still lacks these is not a save.
     const needed: Record<string, string> = {
       ...(form.full_name?.trim() ? {} : { full_name: sw("about.need_name") }),
@@ -627,7 +641,7 @@ function AboutYou({
             </fieldset>
           )}
           <div className="av-row">
-            <Button type="submit" busy={sending.busy}>
+            <Button type="submit" variant="secondary" busy={sending.busy}>
               {t("setup.about.save")}
             </Button>
             {done && (
@@ -960,7 +974,7 @@ function Roles({
                     }
                   />
                   <div className="av-row">
-                    <Button type="submit" busy={sending.busy}>
+                    <Button type="submit" variant="secondary" busy={sending.busy}>
                       {t("setup.roles.save")}
                     </Button>
                     <Button variant="quiet" onClick={closeForms}>
@@ -1031,7 +1045,7 @@ function Roles({
             onChange={(e) => setForm({ ...form, ended_on: e.target.value })}
           />
           <div className="av-row">
-            <Button type="submit" busy={adding_.busy}>
+            <Button type="submit" variant="secondary" busy={adding_.busy}>
               {t("setup.roles.add_this")}
             </Button>
             <Button variant="quiet" onClick={closeForms}>
@@ -1462,7 +1476,7 @@ function TemplateSection({
             <Button variant="secondary" onClick={suggest}>
               {t("setup.template.suggest")}
             </Button>
-            <Button onClick={save}>{t("setup.template.save")}</Button>
+            <Button variant="secondary" onClick={save}>{t("setup.template.save")}</Button>
           </div>
         </div>
       )}

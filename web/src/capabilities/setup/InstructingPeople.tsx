@@ -62,7 +62,7 @@ export function InstructingPeople({ people, types, editing, errors, onEdit, onRe
               />
             )}
             <TextField
-              label={t("setup.instructed.name")}
+              label={sw("instructed.name")}
               name="edit_name"
               {...bad("edit.name")}
               value={editing.name}
