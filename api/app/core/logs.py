@@ -27,6 +27,9 @@ from app.core.db import statement_count
 
 Finder = Callable[[str], list[tuple[int, int, str]]]
 
+# Operational timing lines (ids, numbers, short codes; still scrubbed): at INFO whatever the root logger is set to.
+ALWAYS_INFO = ("app.request", "app.features.pipeline.steplog", "app.ai.anthropic", "app.ai.bedrock", "app.ai.ocr")
+
 _URL = re.compile(r"\b((?:https?|wss?)://[^/\s\"'?]+)[^\s\"']*")
 _QUERY = re.compile(r"\?[^\s\"']*")
 _EMAIL = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
@@ -85,6 +88,14 @@ def _scrubbing_factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
     return record
 
 
+class _UnlessRootWrites(logging.StreamHandler):  # type: ignore[type-arg]
+    """Writes to stderr unless a root handler takes the record anyway, so a line is written once."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if not any(record.levelno >= handler.level for handler in logging.getLogger().handlers):
+            super().emit(record)
+
+
 def configure(finders: Sequence[Finder] | None = None) -> None:
     """Install the scrubbing record factory for the whole process (idempotent).
 
@@ -97,10 +108,11 @@ def configure(finders: Sequence[Finder] | None = None) -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
     # The server's access lines carry raw paths and queries; `RequestLog` logs by route template.
     logging.getLogger("uvicorn.access").disabled = True
-    access = logging.getLogger("app.request")
-    access.setLevel(logging.INFO)
-    if not access.handlers:
-        access.addHandler(logging.StreamHandler())  # on by default, whatever the root logger is set to
+    for name in ALWAYS_INFO:
+        timing = logging.getLogger(name)
+        timing.setLevel(logging.INFO)
+        if not timing.handlers:
+            timing.addHandler(_UnlessRootWrites())
     if finders is not None:
         _finders = list(finders)
     if _base_factory is None:
