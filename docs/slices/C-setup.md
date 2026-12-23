@@ -121,6 +121,12 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - Withdraw and retention: slice H's 0802 records the withdrawal and starts retention for withdrawn cases (`close_cases_without_retention`), so C sets nothing. Deadlines on withdraw stay with slice G.
 - Founder decision (case links): a link needs access to both cases. The linked case needs `case.view_metadata` for the person; otherwise it answers 404 and the database policy refuses the insert, so a link never reveals a case (0390 replaces the same-organisation allowance of 0350).
 
+## Re-audit of 23 Dec 2026 (N-004, N-008, N-017, N-025, N-035)
+
+- `DELETE /v1/cases/{id}/questions/{q_id}` (If-Match): only a question the expert added, before the questions were confirmed; soft removal (migration 0382). A letter question that repeats a typed one carries `same_as`, and the screen offers to delete the typed one; nothing is merged without the expert.
+- A kind's suggested "outside expertise" is the pack's mark until the expert answers Yes or No.
+- A drafted note can be copied, opened in the expert's email, or closed.
+
 ## Rules that apply
 1, 2, 4, 5, 6, 7, 9 from the root `AGENTS.md`.
 
