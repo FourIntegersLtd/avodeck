@@ -280,8 +280,8 @@ rule_facts:
     - {fact_kind: missed_appointment, fields: [appointment_type]}
 
 always_show:
-  entry_kinds: [letter, referral]
-  source_types: [letters, witness_statement]
+  entry_kinds: [letter, referral, result]
+  source_types: [letters, witness_statement, results]
   days_around_index: 14
 
 unreadable:
