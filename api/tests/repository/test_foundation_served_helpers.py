@@ -57,3 +57,28 @@ async def test_take_report_turn_holds_the_case_until_the_transaction_ends(
         await take_report_turn(conn, case)
         assert admin.execute(held, key).fetchone() == (False,)
     assert admin.execute(held, key).fetchone() == (True,)
+
+
+async def test_require_served_can_take_any_served_version_with_the_callers_words(
+    admin: psycopg.Connection, admin_dsn: str, seed: Seed
+) -> None:
+    """R5-06: the trial screens open on any served version, and say their own refusal."""
+    case = _case(seed)
+    words = "Zz serve it first."
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        with pytest.raises(ApiError) as refused:
+            await require_served(conn, case, any_type=True, message=words)
+    assert (refused.value.status, refused.value.code, refused.value.message) == (409, "not_served", words)
+
+    only = uuid.uuid4()
+    admin.execute(
+        "insert into app.report_versions (id, case_id, version_no, type, display_name)"
+        " values (%s, %s, 1, 'supplementary', 'Zz')",
+        (only, case),
+    )
+    admin.execute("update app.report_versions set status = 'locked', sha256 = %s where id = %s", ("a" * 64, only))
+    admin.execute("update app.report_versions set status = 'served' where id = %s", (only,))
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        assert await require_served(conn, case, any_type=True) == only
+        with pytest.raises(ApiError):
+            await require_served(conn, case)
