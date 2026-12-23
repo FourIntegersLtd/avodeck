@@ -36,7 +36,7 @@ export interface Seen {
   turns: number[];
 }
 
-export async function stubReader(page: Page, pack: Pack): Promise<Seen> {
+export async function stubReader(page: Page, pack: Pack, pageExtra: Record<string, unknown> = {}): Promise<Seen> {
   let read = false;
   let turn = 0;
   const seen: Seen = { turns: [] };
@@ -49,6 +49,7 @@ export async function stubReader(page: Page, pack: Pack): Promise<Seen> {
   const detail = (n: number) => ({
     page_id: pageId(n), page_no: n, source_type: pack.source_types[0]!.key, read: read && n === 118, in_period: true, unreadable: n > 600, rotation: 0, turn: n === 118 ? turn : 0, relevance: null,
     needs_clearer_copy: false, superseded_by_page_no: null, duplicate_of_page_no: null, handwriting: null, has_transcription: false, first_read_at: null,
+    ...pageExtra,
   });
   const theCase = {
     id: CASE_A, organisation_id: ORG, named_expert_id: "11111111-1111-4111-8111-111111111111", jurisdiction: "gb-eaw", case_type: "clin-neg-breach",
