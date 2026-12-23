@@ -7349,6 +7349,11 @@ export interface components {
              */
             on: string;
             /**
+             * Own Record
+             * @default true
+             */
+            own_record: boolean;
+            /**
              * Page Marks
              * @default []
              */

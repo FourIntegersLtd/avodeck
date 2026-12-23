@@ -4290,6 +4290,11 @@
             "title": "On",
             "type": "string"
           },
+          "own_record": {
+            "default": true,
+            "title": "Own Record",
+            "type": "boolean"
+          },
           "page_marks": {
             "default": [],
             "items": {
