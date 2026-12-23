@@ -28,7 +28,7 @@ import {
 } from "../../foundation/ui";
 import { editChanges, InstructingPeople, type PersonEdit } from "./InstructingPeople";
 import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, useRefused, withEtag, type Option } from "./shared";
-import { writtenDate } from "./born";
+import { writtenDate, splitDate } from "./born";
 import { dateExample, SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
 
@@ -105,7 +105,6 @@ interface Props {
 
 const NOBODY = { name: "", firm: "", email: "" };
 
-/** The suggested date of birth written in the pack's date order, which is how the server reads the box. */
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 function DetailsView({ caseId, item, pack, place }: Props) {
@@ -245,6 +244,8 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     const typedBorn = identity.born.trim() !== letterBorn && identity.born.trim() !== "";
     if ((identity.other_names.trim() || typedBorn) && !identity.name.trim())
       found["identity.name"] = sw("details.need_their_name");
+    if (typedBorn && splitDate(identity.born.trim(), pack.date_order).year.length !== 4)
+      found["identity.date_of_birth"] = sw("details.bad_born", { date: dateExample(pack.date_order) });
     if (oral.text.trim() && !oral.on) found["oral.received_on"] = sw("details.need_date");
     if (oral.on && !oral.text.trim()) found["oral.text"] = sw("details.need_told");
     return found;

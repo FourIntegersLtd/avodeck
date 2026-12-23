@@ -7,6 +7,7 @@ and only the worker and AI paths open them. They are identifiers: never log them
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import date
 
@@ -21,18 +22,39 @@ SUBJECT_OTHER_NAMES = "subject_other_names"
 SUBJECT_DOB = "subject_dob"
 
 
+_NUMBERS = re.compile(r"(\d+)\s*[/.\- ]\s*(\d+)\s*[/.\- ]\s*(\d+)\.?")
+_FOUR_FIGURES = re.compile(r"(?<!\d)\d{4}(?!\d)")
+
+
 def read_date_of_birth(text: str, pack: MergedPack) -> date | None:
-    """A whole date (day, month and year) written in `text`, read in the pack's date order; else None."""
-    got = dateparser.parse(
-        text.strip(),
-        languages=[pack.language],
-        settings={
-            "DATE_ORDER": pack.date_order,
-            "REQUIRE_PARTS": ["day", "month", "year"],
-            "STRICT_PARSING": True,
-        },
-    )
-    return got.date() if got else None
+    """A whole date of birth with a four-figure year, not in the future; else None.
+
+    Numbers are read in the pack's date order (or year first), never in another order when a month or day
+    cannot be: a guessed date would leave the real one in what the model is sent (rule 7)."""
+    written = text.strip()
+    if numbers := _NUMBERS.fullmatch(written):
+        parts = numbers.groups()
+        named = dict(zip("YMD" if len(parts[0]) == 4 else pack.date_order, parts, strict=True))
+        if len(named["Y"]) != 4:
+            return None
+        try:
+            born = date(int(named["Y"]), int(named["M"]), int(named["D"]))
+        except ValueError:
+            return None
+    else:
+        got = dateparser.parse(
+            written,
+            languages=[pack.language],
+            settings={
+                "DATE_ORDER": pack.date_order,
+                "REQUIRE_PARTS": ["day", "month", "year"],
+                "STRICT_PARSING": True,
+            },
+        )
+        if got is None or not _FOUR_FIGURES.search(written):
+            return None
+        born = got.date()
+    return born if born <= date.today() else None
 
 
 async def save_identity(
