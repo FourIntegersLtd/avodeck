@@ -18,6 +18,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
+import psycopg
 from fastapi import Depends, Query, Request, Response
 from psycopg.errors import RaiseException
 from psycopg.rows import dict_row
@@ -522,7 +523,7 @@ async def delete_question(
     seeded = await focus.seeded_issue(conn, question_id)
     try:
         cur = await conn.execute("select app.question_remove(%s)", (question_id,))
-    except RaiseException as refused:
+    except psycopg.Error as refused:  # `app.refuse` raises its own SQLSTATE, not a plain RAISE
         if refused.diag.message_primary != "question_has_writing":
             raise
         raise ApiError(
