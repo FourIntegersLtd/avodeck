@@ -11,6 +11,8 @@ import psycopg
 import pytest
 
 from app.core.db import Database
+from app.core.packs import default_library
+from app.features.report.checks import found_in
 from tests.fixtures.report.world import Reads, World, make_ready
 from tests.http.test_report_final_check import (  # noqa: F401 - fixtures
     aconn,
@@ -91,7 +93,7 @@ async def test_a_part_that_is_not_in_the_built_report_fails_even_when_ticked(
     assert (await checklist(client_for, world))["summary"]["done"] is False
 
 
-async def test_a_part_whose_section_this_case_type_does_not_have_is_still_a_hand_tick(
+async def test_the_fixture_packs_named_section_proves_its_part(
     client_for: ClientFor,
     worker_db: Database,  # noqa: F811
     seed: Seed,
@@ -101,11 +103,12 @@ async def test_a_part_whose_section_this_case_type_does_not_have_is_still_a_hand
     reads: Reads,  # noqa: F811
 ) -> None:
     if world.combo.codes[0] == "gb-eaw":
-        pytest.skip("the fixture pack has no section for this part")
+        pytest.skip("the fixture pack's part")
     await make_ready(seed, admin, aconn, world, reads)
     await build_now(client_for, worker_db, world)
     items = await checklist(client_for, world)
-    assert (items["qualifications"]["automatic"], items["qualifications"]["done"]) == (False, True)
+    part = items["qualifications"]
+    assert (part["automatic"], part["section"], part["done"]) == (True, "findings", True)
 
 
 async def test_a_missing_part_the_build_looks_for_opens_the_section_that_holds_it(
@@ -117,17 +120,19 @@ async def test_a_missing_part_the_build_looks_for_opens_the_section_that_holds_i
     world: World,  # noqa: F811
     reads: Reads,  # noqa: F811
 ) -> None:
-    """"Fix it" for the qualifications opens the section they are written in, not a tick that does not exist."""
+    """ "Fix it" for the qualifications opens the section they are written in, not a tick that does not exist."""
     await make_ready(seed, admin, aconn, world, reads)
-    admin.execute("delete from app.report_section_texts where case_id = %s and section = 'cv'", (world.case,))
+    section = found_in(default_library().combine(*world.combo.codes))["qualifications"]
+    admin.execute("delete from app.report_section_texts where case_id = %s and section = %s", (world.case, section))
     items = await checklist_after_build(client_for, worker_db, world)
-    if "qualifications" not in items:
-        pytest.skip("the pack has no such part")
     assert items["qualifications"]["done"] is False
     tick(admin, world, set(items) - {"qualifications"})
     run = await check_now(client_for, worker_db, world)
-    [result] = [r for r in run["results"] if r["key"] == "required_contents_present"]
-    assert [f["item"] for f in result["fixes"]] == ["cv"]
+    # the check itself runs only where the case's packs list it (rule 11); the fixture packs list none
+    final = default_library().combine(*world.combo.codes).final_checks()
+    listed = any(c["key"] == "required_contents_present" for c in final)
+    fixes = [f["item"] for r in run["results"] if r["key"] == "required_contents_present" for f in r["fixes"]]
+    assert fixes == ([section] if listed else [])
 
 
 async def checklist_after_build(client_for: ClientFor, worker_db: Database, w: World) -> dict[str, dict[str, Any]]:  # noqa: F811
