@@ -177,9 +177,7 @@ def result_with(**accuracy: float) -> dict[str, Any]:
 
 
 def test_compare_passes_when_every_metric_is_equal_or_higher() -> None:
-    table, passed = live_score.compare(
-        result_with(recall=0.9, precision=0.8), result_with(recall=0.9, precision=0.85)
-    )
+    table, passed = live_score.compare(result_with(recall=0.9, precision=0.8), result_with(recall=0.9, precision=0.85))
     assert passed is True
     assert [row[0] for row in table] == ["precision", "recall"]
 

@@ -25,7 +25,7 @@ pytestmark = pytest.mark.anyio
 
 SENTINEL = "zzsentinel"
 PAGE = re.compile(r"=== PAGE (\d+) ===\n(.*?)(?=\n\n=== PAGE |\Z)", re.DOTALL)
-WORD = re.compile(r"^(w\S+) (\S+)$", re.MULTILINE)
+WORD = re.compile(r"^(p\d+w\d+) (\S+)$", re.MULTILINE)
 
 
 class StandIn:
@@ -48,7 +48,7 @@ class StandIn:
                     "kind": "result",
                     "value": word,
                     "word_ids": [word_id],
-                    "date": None,
+                    "clinician_role": None,
                     "fields": {"test": SENTINEL},
                 }
                 for word_id, word in found[:1]
@@ -65,7 +65,7 @@ class StandIn:
                     "entries": [],
                 }
             )
-        return ModelResponse(output={"pages": pages}, input_tokens=100, output_tokens=50)
+        return ModelResponse(output={"pages": pages}, input_tokens=100, output_tokens=50, model_id=request.model_id)
 
 
 def source() -> extraction_live.Source:
@@ -111,6 +111,7 @@ async def test_a_full_run_scores_every_page_and_writes_no_page_text(
         assert str(text) not in written
     strings = set(re.findall(r'"([^"]*)"', written))
     own_words = {"result", "letter", "consultation", "prescription", "value", "test", "pages", "task", "results"}
+    own_words |= {"fields", "repeat", "sent"}  # the result's own key names
     leaked = {word for word in fake.words if len(word) > 3 and word.lower() not in own_words} & strings
     assert not leaked, f"{len(leaked)} page words were written"
 
