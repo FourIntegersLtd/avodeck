@@ -61,3 +61,14 @@ test("no messages says so", async () => {
   renderAt("/messages");
   expect(await screen.findByText("You have no messages.")).toBeInTheDocument();
 });
+
+test.each([
+  { kind: "deadline.zz_unnamed", words: "A date is coming up for Mrs A" },
+  { kind: "case.reassigned", words: "Mrs A has a new named expert" },
+])("a $kind message is never just 'Something changed'", async ({ kind, words }) => {
+  signedIn({ messages: messages({ items: [message({ id: FIRST, kind })], unread_count: 1 }) });
+  renderAt("/messages");
+  const list = await screen.findByRole("list", { name: "Messages" });
+  expect(within(list).getByRole("listitem")).toHaveTextContent(words);
+  expect(list).not.toHaveTextContent("Something changed");
+});
