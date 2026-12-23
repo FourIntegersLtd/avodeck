@@ -23,13 +23,13 @@ against it afterwards: that is the backstop for lengths and ranges) in which
   instead, as the root must stay an object; the kit's check afterwards covers them.
 
 Anthropic also limits strict schemas (20 strict tools, 24 optional properties, 16 union-typed properties, grammar
-size; only one tool is ever sent here). A schema over a limit is refused with a 400; `LiveAnthropic` then sends it once without strict.
-Bedrock's Converse `toolSpec` has no strict flag, so Bedrock requests are not changed.
+size; only one tool is ever sent here). A schema over a limit is refused with a 400; `LiveAnthropic` then sends it
+once without strict. Bedrock's Converse `toolSpec` has no strict flag, so Bedrock requests are not changed.
 
 `flat_nulls` (cell setting `AI_STRICT_FLAT_NULLS`, off by default; used only for a schema over the limits) keeps
-it under the union limit: a
-property that may be left out or null is instead required with one plain type, and the empty string means
-"not given"; each such property carries a description saying so. No page's value is taken for absence:
+it under the union limit: a property that may be left out or null is instead required with one plain type, and the
+empty string means "not given"; each such property carries a description saying so. No page's value is taken for
+absence:
 
 - text, dates and other strings: `""`. The page's own words are never empty, and an empty field was never stored;
 - yes/no: a string from `"true"`, `"false"`, `""`;
