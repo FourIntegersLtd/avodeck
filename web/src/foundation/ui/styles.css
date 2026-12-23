@@ -332,6 +332,7 @@ a.av-step__hit:hover .av-step--current .av-step__pill { background: var(--surfac
 .av-page-ref { color: var(--ink-soft); }
 a.av-page-ref { color: var(--green); }
 .av-text-link { display: inline-flex; align-items: center; min-height: var(--button-min-height); font-weight: 700; text-underline-offset: 4px; }
+.av-page-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; }
 .av-back-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--button-min-height); font-weight: 700; color: var(--green-dark); text-decoration: none; }
 .av-back-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .av-button--arrow { padding: 0 30px; font-size: 19px; }
