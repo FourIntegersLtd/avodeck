@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from app.features.write.answering import test_for as legal_test_for
 from app.features.write.answering import views_for
+from app.features.write.answering import is_answered
 
 VIEWS = [{"code": "yes", "label": "Yes"}, {"code": "no", "label": "No"}]
 TEXT = "## First test\n\nWords of the first.\n\n## Second test\n\nWords of the second.\n"
@@ -47,3 +50,20 @@ def test_a_pack_that_names_none_for_any_kind_offers_its_case_type_views_and_text
     plain = Pack({"key": "a"}, {"key": "b"})
     assert views_for(plain, "b", outside=False) == VIEWS
     assert legal_test_for(plain, "b", outside=False) == TEXT
+
+
+@pytest.mark.parametrize(
+    ("body", "view", "views", "answered"),
+    [
+        ("My words.", "yes", VIEWS, True),
+        ("My words.", None, VIEWS, False),  # a view is needed where the kind has views
+        ("", "yes", VIEWS, False),  # a view alone is not an answer
+        ("  \n", "yes", VIEWS, False),
+        ("[[clip:1]]", "yes", VIEWS, False),  # a picture is not words
+        ("This is outside my expertise.", None, [], True),
+    ],
+)
+def test_answered_means_words_written_and_a_view_where_one_is_offered(
+    body: str, view: str | None, views: list[dict[str, str]], answered: bool
+) -> None:
+    assert is_answered(body, view, views) is answered
