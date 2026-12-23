@@ -39,10 +39,11 @@ from app.core.contracts.focus import (
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
+from app.core.packs import MergedPack
 from app.features.setup import ai_tasks, focus, services
 from app.features.setup.common import not_found
 from app.features.setup.router import router
-from app.features.setup.routes_case import Crypto, ViewContent, _pack, conflict
+from app.features.setup.routes_case import Crypto, ViewContent, _case_packs, _pack, conflict
 from app.features.setup.routes_questions import _latest
 
 FOCUS_AI = "focus_ai_terms"
@@ -719,11 +720,18 @@ async def suggest_terms(
 async def confirm_focus(
     case_id: uuid.UUID, access: Confirm, _on: On, request: Request, conn: DbConn
 ) -> FocusConfirmedOut:
-    """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
+    """Record the issues and ticked words as the next focus version, unless they are what the last version holds."""
+    return await _confirm(conn, case_id, await _pack(request, conn, case_id))
 
-    Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
+
+async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
+    """Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
     or another tab, then sees the version the first recorded and answers that nothing changed."""
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
+
+
+async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> FocusConfirmedOut:
+    await _take_turns(conn, case_id)
     cur = await conn.execute(
         "select count(*) from app.focus_issues where case_id = %s and status <> 'removed'", (case_id,)
     )
@@ -732,7 +740,6 @@ async def confirm_focus(
         raise ApiError("no_issues", "There is no issue to confirm.", 409)
     if await _period(conn, case_id) is None:
         raise ApiError("invalid", "Set the period you will read in full first.", 422)
-    pack = await _pack(request, conn, case_id)
     async with conn.cursor(row_factory=dict_row) as cur0:
         await cur0.execute(
             f"{_ISSUE} where case_id = %s and status <> 'removed' order by number",
@@ -767,3 +774,31 @@ async def confirm_focus(
     await audit.record(conn, action="focus.confirmed", target=f"focus_version:{case_id}:{number}", case_id=case_id)
     queued = await queue_focus_scoring(conn, case_id) is not None
     return FocusConfirmedOut(version=number, issues=len(issues), words=len(terms), changed=True, scoring_queued=queued)
+
+
+async def add_focus_words(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...]) -> int:
+    """Add the words collected in a spot check to every issue not removed, as the expert's own ticked words, and
+    confirm once: one new version and one sort however many words. Returns the version now in force (the last one when
+    every word was already in it). The words show no issue of their own, so none is guessed.
+
+    This is a confirm, so it needs what a confirm needs (an issue, a period) and takes every other change waiting with
+    it. A refusal undoes the caller's whole request. The caller has checked the access (`require_case_access`); the
+    database checks it again and records `person_id`, the person of the request, on the version."""
+    await _take_turns(conn, case_id)
+    words: dict[str, str] = {}
+    for word in (" ".join(term.split()) for term in terms):
+        if word:
+            words.setdefault(word.lower(), word)  # the first spelling is the one kept
+    for word in words.values():
+        cur = await conn.execute(
+            "insert into app.focus_terms (case_id, issue_id, term, origin, status, created_at)"
+            " select case_id, id, %s, 'expert', 'accepted', clock_timestamp() from app.focus_issues"
+            " where case_id = %s and status <> 'removed' order by number"
+            " on conflict (issue_id, lower(term)) do update set status = 'accepted', retired = false"
+            " where app.focus_terms.status <> 'accepted' returning id",
+            (word, case_id),
+        )
+        for (term_id,) in await cur.fetchall():
+            await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
+    pack = services.current().packs.combine(*await _case_packs(conn, case_id))
+    return (await _confirm(conn, case_id, pack)).version
