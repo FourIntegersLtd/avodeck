@@ -440,7 +440,6 @@
   "setup.no": "No",
   "setup.party_line": "{{name}}, {{firm}}",
   "setup.profile.done": "Done for now",
-  "setup.profile.saves_note": "Everything saves as you type. You can stop and come back at any time.",
   "setup.about.why": "Your name and registration go at the top of every report and in your declaration.",
   "setup.training.why": "Courses and certificates. These are listed in your reports.",
   "setup.training.empty_title": "No training added yet",
