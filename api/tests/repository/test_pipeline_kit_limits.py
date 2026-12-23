@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import dataclasses
 import re
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -18,12 +19,12 @@ import pytest
 from app.core.ai.kit import AiKit, TooLargeForFallback
 from app.core.ai.recordings import FixtureStore
 from app.core.config import ProviderLimits as Limits
-from app.core.db import Database
+from app.core.db import Database, job_checkouts
 from app.core.packs import default_library
 from app.core.pdf import embedded_words, split_pages
 from app.core.storage import CaseFileStorage
 from app.features import pipeline
-from app.features.pipeline import extract
+from app.features.pipeline import extract, service
 from app.features.pipeline.wiring import current
 from tests.repository.test_pipeline_extract import _open, _wordy_lines, storage  # noqa: F401
 from tests.repository.test_pipeline_support import Harness, facts_of, text_pdf
@@ -115,6 +116,10 @@ class LimitedKit:
         return {"pages": pages}
 
 
+def pool_opened(database: Database) -> None:
+    """Called with each run's worker pool before anything is loaded (`database_work_around_calls` replaces it)."""
+
+
 async def run(
     opened_args: tuple[Any, ...],
     limits: Limits,
@@ -143,6 +148,7 @@ async def run(
         sized = Database(worker_dsn, max_size=pool)
         await sized.open()
         h.worker_db = sized
+        pool_opened(sized)
         kit = LimitedKit(
             AiKit(cell(AI_EXTRACTION_BATCH_SIZE="10"), ScriptedBedrock([])),
             limits,
@@ -174,13 +180,16 @@ async def opened_args(
 
 def database_work_around_calls(monkeypatch: pytest.MonkeyPatch) -> list[CheckoutSpy]:
     """Each call also checks out a connection before and after the model answers, as the real kit does, and the
-    job's limited checkouts are counted. The list holds the spy once the first call has been made."""
+    job's limited checkouts are counted, from the first page loaded. The list holds the run's spy."""
     spies: list[CheckoutSpy] = []
+
+    def watch(database: Database) -> None:
+        spies.append(CheckoutSpy(database).install(monkeypatch))
+
+    monkeypatch.setattr(sys.modules[__name__], "pool_opened", watch)
     answer = LimitedKit.run_detached
 
     async def with_database_work(self: LimitedKit, database: Database, case_id: Any, task: Any, **kwargs: Any) -> Any:
-        if not spies:
-            spies.append(CheckoutSpy(database).install(monkeypatch))
         async with database.job(case_id) as conn:
             await conn.execute("select pg_sleep(0.02)")
         found = await answer(self, database, case_id, task, **kwargs)
@@ -255,12 +264,21 @@ async def test_a_smaller_worker_pool_means_fewer_database_checkouts_not_fewer_ca
 ) -> None:
     caplog.set_level("INFO")
     spies = database_work_around_calls(monkeypatch)
+    after: list[asyncio.Semaphore | None] = []
+    duplicates = service._duplicates
+
+    async def next_step(ctx: Any, services: Any) -> None:
+        after.append(job_checkouts.get())
+        await duplicates(ctx, services)
+
+    monkeypatch.setattr(service, "_duplicates", next_step)
     kit, _, finished = await run(opened_args, Limits(1000, 1, 8000, 200), pages=20, pool=6, hold_until=20)
     assert set(finished.values()) == {"done"}
     assert kit.peak == 20, "every call in flight together on a pool of 6"
     assert spies[0].total >= 2 * 20
     assert spies[0].peak == 6 - RESERVE, "the load reached the bound and never passed it"
     assert spies[0].nested == 0
+    assert after == [None], "the limit outlived the sort step"
     starts = [r.getMessage() for r in caplog.get_records("call") if "step=sort event=start" in r.getMessage()]
     assert starts and "concurrency=200" in starts[0]
 

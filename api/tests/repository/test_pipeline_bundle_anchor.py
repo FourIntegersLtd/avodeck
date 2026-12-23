@@ -32,7 +32,7 @@ READ_AS = (dt.date(2015, 3, 12), "printed_century")  # "12.3.15" in a bundle tha
 
 
 async def process(
-    opened_args: tuple[Any, ...],
+    opened_args: tuple[Any, ...],  # noqa: F811
     *,
     calls_at_once: int,
     latest_first: bool = False,

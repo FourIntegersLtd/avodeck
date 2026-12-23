@@ -64,7 +64,9 @@ class PausingKit(LimitedKit):
 
 
 async def pause_then_carry_on(
-    opened_args: tuple[Any, ...], *, thin: tuple[int, ...] = ()
+    opened_args: tuple[Any, ...],  # noqa: F811
+    *,
+    thin: tuple[int, ...] = (),
 ) -> tuple[PausingKit, list[int], Counter[int], list[int]]:
     """Sorts 12 pages, one call each, all at once, pausing on page 1; then carries the job on. Returns the kit,
     the pages with facts while paused, the calls made by then, and the pages with facts at the end."""
