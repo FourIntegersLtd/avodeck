@@ -12,7 +12,9 @@ from tests.repository.test_setup_later_tables import params, world  # noqa: F401
 pytestmark = pytest.mark.anyio
 
 
-@pytest.mark.parametrize("field", ["instructing_party_firm", "other_side_name", "subject_name", "subject_date_of_birth"])
+@pytest.mark.parametrize(
+    "field", ["instructing_party_firm", "other_side_name", "subject_name", "subject_date_of_birth"]
+)
 def test_a_suggestion_for_a_new_field_can_be_stored(
     admin: psycopg.Connection,
     world: dict[str, uuid.UUID],  # noqa: F811
