@@ -317,3 +317,25 @@ test("a warning names the paragraph by its number within the section (A-13)", as
   renderAt(url);
   expect(await screen.findByText(`Section ${sectionLabel("launch", "opinion")}, paragraph 2`)).toBeInTheDocument();
 });
+
+test("the run asked for by the link is not asked for again from history (R4-05)", async () => {
+  serve("launch", { check: finalCheck() });
+  let runs = 0;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", () => ((runs += 1), json({ job_id: "j" }, 202))));
+  const { user, router } = renderAt(`/cases/${CASE_A}/report`);
+  await user.click(await screen.findByRole("link", { name: M["report.report.final_check"]! }));
+  await waitFor(() => expect(runs).toBe(1));
+  // A reload or Back reads the history entry again: it must no longer ask for a run.
+  await waitFor(() => expect(router.state.location.state).toBeNull());
+  expect(runs).toBe(1);
+});
+
+test("nobody without report.build has the check run for them (R4-05)", async () => {
+  serve("launch", { check: finalCheck({ current: false }), actions: [] });
+  let runs = 0;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", () => ((runs += 1), json({ job_id: "j" }, 202))));
+  renderAt(url);
+  expect(await screen.findByText(M["report.check.out_of_date"]!)).toBeInTheDocument();
+  await act(() => delay(50));
+  expect(runs).toBe(0);
+});

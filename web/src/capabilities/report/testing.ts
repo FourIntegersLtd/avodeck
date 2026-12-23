@@ -103,8 +103,9 @@ export function serve(run: PackRun, opts: {
   report?: Schemas["ReportOut"] | null; settings?: Schemas["SettingsOut"]; check?: Schemas["FinalCheckOut"] | null;
   spots?: Schemas["SpotCheckOut"][]; time?: Schemas["TimeOut"]; profile?: Schemas["BillingProfile"] | null; invoices?: Schemas["InvoiceOut"][];
   servings?: Schemas["ServingOut"][]; paragraphs?: Array<{ para_no: number; section: string; text: string; question_id: string | null }>;
+  actions?: string[];
 } = {}) {
-  inCase(run, { instructing_party_type: (casePack(run).instructing_party_types[0] as { key: string }).key });
+  inCase(run, { instructing_party_type: (casePack(run).instructing_party_types[0] as { key: string }).key, allowed_actions: opts.actions ?? ["report.build", "report.sign"] });
   const sent: Sent[] = [];
   const record = async (request: Request) => {
     const text = await request.text();
