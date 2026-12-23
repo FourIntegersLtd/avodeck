@@ -1,7 +1,7 @@
 // Add more papers: pick files, say what they are and how and when they arrived, upload them as one
 // new delivery, follow the processing, and go back to the case home. Runs under both pack sets.
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { timing } from "../../foundation/lib/chunkedUpload";
 import type { Schemas } from "../../foundation/platform-client";
 import { http, json, server, signedIn } from "../../test/api";
@@ -158,4 +158,21 @@ describe.each([
     expect(await screen.findByText("Only the person who was instructed can add papers to this case.")).toBeVisible();
     expect(screen.queryByLabelText("Choose files")).toBeNull();
   });
+});
+
+test("the arrival date starts as the day on this device, not the UTC day", async () => {
+  const before = process.env.TZ;
+  process.env.TZ = "Pacific/Auckland";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-22T23:30:00Z"));
+  onTestFinished(() => {
+    vi.useRealTimers();
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  });
+  mock(launchPack);
+  renderAt(PATH);
+  const field = await screen.findByLabelText("Date they arrived");
+  expect(field).toHaveValue("2026-12-23");
+  expect(field).toHaveAttribute("max", "2026-12-23");
 });

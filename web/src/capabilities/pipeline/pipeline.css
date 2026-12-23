@@ -120,10 +120,6 @@
 .pl-pagecard__meta { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
 .pl-pagecard__page { margin: 0; font-size: 18px; }
 .pl-chip { display: inline-flex; padding: 4px var(--space-3); border-radius: 999px; background: var(--amber-tint); color: var(--amber); font-size: var(--text-small); font-weight: 700; }
-.pl-choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.pl-choice { flex: 1 1 0; padding: 0 6px; font-size: 17px; border-radius: 10px; border-color: var(--line); color: var(--ink); background: var(--surface); }
-.pl-choice--not[aria-pressed="true"] { background: var(--amber-tint); border-color: var(--amber-bright); color: var(--amber); }
-.pl-choice--is[aria-pressed="true"] { background: var(--green-tint); border-color: var(--green); color: var(--green-dark); }
 .pl-explain-card { padding: 28px var(--space-6); border-radius: 18px; }
 .pl-explain-card h2 { font-size: 22px; margin: 0 0 var(--space-4); }
 .pl-explain { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 28px; }
