@@ -322,7 +322,7 @@ Checked with no defect: a fresh migration run ends with the right case purge (00
 - **R5-06** · WRONG · fixed e0f55646, dae4952b · caused by `2f975434` · Trial screens now need a served main report where any served version was enough before, and the trial-specific refusal wording is lost. Decided 23 Dec: trial keeps the earlier rule (any served version) and its own wording. `api/app/core/contracts/served.py:73`
 - **R5-07** · ROUGH · partly fixed fc3eddc5 (route tests written, not run locally; the lock copies and the client types are left) · Leftovers: two copies of the report build lock remain (`api/app/features/after_serving/common.py:148`, `api/app/features/report/jobs.py:146`); no route test for reading or changing the court number or for a refused role; the client types do not yet carry `court_number` (goes with the single regeneration).
 
-- **R5-08** · WRONG · open · shown up by `3d2d5a5a` (older than this branch) · The support accounts screen draws "Create an account" to someone who is not staff until the list call answers; the server still refuses them. `web/src/capabilities/organisations/SupportAccounts.tsx:41`
+- **R5-08** · WRONG · fixed b000ffa2 · shown up by `3d2d5a5a` (older than this branch) · The support accounts screen draws "Create an account" to someone who is not staff until the list call answers; the server still refuses them. `web/src/capabilities/organisations/SupportAccounts.tsx:41`
 - **R5-09** · ROUGH · fixed 3d2d5a5a · caused by `ad6f8cc8` · The loading page's hidden heading let two tests pass before the real screen arrived; the heading is gone and four unused wording keys are deleted. `web/src/app/LoadingPage.tsx`
 
 ## Sessions log
