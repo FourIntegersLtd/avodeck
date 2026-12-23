@@ -120,9 +120,6 @@
 .rd-form { display: flex; flex-direction: column; gap: var(--space-4); }
 .rd-choice { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .rd-choice legend { padding: 0; margin-bottom: var(--space-2); color: var(--ink-soft); }
-.rd-radio { display: inline-flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 0 var(--space-4); border: 2px solid var(--line); border-radius: var(--radius); font-weight: 700; cursor: pointer; }
-.rd-radio--on { border-color: var(--green); background: var(--green-tint); }
-.rd-radio input { width: 22px; height: 22px; accent-color: var(--green); }
 .rd-queue { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .rd-queue__item { min-height: 52px; padding: 0 var(--space-4); font: inherit; font-weight: 700; color: var(--ink); background: var(--surface); border: 2px solid var(--line); border-radius: var(--radius); cursor: pointer; }
 .rd-queue__item[aria-current="true"] { border-color: var(--green); background: var(--green-tint); }
