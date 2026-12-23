@@ -434,7 +434,7 @@ a.av-page-ref { color: var(--green); }
 .av-menu__tick { display: inline-flex; width: 20px; flex: none; color: var(--green); }
 .av-menu__text { flex: 1 1 auto; }
 .av-menu__shortcut { font-family: var(--font-mono); font-size: var(--text-small); color: var(--ink-muted); }
-@media (max-width: 900px) {
+@media (max-width: 600px) {
   /* Radix wraps the menu in a positioned box; on a phone that box is the bottom sheet. */
   [data-radix-popper-content-wrapper]:has(> .av-menu) { inset: auto 0 0 0 !important; transform: none !important; min-width: 0 !important; width: 100%; }
   .av-menu { width: auto; max-width: none; max-height: 75vh; max-height: 75dvh; border-radius: 12px 12px 0 0; }
