@@ -6,7 +6,7 @@ from __future__ import annotations
 import calendar
 import re
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 
 from app.core.contracts.questions import Question
 from app.core.packs import MergedPack
@@ -25,6 +25,25 @@ def mentions(text: str, day: date, date_order: str) -> bool:
     )
     # each form on its own, so the back reference in the figures form keeps its number
     return any(re.search(rf"(?<![\d./-]){form}(?![\d])", text, re.IGNORECASE) for form in forms)
+
+
+_DATE_SHAPE = re.compile(r"(\d{1,2})[./-](\d{1,2})[./-]([\d%?]{1,4})(?:\s+(\d{1,2})[:.](\d{2}))?")
+
+
+def misread_date(words: str | None, date_order: str) -> bool:
+    """Whether `words` are nothing but a date in figures (and time) that does not read, such as "1/7/9% 02:10"."""
+    found = _DATE_SHAPE.fullmatch((words or "").strip())
+    if found is None:
+        return False
+    first, second, year, hour, minute = found.groups()
+    day, month = (second, first) if date_order.lower().startswith("m") else (first, second)
+    if len(year) not in (2, 4) or not year.isdigit():
+        return True
+    try:
+        datetime(int(year) + (2000 if len(year) == 2 else 0), int(month), int(day), int(hour or 0), int(minute or 0))
+    except ValueError:
+        return True
+    return False
 
 
 def visit_kinds(pack: MergedPack) -> set[str]:

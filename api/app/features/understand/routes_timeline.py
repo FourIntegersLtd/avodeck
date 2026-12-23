@@ -144,6 +144,10 @@ async def timeline(
 
     def event(fact: repo.SeenFact, series_key: str | None = None) -> Event:
         rank = _rank(fact, flagged, links)
+        words = repo.summary_of(fact)
+        # an entry with no date is not named by a date the reader could not make sense of
+        if fact.event_date is None and fact.available_at is None and named.misread_date(words, date_order):
+            words = None
         return Event(
             fact_id=fact.fact_id,
             kind=fact.kind,
@@ -157,7 +161,7 @@ async def timeline(
             named_by_question_ids=[
                 q.id for q in named.naming(fact.event_date, asked if fact.kind in visits else [], date_order)
             ],
-            summary=repo.summary_of(fact),
+            summary=words,
             source=fact.source,
             date_basis=fact.date_basis,
             availability_basis=availability.basis_of(fact.kind, fact.stored_basis, fact.override, arriving),

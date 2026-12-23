@@ -461,7 +461,7 @@ export function Consultation() {
               </>
             )}
             {other.length > 0 && (
-              <details>
+              <details className="av-understand-later">
                 <summary>{w("consultation.other_guidance", { count: other.length })}</summary>
                 <GuidanceList items={other} />
               </details>

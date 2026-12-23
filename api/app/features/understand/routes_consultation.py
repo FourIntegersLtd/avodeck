@@ -178,9 +178,7 @@ async def consultation(
     table = pack.guidelines()
     shown = [r for r in table if in_force([r], str(r["code"]), on)]
     asked = await confirmed_questions(conn, case_id)
-    naming = (
-        named.naming(visit.event_date, asked, pack.date_order) if visit.kind in named.visit_kinds(pack) else []
-    )
+    naming = named.naming(visit.event_date, asked, pack.date_order) if visit.kind in named.visit_kinds(pack) else []
     # the questions this entry is for (linked, or naming its day); failing any, all of the case's questions
     about = [q for q in asked if q.number in numbers or q in naming] or asked
     guidance, other = (
