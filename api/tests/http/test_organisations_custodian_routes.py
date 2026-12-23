@@ -83,5 +83,5 @@ async def test_reading_whether_a_custodian_is_set(client_for: ClientFor, world: 
     await (await client_for(world["dr_k"])).put(URL, json={"name": "Dr P", "email": "p@example.test"})
     assert (await client.get(URL)).json() == {"set": True, "name": "Dr P"}
     # Only their own: another person sees theirs, never dr_k's.
-    other = await client_for(world["owner"] if "owner" in world else world["dr_o"])
+    other = await client_for(world["owner"])
     assert (await other.get(URL)).json() == {"set": False, "name": None}
