@@ -58,7 +58,7 @@
         "written_questions_formal": "Part 35 questions"
       }
     },
-    "max_tokens": 4096,
+    "max_tokens": 16000,
     "model_id": "anthropic.claude-sonnet-5-test-v1:0",
     "schema": {
       "additionalProperties": false,
