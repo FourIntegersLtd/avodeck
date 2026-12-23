@@ -1,7 +1,8 @@
 """GET /v1/today (screen 03): the person's open case cards and the "needs you" items slices register.
 
 Cases come through row-level security, so only cases the person can see appear; closed ones are
-counted, deleted ones never show. Each provider runs in its own savepoint: one that fails is skipped
+counted, deleted ones never show. A case whose report is late comes first.
+Each provider runs in its own savepoint: one that fails is skipped
 (its exception type is logged, never its message) and Today still loads. Items for cases not shown
 are dropped. `organisation_id` narrows everything to one organisation; `q` narrows the cards (and so their
 items and `open_count`) to labels containing it, ignoring case. The counts are the server's: the browser
@@ -57,6 +58,7 @@ class Today(BaseModel):
     open_count: int  # open cases matching `organisation_id` and `q`
     due_this_month: int  # open cases due in the current month in the person's timezone
     readiness: Readiness
+    last_case_id: uuid.UUID | None = None  # the case shown that this person last did something in
 
 
 def _like_escape(q: str) -> str:
@@ -74,13 +76,15 @@ def _zone(name: str | None) -> str:
 _CARDS = """
 select c.id as case_id, c.label, c.organisation_id, o.name as organisation_name, o.kind as organisation_kind,
        c.status, c.stage, c.due_date, c.party_role, c.jurisdiction, c.case_type, c.specialty,
-       coalesce(a.case_role, a.org_role) as your_role, c.on_hold
+       coalesce(a.case_role, a.org_role) as your_role, c.on_hold,
+       coalesce(c.due_date < (now() at time zone %(zone)s)::date and c.status <> 'served'
+                and not app.case_ever_served(c.id), false) as late
 from app.cases c
 left join app.organisations o on o.id = c.organisation_id
 left join lateral app.case_access(c.id) a on true
 where c.status = any(%(open)s) and (%(org)s::uuid is null or c.organisation_id = %(org)s::uuid)
   and (%(q)s::text is null or c.label ilike '%%' || %(q)s::text || '%%' escape '\\')
-order by c.due_date nulls last, c.label, c.id
+order by late desc, c.due_date nulls last, c.label, c.id
 """
 
 
@@ -92,7 +96,13 @@ async def today(
     q: Annotated[str | None, Query(max_length=200)] = None,
 ) -> Today:
     async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(_CARDS, {"open": list(OPEN), "org": organisation_id, "q": _like_escape(q) if q else None})
+        await cur.execute("select timezone from app.people where id = app.current_person_id()")
+        person = await cur.fetchone()
+        zone = _zone(person["timezone"] if person else None)
+        await cur.execute(
+            _CARDS,
+            {"open": list(OPEN), "org": organisation_id, "q": _like_escape(q) if q else None, "zone": zone},
+        )
         cards = []
         for row in await cur.fetchall():
             row["stage"], row["carry_on"] = stage_and_carry_on(request.app.state.packs, row)
@@ -110,13 +120,11 @@ async def today(
             (list(OPEN),),
         )
         organisations = [TodayOrganisation(**row) for row in await cur.fetchall()]
-        await cur.execute("select timezone from app.people where id = app.current_person_id()")
-        person = await cur.fetchone()
         await cur.execute(
             "select count(*) as n from app.cases where status = any(%s) and due_date is not null"
             " and (%s::uuid is null or organisation_id = %s)"
             " and date_trunc('month', due_date) = date_trunc('month', (now() at time zone %s)::date)",
-            (list(OPEN), organisation_id, organisation_id, _zone(person["timezone"] if person else None)),
+            (list(OPEN), organisation_id, organisation_id, zone),
         )
         due = await cur.fetchone()
         await cur.execute(
@@ -126,6 +134,12 @@ async def today(
             " exists (select 1 from app.signatures where expert_id = app.current_person_id()) as signature"
         )
         steps = await cur.fetchone()
+        await cur.execute(
+            "select case_id from app.audit_log where person_id = app.current_person_id() and case_id = any(%s)"
+            " order by seq desc limit 1",
+            ([card.case_id for card in cards],),
+        )
+        last = await cur.fetchone()
     flags = [
         bool(request.state.identity.mfa_enrolled),
         bool(steps and steps["profile"]),
@@ -155,4 +169,5 @@ async def today(
         open_count=len(cards),
         due_this_month=due["n"] if due else 0,
         readiness=readiness,
+        last_case_id=last["case_id"] if last else None,
     )

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import Depends, Request, Response
 from psycopg import sql
@@ -150,6 +150,8 @@ def _check_pack_values(request: Request, packs: tuple[str, str, str], values: di
 
 @cases_router.post("", status_code=201, response_model=Case)
 async def create_case(body: CaseCreate, request: Request, conn: DbConn, response: Response) -> Case:
+    if body.due_date is not None and body.due_date < await _today(conn):
+        raise _invalid("due_date")
     row = _checked(request, body)
     me = request.state.scope.person_id
     cur = await conn.execute(
@@ -182,6 +184,17 @@ async def create_case(body: CaseCreate, request: Request, conn: DbConn, response
         created = await cur2.fetchone()
     assert created is not None
     return _case(request, created, access, response)
+
+
+async def _today(conn: DbConn) -> date:
+    """Today where the person is (UTC when they have no known zone)."""
+    cur = await conn.execute(
+        "select (now() at time zone coalesce((select n.name from app.people p join pg_timezone_names n"
+        " on n.name = p.timezone where p.id = app.current_person_id()), 'UTC'))::date"
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return cast(date, row[0])
 
 
 async def _is_nameable(conn: DbConn, organisation_id: uuid.UUID, person_id: uuid.UUID) -> bool:

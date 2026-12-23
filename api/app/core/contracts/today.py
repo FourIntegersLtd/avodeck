@@ -64,6 +64,7 @@ class CaseCard(BaseModel):
     your_role: str | None
     on_hold: bool
     carry_on: CarryOn | None = None
+    late: bool = False  # the report's date has gone and no report has been sent
 
 
 Provider = Callable[[AsyncConnection, list[CaseCard]], Awaitable[list[NeedsYouItem]]]
