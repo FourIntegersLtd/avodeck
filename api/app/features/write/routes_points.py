@@ -254,7 +254,21 @@ async def _place(
     row = await cur.fetchone()
     assert row is not None
     await audit.record(conn, action="point.added", target=f"point:{row[0]}", case_id=case_id)
-    out = (await _rows(conn, _POINT + " where p.id = %s", (row[0],)))[0]
+    return await _answer(conn, response, case_id, row[0])
+
+
+async def _take_up(
+    conn: DbConn, response: Response, case_id: uuid.UUID, point: dict[str, Any], side: str
+) -> PointOut:
+    """A point already on the question but not accepted (suggested, dismissed or stale): accept it on this side."""
+    await conn.execute("update app.points set status = 'accepted', side = %s where id = %s", (side, point["id"]))
+    for action in ["point.moved"] * (side != point["side"]) + ["point.accepted"]:
+        await audit.record(conn, action=action, target=f"point:{point['id']}", case_id=case_id)
+    return await _answer(conn, response, case_id, point["id"])
+
+
+async def _answer(conn: DbConn, response: Response, case_id: uuid.UUID, point_id: uuid.UUID) -> PointOut:
+    out = (await _rows(conn, _POINT + " where p.id = %s", (point_id,)))[0]
     response.headers["ETag"] = etag(out["version"])
     return _point(out, await services.current().flags.flagged_for_points(conn, case_id))
 
@@ -290,6 +304,13 @@ async def point_from_fact(
                 raise _not_checked(422, fields=bad)
             raise invalid(*bad)
         await services.current().confirmer.confirm(conn, case_id, fact.id, adding.question_id)
+        had = await _rows(
+            conn,
+            "select id, side, status from app.points where case_id = %s and question_id = %s and fact_id = %s for update",
+            (case_id, adding.question_id, fact.id),
+        )
+        if had and had[0]["status"] != "accepted":
+            return await _take_up(conn, response, case_id, had[0], adding.side)
         return await _place(conn, response, case_id, adding.question_id, fact, adding.side)
 
 
@@ -344,9 +365,7 @@ async def change_point(
         raise refused(exc) from None
     for action in actions:
         await audit.record(conn, action=action, target=f"point:{point_id}", case_id=case_id)
-    out = (await _rows(conn, _POINT + " where p.id = %s", (point_id,)))[0]
-    response.headers["ETag"] = etag(out["version"])
-    return _point(out, await services.current().flags.flagged_for_points(conn, case_id))
+    return await _answer(conn, response, case_id, point_id)
 
 
 @router.patch("/cases/{case_id}/relevant-facts/{relevant_id}", response_model=RelevantOut)
