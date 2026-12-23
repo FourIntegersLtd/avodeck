@@ -6816,10 +6816,17 @@ export interface components {
         };
         /** ChecklistItem */
         ChecklistItem: {
+            /**
+             * Automatic
+             * @default false
+             */
+            automatic: boolean;
             /** Done */
             done: boolean;
             /** Key */
             key: string;
+            /** Section */
+            section?: string | null;
             /** Text */
             text?: string | null;
             /** Text Key */
@@ -13203,6 +13210,11 @@ export interface components {
         StepProgress: {
             /** Done */
             done: number | null;
+            /**
+             * Finished
+             * @default false
+             */
+            finished: boolean;
             /** Key */
             key: string;
             /** Percent */

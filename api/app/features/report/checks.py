@@ -43,6 +43,7 @@ from app.features.report.assemble import (
     pack_file,
     review_scope,
     review_scope_active,
+    section_keys,
     section_texts,
     writable_keys,
 )
@@ -590,9 +591,28 @@ async def _statement_exact(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S16", DECLARATIONS)] if missing else [])
 
 
+# The required parts a build can find, each with the report section that holds it (only where the case's packs have
+# that section). Every other part cannot be detected, so it stays a tick the expert makes.
+_FOUND_IN = {
+    "qualifications": "cv",
+    "instructions": "instructions",
+    "range_of_opinion": "range_of_opinion",
+    "summary": "summary",
+    "duty_and_truth": DECLARATIONS,
+}
+
+
+def found_in(pack: MergedPack) -> dict[str, str]:
+    keys = set(section_keys(pack))
+    return {part: section for part, section in _FOUND_IN.items() if section in keys}
+
+
 async def _required_contents(i: Inputs, r: Result) -> Result:
     items = [str(item["key"]) for item in i.pack.compliance_checklist()["items"]]
-    return r.failing([fix("S16", key) for key in items if key not in i.addressed])
+    found = found_in(i.pack)
+    built = {p.section for p in i.paragraphs}
+    met = [found[k] in built if k in found else k in i.addressed for k in items]
+    return r.failing([fix("S16", key) for key, done in zip(items, met, strict=True) if not done])
 
 
 async def _page_limit(i: Inputs, r: Result) -> Result:

@@ -2959,6 +2959,11 @@
       },
       "ChecklistItem": {
         "properties": {
+          "automatic": {
+            "default": false,
+            "title": "Automatic",
+            "type": "boolean"
+          },
           "done": {
             "title": "Done",
             "type": "boolean"
@@ -2966,6 +2971,17 @@
           "key": {
             "title": "Key",
             "type": "string"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
           },
           "text": {
             "anyOf": [
@@ -20033,6 +20049,11 @@
               }
             ],
             "title": "Done"
+          },
+          "finished": {
+            "default": false,
+            "title": "Finished",
+            "type": "boolean"
           },
           "key": {
             "title": "Key",

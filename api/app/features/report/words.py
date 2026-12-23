@@ -109,6 +109,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "opinion_view": "View: {view}",
         "instruction_document": "{name}: instructions received {date}",
         "instruction_other": "Instructions received {date}",
+        "instruction_document_undated": "{name}: instructions",
+        "instruction_other_undated": "Instructions received",
         "scope_unopened": "Pages not opened: {pages}",
         "scope_opened_not_read": "Pages opened but not read: {pages}",
         "scope_unreadable": "Pages that could not be read: {pages}",

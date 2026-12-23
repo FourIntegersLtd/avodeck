@@ -52,7 +52,7 @@ async def checklist(client_for: ClientFor, w: World) -> dict[str, dict[str, Any]
 
 async def test_parts_the_build_contains_count_without_a_tick(
     client_for: ClientFor,
-    worker_db: Database,
+    worker_db: Database,  # noqa: F811
     seed: Seed,
     admin: psycopg.Connection,
     aconn: psycopg.AsyncConnection,  # noqa: F811
@@ -74,7 +74,7 @@ async def test_parts_the_build_contains_count_without_a_tick(
 
 async def test_a_part_that_is_not_in_the_built_report_fails_even_when_ticked(
     client_for: ClientFor,
-    worker_db: Database,
+    worker_db: Database,  # noqa: F811
     seed: Seed,
     admin: psycopg.Connection,
     aconn: psycopg.AsyncConnection,  # noqa: F811
@@ -93,7 +93,7 @@ async def test_a_part_that_is_not_in_the_built_report_fails_even_when_ticked(
 
 async def test_a_part_whose_section_this_case_type_does_not_have_is_still_a_hand_tick(
     client_for: ClientFor,
-    worker_db: Database,
+    worker_db: Database,  # noqa: F811
     seed: Seed,
     admin: psycopg.Connection,
     aconn: psycopg.AsyncConnection,  # noqa: F811

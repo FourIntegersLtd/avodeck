@@ -12,6 +12,7 @@ import pytest
 
 from app.core.contracts.case_names import PARTY_NAME_PURPOSE
 from app.core.db import Database
+from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from tests.fixtures.report.world import CRYPTO, World, body_paragraphs
 from tests.http.test_report_build import (  # noqa: F401 - fixtures
@@ -27,14 +28,13 @@ from tests.http.test_report_build import (  # noqa: F401 - fixtures
     world,
 )
 from tests.support.db import ClientFor
-from app.core.packs import default_library
 
 pytestmark = pytest.mark.anyio
 
 DETAIL = "I trained with a partner at the practice in 1998."
 
 
-async def _enter_the_case(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, w: World) -> None:
+async def _enter_the_case(admin: psycopg.Connection, aconn: psycopg.AsyncConnection, w: World) -> None:  # noqa: F811
     pack = default_library().combine(*w.combo.codes)
     admin.execute("update app.people set full_name = 'Dr Ana Writer' where id = %s", (w.expert,))
     admin.execute(
@@ -79,7 +79,7 @@ def _pdf_pages(data: bytes) -> list[str]:
 @pytest.mark.usefixtures("services")
 async def test_the_built_report_has_a_title_page_conflicts_view_instructions_and_pack_headings(
     client_for: ClientFor,
-    worker_db: Database,
+    worker_db: Database,  # noqa: F811
     admin: psycopg.Connection,
     storage: CaseFileStorage,  # noqa: F811
     aconn: psycopg.AsyncConnection,  # noqa: F811

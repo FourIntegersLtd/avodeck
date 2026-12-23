@@ -29,11 +29,12 @@ from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     REVIEW_SCOPE,
     methodology,
+    pack_file,
     review_scope_active,
     section_keys,
     template_order,
 )
-from app.features.report.checks import pack_file
+from app.features.report.checks import found_in
 from app.features.report.common import (
     Build,
     Crypto,
@@ -79,6 +80,8 @@ class ChecklistItem(BaseModel):
     text: str | None = None
     text_key: str | None = None
     done: bool
+    automatic: bool = False  # worked out from what the built report contains, so there is nothing to tick
+    section: str | None = None  # where an automatic part is found
 
 
 class Checklist(BaseModel):
@@ -208,8 +211,21 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
         version.title = f"{report_name}: {label}" if report_name and label else version.display_name
     tracks = pack.vocabulary.get("court_tracks")
     track_label = (tracks.get(track) if isinstance(tracks, dict) else None) or track
+    found = found_in(pack)
+    cur = await conn.execute(
+        "select distinct section from app.report_paragraphs where report_version_id = %s",
+        (versions[0].id if versions else None,),
+    )
+    built = {r[0] for r in await cur.fetchall()}
     items = [
-        ChecklistItem(key=i["key"], text=i.get("text"), text_key=i.get("text_key"), done=i["key"] in addressed)
+        ChecklistItem(
+            key=i["key"],
+            text=i.get("text"),
+            text_key=i.get("text_key"),
+            done=found[i["key"]] in built if i["key"] in found else i["key"] in addressed,
+            automatic=i["key"] in found,
+            section=found.get(i["key"]),
+        )
         for i in checklist["items"]
     ]
     return ReportOut(

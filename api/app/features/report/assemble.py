@@ -607,7 +607,7 @@ async def _opinions(
         if question is None:
             continue
         out.append(Para(f"{word(language, 'question', n=question.number)}: {question.wording}", question.id))
-        if opinion.view in views:  # the view the expert chose, in the pack's words
+        if opinion.view and opinion.view in views:  # the view the expert chose, in the pack's words
             out.append(Para(word(language, "opinion_view", view=views[opinion.view]), question.id))
         out.extend(
             citer.render(
@@ -746,14 +746,14 @@ async def _documents(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack
     rows: list[Any] = await cur.fetchall()
     out = [Para(word(language, "document", name=name, first=first, last=last)) for name, first, last in rows]
     for request in await instructing_party_requests(conn, case_id, crypto):
-        received = _day(request.received_on, pack)
+        received = _day(request.received_on, pack) if request.received_on else None
         name = None
         if request.document_id is not None:
             cur = await conn.execute("select filename from app.documents where id = %s", (request.document_id,))
             found = await cur.fetchone()
             name = str(found[0]) if found else None
-        if name is None:
-            out.append(Para(word(language, "instruction_other", date=received)))
-        else:
-            out.append(Para(word(language, "instruction_document", name=name, date=received)))
+        kind = "instruction_other" if name is None else "instruction_document"
+        if received is None:
+            kind += "_undated"
+        out.append(Para(word(language, kind, name=name or "", date=received or "")))
     return out
