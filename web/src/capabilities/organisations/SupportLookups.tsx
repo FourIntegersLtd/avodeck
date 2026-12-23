@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useSession } from "../../foundation/lib/session";
 import { useStepUp } from "../../foundation/lib/stepUp";
+import { formatMoment } from "../../foundation/i18n/dates";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, TextField } from "../../foundation/ui";
 import { MessageNotice, OWN_ERRORS, type Message } from "./common";
@@ -15,13 +16,7 @@ type Person = Schemas["SupportPerson"];
 type Organisation = Schemas["SupportOrganisation"];
 type Cell = Schemas["SupportCellStatus"];
 
-function when(iso: string, locale: string | null | undefined): string {
-  try {
-    return new Intl.DateTimeFormat(locale ?? undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
+const when = formatMoment;
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (

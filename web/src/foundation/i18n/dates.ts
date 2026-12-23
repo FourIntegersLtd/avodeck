@@ -62,6 +62,16 @@ export function formatDay(value: string, locale: string | null | undefined, styl
   return style === "weekday" ? text.replace(",", "") : text;
 }
 
+/** "19 Feb 2027, 14:05": a moment as the day in the product's style and the time on this device. */
+export function formatMoment(value: string, locale: string | null | undefined): string {
+  const tag = safeLocale(locale);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const time = cached(`t:${tag}`, () => new Intl.DateTimeFormat(tag, { hour: "2-digit", minute: "2-digit" }));
+  return `${formatDay(day, tag, "medium")}, ${time.format(date)}`;
+}
+
 function utcMidnight(value: string): number {
   const [y, m, d] = value.slice(0, 10).split("-").map(Number);
   return Date.UTC(y!, (m ?? 1) - 1, d ?? 1);

@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useSession } from "../../foundation/lib/session";
+import { formatMoment } from "../../foundation/i18n/dates";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, TextField, useBusy } from "../../foundation/ui";
 import { MessageNotice, NotFoundPage, OWN_ERRORS, type Message } from "./common";
@@ -20,13 +21,7 @@ function statusWords(status: string): string {
   return t(`organisations.console.status.${status}`, {}, humanise(status));
 }
 
-function when(iso: string, locale: string | null | undefined): string {
-  try {
-    return new Intl.DateTimeFormat(locale ?? undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
+const when = formatMoment;
 
 export function SupportConsole() {
   const { me } = useSession();

@@ -8,6 +8,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
+import { formatDay, formatMoment } from "../../foundation/i18n/dates";
 import {
   api,
   ApiError,
@@ -146,13 +147,7 @@ const fieldsOf = (o: OpinionOut | null): Fields => ({
   provisional: o?.provisional ?? false,
   test: o?.test_text ?? "",
 });
-const dateOf = (iso: string, withTime = false) =>
-  new Intl.DateTimeFormat(
-    undefined,
-    withTime
-      ? { dateStyle: "medium", timeStyle: "short" }
-      : { dateStyle: "long", timeZone: "UTC" },
-  ).format(new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso));
+const dateOf = (iso: string, withTime = false) => (withTime ? formatMoment(iso, undefined) : formatDay(iso, undefined));
 
 export function Opinion() {
   const { caseId = "" } = useParams();

@@ -52,7 +52,7 @@
 .av-after-track__name { font-weight: 700; }
 .av-after-track__name a { color: inherit; text-decoration: none; }
 .av-after-track__name a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.av-after-track__note { font-size: 15px; color: var(--ink-soft); }
+.av-after-track__note { font-size: var(--text-body); color: var(--ink-soft); }
 .av-after-track__note--alert { color: var(--amber); font-weight: 700; }
 @media (max-width: 860px) { .av-after-track { grid-template-columns: 1fr; } .av-after-track__step { flex-direction: row; text-align: left; } .av-after-track__step::before { display: none; } }
 .av-after-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
@@ -68,23 +68,23 @@
 .av-after-head .av-back-link { text-decoration: none; }
 .av-after-daycard { display: flex; align-items: center; gap: var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 20px; }
 .av-after-daycard > strong { font-size: 40px; line-height: 1; color: var(--green-dark); }
-.av-after-daycard small { font-size: 15px; }
+.av-after-daycard small { font-size: var(--text-body); }
 .av-after-qsplit { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
 .av-after-qside { flex: 1 1 320px; display: flex; flex-direction: column; gap: var(--space-3); }
 .av-after-qmain { flex: 999 1 640px; min-width: 0; }
 .av-after-qlist, .av-after-qcards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-.av-after-qnav { background: var(--surface); border: 2px solid var(--line); border-radius: 16px; padding: 18px 20px; text-decoration: none; color: var(--ink); display: flex; flex-direction: column; gap: 6px; font-size: 16px; }
+.av-after-qnav { background: var(--surface); border: 2px solid var(--line); border-radius: 16px; padding: 18px 20px; text-decoration: none; color: var(--ink); display: flex; flex-direction: column; gap: 6px; font-size: var(--text-body); }
 .av-after-qnav--on { border-color: var(--green); }
 .av-after-qnav--flag { border-color: var(--amber-border); }
 .av-after-qnav__top { display: flex; justify-content: space-between; gap: var(--space-2); font-size: 17px; }
-.av-after-qnav__state { font-size: 14px; color: var(--ink-soft); }
+.av-after-qnav__state { font-size: var(--text-body); color: var(--ink-soft); }
 .av-after-qnav__state--flag { color: var(--amber); font-weight: 700; }
 .av-after-qcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-large); padding: 24px 26px; gap: var(--space-3); }
 .av-after-qcard__tags { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .av-after-pillchip { padding: 4px 12px; border-radius: 999px; background: var(--green-tint); color: var(--green-dark); font-size: 14px; font-weight: 700; }
 .av-after-pillchip--flag { background: var(--amber-tint); color: var(--amber); }
 .av-after-qtext { font-size: 22px; line-height: 1.35; margin: 0; }
-.av-after-about { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 15px; margin: 0; }
+.av-after-about { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: var(--text-body); margin: 0; }
 .av-after-aboutchip { padding: 3px 10px; border-radius: 8px; background: var(--surface-subtle); font-weight: 700; }
 .av-after-qmain .av-dictation__text { font-family: Georgia, "Times New Roman", serif; font-size: 18px; line-height: 1.75; min-height: 180px; padding: 24px 28px; }
 .av-after-note { background: var(--amber-tint); border: 1px solid var(--amber-border); border-radius: 16px; padding: 16px 20px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; color: var(--amber-bright); }
@@ -96,7 +96,7 @@
 .av-after-tile--plain { gap: 14px; align-items: stretch; }
 .av-after-tile__head { display: flex; gap: 14px; align-items: center; }
 .av-after-tile__head h3 { margin: 0; font-size: 20px; }
-.av-after-maymatter { list-style: none; margin: 0; padding: 12px 14px; background: var(--amber-tint); border-radius: var(--radius); font-size: 16px; }
+.av-after-maymatter { list-style: none; margin: 0; padding: 12px 14px; background: var(--amber-tint); border-radius: var(--radius); font-size: var(--text-body); }
 .av-after-actions { display: flex; gap: var(--space-4); align-items: center; flex-wrap: wrap; }
 .av-after-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-large); padding: 8px 26px 18px; }
 .av-after-panel h3 { margin: 0; padding: 18px 0 10px; font-size: 21px; }
@@ -134,7 +134,7 @@
 .av-after-ticks svg { flex: none; margin-top: 4px; }
 .av-after-paper { background: var(--surface); border-radius: 6px; border-top: 6px solid var(--green); box-shadow: 0 1px 2px rgba(15,61,44,0.06), 0 12px 32px rgba(15,61,44,0.10); padding: 22px 24px; font-family: Georgia, serif; gap: 8px; }
 .av-after-paper h3 { margin: 0; font-size: 18px; }
-.av-after-paper p { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ink-soft); }
+.av-after-paper p { margin: 0; font-size: var(--text-body); line-height: 1.6; color: var(--ink-soft); }
 .av-after-tellnote { margin: 0; background: var(--green-tint); border-radius: 16px; padding: 16px 20px; }
 
 /* S29 board */
@@ -142,14 +142,14 @@
 .av-after-panel--roomy h3 { font-size: 22px; padding: 16px 0 0; }
 .av-after-hearings, .av-after-orders { list-style: none; margin: 0; padding: 0; }
 .av-after-hearing { display: flex; align-items: center; gap: 20px; padding: 16px 0; border-top: 1px solid var(--surface-muted); flex-wrap: wrap; }
-.av-after-hearing__date { flex: 0 0 170px; font-size: 16px; }
+.av-after-hearing__date { flex: 0 0 170px; font-size: var(--text-body); }
 .av-after-hearing__what { flex: 1 1 320px; display: flex; flex-direction: column; }
 .av-after-hearing--past .av-after-hearing__date, .av-after-hearing--past strong { color: var(--ink-soft); }
 .av-after-state { padding: 4px 12px; border-radius: 999px; background: var(--surface-subtle); color: var(--ink-soft); font-weight: 700; font-size: 14px; }
 .av-after-state--on { background: var(--green-tint); color: var(--green-dark); }
 .av-after-order { background: var(--surface-soft); border-radius: 14px; padding: 18px 20px; gap: 10px; }
 .av-after-order__top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.av-after-order .av-muted { font-size: 15px; }
+.av-after-order .av-muted { font-size: var(--text-body); }
 .av-after-quote { font-size: 17px; line-height: 1.6; }
 .av-after-quote::before { content: "\201C"; }
 .av-after-quote::after { content: "\201D"; }
