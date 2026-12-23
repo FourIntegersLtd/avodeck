@@ -393,7 +393,7 @@ def test_text_with_no_anchored_address_comes_through_unchanged(library: PackLibr
         ("lives at 12 Mill Lane, Oxted", "lives at [ADDRESS_1], Oxted"),
         ("Address: The Old Rectory, Church Road, Oxted RH8 0AA", "Address: [ADDRESS_1], Oxted [POSTCODE_1]"),
         ("12 Mill Lane, Oxted RH8 0AA", "[ADDRESS_1], Oxted [POSTCODE_1]"),
-        ("Home address: Sunny Side Cottage, asthma", "Home address: [ADDRESS_1], asthma"),
+        ("Home address: Sunny Bank Cottage, asthma", "Home address: [ADDRESS_1], asthma"),
     ],
 )
 def test_an_anchored_address_loses_only_its_house_and_street(
