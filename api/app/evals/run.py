@@ -63,8 +63,25 @@ def _links(env: Mapping[str, str] | None) -> int:
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.evals.run", description=__doc__)
     parser.add_argument("--threshold", type=_threshold, default=0.95, help="lowest extraction precision allowed")
-    parser.add_argument("--task", choices=["extraction", "links"], default="extraction")
+    parser.add_argument("--task", choices=["extraction", "links", "extraction-live"], default="extraction")
+    live = parser.add_argument_group("extraction-live (paid)")
+    live.add_argument("--arm", choices=["off", "on"], help="the strict flat form of over-limit schemas")
+    live.add_argument("--pages", type=int, default=150, help="synthetic pages in the sample")
+    live.add_argument("--max-calls", type=int, help="no model call is sent past this many")
+    live.add_argument("--first-call-only", action="store_true", help="send one call and report how it was taken")
+    live.add_argument("--confirm-paid", action="store_true", help="required: the run costs money")
+    live.add_argument("--out", type=Path, help="where the result (counts only) is written")
+    live.add_argument("--scratch-dir", type=Path, help="the Supabase folder of the scratch database")
+    parser.add_argument("--compare", nargs=2, type=Path, metavar=("FIRST", "SECOND"), help="compare two results")
     args = parser.parse_args(argv)
+    if args.compare:
+        from app.evals.extraction_live import compare_command
+
+        return compare_command(*args.compare)
+    if args.task == "extraction-live":
+        from app.evals import extraction_live
+
+        return extraction_live.command(args, env)
     if args.task == "links":
         return _links(env)
     try:
