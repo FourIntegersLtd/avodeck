@@ -250,3 +250,25 @@ def test_the_fixture_pack_decides_what_an_address_looks_like(library: PackLibrar
     out = pii.strip(text, pack=merged(library, FIXTURE))
     assert "Nowhere" not in out.text
     assert "12 High Street" in out.text
+
+
+@pytest.mark.parametrize(
+    "clinical",
+    [
+        "REVIEW IN 2 WEEKS CLOSE MONITORING",
+        "48 HOURS CLOSE OBSERVATION",
+        "500 MG TABLETS\nHIGH STREET",
+        "12 Mar 14 Dr Peter Lane",
+        "Completed the 6 Minute Walk test.",
+        "Seen 3 times on the road.",
+        "Took 2 more on the way.",
+    ],
+)
+def test_doses_intervals_and_dates_survive_the_address_rule(library: PackLibrary, clinical: str) -> None:
+    assert pii.strip(clinical, pack=merged(library, LAUNCH)).text == clinical
+
+
+@pytest.mark.parametrize("address", ["12 high street", "12-14 High Street", "12 Oak Walk", "12 Broadway"])
+def test_these_address_shapes_are_removed(library: PackLibrary, address: str) -> None:
+    out = pii.strip(f"Lives at {address}. She has a cough.", pack=merged(library, LAUNCH))
+    assert out.text == "Lives at [ADDRESS_1]. She has a cough."
