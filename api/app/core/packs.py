@@ -647,7 +647,8 @@ class MergedPack:
 
     def registration_number_format(self, body: str) -> str | None:
         """The pattern a registration number of this body matches whole; None takes any number."""
-        return self._j.get("registration_number_formats", {}).get(body)
+        form: str | None = self._j.get("registration_number_formats", {}).get(body)
+        return form
 
     def registration_bodies(self) -> list[str]:
         return list(self._j["registration_bodies"].get(self.profession, []))
