@@ -254,3 +254,13 @@ test("a send refused for a bad address says so in words", async () => {
   await user.click(await screen.findByRole("button", { name: M["report.sign.serve"]! }));
   expect(await screen.findByText(M["report.sign.error.recipient_email_invalid"]!)).toBeInTheDocument();
 });
+
+test("when the profile has been completed since the check, it says to check the report again", async () => {
+  const run = finalCheck();
+  const stale = { ...run, passed: false, ready: false, results: run.results.map((r, i) => (i === 0 ? { ...r, key: "expert_details_complete", outcome: "failed", fix: null, fixes: [] } : r)) };
+  serve("launch", { check: stale as ReturnType<typeof finalCheck> });
+  renderAt(url);
+  const list = await screen.findByRole("list", { name: M["report.sign.missing_intro"]! });
+  await waitFor(() => expect(within(list).getByText(M["report.sign.missing.check"]!)).toBeInTheDocument());
+  expect(screen.getByRole("button", { name: BLOCKED })).toBeDisabled();
+});

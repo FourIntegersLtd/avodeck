@@ -680,3 +680,54 @@ async def test_sending_by_email_is_refused_without_a_real_address_but_post_is_re
     assert newest(admin, ready.case)["status"] == "locked"
     by_post = await client.post(url, json=served_body(sent_via="post"))
     assert by_post.status_code == 200, by_post.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "update app.people set full_name = 'Dr Someone Else' where id = %(expert)s",
+        "update app.cases set label = 'ZZ another label' where id = %(case)s",
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%(case)s, 'zz_type', 'S. Okafor', 'abc', 's.okafor@abc.example')",
+    ],
+)
+async def test_details_printed_in_the_report_that_changed_after_the_build_block_signing(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: dict[str, Callable[[], Any]],
+    change: str,
+) -> None:
+    """The title page is printed at build time; signing must not lock a draft that names the old details."""
+    admin.execute(change, {"case": ready.case, "expert": ready.expert})
+    client = await client_for(ready.expert)
+    resp = await client.post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 409 and code(resp) == "final_check_needed", resp.text
+    assert newest(admin, ready.case)["locked_at"] is None
+
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    resp = await client.post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_an_email_serving_is_refused_without_a_real_address_on_every_route(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World
+) -> None:
+    client = await client_for(ready.expert)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
+    party = admin.execute(
+        "insert into app.case_parties (case_id, role_key) values (%s, 'zz_role') returning id", (ready.case,)
+    ).fetchone()
+    assert party is not None
+    version = newest(admin, ready.case)["id"]
+    instruct(admin, ready.case, "R. Tennant", "abc")
+
+    serve = ready.url(f"report/versions/{version}/serve")
+    resp = await client.post(serve, json=served_body(recipient_party_id=str(party[0])))
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+    assert newest(admin, ready.case)["status"] == "locked"
+
+    assert (await client.post(serve, json=served_body(sent_via="post"))).status_code == 200
+    resp = await client.post(ready.url(f"report/versions/{version}/servings"), json=served_body())
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"

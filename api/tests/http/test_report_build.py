@@ -469,3 +469,26 @@ async def test_the_report_says_whether_it_is_locked_and_counts_its_checklist(
         (world.case,),
     )
     assert (await client.get(world.url("report"))).json()["locked"] is True
+
+
+@pytest.mark.usefixtures("services")
+async def test_the_scanned_page_count_is_pages_read_from_an_image_not_calls_made(
+    client_for: ClientFor,
+    worker_db: Database,
+    admin: psycopg.Connection,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+) -> None:
+    """A page read again is one page, and a page whose text was in the file was not a scanned page."""
+    admin.execute("update app.pages set text_source = 'ocr' where id = %s", (world.pages[0],))
+    for _ in range(6):
+        admin.execute(
+            "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens,"
+            " output_tokens, outcome) values (%s, 'ocr.page_read', 'layout', 'zz', 'n/a', 1, 1, 'ok')",
+            (world.case,),
+        )
+    await build_now(client_for, worker_db, world)
+    paragraphs = body_paragraphs(await latest_docx(admin, storage, aconn, world))
+    said = [t for _, t, tag in paragraphs if tag == "section:methodology" and "scanned" in t]
+    assert said == ["The software read the text on 1 scanned page."]

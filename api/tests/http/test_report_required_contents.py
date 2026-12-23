@@ -106,3 +106,30 @@ async def test_a_part_whose_section_this_case_type_does_not_have_is_still_a_hand
     await build_now(client_for, worker_db, world)
     items = await checklist(client_for, world)
     assert (items["qualifications"]["automatic"], items["qualifications"]["done"]) == (False, True)
+
+
+async def test_a_missing_part_the_build_looks_for_opens_the_section_that_holds_it(
+    client_for: ClientFor,
+    worker_db: Database,  # noqa: F811
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,  # noqa: F811
+    world: World,  # noqa: F811
+    reads: Reads,  # noqa: F811
+) -> None:
+    """"Fix it" for the qualifications opens the section they are written in, not a tick that does not exist."""
+    await make_ready(seed, admin, aconn, world, reads)
+    admin.execute("delete from app.report_section_texts where case_id = %s and section = 'cv'", (world.case,))
+    items = await checklist_after_build(client_for, worker_db, world)
+    if "qualifications" not in items:
+        pytest.skip("the pack has no such part")
+    assert items["qualifications"]["done"] is False
+    tick(admin, world, set(items) - {"qualifications"})
+    run = await check_now(client_for, worker_db, world)
+    [result] = [r for r in run["results"] if r["key"] == "required_contents_present"]
+    assert [f["item"] for f in result["fixes"]] == ["cv"]
+
+
+async def checklist_after_build(client_for: ClientFor, worker_db: Database, w: World) -> dict[str, dict[str, Any]]:  # noqa: F811
+    await build_now(client_for, worker_db, w)
+    return await checklist(client_for, w)
