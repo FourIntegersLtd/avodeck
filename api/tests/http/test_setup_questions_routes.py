@@ -565,7 +565,8 @@ async def test_a_question_outside_expertise_keeps_only_the_packs_answer_parts(
     assert "setup.questions.warning.outside_expertise" in warnings
     assert marked.json()["answer_parts"] == flagged[0]["answer_parts"]
     cleared = await client.patch(path, json={"outside_expertise": False}, headers={"if-match": marked.headers["etag"]})
-    assert cleared.json()["outside_expertise_source"] is None and cleared.json()["answer_parts"] is None
+    # their "no" is recorded as theirs, so a change of kind leaves it alone (R2-05)
+    assert cleared.json()["outside_expertise_source"] == "expert" and cleared.json()["answer_parts"] is None
 
 
 # --- design match: short titles and file page counts (screens 04 and 06) ----------------------------------

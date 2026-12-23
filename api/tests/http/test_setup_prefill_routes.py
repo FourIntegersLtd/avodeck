@@ -115,7 +115,7 @@ async def test_running_again_does_not_repeat_suggestions(
     await run(worker_db, world, await start(client, world))
     again = (await client.get(url(world, "prefill"))).json()
     assert [(s["field"], s["value"]) for s in again["suggestions"]] == SUGGESTED
-    assert [s["status"] for s in again["suggestions"]] == ["accepted", "suggested", "suggested", "suggested"]
+    assert [s["status"] for s in again["suggestions"]] == ["accepted", "suggested", "suggested"]
 
 
 async def test_the_expert_accepts_or_dismisses_each_suggestion(
