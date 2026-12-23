@@ -136,6 +136,7 @@ async def timeline(
 
     arriving = pack.arriving_kinds()
     asked = await confirmed_questions(conn, case_id)
+    visits, date_order = named.visit_kinds(pack), pack.date_order
 
     def event(fact: repo.SeenFact, series_key: str | None = None) -> Event:
         rank = _rank(fact, flagged, links)
@@ -149,7 +150,9 @@ async def timeline(
             checked=repo.is_checked(fact),
             question_ids=links.get(fact.fact_id, []),
             has_finding=fact.fact_id in flagged,
-            named_by_question_ids=[q.id for q in named.naming(pack, fact.kind, fact.event_date, asked)],
+            named_by_question_ids=[
+                q.id for q in named.naming(fact.event_date, asked if fact.kind in visits else [], date_order)
+            ],
             summary=repo.summary_of(fact),
             source=fact.source,
             date_basis=fact.date_basis,

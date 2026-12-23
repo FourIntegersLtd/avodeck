@@ -197,7 +197,11 @@ async def consultation(
         question_numbers=numbers,
         named_by_numbers=[
             q.number
-            for q in named.naming(pack, visit.kind, visit.event_date, await confirmed_questions(conn, case_id))
+            for q in named.naming(
+                visit.event_date,
+                await confirmed_questions(conn, case_id) if visit.kind in named.visit_kinds(pack) else [],
+                pack.date_order,
+            )
         ],
         seen_title=_word(pack, "seen_title"),
         unseen_title=_word(pack, "unseen_title"),

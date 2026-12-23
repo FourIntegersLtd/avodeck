@@ -27,9 +27,11 @@ def mentions(text: str, day: date, date_order: str) -> bool:
     return any(re.search(rf"(?<![\d./-]){form}(?![\d])", text, re.IGNORECASE) for form in forms)
 
 
-def naming(pack: MergedPack, kind: str, day: date | None, questions: Sequence[Question]) -> list[Question]:
-    """The questions that name this visit's date. Only kinds the pack gives an author are visits."""
-    visit = any(k["key"] == kind and k.get("author_field") for k in pack.fact_kinds())
-    if day is None or not visit:
-        return []
-    return [q for q in questions if mentions(q.wording, day, pack.date_order)]
+def visit_kinds(pack: MergedPack) -> set[str]:
+    """The kinds the pack gives an author: a visit. Read once, not per entry (each read copies the pack's list)."""
+    return {str(k["key"]) for k in pack.fact_kinds() if k.get("author_field")}
+
+
+def naming(day: date | None, questions: Sequence[Question], date_order: str) -> list[Question]:
+    """The questions that name this visit's date."""
+    return [] if day is None else [q for q in questions if mentions(q.wording, day, date_order)]
