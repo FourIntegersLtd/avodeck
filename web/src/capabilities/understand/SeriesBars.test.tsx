@@ -105,3 +105,12 @@ describe("on the board", () => {
     }
   });
 });
+
+describe("a bar for one day", () => {
+  test("says how many entries there are that day, not a span of issues", () => {
+    const events = [0, 0].map((o, i) => issue(i + 1, o, { series_key: "k1" }));
+    render(<SeriesBars lane={laneWith([bar("k1", "Haemoglobin", [0, 0])], events)} toX={toX} track={600} onOpen={vi.fn()} />);
+    const button = screen.getByRole("button", { name: /^Haemoglobin/ });
+    expect(button).toHaveAccessibleName("Haemoglobin · 2 entries on 1 January 2024");
+  });
+});
