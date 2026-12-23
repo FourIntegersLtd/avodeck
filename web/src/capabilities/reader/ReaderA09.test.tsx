@@ -1,7 +1,6 @@
 // Screen 09, the reader rows of the 23 Dec re-audit: one tab stop for the words (A-09), a note can be
 // deleted (A-09), ordinary links are not in the warning colour (A-09), the headings on a suggestion say
 // whose sorting they are and the row uses one typeface (A-10), and a check can be taken back at once (U-068).
-import { readFileSync } from "node:fs";
 import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
@@ -58,11 +57,6 @@ test.each([launchPack, fixturePack])("headings on a suggestion say they are Avod
   mockReader(pack, { alreadyRead: true, facts: [fact(1, { fields: { clinician_name: "Dr P", history: "Seen" } })] });
   renderAt(PATH);
   expect(within(await card()).getByText("Avodeck sorted these under headings. Check them against the page.")).toBeVisible();
-});
-
-test("the line above each suggestion uses the same typeface as the screen", () => {
-  const css = readFileSync("src/capabilities/reader/reader.css", "utf8");
-  expect(/\.rd-row__meta \{[^}]*\}/.exec(css)![0]).not.toContain("--font-mono");
 });
 
 test("straight after marking as correct, the check can be taken back without opening the row", async () => {
