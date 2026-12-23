@@ -473,14 +473,13 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     setBusy(true);
     setNotice(null);
     try {
-      // until regenerated
-      const path = "/v1/cases/{case_id}/facts/{fact_id}/undo" as "/v1/cases/{case_id}/facts/{fact_id}/verify";
+      const path = "/v1/cases/{case_id}/facts/{fact_id}/undo";
       const next = await unwrap(
         api.POST(path, {
           params: { path: { case_id: caseId, fact_id: fact.id } },
           headers: ifMatch(`"${fact.version}"`),
-        } as never),
-      ) as Fact;
+        }),
+      );
       setFacts((list) => (list ?? []).map((f) => (f.id === next.id ? { ...next, related: f.related } : f)));
       setFocus(next.id);
       caseProgressChanged(caseId);
@@ -502,14 +501,13 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     setBusy(true);
     setNotice(null);
     try {
-      // until regenerated
-      const path = "/v1/cases/{case_id}/pages/{page_no}/facts/check" as "/v1/cases/{case_id}/pages/{page_no}/read";
+      const path = "/v1/cases/{case_id}/pages/{page_no}/facts/check";
       const out = (await unwrap(
         api.POST(path, {
           params: { path: { case_id: caseId, page_no: pageNo } },
           body: { facts: set.map((f) => ({ id: f.id, version: f.version })) },
-        } as never),
-      )) as unknown as { facts: Fact[] };
+        }),
+      ));
       const checked = new Map(out.facts.map((f) => [f.id, f]));
       setFacts((list) => (list ?? []).map((f) => (checked.has(f.id) ? { ...checked.get(f.id)!, related: f.related } : f)));
       caseProgressChanged(caseId);

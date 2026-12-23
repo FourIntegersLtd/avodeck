@@ -31,7 +31,6 @@ const SPLIT_MAX = 85;
 
 
 type Event = Schemas["Event"];
-type Doubtful = { doubtful?: Event[] }; // until regenerated
 type ViewMode = "board" | "list";
 type WindowPreset = "period" | "whole" | "last_two" | "custom";
 
@@ -111,7 +110,7 @@ export function Timeline() {
   const updating = found.loading && !!data;
   const order = useMemo(() => (data ? chronologyEntries(data) : []), [data]);
   const entryId = params.get("entry");
-  const doubtful = (data as Doubtful | undefined)?.doubtful ?? [];
+  const doubtful = data?.doubtful ?? [];
   const current = entryId ? (order.find((e) => e.fact_id === entryId) ?? doubtful.find((e) => e.fact_id === entryId) ?? null) : null;
   const panelHere = current && here.some((e) => e.fact_id === current.fact_id) ? here : current ? [current] : [];
 

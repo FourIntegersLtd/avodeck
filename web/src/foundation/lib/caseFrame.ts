@@ -27,7 +27,7 @@ export function stepFor(pack: Schemas["CasePack"], screen: string | undefined): 
 }
 
 /** Under the case name: "case type · due 30 Nov" (just the type when there is no due date). */
-export function caseSubtitle(item: Schemas["Case"], pack: Schemas["CasePack"]): string {
-  const type = (pack as { case_type_name?: string }).case_type_name ?? ""; // until regenerated
+export function caseSubtitle(item: Schemas["Case"], pack: Schemas["CasePack"], name?: string): string {
+  const type = name ?? pack.case_type_name ?? "";
   return item.due_date && type ? t("ui.case_bar.sub", { type, date: formatDue(item.due_date, pack.locale) }) : type;
 }

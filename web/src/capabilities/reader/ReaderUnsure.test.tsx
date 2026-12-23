@@ -16,7 +16,6 @@ beforeEach(() => {
 });
 
 const SHAKY = "We weren't sure of these words. Check them against the page.";
-// until regenerated: the field is typed by hand
 const shaky = (over: Partial<Schemas["FactOut"]>) => ({ ...fact(1, over), unsure_words: true }) as Schemas["FactOut"];
 
 test("a suggestion on words the computer was not sure of says so", async () => {

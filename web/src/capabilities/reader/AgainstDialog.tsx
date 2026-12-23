@@ -49,9 +49,7 @@ export function AgainstDialog({
     setBusy(true);
     setProblem(null);
     try {
-      // until regenerated: the path and body are typed by hand
-      const post = api.POST as unknown as (path: string, init: object) => ReturnType<typeof api.POST>;
-      await unwrap(post("/v1/cases/{case_id}/points/from-fact", { params: { path: { case_id: caseId } }, body: { fact_id: factId, question_id: question, side } }));
+      await unwrap(api.POST("/v1/cases/{case_id}/points/from-fact", { params: { path: { case_id: caseId } }, body: { fact_id: factId, question_id: question, side } }));
       onAdded(false);
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) return onAdded(true);

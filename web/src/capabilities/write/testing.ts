@@ -39,13 +39,14 @@ export function pointOut(over: Partial<Schemas["PointOut"]> = {}): Schemas["Poin
   return { id: "b1111111-1111-4111-8111-111111111111", side: "supports_claim", status: "suggested", origin: "ai", reason: null, dismissed_reason: null, flagged: false, version: 1, fact: pointFact(), ...over };
 }
 
-export function pointsBody(run: PackRun, over: Partial<Schemas["Points"]> & { unlinked?: Schemas["PointFact"][] } = {}): Schemas["Points"] {
+export function pointsBody(run: PackRun, over: Partial<Schemas["Points"]> = {}): Schemas["Points"] {
   const points = over.points ?? [pointOut()];
   return {
     sides: sides(run),
     points,
     live: points.filter((p) => p.status !== "dismissed"),
     unused: [pointFact({ id: FACT_2, page_id: PAGE_2, page_no: 214, value: "Iron deficiency on file" })],
+    unlinked: [],
     relevant: [],
     claims: [],
     comparisons: [],
@@ -85,6 +86,7 @@ export function opinionOut(over: Partial<Schemas["OpinionOut"]> = {}): Schemas["
 export function workspace(run: PackRun, over: Partial<Schemas["Workspace"]> = {}): Schemas["Workspace"] {
   return {
     question_id: Q1,
+    unlinked: [],
     chips: [chip(), chip({ fact_id: FACT_2, page_id: PAGE_2, page_no: 214, value: "Iron deficiency on file", quote_verbatim: "iron deficiency anaemia" })],
     guidance_on: "2024-05-15",
     guidance: [{ code: "g1", title: "Guidance one", source: "Source one", url: null, in_force_from: "2023-08-01", in_force_to: null }] as Schemas["WorkspaceGuidance"][],

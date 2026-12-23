@@ -46,6 +46,11 @@ function stepPath(
   return firstScreenInCase(step.screens, caseId);
 }
 
+/** A step is ticked only when its own count is complete; a step with nothing to count is never done. */
+export function stepFinished(counted: { done: number | null; total: number | null } | undefined): boolean {
+  return !!counted && counted.total !== null && counted.total > 0 && (counted.done ?? 0) >= counted.total;
+}
+
 /**
  * The case's steps as pills: done steps show a tick, the current step is marked. With `bar` this is the
  * single bar at the top of every case screen; without it, just the title and the pills.
@@ -136,7 +141,7 @@ export function CaseHeader({
           {steps.map((step, i) => {
             // A tick means the step is finished, never only that it comes before this one.
             const counted = progress?.[step.key];
-            const finished = !!counted && counted.total > 0 && counted.done >= counted.total;
+            const finished = stepFinished(counted);
             const state = i === currentIndex ? "current" : finished ? "done" : "todo";
             const to = bar ? stepPath(step, caseId) : null;
             const inner = (

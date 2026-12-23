@@ -10,7 +10,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { screenPath } from "../../foundation/lib/screens";
 import { BackLink, Button, ChoicePills, Checkbox, LoadError, Loading, Notice, PageRef, SectionIcon, TextField } from "../../foundation/ui";
-import { longDate, pdfBody, saveBlob, shortDate, tag, vocab, type Served } from "./data";
+import { longDate, pdfBody, saveBlob, shortDate, tag, vocab, } from "./data";
 import { PdfPicker, ServeFirst, TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
 import { w } from "./words";
 
@@ -38,7 +38,7 @@ function Meetings({ frame }: { frame: Frame }) {
   if (list.error) return <div className="av-page"><LoadError onRetry={list.reload} /></div>;
   if (!list.data) return <div className="av-page"><Loading /></div>;
   const meeting = list.data.meetings[0];
-  if (!meeting && (list.data as Served).served === false) {
+  if (!meeting && list.data.served === false) {
     return (
       <TrialPage width="s22">
         <TrialTitle title={w("meeting.setup_title", { meeting: vocab(frame.pack, "expert_meeting") })} />
@@ -215,7 +215,7 @@ function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }
         </div>
         <ul className="av-trial-chips">
           {meeting.sign_by && <Deadline label={w("meeting.sign_by")} date={shortDate(meeting.sign_by, locale)} rule={meeting.sign_rule_phrase || meeting.sign_rule_ref} />}
-          {meeting.send_by && <Deadline label={w("meeting.send_by")} date={shortDate(meeting.send_by, locale)} rule={(meeting as { send_caption?: string }).send_caption /* until regenerated */ || meeting.send_rule_phrase || meeting.send_rule_ref} />}
+          {meeting.send_by && <Deadline label={w("meeting.send_by")} date={shortDate(meeting.send_by, locale)} rule={meeting.send_caption || meeting.send_rule_phrase || meeting.send_rule_ref} />}
         </ul>
       </div>
       {adding && <AddExpert path={path} onDone={() => { setAdding(false); people.reload(); }} onCancel={() => setAdding(false)} />}

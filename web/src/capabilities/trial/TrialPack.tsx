@@ -11,7 +11,7 @@ import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, Callout, LinkButton, LoadError, Loading, Notice, PageRef, SectionIcon, TextField } from "../../foundation/ui";
-import { longDate, num, partyWord, printBlob, saveBlob, tag, trialRef, vocab, type Served } from "./data";
+import { longDate, num, partyWord, printBlob, saveBlob, tag, trialRef, vocab, } from "./data";
 import { ServeFirst, TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
 import { forgetCopy, hasCopy, PIN_PATTERN, saveCopy } from "./offline";
 import { w, wn, type TrialKey } from "./words";
@@ -43,7 +43,7 @@ function Pack({ frame }: { frame: Frame }) {
   const caseLabel = preview.data?.case_label;
   const totalPages = preview.data?.total_pages ?? 0;
   const made = latest.data?.pack;
-  const served = (latest.data as (Schemas["LatestOut"] & Served) | undefined)?.served;
+  const served = latest.data?.served;
   return (
     <TrialPage width="s24">
       <div className="av-trial-head__text">

@@ -307,12 +307,11 @@ function EstimateCard({ caseId }: { caseId: string }) {
 
 type Entry = { hours: string; fee: string };
 
-type TimeWithWhole = Schemas["TimeOut"] & { whole_case_hours?: string | null; whole_case_fee?: string | null }; // until regenerated
 const WHOLE_CASE = "whole_case";
 
-function EstimateForm({ caseId, time }: { caseId: string; time: TimeWithWhole }) {
+function EstimateForm({ caseId, time }: { caseId: string; time: Schemas["TimeOut"] }) {
   const initial = (s: Schemas["StageTime"]): Entry => ({ hours: s.estimate_hours ?? "", fee: s.estimate_fee ?? "" });
-  const wholeOf = (t: TimeWithWhole): Entry => ({ hours: t.whole_case_hours ?? "", fee: t.whole_case_fee ?? "" });
+  const wholeOf = (t: Schemas["TimeOut"]): Entry => ({ hours: t.whole_case_hours ?? "", fee: t.whole_case_fee ?? "" });
   const [current, setCurrent] = useState(time);
   const [whole, setWhole] = useState<Entry>(() => wholeOf(time));
   const [entries, setEntries] = useState<Record<string, Entry>>(() => Object.fromEntries(time.stages.map((s) => [s.stage, initial(s)])));
@@ -339,7 +338,7 @@ function EstimateForm({ caseId, time }: { caseId: string; time: TimeWithWhole })
     if (estimates.length === 0) return;
     setSent(estimates.map((e) => e.stage));
     try {
-      const out: TimeWithWhole = await unwrap(api.POST("/v1/cases/{case_id}/time/estimates", { params: { path: { case_id: caseId } }, body: { estimates } }));
+      const out: Schemas["TimeOut"] = await unwrap(api.POST("/v1/cases/{case_id}/time/estimates", { params: { path: { case_id: caseId } }, body: { estimates } }));
       if (out.stages.length > 0) {
         setCurrent(out);
         setWhole(wholeOf(out));

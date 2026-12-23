@@ -158,8 +158,7 @@ export function FactCard(p: FactCardProps) {
       })}
       {fact.cites_correction && <p className="rd-read-by-you">{w("fact.read_by_you")}</p>}
       {recheck && <p className="rd-note">{w("fact.recheck")}</p>}
-      {/* until regenerated: the field is typed by hand */}
-      {fact.status === "suggested" && (fact as { unsure_words?: boolean }).unsure_words && <p className="rd-unsure">{w("fact.unsure")}</p>}
+      {fact.status === "suggested" && fact.unsure_words && <p className="rd-unsure">{w("fact.unsure")}</p>}
       {fact.flagged && (
         <p className="rd-cuts">
           <strong>{w("fact.in_points_against")}</strong>

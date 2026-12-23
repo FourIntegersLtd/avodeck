@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatDue, t } from "../../foundation/i18n";
 import { partyLine } from "../../foundation/lib/pack";
-import { carryOnPath, hasScreen, screenPath, type CarryOn } from "../../foundation/lib/screens";
+import { carryOnPath, hasScreen, screenPath } from "../../foundation/lib/screens";
 import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -146,7 +146,7 @@ function Row({ card, pack, locale }: { card: CaseCard; pack: CasePack | undefine
   const index = steps.findIndex((s) => s.key === card.stage);
   // A half-made case says so and opens where it was left.
   const draft = card.status === "draft";
-  const carryOn = (card as { carry_on?: CarryOn | null }).carry_on; // until regenerated
+  const carryOn = card.carry_on;
   return (
     <Link to={(draft && carryOnPath(carryOn, card.case_id)) || caseHref(card.case_id)} className="av-cases-row">
       <span className="av-cases-row__name">

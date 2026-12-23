@@ -57,6 +57,7 @@ export function caseItem(run: PackRun, over: Partial<Schemas["Case"]> = {}): Sch
     label: "Mrs A",
     organisation_id: PERSONAL_ORG,
     named_expert_id: PERSON_ID,
+    ever_served: false,
     jurisdiction: combo.jurisdiction.code,
     case_type: combo.case_type.code,
     specialty: combo.specialty.code,

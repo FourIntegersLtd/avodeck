@@ -92,4 +92,3 @@ export function trialRef(name: string, page: number, locale?: string | null): st
 export { saveBlob };
 
 /** Whether the report has been served, on the responses that say so. */
-export type Served = { served?: boolean }; // until regenerated

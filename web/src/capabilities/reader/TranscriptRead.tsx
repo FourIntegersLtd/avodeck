@@ -285,7 +285,7 @@ export function TranscriptRead() {
     try {
       const got = await unwrap(api.GET("/v1/cases/{case_id}/transcript/entries", { params: { path: { case_id: caseId }, query: { offset: 0, limit: readyWanted.current } } }));
       setReady(got.entries);
-      setWaiting((got as typeof got & { waiting_pages?: number[] }).waiting_pages ?? []); // until regenerated
+      setWaiting(got.waiting_pages ?? []);
     } catch {
       /* the wait words stay; the next look asks again */
     }

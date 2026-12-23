@@ -101,7 +101,7 @@ export function BundleReady() {
   if (found.error) return <div className="av-page"><LoadError onRetry={found.reload} /></div>;
   if (!found.data) return <div className="av-page"><Loading /></div>;
   const { missing } = found.data;
-  const s = found.data.summary as typeof found.data.summary & { unread_pages?: number[]; processing?: boolean }; // until regenerated
+  const s = found.data.summary;
   const locale = pack.locale;
   const num = (n: number) => formatNumber(n, locale);
   const base = `/cases/${caseId}/bundle`;

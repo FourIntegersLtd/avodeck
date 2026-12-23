@@ -4,7 +4,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useContext } from "react";
 import { useParams } from "react-router-dom";
-import { formatDue, t } from "../../foundation/i18n";
 import { saveBlob } from "../../foundation/lib/files";
 import { formatDay } from "../../foundation/i18n/dates";
 import { caseSubtitle, stepFor } from "../../foundation/lib/caseFrame";
@@ -62,11 +61,7 @@ export function Close() {
   const steps = pack.data.workflow_steps as Array<{ key: string; screens?: string[] }>;
 
   const typeName = packs.data?.find((p) => p.case_type.code === item.data?.case_type)?.case_type.name;
-  const caseLine = !typeName
-    ? caseSubtitle(item.data, pack.data)
-    : item.data.due_date
-      ? t("ui.case_bar.sub", { type: typeName, date: formatDue(item.data.due_date, locale) })
-      : typeName;
+  const caseLine = caseSubtitle(item.data, pack.data, typeName);
   // Not yet ready to close: the screen says what it is waiting for instead of asking for decisions.
   const waiting = status === "draft" || status === "processing" ? status : null;
   const party = partyWord(pack.data, item.data.instructing_party_type);

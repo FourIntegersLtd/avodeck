@@ -12,7 +12,7 @@ import { Button, ChoicePills, DictationBar, SectionIcon, LinkButton, LoadError, 
 import { ActionLink, KindBadge, QuestionTabs, ReasonDialog, versionTag, WithQuestion, type Chosen } from "./shared";
 import { w } from "./words";
 
-type Data = Schemas["Points"] & { unlinked?: Schemas["PointFact"][] /* until regenerated */ };
+type Data = Schemas["Points"];
 type Point = Schemas["PointOut"];
 const VERDICTS = ["supports", "contradicts", "not_addressed"] as const;
 const verdictLabel = (verdict: string) =>
@@ -129,11 +129,9 @@ function PointsView({ caseId, chosen, initial }: { caseId: string; chosen: Chose
   /** U-049: link a checked fact to the chosen question and place it on a side, then show it where it went. */
   const addFromFact = (fact: Schemas["PointFact"], questionTo: string, side: string) =>
     attempt(async () => {
-      // Cast until regenerated: POST /v1/cases/{case_id}/points/from-fact is not in the typed client yet.
-      const post = api.POST as unknown as (path: string, init: object) => Promise<{ data?: Point; response: Response }>;
-      const point = await unwrap(post("/v1/cases/{case_id}/points/from-fact", { params: { path: { case_id: caseId } }, body: { fact_id: fact.id, question_id: questionTo, side } }));
+      const point = await unwrap(api.POST("/v1/cases/{case_id}/points/from-fact", { params: { path: { case_id: caseId } }, body: { fact_id: fact.id, question_id: questionTo, side } }));
       setData((d) => {
-        const unlinked = d.unlinked?.filter((f) => f.id !== fact.id);
+        const unlinked = d.unlinked.filter((f) => f.id !== fact.id);
         return questionTo === questionId ? { ...d, unlinked, points: [...d.points, point], live: [...d.live, point] } : { ...d, unlinked };
       });
     });
@@ -256,12 +254,12 @@ function PointsView({ caseId, chosen, initial }: { caseId: string; chosen: Chose
         })}
       </div>
 
-      {(data.unlinked?.length ?? 0) > 0 && (
+      {data.unlinked.length > 0 && (
         <section className="av-card av-stack" aria-labelledby="unlinked-title">
           <h3 id="unlinked-title">{w("points.unlinked")}</h3>
           <p className="av-muted">{w("points.unlinked_hint")}</p>
           <ul className="av-write-list">
-            {data.unlinked!.map((fact) => (
+            {data.unlinked.map((fact) => (
               <UnlinkedFact key={fact.id} fact={fact} chosen={chosen} sides={data.sides} onAdd={addFromFact} />
             ))}
           </ul>

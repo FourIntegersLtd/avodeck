@@ -6,10 +6,10 @@ import { t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage } from "../../foundation/lib/errors";
-import { carryOnPath, screenPath, type CarryOn } from "../../foundation/lib/screens";
+import { carryOnPath, screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, StatusMark, stepLabel } from "../../foundation/ui";
+import { Button, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, StatusMark, stepLabel, stepFinished } from "../../foundation/ui";
 import { formatDay } from "../../foundation/i18n/dates";
 import { can, casePath, documentsOf, kindWord, recordsWithoutPages } from "./data";
 import { formatNumber } from "./format";
@@ -67,11 +67,11 @@ export function CaseHome() {
   const reader = (page: number) => screenPath("reader", { caseId, params: { page } });
   const addPapers = can(item, "case.upload") ? screenPath("add_papers", { caseId }) : null;
   // A case can be open with nothing numbered (every records file refused or unopenable): say so, never look finished.
-  const processing = (s as typeof s & { processing?: boolean }).processing; // until regenerated
+  const processing = s.processing;
   const nothingRead = s.pages === 0 && !processing && recordsWithoutPages(s, pack) === "unreadable";
 
   const steps = pack.workflow_steps as Array<{ key: string; screens?: string[] }>;
-  const stage = (item as { stage?: string | null }).stage;
+  const stage = item.stage;
   const currentIndex = steps.findIndex((x) => x.key === stage);
   const notes = Object.fromEntries((stepProgress.data?.steps ?? []).map((p) => [p.key, p]));
   const note = (key: string) => {
@@ -83,15 +83,10 @@ export function CaseHome() {
   const read = progress.data?.read ?? 0;
   const total = progress.data?.total ?? 0;
   // Where the work actually stands, decided by the server.
-  const carryOn = (item as typeof item & { carry_on?: CarryOn | null }).carry_on; // until regenerated
+  const carryOn = item.carry_on;
   const reading = !!carryOn?.screens.includes("reader");
   const nextPage = Math.min(read + 1, Math.max(total, 1));
   const resume = reading ? reader(nextPage) : carryOnPath(carryOn, caseId);
-  // Ticked only when the step's own count is complete, as the case header does.
-  const finished = (key: string) => {
-    const p = notes[key];
-    return !!p && p.total !== null && p.total > 0 && (p.done ?? 0) >= p.total;
-  };
   const questionsPath = screenPath("questions", { caseId });
   const deleteCasePath = can(item, "case.delete_now") ? screenPath("close", { caseId }) : null; // the close screen asks, and the server decides
 
@@ -175,7 +170,7 @@ export function CaseHome() {
           <ol className="pl-home__steps" aria-label={w("home.steps")}>
             {steps.map((st, i) => (
               <li key={st.key} className="pl-home__step" aria-current={i === currentIndex ? "step" : undefined}>
-                {finished(st.key) ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true" />}
+                {stepFinished(notes[st.key]) ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true" />}
                 <span>{stepLabel(st.key)}</span>
                 <span className="av-mono pl-file__meta">{note(st.key)}</span>
               </li>

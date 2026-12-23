@@ -3,7 +3,7 @@
 import { hasMessage, t } from "../../foundation/i18n";
 import { formatDay } from "../../foundation/i18n/dates";
 import { needsYouIcon } from "../../foundation/lib/needsYouIcons";
-import { carryOnPath, screenPath, type CarryOn } from "../../foundation/lib/screens";
+import { carryOnPath, screenPath } from "../../foundation/lib/screens";
 import { useSession } from "../../foundation/lib/session";
 import type { Schemas } from "../../foundation/platform-client";
 import { IconTile, LinkButton } from "../../foundation/ui";
@@ -17,7 +17,7 @@ interface Entry {
   needs: Item[];
 }
 
-const isLate = (card: CaseCard | undefined) => Boolean((card as { late?: boolean } | undefined)?.late); // until regenerated
+const isLate = (card: CaseCard | undefined) => Boolean(card?.late);
 
 /** One entry per case (a row with no case stands alone), late reports first, then the server's ranking. */
 export function needsByCase(items: Item[], cases: CaseCard[]): Entry[] {
@@ -59,7 +59,7 @@ function Card({ entry: { card, late, needs }, first }: { entry: Entry; first: bo
   const [next, ...others] = needs;
   const main = next ? describe(next, card) : null;
   const icon = next ? needsYouIcon(next.kind, Boolean(next.due_at)) : ({ glyph: "clock", tone: "amber" } as const);
-  const carryOn = (card as { carry_on?: CarryOn | null } | undefined)?.carry_on; // until regenerated
+  const carryOn = card?.carry_on;
   const target = main ? main.target : card ? { to: carryOnPath(carryOn, card.case_id) ?? caseHref(card.case_id), text: t("today.carry_on") } : null;
   return (
     <li className="av-needs__item av-hairline-row">

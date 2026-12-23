@@ -73,8 +73,7 @@ export function TimelineInspector({
   const chips = current.question_ids.flatMap((id) => (numbers?.[id] === undefined ? [] : [{ id, n: numbers[id]! }]));
   const { show } = useHighlight();
   const linked = current.question_ids.length;
-  // until regenerated
-  const namedBy = ((current as Event & { named_by_question_ids?: string[] }).named_by_question_ids ?? []).flatMap((id) => (numbers?.[id] === undefined ? [] : [numbers[id]!]));
+  const namedBy = (current.named_by_question_ids ?? []).flatMap((id) => (numbers?.[id] === undefined ? [] : [numbers[id]!]));
   const dated = !!axisIso(current);
   const mark = dateMark([current]);
 

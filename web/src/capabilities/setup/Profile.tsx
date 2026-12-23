@@ -72,8 +72,6 @@ const getDeclaration = (jurisdiction: string | undefined) =>
     params: { query: jurisdiction ? { jurisdiction } : {} },
   });
 
-// until regenerated
-type Profession = { code: string; registration_bodies: string[] };
 
 export function Profile() {
   const found = useResource(async () => {
@@ -373,7 +371,7 @@ function AboutYou({
   const [refusal, setRefusal] = useState<Record<string, string>>({});
   const locale = useSession().me.person.locale || DEFAULT_LOCALE;
   const professions =
-    (initial.data as { professions?: Profession[] }).professions ?? [];
+    initial.data.professions ?? [];
   const [saved, setSaved] = useState(initial);
   const [form, setForm] = useState(initial.data);
   const [editing, setEditing] = useState(!done);

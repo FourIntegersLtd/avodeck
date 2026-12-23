@@ -46,7 +46,7 @@ import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
 import { useWriteClips } from "./useWriteClips";
 import { w } from "./words";
 
-type Workspace = Schemas["Workspace"] & { unlinked?: Schemas["Chip"][] /* until regenerated */ };
+type Workspace = Schemas["Workspace"];
 type OpinionOut = Schemas["OpinionOut"];
 type Citation = Schemas["Citation"];
 type Fields = {
@@ -595,11 +595,11 @@ function Editor({
               </button>
             ))}
           </section>
-          {(space.unlinked?.length ?? 0) > 0 && (
+          {space.unlinked.length > 0 && (
             <section className="av-card av-stack" aria-labelledby="unlinked-title" data-chips>
               <h3 id="unlinked-title">{w("opinion.unlinked")}</h3>
               <ul className="av-write-list">
-                {onPage(space.unlinked!).map((f) => (
+                {onPage(space.unlinked).map((f) => (
                   <li key={f.fact_id} className="av-write-item av-stack">
                     <div className="av-write-item__head">
                       <span>{f.value}</span>

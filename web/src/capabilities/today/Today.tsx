@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { formatWeekdayDate, hourIn, t } from "../../foundation/i18n";
 import { safeLocale } from "../../foundation/i18n/dates";
-import { carryOnPath, hasScreen, screenPath, type CarryOn } from "../../foundation/lib/screens";
+import { carryOnPath, hasScreen, screenPath } from "../../foundation/lib/screens";
 import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -60,7 +60,7 @@ function Calm({ data, timezone, locale }: { data: Schemas["Today"]; timezone: st
   const hasNeeds = needs.length > 0;
   const packs = usePacks(data.cases);
   // Where they were last working; failing that, the case that needs them most.
-  const lastId = (data as { last_case_id?: string | null }).last_case_id; // until regenerated
+  const lastId = data.last_case_id;
   const pick = data.cases.find((c) => c.case_id === lastId) ?? needs[0]?.card ?? data.cases[0];
   const cases = screenPath("cases") ?? "/cases";
   return (
@@ -83,7 +83,7 @@ function Calm({ data, timezone, locale }: { data: Schemas["Today"]; timezone: st
                 {pick.stage && <span className="av-muted"> {stepLabel(pick.stage)}</span>}
               </p>
             </div>
-            <LinkButton to={carryOnPath((pick as { carry_on?: CarryOn | null }).carry_on /* until regenerated */, pick.case_id) ?? caseHref(pick.case_id)} variant="secondary">
+            <LinkButton to={carryOnPath(pick.carry_on, pick.case_id) ?? caseHref(pick.case_id)} variant="secondary">
               {t("today.pickup.open")}
             </LinkButton>
           </section>

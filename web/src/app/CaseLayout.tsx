@@ -18,7 +18,7 @@ import { WhereYouAre } from "./WhereYouAre";
 /** Where a bare case address opens: the case's home when a slice registers one, else the first registered screen
  * inside the case of the step the case is at. */
 export function caseHome(frame: Pick<CaseFrame, "item" | "pack">): string | null {
-  const stage = (frame.item as { stage?: string | null }).stage;
+  const stage = frame.item.stage;
   const steps = frame.pack.workflow_steps as Array<{ key: string; screens?: string[] }>;
   return firstScreenInCase(["case_home"], frame.item.id) ?? firstScreenInCase(steps.find((s) => s.key === stage)?.screens, frame.item.id);
 }
@@ -92,8 +92,7 @@ export function CaseLayout() {
         steps={pack.workflow_steps as Array<{ key: string; screens?: string[] }>}
         current={stepFor(pack, screenKey)}
         screen={screenKey}
-        // `ever_served` is not in the generated client until regenerated.
-        served={(item as { ever_served?: boolean }).ever_served}
+        served={item.ever_served}
         hidden={issuesOn || screenKey === "issues" ? [] : ["issues"]}
         title={
           <h1 className="av-case-bar__title">
