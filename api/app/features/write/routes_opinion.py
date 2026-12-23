@@ -29,7 +29,17 @@ from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
-from app.features.write.common import Crypto, View, Write, case_pack, citable, hold_facts, invalid, not_found, require_question
+from app.features.write.common import (
+    Crypto,
+    View,
+    Write,
+    case_pack,
+    citable,
+    hold_facts,
+    invalid,
+    not_found,
+    require_question,
+)
 from app.features.write.lint_regex import lint, sentences, without_clip_lines
 from app.features.write.lint_store import (
     BODY,

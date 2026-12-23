@@ -258,9 +258,7 @@ async def _place(
     return await _answer(conn, response, case_id, row[0])
 
 
-async def _take_up(
-    conn: DbConn, response: Response, case_id: uuid.UUID, point: dict[str, Any], side: str
-) -> PointOut:
+async def _take_up(conn: DbConn, response: Response, case_id: uuid.UUID, point: dict[str, Any], side: str) -> PointOut:
     """A point already on the question but not accepted (suggested, dismissed or stale): accept it on this side."""
     await conn.execute("update app.points set status = 'accepted', side = %s where id = %s", (side, point["id"]))
     for action in ["point.moved"] * (side != point["side"]) + ["point.accepted"]:
@@ -305,7 +303,8 @@ async def point_from_fact(
         await services.current().confirmer.confirm(conn, case_id, fact.id, adding.question_id)
         had = await _rows(
             conn,
-            "select id, side, status from app.points where case_id = %s and question_id = %s and fact_id = %s for update",
+            "select id, side, status from app.points where case_id = %s and question_id = %s and fact_id = %s"
+            " for update",
             (case_id, adding.question_id, fact.id),
         )
         if had and had[0]["status"] != "accepted":
@@ -334,7 +333,9 @@ async def change_point(
 ) -> PointOut:
     """Move a point to another side, accept it (its fact must be checked), or remove it with a reason."""
     if change.status == "accepted":  # the fact is locked before the point: the order an undo takes them in
-        for row in await _rows(conn, "select fact_id from app.points where case_id = %s and id = %s", (case_id, point_id)):
+        for row in await _rows(
+            conn, "select fact_id from app.points where case_id = %s and id = %s", (case_id, point_id)
+        ):
             await hold_facts(conn, case_id, [row["fact_id"]])
     found = await _rows(conn, "select * from app.points where case_id = %s and id = %s for update", (case_id, point_id))
     if not found:

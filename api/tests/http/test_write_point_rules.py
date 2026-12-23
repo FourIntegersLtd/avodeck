@@ -97,9 +97,7 @@ async def test_only_an_accepted_point_goes_stale(
         assert point(admin, world)[1] == status
 
 
-async def while_being_undone(
-    admin: psycopg.Connection, fact: uuid.UUID, send: Callable[[], Awaitable[Any]]
-) -> Any:
+async def while_being_undone(admin: psycopg.Connection, fact: uuid.UUID, send: Callable[[], Awaitable[Any]]) -> Any:
     """Send the request while an undo of the fact's check is made but not yet committed."""
     with admin.transaction():
         set_fact(admin, fact, "suggested")
