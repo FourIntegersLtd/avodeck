@@ -707,7 +707,52 @@ def _flag(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> Non
     )
 
 
-@pytest.mark.parametrize("rely", [_cite_in_opinion, _make_point, _flag])
+def _cite_in_written(admin: psycopg.Connection, sql: str, params: tuple[Any, ...], fact_id: str) -> None:
+    """A row whose `citation_refs` names the fact. Replica mode skips the guards and keys of the served report
+    these rows hang from, which this test is not about."""
+    with admin.transaction():
+        admin.execute("set local session_replication_role = replica")
+        admin.execute(sql, (*params, fact_id))
+
+
+_REFS = "jsonb_build_array(jsonb_build_object('fact_id', %s::text))"
+
+
+def _cite_in_report_section(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> None:
+    _cite_in_written(
+        admin,
+        "insert into app.report_section_texts (case_id, section, body, citation_refs)"
+        f" values (%s, 'history', %s, {_REFS})",
+        (world["case"], b"sealed"),
+        fact_id,
+    )
+
+
+def _cite_in_written_answer(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> None:
+    _cite_in_written(
+        admin,
+        "insert into app.written_questions (case_id, round_id, number, text_verbatim, citation_refs)"
+        f" values (%s, %s, 1, %s, {_REFS})",
+        (world["case"], uuid.uuid4(), b"sealed"),
+        fact_id,
+    )
+
+
+def _cite_in_report_change(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> None:
+    _cite_in_written(
+        admin,
+        "insert into app.report_changes (case_id, served_version_id, kind, paragraph_id, old_text, new_text,"
+        f" reason, citation_refs) values (%s, %s, 'correction', %s, %s, %s, %s, {_REFS})",
+        (world["case"], uuid.uuid4(), uuid.uuid4(), b"sealed", b"sealed", b"sealed"),
+        fact_id,
+    )
+
+
+# A `stale` point also holds the check: since slice E's 05xx change only an accepted point goes stale.
+@pytest.mark.parametrize(
+    "rely",
+    [_cite_in_opinion, _make_point, _flag, _cite_in_report_section, _cite_in_written_answer, _cite_in_report_change],
+)
 async def test_a_fact_that_something_rests_on_keeps_its_check(
     admin: psycopg.Connection, world: dict[str, Any], rely: Any
 ) -> None:
