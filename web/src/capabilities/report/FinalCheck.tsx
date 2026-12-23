@@ -3,7 +3,7 @@
 // place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
 // spot-check behind one link; and, once nothing fails, signing.
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
@@ -98,13 +98,18 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   };
 
   // "Check my report" on Your report arrives asking for a run, and a result older than the report is run again (N-024).
-  const asked = (useLocation().state as { run?: boolean } | null)?.run === true;
+  // The history entry then drops the request, so a reload or Back does not ask again (R4-05).
+  const location = useLocation();
+  const navigate = useNavigate();
+  const asked = (location.state as { run?: boolean } | null)?.run === true;
+  const mayBuild = useCaseFrame().item.allowed_actions.includes("report.build");
   const ran = useRef(false);
   const draft = report.data !== undefined && (report.data?.version?.status ?? "draft") === "draft";
-  const due = draft && found.data !== undefined && !!pack.data && (asked || (!!found.data && !found.data.current));
+  const due = mayBuild && draft && found.data !== undefined && !!pack.data && (asked || (!!found.data && !found.data.current));
   useEffect(() => {
     if (!due || ran.current) return;
     ran.current = true;
+    if (asked) navigate(location.pathname + location.search, { replace: true, state: null });
     void run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [due]);
