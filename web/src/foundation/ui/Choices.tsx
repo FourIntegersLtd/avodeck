@@ -16,7 +16,7 @@ interface ChoiceProps {
   options: ChoiceOption[];
 }
 
-const TICK = (
+export const TICK = (
   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
     <path d="M5 12.5l4.5 4.5L19 7.5" />
   </svg>
