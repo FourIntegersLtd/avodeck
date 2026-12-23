@@ -1665,7 +1665,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove Instructing Party
+         * @description Ends the row: the person stays in the history and is no longer sent anything.
+         */
+        delete: operations["remove_instructing_party_v1_cases__case_id__instructing_parties__ip_id__delete"];
         options?: never;
         head?: never;
         /** Update Instructing Party */
@@ -8794,6 +8798,11 @@ export interface components {
             replaces_id: string | null;
             /** Type Key */
             type_key: string;
+            /**
+             * Version
+             * @description Send as If-Match to change this person.
+             */
+            version: number;
         };
         /** InstructingPartyIn */
         InstructingPartyIn: {
@@ -19428,6 +19437,45 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InstructingParty"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    remove_instructing_party_v1_cases__case_id__instructing_parties__ip_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                ip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
