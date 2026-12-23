@@ -326,7 +326,7 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
           <UploadStatus upload={upload} stopLabel={sw("new_case.stop_file", { name: sending.name })} />
         </>
       )}
-      {kind === "letter" && added.letter.length > 0 && <p role="status">{t("setup.letter.reading")}</p>}
+      {kind === "letter" && added.letter.length > 0 && <p role="status">{sw("questions.warning.needs_name")}</p>}
       {kind === "records" && missing.records && (
         <p className="av-field__error" role="alert">
           {sw("new_case.need_records")}

@@ -361,7 +361,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 ### prefill_suggestions
 | Field | In plain words |
 |---|---|
-| field | Which case detail: instructing party's name, firm or type, the side they act for, due date, court track, a name on the other side, the name or date of birth of the person the case is about (the date of birth is found by code, never by the model) |
+| field | Which case detail: instructing party's name, firm or type, the side they act for, due date, court track, a name on the other side. Never who the case is about: the expert writes that |
 | value | The suggestion (kept encrypted): words from the letter, a pack key, or a date |
 | word_ids[] | Where in the letter it comes from, as proof |
 | status / decided_by / decided_at | Waiting, accepted or dismissed, by whom and when (decided once) |

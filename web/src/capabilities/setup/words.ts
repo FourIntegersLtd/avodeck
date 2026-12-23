@@ -42,6 +42,7 @@ const WORDS = {
   "new_case.need_name_or_file": "Add a name or a file first.",
   "new_case.remove_file": "Remove {{name}}",
   "new_case.stop_file": "Stop and remove {{name}}",
+  "questions.warning.needs_name": "We'll read the letter once the name of the person it is about is saved.",
   "details.read_title": "Here's what we read in the letter",
   "details.read_intro": "Check each line and change anything that is wrong. Nothing is saved until you choose \"Save case details\".",
   "details.from_letter": "From the letter.",

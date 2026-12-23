@@ -79,3 +79,10 @@ async def save_identity(
         " other_names = excluded.other_names, date_of_birth = excluded.date_of_birth",
         (case_id, sealed_name, sealed_other, sealed_dob),
     )
+
+
+async def name_recorded(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """The API's answer to whether the person the case is about is named, without reading who they are."""
+    cur = await conn.execute("select app.case_identity_recorded(%s)", (case_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])

@@ -29,7 +29,8 @@ from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.core.packs import MergedPack
 from app.features.setup.common import cell, invalid, library, not_found
-from app.features.setup.identity import read_date_of_birth, save_identity
+from app.features.setup.identity import name_recorded, read_date_of_birth, save_identity
+from app.features.setup.jobs import latest_letter
 from app.features.setup.router import router
 
 CaseRole = Literal["co_expert", "supervisor", "assistant", "viewer"]
@@ -826,8 +827,12 @@ async def save_subject_identity(
         born = read_date_of_birth(body.date_of_birth, await _pack(request, conn, case_id))
         if born is None:
             raise invalid("date_of_birth")
+    waiting = not await name_recorded(conn, case_id)
     await save_identity(conn, crypto, case_id, name=name, other_names=others, date_of_birth=born)
     await audit.record(conn, action="subject.identity_set", target=f"case:{case_id}", case_id=case_id)
+    if waiting and await latest_letter(conn, case_id):  # a letter added before the name was held back (rule 7)
+        await registry.enqueue(conn, case_id, "extract_questions")
+        await registry.enqueue(conn, case_id, "prefill_case")
     return Response(status_code=204)
 
 

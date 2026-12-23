@@ -30,6 +30,8 @@ The expert sets up their profile once, then for each case enters the details, de
 ## Worker jobs: `extract_questions`, `prefill_case`
 `extract_questions`: OCR the letter of instruction (T-07a kit) → `pii.strip` → **T-06** → exact-substring check → `questions` and `assumptions` rows with status `suggested`. Queued by `POST /instructions` when a document is attached.
 
+No letter is read (T-06 or T-04) until the person the case is about is named; saving the name queues both (R4-11, rule 7).
+
 `prefill_case` (chunk B): OCR the latest letter → `pii.strip` → **T-04** → checks (a name is exactly the cited words; a key is one of the pack's; a due date is written out in the cited words, read with the pack's date order and language) → `prefill_suggestions` (encrypted) waiting for the expert. Accepting only records the choice; the case changes when the expert saves the screen 04 form.
 
 ## AI tasks (architecture 6.3)

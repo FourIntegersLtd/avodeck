@@ -28,7 +28,7 @@ import {
 } from "../../foundation/ui";
 import { editChanges, InstructingPeople, type PersonEdit } from "./InstructingPeople";
 import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, useRefused, withEtag, type Option } from "./shared";
-import { writtenDate, splitDate } from "./born";
+import { splitDate } from "./born";
 import { dateExample, SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
 
@@ -166,8 +166,6 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   const suggestions = prefill.data?.suggestions ?? [];
   const suggested = (field: string) => suggestions.find((s) => s.field === field)?.value;
   const allSuggested = (field: string) => suggestions.filter((s) => s.field === field).map((s) => s.value);
-  const born = suggested("subject_date_of_birth");
-  const letterBorn = born ? writtenDate(born, pack.date_order) : "";
   const current = instructing.data?.current ?? [];
   const showPerson = adding || (Boolean(instructing.data) && current.length === 0);
   const otherSide = (parties.data ?? []).filter((p) => p.role_key === "other_side");
@@ -192,21 +190,13 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers; `suggested` reads that answer
   }, [prefill.data]);
 
-  // The other side and who the case is about are filled once it is known what is already recorded.
+  // The other side is filled once it is known who is already recorded.
   useEffect(() => {
     if (!parties.data || touched.current.has("others")) return;
     const names = allSuggested("other_side_name").filter((n) => !otherSide.some((p) => same(p.name, n)));
     if (names.length) setOthers((o) => (o.some((v) => v.trim()) ? o : names));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers
   }, [prefill.data, parties.data]);
-  useEffect(() => {
-    if (!subject.data || touched.current.has("identity")) return;
-    const name = subject.data.identity_recorded ? "" : (suggested("subject_name") ?? "");
-    const dob = subject.data.date_of_birth_recorded ? "" : letterBorn;
-    setIdentity((i) => ({ ...i, name: i.name || name, born: i.born || dob }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers
-  }, [prefill.data, subject.data]);
-
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     touched.current.add(key);
     setForm((f) => ({ ...f, [key]: value }));
@@ -240,8 +230,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     }
     if (editing && !editing.name.trim()) found["edit.name"] = sw("details.need_their_name");
     if (editing && !editing.firm.trim()) found["edit.firm"] = sw("details.need_firm");
-    // A date of birth only the letter put there is not the expert's typing: it never holds up the save.
-    const typedBorn = identity.born.trim() !== letterBorn && identity.born.trim() !== "";
+    const typedBorn = identity.born.trim() !== "";
     if ((identity.other_names.trim() || typedBorn) && !identity.name.trim())
       found["identity.name"] = sw("details.need_their_name");
     if (typedBorn && splitDate(identity.born.trim(), pack.date_order).year.length !== 4)
@@ -260,10 +249,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       instructing_party_name: showPerson ? person.name.trim() : "",
       instructing_party_type: showPerson && person.name.trim() ? typeKey : "",
     };
-    const named = identity.name.trim();
     kept.instructing_party_firm = showPerson && person.name.trim() ? person.firm.trim() : "";
-    kept.subject_name = named;
-    kept.subject_date_of_birth = named ? (identity.born.trim() === letterBorn ? (born ?? "") : identity.born.trim()) : "";
     const against = [...others, ...otherSide.map((p) => p.name)];
     for (const s of suggestions) {
       // Each name on the other side is its own suggestion; one the expert took out is dismissed.
@@ -358,6 +344,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         );
         sent.current.identity = who;
         setIdentitySaved({ dob: identity.born.trim() !== "", fresh: true });
+        prefill.reload(); // the name may have just started the reading of a letter
       }
       part = "decision";
       await decide();
@@ -442,7 +429,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         <h1>{t("setup.details.title")}</h1>
         <p className="av-muted av-setup-lead">{t("setup.details.intro")}</p>
       </div>
-      <Letter caseId={caseId} />
+      <Letter caseId={caseId} named={identitySaved !== null || subject.data?.identity_recorded !== false} />
       <SamePerson caseId={caseId} jurisdiction={saved.data.jurisdiction} identifierName={typeof vocabulary.subject_identifier === "string" ? vocabulary.subject_identifier : undefined} />
       <div ref={area}>
       <form
@@ -610,10 +597,6 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           subject={subject.data}
           dateOrder={pack.date_order}
           value={identity}
-          notes={{
-            name: fromLetter("subject_name", identity.name, (v) => v),
-            born: fromLetter("subject_date_of_birth", identity.born === letterBorn ? (born ?? "") : identity.born, () => letterBorn),
-          }}
           onChange={(v) => {
             touched.current.add("identity");
             setIdentity(v);
@@ -686,7 +669,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   );
 }
 
-function Letter({ caseId }: { caseId: string }) {
+function Letter({ caseId, named }: { caseId: string; named: boolean }) {
   // "Got a further letter?" on the questions screen lands here, not at the top of the page.
   const at = (useLocation().state as { at?: string } | null)?.at;
   useEffect(() => {
@@ -749,9 +732,9 @@ function Letter({ caseId }: { caseId: string }) {
         onChange={(e) => void add(e)}
       />
       <UploadStatus upload={upload} />
-      {reading && (
+      {(reading || (!named && letters.length > 0)) && (
         <Notice>
-          <p>{t("setup.letter.reading")}</p>
+          <p>{named ? t("setup.letter.reading") : sw("questions.warning.needs_name")}</p>
         </Notice>
       )}
       {error && (

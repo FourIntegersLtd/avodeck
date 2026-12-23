@@ -48,7 +48,6 @@ function BornBoxes({ order, value, hint, error, onChange }: { order: string; val
 
 export function SubjectIdentity({
   subject,
-  notes,
   dateOrder,
   value,
   onChange,
@@ -58,8 +57,6 @@ export function SubjectIdentity({
 }: {
   /** Whether a name and date of birth are already held; undefined until the server answers. */
   subject: Schemas["Subject"] | undefined;
-  /** "From the letter" beside a box the letter filled. */
-  notes: { name: string | undefined; born: string | undefined };
   /** The pack's date order, e.g. "DMY". */
   dateOrder: string;
   value: Identity;
@@ -85,7 +82,6 @@ export function SubjectIdentity({
           <TextField
             label={sw("identity.name")}
             name="subject_name"
-            {...(notes.name ? { hint: notes.name } : {})}
             autoComplete="off"
             {...(errors.name ? { error: errors.name } : {})}
             value={value.name}
@@ -102,7 +98,7 @@ export function SubjectIdentity({
           <BornBoxes
             order={dateOrder}
             value={value.born}
-            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: dateExample(dateOrder) })}${notes.born ? ` ${notes.born}` : ""}`}
+            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: dateExample(dateOrder) })}`}
             error={errors.born}
             onChange={(born) => onChange({ ...value, born })}
           />

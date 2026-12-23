@@ -253,10 +253,14 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
   );
 }
 
+/** The server holds a letter back until the person it is about is named (rule 7). */
+const NEEDS_NAME = "setup.questions.warning.needs_name";
+
 /** A letter not read yet holds the whole set back, whatever is confirmed so far. */
 function waitingFor(asked: Schemas["Questions"]): string | null {
   if (!asked.unread) return null;
   if (asked.reading) return sw("questions.wait_reading");
+  if (asked.warnings.includes(NEEDS_NAME)) return sw("questions.warning.needs_name");
   return asked.read_failed ? sw("questions.wait_failed") : sw("questions.wait_blocked");
 }
 

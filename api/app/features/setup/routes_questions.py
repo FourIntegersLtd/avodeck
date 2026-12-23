@@ -32,6 +32,7 @@ from app.core.jobs import registry
 from app.core.pdf import render_page, split_pages
 from app.features.setup import focus
 from app.features.setup.common import CODE, invalid, not_found
+from app.features.setup.identity import name_recorded
 from app.features.setup.jobs import read_document, scan_verdict
 from app.features.setup.letter import same_question, short_title
 from app.features.setup.notes import NoteDraft, NoteItem, NoteTopic, draft
@@ -238,7 +239,8 @@ async def list_questions(
     read_failed = (unread and not blocked and bool(latest and latest["failed"])) or await _issues_failed(
         conn, case_id, latest
     )
-    reading = unread and not read_failed and not blocked
+    needs_name = unread and not blocked and not await name_recorded(conn, case_id)
+    reading = unread and not read_failed and not blocked and not needs_name
     reopened = bool(latest and latest["reopened"] and not locked)
     warnings = []
     if blocked:
@@ -250,6 +252,8 @@ async def list_questions(
             if await _letter_was_read(conn, case_id)
             else "setup.questions.warning.read_failed"
         )
+    if needs_name:
+        warnings.append("setup.questions.warning.needs_name")
     if reopened:
         warnings.append("setup.questions.warning.reopened")
     if latest and latest["document_id"] is None and not locked:
