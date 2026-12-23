@@ -659,6 +659,18 @@ async def _page_limit(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S16", "page_limit")] if over else [])
 
 
+def _views_offered(pack: MergedPack, kind: str, *, outside: bool) -> set[str]:
+    """The view codes a question is asked for, by the writing screens' rule (slice E's `views_for`): none outside
+    the expert's expertise; once any question type names views, a type that names none is offered none."""
+    if outside:
+        return set()
+    every = {v["code"] for v in pack.opinion_views()}
+    types = pack.question_types()
+    if not any("opinion_views" in t for t in types):
+        return every
+    return every & set(next((t.get("opinion_views", []) for t in types if t["key"] == kind), []))
+
+
 async def _questions_answered(i: Inputs, r: Result) -> Result:
     """Counted by the writing screens' rule (`answered_count`); the places to fix are worked out from the text."""
     answered, total = await answered_count.get()(i.conn, i.crypto, i.case_id, i.pack)
@@ -668,7 +680,13 @@ async def _questions_answered(i: Inputs, r: Result) -> Result:
     opinion = {o.question_id: o for o in i.opinions}
     # a clip marker alone is not words
     wordless = [q for q in i.questions if q.id not in opinion or not _CLIP_LINE.sub("", opinion[q.id].body).strip()]
-    no_view = [q for q in i.questions if q.id in opinion and opinion[q.id].view is None]
+    no_view = [
+        q
+        for q in i.questions
+        if q.id in opinion
+        and (offered := _views_offered(i.pack, q.kind, outside=q.outside_expertise))
+        and opinion[q.id].view not in offered
+    ]
     return r.failing([fix("S15", q.id) for q in wordless or no_view or i.questions])
 
 
