@@ -101,10 +101,10 @@ def page_schema(pack: MergedPack) -> dict[str, Any]:
             "if": {"properties": {"kind": {"const": kind["key"]}}},
             "then": {
                 "properties": {
-                    # not closed here: the base shape below already is, and another kind's field (a letter
-                    # given a clinician's name) must not throw the whole page away. `checked_fields` drops it.
+                    # A narrowing only, not a second declaration: `fields` is declared and closed in the base
+                    # shape below, so another kind's field (a letter given a clinician's name) does not throw
+                    # the whole page away. `checked_fields` drops it.
                     "fields": {
-                        "type": "object",
                         "properties": {
                             name: {"type": _FIELD_TYPES.get(str(t), ["string", "null"]), "maxLength": _SPAN}
                             for name, t in kind.get("fields", {}).items()
