@@ -614,21 +614,23 @@ async def bounded[T](
     stop: Stop | None = None,
     *,
     label: Callable[[T], int | None] | None = None,
+    on_error: Callable[[Exception], None] | None = None,
 ) -> None:
-    """Run `work` on every item, at most `limit` at once; the first error stops the rest.
+    """Run `work` on every item, at most `limit` at once.
 
-    A pause (`ProcessingPaused`) is not cut short: no new item starts, items already running finish (their model
-    calls are already paid for), then the pause is raised.
+    After an error (a pause, `ProcessingPaused`, included) no new item starts, items already running finish
+    (their model calls are already paid for), then the first error is raised; `on_error` hears each as it
+    arrives. A cancellation, or a closed batch run (`BatchRunClosed`), cancels the running items at once.
 
     With `stop`, it is asked before each item starts: once it says yes, no new item starts, items
     already running finish, and the job pauses with reason `cancelled`.
 
     With `label` (the item's page number), the step being logged (`steplog`) is told how long each page
-    took and which page failed with what; the error itself still stops the rest.
+    took and which page failed with what.
     """
     gate = asyncio.Semaphore(limit)
     stopped = False
-    paused: ProcessingPaused | None = None
+    failed: Exception | None = None
     run = steplog.current() if label is not None else None
 
     async def run_one(item: T) -> None:
@@ -647,17 +649,23 @@ async def bounded[T](
         run.page_ok(label(item), (time.perf_counter() - started) * 1000)
 
     async def one(item: T) -> None:
-        nonlocal stopped, paused
+        nonlocal stopped, failed
         async with gate:
-            if paused is not None:
-                return
-            if stopped or (stop is not None and await stop()):
-                stopped = True
+            if failed is not None:
                 return
             try:
+                if stopped or (stop is not None and await stop()):
+                    stopped = True
+                    return
+                if failed is not None:  # another item failed while `stop` was being asked
+                    return
                 await run_one(item)
-            except ProcessingPaused as exc:
-                paused = paused or exc
+            except BatchRunClosed:
+                raise
+            except Exception as exc:
+                failed = failed or exc
+                if on_error is not None:
+                    on_error(exc)
 
     tasks = [asyncio.create_task(one(item)) for item in items]
     try:
@@ -667,8 +675,8 @@ async def bounded[T](
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
-    if paused is not None:
-        raise paused
+    if failed is not None:
+        raise failed
     if stopped:
         raise ProcessingPaused("cancelled")
 
@@ -1244,16 +1252,22 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     entry_floor = services.kit.settings.entry_coverage_floor
     batches = [waiting[i : i + size] for i in range(0, len(waiting), size)]
     done = 0
-    paused: ProcessingPaused | None = None  # the first pause any batch met: no call is started after it
+    # The first pause or error any batch met. No new call is asked for after it; calls already waiting for a slot
+    # or in back-off are still sent (after `cost_guard` the kit's re-check refuses them; after `service_busy` or
+    # `model_unavailable` they run their own retry schedule).
+    halted: Exception | None = None
+
+    def halt(error: Exception) -> None:
+        nonlocal halted
+        halted = halted or error
 
     async def ask(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
-        nonlocal paused
-        if paused is not None:
-            raise paused
+        if halted is not None:
+            raise halted
         try:
             return await _ask(*args, **kwargs)
         except ProcessingPaused as exc:
-            paused = exc
+            halt(exc)
             raise
 
     async def one_batch(batch: Sequence[tuple[uuid.UUID, int]]) -> None:
@@ -1267,7 +1281,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         async def load(item: tuple[uuid.UUID, int]) -> None:
             loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0], anchor=anchor)
 
-        await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope))
+        await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope), on_error=halt)
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
         answers: dict[int, Mapping[str, Any]] = {}
         asked = False
@@ -1339,13 +1353,14 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
 
             return await answer_group(group, ask_group, refused, answered)
 
-        unanswered: set[uuid.UUID] = set()  # pages a pause left without a complete answer: read again later
+        unanswered: set[uuid.UUID] = set()  # pages a pause or an error left without a complete answer: read again later
         if askable:
             asked = True
             answered: dict[int, Mapping[str, Any]] = {}
             try:
                 answers = await ask_pages(askable, answered)
-            except ProcessingPaused:
+            except Exception as exc:  # noqa: BLE001 - kept in `halted` and raised once the paid answers are stored
+                halt(exc)
                 answers = {
                     no: answered[no]
                     for page_id, no in askable
@@ -1412,7 +1427,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 try:
                     async with second_asks:
                         again_raw = await ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
-                except ProcessingPaused:
+                except Exception as exc:  # noqa: BLE001 - kept in `halted`, raised when the batch is done
+                    halt(exc)
                     return  # the second ask is still owed: the page is left to be read again
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
@@ -1480,11 +1496,12 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             done += 1
 
         # Pages with little to show are asked again alongside each other; their writes still go one at a time.
-        await bounded([item for item in batch if item[0] not in unanswered], finish_page, _width(CONCURRENCY))
+        still = [item for item in batch if item[0] not in unanswered]
+        await bounded(still, finish_page, _width(CONCURRENCY), on_error=halt)
         usage.log(ctx.job_id, ctx.case_id)
         await _report_batch(ctx, scope, done, len(waiting))
-        if paused is not None:
-            raise paused
+        if halted is not None:
+            raise halted
 
     second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
     writes = asyncio.Lock()
@@ -1496,7 +1513,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 anchor = await _latest_date_once_read(ctx, services, pack, who, [page_id for page_id, _ in waiting])
             else:
                 anchor = scope.date_anchor
-            await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
+            await bounded(
+                batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope), on_error=halt
+            )
     except BatchRunClosed:
         return 0
     if scope is None:
