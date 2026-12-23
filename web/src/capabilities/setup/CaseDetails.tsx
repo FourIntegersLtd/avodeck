@@ -104,6 +104,12 @@ interface Props {
 
 const NOBODY = { name: "", firm: "", email: "" };
 
+/** The suggested date of birth written in the pack's date order, which is how the server reads the box. */
+const bornShown = (iso: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(iso));
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 function DetailsView({ caseId, item, pack, place }: Props) {
   const path = { params: { path: { case_id: caseId } } };
   const locale = useSession().me?.person.locale ?? pack.locale;
@@ -135,10 +141,17 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     () => unwrap(api.GET("/v1/cases/{case_id}/prefill", { params: { ...path.params, query: { open: true } } })),
     [caseId],
   );
+  const subject = useResource(
+    () => unwrap(api.GET("/v1/cases/{case_id}/subject", path)),
+    ["subject", caseId],
+  );
   const reading = prefill.data?.reading ?? false;
   useOnCaseChange(reading ? caseId : null, prefill.reload);
   const suggestions = prefill.data?.suggestions ?? [];
   const suggested = (field: string) => suggestions.find((s) => s.field === field)?.value;
+  const allSuggested = (field: string) => suggestions.filter((s) => s.field === field).map((s) => s.value);
+  const born = suggested("subject_date_of_birth");
+  const letterBorn = born ? bornShown(born, pack.locale) : "";
   const current = instructing.data?.current ?? [];
   const showPerson = adding || (Boolean(instructing.data) && current.length === 0);
   const otherSide = (parties.data ?? []).filter((p) => p.role_key === "other_side");
@@ -158,8 +171,25 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     if (name && free("name")) setPerson((p) => (p.name ? p : { ...p, name }));
     const type = suggested("instructing_party_type");
     if (type && free("type")) setTypeKey(type);
+    const firm = suggested("instructing_party_firm");
+    if (firm && free("firm")) setPerson((p) => (p.firm ? p : { ...p, firm }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers; `suggested` reads that answer
   }, [prefill.data]);
+
+  // The other side and who the case is about are filled once it is known what is already recorded.
+  useEffect(() => {
+    if (!parties.data || touched.current.has("others")) return;
+    const names = allSuggested("other_side_name").filter((n) => !otherSide.some((p) => same(p.name, n)));
+    if (names.length) setOthers((o) => (o.some((v) => v.trim()) ? o : names));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers
+  }, [prefill.data, parties.data]);
+  useEffect(() => {
+    if (!subject.data || touched.current.has("identity")) return;
+    const name = subject.data.identity_recorded ? "" : (suggested("subject_name") ?? "");
+    const dob = subject.data.date_of_birth_recorded ? "" : letterBorn;
+    setIdentity((i) => ({ ...i, name: i.name || name, born: i.born || dob }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers
+  }, [prefill.data, subject.data]);
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     touched.current.add(key);
@@ -194,7 +224,9 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     }
     if (editing && !editing.name.trim()) found["edit.name"] = sw("details.need_their_name");
     if (editing && !editing.firm.trim()) found["edit.firm"] = sw("details.need_firm");
-    if ((identity.other_names.trim() || identity.born.trim()) && !identity.name.trim())
+    // A date of birth only the letter put there is not the expert's typing: it never holds up the save.
+    const typedBorn = identity.born.trim() !== letterBorn && identity.born.trim() !== "";
+    if ((identity.other_names.trim() || typedBorn) && !identity.name.trim())
       found["identity.name"] = sw("details.need_their_name");
     if (oral.text.trim() && !oral.on) found["oral.received_on"] = sw("details.need_date");
     if (oral.on && !oral.text.trim()) found["oral.text"] = sw("details.need_told");
@@ -203,15 +235,29 @@ function DetailsView({ caseId, item, pack, place }: Props) {
 
   /** Records what the expert did with each suggestion, now that the value is saved. */
   const decide = async () => {
-    const kept: Record<string, string> = {
+    const kept: Partial<Record<string, string>> = {
       due_date: form.due_date,
       party_role: form.party_role ?? "",
       court_track: form.court_track ?? "",
       instructing_party_name: showPerson ? person.name.trim() : "",
       instructing_party_type: showPerson && person.name.trim() ? typeKey : "",
     };
+    const named = identity.name.trim();
+    kept.instructing_party_firm = showPerson && person.name.trim() ? person.firm.trim() : "";
+    kept.subject_name = named;
+    kept.subject_date_of_birth = named ? (identity.born.trim() === letterBorn ? (born ?? "") : identity.born.trim()) : "";
+    const against = [...others, ...otherSide.map((p) => p.name)];
     for (const s of suggestions) {
-      const value = kept[s.field];
+      // Each name on the other side is its own suggestion; one the expert took out is dismissed.
+      const value =
+        // The client types do not list the newer fields yet.
+        (s.field as string) === "other_side_name"
+          ? against.some((n) => same(n, s.value))
+            ? s.value
+            : touched.current.has("others")
+              ? "removed"
+              : ""
+          : kept[s.field];
       if (!value || sent.current.decided.has(s.id)) continue;
       await unwrap(
         api.PATCH("/v1/cases/{case_id}/prefill/{suggestion_id}", {
@@ -241,7 +287,6 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         setSaved(next);
       }
       setStale(null);
-      await decide();
       part = "edit";
       if (editing) {
         const changes = editChanges(editing);
@@ -296,6 +341,8 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         sent.current.identity = who;
         setIdentitySaved({ dob: identity.born.trim() !== "", fresh: true });
       }
+      part = "decision";
+      await decide();
       part = "oral";
       const told = JSON.stringify(oral);
       if (oral.text.trim() && told !== sent.current.oral) {
@@ -331,6 +378,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       }
       const invalid: Record<string, string> = {
         case: "setup.case.invalid",
+        decision: "setup.case.invalid",
         edit: "setup.instructed.invalid",
         instructing: "setup.instructed.invalid",
         party: "setup.case.invalid",
@@ -465,6 +513,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
               <TextField
                 label={t("setup.instructed.firm")}
                 name="instructing_firm"
+                {...hint(fromLetter("instructing_party_firm", person.firm, (v) => v))}
                 {...bad("instructing.firm")}
                 value={person.firm}
                 onChange={typePerson("firm")}
@@ -505,11 +554,20 @@ function DetailsView({ caseId, item, pack, place }: Props) {
                     ? String(vocabulary.other_side_prompt ?? "")
                     : t("setup.new_case.row_n", { label: String(vocabulary.other_side_prompt ?? ""), n: i + 1 })
                 }
-                {...hint(i === 0 && vocabulary.other_side_example ? String(vocabulary.other_side_example) : undefined)}
+                {...hint(
+                  allSuggested("other_side_name").includes(name)
+                    ? sw("details.from_letter")
+                    : i === 0 && vocabulary.other_side_example
+                      ? String(vocabulary.other_side_example)
+                      : undefined,
+                )}
                 {...(i === 0 ? bad("party.name") : {})}
                 name={`against_${i}`}
                 value={name}
-                onChange={(e) => setOthers(others.map((v, j) => (j === i ? e.target.value : v)))}
+                onChange={(e) => {
+                  touched.current.add("others");
+                  setOthers(others.map((v, j) => (j === i ? e.target.value : v)));
+                }}
               />
             ))}
             <div>
@@ -520,10 +578,15 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           </div>
         </Section>
         <SubjectIdentity
-          caseId={caseId}
+          subject={subject.data}
           locale={locale}
           value={identity}
+          notes={{
+            name: fromLetter("subject_name", identity.name, (v) => v),
+            born: fromLetter("subject_date_of_birth", identity.born === letterBorn ? (born ?? "") : identity.born, () => letterBorn),
+          }}
           onChange={(v) => {
+            touched.current.add("identity");
             setIdentity(v);
             setIdentitySaved((s) => (s ? { ...s, fresh: false } : s));
           }}

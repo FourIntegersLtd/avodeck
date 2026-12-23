@@ -3,8 +3,7 @@
 // saved. The boxes belong to the case details form, so what was typed stays on screen after its one save.
 import type { ReactNode } from "react";
 import { t } from "../../foundation/i18n";
-import { useResource } from "../../foundation/lib/useResource";
-import { api, unwrap } from "../../foundation/platform-client";
+import type { Schemas } from "../../foundation/platform-client";
 import { Notice, TextField } from "../../foundation/ui";
 import { Section } from "./shared";
 import { sw } from "./words";
@@ -20,7 +19,8 @@ const example = (locale: string) =>
   new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(1961, 2, 4));
 
 export function SubjectIdentity({
-  caseId,
+  subject,
+  notes,
   locale,
   value,
   onChange,
@@ -28,7 +28,10 @@ export function SubjectIdentity({
   errors,
   children,
 }: {
-  caseId: string;
+  /** Whether a name and date of birth are already held; undefined until the server answers. */
+  subject: Schemas["Subject"] | undefined;
+  /** "From the letter" beside a box the letter filled. */
+  notes: { name: string | undefined; born: string | undefined };
   locale: string;
   value: Identity;
   onChange: (value: Identity) => void;
@@ -37,16 +40,12 @@ export function SubjectIdentity({
   errors: { name: string | undefined; born: string | undefined };
   children?: ReactNode;
 }) {
-  const subject = useResource(
-    () => unwrap(api.GET("/v1/cases/{case_id}/subject", { params: { path: { case_id: caseId } } })),
-    ["subject", caseId],
-  );
-  const recorded = saved !== null || subject.data?.identity_recorded === true;
-  const dobRecorded = saved ? saved.dob : subject.data?.date_of_birth_recorded === true;
+  const recorded = saved !== null || subject?.identity_recorded === true;
+  const dobRecorded = saved ? saved.dob : subject?.date_of_birth_recorded === true;
   const edit = (key: keyof Identity) => (e: { target: { value: string } }) => onChange({ ...value, [key]: e.target.value });
   return (
     <>
-      {subject.data && (!recorded || !dobRecorded) && (
+      {subject && (!recorded || !dobRecorded) && (
         <Notice tone="warning">
           <p>{t(recorded ? "setup.subject_identity.banner_dob" : "setup.subject_identity.banner")}</p>
         </Notice>
@@ -57,6 +56,7 @@ export function SubjectIdentity({
           <TextField
             label={t("setup.subject_identity.name")}
             name="subject_name"
+            {...(notes.name ? { hint: notes.name } : {})}
             autoComplete="off"
             {...(errors.name ? { error: errors.name } : {})}
             value={value.name}
@@ -72,7 +72,7 @@ export function SubjectIdentity({
           />
           <TextField
             label={t("setup.subject_identity.date_of_birth")}
-            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: example(locale) })}`}
+            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: example(locale) })}${notes.born ? ` ${notes.born}` : ""}`}
             name="subject_date_of_birth"
             autoComplete="off"
             {...(errors.born ? { error: errors.born } : {})}

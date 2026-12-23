@@ -24,7 +24,17 @@ from app.features.setup.jobs import PREFILL_VALUE
 from app.features.setup.router import router
 from app.features.setup.routes_case import Crypto, EditSetup, ViewContent, conflict
 
-Field_ = Literal["instructing_party_name", "instructing_party_type", "party_role", "due_date", "court_track"]
+Field_ = Literal[
+    "instructing_party_name",
+    "instructing_party_type",
+    "party_role",
+    "due_date",
+    "court_track",
+    "instructing_party_firm",
+    "other_side_name",
+    "subject_name",
+    "subject_date_of_birth",
+]
 
 
 class PrefillStarted(BaseModel):

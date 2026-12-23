@@ -27,7 +27,18 @@ T06B_MAX_ISSUES = 20  # the most issues taken from one letter
 T06C_MAX_TERMS = 12  # the most words taken for one issue
 PARA_REF = {"type": ["string", "null"], "maxLength": 80}
 OTHER_SECTION = "other"
-PREFILL_FIELDS = ("instructing_party_name", "instructing_party_type", "party_role", "due_date", "court_track")
+# What the model may suggest (T-04), then what code adds: the date of birth is stripped before the call (rule 7).
+MODEL_PREFILL_FIELDS = (
+    "instructing_party_name",
+    "instructing_party_type",
+    "party_role",
+    "due_date",
+    "court_track",
+    "instructing_party_firm",
+    "other_side_name",
+    "subject_name",
+)
+PREFILL_FIELDS = (*MODEL_PREFILL_FIELDS, "subject_date_of_birth")
 
 
 @cache
@@ -123,7 +134,7 @@ def t04(pack: MergedPack) -> AiTask:
         "additionalProperties": False,
         "required": ["field", "value", "word_ids", "reason"],
         "properties": {
-            "field": {"type": "string", "enum": list(PREFILL_FIELDS)},
+            "field": {"type": "string", "enum": list(MODEL_PREFILL_FIELDS)},
             "value": {"type": "string", "minLength": 1, "maxLength": 300},
             "word_ids": WORD_IDS,
             "reason": REASON,

@@ -42,6 +42,7 @@ from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
 from app.features.setup import ai_tasks, focus
+from app.features.setup.identity import read_date_of_birth
 from app.features.setup.letter import Found, Letter, checked_items, own_label, short_title
 from app.features.setup.services import current
 
@@ -375,6 +376,7 @@ async def _next_number(conn: AsyncConnection, table: str, case_id: uuid.UUID) ->
 
 
 _PLACEHOLDER = re.compile(r"\[[A-Z][A-Z0-9_]*_\d+\]")
+_NAME_FIELDS = ("instructing_party_name", "instructing_party_firm", "other_side_name", "subject_name")
 
 
 def _labels(pack: MergedPack, field: str) -> dict[str, list[str]]:
@@ -414,7 +416,7 @@ def check_suggestion(letter: Letter, pack: MergedPack, item: Mapping[str, Any]) 
     the cited words must carry the pack's word for that key (rule 11). A due date must be written out.
     """
     field, value, word_ids = str(item["field"]), str(item["value"]), [str(w) for w in item["word_ids"]]
-    if field == "instructing_party_name":
+    if field in _NAME_FIELDS:
         if _PLACEHOLDER.search(value):
             return None
         found = letter.verify(value, word_ids)
@@ -446,6 +448,32 @@ def check_suggestion(letter: Letter, pack: MergedPack, item: Mapping[str, Any]) 
     if not any(_names_key(cited_atoms, provenance.atoms(label)) for label in labels):
         return None
     return word_ids, value
+
+
+def date_of_birth_suggestion(letter: Letter, pack: MergedPack) -> tuple[list[str], str] | None:
+    """The one date of birth the identifier strip finds in the letter, with the words it is written in.
+
+    The model never sees it (rule 7). Two different dates give nothing: the letter may name other people.
+    """
+    plain = " ".join(w.text for w in letter.words)
+    found: dict[date, list[str]] = {}
+    for span in pii.spans(plain, pack=pack):
+        if span.kind != "DATE_OF_BIRTH":
+            continue
+        born = read_date_of_birth(plain[span.start : span.end], pack)
+        if born is None:
+            continue
+        cited, start = [], 0
+        for word in letter.words:
+            end = start + len(word.text)
+            if start < span.end and end > span.start:
+                cited.append(word.id)
+            start = end + 1
+        found.setdefault(born, cited)
+    if len(found) != 1:
+        return None
+    [(born, cited)] = found.items()
+    return cited, born.isoformat()
 
 
 @registry.kind("prefill_case", interactive=True, changes_case=False)
@@ -483,6 +511,9 @@ async def prefill_case(ctx: JobContext) -> None:
         if checked is not None:
             kept.append((item, *checked))
     rejected = len(out["suggestions"]) - len(kept)
+    born = None if who.dates_of_birth else date_of_birth_suggestion(letter, pack)
+    if born is not None:
+        kept.append(({"field": "subject_date_of_birth"}, *born))
 
     async def save(conn: AsyncConnection) -> None:
         for item, cited, value in kept:
