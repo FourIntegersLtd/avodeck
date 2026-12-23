@@ -330,12 +330,23 @@ SMALL: dict[str, Any] = {
     "required": ["kind"],
     "properties": {"kind": {"type": ["string", "null"]}, "note": {"type": "string"}},
 }
-ASK = ModelRequest(
-    model_id="claude-sonnet-4-6", system="s", context={}, text="t", schema=SMALL, max_tokens=64, task_id="T-x"
-)
+# Over the limit of 16 union-typed parameters, so the flat form is needed.
+MANY = {f"p{i}": {"type": ["string", "null"]} for i in range(17)}
+OVER: dict[str, Any] = {**SMALL, "properties": {**SMALL["properties"], **MANY}}
 
 
-async def ask(refuse_strict: bool, **env: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def asking(schema: dict[str, Any]) -> ModelRequest:
+    return ModelRequest(
+        model_id="claude-sonnet-4-6", system="s", context={}, text="t", schema=schema, max_tokens=64, task_id="T-x"
+    )
+
+
+ASK = asking(OVER)
+
+
+async def ask(
+    refuse_strict: bool, schema: dict[str, Any] = OVER, **env: str
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     seen: list[dict[str, Any]] = []
 
     def handle(req: httpx2.Request) -> httpx2.Response:
@@ -350,24 +361,31 @@ async def ask(refuse_strict: bool, **env: str) -> tuple[dict[str, Any], list[dic
 
     settings = ai_settings(cell_env(AI_PRIMARY_PROVIDER="anthropic", ANTHROPIC_API_KEY="sk-ant-test-not-real", **env))
     client = LiveAnthropic(settings, "sk-ant-test-not-real", transport=httpx2.MockTransport(handle))
-    return (await client.invoke(ASK)).output, seen
+    return (await client.invoke(asking(schema))).output, seen
 
 
 async def test_off_the_request_is_today_s_and_the_answer_is_left_alone() -> None:
     output, seen = await ask(refuse_strict=False)
     assert output == {"kind": "", "note": ""}
-    assert seen[0]["tools"][0]["input_schema"] == strict_schema(SMALL)
+    assert seen[0]["tools"][0]["input_schema"] == strict_schema(OVER)
     assert seen[0]["tools"] == _params(ASK)["tools"]
 
 
 async def test_on_the_flat_schema_is_sent_and_the_answer_comes_back_in_the_task_s_shape() -> None:
     output, seen = await ask(refuse_strict=False, AI_STRICT_FLAT_NULLS="1")
-    assert seen[0]["tools"][0]["input_schema"] == strict_schema(SMALL, flat_nulls=True)
+    assert seen[0]["tools"][0]["input_schema"] == strict_schema(OVER, flat_nulls=True)
     assert seen[0]["system"] == _params(ASK)["system"] and seen[0]["messages"] == _params(ASK)["messages"]
     assert output == {"kind": None}
 
 
 async def test_on_a_refused_schema_still_falls_back_and_that_answer_is_not_mapped() -> None:
     output, seen = await ask(refuse_strict=True, AI_STRICT_FLAT_NULLS="1")
-    assert seen[1]["tools"][0]["input_schema"] == SMALL
+    assert seen[1]["tools"][0]["input_schema"] == OVER
     assert output == {"kind": "", "note": ""}
+
+
+async def test_on_a_schema_already_within_the_limits_is_sent_and_read_as_with_the_setting_off() -> None:
+    off_output, off = await ask(refuse_strict=False, schema=SMALL)
+    on_output, on = await ask(refuse_strict=False, schema=SMALL, AI_STRICT_FLAT_NULLS="1")
+    assert on == off
+    assert on_output == off_output == {"kind": "", "note": ""}

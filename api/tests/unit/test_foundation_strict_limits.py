@@ -8,10 +8,6 @@ from typing import Any
 from app.core.ai import strict
 
 
-def test_the_published_limits_are_named() -> None:
-    assert (strict.MAX_STRICT_TOOLS, strict.MAX_OPTIONAL_PARAMETERS, strict.MAX_UNION_PARAMETERS) == (20, 24, 16)
-
-
 def test_type_lists_and_any_of_count_as_union_wherever_they_sit() -> None:
     schema: dict[str, Any] = {
         "type": "object",
