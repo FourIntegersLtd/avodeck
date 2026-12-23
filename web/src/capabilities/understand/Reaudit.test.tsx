@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { http, json, server } from "../../test/api";
-import { consultation, event, FACT_1, inCase, overview, questions, timeline } from "./testing";
+import { consultation, event, EXPERT_ACTIONS, FACT_1, inCase, overview, questions, timeline } from "./testing";
 
 function serve(body = timeline()) {
   const seen: URL[] = [];
@@ -80,5 +80,31 @@ describe("N-022 the timeline agrees with itself", () => {
     await user.click(await screen.findByRole("button", { name: /^Question/ }));
     const rows = await screen.findAllByRole("menuitemcheckbox", { name: /^Q\d/ });
     expect(rows.map((r) => r.textContent)).toEqual(["Q1", "Q2"]);
+  });
+});
+
+describe("N-047 the timeline on a case with no records", () => {
+  const empty = () =>
+    timeline({ lanes: [], unplaced: [], gaps: [], range: null, counts: { checked: 0, please_check: 0, things_to_look: 0, not_linked: 0, undated: 0, total: 0 } });
+  const bundle = (documents: unknown[]) => server.use(http.get("/v1/cases/:caseId/bundle/summary", () => json({ pages: 0, documents })));
+
+  test("it says to add the records first, with a button to add them", async () => {
+    inCase("launch", [...EXPERT_ACTIONS, "case.upload"]);
+    serve(empty());
+    bundle([]);
+    renderAt(`/cases/${CASE_A}/timeline`);
+    expect(await screen.findByRole("heading", { name: "Add the records first" })).toBeInTheDocument();
+    expect(screen.getByText("You haven't added the patient's records yet.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add the patient's records" })).toHaveAttribute("href", expect.stringContaining(CASE_A));
+    expect(screen.queryByText(/Nothing matches/)).not.toBeInTheDocument();
+  });
+
+  test("with records added and nothing found yet it does not ask for them", async () => {
+    inCase("launch", [...EXPERT_ACTIONS, "case.upload"]);
+    serve(empty());
+    bundle([{ id: "d1111111-1111-4111-8111-111111111111", kind: "records" }]);
+    renderAt(`/cases/${CASE_A}/timeline`);
+    expect(await screen.findByText(/Nothing matches/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Add the records first" })).not.toBeInTheDocument();
   });
 });
