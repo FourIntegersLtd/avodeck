@@ -82,30 +82,22 @@ export function MyNotes({
   return (
     <section className="rd-notes" aria-labelledby="rd-notes-head">
       <h3 id="rd-notes-head" className="rd-sr">{w("read.notes.heading")}</h3>
-      {tab === "page" ? (
-        <div className="rd-notes__line">
-          <Checkbox
-            label={w("read.notes.bookmark")}
-            checked={bookmarked}
-            disabled={busy}
-            onChange={(e) => void keep({ bookmarked: e.target.checked, note: mine?.note ?? "" }, false)}
-          />
-          {trailing}
-        </div>
-      ) : (
-        <div className="rd-notes__line">
-          <Checkbox
-            label={w("read.notes.bookmark")}
-            checked={bookmarked}
-            disabled={busy}
-            onChange={(e) => void keep({ bookmarked: e.target.checked, note: mine?.note ?? "" }, false)}
-          />
+      <div className="rd-notes__line">
+        <Checkbox
+          label={w("read.notes.bookmark")}
+          checked={bookmarked}
+          disabled={busy}
+          onChange={(e) => void keep({ bookmarked: e.target.checked, note: mine?.note ?? "" }, false)}
+        />
+        {tab === "page" ? (
+          trailing
+        ) : (
           <Button variant="quiet" className="rd-notes__add" aria-expanded={shown} aria-controls="rd-notes-body" onClick={() => setShown((o) => !o)}>
             <PencilIcon />
             {mine?.note ? w("read.notes.note") : w("read.notes.add")}
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       {tab === "notes" && shown && (
         <div id="rd-notes-body" className="rd-notes__body">
           <p className="rd-note">{w("read.notes.private")}</p>

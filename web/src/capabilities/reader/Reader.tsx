@@ -527,11 +527,13 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     }
   }
 
-  async function toggleFlag(fact: Fact) {
+  const toggleFlag = (fact: Fact) => setFlag(fact, !fact.flagged);
+
+  async function setFlag(fact: Fact, on: boolean) {
     if (busy) return;
     setBusy(true);
     setNotice(null);
-    const call = fact.flagged ? api.DELETE : api.POST;
+    const call = on ? api.POST : api.DELETE;
     try {
       const out = await unwrap(call("/v1/cases/{case_id}/facts/{fact_id}/flag-point", { params: { path: { case_id: caseId, fact_id: fact.id } } }));
       setFacts((list) => (list ?? []).map((f) => (f.id === out.fact_id ? { ...f, flagged: out.flagged } : f)));
@@ -1164,7 +1166,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           onAdded={(already) => {
             const fact = sendingAgainst;
             setSendingAgainst(null);
-            void toggleFlag({ ...fact, flagged: false }).then(() => already && setNotice(w("against.already")));
+            void setFlag(fact, true).then(() => already && setNotice(w("against.already")));
           }}
         />
       )}
