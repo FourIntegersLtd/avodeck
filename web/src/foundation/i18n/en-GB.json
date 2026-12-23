@@ -402,6 +402,8 @@
   "messages.new": "New",
   "messages.fallback": "Something changed in {{case}}",
   "messages.fallback_no_case": "Something changed",
+  "messages.family.deadline": "A date is coming up for {{case}}.",
+  "notifications.kind.case.reassigned": "{{case}} has a new named expert.",
   "messages.open": "Open {{case}}",
   "messages.mark_read": "Mark as read",
   "account.notify.title": "How we tell you things",
