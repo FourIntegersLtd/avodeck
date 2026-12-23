@@ -159,3 +159,10 @@ async def test_the_database_refuses_a_case_named_to_someone_else(api_dsn: str, p
                 " expert_role, label) values (%s, %s, 'zz-test', 'zz-case', 'zz-specialty', 'assessor', 'x')",
                 (people["org"], people["admin"]),
             )
+
+
+async def test_a_new_case_cannot_be_due_in_the_past(client_for: ClientFor, people: dict[str, uuid.UUID]) -> None:
+    client = await client_for(people["expert"])
+    refused = await client.post("/v1/cases", json=body(people["org"], due_date="2020-01-01"))
+    assert refused.status_code == 422, refused.text
+    assert (refused.json()["error"]["code"], refused.json()["error"]["field"]) == ("invalid", "due_date")
