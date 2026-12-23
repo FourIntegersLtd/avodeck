@@ -884,6 +884,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | view | The expert's overall answer (e.g. within or below the standard), from the pack |
 | provisional | Marked as not final |
 | test_text | The legal test as the expert phrased it |
+| has_words | Whether any words are written, so Today can count answered questions without opening the text; empty on opinions saved before this was recorded |
 | updated_at / etag | When last saved; a stamp that stops two windows overwriting each other |
 
 ### opinion_versions

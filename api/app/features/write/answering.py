@@ -42,7 +42,16 @@ def test_for(pack: MergedPack, kind: str, *, outside: bool) -> str:
 
 def is_answered(body: str, view: str | None, views: list[dict[str, str]]) -> bool:
     """The one rule for "answered": words written and, where views are offered for the question, one chosen."""
-    return bool(without_clip_lines(body).strip()) and (not views or view in {v["code"] for v in views})
+    return is_answered_as(has_words(body), view, views)
+
+
+def has_words(body: str) -> bool:
+    return bool(without_clip_lines(body).strip())
+
+
+def is_answered_as(words: bool, view: str | None, views: list[dict[str, str]]) -> bool:
+    """The same rule where only "are there words" is known (Today reads no sealed text)."""
+    return words and (not views or view in {v["code"] for v in views})
 
 
 def _entry(types: list[dict[str, Any]], kind: str) -> dict[str, Any]:

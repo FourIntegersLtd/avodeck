@@ -28,7 +28,7 @@ from app.core.contracts.opinions import TEST_TEXT_PURPOSE
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
-from app.features.write.answering import asked_of, views_for
+from app.features.write.answering import asked_of, has_words, views_for
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
 from app.features.write.common import (
     Crypto,
@@ -238,6 +238,7 @@ async def _write(
         "refs": Jsonb([c.model_dump(mode="json") for c in saving.citation_refs]),
         "clips": Jsonb([c.model_dump(mode="json") for c in saving.clip_refs]),
         "view": saving.view,
+        "has_words": has_words(saving.body),
         "provisional": saving.provisional,
         "test_text": None
         if saving.test_text is None
@@ -248,9 +249,10 @@ async def _write(
         if current is None:
             await cur.execute(
                 "insert into app.opinions"
-                " (case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, restored_from)"
+                " (case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, restored_from,"
+                " has_words)"
                 " values (%(case)s, %(question)s, %(body)s, %(refs)s, %(clips)s, %(view)s, %(provisional)s,"
-                " %(test_text)s, %(restored_from)s)"
+                " %(test_text)s, %(restored_from)s, %(has_words)s)"
                 " returning *",
                 {**values, "case": case_id, "question": question_id},
             )
@@ -258,7 +260,7 @@ async def _write(
             await cur.execute(
                 "update app.opinions set body = %(body)s, citation_refs = %(refs)s, clip_refs = %(clips)s,"
                 " view = %(view)s, provisional = %(provisional)s, test_text = %(test_text)s,"
-                " restored_from = %(restored_from)s"
+                " restored_from = %(restored_from)s, has_words = %(has_words)s"
                 " where id = %(id)s returning *",
                 {**values, "id": current["id"]},
             )
