@@ -52,7 +52,7 @@ def read(admin: psycopg.Connection, w: World, page: uuid.UUID, person: uuid.UUID
 async def queries_for_workspace(client: Any, w: World) -> tuple[list[str], int]:
     got = await client.get(w.url(f"questions/{w.question}/workspace"))
     assert got.status_code == 200, got.text
-    match = re.search(r'queries=(\d+)', got.headers["server-timing"])
+    match = re.search(r"queries=(\d+)", got.headers["server-timing"])
     assert match
     return [s["fact_id"] for s in got.json()["suggested"]], int(match.group(1))
 

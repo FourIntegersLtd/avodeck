@@ -199,7 +199,7 @@ test("deleting a marker removes its citation and renumbers the rest before savin
   fireEvent.change(box, { target: { value: "A  B [[cite:2]]." } });
   await user.tab();
   await waitFor(() => expect(sent.at(-1)?.body).toMatchObject({ body: "A  B [[cite:1]].", citation_refs: [REF_2] }));
-  expect(seen((box as HTMLTextAreaElement).value)).toMatch(/^A  B \([^()]+\)\.$/);
+  expect(seen((box as HTMLTextAreaElement).value)).toMatch(/^A {2}B \([^()]+\)\.$/);
 });
 
 test("a refused citation stops the autosave, says which in plain words, and saves again after the next change", async () => {

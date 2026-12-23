@@ -25,7 +25,7 @@ test("deleting a citation renumbers the later ones and the caret stays where the
   const { user, box } = await open("A [[cite:1]] B [[cite:2]].");
   box.setSelectionRange(2, box.value.indexOf(")") + 1);
   await user.keyboard("{Delete}");
-  await waitFor(() => expect(seen(box.value)).toMatch(/^A  B \([^()]+\)\.$/));
+  await waitFor(() => expect(seen(box.value)).toMatch(/^A {2}B \([^()]+\)\.$/));
   expect([box.selectionStart, box.selectionEnd]).toEqual([2, 2]);
 });
 
@@ -34,6 +34,6 @@ test("breaking a citation by typing takes it out whole and the caret stays at th
   const end = box.value.indexOf(")") + 1;
   box.setSelectionRange(end, end);
   await user.keyboard("{Backspace}");
-  await waitFor(() => expect(seen(box.value)).toMatch(/^A  B \([^()]+\)\.$/));
+  await waitFor(() => expect(seen(box.value)).toMatch(/^A {2}B \([^()]+\)\.$/));
   expect(box.selectionStart).toBe(2);
 });
