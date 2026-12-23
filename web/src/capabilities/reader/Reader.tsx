@@ -152,8 +152,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const cite = flags.data === true;
   const [read, setRead] = useState(false);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
-  // The API client is not regenerated for this field yet (R2-09).
-  const receivedDay = (detail.data as { received_day?: string | null } | undefined)?.received_day;
+  const receivedDay = detail.data?.received_day;
   const focused = useFocusOn(caseId); // the staff flag and the expert's choice for the case
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
   const [clipping, setClipping] = useState(false);

@@ -331,7 +331,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json({ fact_id: params.id, flagged: false });
     }),
     http.get(`${c}/pages/:n`, ({ params }) =>
-      json(pageDetail(Number(params.n), { ...(opts.sourceType !== undefined ? { source_type: opts.sourceType } : {}), read: api.read || Boolean(opts.pageSaysRead), in_period: opts.inPeriod ?? true, period_start: opts.period?.start ?? null, period_end: opts.period?.end ?? null, first_read_at: api.read ? "2026-10-18T10:00:00Z" : null, superseded_by_page_no: opts.clearer && Number(params.n) === pageNo ? opts.clearer.page : null, turn: Number(params.n) === pageNo ? turn : 0, ...(opts.receivedDay ? ({ received_day: opts.receivedDay } as object) : {}) })),
+      json(pageDetail(Number(params.n), { ...(opts.sourceType !== undefined ? { source_type: opts.sourceType } : {}), read: api.read || Boolean(opts.pageSaysRead), in_period: opts.inPeriod ?? true, period_start: opts.period?.start ?? null, period_end: opts.period?.end ?? null, first_read_at: api.read ? "2026-10-18T10:00:00Z" : null, superseded_by_page_no: opts.clearer && Number(params.n) === pageNo ? opts.clearer.page : null, turn: Number(params.n) === pageNo ? turn : 0, ...(opts.receivedDay ? { received_day: opts.receivedDay } : {}) })),
     ),
     http.put(`${c}/pages/:n/transcription`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;

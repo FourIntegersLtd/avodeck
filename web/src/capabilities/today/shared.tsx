@@ -9,7 +9,7 @@ import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { ProgressRing } from "../../foundation/ui";
 
 export type CasePack = Schemas["CasePack"];
-export type CaseCard = Schemas["CaseCard"] & { created_at?: string | null };
+export type CaseCard = Schemas["CaseCard"];
 
 /** "Started 3 December 2026", only for a case whose name another shown case shares. */
 export function startedLine(card: CaseCard | undefined, cases: CaseCard[], locale: string | null | undefined): string | null {

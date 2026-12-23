@@ -12,6 +12,7 @@ test("entries on a bar are counted as shown and in the total", () => {
   const lane = {
     key: "lane_one",
     label: "Lane one words",
+    grouped_by_day: false,
     events: [...issues, event({ fact_id: id(9), event_date: "2024-05-20" })],
     series: [{ key: "lane_one:0", label: "Bar words", first: "2024-03-01", last: "2024-05-01", count: 3, fact_ids: issues.map((e) => e.fact_id) }],
   };

@@ -59,11 +59,10 @@ const formOf = (c: Schemas["Case"]): Form => ({
   court_track: c.court_track,
   instructing_party_type: c.instructing_party_type,
   subject_status: c.subject_status ?? null,
-  // The client types do not list this field yet.
-  court_number: (c as { court_number?: string | null }).court_number ?? "",
+  court_number: c.court_number ?? "",
 });
 
-const bodyOf = (f: Form): Schemas["CaseUpdate"] & { court_number: string | null } => ({
+const bodyOf = (f: Form): Schemas["CaseUpdate"] => ({
   ...f,
   label: f.label.trim(),
   due_date: f.due_date || null,
@@ -258,7 +257,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     }
   };
   const decideFields = (values: Partial<Record<string, string>>) => decide((field) => values[field] ?? "");
-  // Each name on the other side is its own suggestion. The client types do not list this field yet.
+  // Each name on the other side is its own suggestion.
   const decideOtherSide = (on: string[], orElse: string) =>
     decide((field, value) => (field !== "other_side_name" ? "" : on.some((n) => same(n, value)) ? value : orElse));
 

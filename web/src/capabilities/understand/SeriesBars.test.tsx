@@ -21,7 +21,7 @@ function bar(key: string, label: string, offsets: number[], first = 1) {
   return { key, label, first: day(offsets[0]!), last: day(offsets[offsets.length - 1]!), count: offsets.length, fact_ids: ids };
 }
 function laneWith(bars: ReturnType<typeof bar>[], events: Schemas["Event"][], over: Partial<Lane> = {}): Lane {
-  return { key: "lane_s", label: "Lane s", events, colour: "#2a6f97", series: bars, ...over };
+  return { key: "lane_s", label: "Lane s", grouped_by_day: false, events, colour: "#2a6f97", series: bars, ...over };
 }
 function simple(): Lane {
   const events = [0, 30, 60].map((o, i) => issue(i + 1, o, { series_key: "k1" }));
@@ -31,8 +31,8 @@ const toX = (iso: string) => (Date.parse(iso) - Date.parse("2024-01-01")) / 86_4
 
 describe("seriesRows", () => {
   test("is 0 for a lane with no series", () => {
-    expect(seriesRows({ key: "a", label: "A", events: [issue(1, 0)] })).toBe(0);
-    expect(seriesRows({ key: "a", label: "A", events: [], series: [] })).toBe(0);
+    expect(seriesRows({ key: "a", label: "A", grouped_by_day: false, events: [issue(1, 0)] })).toBe(0);
+    expect(seriesRows({ key: "a", label: "A", grouped_by_day: false, events: [], series: [] })).toBe(0);
   });
   test("one row when bars do not overlap in time, two when they do", () => {
     const apart = laneWith([bar("a", "A", [0, 20], 1), bar("b", "B", [200, 220], 3)], []);
@@ -56,7 +56,7 @@ describe("seriesFacts", () => {
     const bars = [0, 1, 2, 3].map((n) => bar(`k${n}`, `K${n}`, [n, 50 + n], n * 2 + 1));
     const events = bars.flatMap((b) => b.fact_ids.map((f, i) => event({ fact_id: f, event_date: b.first, page_no: i + 1 })));
     expect(seriesFacts(laneWith(bars, events)).size).toBe(6);
-    expect(seriesFacts({ key: "a", label: "A", events: [issue(1, 0)] }).size).toBe(0);
+    expect(seriesFacts({ key: "a", label: "A", grouped_by_day: false, events: [issue(1, 0)] }).size).toBe(0);
   });
 });
 
@@ -83,7 +83,7 @@ describe("SeriesBars", () => {
     expect(screen.getByRole("button", { name: /^B/ }).style.top).toBe(`${ROW + 4}px`);
   });
   test("draws nothing for a lane without series", () => {
-    const { container } = render(<SeriesBars lane={{ key: "a", label: "A", events: [issue(1, 0)] }} toX={toX} track={600} onOpen={() => undefined} />);
+    const { container } = render(<SeriesBars lane={{ key: "a", label: "A", grouped_by_day: false, events: [issue(1, 0)] }} toX={toX} track={600} onOpen={() => undefined} />);
     expect(container).toBeEmptyDOMElement();
   });
 });

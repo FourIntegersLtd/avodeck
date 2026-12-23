@@ -1462,6 +1462,17 @@
             "title": "Case Type",
             "type": "string"
           },
+          "court_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Court Number"
+          },
           "court_track": {
             "anyOf": [
               {
@@ -1650,6 +1661,18 @@
           "case_type": {
             "title": "Case Type",
             "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
           },
           "due_date": {
             "anyOf": [
@@ -2453,6 +2476,18 @@
         "additionalProperties": false,
         "description": "Only the fields sent are changed. Party and track values must be keys the case's packs offer.",
         "properties": {
+          "court_number": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Court Number"
+          },
           "court_track": {
             "anyOf": [
               {
@@ -4048,6 +4083,11 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "served": {
+            "default": true,
+            "title": "Served",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4305,6 +4345,14 @@
             "format": "date",
             "title": "On",
             "type": "string"
+          },
+          "other_guidance": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Guidance"
+            },
+            "title": "Other Guidance",
+            "type": "array"
           },
           "own_record": {
             "default": true,
@@ -4578,6 +4626,32 @@
           "email"
         ],
         "title": "Custodian",
+        "type": "object"
+      },
+      "CustodianStatus": {
+        "description": "Whether the person has named a records custodian, and the name they entered.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "name"
+        ],
+        "title": "CustodianStatus",
         "type": "object"
       },
       "CustodyTransfer": {
@@ -9523,6 +9597,11 @@
             "title": "Events",
             "type": "array"
           },
+          "grouped_by_day": {
+            "default": false,
+            "title": "Grouped By Day",
+            "type": "boolean"
+          },
           "icon": {
             "anyOf": [
               {
@@ -12248,6 +12327,68 @@
         "title": "Notifications",
         "type": "object"
       },
+      "OpenedRequest": {
+        "description": "The email the expert opened and has not yet said they sent, as they had it.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "clearer_copy_page_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Clearer Copy Page Ids",
+            "type": "array"
+          },
+          "extension": {
+            "default": false,
+            "title": "Extension",
+            "type": "boolean"
+          },
+          "missing_item_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Missing Item Ids",
+            "type": "array"
+          },
+          "quarantined_page_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Quarantined Page Ids",
+            "type": "array"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "subject",
+          "body"
+        ],
+        "title": "OpenedRequest",
+        "type": "object"
+      },
       "OpinionIn": {
         "additionalProperties": false,
         "properties": {
@@ -12334,6 +12475,13 @@
             },
             "title": "Citation Refs",
             "type": "array"
+          },
+          "cited_pages": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Cited Pages",
+            "type": "object"
           },
           "clip_refs": {
             "items": {
@@ -12526,6 +12674,13 @@
       },
       "OpinionVersions": {
         "properties": {
+          "cited_pages": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Cited Pages",
+            "type": "object"
+          },
           "versions": {
             "items": {
               "$ref": "#/components/schemas/OpinionVersion"
@@ -14048,6 +14203,18 @@
           "read": {
             "title": "Read",
             "type": "boolean"
+          },
+          "received_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Day"
           },
           "relevance": {
             "anyOf": [
@@ -17320,6 +17487,16 @@
             "title": "Nothing To Ask",
             "type": "boolean"
           },
+          "opened": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenedRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subject": {
             "title": "Subject",
             "type": "string"
@@ -17451,6 +17628,11 @@
             "title": "Clearer Copy Page Ids",
             "type": "array"
           },
+          "extension": {
+            "default": false,
+            "title": "Extension",
+            "type": "boolean"
+          },
           "follow_up_on": {
             "anyOf": [
               {
@@ -17496,7 +17678,7 @@
             "anyOf": [
               {
                 "maxLength": 320,
-                "pattern": "^[^@\\s,;?&]+@[^@\\s,;?&]+\\.[^@\\s,;?&]+$",
+                "pattern": "^[^@\\s,;?&<>\"]+@[^@\\s,;?&<>\".]+(\\.[^@\\s,;?&<>\".]+)*\\.[^@\\s,;?&<>\".]{2,}$",
                 "type": "string"
               },
               {
@@ -18532,8 +18714,8 @@
           "to": {
             "anyOf": [
               {
-                "maxLength": 254,
-                "pattern": "^[^@\\s]+@[^@\\s]+$",
+                "maxLength": 320,
+                "pattern": "^[^@\\s,;?&<>\"]+@[^@\\s,;?&<>\".]+(\\.[^@\\s,;?&<>\".]+)*\\.[^@\\s,;?&<>\".]{2,}$",
                 "type": "string"
               },
               {
@@ -19652,6 +19834,17 @@
       },
       "SourceCount": {
         "properties": {
+          "first_page_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Page No"
+          },
           "pages": {
             "title": "Pages",
             "type": "integer"
@@ -20396,7 +20589,9 @@
               "instructing_party_type",
               "party_role",
               "due_date",
-              "court_track"
+              "court_track",
+              "instructing_party_firm",
+              "other_side_name"
             ],
             "title": "Field",
             "type": "string"
@@ -24091,6 +24286,14 @@
                 "type": "null"
               }
             ]
+          },
+          "other_guidance": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGuidance"
+            },
+            "title": "Other Guidance",
+            "type": "array"
           },
           "points": {
             "$ref": "#/components/schemas/PointsSummary"
@@ -43978,6 +44181,35 @@
       }
     },
     "/v1/me/custodian": {
+      "get": {
+        "operationId": "read_custodian_v1_me_custodian_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustodianStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Read Custodian",
+        "tags": [
+          "organisations"
+        ]
+      },
       "put": {
         "operationId": "set_custodian_v1_me_custodian_put",
         "requestBody": {

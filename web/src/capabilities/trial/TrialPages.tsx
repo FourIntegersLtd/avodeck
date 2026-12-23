@@ -48,8 +48,7 @@ function Pages({ frame }: { frame: Frame }) {
   );
   if (data.error) return <TrialPage width="s23">{header}<LoadError onRetry={data.reload} /></TrialPage>;
   if (!data.data) return <TrialPage width="s23">{header}<Loading /></TrialPage>;
-  // `ConcordanceOut.served`: the cast goes when the client is next regenerated.
-  if ((data.data as { served?: boolean }).served === false) {
+  if (data.data.served === false) {
     return <TrialPage width="s23">{header}<ServeFirst frame={frame} text={w("pages.error.not_served")} /></TrialPage>;
   }
 

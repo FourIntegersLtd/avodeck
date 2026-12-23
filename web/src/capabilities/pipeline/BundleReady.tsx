@@ -375,8 +375,7 @@ function Card({ icon, title, tone, action, children, below }: CardProps) {
   );
 }
 
-// `first_page_no` joins the generated type when the client is next regenerated.
-type SourceRow = Schemas["BundleSummary"]["by_source"][number] & { first_page_no?: number | null };
+type SourceRow = Schemas["BundleSummary"]["by_source"][number];
 
 function SourceBar({ pack, caseId, bySource }: { pack: Schemas["CasePack"]; caseId: string; bySource: SourceRow[] }) {
   const types = pack.source_types as Array<{ key: string; colour?: string }>;

@@ -122,8 +122,8 @@ function timelineBody(over: Partial<Schemas["Timeline"]>): Schemas["Timeline"] {
     chronology: [],
     status_options: ["verified", "suggested", "things_to_look", "not_linked"],
     lanes: [
-      { key: "lane_one", label: "Lane one words", events: [event()], colour: "#2a6f97" },
-      { key: "lane_two", label: "Lane two words", events: [event({ fact_id: FACT_2, kind: "result", page_no: 214, event_date: "2024-02-19", status: "suggested", question_ids: [Q_1, Q_2], has_finding: true })] },
+      { key: "lane_one", label: "Lane one words", grouped_by_day: false, events: [event()], colour: "#2a6f97" },
+      { key: "lane_two", label: "Lane two words", grouped_by_day: false, events: [event({ fact_id: FACT_2, kind: "result", page_no: 214, event_date: "2024-02-19", status: "suggested", question_ids: [Q_1, Q_2], has_finding: true })] },
     ],
     unplaced: [],
     doubtful: [],
@@ -170,6 +170,7 @@ export function consultation(over: Partial<Schemas["Consultation"]> = {}): Schem
     later: [entry({ fact_id: FACT_3, kind: "letter", page_no: 301, event_date: "2024-05-10", available_at: "2024-05-22" })],
     unknown: [entry({ fact_id: "f4444444-4444-4444-8444-444444444444", kind: "referral", page_no: 150, event_date: "2024-05-01", available_at: null })],
     guidance: [{ code: "G1", title: "Guidance title", version_label: "2023 edition", url: "https://example.test/g1" }],
+    other_guidance: [],
     guidance_changed: [],
     on: "2024-05-15",
     question_numbers: [2, 3],

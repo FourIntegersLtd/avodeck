@@ -36,7 +36,7 @@ import { mail } from "../../foundation/lib/mail";
 import { w, wn } from "./words";
 
 // What goes in the email, and whether the more-time line is in it.
-type Content = Schemas["RequestSent"] & { extension?: boolean };
+type Content = Omit<Schemas["RequestSent"], "sent">;
 
 const OWN = { not_found: "pipeline.ask.err.not_found", conflict: "pipeline.ask.err.conflict" };
 
@@ -75,7 +75,7 @@ export function AskInstructingParty() {
   useEffect(() => {
     if (!found.data) return;
     // An email opened before and never confirmed comes back as the expert had it.
-    const drafted: Schemas["RequestDraft"] & { opened?: Content | null } = found.data.draft;
+    const drafted = found.data.draft;
     const kept = drafted.opened;
     setTo(kept?.to ?? "");
     setSubject(kept?.subject ?? drafted.subject);

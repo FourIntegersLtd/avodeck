@@ -368,8 +368,7 @@ export function Consultation() {
   }
   if (!found.data) return <div className="av-page"><Loading /></div>;
   const c = found.data;
-  // `other_guidance` is typed here until the client is regenerated
-  const other = (c as typeof c & { other_guidance?: typeof c.guidance }).other_guidance ?? [];
+  const other = c.other_guidance ?? [];
   const updating = found.loading;
   const day = c.entry.event_date ?? c.entry.available_at;
   const change = can("availability.override") ? setChanging : undefined;

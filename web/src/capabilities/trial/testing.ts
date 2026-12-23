@@ -90,7 +90,7 @@ export function concordanceOut(over: Partial<Schemas["ConcordanceOut"]> = {}): S
   let room = 4;
   const display_rows = base.rows.filter((r) => (r.status === "to_confirm" && !r.confirmed) || room-- > 0);
   const missing_rows = base.rows.filter((r) => r.status === "missing");
-  return { missing_count: missing_rows.length, missing_rows, display_rows, hidden: base.rows.length - display_rows.length, ...base, ...over };
+  return { missing_count: missing_rows.length, missing_rows, display_rows, hidden: base.rows.length - display_rows.length, served: true, ...base, ...over };
 }
 
 export const ALL_SECTIONS = ["report", "chronology", "joint_statement", "written_answers", "legal_tests"] as const;

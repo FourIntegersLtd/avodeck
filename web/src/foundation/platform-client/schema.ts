@@ -4716,7 +4716,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read Custodian */
+        get: operations["read_custodian_v1_me_custodian_get"];
         /** Set Custodian */
         put: operations["set_custodian_v1_me_custodian_put"];
         post?: never;
@@ -6275,6 +6276,8 @@ export interface components {
             carry_on?: components["schemas"]["CarryOn"] | null;
             /** Case Type */
             case_type: string;
+            /** Court Number */
+            court_number?: string | null;
             /** Court Track */
             court_track: string | null;
             /**
@@ -6344,6 +6347,8 @@ export interface components {
             case_id: string;
             /** Case Type */
             case_type: string;
+            /** Created At */
+            created_at?: string | null;
             /** Due Date */
             due_date: string | null;
             /** Jurisdiction */
@@ -6655,6 +6660,8 @@ export interface components {
          * @description Only the fields sent are changed. Party and track values must be keys the case's packs offer.
          */
         CaseUpdate: {
+            /** Court Number */
+            court_number?: string | null;
             /** Court Track */
             court_track?: string | null;
             /** Due Date */
@@ -7260,6 +7267,11 @@ export interface components {
             missing_rows: components["schemas"]["RowOut"][];
             /** Rows */
             rows: components["schemas"]["RowOut"][];
+            /**
+             * Served
+             * @default true
+             */
+            served: boolean;
         };
         /** ConfirmationSent */
         ConfirmationSent: {
@@ -7359,6 +7371,11 @@ export interface components {
              * Format: date
              */
             on: string;
+            /**
+             * Other Guidance
+             * @default []
+             */
+            other_guidance: components["schemas"]["Guidance"][];
             /**
              * Own Record
              * @default true
@@ -7460,6 +7477,16 @@ export interface components {
             email: string | null;
             /** Name */
             name: string | null;
+        };
+        /**
+         * CustodianStatus
+         * @description Whether the person has named a records custodian, and the name they entered.
+         */
+        CustodianStatus: {
+            /** Name */
+            name: string | null;
+            /** Set */
+            set: boolean;
         };
         /** CustodyTransfer */
         CustodyTransfer: {
@@ -9312,6 +9339,11 @@ export interface components {
             colour?: string | null;
             /** Events */
             events: components["schemas"]["Event"][];
+            /**
+             * Grouped By Day
+             * @default false
+             */
+            grouped_by_day: boolean;
             /** Icon */
             icon?: string | null;
             /** Key */
@@ -10377,6 +10409,38 @@ export interface components {
             /** Unread Count */
             unread_count: number;
         };
+        /**
+         * OpenedRequest
+         * @description The email the expert opened and has not yet said they sent, as they had it.
+         */
+        OpenedRequest: {
+            /** Body */
+            body: string;
+            /**
+             * Clearer Copy Page Ids
+             * @default []
+             */
+            clearer_copy_page_ids: string[];
+            /**
+             * Extension
+             * @default false
+             */
+            extension: boolean;
+            /**
+             * Missing Item Ids
+             * @default []
+             */
+            missing_item_ids: string[];
+            /**
+             * Quarantined Page Ids
+             * @default []
+             */
+            quarantined_page_ids: string[];
+            /** Subject */
+            subject: string;
+            /** To */
+            to?: string | null;
+        };
         /** OpinionIn */
         OpinionIn: {
             /** Body */
@@ -10405,6 +10469,10 @@ export interface components {
             checks?: components["schemas"]["LintCheck"][];
             /** Citation Refs */
             citation_refs: components["schemas"]["Citation"][];
+            /** Cited Pages */
+            cited_pages?: {
+                [key: string]: number;
+            };
             /** Clip Refs */
             clip_refs?: components["schemas"]["ClipRef"][];
             /**
@@ -10470,6 +10538,10 @@ export interface components {
         };
         /** OpinionVersions */
         OpinionVersions: {
+            /** Cited Pages */
+            cited_pages?: {
+                [key: string]: number;
+            };
             /** Versions */
             versions: components["schemas"]["OpinionVersion"][];
         };
@@ -11042,6 +11114,8 @@ export interface components {
             period_start: string | null;
             /** Read */
             read: boolean;
+            /** Received Day */
+            received_day?: string | null;
             /** Relevance */
             relevance: string | null;
             /** Rotation */
@@ -12197,6 +12271,7 @@ export interface components {
              * @default false
              */
             nothing_to_ask: boolean;
+            opened?: components["schemas"]["OpenedRequest"] | null;
             /** Subject */
             subject: string;
             /**
@@ -12263,6 +12338,11 @@ export interface components {
             body: string;
             /** Clearer Copy Page Ids */
             clearer_copy_page_ids?: string[];
+            /**
+             * Extension
+             * @default false
+             */
+            extension: boolean;
             /** Follow Up On */
             follow_up_on?: string | null;
             /** Missing Item Ids */
@@ -13049,6 +13129,8 @@ export interface components {
         };
         /** SourceCount */
         SourceCount: {
+            /** First Page No */
+            first_page_no?: number | null;
             /** Pages */
             pages: number;
             /** Source Type */
@@ -13359,7 +13441,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "instructing_party_name" | "instructing_party_type" | "party_role" | "due_date" | "court_track";
+            field: "instructing_party_name" | "instructing_party_type" | "party_role" | "due_date" | "court_track" | "instructing_party_firm" | "other_side_name";
             /**
              * Id
              * Format: uuid
@@ -14767,6 +14849,11 @@ export interface components {
              */
             not_run: string[];
             opinion: components["schemas"]["OpinionOut"] | null;
+            /**
+             * Other Guidance
+             * @default []
+             */
+            other_guidance: components["schemas"]["WorkspaceGuidance"][];
             points: components["schemas"]["PointsSummary"];
             question: components["schemas"]["QuestionHeader"];
             /**
@@ -27757,6 +27844,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountClosed"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_custodian_v1_me_custodian_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustodianStatus"];
                 };
             };
             /** @description Error: the `code` says which (architecture 5.1) */

@@ -10,10 +10,7 @@ import { BackLink, Button, Dialog, LoadError, Loading, TextField, TextLink } fro
 import { MessageNotice, OWN_ERRORS, useAct, type Message } from "./common";
 import { w } from "./words";
 
-// Until regenerated: GET /v1/me/custodian is not in the generated client yet.
-type CustodianStatus = { set: boolean; name: string | null };
-const readCustodian = () =>
-  unwrap((api.GET as unknown as (path: string) => Promise<{ data?: CustodianStatus; response: Response }>)("/v1/me/custodian"));
+const readCustodian = () => unwrap(api.GET("/v1/me/custodian"));
 
 /** The custodian form, as the S28 section and as the page body. */
 export function CustodianBody() {

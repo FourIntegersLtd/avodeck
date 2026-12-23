@@ -85,7 +85,7 @@ describe("the board", () => {
   test("entries in one lane on the same day share one card that says how many there are", async () => {
     inCase("launch");
     const sameDay = Array.from({ length: 5 }, (_, i) => event({ fact_id: `a1111111-1111-4111-8111-11111111110${i}`, kind: "result", event_date: "2024-05-10", summary: `Result ${i}` }));
-    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", events: sameDay, colour: "#2a6f97" }] }));
+    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", grouped_by_day: false, events: sameDay, colour: "#2a6f97" }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     const cards = within(lane).getAllByRole("button", { name: /10 May 2024/ });
@@ -97,7 +97,7 @@ describe("the board", () => {
   test("a crowded lane folds what does not fit into a counted mark that opens them in the side panel", async () => {
     inCase("launch");
     const busy = Array.from({ length: 40 }, (_, i) => event({ fact_id: `a1111111-1111-4111-8111-1111111111${String(i).padStart(2, "0")}`, event_date: `2024-05-${String((i % 28) + 1).padStart(2, "0")}`, available_at: null, summary: `Entry ${i}` }));
-    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", events: busy, colour: "#2a6f97" }] }));
+    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", grouped_by_day: false, events: busy, colour: "#2a6f97" }] }));
     const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     const more = within(lane).getAllByRole("button", { name: /^\d+ more entries/ });
@@ -110,7 +110,7 @@ describe("the board", () => {
 
   test("lanes with nothing in the dates collapse into one line that names them", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", events: [event()], colour: "#2a6f97" }, { key: "lane_two", label: "Lane two words", events: [] }, { key: "lane_three", label: "Lane three words", events: [] }] }));
+    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", grouped_by_day: false, events: [event()], colour: "#2a6f97" }, { key: "lane_two", label: "Lane two words", grouped_by_day: false, events: [] }, { key: "lane_three", label: "Lane three words", grouped_by_day: false, events: [] }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByRole("region", { name: "Lane one words" });
     expect(screen.queryByRole("region", { name: "Lane two words" })).not.toBeInTheDocument();
@@ -154,8 +154,8 @@ describe("the board", () => {
   test("a lane whose pack icon this screen has draws it; any other lane draws its first letter", async () => {
     inCase("launch");
     serve(timeline({ lanes: [
-      { key: "lane_one", label: "Zed words", events: [event({ fact_id: "r1", event_date: "2024-02-01" })], colour: "#2a6f97", icon: "flask" },
-      { key: "lane_two", label: "Yak words", events: [event({ fact_id: "y1", event_date: "2024-03-01" })], colour: "#2a6f97", icon: null },
+      { key: "lane_one", label: "Zed words", grouped_by_day: false, events: [event({ fact_id: "r1", event_date: "2024-02-01" })], colour: "#2a6f97", icon: "flask" },
+      { key: "lane_two", label: "Yak words", grouped_by_day: false, events: [event({ fact_id: "y1", event_date: "2024-03-01" })], colour: "#2a6f97", icon: null },
     ] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const icons = await screen.findAllByTestId("lane-icon");
@@ -174,7 +174,7 @@ describe("the board", () => {
 
   test("a date worked out or taken from the line above carries a check-the-date mark", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [
+    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [
       event({ fact_id: FACT_1, date_basis: "printed_century" }),
       event({ fact_id: FACT_2, date_basis: "line_above", event_date: "2024-06-15", available_at: "2024-06-15" }),
     ] }] }));
@@ -186,7 +186,7 @@ describe("the board", () => {
 
   test("the date mark is an icon with the full sentence as its name, not words on the card", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [event({ fact_id: FACT_1, date_basis: "printed_century" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ fact_id: FACT_1, date_basis: "printed_century" })] }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     const card = lane.querySelector<HTMLElement>(".av-story-card")!;
@@ -199,7 +199,7 @@ describe("the board", () => {
 
   test("every card has a fixed height inside its row, and the legend explains the date mark", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [event({ fact_id: FACT_1, date_basis: "line_above" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ fact_id: FACT_1, date_basis: "line_above" })] }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     expect(lane.querySelector<HTMLElement>(".av-story-card")!.style.height).toBe(`${ROW - 6}px`);
@@ -209,7 +209,7 @@ describe("the board", () => {
 
   test("entries with a printed date show no mark", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [event({ date_basis: "printed" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ date_basis: "printed" })] }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByRole("region", { name: "Lane one words" });
     expect(screen.queryByText(/please check$/)).toBeNull();
@@ -245,7 +245,7 @@ describe("the board", () => {
   test("shows a banner and link to Read when the calendar is empty but entries lack dates", async () => {
     inCase("launch");
     serve(timeline({
-      lanes: [{ key: "lane_0", label: "Lane one words", events: [event({ event_date: null, available_at: null })] }],
+      lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ event_date: null, available_at: null })] }],
       unplaced: [],
       counts: { checked: 1, please_check: 0, things_to_look: 0, not_linked: 1, undated: 1, total: 1 },
     }));
@@ -322,7 +322,7 @@ describe("the side panel", () => {
   test("an undated entry opens Read, with no day to open", async () => {
     inCase("launch");
     const undatedId = "00000000-0000-4000-8000-000000000099";
-    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [] }], unplaced: [event({ fact_id: undatedId, event_date: null, available_at: null, page_no: 301 })] }));
+    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [] }], unplaced: [event({ fact_id: undatedId, event_date: null, available_at: null, page_no: 301 })] }));
     const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const apart = await screen.findByRole("region", { name: "Not on a line yet" });
     await user.click(within(apart).getByRole("button", { name: /Consultation · No date/ }));
@@ -486,7 +486,7 @@ describe("the list", () => {
 test("lane entries without a date are listed apart, not stacked on the left of the track", () => {
   const undatedId = "00000000-0000-4000-8000-000000000099";
   const split = splitForTrack(timeline({
-    lanes: [{ key: "lane_0", label: "Lane one words", events: [event(), event({ fact_id: undatedId, event_date: null, available_at: null, page_no: 301 })] }],
+    lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event(), event({ fact_id: undatedId, event_date: null, available_at: null, page_no: 301 })] }],
     unplaced: [],
   }));
   expect(split.lanes[0]!.events).toHaveLength(1);
@@ -502,7 +502,7 @@ test("1,500 events draw in under one second, with a bounded number of cards and 
   const many = Array.from({ length: 1500 }, (_, i) =>
     event({ fact_id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, page_no: i + 1, event_date: `2024-${String((i % 7) + 2).padStart(2, "0")}-${String((i % 27) + 1).padStart(2, "0")}`, question_ids: i % 3 ? [] : [Q_2] }),
   );
-  const lanes = [0, 1, 2, 3, 4].map((n) => ({ key: `lane_${n}`, label: `Lane ${n}`, events: many.slice(n * 300, n * 300 + 300) }));
+  const lanes = [0, 1, 2, 3, 4].map((n) => ({ key: `lane_${n}`, label: `Lane ${n}`, grouped_by_day: false, events: many.slice(n * 300, n * 300 + 300) }));
   const started = performance.now();
   render(
     <MemoryRouter>
@@ -566,7 +566,7 @@ describe("the calm layout", () => {
 
   test("the panel shows the words from the page in a quote, a date warning, the page, and one main button", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", colour: "#2a6f97", events: [event({ date_basis: "printed_century", summary: "tired, TFT requested" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", grouped_by_day: false, colour: "#2a6f97", events: [event({ date_basis: "printed_century", summary: "tired, TFT requested" })] }] }));
     const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
@@ -580,7 +580,7 @@ describe("the calm layout", () => {
 
   test("the panel says when the day it arrived rests only on the software's page label", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", colour: "#2a6f97", events: [event({ availability_basis: "software_label" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", grouped_by_day: false, colour: "#2a6f97", events: [event({ availability_basis: "software_label" })] }] }));
     const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
@@ -650,7 +650,7 @@ describe("the first screen", () => {
     const bar = { key: "results:1", label: "Haemoglobin", first: "2024-03-02", last: "2024-03-02", count: 2, fact_ids: twice.map((e) => e.fact_id) };
     serve(
       timeline({
-        lanes: [{ key: "lane_0", label: "Lane one words", events: twice, series: [bar] }],
+        lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: twice, series: [bar] }],
         unplaced: [],
         chronology: twice.map((e) => ({ fact_id: e.fact_id, lane_key: "lane_0", lane_label: "Lane one words" })),
       }),
@@ -669,7 +669,7 @@ describe("the first screen", () => {
 test("an entry a question names says so, never 'Not linked' (U-075)", async () => {
   inCase("launch");
   const named = event({ question_ids: [], named_by_question_ids: [Q_2] } as Partial<ReturnType<typeof event>>);
-  serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [named] }], unplaced: [], chronology: [{ fact_id: named.fact_id, lane_key: "lane_0", lane_label: "Lane one words" }] }));
+  serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [named] }], unplaced: [], chronology: [{ fact_id: named.fact_id, lane_key: "lane_0", lane_label: "Lane one words" }] }));
   renderAt(`/cases/${CASE_A}/timeline?entry=${named.fact_id}`);
   const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
   expect(await within(panel).findByText("Q2 mentions this date")).toBeInTheDocument();
@@ -681,7 +681,7 @@ test("two different prescriptions on one day are one row in the list (U-075)", a
   const two = [1, 2].map((n) =>
     event({ fact_id: `d${n}111111-1111-4111-8111-111111111111`, kind: "prescription", page_no: 50 + n, event_date: "2024-03-02", series_key: null, summary: `Medicine ${n}` }),
   );
-  const lane = { key: "lane_0", label: "Lane one words", events: two, series: [], ...({ grouped_by_day: true } as object) };
+  const lane = { key: "lane_0", label: "Lane one words", events: two, series: [], grouped_by_day: true };
   serve(
     timeline({
       lanes: [lane],

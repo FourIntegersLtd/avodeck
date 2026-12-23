@@ -53,9 +53,8 @@ const refTo = (c: Pick<Schemas["Chip"], "fact_id" | "page_id" | "quote_verbatim"
 });
 
 /** The server's page numbers for cited pages (N-015): a fact no longer listed still shows its page. */
-function learnPages(pages: Map<string, number>, from: object | null | undefined) {
-  const cited = (from as { cited_pages?: Record<string, number> } | null | undefined)?.cited_pages; // not yet in the generated types
-  for (const [page, n] of Object.entries(cited ?? {})) pages.set(page, n);
+function learnPages(pages: Map<string, number>, from: Pick<OpinionOut, "cited_pages"> | null | undefined) {
+  for (const [page, n] of Object.entries(from?.cited_pages ?? {})) pages.set(page, n);
 }
 
 const focusOnOpen = (title: HTMLElement | null) => title?.focus(); // one function, so it runs once, on mount
@@ -580,8 +579,8 @@ function Editor({
       <span className="av-write-badge">{w("opinion.guidance_force")}</span>
     </div>
   );
-  // The server sets apart what matches no asked question (N-036); the generated types do not have the field yet.
-  const otherGuidance = (space as { other_guidance?: Schemas["WorkspaceGuidance"][] }).other_guidance ?? [];
+  // The server sets apart what matches no asked question (N-036).
+  const otherGuidance = space.other_guidance ?? [];
   const chipFor = (n: number) =>
     space.chips.find((c) => c.fact_id === latest.current.refs[n - 1]?.fact_id);
   const recite = (n: number) => {
