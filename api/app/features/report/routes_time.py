@@ -8,7 +8,8 @@ expert's time by workflow step, plus any adjustments; `PATCH .../time/adjust` (`
 audited adjustment that never takes a step below zero.
 
 `POST .../time/estimates` (`invoice.create`) records the expert's estimate for one or more workflow steps
-(hours, with an optional fixed fee), or one figure for the whole case, as new rows; the newest answer counts. `GET .../time`
+(hours, with an optional fixed fee), or one figure for the whole case, as new rows; the newest answer
+counts. `GET .../time`
 gives each step's estimate beside its time and, once the time on the estimated steps runs over their estimate
 by more than the jurisdiction pack's `estimate_overrun_percent`, a notice naming the instructing party in the
 pack's word. The notice never blocks anything.
