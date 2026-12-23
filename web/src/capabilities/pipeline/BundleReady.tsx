@@ -422,6 +422,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
     const body: { obtained_how?: string | null; received_on?: string | null } = {};
     if (how !== (d.obtained_how ?? "")) body.obtained_how = how.trim() || null;
     if (when !== (d.received_on ?? "")) body.received_on = when || null;
+    if (!how.trim() && !when && empty) { setError(w("bundle.details_empty")); return; }
     if (Object.keys(body).length === 0) { setOpen(false); return; }
     setError(null);
     await save.run(async () => {
@@ -444,6 +445,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
         <td className="av-mono">{pages}</td>
         <td>
           {d.obtained_how ?? w("bundle.not_added")}
+          {empty && canEdit && !open && " "}
           {empty && button(w("bundle.add"), "bundle.add_aria")}
         </td>
         <td>
@@ -457,7 +459,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
           <td colSpan={4}>
             <form ref={form} className="av-stack pl-details" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
               <TextField label={w("bundle.date_received")} name="received_on" type="date" value={when} onChange={(e) => setWhen(e.currentTarget.value)} />
-              <TextField label={w("bundle.how_obtained")} name="obtained_how" maxLength={200} value={how} onChange={(e) => setHow(e.currentTarget.value)} />
+              <TextField label={w("bundle.how_obtained")} name="obtained_how" hint={w("bundle.how_obtained_hint")} maxLength={200} value={how} onChange={(e) => setHow(e.currentTarget.value)} />
               {error && <p role="alert" className="av-field__error">{error}</p>}
               <div className="pl-actions">
                 <Button variant="secondary" type="button" disabled={save.busy} onClick={() => setOpen(false)}>{w("bundle.cancel")}</Button>

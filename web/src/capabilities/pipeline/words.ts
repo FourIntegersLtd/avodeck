@@ -159,6 +159,8 @@ const WORDS = {
   "bundle.date_received": "Date received",
   "bundle.how_obtained": "How it was obtained",
   "bundle.save": "Save",
+  "bundle.how_obtained_hint": "For example: sent by post, or downloaded from a secure link",
+  "bundle.details_empty": "Type the date you received them or how you got them, then save. Or choose Cancel.",
   "bundle.saving": "Saving…",
   "bundle.saved": "Saved",
   "bundle.date_future": "That date is in the future. Enter the day you received these records.",
