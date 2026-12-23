@@ -8,7 +8,7 @@ import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Dialog, LinkButton, LoadError, Loading, SectionIcon, stepLabel } from "../../foundation/ui";
-import { NeedsYou } from "./NeedsYou";
+import { needsByCase, NeedsYou } from "./NeedsYou";
 import { TodayFirst } from "./TodayFirst";
 import { Icon, StepRing, caseHref, usePacks, type CaseCard } from "./shared";
 
@@ -56,10 +56,12 @@ function intro() {
 }
 
 function Calm({ data, timezone, locale }: { data: Schemas["Today"]; timezone: string | null; locale: string | null }) {
-  const hasNeeds = data.needs_you.length > 0;
+  const needs = needsByCase(data.needs_you, data.cases);
+  const hasNeeds = needs.length > 0;
   const packs = usePacks(data.cases);
-  const ranked = data.needs_you; // the API ranks them
-  const pick = data.cases.find((c) => c.case_id === ranked.find((n) => n.case_id)?.case_id) ?? data.cases[0];
+  // Where they were last working; failing that, the case that needs them most.
+  const lastId = (data as { last_case_id?: string | null }).last_case_id; // until regenerated
+  const pick = data.cases.find((c) => c.case_id === lastId) ?? needs[0]?.card ?? data.cases[0];
   const cases = screenPath("cases") ?? "/cases";
   return (
     <div className="av-today__layout">
@@ -145,25 +147,21 @@ function Week({ cases, needs, timezone, locale }: { cases: CaseCard[]; needs: Sc
       <div className="av-today__head av-week-line">
         <h2 id="this-week">{t("today.week.title")}</h2>
         <p className="av-muted">{summary}</p>
-        <Button variant="quiet" onClick={() => setOpen(true)}>{t("today.week.open")}</Button>
+        {total > 0 && <Button variant="quiet" onClick={() => setOpen(true)}>{t("today.week.open")}</Button>}
       </div>
       {open && (
         <Dialog title={t("today.week.title")} onClose={() => setOpen(false)}>
           <p className="av-muted">{t("today.week.note")}</p>
-          {busy.length === 0 ? (
-            <p>{summary}</p>
-          ) : (
-            <ul className="av-week-list">
-              {busy.map(({ day, due }) => (
-                <li key={day.toISOString()}>
-                  <strong>{fmt({ weekday: "long", day: "numeric", month: "long" }, day)}</strong>
-                  {due.map(({ id, name }) => (
-                    <Link key={id} to={caseHref(id)}>{name} · {t("today.week.due")}</Link>
-                  ))}
-                </li>
-              ))}
-            </ul>
-          )}
+          <ul className="av-week-list">
+            {busy.map(({ day, due }) => (
+              <li key={day.toISOString()}>
+                <strong>{fmt({ weekday: "long", day: "numeric", month: "long" }, day)}</strong>
+                {due.map(({ id, name }) => (
+                  <Link key={id} to={caseHref(id)}>{name} · {t("today.week.due")}</Link>
+                ))}
+              </li>
+            ))}
+          </ul>
           <div className="av-dialog__actions">
             <Button variant="secondary" onClick={() => setOpen(false)}>{t("app.toast.close")}</Button>
           </div>

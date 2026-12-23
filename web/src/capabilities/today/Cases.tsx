@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatDue, t } from "../../foundation/i18n";
 import { partyLine } from "../../foundation/lib/pack";
-import { hasScreen, screenPath } from "../../foundation/lib/screens";
+import { carryOnPath, hasScreen, screenPath, type CarryOn } from "../../foundation/lib/screens";
 import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -29,8 +29,15 @@ export function Cases() {
     [org, q],
     { cache: "today/Cases#Cases:today" },
   );
-  const packs = usePacks(today.data?.cases);
+  // A search narrows the rows only: the counts and the footer come from the unsearched list (U-061).
+  const whole = useResource(
+    () => (q ? unwrap(api.GET("/v1/today", { params: { query: org ? { organisation_id: org } : {} } })) : Promise.resolve(null)),
+    [org, q],
+  );
   const data = today.data;
+  const unsearched = q ? whole.data : data;
+  const packs = usePacks(data?.cases);
+  const allPacks = usePacks(unsearched?.cases);
   // Empty means the person has no open case at all (the chips' counts ignore the search), not "nothing matched".
   const empty = Boolean(data) && data!.organisations.every((o) => o.open_count === 0) && data!.cases.length === 0;
   return (
@@ -55,8 +62,8 @@ export function Cases() {
       {data && empty && <CasesEmpty />}
       {data && !empty && (
         <>
-          <List data={data} packs={packs.data} locale={me.person.locale} org={org} setOrg={setOrg} query={query} setQuery={setQuery} />
-          <BalanceFooter packs={packs.data} />
+          <List data={data} counts={unsearched ?? data} packs={packs.data} locale={me.person.locale} org={org} setOrg={setOrg} query={query} setQuery={setQuery} />
+          <BalanceFooter packs={allPacks.data} />
         </>
       )}
     </div>
@@ -79,6 +86,7 @@ function withParam(p: URLSearchParams, key: string, value: string) {
 
 interface ListProps {
   data: Schemas["Today"];
+  counts: Schemas["Today"];
   packs: Map<string, CasePack> | undefined;
   locale: string | null | undefined;
   org: string | null;
@@ -87,7 +95,7 @@ interface ListProps {
   setQuery: (q: string) => void;
 }
 
-function List({ data, packs, locale, org, setOrg, query, setQuery }: ListProps) {
+function List({ data, counts, packs, locale, org, setOrg, query, setQuery }: ListProps) {
   const shown = data.cases;
   const orgName = (o: Schemas["TodayOrganisation"]) => (o.kind === "personal" ? t("today.filter.personal") : o.name);
   return (
@@ -108,7 +116,7 @@ function List({ data, packs, locale, org, setOrg, query, setQuery }: ListProps) 
             ]}
           />
         )}
-        <p className="av-muted">{t("today.cases.counts", { open: data.open_count, closed: data.closed_count })}</p>
+        <p className="av-muted">{t("today.cases.counts", { open: counts.open_count, closed: counts.closed_count })}</p>
       </div>
       {shown.length === 0 ? (
         <p>{t("cases.none_match")}</p>
@@ -136,12 +144,17 @@ function List({ data, packs, locale, org, setOrg, query, setQuery }: ListProps) 
 function Row({ card, pack, locale }: { card: CaseCard; pack: CasePack | undefined; locale: string | null | undefined }) {
   const steps = (pack?.workflow_steps ?? []) as Array<{ key: string }>;
   const index = steps.findIndex((s) => s.key === card.stage);
+  // A half-made case says so and opens where it was left.
+  const draft = card.status === "draft";
+  const carryOn = (card as { carry_on?: CarryOn | null }).carry_on; // until regenerated
   return (
-    <Link to={caseHref(card.case_id)} className="av-cases-row">
+    <Link to={(draft && carryOnPath(carryOn, card.case_id)) || caseHref(card.case_id)} className="av-cases-row">
       <span className="av-cases-row__name">
         <strong>{card.label}</strong>
         {card.organisation_kind !== "personal" && <span className="av-badge av-badge--org">{card.organisation_name}</span>}
         {card.on_hold && <span className="av-badge av-badge--look">{t("case.on_hold")}</span>}
+        {draft && <span className="av-badge av-badge--look">{t("cases.not_finished")}</span>}
+        {draft && <span className="av-cases-row__carry">{t("today.carry_on")}</span>}
       </span>
       <span>{partyLine(pack, card.party_role)}</span>
       <span className="av-cases-row__step">
