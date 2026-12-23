@@ -12166,6 +12166,11 @@ export interface components {
             label: string;
             /** Missing Item Ids */
             missing_item_ids: string[];
+            /**
+             * Nothing To Ask
+             * @default false
+             */
+            nothing_to_ask: boolean;
             /** Subject */
             subject: string;
             /**
@@ -12221,11 +12226,8 @@ export interface components {
         };
         /** RequestLogged */
         RequestLogged: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
+            /** Id */
+            id: string | null;
             /** Mailto */
             mailto: string;
         };
@@ -12241,6 +12243,11 @@ export interface components {
             missing_item_ids?: string[];
             /** Quarantined Page Ids */
             quarantined_page_ids?: string[];
+            /**
+             * Sent
+             * @default true
+             */
+            sent: boolean;
             /** Subject */
             subject: string;
             /** To */

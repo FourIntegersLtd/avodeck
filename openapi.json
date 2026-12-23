@@ -17276,6 +17276,11 @@
             "title": "Missing Item Ids",
             "type": "array"
           },
+          "nothing_to_ask": {
+            "default": false,
+            "title": "Nothing To Ask",
+            "type": "boolean"
+          },
           "subject": {
             "title": "Subject",
             "type": "string"
@@ -17367,9 +17372,16 @@
       "RequestLogged": {
         "properties": {
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
           },
           "mailto": {
             "title": "Mailto",
@@ -17429,6 +17441,11 @@
             "maxItems": 5000,
             "title": "Quarantined Page Ids",
             "type": "array"
+          },
+          "sent": {
+            "default": true,
+            "title": "Sent",
+            "type": "boolean"
           },
           "subject": {
             "maxLength": 500,
