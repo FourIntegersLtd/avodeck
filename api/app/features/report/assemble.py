@@ -41,7 +41,7 @@ from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
 from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
-from app.features.report.scope_facts import current_spot_check, fact_lines, pile_in_sight, scope_facts
+from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
 from app.features.report.words import by_number, counted, page_ranges, section_label, word
 
 OPINION = "opinion"
@@ -604,8 +604,9 @@ async def review_scope(
             out.append(Para(word(language, "scope_issue", number=issue.number, text=issue.text, words=", ".join(used))))
         else:
             out.append(Para(word(language, "scope_issue_no_words", number=issue.number, text=issue.text)))
-    out.append(Para(await _spot_check_line(conn, case_id, language)))
     facts = await scope_facts(conn, case_id, version, read=read, opened=read | (served & set(pages)), pages=set(pages))
+    gone = gone_words(facts, version.version, language)
+    out.append(Para(await _spot_check_line(conn, case_id, language, gone)))
     out += [Para(line) for line in fact_lines(facts, pack)]
     out.append(Para(word(language, "scope_ai")))
     # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept
@@ -620,10 +621,11 @@ async def review_scope(
     return out
 
 
-async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str) -> str:
+async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: str, gone: str) -> str:
     """What the spot check of the not-matched pile says: not yet done, nothing to sample, the whole pile (it was no
     bigger than the sample) or a sample chosen at random. A check smaller than intended says so: the intended
-    size counts entries on pages set aside, the pile read here does not."""
+    size counts entries on pages set aside, the pile read here does not. `gone` is the sentence for entries looked at
+    that are no longer in the records, empty when there are none."""
     spot = await current_spot_check(conn, case_id)
     if spot is None or not spot.done:
         return word(language, "scope_spot_none")
@@ -641,7 +643,9 @@ async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: 
     # (compared by entry: pages read again make new entries, and a pile of the same size may be none of those drawn)
     seen_all = in_sight <= set(spot.entry_ids)
     whole = seen_all and (spot.drawn == pile or (spot.drawn == meant and meant < spot.sample_size))
-    key = "scope_spot_short" if aside else "scope_spot_whole" if whole else "scope_spot"
+    # every entry left was looked at, with others now gone: nothing says whether that was once the whole pile
+    unsure = bool(gone and in_sight) and seen_all
+    key = "scope_spot_short" if aside or (unsure and not whole) else "scope_spot_whole" if whole else "scope_spot"
     line = word(
         language,
         key,
@@ -650,8 +654,10 @@ async def _spot_check_line(conn: AsyncConnection, case_id: uuid.UUID, language: 
         not_relevant=spot.not_relevant,
     )
     if not smaller:
-        return line
-    return line + word(language, "scope_spot_smaller_aside" if aside else "scope_spot_smaller", intended=intended)
+        return line + gone
+    return (
+        line + gone + word(language, "scope_spot_smaller_aside" if aside else "scope_spot_smaller", intended=intended)
+    )
 
 
 def _opinions(

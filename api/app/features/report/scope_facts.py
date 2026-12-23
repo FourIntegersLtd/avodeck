@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 
 from psycopg import AsyncConnection
 
@@ -45,6 +45,7 @@ class ScopeFacts:
     unsorted: int = 0  # entries the sort never reached: in no pile and not in the core
     unsorted_read: int = 0
     unlisted: tuple[int, ...] = ()  # page numbers whose entries the computer could not list, so no search saw them
+    gone: Mapping[int, int] = field(default_factory=dict)  # by version: drawn entries that no longer exist
 
 
 async def scope_facts(
@@ -58,10 +59,13 @@ async def scope_facts(
 ) -> ScopeFacts:
     """`read` and `opened`: the pages the named expert read, and read or opened. `pages`: those not set aside."""
     settings = await focus.version_settings(conn, case_id, version.version)
-    entries = [e for e in await entries_for_case(conn, case_id) if e.page_id in pages]
+    every = await entries_for_case(conn, case_id)
+    entries = [e for e in every if e.page_id in pages]
     page = {e.id: e.page_id for e in entries}
     core = [c for c in await focus.core_entries(conn, case_id, version.version) if c.entry_id in page]
     unsorted = [i for i in await unsorted_entries(conn, case_id, version.version) if i in page]
+    checks = await focus.spot_check_history(conn, case_id)
+    here = {e.id for e in every}  # with those on pages set aside: they are still in the records
     return ScopeFacts(
         period=settings.period if settings else None,
         core=tuple(c.reason for c in core),
@@ -71,12 +75,13 @@ async def scope_facts(
         ),
         routes=settings.routes if settings else (),
         runs=tuple(await focus.route_runs(conn, case_id, version.version)),
-        checks=tuple(await focus.spot_check_history(conn, case_id)),
+        checks=tuple(checks),
         current=version.version,
         meaning_by_entry=settings.meaning_by_entry if settings else False,
         unsorted=len(unsorted),
         unsorted_read=sum(1 for i in unsorted if page[i] in read),
         unlisted=tuple(await entries_unread_pages(conn, case_id)),
+        gone={c.version: len(set(c.entry_ids) - here) for c in checks},
     )
 
 
@@ -112,7 +117,19 @@ def fact_lines(facts: ScopeFacts, pack: MergedPack) -> list[str]:
         *_entries(facts, pack),
         *_searches(facts, language),
         word(language, "scope_order"),
+        *([word(language, "scope_order_ai_read")] if _ai_read_ran(facts) else []),
     ]
+
+
+def _ai_read_ran(facts: ScopeFacts) -> bool:
+    return any(run.route == "ai_read" and run.status in ("ran", "partial") for run in facts.runs)
+
+
+def gone_words(facts: ScopeFacts, version: int, language: str) -> str:
+    """How many of the entries a version's spot check drew are no longer in the records (their pages were read again
+    or removed). The expert did look at them, so the check still counts them."""
+    gone = facts.gone.get(version, 0)
+    return word(language, "scope_spot_gone", gone=counted(language, "entry", gone)) if gone else ""
 
 
 def _checks(facts: ScopeFacts, language: str) -> list[str]:
@@ -126,6 +143,7 @@ def _checks(facts: ScopeFacts, language: str) -> list[str]:
             relevant=c.relevant,
             not_relevant=c.not_relevant,
         )
+        + gone_words(facts, c.version, language)
         for c in facts.checks
         if c.version != facts.current
     ]

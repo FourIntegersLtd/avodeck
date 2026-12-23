@@ -16,6 +16,7 @@ import { w } from "./words";
 type Version = Schemas["VersionOut"];
 const VIAS = ["email", "post", "portal", "hand", "other"] as const;
 const SIGN_ERRORS = ["final_check_needed", "final_check_failed", "citation_problems", "declaration_not_acknowledged", "signature_unavailable", "not_built", "already_served", "not_locked", "hash_mismatch", "recipient_email_invalid"] as const;
+const CHECK_AGAIN = ["final_check_needed", "final_check_failed"]; // put right by checking the report again
 const ERRORS: Record<string, string> = Object.fromEntries(SIGN_ERRORS.map((code) => [code, `report.sign.error.${code}`]));
 
 function Paper() {
@@ -164,7 +165,7 @@ function signatureLine(p: Schemas["Profile"]): string {
 }
 
 /** The sign section of a report whose check passed. */
-export function SignPanel({ caseId, version, declarations, onDone, signing }: { signing?: boolean; caseId: string; version: Version; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void }) {
+export function SignPanel({ caseId, version, declarations, onDone, onCheckAgain, signing }: { signing?: boolean; caseId: string; version: Version; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void; onCheckAgain: () => void }) {
   const stepUp = useStepUp();
   const { item, pack } = useCaseFrame();
   const [confirmed, setConfirmed] = useState(false);
@@ -235,6 +236,7 @@ export function SignPanel({ caseId, version, declarations, onDone, signing }: { 
         <Notice tone="error">
           <p>{error.message}</p>
           {error.action && <LinkButton to={error.action.to}>{error.action.label}</LinkButton>}
+          {CHECK_AGAIN.includes(error.code) && <Button variant="secondary" onClick={() => { setError(null); onCheckAgain(); }}>{w("sign.check_again")}</Button>}
           {error.code === "declaration_not_acknowledged" && <Acknowledge caseId={caseId} onDone={() => { setRead(true); setError(null); }} />}
         </Notice>
       )}

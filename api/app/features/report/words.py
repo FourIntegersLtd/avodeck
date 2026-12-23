@@ -92,6 +92,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         " others are on pages that were set aside.",
         "scope_spot_all_aside": "I could not check a sample of the records that did not match my issues. The check"
         " was meant to cover {intended}, and all of them are on pages that were set aside.",
+        "scope_spot_gone": " No longer in the records: {gone}.",
         "scope_spot_nothing": "There was nothing in the records that did not match my issues to sample.",
         "scope_spot_none": "I have not yet checked a sample of the records that did not match my issues.",
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
@@ -142,6 +143,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_sample_limit": "A sample shows only what is in the entries I looked at. It does not show what is in the"
         " entries I did not look at.",
         "scope_order": "A computer sorted the records and set the order they were shown to me in.",
+        "scope_order_ai_read": "The AI model only suggested the order in which to read the entries.",
         "section_review_scope": "What I reviewed",
         "section_references": "References",
         # the title page, the view taken on a question, and the instructions in the list of documents
