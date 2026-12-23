@@ -75,7 +75,7 @@ export function FinalCheck() {
   const { caseId = "" } = useParams();
   const found = useResource(() => latest(caseId), [caseId]);
   const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/SignSend#SignSend:report" });
-  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/SignSend#SignSend:pack" });
+  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#FinalCheck:pack" });
   const wait = useWaiting(() => { found.reload(); report.reload(); }, found.data?.id ?? null);
   const nameOf = useResultName();
   const [error, setError] = useState<string | null>(null);
@@ -260,7 +260,7 @@ function Failed({ caseId, result }: { caseId: string; result: Result }) {
 
 /** Changed declaration wording blocks signing, so it is read and acknowledged here, before the sign section shows. */
 function Acknowledge({ caseId }: { caseId: string }) {
-  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/SignSend#SignSend:pack" });
+  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#Acknowledge:pack" });
   const [state, setState] = useState<"ask" | "done">("ask");
   const [error, setError] = useState<string | null>(null);
   const acknowledge = async () => {
