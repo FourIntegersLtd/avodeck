@@ -21,7 +21,7 @@ import { useRibbonData } from "./ribbonData";
 import { TimelineRibbon } from "./TimelineRibbon";
 import { lastTwoYearsWindow, periodDefaultDates } from "./timelineTimeWindow";
 import { w } from "./words";
-import { formatDay } from "../../foundation/i18n/dates";
+import { formatDay, formatNumber } from "../../foundation/i18n/dates";
 
 export { axisIso } from "./shared";
 export { splitForTrack } from "./TimelineBoard";
@@ -236,7 +236,7 @@ export function Timeline() {
       <div className="av-calm-card av-story-window" aria-label={w("timeline.window")} role="group">
         <div className="av-story-window__row">
           {spanText && <span className="av-story-window__span">{spanText}</span>}
-          {data && <span className="av-muted">{w("timeline.span_entries", { count: order.length })}</span>}
+          {data && <span className="av-muted">{w("timeline.span_entries", { count: order.length, number: formatNumber(order.length, undefined) })}</span>}
           <span className="av-story-window__menus">
             {c && (
               <Menu key={`s-${status}`} label={w("timeline.filter.status")} trigger={w("timeline.show_menu") + " " + statusWord}>

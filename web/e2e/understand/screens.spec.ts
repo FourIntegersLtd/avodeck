@@ -60,7 +60,7 @@ test("11 The timeline draws 1,500 events in under one second", async ({ page }) 
   const stub = await stubUnderstand(page, PACKS[0]!, { events: 1500 });
   await page.goto(`/cases/${CASE_A}/timeline`);
   // The list is the first view: 1,500 dated entries and the stub's one undated letter.
-  await expect(page.getByText("1,501 entries in these dates")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("1,501 entries in these dates", { exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("timeline-chronology")).toBeVisible();
   const listTook = Date.now() - stub.timelineSentAt();
   const asked = Date.now();
