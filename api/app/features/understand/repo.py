@@ -7,6 +7,7 @@ Checked facts (verified, edited) show everywhere; suggestions only on pages the 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -81,8 +82,14 @@ _FLAGGED = (
     "exists (select 1 from app.findings x where x.case_id = %s and x.status = 'open'"
     " and s.fact_id = any(x.evidence_fact_ids))"
 )
+_NOT_LINKED = f"not {_LINKED}) and not (s.kind = any(%s::text[]) and coalesce(s.event_date = any(%s::date[]), false))"
+"""No confirmed link, and no question names the visit (the two parameters: visit kinds, named days; U-075)."""
 _FAR = date.max
 """Stands in for "no day" when ordering: entries with no day come last."""
+
+
+NamedVisits = tuple[Sequence[str], Sequence[date]]
+"""Visit kinds and the days of them a confirmed question names."""
 
 
 @dataclass(frozen=True)
@@ -98,6 +105,8 @@ class Filters:
     bounds: tuple[date, date] | None = None
     """Leave out entries dated outside these days (undated entries stay); with `outside`, only those."""
     outside: bool = False
+    named: NamedVisits = ((), ())
+    """The visits a question names, which `only=not_linked` leaves out (U-075)."""
 
 
 @dataclass(frozen=True)
@@ -140,7 +149,8 @@ def _where(case_id: uuid.UUID, f: Filters, after: After | None) -> tuple[list[st
         where.append("s.available_at <= %s")
         args.append(f.as_seen_on)
     if f.only == "not_linked":
-        where.append(f"not {_LINKED})")
+        where.append(_NOT_LINKED)
+        args += [list(f.named[0]), list(f.named[1])]
     elif f.only == "things_to_look":
         where.append(_FLAGGED)
         args.append(case_id)
@@ -205,7 +215,11 @@ class Totals:
 
 
 async def totals(
-    request: Request, conn: AsyncConnection, case_id: uuid.UUID, bounds: tuple[date, date] | None = None
+    request: Request,
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    bounds: tuple[date, date] | None = None,
+    named: NamedVisits = ((), ()),
 ) -> Totals:
     """With `bounds`, the span of dates leaves out entries dated outside them."""
     read = await read_pages(request, conn, case_id)
@@ -213,7 +227,7 @@ async def totals(
         "select count(*) filter (where s.status in ('verified', 'edited')),"
         " count(*) filter (where s.status not in ('verified', 'edited')),"
         f" count(*) filter (where {_FLAGGED}),"
-        f" count(*) filter (where not {_LINKED})),"
+        f" count(*) filter (where {_NOT_LINKED}),"
         " count(*) filter (where s.event_date is null), count(*),"
         " min(s.event_date) filter (where s.event_date between %s and %s),"
         " max(s.event_date) filter (where s.event_date between %s and %s),"
@@ -221,10 +235,20 @@ async def totals(
         f" from ({_BASE}) s"
     )
     earliest, latest = bounds or (date.min, date.max)
-    cur = await conn.execute(sql, [case_id, earliest, latest, earliest, latest, earliest, latest, case_id, list(read)])
+    params: list[Any] = [case_id, list(named[0]), list(named[1])]
+    cur = await conn.execute(sql, params + [earliest, latest] * 3 + [case_id, list(read)])
     row = await cur.fetchone()
     assert row is not None
     return Totals(*row)
+
+
+async def visit_days(conn: AsyncConnection, case_id: uuid.UUID, kinds: Sequence[str]) -> list[date]:
+    """Every day with an entry of these kinds."""
+    cur = await conn.execute(
+        "select distinct event_date from app.facts where case_id = %s and kind = any(%s) and event_date is not null",
+        (case_id, list(kinds)),
+    )
+    return [r[0] for r in await cur.fetchall()]
 
 
 async def linked_questions(

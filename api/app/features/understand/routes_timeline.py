@@ -115,7 +115,11 @@ async def timeline(
     if limit is None and after is not None:
         limit = PAGE_AFTER_CURSOR
     bounds = await services.date_bounds(conn, case_id)
-    filters = repo.Filters(since, until, status, question_id, only, as_seen_on, bounds)
+    asked = await confirmed_questions(conn, case_id)
+    visits, date_order = named.visit_kinds(pack), pack.date_order
+    days = await repo.visit_days(conn, case_id, sorted(visits))
+    mentioned = (sorted(visits), [d for d in days if named.naming(d, asked, date_order)])
+    filters = repo.Filters(since, until, status, question_id, only, as_seen_on, bounds, named=mentioned)
     facts = await repo.visible_facts(
         request, conn, case_id, filters, limit=None if limit is None else limit + 1, after=after
     )
@@ -125,18 +129,18 @@ async def timeline(
         next_cursor = _encode(repo.chrono_key(facts[-1]))
     if limit is not None:  # lanes list their entries by the date the record shows, undated last
         facts.sort(key=lambda f: (f.event_date is None, f.event_date or date.min, f.page_no, f.fact_id))
-    totals = await repo.totals(request, conn, case_id, bounds)
+    totals = await repo.totals(request, conn, case_id, bounds, mentioned)
     # listed to be checked whatever the date window: a misread date falls outside every sensible one
     doubtful = []
     if totals.doubtful:
-        only_these = repo.Filters(None, None, status, question_id, only, as_seen_on, bounds, outside=True)
+        only_these = repo.Filters(
+            None, None, status, question_id, only, as_seen_on, bounds, outside=True, named=mentioned
+        )
         doubtful = await repo.visible_facts(request, conn, case_id, only_these)
     links = await repo.linked_questions(conn, case_id, [f.fact_id for f in [*facts, *doubtful]])
     flagged = await repo.flagged_facts(conn, case_id)
 
     arriving = pack.arriving_kinds()
-    asked = await confirmed_questions(conn, case_id)
-    visits, date_order = named.visit_kinds(pack), pack.date_order
 
     def event(fact: repo.SeenFact, series_key: str | None = None) -> Event:
         rank = _rank(fact, flagged, links)
