@@ -25,7 +25,7 @@ const WORDS = {
   "intro.settled": "Settled on {{date}}. Three steps to close the case.",
   "intro.settled_by": "The {{party}} told us on {{date}}. Three steps to close the case.",
   "intro.draft": "The records on this case have not been prepared yet. You can close the case once they are ready.",
-  "intro.processing": "You can close this case once the records are ready. We'll email you when they are.",
+  "intro.processing": "You can close this case once the records are ready. This page will show when they are.",
   "unsent": "No report has been served on this case.",
   "unsent.open": "No report has been served on this case. If the case has ended without one, you can still close it here.",
   "wait.draft": "Go to the case",
