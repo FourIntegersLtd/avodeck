@@ -12,10 +12,10 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
-from app.features.report.scope_facts import EntryOpened, ScopeFacts, fact_lines
 
 from app.core.contracts.focus import ROUTES, FocusPeriod, RouteRun, VersionSpotCheck
 from app.core.packs import MergedPack, default_library
+from app.features.report.scope_facts import EntryOpened, ScopeFacts, fact_lines
 from tests.support.packs import BOTH, Combo
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -115,6 +115,34 @@ def test_each_search_says_whether_it_ran_ran_in_part_failed_or_was_off(pack: Mer
     assert "ran in part" in meaning and "30 entries" in meaning and "10 entries" in meaning
     assert "no record that it ran" in rules  # switched on when the issues were confirmed, with no record of a run
     assert "switched off" in ai_read
+
+
+def test_a_search_that_was_on_with_nothing_to_look_for_is_not_called_switched_off(
+    pack: MergedPack, facts: ScopeFacts
+) -> None:
+    lines = fact_lines(replace(facts, runs=(run("words", "ran", 4), run("codes", "off"), run("rules", "off"))), pack)
+    codes, ai_read = (next(s for s in lines if s.startswith(w)) for w in ("Search for codes", "Search by reading"))
+    assert "did not run" in codes and "nothing to look for" in codes and "switched off" not in codes
+    assert "switched off" in ai_read
+
+
+def test_the_search_by_meaning_says_what_it_compared(pack: MergedPack, facts: ScopeFacts) -> None:
+    assert "Search for pages close in meaning to the issues above" in text(facts, pack)
+    said = text(replace(facts, meaning_by_entry=True), pack)
+    assert "Search for entries close in meaning" in said and "Search for pages" not in said
+
+
+def test_reading_is_by_page_and_the_appendix_says_so(pack: MergedPack, facts: ScopeFacts) -> None:
+    assert "An entry counts as read when its page was read." in text(facts, pack)
+
+
+def test_entries_the_sort_did_not_reach_and_pages_with_no_entries_are_stated(
+    pack: MergedPack, facts: ScopeFacts
+) -> None:
+    said = text(replace(facts, unsorted=3, unsorted_read=2, unlisted=(4, 5, 9)), pack)
+    assert "Entries that were not sorted, so no search looked at them: 3. I read 2 of them." in said
+    assert "The entries on these pages could not be listed by computer, so no search looked at them: 4-5, 9" in said
+    assert "not sorted" not in text(facts, pack) and "could not be listed" not in text(facts, pack)
 
 
 def test_a_version_with_no_record_of_its_searches_says_so(pack: MergedPack, facts: ScopeFacts) -> None:

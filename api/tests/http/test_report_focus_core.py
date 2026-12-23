@@ -1,8 +1,9 @@
 """Slice F: the must-read core and the larger spot check at the final check and at signing (decision 0048).
 
-- `core_read_in_full`: every must-read entry is on a page the named expert has read. One unread entry fails the final
-  check and is refused again at signing (409 `final_check_needed`). The result says how many of how many were read and
-  links to at most 50 pages.
+- `core_read_in_full`: every must-read entry, and every entry the sort never reached, is on a page the named expert has
+  read. One unread entry fails the final check, and signing is refused (409 `final_check_failed`, or
+  `final_check_needed` when it changed since the check). The result says how many of how many were read and links to at
+  most 50 pages.
 - A version sorted before the core existed, or being sorted now, never passes: the result says which.
 - `spot_check_done`: a finished check of the old size does not satisfy it, and is still reported.
 - A search that failed does not hold signing up; the appendix states it.
@@ -41,6 +42,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     worker_db,
     world,
 )
+from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_version
 from tests.support.seed import Seed
@@ -230,6 +232,50 @@ async def test_a_finished_check_of_the_old_size_does_not_satisfy_the_new_one_and
     assert found["outcome"] == "failed" and found["code"] == "sort_again_needed"
     assert found["fix"] == {"screen": "issues", "item": "confirm"}
     assert "I marked 1 as relevant and 4 as not relevant." in " ".join(await scope_text(client_for, ready))
+
+
+async def test_an_entry_the_sort_never_reached_has_to_be_read_like_a_must_read_one(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    """An entry made after the sort (unread pages tried again) is in no pile and no core: nothing else would show it."""
+    version = confirm_focus(admin, ready.case, ready.expert)
+    pile = score_none_pile(admin, ready.case, version, ready.pages[0], 1)
+    draw_sample(admin, ready.case, version, ready.expert, ["not_relevant"], entries=pile)
+    add_entry(admin, ready.case, ready.pages[2], 1)
+    await steps["build"]()
+    run = await steps["check"]()
+    assert failures(run) == {KEY}
+    assert (result(run, KEY)["checked"], result(run, KEY)["total"]) == (0, 1)
+    assert result(run, KEY)["fix"] == {"screen": "S09", "item": "3"}
+    assert "Entries that were not sorted, so no search looked at them: 1. I read 0 of them." in " ".join(
+        await scope_text(client_for, ready)
+    )
+    reads.rows.add((ready.case, ready.pages[2], 3, ready.expert))
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+
+
+async def test_a_pile_of_the_same_size_with_other_entries_was_not_looked_at(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """Reading the records again makes new entries: a check of the old ones is not a check of these."""
+    version = confirm_focus(admin, ready.case, ready.expert)
+    score_none_pile(admin, ready.case, version, ready.pages[0], 2)
+    draw_sample(admin, ready.case, version, ready.expert, ["not_relevant"] * 2)  # two entries that are gone
+    admin.execute("alter table app.focus_spot_checks disable trigger user")
+    admin.execute("update app.focus_spot_checks set sample_size = 100 where focus_version_id = %s", (version,))
+    admin.execute("alter table app.focus_spot_checks enable trigger user")
+    await steps["build"]()
+    found = result(await steps["check"](), "spot_check_done")
+    assert (found["outcome"], found["fix"]) == ("failed", {"screen": "S09", "item": "spot_check"})
+    assert "whole pile" not in (await scope_text(client_for, ready))[2]
 
 
 async def test_words_found_during_the_check_have_to_be_applied_before_it_is_finished(
