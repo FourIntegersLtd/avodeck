@@ -126,7 +126,7 @@ describe("the right side", () => {
   test("a page flagged for checking with suggestions shows a notice above the facts", async () => {
     mockReader(launchPack, { alreadyRead: true, needsCheck: true });
     renderAt(PATH);
-    expect(await screen.findByText("We may have missed something on this page. Please read it carefully.")).toBeVisible();
+    expect(await screen.findByText("This page was hard for us to read, so we may have missed something. Please read it carefully.")).toBeVisible();
     await side();
   });
 });

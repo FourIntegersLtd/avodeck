@@ -720,7 +720,7 @@ describe.each([
       const { user } = renderAt(PATH);
       await startPdf(user);
       await finishBuild("failed");
-      const failed = await screen.findByText("We couldn't build your PDF. Nothing has been lost. Please try again.");
+      const failed = await screen.findByText("We couldn't build your PDF, but nothing has been lost. Please try again.");
       expect(screen.queryByText(BUILDING)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Download a copy" }));
       expect(await screen.findByRole("menuitem", { name: "Download as PDF" })).toBeEnabled();
@@ -729,7 +729,7 @@ describe.each([
       await finishBuild();
       expect(await screen.findByText("Your PDF has been downloaded.")).toBeVisible();
       expect(log.bodies).toEqual([{ format: "pdf" }, { format: "pdf" }]);
-      expect(screen.queryByText("We couldn't build your PDF. Nothing has been lost. Please try again.")).toBeNull();
+      expect(screen.queryByText("We couldn't build your PDF, but nothing has been lost. Please try again.")).toBeNull();
     });
 
     test("a request that fails shows words from the error and Try again", async () => {
