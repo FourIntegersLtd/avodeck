@@ -49,6 +49,17 @@ STREET_ADDRESS = re.compile(
     rf"|(?:(?i:The){_GAP})?(?i:Broadway)\b)"  # a street whose name is the whole of it
     rf"(?:(?:[,\s]+{_WORD}){{1,4}}(?=[,\s]+(?i:{UK_POSTCODE.pattern})))?"
 )
+# All in small letters before "close" or "way", which are ordinary words too: only where a comma or a postcode
+# says an address is being written ("12 meadow close, ..."; not "2 eyes close to the screen").
+SMALL_CLOSE_OR_WAY = re.compile(
+    rf"(?<![\w/.:\-]){_NUMBER}{_GAP}(?:{_SMALL_WORD}{_GAP}){{1,2}}(?:close|way)\b"
+    rf"(?=[^\S\n]*,|\s+(?i:{UK_POSTCODE.pattern}))"
+)
+# A house with a name and no number: only when a street or a postcode follows ("Rose Cottage, Mill Lane").
+NAMED_HOUSE = re.compile(
+    rf"(?:{_WORD}{_GAP}){{1,3}}(?:Cottage|House|Farm|Lodge|Villa|Barn)\b"
+    rf"(?:(?=[,\n]\s*(?i:{UK_POSTCODE.pattern}))|[,\n][^\S\n]*(?:{_WORD}{_GAP}){{1,3}}{_STREET}\b)"
+)
 # A date written after a date-of-birth label ("DOB: 12/03/1961", "Date of birth 12 March 1961").
 _DATE = (
     r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|"
@@ -94,8 +105,9 @@ def find_identifiers(text: str) -> list[tuple[int, int, str]]:
         spans.append((m.start(1), m.end(1), "HOSPITAL_NUMBER"))
     for m in UK_POSTCODE.finditer(text):
         spans.append((m.start(), m.end(), "POSTCODE"))
-    for m in STREET_ADDRESS.finditer(text):
-        spans.append((m.start(), m.end(), "ADDRESS"))
+    for pattern in (STREET_ADDRESS, SMALL_CLOSE_OR_WAY, NAMED_HOUSE):
+        for m in pattern.finditer(text):
+            spans.append((m.start(), m.end(), "ADDRESS"))
     for m in DOB_LABELLED.finditer(text):
         spans.append((m.start(1), m.end(1), "DATE_OF_BIRTH"))
     return spans
