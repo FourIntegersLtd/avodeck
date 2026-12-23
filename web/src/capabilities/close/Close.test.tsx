@@ -37,6 +37,8 @@ function summary(over: Partial<Schemas["CloseSummary"]> = {}): Schemas["CloseSum
   };
 }
 
+const TYPE_NAME = "Care that fell short (a pack name)";
+
 type Sent = { method: string; path: string; body: unknown };
 
 function serve(opts: { item?: Schemas["Case"]; close?: Schemas["CloseSummary"]; pack?: Schemas["CasePack"] } = {}) {
@@ -48,6 +50,9 @@ function serve(opts: { item?: Schemas["Case"]; close?: Schemas["CloseSummary"]; 
     sent.push({ method: request.method, path: new URL(request.url).pathname, body: text ? JSON.parse(text) : null });
   };
   server.use(
+    http.get("/v1/packs", () =>
+      json([{ jurisdiction: { code: "gb-eaw", name: "J", version: "1" }, case_type: { code: "clin-neg-breach", name: TYPE_NAME, version: "1" },
+        specialty: { code: "general-practice", name: "S", version: "1" }, expert_roles: ["single"] }])),
     http.get(`/v1/cases/${CASE_A}`, () => json(opts.item ?? theCase())),
     http.get(`/v1/cases/${CASE_A}/close`, () => json(close)),
     http.get(`/v1/cases/${CASE_A}/export/files`, () =>
@@ -512,4 +517,67 @@ test("resuming deletion shows busy and releases once", async () => {
   await user.click(button);
   release();
   await waitFor(() => expect(posts).toBe(1));
+});
+
+// U-006, U-010: a case that is not ready to close says what it waits for.
+for (const status of ["draft", "processing"] as const) {
+  const half = () => ({
+    item: theCase({ status }),
+    close: summary({ status, settled_at: null, ever_served: false, retention_policy: null, delete_after: null }),
+  });
+
+  test(`a ${status} case says what it is waiting for, with no decisions to make, and passes axe`, async () => {
+    serve(half());
+    const { container } = renderClose();
+    expect(await screen.findByRole("heading", { level: 1, name: CLOSE_MESSAGES[`close.heading.${status}`] })).toBeInTheDocument();
+    expect(screen.getByText(CLOSE_MESSAGES[`close.intro.${status}`]!)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: CLOSE_MESSAGES[`close.wait.${status}`] })).toHaveAttribute(
+      "href", `/cases/${CASE_A}/${status === "draft" ? "home" : "preparing"}`);
+    expect(screen.getByText(new RegExp(CLOSE_MESSAGES[`close.status.${status}`]!))).toBeInTheDocument();
+    for (const gone of ["copies.heading", "keep.heading", "proof.heading", "hold.question"]) {
+      expect(screen.queryByRole("heading", { name: CLOSE_MESSAGES[`close.${gone}`] })).not.toBeInTheDocument();
+    }
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test(`a ${status} case can be deleted, after asking first`, async () => {
+    const { sent } = serve(half());
+    const { user } = renderClose();
+    await user.click(await screen.findByRole("button", { name: CLOSE_MESSAGES["close.drop.button"] }));
+    const dialog = await screen.findByRole("dialog", { name: CLOSE_MESSAGES["close.keep.confirm_title"] });
+    expect(sent).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: CLOSE_MESSAGES["close.keep.confirm_yes"] }));
+    await waitFor(() => expect(sent).toContainEqual({ method: "PUT", path: `/v1/cases/${CASE_A}/retention`, body: { policy: "delete_now" } }));
+  });
+}
+
+test("deleting a half-made case asks for a fresh check of who you are", async () => {
+  serve({ item: theCase({ status: "draft" }), close: summary({ status: "draft", settled_at: null, ever_served: false }) });
+  server.use(http.put(`/v1/cases/${CASE_A}/retention`, () => apiError(403, "step_up_required")));
+  const { user } = renderClose();
+  await user.click(await screen.findByRole("button", { name: CLOSE_MESSAGES["close.drop.button"] }));
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: CLOSE_MESSAGES["close.keep.confirm_yes"] }));
+  expect(await screen.findByRole("dialog", { name: /confirm/i })).toBeInTheDocument();
+});
+
+test("an administrator is told why a half-made case cannot be closed, with no delete button", async () => {
+  serve({ item: theCase({ status: "draft", allowed_actions: ADMIN_ACTIONS }), close: summary({ status: "draft", settled_at: null, ever_served: false }) });
+  renderClose();
+  expect(await screen.findByText(CLOSE_MESSAGES["close.intro.draft"]!)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: CLOSE_MESSAGES["close.drop.button"] })).not.toBeInTheDocument();
+});
+
+test("a half-made case on hold says why it cannot be deleted and lets deletion resume", async () => {
+  const hold = { id: "66666666-6666-4666-8666-666666666666", reason: "appeal", until: null, set_by: theCase().named_expert_id, created_at: "2027-07-20T10:00:00Z", released_at: null };
+  serve({ item: theCase({ status: "draft" }), close: summary({ status: "draft", settled_at: null, ever_served: false, held: true, holds: [hold], active_holds: [hold] }) });
+  renderClose();
+  expect(await screen.findByText(CLOSE_MESSAGES["close.keep.delete_now_held"]!)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: CLOSE_MESSAGES["close.hold.resume"] })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: CLOSE_MESSAGES["close.drop.button"] })).not.toBeInTheDocument();
+});
+
+test("the header names the case type as its pack does", async () => {
+  serve();
+  renderClose();
+  expect(await screen.findByText(new RegExp("a pack name"))).toBeInTheDocument();
 });

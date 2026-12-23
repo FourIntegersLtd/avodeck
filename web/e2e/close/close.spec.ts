@@ -56,3 +56,23 @@ test("the close screen passes axe, with 52px buttons and 17px body text", async 
   const size = await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize));
   expect(size).toBeGreaterThanOrEqual(17);
 });
+
+// U-042: the dialog's "Why?" sits on its own line, above the first choice.
+test("in Pause deletion every choice sits under the question", async ({ page }) => {
+  await stubApi(page, { signedIn: true });
+  await page.route(`**/v1/cases/${CASE_A}`, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(CASE) }),
+  );
+  await page.route(`**/v1/cases/${CASE_A}/close`, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SUMMARY) }),
+  );
+  await page.route(`**/v1/cases/${CASE_A}/export/files`, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ files: [] }) }),
+  );
+  await page.goto(`/cases/${CASE_A}/close`);
+  await page.getByRole("button", { name: "Pause deletion" }).click();
+  const dialog = page.getByRole("dialog");
+  const legend = (await dialog.locator("legend").boundingBox())!;
+  const first = (await dialog.locator(".av-close-option").first().boundingBox())!;
+  expect(first.y).toBeGreaterThanOrEqual(legend.y + legend.height);
+});
