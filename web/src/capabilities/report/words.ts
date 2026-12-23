@@ -255,7 +255,6 @@ const WORDS = {
   "sign.reason_needed": "Please say why, in a few words.",
   "sign.cancel": "Cancel",
   "sign.invoice": "Time and invoice",
-  "sign.nothing": "There is no report to sign yet.",
   "sign.error.final_check_needed": "Run the final check on your latest report first.",
   "sign.error.final_check_failed": "Fix what the final check found first.",
   "sign.error.citation_problems": "A fact you cited has changed since the final check. Please check again.",

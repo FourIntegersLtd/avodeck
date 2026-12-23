@@ -109,7 +109,7 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
   const [read, setRead] = useState(false);
   const [signed, setSigned] = useState(false);
   const [picture, setPicture] = useState<"loading" | "shown" | "none">("loading");
-  const me = useResource(() => unwrap(api.GET("/v1/me/profile")), [], { cache: "report/SignSend#Draft:me" });
+  const me = useResource(() => unwrap(api.GET("/v1/me/profile")), [], { cache: "report/SignSend#SignPanel:me" });
   const vocabulary = pack.vocabulary as Record<string, unknown>;
   const declarationName = typeof vocabulary.declaration_name === "string" ? vocabulary.declaration_name : null;
   const partyName = (key: string | null | undefined) => (pack.instructing_party_types as Array<{ key: string; label?: string }>).find((p) => p.key === key)?.label ?? null;
@@ -131,16 +131,6 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
       setError({ message: errorMessage(err, ERRORS), code: err instanceof ApiError ? err.code : "", action: errorAction(err, caseId) });
     } finally {
       setBusy(false);
-    }
-  };
-
-  const acknowledge = async () => {
-    try {
-      await unwrap(api.POST("/v1/cases/{case_id}/report/declarations/acknowledge", { params: { path: { case_id: caseId } } }));
-      setRead(true);
-      setError(null);
-    } catch (err) {
-      setError({ message: errorMessage(err, ERRORS), code: "", action: null });
     }
   };
 
@@ -181,7 +171,7 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
         <Notice tone="error">
           <p>{error.message}</p>
           {error.action && <LinkButton to={error.action.to}>{error.action.label}</LinkButton>}
-          {error.code === "declaration_not_acknowledged" && <Button variant="secondary" onClick={() => acknowledge()}>{w("sign.acknowledge")}</Button>}
+          {error.code === "declaration_not_acknowledged" && <Acknowledge caseId={caseId} onDone={() => { setRead(true); setError(null); }} />}
         </Notice>
       )}
       {read && <Notice tone="mint"><p>{w("sign.acknowledged")}</p></Notice>}
@@ -194,6 +184,31 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
         </div>
       </div>
     </>
+  );
+}
+
+/** Changed declaration wording blocks signing until it is acknowledged. On the final check the wording is shown
+ * with the button (the sign section is not there yet); in the sign section it is already on the page. */
+export function Acknowledge({ caseId, declarations, onDone }: { caseId: string; declarations?: Schemas["CasePack"]["declarations"]; onDone?: () => void }) {
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const acknowledge = async () => {
+    setError(null);
+    try {
+      await unwrap(api.POST("/v1/cases/{case_id}/report/declarations/acknowledge", { params: { path: { case_id: caseId } } }));
+      setDone(true);
+      onDone?.();
+    } catch (err) {
+      setError(errorMessage(err, ERRORS));
+    }
+  };
+  if (done) return <p>{w("sign.acknowledged_check")}</p>;
+  return (
+    <div className="av-stack">
+      {declarations?.map((d) => (d.text ?? "").split("\n\n").map((part) => <p key={`${d.key}-${part}`} className="av-report-declaration">{part}</p>))}
+      {error && <Notice tone="error"><p>{error}</p></Notice>}
+      <div className="av-row"><Button variant="secondary" onClick={() => acknowledge()}>{w("sign.acknowledge")}</Button></div>
+    </div>
   );
 }
 

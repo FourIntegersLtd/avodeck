@@ -13,7 +13,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, ProgressRing, SectionIcon, TextField } from "../../foundation/ui";
 import { longDate, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
-import { AfterSigning, SignPanel } from "./SignSend";
+import { Acknowledge, AfterSigning, SignPanel } from "./SignSend";
 import { w } from "./words";
 
 type Check = Schemas["FinalCheckOut"];
@@ -74,7 +74,7 @@ function AlertIcon() {
 export function FinalCheck() {
   const { caseId = "" } = useParams();
   const found = useResource(() => latest(caseId), [caseId]);
-  const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/SignSend#SignSend:report" });
+  const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#FinalCheck:report" });
   const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#FinalCheck:pack" });
   const wait = useWaiting(() => { found.reload(); report.reload(); }, found.data?.id ?? null);
   const nameOf = useResultName();
@@ -102,6 +102,7 @@ export function FinalCheck() {
   const version = report.data?.version ?? null;
   if (version && version.status !== "draft") return <AfterSigning caseId={caseId} version={version} onChanged={report.reload} />;
   const check = found.data ?? null;
+  const { declarations } = pack.data;
   const failed = check?.failed ?? [];
   const notRun = check?.not_run ?? [];
   const passed = check?.passed_checks ?? [];
@@ -145,7 +146,7 @@ export function FinalCheck() {
             r.key === "required_contents_present" && report.data ? (
               <Contents key={r.key} caseId={caseId} result={r} items={report.data.checklist.items} />
             ) : (
-              <Failed key={r.key} caseId={caseId} result={r} />
+              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
             ),
           )}
           {notRun.map((r) => (
@@ -181,7 +182,7 @@ export function FinalCheck() {
           <p className="av-muted">{w("check.warned_intro")}</p>
           <ul className="rp-fixes">
             {warned.map((r) => (
-              <Failed key={r.key} caseId={caseId} result={r} />
+              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
             ))}
           </ul>
         </section>
@@ -190,7 +191,7 @@ export function FinalCheck() {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel caseId={caseId} version={version} declarations={pack.data.declarations} onDone={report.reload} />}
+      {ready && version && <SignPanel caseId={caseId} version={version} declarations={declarations} onDone={report.reload} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 
@@ -243,7 +244,7 @@ function Contents({ caseId, result, items }: { caseId: string; result: Result; i
   );
 }
 
-function Failed({ caseId, result }: { caseId: string; result: Result }) {
+function Failed({ caseId, result, declarations }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"] }) {
   const nameOf = useResultName();
   const fix = result.fixes[0] ?? result.fix;
   const to = fix ? fixPath(fix, caseId) : null;
@@ -252,33 +253,9 @@ function Failed({ caseId, result }: { caseId: string; result: Result }) {
       <Callout title={nameOf(result)} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
         {explanation(result) && <p>{explanation(result)}</p>}
         {result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
-        {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} />}
+        {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} declarations={declarations} />}
       </Callout>
     </li>
-  );
-}
-
-/** Changed declaration wording blocks signing, so it is read and acknowledged here, before the sign section shows. */
-function Acknowledge({ caseId }: { caseId: string }) {
-  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#Acknowledge:pack" });
-  const [state, setState] = useState<"ask" | "done">("ask");
-  const [error, setError] = useState<string | null>(null);
-  const acknowledge = async () => {
-    setError(null);
-    try {
-      await unwrap(api.POST("/v1/cases/{case_id}/report/declarations/acknowledge", { params: { path: { case_id: caseId } } }));
-      setState("done");
-    } catch (err) {
-      setError(errorMessage(err, ERRORS));
-    }
-  };
-  if (state === "done") return <p>{w("sign.acknowledged_check")}</p>;
-  return (
-    <div className="av-stack">
-      {pack.data?.declarations.map((d) => (d.text ?? "").split("\n\n").map((part) => <p key={`${d.key}-${part}`} className="av-report-declaration">{part}</p>))}
-      {error && <Notice tone="error"><p>{error}</p></Notice>}
-      <div className="av-row"><Button variant="secondary" onClick={() => acknowledge()}>{w("sign.acknowledge")}</Button></div>
-    </div>
   );
 }
 
