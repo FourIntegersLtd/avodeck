@@ -17,11 +17,13 @@ import app.main  # noqa: F401 - every slice registers its entry points (the answ
 from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
 from app.core.auth.access import check_case_access
+from app.core.contracts import opinions
 from app.core.db import Database
 from app.core.errors import ApiError
 from app.core.jobs import JobContext
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
+from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import final_check
 from app.features.report.routes_final_check import latest_final_check, run_final_check
 from app.features.report.routes_sign import SignIn, sign_report
@@ -199,6 +201,26 @@ async def test_writing_changed_after_the_check_refuses_signing_and_is_not_curren
     assert run.current is False and run.ready is False
 
 
+@pytest.mark.parametrize(
+    ("table", "purpose"), [("opinions", opinions.BODY_PURPOSE), ("report_section_texts", SECTION_PURPOSE)]
+)
+async def test_other_words_saved_under_an_earlier_time_still_refuse_signing(
+    ready: Case, aconn: psycopg.AsyncConnection, table: str, purpose: str
+) -> None:
+    """R6-04: both times are transaction starts, so a save still in flight as the build starts carries an earlier
+    one than the draft's. The words are compared, not the times."""
+    w = ready.world
+    sealed = await CRYPTO.encrypt(aconn, w.case, b"Other words altogether.", purpose=purpose)
+    ready.admin.execute(f"update app.{table} set body = %s where case_id = %s", (sealed, w.case))  # noqa: S608
+    # the draft is dated after the save (the opinions table stamps its own time, so the draft's is the one moved)
+    ready.admin.execute(
+        "update app.report_versions set created_at = now() + interval '1 minute' where case_id = %s", (w.case,)
+    )
+    assert await ready.refused() == "final_check_needed"
+    run = await ready.latest()
+    assert run.current is False and run.ready is False
+
+
 async def test_an_unchanged_case_reads_as_current_to_everyone_who_may_see_it(ready: Case) -> None:
     w = ready.world
     for person in (w.expert, w.co_expert, w.assistant, w.viewer):
@@ -219,9 +241,8 @@ async def test_the_court_number_and_the_conflicts_section_are_printed_and_checke
     paragraphs = body_paragraphs(data)
     assert f"{ready.pack.term('court_number')}: ZZ-44/7" in [text for _, text, _ in paragraphs]
     declared = [text for _, text, tag in paragraphs if tag == "section:declarations"]
-    wording = ready.pack.conflicts_wording()
-    at = declared.index(wording["heading"])
-    assert declared[at + 1] == wording["none"]
+    at = declared.index(ready.pack.conflicts_wording()["heading"])
+    assert declared[at + 1] == ready.pack.conflicts()["statement"]["none"]  # what the screen showed (R6-02)
     ready.admin.execute("update app.cases set court_number = 'ZZ-45/7' where id = %s", (w.case,))
     assert await ready.refused() == "final_check_needed"
     assert (await ready.latest()).current is False

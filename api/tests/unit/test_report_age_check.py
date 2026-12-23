@@ -10,20 +10,25 @@ from typing import Any
 
 import pytest
 
+from app.core.packs import default_library
 from app.features.report import checks
 from app.features.report.provenance import PageState
+from tests.support.packs import BOTH, Combo
 
 pytestmark = pytest.mark.anyio
 
 BORN = date(1970, 6, 15)
 PAGE = uuid.uuid4()
+LAUNCH, FIXTURE = (default_library().combine(*combo.codes) for combo in BOTH)
 
 
 def fact(value: str, on: date | None = date(2020, 7, 1), **fields: str) -> Any:
     return SimpleNamespace(value=value, fields=fields, event_date=on, page_id=PAGE)
 
 
-async def run(monkeypatch: pytest.MonkeyPatch, *facts: Any, born: tuple[date, ...] = (BORN,)) -> checks.Result:
+async def run(
+    monkeypatch: pytest.MonkeyPatch, *facts: Any, born: tuple[date, ...] = (BORN,), pack: Any = LAUNCH
+) -> checks.Result:
     async def identity(conn: Any, crypto: Any, case_id: uuid.UUID) -> Any:
         return SimpleNamespace(names=[], dates_of_birth=list(born))
 
@@ -32,7 +37,7 @@ async def run(monkeypatch: pytest.MonkeyPatch, *facts: Any, born: tuple[date, ..
         conn=None,
         crypto=None,
         case_id=uuid.uuid4(),
-        pack=SimpleNamespace(language="en"),
+        pack=pack,
         citable={uuid.uuid4(): f for f in facts},
         states={PAGE: PageState(no=7, set_aside=False, untyped=False)},
     )
@@ -72,3 +77,9 @@ async def test_an_age_on_an_undated_entry_is_said(monkeypatch: pytest.MonkeyPatc
     assert (result.outcome, result.code) == ("not_run", "fact_undated")
     # a disagreement that can be seen is still pointed out
     assert (await run(monkeypatch, fact("aged 50", None), fact("aged 20"))).outcome == "warning"
+
+
+async def test_the_packs_own_phrases_state_an_age(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R6-06: how an age is written is the jurisdiction's (report.yaml `age_phrases`), not report code."""
+    assert (await run(monkeypatch, fact("zz-aged 20"), pack=FIXTURE)).outcome == "warning"
+    assert (await run(monkeypatch, fact("aged 20"), pack=FIXTURE)).outcome == "passed"
