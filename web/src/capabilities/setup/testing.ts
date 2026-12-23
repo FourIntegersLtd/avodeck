@@ -27,6 +27,11 @@ export function casePack(run: PackRun): Schemas["CasePack"] {
   return packFixtures[run].case_pack as unknown as Schemas["CasePack"];
 }
 
+/** The label of the same-person number box: the pack's own name for the identifier, never written in a test. */
+export function identifierLabel(run: PackRun): string {
+  return `Their ${String(casePack(run).vocabulary.subject_identifier)}`;
+}
+
 export function jurisdiction(run: PackRun): Schemas["JurisdictionSummary"] {
   return packFixtures[run].jurisdiction as unknown as Schemas["JurisdictionSummary"];
 }

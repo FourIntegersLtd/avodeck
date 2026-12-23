@@ -7,7 +7,7 @@ import { http, HttpResponse, json, server } from "../../test/api";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { CASE_A, CASE_B } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { caseItem, casePack, inCase, launchWords, type PackRun } from "./testing";
+import { caseItem, casePack, identifierLabel, inCase, launchWords, type PackRun } from "./testing";
 
 const IV = "b1111111-1111-4111-8111-111111111111";
 
@@ -102,7 +102,7 @@ test("a matching identifier warns that this may be a case you already have", asy
   );
   const { user } = renderAt(`/cases/${CASE_A}/details`);
   const same = await screen.findByRole("region", { name: "Have you had a case about this person before?" });
-  await user.type(within(same).getByLabelText("Their NHS number"), "9434765919");
+  await user.type(within(same).getByLabelText(identifierLabel("launch")), "9434765919");
   await user.click(within(same).getByRole("button", { name: "Check" }));
   await waitFor(() => expect(checked).toEqual({ identifier: "9434765919", jurisdiction: "gb-eaw" }));
   expect(await within(same).findByText("You may already have a case about this person: Mrs A (2025).")).toBeInTheDocument();
