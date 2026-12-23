@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { chip, FACT_1, ok, opinionOut, PAGE_1, Q1, serve, workspace, type PackRun } from "./testing";
+import { chip, FACT_1, ok, opinionOut, PAGE_1, Q1, serve, workspace, type PackRun, seen } from "./testing";
 import { WRITE_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
@@ -142,8 +142,8 @@ test("a fact chip puts its marker at the caret in whichever box was last used, a
   second.setSelectionRange(7, 7);
   await user.click(screen.getByRole("button", { name: /Bleeding for 3 weeks/ }));
   await waitFor(() => {
-    const after = screen.getAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) }).map((b) => (b as HTMLTextAreaElement).value);
-    expect(after).toEqual(["First paragraph.", "Second [[cite:1]]paragraph."]);
+    const after = screen.getAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) }).map((b) => seen((b as HTMLTextAreaElement).value));
+    expect(after).toEqual(["First paragraph.", "Second (page 118)paragraph."]);
   });
   expect(screen.getByRole("figure")).toBeInTheDocument();
   await user.tab();

@@ -149,3 +149,6 @@ export function serve(run: PackRun, opts: { points?: Schemas["Points"]; workspac
 export function ok(body: unknown, version: number, status = 200) {
   return HttpResponse.json(body as never, { status, headers: { etag: `"${version}"` } });
 }
+
+/** What the expert can see of the words in a box: a shown citation also carries characters that cannot be seen. */
+export const seen = (text: string) => text.replace(/[\u2060-\u2064]/g, "");
