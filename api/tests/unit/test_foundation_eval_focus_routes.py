@@ -65,9 +65,6 @@ def test_the_report_lists_raises_and_misses_by_search_and_hard_case(twin: Bundle
     assert words.irrelevant == ("zza-n002",)
     # Neither core nor unreadable, and no search that ran raised them.
     assert report.missed_by_all == (
-        "zza-p01",
-        "zza-p02",
-        "zza-p03",
         "zza-p05",
         "zza-p07",
         "zza-p09",
@@ -79,7 +76,7 @@ def test_the_report_lists_raises_and_misses_by_search_and_hard_case(twin: Bundle
 def test_searches_that_do_not_exist_yet_are_not_run_and_never_a_miss(twin: Bundle) -> None:
     report = focus_routes.report(twin)
     assert list(report.routes) == ["words", "codes", "meaning", "rules", "ai_read"]
-    for key in ("codes", "rules", "ai_read"):
+    for key in ("codes", "ai_read"):
         assert report.routes[key].state == "not run"
         assert report.routes[key].by_case and all(not f.raised for f in report.routes[key].by_case.values())
     text = focus_routes.as_text([report])
@@ -91,11 +88,11 @@ def test_core_and_unreadable_rows_are_never_missed_by_all(twin: Bundle) -> None:
         {**row, **change}
         for row in twin.rows
         for change in [
-            {"event_date": None} if row["id"] == "zza-p01" else {"handwriting": True} if row["id"] == "zza-p02" else {}
+            {"event_date": None} if row["id"] == "zza-p05" else {"handwriting": True} if row["id"] == "zza-p07" else {}
         ]
     ]
     missed = focus_routes.report(replace(twin, rows=tuple(rows))).missed_by_all
-    assert "zza-p03" in missed and not {"zza-p01", "zza-p02"} & set(missed)
+    assert "zza-p10" in missed and not {"zza-p05", "zza-p07"} & set(missed)
 
 
 # Plugging a new search in --------------------------------------------------------------------------------
