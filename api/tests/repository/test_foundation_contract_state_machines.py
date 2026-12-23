@@ -28,6 +28,7 @@ FACT_EDGES = {
     ("verified", "rejected"),
     ("edited", "rejected"),
     ("rejected", "verified"),
+    ("verified", "suggested"),  # undo a check (decision 0042)
 }
 QUESTION_EDGES = {("suggested", "confirmed"), ("suggested", "edited")}
 REPORT_EDGES = {("draft", "locked"), ("locked", "served"), ("served", "withdrawn")}
