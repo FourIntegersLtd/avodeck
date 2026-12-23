@@ -3,6 +3,7 @@
 import { render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { expect, test } from "vitest";
 import { BottomBar, Button, SegmentedControl } from ".";
 
 const styles = readFileSync(join(__dirname, "styles.css"), "utf8");
