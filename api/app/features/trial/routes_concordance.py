@@ -102,6 +102,7 @@ class ConcordanceOut(BaseModel):
     missing_rows: list[RowOut] = []
     display_rows: list[RowOut] = []
     hidden: int = 0
+    served: bool = True  # false: the screen says the report must be served first
 
 
 class RowChange(BaseModel):
@@ -290,6 +291,11 @@ async def get_concordance(
     status: Status | None = None,
     limit: Literal["all"] | None = None,
 ) -> ConcordanceOut:
+    try:
+        await require_served(conn, case_id)
+        served = True
+    except ApiError:  # `not_served`: the screen says so rather than refusing to open
+        served = False
     bundle, rows = await _current(conn, crypto, case_id)
     out = _bundle(bundle) if bundle else None
     if out is not None:
@@ -311,6 +317,7 @@ async def get_concordance(
         missing_rows=[r for r in rows if r.status == "missing"],
         display_rows=display,
         hidden=len(chosen) - len(display),
+        served=served,
     )
 
 

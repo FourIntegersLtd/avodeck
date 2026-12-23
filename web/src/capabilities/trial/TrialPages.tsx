@@ -29,8 +29,6 @@ function Pages({ frame }: { frame: Frame }) {
   const path = { case_id: frame.caseId };
   const stepUp = useStepUp();
   const data = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/concordance", { params: { path } })), [frame.caseId]);
-  // Only the trial pack's answer says whether the report is served; when it can't be had, the screen carries on.
-  const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/trial-pack/latest", { params: { path } })).then((out) => ({ served: out.served }), () => ({ served: true })), [frame.caseId]);
   const [received, setReceived] = useState("");
   const [message, setMessage] = useState<Message>(null);
   const [toldNow, setTold] = useState(false);
@@ -49,8 +47,9 @@ function Pages({ frame }: { frame: Frame }) {
     </TrialTitle>
   );
   if (data.error) return <TrialPage width="s23">{header}<LoadError onRetry={data.reload} /></TrialPage>;
-  if (!data.data || !report.data) return <TrialPage width="s23">{header}<Loading /></TrialPage>;
-  if (report.data.served === false) {
+  if (!data.data) return <TrialPage width="s23">{header}<Loading /></TrialPage>;
+  // `ConcordanceOut.served`: the cast goes when the client is next regenerated.
+  if ((data.data as { served?: boolean }).served === false) {
     return <TrialPage width="s23">{header}<ServeFirst frame={frame} text={w("pages.error.not_served")} /></TrialPage>;
   }
 
