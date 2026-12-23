@@ -12,7 +12,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from app.core.contracts.step_meters import answered_questions
+from app.core.contracts.step_meters import answered_count
 from tests.support.contracts import add_fact, add_question
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
@@ -145,7 +145,7 @@ async def test_the_writing_count_is_the_one_your_opinion_shows(
     async def two_answered(*_: object) -> tuple[int, int]:
         return 2, 2
 
-    with answered_questions.override(two_answered):
+    with answered_count.override(two_answered):
         got = (await progress(client_for, expert, case))[write_step]
     # every question answered, but no report yet: counted, not ticked
     assert (got["done"], got["total"], got["finished"]) == (2, 2, False)

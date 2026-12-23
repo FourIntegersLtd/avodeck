@@ -11,6 +11,8 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.core.contracts.pipeline import EntryPoint
+from app.core.contracts.step_meters import answered_count
 from app.core.packs import load_library
 from app.core.stage import furthest_steps
 from app.core.step_progress import step_counts
@@ -102,3 +104,43 @@ async def test_the_furthest_step_with_work(api_dsn: str, seed: Seed, admin: psyc
         (case,),
     )
     assert await furthest() == step_with(combo, "report_stages")
+
+
+class _Steps:
+    """A workflow whose writing step counts only answered questions, then one more step."""
+
+    def combine(self, *_codes: str) -> _Steps:
+        return self
+
+    def workflow_steps(self) -> list[dict[str, Any]]:
+        return [{"key": "first"}, {"key": "answering", "meters": ["questions_with_opinion"]}, {"key": "after"}]
+
+
+@pytest.mark.parametrize(("answered", "expected"), [((0, 1), "answering"), ((1, 1), "after")])
+async def test_a_step_of_answers_is_finished_by_the_writing_rule_not_by_a_saved_opinion(
+    api_dsn: str, seed: Seed, admin: psycopg.Connection, answered: tuple[int, int], expected: str
+) -> None:
+    combo = BOTH[0]
+    expert, case = case_for(seed, combo)
+    question = add_question(admin, case, number=1, status="confirmed")
+    admin.execute("insert into app.opinions (question_id, case_id, body) values (%s, %s, %s)", (question, case, b"x"))
+    crypto = object()
+    asked: list[tuple[object, uuid.UUID]] = []
+
+    async def writing_rule(conn: object, keys: object, case_id: uuid.UUID, pack: object) -> tuple[int, int]:
+        asked.append((keys, case_id))
+        return answered
+
+    row = {"id": case, "status": "active", "jurisdiction": "-", "case_type": "-", "specialty": "-"}
+    with answered_count.override(writing_rule):
+        async with await as_person(api_dsn, expert) as conn:
+            got = await furthest_steps(conn, _Steps(), [row], crypto=crypto)  # type: ignore[arg-type]
+    assert got.get(case) == expected
+    assert asked == [(crypto, case)]
+
+
+def test_an_entry_point_says_whether_a_slice_has_filled_it() -> None:
+    empty: EntryPoint[Any] = EntryPoint("nothing_yet")
+    assert empty.registered is False
+    with empty.override(print):
+        assert empty.registered is True
