@@ -60,7 +60,7 @@ test("checking for the same person goes busy and sends once", async () => {
   );
   try {
     const box = within(await screen.findByRole("region", { name: "Have you had a case about this person before?" }));
-    await user.type(await box.findByLabelText("Their identifier number"), "9434765919");
+    await user.type(await box.findByLabelText("Their NHS number"), "9434765919");
     await expectBusyOnce(user, box.getByRole("button", { name: "Check" }), h);
   } finally { h.release(); }
 });

@@ -102,7 +102,7 @@ test("a matching identifier warns that this may be a case you already have", asy
   );
   const { user } = renderAt(`/cases/${CASE_A}/details`);
   const same = await screen.findByRole("region", { name: "Have you had a case about this person before?" });
-  await user.type(within(same).getByLabelText("Their identifier number"), "9434765919");
+  await user.type(within(same).getByLabelText("Their NHS number"), "9434765919");
   await user.click(within(same).getByRole("button", { name: "Check" }));
   await waitFor(() => expect(checked).toEqual({ identifier: "9434765919", jurisdiction: "gb-eaw" }));
   expect(await within(same).findByText("You may already have a case about this person: Mrs A (2025).")).toBeInTheDocument();
