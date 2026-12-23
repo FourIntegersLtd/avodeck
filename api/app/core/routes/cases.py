@@ -13,7 +13,7 @@ from fastapi import Depends, Request, Response
 from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
@@ -29,7 +29,8 @@ cases_router = router(prefix="/v1/cases", tags=["cases"])
 
 _COLUMNS = (
     "id, organisation_id, named_expert_id, jurisdiction, case_type, specialty, expert_role, label,"
-    " party_role, instructing_party_type, court_track, due_date, subject_status, period_start, period_end, status,"
+    " party_role, instructing_party_type, court_track, court_number, due_date, subject_status, period_start,"
+    " period_end, status,"
     " on_hold, stage, version, created_at, updated_at,"
     " app.case_ever_served(id) as ever_served"
 )
@@ -47,6 +48,7 @@ class Case(BaseModel):
     party_role: str | None
     instructing_party_type: str | None
     court_track: str | None
+    court_number: str | None = None  # named by the pack's `court_number` word
     due_date: date | None
     subject_status: str | None = None
     period_start: date | None = None
@@ -71,9 +73,15 @@ class CaseUpdate(BaseModel):
     party_role: str | None = Field(default=None, max_length=100)
     instructing_party_type: str | None = Field(default=None, max_length=100)
     court_track: str | None = Field(default=None, max_length=100)
+    court_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
     subject_status: str | None = Field(default=None, max_length=100)
     period_start: date | None = None
     period_end: date | None = None
+
+    @field_validator("court_number")
+    @classmethod
+    def _blank_is_none(cls, value: str | None) -> str | None:
+        return value or None
 
 
 class CaseCreate(BaseModel):

@@ -81,3 +81,4 @@ party_roles_plural:
   joint: jointly instructed parties
 subject_status_hint: Say whether the claimant is living, has died or is under 18, so we ask about the right person.
 party_name_ignore_words: [the, and, ltd, limited, plc, llp, nhs, trust, practice, surgery, medical, centre, health, dr, mr, mrs, ms, miss]
+court_number: Court or claim number

@@ -226,6 +226,7 @@ The support console stores nothing of its own. Its person look-up shows, for an 
 | subject_status | Whether the person the records are about is living, deceased, or a child |
 | party_role | Which side instructed the expert (wording from the pack) |
 | court_track | The court track, where the country has them (optional) |
+| court_number | The court or claim number the expert typed (optional); the country's pack names it |
 | due_date | When the report is due |
 | period_start / period_end | The period of care the questions are about |
 | stage | Where the case is in the workflow (prepare, read, understand, write, court) |
