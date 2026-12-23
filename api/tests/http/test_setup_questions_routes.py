@@ -711,3 +711,25 @@ async def test_a_letter_question_the_expert_had_typed_is_pointed_out_and_theirs_
     assert all(q["same_as"] is None for q in listed)
     refused = await client.delete(url(world, f"questions/{letter['id']}"), headers={"if-match": '"1"'})
     assert refused.status_code == 409, refused.status_code
+
+
+async def test_the_expert_corrects_their_own_questions_words_and_paragraph(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    letter = got["questions"][0]
+    body = {"text": "Two questions run together", "para_ref": "5", "kind": letter["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    path = url(world, f"questions/{mine['id']}")
+    changed = await client.patch(
+        path, json={"text": "Was the referral made in time?", "para_ref": ""}, headers={"if-match": f'"{mine["version"]}"'}
+    )
+    assert changed.status_code == 200, changed.status_code
+    out = changed.json()
+    assert out["text_verbatim"] == "Was the referral made in time?" and out["confirmed_text"] is None
+    assert out["para_ref"] is None and out["status"] == "suggested"
+    refused = await client.patch(
+        url(world, f"questions/{letter['id']}"), json={"para_ref": "9"}, headers={"if-match": f'"{letter["version"]}"'}
+    )
+    assert refused.status_code == 422, refused.status_code

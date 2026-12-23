@@ -72,3 +72,40 @@ test("a question the expert added can be deleted, and a letter question cannot",
   await user.click(within(card).getByRole("button", { name: "Yes, delete it" }));
   await waitFor(() => expect(deleted).toEqual({ id: MINE, version: '"1"' }));
 });
+
+test("the form is empty again after adding, so the next question is not typed inside the last", async () => {
+  asked({ questions: [question()], assumptions: [] });
+  server.use(http.post("/v1/cases/:caseId/questions", () => json(mine(), 201)));
+  const { user } = renderAt(`/cases/${CASE_A}/questions`);
+  await user.click(await screen.findByRole("button", { name: "Add a question we missed" }));
+  await user.type(screen.getByLabelText("The question in the letter's words"), "Were the results acted on?");
+  await user.type(screen.getByLabelText("Paragraph reference (e.g. 4(a))"), "4(b)");
+  await user.click(screen.getByRole("button", { name: "Add question" }));
+  await user.click(await screen.findByRole("button", { name: "Add a question we missed" }));
+  expect(screen.getByLabelText("The question in the letter's words")).toHaveValue("");
+  expect(screen.getByLabelText("Paragraph reference (e.g. 4(a))")).toHaveValue("");
+});
+
+test("an added question is the expert's: never 'The letter says', and its words and paragraph can be changed", async () => {
+  asked({ questions: [mine({ confirmed_text: "Were the results acted on in time?", status: "edited", text_verbatim: "Garbled text", para_ref: "4(a)" })], assumptions: [] });
+  let sent: unknown;
+  server.use(
+    http.patch("/v1/cases/:caseId/questions/:id", async ({ request }) => {
+      sent = await request.json();
+      return HttpResponse.json(mine({ version: 2 }), { headers: { etag: '"2"' } });
+    }),
+  );
+  const { user } = renderAt(`/cases/${CASE_A}/questions`);
+  const card = await screen.findByRole("article", { name: "Question 2" });
+  expect(within(card).getByText("Were the results acted on in time?")).toBeInTheDocument();
+  expect(within(card).getByText("You added this")).toBeInTheDocument();
+  expect(within(card).queryByText("The letter says:")).not.toBeInTheDocument();
+  expect(within(card).queryByText("Garbled text")).not.toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Edit wording" }));
+  const para = within(card).getByLabelText("Paragraph reference (e.g. 4(a))");
+  expect(para).toHaveValue("4(a)");
+  await user.clear(para);
+  await user.type(para, "4(c)");
+  await user.click(within(card).getByRole("button", { name: "Save the wording" }));
+  await waitFor(() => expect(sent).toEqual({ text: "Were the results acted on in time?", para_ref: "4(c)" }));
+});
