@@ -26,6 +26,19 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.avodeck.com"
+        }
+      ],
+      "destination": "https://avodeck.com/:path*",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/privacy",

@@ -29,3 +29,16 @@ test("every file in site/ is copied into the Vercel build", () => {
 test("the email logo is one of them", () => {
   expect(copied.has("email-logo.png")).toBe(true);
 });
+
+// The API answers only the one web address (its Origin check), so the app opened on the www address
+// could not sign in: every call came back as "We can't reach Avodeck". The www address moves to the bare one.
+test("the www address is sent to the address the API accepts, path kept", () => {
+  const config = JSON.parse(readFileSync(resolve(__dirname, "../../../vercel.json"), "utf8")) as {
+    redirects?: { source: string; destination: string; has?: { type: string; value: string }[] }[];
+  };
+  const rule = (config.redirects ?? []).find((r) =>
+    r.has?.some((h) => h.type === "host" && h.value === "www.avodeck.com"),
+  );
+  expect(rule?.source).toBe("/:path*");
+  expect(rule?.destination).toBe("https://avodeck.com/:path*");
+});
