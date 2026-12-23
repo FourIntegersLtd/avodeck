@@ -1,6 +1,6 @@
 # 0048 Focused review: read a core in full, then search five ways
 
-Date: 2026-12-23 · Status: accepted, being built (all flags stay off) · Decided by: the founder, recorded by foundation-owner · Amends: ADR 0039 (its reading of rule 1, its 95 percent gate and its five-entry spot check) · Builds on: ADR 0004 (the AI never writes opinion), ADR 0021 (hosting), architecture rules 1, 2, 3, 7, 9 and 11 · Flags, all off: `focus_filter` above everything; `focus_codes`, `focus_meaning`, `focus_rules` and `focus_ai_read` beneath it (added with the routes)
+Date: 2026-12-23 · Status: accepted, being built (all flags stay off) · Decided by: the founder, recorded by foundation-owner · Amends: ADR 0039 (its reading of rule 1, its 95 percent gate and its five-entry spot check) · Builds on: ADR 0004 (the AI never writes opinion), ADR 0021 (hosting), architecture rules 1, 2, 3, 7, 9 and 11 · Flags, all off: `focus_filter` above everything; `focus_codes`, `focus_meaning`, `focus_rules` and `focus_ai_read` beneath it (migration 0091; `focus_meaning` swaps the whole-page meaning search for the one of each entry)
 
 **Context.** Focused review (ADR 0039) is built and merged with its flags off. The evidence review (`reports/Focused records review evidence.md`, notes in `research_notes/`) found that it misses ordinary clinical wording. On 24 invented entries for one topic the word list matched 4, and the page meaning score added 5 more. It also found that:
 

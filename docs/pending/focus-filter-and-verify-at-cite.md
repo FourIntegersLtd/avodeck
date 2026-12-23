@@ -9,6 +9,12 @@ The code for 0039 is merged on main (PRs #323, #324, #326, #336 to #341). Migrat
 - `focus_filter`: issues in play, piles, spot check, report scope appendix.
 - `focus_ai_terms`: model suggests extra search words for an issue the pack does not cover (needs `focus_filter`).
 
+New searches (decision 0048), all seeded OFF, global, migration 0091. Each works only while `focus_filter` is on, and only in versions confirmed after it was switched on:
+- `focus_codes`: codes printed in the records.
+- `focus_meaning`: the meaning search compares each entry, not each whole page.
+- `focus_rules`: pack rules over results, prescriptions, referrals and missed appointments.
+- `focus_ai_read`: the AI read. Leave off until a priced run is approved.
+
 Turn on for ONE person (the named expert) only: insert a row in `app.feature_flags` with scope `person`, scope_id = that person's id, enabled true. Staff can also do it per organisation. The worker and API both read the flag for the case's NAMED EXPERT (migrations 0081, 0612), so turn it on for the expert, not a member. Test on the founder database, never on a real case.
 
 ## Steps

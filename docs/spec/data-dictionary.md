@@ -1458,7 +1458,7 @@ Decision 0039, flag `focus_filter`.
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
 | snapshot | The issues, the words (each with where it came from: `pack`, `ai` or `expert`) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
-| snapshot, decision 0048 | What the version froze: `period_start` and `period_end` (the days the expert reads in full), `pack_versions` (each pack layer and its version), `rule_set` (the number of the sorting rules) and `routes` (the searches that were on). A version without them is read as rule set 1, with the period taken as the pack's days either side of `index_date`, or no period when there is no index date |
+| snapshot, decision 0048 | What the version froze: `period_start` and `period_end` (the days the expert reads in full), `pack_versions` (each pack layer and its version), `rule_set` (the number of the sorting rules), `routes` (the searches that were on: the words and the meaning search always, `codes`, `rules` and `ai_read` only with the flags `focus_codes`, `focus_rules` and `focus_ai_read`, all beneath `focus_filter`) and `meaning_by_entry` (true when the flag `focus_meaning` was on, so the meaning search compared each entry and not each whole page; left out otherwise). A version without them is read as rule set 1, with the period taken as the pack's days either side of `index_date`, or no period when there is no index date |
 
 ### focus_settings
 Decision 0039, flag `focus_filter`. One row per case, made on the first save.
