@@ -5,6 +5,10 @@ import { registerMessages, t } from "../../foundation/i18n";
 const WORDS = {
   "about.choose_profession": "Choose your profession",
   "about.choose_body": "Choose who you are registered with",
+  "about.rate": "Your hourly rate (optional)",
+  "about.rate_shown": "Your hourly rate",
+  "about.rate_invalid": "Type your rate as a number, for example 180.",
+  "about.currency": "Currency",
   "profile.note": "Each part has its own save button. You can stop and come back at any time.",
   "roles.need_title": "Type your role.",
   "roles.need_from": "Choose the date you started.",

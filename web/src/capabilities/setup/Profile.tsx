@@ -10,6 +10,8 @@ import {
   type PointerEvent,
 } from "react";
 import { humanise, t } from "../../foundation/i18n";
+import { useSession } from "../../foundation/lib/session";
+import { DEFAULT_LOCALE } from "../../foundation/i18n/dates";
 import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
@@ -241,6 +243,7 @@ function ProfileView(props: ViewProps) {
           current={firstOpen === 0}
           initial={props.profile}
           packs={props.packs}
+          packCurrency={props.jurisdiction?.currency ?? ""}
           done={aboutDone}
           onSaved={(p) => {
             setAbout(p);
@@ -343,12 +346,17 @@ function ProfileView(props: ViewProps) {
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 type AboutFields =
-  "full_name" | "profession" | "registration_body" | "registration_number";
+  | "full_name"
+  | "profession"
+  | "registration_body"
+  | "registration_number"
+  | "hourly_rate";
 
 function AboutYou({
   current,
   initial,
   packs,
+  packCurrency,
   done,
   onSaved,
   onRefused,
@@ -356,11 +364,14 @@ function AboutYou({
   current: boolean;
   initial: Tagged<Schemas["Profile"]>;
   packs: Schemas["PackCombination"][];
+  /** The jurisdiction pack's currency, offered until the expert chooses one. */
+  packCurrency: string;
   done: boolean;
   onSaved: (p: Schemas["Profile"]) => void;
   onRefused: (refused: boolean) => void;
 }) {
   const [refusal, setRefusal] = useState<Record<string, string>>({});
+  const locale = useSession().me.person.locale || DEFAULT_LOCALE;
   const professions =
     (initial.data as { professions?: Profession[] }).professions ?? [];
   const [saved, setSaved] = useState(initial);
@@ -424,6 +435,13 @@ function AboutYou({
     }
     if (form.specialties.join() !== base.data.specialties.join())
       changes.specialties = form.specialties;
+    const rate = String(form.hourly_rate ?? "").trim();
+    if (rate !== String(base.data.hourly_rate ?? ""))
+      changes.hourly_rate = rate || null;
+    // a rate always goes with its currency; the pack's until another is chosen
+    const currency = form.currency ?? (rate ? packCurrency : "");
+    if (currency && currency !== base.data.currency)
+      changes.currency = currency;
     try {
       const next = await withEtag(
         api.PATCH("/v1/me/profile", {
@@ -448,7 +466,9 @@ function AboutYou({
           /* fall through to the plain message */
         }
       }
-      const { fields, summary } = fieldErrors(err);
+      const { fields, summary } = fieldErrors(err, {
+        hourly_rate: "setup.about.rate_invalid",
+      });
       setRefusal(fields);
       onRefused(true);
       setMessage({ tone: "error", text: summary ?? errorMessage(err) });
@@ -541,6 +561,22 @@ function AboutYou({
               label={t("setup.about.registration_number")}
               {...field("registration_number")}
             />
+            <TextField
+              label={sw("about.rate")}
+              inputMode="decimal"
+              {...field("hourly_rate")}
+            />
+            <Select
+              label={sw("about.currency")}
+              name="currency"
+              error={refusal.currency}
+              value={form.currency ?? packCurrency}
+              options={currencies(packCurrency, form.currency).map((code) => ({
+                value: code,
+                label: currencyName(code, locale),
+              }))}
+              onChange={(e) => setForm({ ...form, currency: e.target.value })}
+            />
           </div>
           {specialties.length > 0 && (
             <fieldset className="av-setup-choice">
@@ -596,6 +632,11 @@ function AboutYou({
             t("setup.about.specialties"),
             names || t("setup.about.specialties_none"),
           )}
+          {shown.hourly_rate &&
+            summary(
+              sw("about.rate_shown"),
+              money(shown.hourly_rate, shown.currency ?? packCurrency, locale),
+            )}
         </dl>
       )}
       {message && (
@@ -625,6 +666,32 @@ function AboutYou({
     </Section>
   );
 }
+
+/** An amount of money in the reader's locale; the number and code as they are if either is unknown. */
+function money(amount: string | number, currency: string, locale: string) {
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+    }).format(Number(amount));
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
+/** The currency by name, in the reader's language. */
+const currencyName = (code: string, locale: string) =>
+  new Intl.DisplayNames(locale, { type: "currency" }).of(code) ?? code;
+
+/** The pack's and the saved currency first, then every other one the browser knows. */
+const currencies = (...first: (string | null | undefined)[]) => [
+  ...new Set([
+    ...first.filter((c): c is string => !!c),
+    ...((
+      Intl as { supportedValuesOf?: (key: string) => string[] }
+    ).supportedValuesOf?.("currency") ?? []),
+  ]),
+];
 
 /** Today on this computer, as a date box writes it. */
 const todayIso = () => new Date().toLocaleDateString("en-CA");
