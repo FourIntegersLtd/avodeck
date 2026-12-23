@@ -7,20 +7,46 @@ UK_POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b", re.I)
 # OCR leaves stray marks between the groups ("999.447 1015", "999 .447 1015", "999:447 1015"): up to two of them.
 _NOISE = r"[\s.:·-]{0,2}"
 NHS_CANDIDATE = re.compile(rf"\b(\d{{3}}){_NOISE}(\d{{3}}){_NOISE}(\d{{4}})\b")
-# A street address: an optional flat, a house number, up to four capitalised words and a street word, then the
-# town when a postcode follows. A month is never part of a street name ("3 March Court hearing" is a date).
-_STREET_WORDS = (
-    "Street St Road Rd Lane Avenue Ave Close Drive Court Way Place Crescent Gardens Terrace Grove Square Mews "
-    "Park Row Parade"
+# A street address: an optional flat, a house number, up to four name words and a street word, then the town
+# when a postcode follows. The number, name and street word stay on one line. A dose, unit, interval, month or
+# title is never part of a street name ("48 HOURS CLOSE", "3 March Court", "14 Dr Peter Lane"): a rare address
+# shape is left to the postcode rule rather than eating clinical text.
+# Street words that are ordinary words too ("close", "way") need a capital; the others are taken in any case.
+_PLAIN_STREET = "Street Road Lane Avenue Crescent Gardens Terrace Mews Parade".split()
+_OTHER_STREET = "St Rd Ave Close Drive Court Way Place Grove Square Park Row Walk".split()
+_STREET = (
+    f"(?:(?i:{'|'.join(_PLAIN_STREET)})|{'|'.join(_OTHER_STREET + [w.upper() for w in _OTHER_STREET])})"
+)
+_NOT_NAME = (
+    "January February March April May June July August September October November December "
+    "Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Dr Mr Mrs Ms Miss Prof "
+    "mg mcg microgram micrograms g gram grams kg ml l mm cm m km metre metres meter meters mile miles yard yards "
+    "mmol mmhg iu unit units tablet tablets tab tabs capsule capsules cap caps puff puffs drop drops spray sprays "
+    "dose doses second seconds sec secs minute minutes min mins hour hours hr hrs day days week weeks wk wks "
+    "month months year years yr yrs time times daily weekly monthly nightly"
 ).split()
-_STREET = "|".join(_STREET_WORDS + [word.upper() for word in _STREET_WORDS])
-_MONTH = r"(?i:January|February|March|April|May|June|July|August|September|October|November|December)\b"
-_WORD = rf"(?!{_MONTH})[A-Z][A-Za-z]*(?:['’\-][A-Za-z]+)*\.?"
+_SMALL_WORDS = (
+    "a an and at by down for from her his in into is my no of off on or out per same side their to up was with"
+).split()
+
+
+def _not(words: list[str]) -> str:
+    return rf"(?!(?i:{'|'.join(words)})(?![A-Za-z]))"
+
+
+_GAP = r"[^\S\n]+"  # spaces on one line
+_TAIL = r"(?:['’\-][A-Za-z]+)*\.?"
+_WORD = rf"{_not(_NOT_NAME + _SMALL_WORDS)}[A-Z][A-Za-z]*{_TAIL}"
+# All in small letters ("12 high street"): one or two words before a plain street word.
+_SMALL_WORD = rf"{_not(_NOT_NAME + _SMALL_WORDS + ['the'])}[a-z]+{_TAIL}"
+_NUMBER = r"\d{1,4}[A-Za-z]?"
 STREET_ADDRESS = re.compile(
     r"(?<![\w/.:\-])"
-    r"(?:(?i:Flat|Apartment|Apt|Unit)\s+\w{1,4}\s*,?\s*)?"
-    r"(?!(?:19|20)\d\d\b)\d{1,4}[A-Za-z]?\s*,?\s+"
-    rf"(?:{_WORD}\s+){{1,4}}(?:{_STREET})\b"
+    r"(?:(?i:Flat|Apartment|Apt|Unit)[^\S\n]+\w{1,4}[^\S\n]*,?[^\S\n]*)?"
+    rf"(?!(?:19|20)\d\d\b){_NUMBER}(?:[^\S\n]?[-–][^\S\n]?{_NUMBER})?[^\S\n]*,?{_GAP}"
+    rf"(?:(?:(?:{_WORD}{_GAP}){{1,4}}{_STREET}"
+    rf"|(?:{_SMALL_WORD}{_GAP}){{1,2}}(?i:{'|'.join(_PLAIN_STREET)}))\b"
+    rf"|(?:(?i:The){_GAP})?(?i:Broadway)\b)"  # a street whose name is the whole of it
     rf"(?:(?:[,\s]+{_WORD}){{1,4}}(?=[,\s]+(?i:{UK_POSTCODE.pattern})))?"
 )
 # A date written after a date-of-birth label ("DOB: 12/03/1961", "Date of birth 12 March 1961").
