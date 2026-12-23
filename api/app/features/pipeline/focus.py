@@ -12,8 +12,9 @@ An entry lands in one of five piles for the confirmed focus; nothing is ever hid
                 pack's `days_around_index` days of the index date the expert gave (inclusive; one date per entry,
                 `record_entries.event_date`). The reason is a short key: `entry_kind`, `source_type` or `index_window`.
                 No index date, no window in the pack (0) or no entry date: the window rule does nothing.
-- `possible`    no word matched, but the page's meaning is close to an issue (`similarity` from the embedding signal;
-                it needs less when a fact of the topic's kinds was read on the entry). It never makes a `match`.
+- `possible`    no word matched, but another search raised the entry (`raised`), or the page's meaning is close to an
+                issue (`similarity` from the embedding signal; it needs less when a fact of the topic's kinds was read
+                on the entry). It never makes a `match`.
 - `none`        nothing found. Still on the page, still readable by the expert.
 
 Two things are kept apart from the pile. The must-read core (`core_reason`): the entry's date is in the version's
@@ -226,17 +227,20 @@ def score_entry(
     period: FocusPeriod | None = None,
     search: Search | None = None,
     by_words: bool = True,
+    raised: Sequence[Raise] = (),
 ) -> Scored:
     """The pile for one entry, a score for ordering inside it, whether it is in the must-read core, and every raise.
 
     `similarity` is the page's closeness to an issue from the embedding signal (None when there is none): it only
     raises `none` to `possible`. `index_date` is the date of the event the case is about (None when the expert gave
     none): an entry dated in the pack's window of it is `always`. `period` is the version's must-read period, `search`
-    what the pack adds to the words (`Search.from_pack`), and `by_words` False leaves the words search out."""
+    what the pack adds to the words (`Search.from_pack`), and `by_words` False leaves the words search out. `raised` is
+    what the other searches found on the entry: it only lifts `none` to `possible`."""
     hits, raises = _by_words(entry, terms, search or Search()) if by_words else ((), ())
     close = _close(entry, terms, similarity)
     if close:
         raises += (Raise("meaning", reason_key=PAGE_MEANING),)
+    raises += tuple(raised)
 
     def result(band: str, score: float, reason: str | None = None) -> Scored:
         return Scored(entry.entry_id, band, score, hits, reason, _core_reason(entry, rules, period), raises)
@@ -250,4 +254,6 @@ def score_entry(
         return result(ALWAYS, 0.0, reason)
     if close and similarity is not None:
         return result(POSSIBLE, similarity)
+    if raised:
+        return result(POSSIBLE, 1.0 - 0.5 ** len(raised))
     return result(NONE, 0.0)

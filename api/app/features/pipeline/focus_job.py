@@ -9,9 +9,11 @@ is `possible`) is used only when the embedder answers and the stored page vector
 otherwise the words alone decide.
 
 Each search (route) leaves a run record beside the scores (decision 0048): `ran`, `partial` (some entries could not be
-looked at), `failed` (none could) or `off` (not in the version's routes, or nothing to look for), with the counts, so
-a meaning search that did not answer is stated and not only logged. What a route raised replaces that route's earlier
-raises for the entries it looked at and nothing else: a failed run removes nothing and lowers no entry.
+looked at), `failed` (none could) or `off` (not in the version's routes, or nothing to look for), with the counts, so a
+meaning search that did not answer is stated and not only logged. A route the version froze and that is still `off` had
+nothing to look for: the codes search when the pack lists no code for the case's topics. What a route raised replaces
+that route's earlier raises for the entries it looked at and nothing else: a failed run removes nothing and lowers no
+entry.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus) and by `queue_scoring` when a
 bundle finishes, or entries are split, and the case already has a confirmed focus. One job waits per case: queueing
@@ -45,14 +47,19 @@ from app.core.contracts.focus import (
     version_settings,
 )
 from app.core.jobs import JobContext
-from app.features.pipeline import focus, focus_raises_repo, focus_repo, paths, repo
+from app.features.pipeline import focus, focus_codes, focus_raises_repo, focus_repo, paths, repo
+from app.features.pipeline.focus_search import EntrySearch
 from app.features.pipeline.wiring import PipelineServices, current, registry
 
 log = logging.getLogger(__name__)
 
 SCORE_FOCUS = "score_focus"
 PAGES_PER_TRANSACTION = 20
-SEARCHES: tuple[RouteKey, ...] = ("words", "meaning")  # the routes this job carries out; any other is recorded as off
+SEARCHES: tuple[RouteKey, ...] = (
+    "words",
+    "codes",
+    "meaning",
+)  # the routes this job carries out; any other is recorded as off
 
 
 async def enqueue_focus_scoring(
@@ -96,6 +103,7 @@ async def score_focus(ctx: JobContext) -> None:
         entries = await focus_repo.entries_to_score(conn, ctx.case_id)
         facts = await focus_repo.fact_words(conn, ctx.case_id)
         routes = set(settings.routes)
+        topics = {t.topic_key for t in terms if t.topic_key is not None}
         queries = focus.issue_queries(terms) if "meaning" in routes else {}
         vectors = await focus_repo.page_vectors(conn, ctx.case_id, services.embedder.model) if queries else {}
     meaning_started = datetime.now(UTC)
@@ -106,6 +114,7 @@ async def score_focus(ctx: JobContext) -> None:
         focus.Search.from_pack(pack),
         "words" in routes and bool(terms),
     )
+    searches = [_codes(routes, pack, topics, ctx.case_id)]
     by_page: dict[uuid.UUID, list[focus_repo.EntryRow]] = {}
     for row in entries:
         by_page.setdefault(row.page_id, []).append(row)
@@ -130,25 +139,38 @@ async def score_focus(ctx: JobContext) -> None:
                             period=settings.period,
                             search=search,
                             by_words=by_words,
+                            raised=[found for each in searches for found in each.raises(entry)],
                         )
                     )
         await ctx.progress(min(99, 100 * (start + PAGES_PER_TRANSACTION) // max(1, len(pages))), step="focus")
+    for each in searches:
+        each.report_errors(ctx.case_id)
     everything = {row.entry_id for row in entries}
     with_vector = {row.entry_id for row in entries if row.page_id in similarity}
     runs = [
         _run("words", scored, everything, with_words if by_words else None, words_started),
         _run("meaning", scored, everything, with_vector if queries else None, meaning_started, words_started),
+        *(_run(s.route, scored, everything, s.covered, words_started) for s in searches if s.route in routes),
         *(_run(route, scored, everything, None, words_started) for route in settings.routes if route not in SEARCHES),
     ]
     async with ctx.transaction() as conn:
         latest = await current_focus_version(conn, ctx.case_id)
         if latest is not None and latest.id == version.id:  # else a newer version has its own job
-            if queries:
-                before = await focus_repo.possible_scores(conn, version.id, everything - with_vector)
+            looked = [each.covered for each in searches if each.covered is not None] + (
+                [with_vector] if queries else []
+            )
+            left_out = {i for i in everything if any(i not in each for each in looked)}
+            if left_out:
+                before = await focus_repo.possible_scores(conn, version.id, left_out)
                 scored = [_kept(each, before) for each in scored]
             await focus_repo.store_scores(conn, ctx.case_id, version.id, scored)
             if by_words:
                 await focus_raises_repo.replace_raises(conn, ctx.case_id, version.id, "words", scored, with_words)
+            for each in searches:
+                if each.covered:
+                    await focus_raises_repo.replace_raises(
+                        conn, ctx.case_id, version.id, each.route, scored, each.covered
+                    )
             if queries:
                 await focus_raises_repo.replace_raises(
                     conn, ctx.case_id, version.id, "meaning", scored, with_vector, model_id=services.embedder.model
@@ -157,6 +179,13 @@ async def score_focus(ctx: JobContext) -> None:
                 conn, ctx.case_id, version.id, runs, pack_versions=pack.versions, rule_set=settings.rule_set
             )
     await ctx.progress(100, step="focus")
+
+
+def _codes(routes: Collection[RouteKey], pack: Any, topics: Collection[str], case_id: uuid.UUID) -> EntrySearch:
+    search = focus_codes.CodeSearch.from_pack(pack, topics) if "codes" in routes else None
+    if search is None and "codes" in routes:
+        log.info("codes search not run for case %s: %s", case_id, focus_codes.NO_LIST)
+    return EntrySearch("codes", search.raises if search else None)
 
 
 def _run(
@@ -186,8 +215,8 @@ def _run(
 
 
 def _kept(scored: focus.Scored, before: dict[uuid.UUID, float]) -> focus.Scored:
-    """An entry an earlier sort of the same version found by its page's meaning stays `possible` when this sort could
-    not look at the page: a search that failed never lowers an entry."""
+    """An entry an earlier sort of the same version made `possible` stays so when one of this sort's searches could not
+    look at it: a search that failed never lowers an entry."""
     if scored.band != focus.NONE or scored.entry_id not in before:
         return scored
     return replace(scored, band=focus.POSSIBLE, score=before[cast(uuid.UUID, scored.entry_id)])

@@ -15,11 +15,11 @@ Adding a search: register one function under its route key.
     def _codes(bundle: Bundle) -> Inputs:
         return {row["id"]: {"<score_entry argument>": ...} for row in bundle.rows}
 
-It gives, for each row id, the keyword arguments that search adds to `score_entry`, so the harness sorts with the
-product's scoring and with all searches together. Raise `NotRun` with a reason when it cannot run (no stored vectors, no
-code list, no recorded answers). A row it leaves out is listed as not covered. A search that needs a paid model reads
-recorded answers from a fixture; nothing here may call one. `gate(bundle, key)` is what a test asserts to be empty
-before the search merges.
+It gives, for each row id, the keyword arguments that search adds to `score_entry` (what several give as `raised` is
+joined), so the harness sorts with the product's scoring and with all searches together. Raise `NotRun` with a reason
+when it cannot run (no stored vectors, no code list, no recorded answers). A row it leaves out is listed as not covered.
+A search that needs a paid model reads recorded answers from a fixture; nothing here may call one. `gate(bundle, key)`
+is what a test asserts to be empty before the search merges.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from app.core.ai import pii
 from app.core.contracts.focus import ROUTES, AcceptedTerm, FocusPeriod, RouteKey
 from app.core.packs import REPO, MergedPack, PackLibrary, default_library
 from app.evals import focus_vectors
-from app.features.pipeline import focus
+from app.features.pipeline import focus, focus_codes
 from app.features.setup.focus import pack_terms
 
 Row = dict[str, Any]
@@ -155,6 +155,20 @@ def _words(bundle: Bundle) -> Inputs:
     return {row["id"]: {"by_words": True} for row in bundle.rows}
 
 
+@route("codes")
+def _codes(bundle: Bundle) -> Inputs:
+    if not bundle.terms:
+        raise NotRun(NO_TOPIC)
+    search = focus_codes.CodeSearch.from_pack(bundle.pack, _topics(bundle))
+    if search is None:
+        raise NotRun(focus_codes.NO_LIST)
+    return {row["id"]: {"raised": search.raises(_entry(row))} for row in bundle.rows}
+
+
+def _topics(bundle: Bundle) -> set[str]:
+    return {term.topic_key for term in bundle.terms if term.topic_key is not None}
+
+
 @route("meaning")
 def _meaning(bundle: Bundle) -> Inputs:
     """The whole-page search as it stands today, each row being its own page, from vectors stored beside the bundles."""
@@ -217,7 +231,8 @@ def _sort(bundle: Bundle, outcomes: Mapping[RouteKey, Outcome]) -> Sort:
     for row in bundle.rows:
         given: dict[str, Any] = {"by_words": False}
         for outcome in outcomes.values():
-            given |= (outcome.inputs or {}).get(row["id"], {})
+            added = dict((outcome.inputs or {}).get(row["id"], {}))
+            given |= added | {"raised": (*given.get("raised", ()), *added.get("raised", ()))}
         scored[row["id"]] = focus.score_entry(
             _entry(row), bundle.terms, rules, period=bundle.period, search=search, **given
         )
