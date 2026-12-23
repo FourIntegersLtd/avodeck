@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.http import DbConn, IfMatch, etag, stale
-from app.features.setup.common import CODE, cell, invalid, library, not_found
+from app.features.setup.common import CODE, STEPS_DONE, cell, invalid, library, not_found
 from app.features.setup.router import router
 
 PACK_CODE = r"^[a-z][a-z0-9-]{0,39}$"
@@ -94,11 +94,13 @@ def _number_fits(request: Request, jurisdiction: str | None, body: str | None, n
 
 
 def _registration_fault(request: Request, jurisdiction: str | None, body: str | None, number: str) -> str | None:
-    """The field to put right: the body when a number has none to belong to, else a number that does not fit."""
+    """The field to put right: a body the pack does not list (where it lists any) or a number with no body to
+    belong to, else a number that does not fit."""
+    listed = {name for p in _professions(request, jurisdiction) for name in p.registration_bodies}
+    if listed and (body not in listed if body else bool(number)):
+        return "registration_body"
     if not number:
         return None
-    if not body and any(p.registration_bodies for p in _professions(request, jurisdiction)):
-        return "registration_body"
     return None if _number_fits(request, jurisdiction, body, number) else "registration_number"
 
 
@@ -127,12 +129,7 @@ async def _profile(conn: DbConn, request: Request) -> tuple[Profile, int]:
             " e.registration_number, e.hourly_rate, e.currency, e.default_retention, e.default_jurisdiction,"
             " coalesce((extract(epoch from e.updated_at) * 1000000)::bigint, 0) as tag,"
             " (e.person_id is null and app.is_support_staff(p.id)) as staff_only,"
-            " array[coalesce(p.full_name <> '' and e.registration_number <> ''"
-            "   and cardinality(e.specialties) > 0, false),"
-            "  exists (select 1 from app.expert_roles r where r.expert_id = p.id),"
-            "  exists (select 1 from app.expert_training x where x.expert_id = p.id),"
-            "  exists (select 1 from app.report_templates t where t.owner_type = 'person' and t.owner_id = p.id),"
-            "  exists (select 1 from app.signatures g where g.expert_id = p.id)] as done_steps"
+            f" {STEPS_DONE} as done_steps"
             " from app.people p left join app.experts e on e.person_id = p.id"
             " where p.id = app.current_person_id()"
         )
