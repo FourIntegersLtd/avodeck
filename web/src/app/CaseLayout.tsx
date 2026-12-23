@@ -52,8 +52,10 @@ export function CaseLayout() {
   // Time is kept on every screen a pack step holds; the server decides what counts and which step it is.
   useTimeHeartbeat(caseId, found.data && screenKey && stepFor(found.data.pack, screenKey) ? screenKey : null);
   // The issues screen has something to show only when focused review is on; asked only where its tab would be.
-  const stepScreenKeys = found.data?.pack.workflow_steps.find((s) => (s as { key: string }).key === stepFor(found.data.pack, screenKey)) as { screens?: string[] } | undefined;
-  const issuesOn = useFocusOn(stepScreenKeys?.screens?.includes("issues") ? caseId : undefined);
+  const loadedPack = found.data?.pack;
+  const atStep = loadedPack ? stepFor(loadedPack, screenKey) : null;
+  const hasIssuesTab = loadedPack?.workflow_steps.some((s) => s.key === atStep && (s.screens as string[] | undefined)?.includes("issues"));
+  const issuesOn = useFocusOn(hasIssuesTab ? caseId : undefined);
   const me = useContext(SessionContext)?.me;
   const person = me && (me.person.full_name || me.person.email);
   // While the case loads (or fails to) the bar still shows the logo and the avatar: it is the only bar.
