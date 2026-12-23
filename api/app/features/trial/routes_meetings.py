@@ -156,6 +156,7 @@ class MeetingOut(MeetingSummary):
 
 class MeetingsOut(BaseModel):
     meetings: list[MeetingSummary]
+    served: bool  # false: the screen says the report must be served first
 
 
 class ItemChange(BaseModel):
@@ -293,11 +294,13 @@ def _report_changes(
 
 @router.post("/cases/{case_id}/expert-meetings", status_code=201, response_model=MeetingSummary)
 async def create_meeting(
-    case_id: uuid.UUID, body: MeetingIn, conn: DbConn, access: Setup, pack: Pack, response: Response
+    case_id: uuid.UUID, body: MeetingIn, conn: DbConn, access: Setup, pack: Pack, crypto: Crypto, response: Response
 ) -> MeetingSummary:
     kind = meeting_type(pack, body.type)
     if kind is None:
         raise invalid("type")
+    if await latest_served(conn, crypto, case_id) is None:
+        raise conflict("not_served", "Serve the report before setting this up.")
     if not await current().hearings.belongs(conn, case_id, body.hearing_id):
         raise invalid("hearing_id")
     sign = pack.deadline(str(kind.get("sign_deadline", "expert_meeting_signed")), body.discussion_on)
@@ -328,9 +331,10 @@ async def create_meeting(
 
 
 @router.get("/cases/{case_id}/expert-meetings", response_model=MeetingsOut)
-async def list_meetings(case_id: uuid.UUID, conn: DbConn, access: View, pack: Pack) -> MeetingsOut:
+async def list_meetings(case_id: uuid.UUID, conn: DbConn, access: View, pack: Pack, crypto: Crypto) -> MeetingsOut:
     rows = await repo.many(conn, "select * from app.expert_meetings where case_id = %s order by created_at", (case_id,))
-    return MeetingsOut(meetings=[_summary(pack, r) for r in rows])
+    served = await latest_served(conn, crypto, case_id) is not None
+    return MeetingsOut(meetings=[_summary(pack, r) for r in rows], served=served)
 
 
 class MeetingTypeOut(BaseModel):
