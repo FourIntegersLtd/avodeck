@@ -86,6 +86,8 @@ export function Close() {
       caseId={caseId}
       steps={steps}
       current={stepFor(pack.data, "close")}
+      screen="close"
+      served={item.data.ever_served}
       title={<span className="av-case-bar__title">{item.data.label}</span>}
       subtitle={[caseLine, w(`status.${status}` as CloseKey)].filter(Boolean).join(" · ")}
       person={person}
