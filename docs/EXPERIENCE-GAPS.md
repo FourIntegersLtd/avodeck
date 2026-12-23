@@ -303,6 +303,8 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **R4-07** · WRONG · open · caused by `c53d2c5f` · When no question matches a topic, guidance that has a topic is folded under "not matched" though nothing was asked about it. `api/app/features/understand/guidelines.py:42`
 - **R4-08** · ROUGH · open · caused by `c734fb0f` · An undated timeline entry whose words are a well-formed date loses its words; and the ribbon test now checks only the last request. `web/src/capabilities/understand/TimelineBoard.tsx:36`, `web/src/capabilities/understand/Timeline.test.tsx`
 
+- **R4-09** · ROUGH · open · Quality leftovers, set-up, report and timeline: the profile screen repeats the server's registration rules (`web/src/capabilities/setup/Profile.tsx`, `f84313aa`); a stale comment and three unused wording keys; `setup/mail.ts` kept for one test; the prefill field list written twice (`api/app/features/setup/routes_prefill.py`, `422c3b5a`); a third pack-date reader in report (`427619c7`); the upload hook drops the fraction so set-up wraps it; a fold on the consultation screen under 52px (`c53d2c5f`); two tests that read CSS source (`setup/Looks.test.ts`, `report/Report.test.tsx:414`); local casts until the client is regenerated.
+
 ## Sessions log
 
 | Date | Session | Rows | Commit |
