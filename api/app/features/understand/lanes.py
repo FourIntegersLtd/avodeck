@@ -77,9 +77,9 @@ def is_own_record(pack: MergedPack, source: str | None) -> bool:
 def arrange_for[F: Sourced](pack: MergedPack, facts: Iterable[F]) -> tuple[list[tuple[str, list[F]]], list[F]]:
     """`arrange` with the pack's lanes, by kind and by the page's source (N-009).
 
-    A lane whose `when` names the `source_type` wins. Otherwise an entry bound for a visits lane, from a page that is not the specialty's
-    own record goes to the lane named after that source, else to the pack's last lane taking a kind that
-    arrives from outside.
+    A lane whose `when` names the `source_type` wins. Otherwise an entry bound for a visits lane, from a page
+    that is not the specialty's own record, goes to the lane named after that source, else to the pack's
+    last lane taking a kind that arrives from outside.
     """
     table = pack.lanes()
     keys = [str(lane["key"]) for lane in table]
