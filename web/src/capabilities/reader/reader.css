@@ -419,7 +419,8 @@
 }
 @media (max-width: 600px) {
   .rd-view { flex: 1 1 100%; gap: 0; }
-  .rd-bar .rd-view__full { display: none; }
+  /* Narrower sides, same 52px targets: every tool, Full screen included, fits one row. */
+  .rd-bar .rd-view .av-button { padding-inline: var(--space-2); }
   .rd-view__level { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .rd-bar .rd-source { flex: 1 1 100%; min-height: 0; line-height: 1.4; }
 }
