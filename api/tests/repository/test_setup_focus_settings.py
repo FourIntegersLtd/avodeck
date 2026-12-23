@@ -31,7 +31,7 @@ def world(seed: Seed) -> dict[str, uuid.UUID]:
     return {"expert": expert, "assistant": assistant, "viewer": viewer, "outsider": outsider, "case": case}
 
 
-def test_one_nullable_date_per_case(admin: psycopg.Connection) -> None:
+def test_one_nullable_index_date_and_period_per_case(admin: psycopg.Connection) -> None:
     rows = admin.execute(
         "select column_name, data_type, is_nullable from information_schema.columns"
         " where table_schema = 'app' and table_name = 'focus_settings' order by column_name"
@@ -40,6 +40,8 @@ def test_one_nullable_date_per_case(admin: psycopg.Connection) -> None:
         ("case_id", "uuid", "NO"),
         ("created_at", "timestamp with time zone", "NO"),
         ("index_date", "date", "YES"),
+        ("period_end", "date", "YES"),
+        ("period_start", "date", "YES"),
         ("updated_at", "timestamp with time zone", "NO"),
     ]
 
