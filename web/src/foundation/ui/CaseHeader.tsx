@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { humanise, t } from "../i18n";
 import { firstScreenInCase, screenPath } from "../lib/screens";
+import { cx } from "./cx";
 import { initials } from "./initials";
 import { Logo } from "./Logo";
 
@@ -120,6 +121,20 @@ export function screenLabel(key: string, words: Record<string, string> = {}): st
   return word ? word.charAt(0).toUpperCase() + word.slice(1) : t(`screens.${key}`, {}, humanise(key));
 }
 
+// Below this the bar, the step pills and the screen tabs would take most of the window.
+const NARROW = "(max-width: 960px)";
+
+function useNarrowWindow(): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      const query = window.matchMedia?.(NARROW);
+      query?.addEventListener("change", changed);
+      return () => query?.removeEventListener("change", changed);
+    },
+    () => window.matchMedia?.(NARROW).matches ?? false,
+  );
+}
+
 export function CaseHeader({
   steps,
   current,
@@ -136,6 +151,24 @@ export function CaseHeader({
   hidden = [],
   screenWords,
 }: CaseHeaderProps) {
+  // Inside the reader and on narrow windows the bar is one line: steps and tabs open from one button.
+  const narrow = useNarrowWindow();
+  const compact = !!bar && (narrow || screen === "reader");
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const place = `${current ?? ""}|${screen ?? ""}`;
+  const open = openFor === place;
+  const stepsButton = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpenFor(null);
+      stepsButton.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
   const currentIndex = steps.findIndex((s) => s.key === current);
   const pills =
     steps.length === 0 ? null : (
@@ -232,19 +265,28 @@ export function CaseHeader({
   }
   return (
     <>
-      <header className="av-case-bar">
-        <span className="av-case-bar__home">
-          <Logo />
-        </span>
-        <span className="av-case-bar__divider" aria-hidden="true" />
+      <header className={cx("av-case-bar", compact && "av-case-bar--compact")}>
+        {!compact && (
+          <>
+            <span className="av-case-bar__home">
+              <Logo />
+            </span>
+            <span className="av-case-bar__divider" aria-hidden="true" />
+          </>
+        )}
         <Link to={screenPath("cases") ?? "/today"} className="av-text-link av-case-bar__back">
           {t("ui.case_header.cases")}
         </Link>
         <div className="av-case-bar__name">
           {title}
-          {subtitle && <span className="av-case-bar__sub">{subtitle}</span>}
+          {!compact && subtitle && <span className="av-case-bar__sub">{subtitle}</span>}
         </div>
-        {pills}
+        {!compact && pills}
+        {compact && pills && (
+          <button ref={stepsButton} type="button" className="av-case-bar__toggle" aria-expanded={open} aria-controls={panelId} onClick={() => setOpenFor(open ? null : place)}>
+            {t("ui.case_header.steps_toggle")}
+          </button>
+        )}
         {actions && actions.length > 0 && caseId ? (
           <AvatarMenu person={person} settingsTo={`/cases/${caseId}/team`} />
         ) : (
@@ -257,7 +299,13 @@ export function CaseHeader({
         )}
         {children}
       </header>
-      {row}
+      {!compact && row}
+      {compact && open && (
+        <div id={panelId} className="av-case-bar__panel" onClick={(e) => (e.target as Element).closest("a") && setOpenFor(null)}>
+          {pills}
+          {row}
+        </div>
+      )}
     </>
   );
 }
