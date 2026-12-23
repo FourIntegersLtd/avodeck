@@ -3,7 +3,9 @@
 With the flag on, the parent and every child call `ctx.limit_checkouts(cap)`, with `cap` the pool less its reserve
 shared by the jobs the worker runs at once (a pool of 10, reserve 2, four jobs: 2). Every `bounded()` width in that
 mode is at most `cap` too, so pages in flight stay modest at each level. A task never takes a second checkout while it
-holds one (`CheckoutSpy.nested`), or the limiter could deadlock. With the flag off nothing is capped, as today.
+holds one (`CheckoutSpy.nested`), or the limiter could deadlock. With the flag off, or for a bundle too small to
+batch, there is no batch cap and the job keeps its own widths; only the sort step's database work is held to the pool
+less its reserve.
 Messages carry counts only (rule 6).
 """
 
@@ -21,7 +23,7 @@ import pytest
 from app.core.ai.recordings import FixtureStore
 from app.core.config import PipelineBatchSettings
 from app.core.db import Database
-from app.core.jobs import checkout_cap
+from app.core.jobs import JobContext, checkout_cap
 from app.core.storage import CaseFileStorage
 from app.features.pipeline import service
 from tests.repository.test_pipeline_support import (
@@ -45,6 +47,7 @@ ON = PipelineBatchSettings(pages=5, window=2, min_pages=1)
 POOL = 10  # the worker's pool in this test
 CONCURRENCY = 4  # jobs the worker runs at once (the default `WORKER_CONCURRENCY`)
 CAP = checkout_cap(pool_max=POOL, concurrency=CONCURRENCY)
+USABLE = POOL - 2  # the pool less its reserve: all the sort step's database work may hold without a batch cap
 
 
 @pytest.fixture
@@ -116,6 +119,19 @@ def widths_of_bounded(monkeypatch: pytest.MonkeyPatch, *, when: Callable[[], boo
     return seen
 
 
+def batch_caps(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Every batch cap a job asks for (`ctx.limit_checkouts`)."""
+    asked: list[int] = []
+    real = JobContext.limit_checkouts
+
+    def spy(self: JobContext, cap: int) -> None:
+        asked.append(cap)
+        real(self, cap)
+
+    monkeypatch.setattr(JobContext, "limit_checkouts", spy)
+    return asked
+
+
 async def run_bundle(h: Harness) -> None:
     """Upload the subset and run the worker, four jobs at once, until every job of the case has finished."""
     await h.upload(subset_document())
@@ -157,7 +173,7 @@ async def test_a_batch_mode_bundle_holds_at_most_its_cap_and_every_width_is_with
     assert widths and max(widths) <= CAP, f"widest bounded() in batch mode: {max(widths)}"
 
 
-async def test_without_the_flag_nothing_is_capped_as_today(
+async def test_without_the_flag_there_is_no_batch_cap_and_only_the_database_work_is_held(
     recordings: FixtureStore, admin: psycopg.Connection, api_db: Database, worker_dsn: str,
     auth_env: dict[str, str], seed: Seed, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
@@ -173,8 +189,12 @@ async def test_without_the_flag_nothing_is_capped_as_today(
     ) as h:
         spy = CheckoutSpy(h.worker_db).install(monkeypatch)
         widths = widths_of_bounded(monkeypatch)
+        asked = batch_caps(monkeypatch)
         await run_bundle(h)
-    assert spy.total == 0, "no limit was set"
+    assert asked == [], "no batch cap was set"
+    assert spy.total > 0, "the sort step's database work waits its turn"
+    assert spy.peak <= USABLE, f"{spy.peak} connections held at once"
+    assert spy.nested == 0, "a task took a second connection while it held one"
     assert max(widths) > CAP, "the single job keeps its own widths"
 
 
@@ -197,8 +217,12 @@ async def test_a_bundle_too_small_to_batch_reads_in_line_at_its_own_widths_with_
     ) as h:
         spy = CheckoutSpy(h.worker_db).install(monkeypatch)
         widths = widths_of_bounded(monkeypatch)
+        asked = batch_caps(monkeypatch)
         await run_bundle(h)
         runs = h.admin.execute("select count(*) from app.pipeline_runs where case_id = %s", (h.case_id,)).fetchone()
     assert runs == (0,), "a run was planned for a bundle under the minimum"
-    assert spy.total == 0, "an in-line job was given a checkout limit"
+    assert asked == [], "an in-line job was given a batch cap"
+    assert spy.total > 0, "the sort step's database work waits its turn"
+    assert spy.peak <= USABLE, f"{spy.peak} connections held at once"
+    assert spy.nested == 0, "a task took a second connection while it held one"
     assert max(widths) > CAP, "the in-line job's widths were cut to the cap"

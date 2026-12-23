@@ -5,6 +5,7 @@ call too big for it. The kit here wraps the real one, with limits and failures s
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import re
 from collections.abc import AsyncIterator
@@ -27,6 +28,7 @@ from app.features.pipeline.wiring import current
 from tests.repository.test_pipeline_extract import _open, _wordy_lines, storage  # noqa: F401
 from tests.repository.test_pipeline_support import Harness, facts_of, text_pdf
 from tests.support.ai import ScriptedBedrock, cell
+from tests.support.checkouts import CheckoutSpy
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -41,7 +43,13 @@ class LimitedKit:
     """Answers every page it is asked about with one fact covering the page's words, and records each call."""
 
     def __init__(
-        self, real: AiKit, limits: Limits, words: dict[int, Any], *, primary_fails_above: int | None = None
+        self,
+        real: AiKit,
+        limits: Limits,
+        words: dict[int, Any],
+        *,
+        primary_fails_above: int | None = None,
+        hold_until: int | None = None,
     ) -> None:
         self.settings = real.settings
         self.primary_limits = limits
@@ -50,6 +58,8 @@ class LimitedKit:
         self.calls: list[tuple[str | None, list[int], int]] = []  # provider, page numbers, max_tokens
         self.in_flight = 0
         self.peak = 0
+        self.hold_until = hold_until  # no call is answered until this many are in flight together (or 5 s pass)
+        self.held = asyncio.Event()
 
     async def run_detached(self, database: Any, case_id: Any, task: Any, **kwargs: Any) -> dict[str, Any]:
         provider = kwargs.get("provider")
@@ -60,6 +70,12 @@ class LimitedKit:
         self.in_flight += 1
         self.peak = max(self.peak, self.in_flight)
         try:
+            if self.hold_until is not None:
+                if self.in_flight >= self.hold_until:
+                    self.held.set()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self.held.wait(), timeout=5)
+                self.held.set()  # one timeout releases every call, so a failing run ends quickly
             await asyncio.sleep(0.05)
         finally:
             self.in_flight -= 1
@@ -106,6 +122,7 @@ async def run(
     primary_fails_above: int | None = None,
     pages: int = PAGES,
     pool: int = POOL,
+    hold_until: int | None = None,
 ) -> tuple[LimitedKit, Harness, dict[str, str]]:
     tmp_path, admin, api_db, worker_dsn, auth_env, seed, case_storage = opened_args
     document = text_pdf([_wordy_lines(8) for _ in range(pages)])
@@ -131,6 +148,7 @@ async def run(
             limits,
             words,
             primary_fails_above=primary_fails_above,
+            hold_until=hold_until,
         )
         try:
             with pipeline.wiring.use(dataclasses.replace(current(), kit=kit)):  # type: ignore[arg-type]
@@ -152,6 +170,26 @@ async def opened_args(
     storage: CaseFileStorage,  # noqa: F811
 ) -> AsyncIterator[tuple[Any, ...]]:
     yield (tmp_path, admin, api_db, worker_dsn, auth_env, seed, storage)
+
+
+def database_work_around_calls(monkeypatch: pytest.MonkeyPatch) -> list[CheckoutSpy]:
+    """Each call also checks out a connection before and after the model answers, as the real kit does, and the
+    job's limited checkouts are counted. The list holds the spy once the first call has been made."""
+    spies: list[CheckoutSpy] = []
+    answer = LimitedKit.run_detached
+
+    async def with_database_work(self: LimitedKit, database: Database, case_id: Any, task: Any, **kwargs: Any) -> Any:
+        if not spies:
+            spies.append(CheckoutSpy(database).install(monkeypatch))
+        async with database.job(case_id) as conn:
+            await conn.execute("select pg_sleep(0.02)")
+        found = await answer(self, database, case_id, task, **kwargs)
+        async with database.job(case_id) as conn:
+            await conn.execute("select pg_sleep(0.02)")
+        return found
+
+    monkeypatch.setattr(LimitedKit, "run_detached", with_database_work)
+    return spies
 
 
 def sizes(kit: LimitedKit, provider: str | None) -> list[int]:
@@ -197,29 +235,42 @@ def test_a_bedrock_sized_limit_keeps_the_fixed_ten_page_cap(caplog: pytest.LogCa
     assert extract.pages_per_call(10, 5) == 5
 
 
-async def test_calls_in_flight_never_exceed_the_worker_pool_less_its_reserve_and_the_step_log_says_so(
-    opened_args: tuple[Any, ...], caplog: pytest.LogCaptureFixture
+async def test_calls_in_flight_are_the_providers_limit_whatever_the_pool_and_the_step_log_says_so(
+    opened_args: tuple[Any, ...], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level("INFO")
-    kit, _, _ = await run(opened_args, Limits(1000, 1, 8000, 200), pages=30)
+    spies = database_work_around_calls(monkeypatch)
+    kit, _, finished = await run(opened_args, Limits(1000, 1, 8000, 24), pages=30, hold_until=24)
+    assert set(finished.values()) == {"done"}
     assert len(kit.calls) == 30
-    assert 3 < kit.peak <= POOL - RESERVE  # a timing-dependent ceiling; the step log below states the bound
+    assert kit.peak == 24, "more than the pool less its reserve, and exactly the provider's limit"
+    assert 0 < spies[0].peak <= POOL - RESERVE, f"{spies[0].peak} connections held at once"
+    assert spies[0].nested == 0, "a task took a second connection while it held one"
     starts = [r.getMessage() for r in caplog.get_records("call") if "step=sort event=start" in r.getMessage()]
-    assert starts and f"concurrency={POOL - RESERVE}" in starts[0]
+    assert starts and "concurrency=24" in starts[0]
 
 
-async def test_a_smaller_worker_pool_means_fewer_calls_in_flight(
-    opened_args: tuple[Any, ...], caplog: pytest.LogCaptureFixture
+async def test_a_smaller_worker_pool_means_fewer_database_checkouts_not_fewer_calls(
+    opened_args: tuple[Any, ...], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level("INFO")
-    kit, _, finished = await run(opened_args, Limits(1000, 1, 8000, 200), pages=20, pool=6)
+    spies = database_work_around_calls(monkeypatch)
+    kit, _, finished = await run(opened_args, Limits(1000, 1, 8000, 200), pages=20, pool=6, hold_until=20)
     assert set(finished.values()) == {"done"}
-    assert kit.peak <= 6 - RESERVE
+    assert kit.peak == 20, "every call in flight together on a pool of 6"
+    assert spies[0].total >= 2 * 20
+    assert spies[0].peak == 6 - RESERVE, "the load reached the bound and never passed it"
+    assert spies[0].nested == 0
     starts = [r.getMessage() for r in caplog.get_records("call") if "step=sort event=start" in r.getMessage()]
-    assert starts and f"concurrency={6 - RESERVE}" in starts[0]
+    assert starts and "concurrency=200" in starts[0]
 
 
-async def test_a_tiny_worker_pool_still_makes_one_call_at_a_time(opened_args: tuple[Any, ...]) -> None:
-    kit, _, finished = await run(opened_args, Limits(1000, 2, 8000, 200), pool=1)
+async def test_a_tiny_worker_pool_keeps_the_providers_calls_and_one_database_checkout_at_a_time(
+    opened_args: tuple[Any, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spies = database_work_around_calls(monkeypatch)
+    kit, _, finished = await run(opened_args, Limits(1000, 2, 8000, 200), pool=1, hold_until=6)
     assert set(finished.values()) == {"done"}
-    assert kit.peak == 1
+    assert kit.peak == 6, "12 pages at two to a call: all six calls in flight together"
+    assert spies[0].peak == 1
+    assert spies[0].nested == 0
