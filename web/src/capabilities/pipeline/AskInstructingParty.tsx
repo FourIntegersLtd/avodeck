@@ -34,6 +34,9 @@ import { TickIcon } from "./icons";
 import { mail } from "./mail";
 import { w, wn } from "./words";
 
+// What goes in the email, and whether the more-time line is in it.
+type Content = Schemas["RequestSent"] & { extension?: boolean };
+
 const OWN = { not_found: "pipeline.ask.err.not_found", conflict: "pipeline.ask.err.conflict" };
 
 export function AskInstructingParty() {
@@ -60,17 +63,23 @@ export function AskInstructingParty() {
   const [busy, setBusy] = useState(false);
   const redraft = useBusy();
   const [more, setMore] = useState(false);
-  const [opened, setOpened] = useState<Schemas["RequestSent"] | null>(null);
+  const [opened, setOpened] = useState<Content | null>(null);
   const [notice, setNotice] = useState<{
     tone: "success" | "error";
     text: string;
   } | null>(null);
 
   useEffect(() => {
-    if (found.data) {
-      setSubject(found.data.draft.subject);
-      setBody(found.data.draft.body);
-    }
+    if (!found.data) return;
+    // An email opened before and never confirmed comes back as the expert had it.
+    const drafted: Schemas["RequestDraft"] & { opened?: Content | null } = found.data.draft;
+    const kept = drafted.opened;
+    setTo(kept?.to ?? "");
+    setSubject(kept?.subject ?? drafted.subject);
+    setBody(kept?.body ?? drafted.body);
+    setMore(Boolean(kept?.extension));
+    setOpened(kept ?? null);
+    setNotice(kept ? { tone: "success", text: w("ask.opened_before") } : null);
   }, [found.data]);
 
   if (found.error)
@@ -92,19 +101,8 @@ export function AskInstructingParty() {
   );
   const setAside = (summary.quarantine_confirmed ?? []).map((q) => q.page_id);
 
-  if (draft.nothing_to_ask)
-    return (
-      <div className="av-page pl-ask-page">
-        <header className="pl-ask-head">
-          <BackLink to={`/cases/${caseId}/bundle`}>{w("back")}</BackLink>
-          <h1>{w("ask.title", { label: draft.label })}</h1>
-          <p className="pl-lead">{w("ask.nothing")}</p>
-        </header>
-      </div>
-    );
-
   // Opening the email records only that a draft was opened; the expert then says if it was sent.
-  async function record(content: Schemas["RequestSent"], sent: boolean) {
+  async function record(content: Content, sent: boolean) {
     setBusy(true);
     setNotice(null);
     try {
@@ -144,7 +142,8 @@ export function AskInstructingParty() {
         missing_item_ids: draft.missing_item_ids,
         clearer_copy_page_ids: draft.clearer_copy_page_ids,
         quarantined_page_ids: setAside,
-      } as Schemas["RequestSent"],
+        ...(more ? { extension: true } : {}),
+      } as Content,
       false,
     );
   }
@@ -173,6 +172,30 @@ export function AskInstructingParty() {
       setNotice({ tone: "error", text: errorMessage(error, OWN) });
     }
   }
+
+  const noticeBox = notice && (
+        <Notice tone={notice.tone}>
+          <p>{notice.text}</p>
+          {opened && (
+            <Button variant="secondary" disabled={busy} onClick={() => void record(opened, true)}>
+              {w("ask.confirm_sent")}
+            </Button>
+          )}
+          {notice.tone === "error" && <TextLink to={`/cases/${caseId}/bundle`}>{w("back")}</TextLink>}
+        </Notice>
+      );
+
+  if (draft.nothing_to_ask)
+    return (
+      <div className="av-page pl-ask-page">
+        <header className="pl-ask-head">
+          <BackLink to={`/cases/${caseId}/bundle`}>{w("back")}</BackLink>
+          <h1>{w("ask.title", { label: draft.label })}</h1>
+          <p className="pl-lead">{w("ask.nothing")}</p>
+        </header>
+        {noticeBox}
+      </div>
+    );
 
   return (
     <div className="av-page pl-ask-page">
@@ -288,17 +311,7 @@ export function AskInstructingParty() {
           )}
         </aside>
       </div>
-      {notice && (
-        <Notice tone={notice.tone}>
-          <p>{notice.text}</p>
-          {opened && (
-            <Button variant="secondary" disabled={busy} onClick={() => void record(opened, true)}>
-              {w("ask.confirm_sent")}
-            </Button>
-          )}
-          {notice.tone === "error" && <TextLink to={`/cases/${caseId}/bundle`}>{w("back")}</TextLink>}
-        </Notice>
-      )}
+      {noticeBox}
       <div className="pl-actions">
         <Menu label={w("ask.more")} trigger={w("ask.more")}>
           <MenuSection>

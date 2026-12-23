@@ -742,6 +742,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | cancel_requested_at / cancel_requested_by | Who asked to stop reading the bundle, and when (it stops at the next page) |
 | reprocess_opted_at / reprocess_opted_by | Who chose to have the pages read again with a newer model, and when (verified facts never change) |
+| request_draft | The email to the instructing party you opened and haven't yet said you sent, as you had it (encrypted); cleared when you say it was sent |
 
 ### pipeline_job_retries
 | Field | In plain words |

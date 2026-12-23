@@ -1617,6 +1617,29 @@ async def count_known(conn: AsyncConnection, table: str, case_id: uuid.UUID, ids
     return int(row[0]) if row else 0
 
 
+async def keep_opened_request(conn: AsyncConnection, case_id: uuid.UUID, sealed: bytes) -> None:
+    """The email the expert's own program opened, until they say they sent it (S08b)."""
+    await conn.execute(
+        "insert into app.case_processing (case_id, request_draft) values (%s, %s)"
+        " on conflict (case_id) do update set request_draft = excluded.request_draft, updated_at = now()",
+        (case_id, sealed),
+    )
+
+
+async def opened_request(conn: AsyncConnection, case_id: uuid.UUID) -> bytes | None:
+    cur = await conn.execute("select request_draft from app.case_processing where case_id = %s", (case_id,))
+    row = await cur.fetchone()
+    return bytes(row[0]) if row and row[0] is not None else None
+
+
+async def forget_opened_request(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    await conn.execute(
+        "update app.case_processing set request_draft = null, updated_at = now()"
+        " where case_id = %s and request_draft is not null",
+        (case_id,),
+    )
+
+
 async def log_request(
     conn: AsyncConnection,
     case_id: uuid.UUID,

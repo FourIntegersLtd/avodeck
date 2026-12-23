@@ -86,6 +86,7 @@ from app.features.pipeline.schemas import (
     MissingItemChange,
     MissingItems,
     NoFacts,
+    OpenedRequest,
     PageReplacement,
     PageShortfall,
     Processing,
@@ -629,6 +630,11 @@ async def draft_request(
     head, _, sign_off = wording["body"].rpartition("\n\n")
     text = "\n\n".join([head, *notes, sign_off]) if notes and head else wording["body"]
     response.headers["cache-control"] = "private, no-store"
+    kept = await repo.opened_request(conn, case_id)
+    opened = None
+    if kept is not None:
+        plain = await crypto.decrypt(conn, case_id, kept, purpose=paths.opened_request_purpose(case_id))
+        opened = OpenedRequest.model_validate_json(plain)
     return RequestDraft(
         label=wording["label"],
         subject=await clean(wording["subject"]),
@@ -642,6 +648,7 @@ async def draft_request(
         translation_page_nos=[n for _, n, _ in foreign],
         extension=extension,
         nothing_to_ask=nothing_to_ask,
+        opened=opened,
     )
 
 
@@ -680,6 +687,11 @@ async def log_request(
         raise _not_found()
     response.headers["cache-control"] = "private, no-store"
     if not body.sent:  # the expert's email was only opened: nothing is recorded as sent (N-014)
+        kept = OpenedRequest.model_validate(body.model_dump())
+        sealed = await crypto.encrypt(
+            conn, case_id, kept.model_dump_json().encode(), purpose=paths.opened_request_purpose(case_id)
+        )
+        await repo.keep_opened_request(conn, case_id, sealed)
         await audit.record(
             conn, action="instructing_party_request.draft_opened", target=f"case:{case_id}", case_id=case_id
         )
@@ -702,6 +714,7 @@ async def log_request(
         quarantined_page_ids=told,
     )
     await repo.mark_requested(conn, case_id, items, scope.person_id)
+    await repo.forget_opened_request(conn, case_id)
     await audit.record(
         conn,
         action="instructing_party_request.logged",

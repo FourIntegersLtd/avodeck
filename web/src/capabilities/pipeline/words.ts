@@ -216,6 +216,7 @@ const WORDS = {
   "ask.send": "Send from my email",
   "ask.opened": "Your email is open, ready to send. We've noted that you opened a draft, not that it was sent.",
   "ask.confirm_sent": "I've sent it",
+  "ask.opened_before": "You opened this email but haven't told us you sent it.",
   "ask.sent": "We've noted in your case record that you sent the request.",
   "ask.nothing": "There's nothing to ask for. No records appear to be missing and no pages need a clearer copy.",
   "ask.err.not_found": "One of the pages or items in this note is no longer in your bundle. Go back to your bundle and write the note again.",

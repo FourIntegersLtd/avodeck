@@ -234,6 +234,18 @@ class RequestExtension(BaseModel):
     after_date: dt.date
 
 
+class OpenedRequest(BaseModel):
+    """The email the expert opened and has not yet said they sent, as they had it."""
+
+    to: str | None = None
+    subject: str
+    body: str
+    missing_item_ids: list[uuid.UUID] = []
+    clearer_copy_page_ids: list[uuid.UUID] = []
+    quarantined_page_ids: list[uuid.UUID] = []
+    extension: bool = False  # the line asking for more time was ticked
+
+
 class RequestDraft(BaseModel):
     label: str
     subject: str
@@ -247,6 +259,7 @@ class RequestDraft(BaseModel):
     unreadable_document_names: list[str] = []
     extension: RequestExtension | None = None  # None when the pack sets no day count or the case has no due date
     nothing_to_ask: bool = False  # no missing records, unreadable pages or files, or pages to tell them about
+    opened: OpenedRequest | None = None
 
 
 _ADDRESS = r"^[^@\s,;?&]+@[^@\s,;?&]+\.[^@\s,;?&]+$"
@@ -260,6 +273,7 @@ class RequestSent(BaseModel):
     clearer_copy_page_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
     quarantined_page_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)  # pages it tells them about
     follow_up_on: dt.date | None = None
+    extension: bool = False  # kept with an opened email, so the box comes back ticked
     sent: bool = True  # False: the expert's email is being opened and nothing has been sent yet
 
 

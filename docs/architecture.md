@@ -312,7 +312,7 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `focus_spot_checks` | The spot check of the "not matched" pile (ADR 0039): one seeded draw of entries for each confirmed focus version, and the named expert's answer (relevant or not relevant) for each drawn entry. Ids and answers only; a draw and an answer are never changed (0231). | case_id, focus_version_id, seed, entry_ids, answers, created_by, created_at, answered_at |
 | `instructing_party_requests` | Emails asking the instructing party for missing or clearer records, and when they were sent. | case_id, items, body_text, sent_via, sent_at, message_id, follow_up_on, quarantined_page_ids |
 | `pipeline_job_retries` | How many times a person has put one failed processing job back with "Try again" (at most 5 in its life). Numbers and ids only. | job_id, retries, created_at, updated_at |
-| `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by |
+| `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by, request_draft (sealed; the opened, unconfirmed email of screen 08b) |
 
 ### 4.5 Understand
 
