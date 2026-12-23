@@ -7,7 +7,6 @@ import datetime as dt
 import psycopg
 import pytest
 
-from app.core.db import Database
 from app.features.pipeline import repo
 from tests.support.seed import Seed
 

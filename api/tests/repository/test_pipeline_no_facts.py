@@ -4,8 +4,6 @@ passes these lists on."""
 
 from __future__ import annotations
 
-import uuid
-
 import psycopg
 import pytest
 

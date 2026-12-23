@@ -13,7 +13,7 @@ import pytest
 from app.core.packs import default_library
 from app.features.report import checks
 from app.features.report.provenance import PageState
-from tests.support.packs import BOTH, Combo
+from tests.support.packs import BOTH
 
 pytestmark = pytest.mark.anyio
 
