@@ -197,9 +197,6 @@ a.av-step__hit:hover .av-step--current .av-step__pill { background: var(--surfac
 .av-case-card { display: flex; flex-direction: column; gap: var(--space-2); height: 100%; color: var(--ink); text-decoration: none; }
 .av-case-card:hover { border-color: var(--green); }
 .av-case-card__title { font-size: var(--text-large); font-weight: 700; margin: 0; }
-.av-filter { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); padding: 5px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-.av-filter .av-button { border-color: transparent; background: transparent; color: var(--ink-soft); padding: 0 var(--space-4); }
-.av-filter .av-button[aria-pressed="true"] { background: var(--green-tint); color: var(--green-dark); }
 .av-section { margin-top: var(--space-7); }
 
 /* Account */
@@ -267,7 +264,7 @@ a.av-step__hit:hover .av-step--current .av-step__pill { background: var(--surfac
 .av-pill--selected { background: var(--green-tint); border-color: var(--green); color: var(--green-dark); }
 .av-pill-group--amber .av-pill--selected { background: var(--amber-tint); border-color: var(--amber-bright); color: var(--amber); }
 .av-segmented { display: inline-flex; flex-wrap: wrap; align-self: flex-start; gap: 2px; padding: 5px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 14px; }
-.av-segmented__option { display: inline-flex; align-items: center; min-height: var(--button-min-height); padding: 0 20px; border-radius: 10px; color: var(--ink-soft); font-weight: 700; cursor: pointer; }
+.av-segmented__option { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--button-min-height); padding: 0 20px; border-radius: 10px; color: var(--ink-soft); font-weight: 700; cursor: pointer; }
 .av-segmented__option:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .av-segmented__option--selected { background: var(--surface); color: var(--green-dark); box-shadow: 0 1px 3px rgba(15, 61, 44, 0.15); }
 .av-switch { display: inline-flex; align-items: center; gap: var(--space-3); min-height: var(--button-min-height); padding: 0; border: 0; background: transparent; font: inherit; font-weight: 700; color: inherit; cursor: pointer; }

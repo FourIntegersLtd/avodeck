@@ -143,7 +143,7 @@ function SetupDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   };
   if (codes) {
     return (
-      <Dialog title={t("sign_in.codes.title")} onClose={() => onDone(true)}>
+      <Dialog title={t("sign_in.codes.title")} stayOpen onClose={() => onDone(true)}>
         <div className="av-stack">
           <BackupCodeList codes={codes} />
           <div className="av-row">
