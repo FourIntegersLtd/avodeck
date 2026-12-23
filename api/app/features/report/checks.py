@@ -40,6 +40,7 @@ from app.features.report.assemble import (
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
+    pack_file,
     review_scope,
     review_scope_active,
     section_texts,
@@ -96,14 +97,6 @@ def declaration_version(pack: MergedPack) -> str:
 def declaration_paragraphs(pack: MergedPack) -> list[str]:
     """The pack's declarations split into paragraphs as the report lays them out."""
     return [" ".join(c.split()) for d in pack.declarations() for c in re.split(r"\n\s*\n", d["text"]) if c.strip()]
-
-
-def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
-    # Foundation request (slice F brief): accessors for report.yaml page_limit and report_sections.yaml
-    # uses_points_against; until then read the merged file.
-    files: dict[str, Any] = getattr(pack, "_files", {})
-    content = files.get(name, {})
-    return content if isinstance(content, dict) else {}
 
 
 def fix(screen: str, item: object, sentence: int | None = None) -> dict[str, Any]:

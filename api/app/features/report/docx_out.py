@@ -23,7 +23,6 @@ from docx.oxml.ns import qn
 
 from app.core.contracts.profile import ReportTemplate
 from app.features.report.assemble import Assembly, Block, Para, template_mapping
-from app.features.report.words import section_label
 
 Element = Any
 
@@ -47,6 +46,16 @@ def _paragraph(text: str, style_id: str | None) -> Element:
         t.text = text
         r.append(t)
         p.append(r)
+    return p
+
+
+def _page_break() -> Element:
+    p = OxmlElement("w:p")
+    r = OxmlElement("w:r")
+    br = OxmlElement("w:br")
+    br.set(qn("w:type"), "page")
+    r.append(br)
+    p.append(r)
     return p
 
 
@@ -190,7 +199,7 @@ def _in_template(assembly: Assembly, data: bytes, template: ReportTemplate) -> b
     return _write(
         document,
         assembly,
-        lambda key: kept[key] if key in kept else _relabel(sample, section_label(key, assembly.language)),
+        lambda key: kept[key] if key in kept else _relabel(sample, assembly.heading(key)),
         lambda key: styles.get(key, default_body),
     )
 
@@ -203,9 +212,17 @@ def _standard(assembly: Assembly) -> bytes:
             body.remove(child)
     heading = document.styles["Heading 1"].style_id
     normal = document.styles["Normal"].style_id
-    return _write(
-        document, assembly, lambda key: _paragraph(section_label(key, assembly.language), heading), lambda key: normal
-    )
+    if assembly.title:  # the standard layout only: an expert's template keeps its own front pages
+        first, *rest = assembly.title
+        lines = [_paragraph(first, document.styles["Title"].style_id), *(_paragraph(t, normal) for t in rest)]
+        lines.append(_page_break())
+        sect = body.find(qn("w:sectPr"))
+        for el in lines:
+            if sect is not None:
+                sect.addprevious(el)
+            else:
+                body.append(el)
+    return _write(document, assembly, lambda key: _paragraph(assembly.heading(key), heading), lambda key: normal)
 
 
 def render_docx(assembly: Assembly, data: bytes | None, template: ReportTemplate | None) -> tuple[bytes, bool]:

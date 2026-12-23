@@ -24,16 +24,18 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
+from app.core.contracts.case_names import party_names
 from app.core.contracts.citations import Citation, differs
 from app.core.contracts.clips import ClipImage, ClipRef, ClipRow, ClipUnavailable, clip_image, clip_rows
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
+from app.core.contracts.instructing_parties import instructing_party_contacts, instructing_party_requests
 from app.core.contracts.reading import PageReadLog, entry_read_page_ids, page_read_log, served_page_ids
 from app.core.crypto import CaseCrypto
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
-from app.features.report.words import by_number, counted, page_ranges, word
+from app.features.report.words import by_number, counted, page_ranges, section_label, word
 
 OPINION = "opinion"
 DECLARATIONS = "declarations"
@@ -46,6 +48,8 @@ GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS
 SECTION_PURPOSE = "report_section_text"
 PARAGRAPH_PURPOSE = "report_paragraph"
 VALUE_PURPOSE = "report_citation_value"
+# The purpose slice C seals a conflict answer's detail under (private there; a contracts constant is requested).
+CONFLICT_DETAIL_PURPOSE = "conflict_detail"
 QUOTE_PURPOSE = "report_citation_quote"
 
 _MARKER = re.compile(r"\[\[cite:(\d+)\]\]")
@@ -107,6 +111,11 @@ class Assembly:
     blocks: list[Block]
     pictures: dict[uuid.UUID, ClipImage] = field(default_factory=dict)
     unresolved: list[Unresolved] = field(default_factory=list)
+    title: list[str] = field(default_factory=list)  # the title page: not a section, so no check reads it
+    labels: dict[str, str] = field(default_factory=dict)  # the pack's heading for each section key
+
+    def heading(self, key: str) -> str:
+        return self.labels.get(key) or section_label(key, self.language)
 
     def figures(self) -> list[Para]:
         return [p for b in self.blocks for p in b.paragraphs if p.figure is not None]
@@ -122,6 +131,14 @@ class Methodology:
     tasks: list[ai_calls.AiCallSummary]
     pages_set_aside: int = 0
     incomplete: Completeness = field(default_factory=Completeness)
+
+
+def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
+    # Foundation request (slice F brief): accessors for report.yaml page_limit and report_sections.yaml
+    # uses_points_against; until then read the merged file.
+    files: dict[str, Any] = getattr(pack, "_files", {})
+    content = files.get(name, {})
+    return content if isinstance(content, dict) else {}
 
 
 def appendices(pack: MergedPack) -> list[str]:
@@ -374,16 +391,17 @@ async def assemble(
     blocks: list[Block] = []
     for key in template_order(section_keys(pack), template):
         if key == OPINION:
-            paragraphs = await _opinions(conn, case_id, found, citer, language)
+            views = {v["code"]: v["label"] for v in pack.opinion_views()}
+            paragraphs = await _opinions(conn, case_id, found, citer, language, views)
         elif key == DECLARATIONS:
-            blocks.append(Block(key, await _declarations(conn, case_id, pack), locked=True))
+            blocks.append(Block(key, await _declarations(conn, case_id, pack, crypto), locked=True))
             continue
         elif key == METHODOLOGY:
             paragraphs = _methodology(await methodology(conn, case_id, reads), language)
         elif key == CHRONOLOGY:
             paragraphs = _chronology(citable, page_nos, pack, language, style)
         elif key == DOCUMENTS_LIST:
-            paragraphs = await _documents(conn, case_id, language)
+            paragraphs = await _documents(conn, case_id, pack, crypto)
         elif key in texts:
             paragraphs = citer.render(*texts[key], clip_refs=placed.get(key, ()), section=key)
         else:
@@ -397,7 +415,43 @@ async def assemble(
         if listed:
             refs = [Para(word(language, "reference", n=c.cite_no, page=c.page_no)) for c in listed]
             blocks.append(Block(REFERENCES, refs))
-    return Assembly(style=style, language=language, blocks=blocks, pictures=pictures, unresolved=citer.unresolved)
+    return Assembly(
+        style=style,
+        language=language,
+        blocks=blocks,
+        pictures=pictures,
+        unresolved=citer.unresolved,
+        title=await _title(conn, case_id, pack, crypto),
+        labels={str(s["key"]): str(s["label"]) for s in [*pack.report_sections(), *pack.report_appendices()]},
+    )
+
+
+async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[str]:
+    """The title page, from the case and the expert's profile: what is not recorded is left out."""
+    language = pack.language
+    out: list[str] = []
+    cur = await conn.execute("select label from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    name = pack_file(pack, "report_sections.yaml").get("report_name")
+    if name:
+        out.append(f"{name}: {row[0]}" if row and row[0] else str(name))
+    parties = await party_names(conn, crypto, case_id)
+    if parties:
+        out.append(word(language, "title_parties", names="; ".join(parties)))
+    current = await instructing_party_contacts(conn, case_id)
+    if current:
+        to = current[-1]  # the one added last is who instructs now
+        out.append(word(language, "title_instructed_by", name=to.name, firm=to.firm))
+        if to.reference:
+            out.append(word(language, "title_reference", reference=to.reference))
+    expert = await profile.named_expert(conn, case_id)
+    if expert is not None:
+        out.append(word(language, "title_expert", name=expert.full_name))
+        if expert.registration_body and expert.registration_number:
+            out.append(
+                word(language, "title_registration", body=expert.registration_body, number=expert.registration_number)
+            )
+    return out
 
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
@@ -539,7 +593,12 @@ async def _spot_check_line(
 
 
 async def _opinions(
-    conn: AsyncConnection, case_id: uuid.UUID, found: Sequence[opinions.OpinionText], citer: _Citer, language: str
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    found: Sequence[opinions.OpinionText],
+    citer: _Citer,
+    language: str,
+    views: Mapping[str, str],
 ) -> list[Para]:
     asked = {q.id: q for q in await questions.confirmed_questions(conn, case_id)}
     out: list[Para] = []
@@ -548,6 +607,8 @@ async def _opinions(
         if question is None:
             continue
         out.append(Para(f"{word(language, 'question', n=question.number)}: {question.wording}", question.id))
+        if opinion.view in views:  # the view the expert chose, in the pack's words
+            out.append(Para(word(language, "opinion_view", view=views[opinion.view]), question.id))
         out.extend(
             citer.render(
                 opinion.body, opinion.citations, question.id, clip_refs=opinion_clip_refs(opinion), section=OPINION
@@ -556,10 +617,36 @@ async def _opinions(
     return out
 
 
-async def _declarations(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack) -> list[Para]:
+async def _conflicts(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
+    """The conflicts statement the expert's declaration produces (screen 05), with what they disclosed. Nothing until
+    it is declared, or once an answer has changed since: the final check then asks for it again."""
+    declared = await profile.conflict_declaration(conn, case_id)
+    if declared is None or declared.out_of_date:
+        return []
+    conflicts = pack.conflicts()
+    statement = conflicts["statement"].get(declared.outcome)
+    out = [Para(" ".join(str(statement).split()))] if statement else []
+    if declared.outcome == "disclosed":
+        asked = {str(q["key"]): str(q["text"]) for q in conflicts["questions"]}
+        for answer in declared.answers:
+            if answer.answer != "yes":
+                continue
+            if answer.detail is None:
+                said = asked.get(answer.question_key, "")
+            else:
+                raw = await crypto.decrypt(conn, case_id, answer.detail, purpose=CONFLICT_DETAIL_PURPOSE)
+                said = raw.decode()
+            if said.strip():
+                out.append(Para(" ".join(said.split())))
+    return out
+
+
+async def _declarations(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
+    """The court's wording first, then the conflicts statement, then what the expert added."""
     out: list[Para] = []
     for declaration in pack.declarations():
         out.extend(Para(" ".join(c.split())) for c in re.split(r"\n\s*\n", declaration["text"]) if c.strip())
+    out.extend(await _conflicts(conn, case_id, pack, crypto))
     for added in await profile.declarations(conn, case_id):
         if added.text:
             out.append(Para(" ".join(added.text.split())))
@@ -646,7 +733,9 @@ def _chronology(
     return out
 
 
-async def _documents(conn: AsyncConnection, case_id: uuid.UUID, language: str) -> list[Para]:
+async def _documents(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
+    """The records files with their page numbers, then each instruction (the letter by its file name)."""
+    language = pack.language
     cur = await conn.execute(
         "select d.filename, min(p.bundle_page_no), max(p.bundle_page_no) from app.documents d"
         " join app.pages p on p.document_id = d.id"
@@ -655,4 +744,16 @@ async def _documents(conn: AsyncConnection, case_id: uuid.UUID, language: str) -
         (case_id,),
     )
     rows: list[Any] = await cur.fetchall()
-    return [Para(word(language, "document", name=name, first=first, last=last)) for name, first, last in rows]
+    out = [Para(word(language, "document", name=name, first=first, last=last)) for name, first, last in rows]
+    for request in await instructing_party_requests(conn, case_id, crypto):
+        received = _day(request.received_on, pack)
+        name = None
+        if request.document_id is not None:
+            cur = await conn.execute("select filename from app.documents where id = %s", (request.document_id,))
+            found = await cur.fetchone()
+            name = str(found[0]) if found else None
+        if name is None:
+            out.append(Para(word(language, "instruction_other", date=received)))
+        else:
+            out.append(Para(word(language, "instruction_document", name=name, date=received)))
+    return out

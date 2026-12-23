@@ -43,23 +43,21 @@ async def _enter_the_case(admin: psycopg.Connection, aconn: psycopg.AsyncConnect
         (w.expert,),
     )
     sealed = await CRYPTO.encrypt(aconn, w.case, b"Pat Example", purpose=PARTY_NAME_PURPOSE)
-    admin.execute(
-        "insert into app.case_parties (case_id, role_key, name) values (%s, 'zz_role', %s)", (w.case, sealed)
-    )
+    admin.execute("insert into app.case_parties (case_id, role_key, name) values (%s, 'zz_role', %s)", (w.case, sealed))
     admin.execute(
         "insert into app.case_instructing_parties (case_id, type_key, name, firm, email, reference)"
         " values (%s, 'zz_type', 'R. Tennant', 'Tennant and Co', 'rt@example.test', 'RT/44')",
         (w.case,),
-    )
-    admin.execute(
-        "insert into app.conflict_declarations (case_id, outcome, declared_by) values (%s, 'disclosed', %s)",
-        (w.case, w.expert),
     )
     question = pack.conflicts()["questions"][0]["key"]
     detail = await CRYPTO.encrypt(aconn, w.case, DETAIL.encode(), purpose="conflict_detail")
     admin.execute(
         "insert into app.conflict_answers (case_id, question_key, answer, detail) values (%s, %s, 'yes', %s)",
         (w.case, question, detail),
+    )
+    admin.execute(  # declared after the answers, as screen 05 does it
+        "insert into app.conflict_declarations (case_id, outcome, declared_by) values (%s, 'disclosed', %s)",
+        (w.case, w.expert),
     )
     admin.execute(
         "insert into app.instruction_versions (case_id, version_no, kind, document_id, received_on)"
@@ -108,7 +106,8 @@ async def test_the_built_report_has_a_title_page_conflicts_view_instructions_and
     whole = " ".join(pages)
     assert pack.conflicts()["statement"]["disclosed"].split(":")[0][:40] in whole and DETAIL in whole
     assert f"View: {pack.opinion_views()[0]['label']}" in whole
-    assert "f.pdf: instructions received" in whole
+    if any(a["key"] == "documents_list" for a in pack.report_appendices()):  # the pack's list, when it has one
+        assert "f.pdf: instructions received" in whole
     assert "Parties:" not in " ".join(pages[1:]), "the title page is its own page"
 
     paragraphs = body_paragraphs(await latest_docx(admin, storage, aconn, world))
