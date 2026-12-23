@@ -70,17 +70,24 @@ async def latest_served(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid
     return ServedReport(version_id, int(version_no), served_on, tuple(paragraphs))
 
 
-async def require_served(conn: AsyncConnection, case_id: uuid.UUID) -> uuid.UUID:
+async def require_served(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    *,
+    any_type: bool = False,
+    message: str = "The report has not been served yet.",
+) -> uuid.UUID:
     """The latest served main report's version id (not answers or a supplementary report), or 409
-    `not_served`: what comes after serving is not open before it (N-046)."""
+    `not_served`: what comes after serving is not open before it (N-046). `any_type` takes any served version,
+    the rule `latest_served` follows; `message` is the caller's own refusal."""
     cur = await conn.execute(
         "select id from app.report_versions where case_id = %s and status = 'served' and type <> all(%s)"
         " order by version_no desc limit 1",
-        (case_id, list(AFTER_SERVING_TYPES)),
+        (case_id, [] if any_type else list(AFTER_SERVING_TYPES)),
     )
     row = await cur.fetchone()
     if row is None:
-        raise ApiError("not_served", "The report has not been served yet.", 409)
+        raise ApiError("not_served", message, 409)
     return uuid.UUID(str(row[0]))
 
 
