@@ -1,0 +1,35 @@
+"""Questions that name a visit by its date (U-075). Code reads the confirmed wording for the date; this is a
+mention to show beside the entry, never a link: only the expert links a fact to a question."""
+
+from __future__ import annotations
+
+import calendar
+import re
+from collections.abc import Sequence
+from datetime import date
+
+from app.core.contracts.questions import Question
+from app.core.packs import MergedPack
+
+
+def mentions(text: str, day: date, date_order: str) -> bool:
+    """Whether `text` names `day`: in words, in figures in the pack's order, or year first."""
+    month = calendar.month_name[day.month]
+    d, m, y = f"0?{day.day}", f"0?{day.month}", f"(?:{day.year}|{day.year % 100:02d})"
+    first, second = (m, d) if date_order.lower().startswith("m") else (d, m)
+    forms = (
+        rf"{d}(?:st|nd|rd|th)?\s+(?:{month}|{month[:3]})\.?,?\s+{day.year}",
+        rf"(?:{month}|{month[:3]})\.?\s+{d}(?:st|nd|rd|th)?,?\s+{day.year}",
+        rf"{first}([./-]){second}\1{y}",
+        rf"{day.year}-{day.month:02d}-{day.day:02d}",
+    )
+    # each form on its own, so the back reference in the figures form keeps its number
+    return any(re.search(rf"(?<![\d./-]){form}(?![\d])", text, re.IGNORECASE) for form in forms)
+
+
+def naming(pack: MergedPack, kind: str, day: date | None, questions: Sequence[Question]) -> list[Question]:
+    """The questions that name this visit's date. Only kinds the pack gives an author are visits."""
+    visit = any(k["key"] == kind and k.get("author_field") for k in pack.fact_kinds())
+    if day is None or not visit:
+        return []
+    return [q for q in questions if mentions(q.wording, day, pack.date_order)]

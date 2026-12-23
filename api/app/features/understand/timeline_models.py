@@ -24,6 +24,8 @@ class Event(BaseModel):
     """The server's word on whether the expert has checked this (`verified` or `edited`)."""
     question_ids: list[uuid.UUID]
     has_finding: bool
+    named_by_question_ids: list[uuid.UUID] = []
+    """Confirmed questions whose wording names this visit's date: a mention, not a link."""
     summary: str | None = None
     source: str | None = None
     series_key: str | None = None

@@ -20,8 +20,9 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
+from app.core.contracts.questions import confirmed_questions
 from app.core.http import DbConn
-from app.features.understand import guidelines, repo
+from app.features.understand import guidelines, named, repo
 from app.features.understand.as_seen import SeenItem
 from app.features.understand.as_seen import as_seen as seen_on
 from app.features.understand.availability import AvailabilityBasis, basis_of
@@ -84,6 +85,8 @@ class Consultation(BaseModel):
     on: date
     note: str | None
     question_numbers: list[int] = []
+    named_by_numbers: list[int] = []
+    """Questions whose wording names this visit's date (a mention, not a link)."""
     seen_title: str | None = None
     unseen_title: str | None = None
     page_marks: list[PageMark] = []
@@ -192,6 +195,10 @@ async def consultation(
         on=on,
         note=note[0] if note else None,
         question_numbers=numbers,
+        named_by_numbers=[
+            q.number
+            for q in named.naming(pack, visit.kind, visit.event_date, await confirmed_questions(conn, case_id))
+        ],
         seen_title=_word(pack, "seen_title"),
         unseen_title=_word(pack, "unseen_title"),
         page_marks=[

@@ -17,10 +17,11 @@ from typing import Annotated, Literal
 from fastapi import Depends, Query, Request
 
 from app.core.auth.access import CaseAccess, require_case_access
+from app.core.contracts.questions import confirmed_questions
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.packs import MergedPack
-from app.features.understand import availability, gaps, guidelines, overview, repo, series, services
+from app.features.understand import availability, gaps, guidelines, named, overview, repo, series, services
 from app.features.understand.common import case_pack
 from app.features.understand.lanes import arrange, subtitle
 from app.features.understand.router import router
@@ -134,6 +135,7 @@ async def timeline(
     flagged = await repo.flagged_facts(conn, case_id)
 
     arriving = pack.arriving_kinds()
+    asked = await confirmed_questions(conn, case_id)
 
     def event(fact: repo.SeenFact, series_key: str | None = None) -> Event:
         rank = _rank(fact, flagged, links)
@@ -147,6 +149,7 @@ async def timeline(
             checked=repo.is_checked(fact),
             question_ids=links.get(fact.fact_id, []),
             has_finding=fact.fact_id in flagged,
+            named_by_question_ids=[q.id for q in named.naming(pack, fact.kind, fact.event_date, asked)],
             summary=repo.summary_of(fact),
             source=fact.source,
             date_basis=fact.date_basis,
