@@ -166,6 +166,8 @@ export function axisMarks(start: number, end: number, level: Level, track: numbe
       prev = kept.at(-1);
     }
     if (prev && x(c.at) - x(prev.at) < labelNeed(prev.label)) continue;
+    // A label that would run off the end is left out: the chart's frame would slice it.
+    if (x(c.at) + labelNeed(c.label) - AXIS_GAP > track) continue;
     kept.push(c);
   }
   // The first mark names its year when it is not January; a January that follows would have replaced it.

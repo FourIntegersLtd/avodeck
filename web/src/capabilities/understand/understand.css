@@ -172,6 +172,8 @@
 .av-story-panel__icon:focus-visible { outline: 3px solid var(--green); outline-offset: 1px; }
 .av-story-panel__body { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) 18px 18px; overflow-y: auto; }
 .av-story-panel__body h3 { margin: 0; }
+/* The body scrolls; nothing in it is squeezed to fit, or its controls spill onto the ones below (N-027). */
+.av-story-panel__body > * { flex-shrink: 0; }
 .av-story-panel__summary, .av-story-panel__linked, .av-story-panel__finding { margin: 0; }
 .av-story-panel__badges, .av-story-panel__linked { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .av-story-panel__finding { color: var(--amber); font-weight: 700; }
