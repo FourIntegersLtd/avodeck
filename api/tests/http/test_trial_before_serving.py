@@ -46,3 +46,13 @@ async def test_a_discussion_cannot_be_set_up_before_the_report_is_served(client_
 async def test_the_statement_screen_is_told_the_report_is_served(client_for: ClientFor, world: World) -> None:
     resp = await (await client_for(world.expert)).get(world.url("expert-meetings"))
     assert resp.json()["served"] is True
+
+
+async def test_the_send_by_caption_gives_both_of_the_packs_periods(
+    client_for: ClientFor, world: World, combo: Combo
+) -> None:
+    body = {"type": meeting_type(combo)["key"], "discussion_on": DISCUSSION.isoformat()}
+    resp = await (await client_for(world.expert)).post(world.url("expert-meetings"), json=body)
+    assert resp.status_code == 201, resp.text
+    made = resp.json()
+    assert made["send_caption"] == f"{made['sign_rule_phrase']}, then {made['send_rule_phrase']}"
