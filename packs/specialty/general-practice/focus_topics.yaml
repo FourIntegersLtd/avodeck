@@ -28,7 +28,12 @@ topics:
     fact_kinds: [consultation, phone_consultation, home_visit, result, examination, prescription, referral]
   - key: opiate_dependence
     label: focus.topic.opiate_dependence
-    triggers: ["opiate dependence", "opioid dependence", "opiate addiction", "opiate use", "opioid use", "opiates", "opioids", "analgesic dependence"]
+    triggers: ["opiate dependence", "opioid dependence", "opiate addiction", "opiate use", "opioid use", opiate, opiates, opioid, opioids, "analgesic dependence"]
+    trigger_groups:
+      - [painkillers, addiction]
+      - [painkillers, addicted]
+      - [painkillers, dependence]
+      - [painkillers, dependent]
     terms: [codeine, co-codamol, dihydrocodeine, tramadol, morphine, oxycodone, fentanyl, buprenorphine, methadone, naloxone, heroin, "drug misuse", "substance misuse", dependence, addiction, "opioid dependence", "controlled drug", "dose escalation", withdrawal, "drug and alcohol service", "pain clinic"]
     abbreviations: [MST, IVDU, OST, CD, DDS, "co-codamol 30/500"]
     fact_kinds: [prescription, consultation, phone_consultation, referral, letter]
@@ -46,7 +51,17 @@ topics:
     fact_kinds: [consultation, referral, result, prescription, letter]
   - key: cauda_equina
     label: focus.topic.cauda_equina
-    triggers: ["cauda equina", "back pain", "spinal cord compression", "saddle numbness"]
+    # "back pain" alone is not a trigger: it is also why many people are given painkillers.
+    triggers: ["cauda equina", "acute back pain", "sudden back pain", "worsening back pain", "spinal cord compression", "saddle numbness", "saddle anaesthesia"]
+    trigger_groups:
+      - [back, pain, saddle]
+      - [back, pain, numbness]
+      - [back, pain, weakness]
+      - [back, pain, bladder]
+      - [back, pain, incontinence]
+      - [back, pain, sciatica]
+      - [back, pain, red, flag]
+      - [back, pain, red, flags]
     terms: ["cauda equina", "back pain", "saddle numbness", "saddle anaesthesia", "urinary retention", incontinence, "bladder symptoms", "bowel symptoms", "leg weakness", sciatica, "perianal sensation", "anal tone", "MRI spine", "urgent MRI", "red flags"]
     abbreviations: [CES, MRI, PR, LBP, SLR]
     fact_kinds: [consultation, phone_consultation, examination, referral, safety_netting]
@@ -207,6 +222,13 @@ topics:
   - key: child_fever_illness
     label: focus.topic.child_fever_illness
     triggers: ["febrile child", "child fever", "fever in a child", "unwell child", "poorly child", "infant"]
+    trigger_groups:
+      - [child, fever]
+      - [baby, fever]
+      - [toddler, fever]
+      - [child, high, temperature]
+      - [baby, high, temperature]
+      - [toddler, high, temperature]
     terms: [fever, "febrile child", "unwell child", "traffic light", "reduced feeding", "reduced wet nappies", drowsy, "cold hands and feet", "non-blanching rash", "paracetamol", "ibuprofen", "capillary refill", "respiratory rate", "safety net", "paediatric assessment unit"]
     abbreviations: [CRT, RR, HR, PAU, "A&E", "traffic light"]
     fact_kinds: [consultation, phone_consultation, home_visit, examination, safety_netting, referral]

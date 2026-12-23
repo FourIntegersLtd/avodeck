@@ -13,6 +13,8 @@ the reader and the report read what was confirmed through these functions:
 - `version_settings(conn, case_id, version=None)`: what a version froze when it was confirmed (`FocusSettings`, decision
   0048): the period of the must-read core, the pack versions, the rule set and the routes. `frozen_settings(pack,
   start, end, routes=...)` builds the snapshot keys it reads; setup merges them into the snapshot on confirm.
+- `enabled_routes(conn, case_id)`: the searches a confirm freezes now, and `meaning_by_entry_on(conn, case_id)`: whether
+  the meaning search is the one of each entry. Each new search has its own flag beneath `focus_filter`.
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
 - `spot_check_intended(conn, case_id)`: how many entries that spot check is meant to cover (the sample size
   `SPOT_CHECK_SAMPLE_SIZE`, or the whole not-matched pile when smaller, pages set aside counted): more than the
@@ -219,6 +221,11 @@ ROUTES: tuple[RouteKey, ...] = get_args(RouteKey)
 FIRST_ROUTES: tuple[RouteKey, ...] = ("words", "meaning")  # what ran before versions recorded their routes
 FOCUS_RULE_SET = 2  # the rules a sort follows; 1 is every version confirmed before the number was recorded
 
+# The flag of each search that did not run before decision 0048, beneath `FOCUS_FLAG` (migration 0091). The meaning
+# search ran before, over whole pages; its flag swaps that for the search of each entry, so it adds no route.
+ROUTE_FLAGS: dict[RouteKey, str] = {"codes": "focus_codes", "rules": "focus_rules", "ai_read": "focus_ai_read"}
+MEANING_FLAG = "focus_meaning"
+
 CoreReason = Literal["period", "undated", "kind", "source"]
 MentionLabel = Literal["negated", "historical", "family"]  # none of them lowers an entry; None is a plain mention
 RouteStatus = Literal["ran", "partial", "failed", "off"]
@@ -238,7 +245,8 @@ class FocusPeriod(BaseModel):
 
 class FocusSettings(BaseModel):
     """What a version froze. `period` is None when it has neither a period nor an index date with a pack window.
-    `pack_versions` (layer to `code@version`) is None for a version confirmed before it was recorded."""
+    `pack_versions` (layer to `code@version`) is None for a version confirmed before it was recorded.
+    `meaning_by_entry`: the route `meaning` compares each entry with the pack's questions, not each whole page."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -246,6 +254,7 @@ class FocusSettings(BaseModel):
     pack_versions: dict[str, str] | None = None
     rule_set: int = 1
     routes: tuple[RouteKey, ...] = FIRST_ROUTES
+    meaning_by_entry: bool = False
 
 
 class CoreEntry(BaseModel):
@@ -314,11 +323,38 @@ def routes_settled(routes: Iterable[RouteKey], runs: Iterable[RouteRun]) -> bool
     return set(routes) <= {run.route for run in runs}
 
 
+async def _flags_beneath(conn: AsyncConnection, case_id: uuid.UUID, keys: Sequence[str]) -> set[str]:
+    """Those of `keys` that are on for the case's named expert, whoever asks; none while `focus_filter` is off."""
+    cur = await conn.execute(
+        "select k from unnest(%s::text[]) as k where app.case_expert_flag(%s, %s) and app.case_expert_flag(%s, k)",
+        (list(keys), case_id, FOCUS_FLAG, case_id),
+    )
+    return {row[0] for row in await cur.fetchall()}
+
+
+async def enabled_routes(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[RouteKey, ...]:
+    """The searches a version confirmed now freezes, in the order of `ROUTES`: the first ones always, each new one only
+    when its flag is on."""
+    on = await _flags_beneath(conn, case_id, list(ROUTE_FLAGS.values()))
+    return tuple(r for r in ROUTES if r in FIRST_ROUTES or ROUTE_FLAGS.get(r) in on)
+
+
+async def meaning_by_entry_on(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether a version confirmed now compares each entry by meaning, not each whole page (flag `focus_meaning`)."""
+    return bool(await _flags_beneath(conn, case_id, [MEANING_FLAG]))
+
+
 def frozen_settings(
-    pack: packs.MergedPack, start: date, end: date, *, routes: Sequence[RouteKey] = FIRST_ROUTES
+    pack: packs.MergedPack,
+    start: date,
+    end: date,
+    *,
+    routes: Sequence[RouteKey] = FIRST_ROUTES,
+    meaning_by_entry: bool = False,
 ) -> dict[str, Any]:
     """The snapshot keys a confirm freezes, as `version_settings` reads them. ValueError when the period ends before it
-    starts or a route is unknown."""
+    starts or a route is unknown. `meaning_by_entry` is written only when it is on, so a version made before it existed
+    is not a change by itself."""
     if start > end:
         raise ValueError("the period ends before it starts")
     if not set(routes) <= set(ROUTES):
@@ -329,6 +365,7 @@ def frozen_settings(
         "pack_versions": dict(pack.versions),
         "rule_set": FOCUS_RULE_SET,
         "routes": [r for r in ROUTES if r in routes],
+        **({"meaning_by_entry": True} if meaning_by_entry else {}),
     }
 
 
@@ -361,6 +398,7 @@ async def version_settings(
         pack_versions=snapshot.get("pack_versions"),
         rule_set=snapshot["rule_set"],
         routes=tuple(snapshot.get("routes", ())),
+        meaning_by_entry=snapshot.get("meaning_by_entry") is True,
     )
 
 

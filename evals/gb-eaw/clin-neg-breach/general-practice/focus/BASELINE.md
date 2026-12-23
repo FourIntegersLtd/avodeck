@@ -1,12 +1,12 @@
 # Focused review searches: the position before Stage 3
 
-What `make eval-focus` printed on 2026-12-23, before any Stage 3 search was built and with no pack word changed to help it. It says which planted rows each search raised. It says nothing about real records.
+What `make eval-focus` printed on 2026-12-23, before any Stage 3 search was built. No search word was changed to help it. The words that pick a topic were corrected for two topics (below). It says which planted rows each search raised. It says nothing about real records.
 
 ## How to read it
 
 - Counts and row ids only. A row assigned to a search that has not run is waiting for that search; it is not a miss.
 - **Words.** Every missed row of the topics that ran was checked: none contains a word or short form accepted for its issue. The gap is in the pack's words, not in the search.
-- **Two topics are not picked by their own issue wording.** `child_fever_illness` picks no topic, so nothing ran. `opiate_dependence` picks only `cauda_equina`, so its rows were searched with that topic's words.
+- **Every topic is now picked by its own issue wording.** At first two were not: the `child_fever_illness` wording picked no topic, and the `opiate_dependence` wording picked only `cauda_equina`, through "back pain". Their triggers were corrected to match the issue wording. No term was added to suit a row. Before that, 237 planted rows were raised by no search. No other topic's lines changed.
 - **Meaning** is today's whole-page search. Here each row is a page of its own, which is kinder to it than a real page with several entries.
 - Every word setup offers is taken as accepted by the expert. The rows have no extracted facts, so a topic's fact kinds play no part.
 - The ordinary entries repeat across topics, so irrelevant rows raised in several topics may be the same text.
@@ -15,20 +15,18 @@ What `make eval-focus` printed on 2026-12-23, before any Stage 3 search was buil
 
 ```
 all 29 bundles
-  words: not run: the issue's wording picks no topic of the pack in 1 bundles; 4 planted rows are assigned to it there
-  words, relevant_negative: raised 29, missed 11
-  words, abbreviation: raised 32, missed 8
-  words, old_outside_period: raised 12, missed 28
-  words, family_or_past_history: raised 13, missed 27
-  words, irrelevant rows raised: 27
+  words, relevant_negative: raised 31, missed 10
+  words, abbreviation: raised 34, missed 7
+  words, old_outside_period: raised 14, missed 27
+  words, family_or_past_history: raised 15, missed 26
+  words, irrelevant rows raised: 30
   codes: not run: not built yet in 29 bundles; 41 planted rows are assigned to it there
-  meaning: not run: the issue's wording picks no topic of the pack in 1 bundles; 2 planted rows are assigned to it there
-  meaning, mixed_page: raised 8, missed 32
-  meaning, different_wording: raised 2, missed 38
+  meaning, mixed_page: raised 9, missed 32
+  meaning, different_wording: raised 2, missed 39
   meaning, irrelevant rows raised: 35
   rules: not run: not built yet in 29 bundles; 123 planted rows are assigned to it there
   ai_read: not run: not built yet in 29 bundles; 426 planted rows are assigned to it there
-  planted rows no search raised: 237
+  planted rows no search raised: 216
 ```
 
 ## By topic
@@ -140,13 +138,20 @@ cervical_screening: 12 planted rows, 20 irrelevant rows
   ai_read: not run (not built yet); 11 planted rows are assigned to it
   planted rows no search raised (core and unreadable left out) 5: cer-p06 cer-p07 cer-p09 cer-p10 cer-p11
 child_fever_illness: 12 planted rows, 20 irrelevant rows
-  the issue's wording does not pick this topic, so its words were not searched for
-  words: not run (the issue's wording picks no topic of the pack); 4 planted rows are assigned to it
+  words: ran; planted rows assigned 4, missed 2
+    relevant_negative: raised 1: chi-p04; missed 0
+    abbreviation: raised 1: chi-p06; missed 0
+    old_outside_period: raised 0; missed 1: chi-p08
+    family_or_past_history: raised 0; missed 1: chi-p12
+    irrelevant rows raised 2: chi-n001 chi-n003
   codes: not run (not built yet); 1 planted rows are assigned to it
-  meaning: not run (the issue's wording picks no topic of the pack); 2 planted rows are assigned to it
+  meaning: ran; planted rows assigned 2, missed 1
+    mixed_page: raised 1: chi-p09; missed 0
+    different_wording: raised 0; missed 1: chi-p11
+    irrelevant rows raised 0
   rules: not run (not built yet); 3 planted rows are assigned to it
   ai_read: not run (not built yet); 11 planted rows are assigned to it
-  planted rows no search raised (core and unreadable left out) 12: chi-p01 chi-p02 chi-p03 chi-p04 chi-p05 chi-p06 chi-p07 chi-p08 chi-p09 chi-p10 chi-p11 chi-p12
+  planted rows no search raised (core and unreadable left out) 6: chi-p03 chi-p05 chi-p07 chi-p10 chi-p11 chi-p12
 colorectal_cancer: 36 planted rows, 154 irrelevant rows
   words: ran; planted rows assigned 12, missed 3
     relevant_negative: raised 2: crc-p10 crc-p11; missed 1: crc-p12
@@ -313,13 +318,12 @@ meningitis: 12 planted rows, 20 irrelevant rows
   ai_read: not run (not built yet); 11 planted rows are assigned to it
   planted rows no search raised (core and unreadable left out) 5: men-p02 men-p07 men-p09 men-p10 men-p11
 opiate_dependence: 36 planted rows, 154 irrelevant rows
-  the issue's wording does not pick this topic, so its words were not searched for
-  words: ran; planted rows assigned 12, missed 10
-    relevant_negative: raised 1: opi-p10; missed 2: opi-p11 opi-p12
-    abbreviation: raised 1: opi-p16; missed 2: opi-p17 opi-p18
-    old_outside_period: raised 0; missed 3: opi-p22 opi-p23 opi-p24
-    family_or_past_history: raised 0; missed 3: opi-p34 opi-p35 opi-p36
-    irrelevant rows raised 0
+  words: ran; planted rows assigned 12, missed 4
+    relevant_negative: raised 2: opi-p10 opi-p12; missed 1: opi-p11
+    abbreviation: raised 2: opi-p16 opi-p17; missed 1: opi-p18
+    old_outside_period: raised 2: opi-p22 opi-p23; missed 1: opi-p24
+    family_or_past_history: raised 2: opi-p34 opi-p36; missed 1: opi-p35
+    irrelevant rows raised 1: opi-n010
   codes: not run (not built yet); 3 planted rows are assigned to it
   meaning: ran; planted rows assigned 6, missed 6
     mixed_page: raised 0; missed 3: opi-p25 opi-p26 opi-p27
@@ -327,7 +331,7 @@ opiate_dependence: 36 planted rows, 154 irrelevant rows
     irrelevant rows raised 0
   rules: not run (not built yet); 9 planted rows are assigned to it
   ai_read: not run (not built yet); 29 planted rows are assigned to it
-  planted rows no search raised (core and unreadable left out) 30: opi-p02 opi-p03 opi-p04 opi-p05 opi-p06 opi-p07 opi-p08 opi-p11 opi-p12 opi-p13 opi-p14 opi-p15 opi-p17 opi-p18 opi-p19 opi-p22 opi-p23 opi-p24 opi-p25 opi-p26 opi-p27 opi-p28 opi-p29 opi-p30 opi-p31 opi-p32 opi-p33 opi-p34 opi-p35 opi-p36
+  planted rows no search raised (core and unreadable left out) 15: opi-p02 opi-p04 opi-p11 opi-p18 opi-p19 opi-p24 opi-p25 opi-p26 opi-p27 opi-p28 opi-p29 opi-p30 opi-p31 opi-p32 opi-p33
 osteoporosis_fracture: 12 planted rows, 20 irrelevant rows
   words: ran; planted rows assigned 4, missed 2
     relevant_negative: raised 1: ost-p04; missed 0
