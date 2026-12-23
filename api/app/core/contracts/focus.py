@@ -192,7 +192,8 @@ class FocusIssue(BaseModel):
     text: str
 
 
-SPOT_CHECK_SAMPLE_SIZE = 5  # entries drawn from the not-matched pile (slice B draws; the report states a short draw)
+SPOT_CHECK_SAMPLE_SIZE = 100  # entries drawn from the not-matched pile (slice B draws; the report states a short draw)
+SPOT_CHECK_OLD_SAMPLE_SIZE = 5  # the rule before decision 0048: a draw stored with no size of its own follows it
 
 
 class SpotCheckOutcome(BaseModel):
