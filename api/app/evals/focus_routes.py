@@ -40,7 +40,7 @@ from app.core.ai import pii
 from app.core.contracts.focus import ROUTES, AcceptedTerm, FocusPeriod, RouteKey
 from app.core.packs import REPO, MergedPack, PackLibrary, default_library
 from app.evals import focus_vectors
-from app.features.pipeline import focus, focus_codes
+from app.features.pipeline import focus, focus_codes, focus_meaning
 from app.features.setup.focus import pack_terms
 
 Row = dict[str, Any]
@@ -65,6 +65,7 @@ class Bundle:
     terms: tuple[AcceptedTerm, ...]  # empty when the issue's wording picks no topic of the pack
     period: FocusPeriod
     rows: tuple[Row, ...]
+    issue_text: str = ""
 
     @property
     def topic_offered(self) -> bool:
@@ -94,6 +95,7 @@ def load(path: Path, library: PackLibrary | None = None) -> Bundle:
             source="expert",
         ),
         rows=tuple(data["entries"]),
+        issue_text=data["issue_text"],
     )
 
 
@@ -169,20 +171,24 @@ def _topics(bundle: Bundle) -> set[str]:
     return {term.topic_key for term in bundle.terms if term.topic_key is not None}
 
 
+def questions(bundle: Bundle) -> list[focus_meaning.Question]:
+    """What the meaning search asks. The issue's own words are asked even when they pick no topic of the pack."""
+    return focus_meaning.questions(bundle.pack, sorted(_topics(bundle)), [bundle.issue_text])
+
+
 @route("meaning")
 def _meaning(bundle: Bundle) -> Inputs:
-    """The whole-page search as it stands today, each row being its own page, from vectors stored beside the bundles."""
-    if not bundle.terms:
-        raise NotRun(NO_TOPIC)
+    """The search per entry, from vectors stored beside the bundles. The entries of one bundle are its case."""
     stored = _stored(bundle.folder)
     if stored is None:
         raise NotRun("no stored vectors")
-    questions = [stored.question(text) for text in focus.issue_queries(bundle.terms).values()]
-    asked = [q for q in questions if q is not None]
-    if not asked or len(asked) < len(questions):
-        raise NotRun("no stored vector for the issue's words as the pack has them now")
-    vectors = {row["id"]: stored.passage(row["text"]) for row in bundle.rows}
-    return {i: {"similarity": max(focus.cosine(q, v) for q in asked)} for i, v in vectors.items() if v is not None}
+    asked = [(q, stored.question(q.text)) for q in questions(bundle)]
+    ready = [(q, vector) for q, vector in asked if vector is not None]
+    if not ready or len(ready) < len(asked):
+        raise NotRun("no stored vector for a question as the pack has it now")
+    vectors = {row["id"]: v for row in bundle.rows if (v := stored.passage(row["text"])) is not None}
+    found = focus_meaning.raises(ready, vectors)
+    return {i: {"raised": found.get(i, ())} for i in vectors}
 
 
 @cache
@@ -401,16 +407,16 @@ def store_vectors(models_dir: Path) -> list[Path]:
     written = []
     for folder, bundles in folders.items():
         packs = {row["text"]: b.pack for b in bundles for row in b.rows}
-        asked = {text: b.pack for b in bundles for text in focus.issue_queries(b.terms).values()}
+        asked = {q.text: b.pack for b in bundles for q in questions(b)}
         passages = embedder.embed([pii.strip(text, pack=pack) for text, pack in packs.items()])
-        questions = embed_queries(embedder, [pii.strip(text, pack=pack) for text, pack in asked.items()])
+        answers = embed_queries(embedder, [pii.strip(text, pack=pack) for text, pack in asked.items()])
         written.append(
             focus_vectors.write(
                 folder,
                 embedder.model,
                 {row["id"]: row["text"] for b in bundles for row in b.rows},
                 dict(zip(packs, passages, strict=True)),
-                dict(zip(asked, questions, strict=True)),
+                dict(zip(asked, answers, strict=True)),
             )
         )
     return written

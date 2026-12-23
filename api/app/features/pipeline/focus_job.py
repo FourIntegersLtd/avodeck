@@ -4,9 +4,12 @@ It runs only while focused review is on for the case (the `focus_filter` flag AN
 `on_for_case`) and the case has a confirmed focus version, and scores the newest version. Switching a case off writes
 and deletes nothing here: the rows stay, and the job does nothing until it is on again. It opens each page's words in
 the worker, scores the page's entries with `pipeline/focus.py`, and stores band, score and word ids per entry; the
-words are dropped as soon as the page is scored and are never logged. The embedding signal (a page close to an issue
-is `possible`) is used only when the embedder answers and the stored page vectors come from the same model;
-otherwise the words alone decide.
+words are dropped as soon as the page is scored and are never logged.
+
+The meaning search has two forms, and the version's `meaning_by_entry` says which one it froze. Per entry
+(`focus_meaning.py`): each entry's own vector is made if it is missing, and the closest entries to each question are
+raised by rank. Whole page (versions confirmed before it): a page close to an issue is `possible`, only when the
+embedder answers and the stored page vectors come from the same model. When neither answers the other searches decide.
 
 Each search (route) leaves a run record beside the scores (decision 0048): `ran`, `partial` (some entries could not be
 looked at), `failed` (none could) or `off` (not in the version's routes, or nothing to look for), with the counts, so a
@@ -42,13 +45,24 @@ from app.core.contracts.focus import (
     accepted_terms,
     current_focus_version,
     focus_index_date,
+    focus_issues,
     on_for_case,
     queue_focus_scoring,
     version_settings,
 )
 from app.core.jobs import JobContext
-from app.features.pipeline import focus, focus_codes, focus_raises_repo, focus_repo, paths, repo
-from app.features.pipeline.focus_search import EntrySearch
+from app.features.pipeline import (
+    entry_embeddings,
+    focus,
+    focus_codes,
+    focus_meaning,
+    focus_raises_repo,
+    focus_repo,
+    repo,
+)
+from app.features.pipeline.focus_search import EntrySearch, RankedSearch
+from app.features.pipeline.focus_text import PageWords, words_of
+from app.features.pipeline.focus_text import open_words as _open_words
 from app.features.pipeline.wiring import PipelineServices, current, registry
 
 log = logging.getLogger(__name__)
@@ -104,7 +118,9 @@ async def score_focus(ctx: JobContext) -> None:
         facts = await focus_repo.fact_words(conn, ctx.case_id)
         routes = set(settings.routes)
         topics = {t.topic_key for t in terms if t.topic_key is not None}
-        queries = focus.issue_queries(terms) if "meaning" in routes else {}
+        by_entry = "meaning" in routes and settings.meaning_by_entry
+        issues = await focus_issues(conn, ctx.case_id, version.version) if by_entry else []
+        queries = focus.issue_queries(terms) if "meaning" in routes and not by_entry else {}
         vectors = await focus_repo.page_vectors(conn, ctx.case_id, services.embedder.model) if queries else {}
     meaning_started = datetime.now(UTC)
     similarity = await _similarities(vectors, queries, services, pack, who, ctx.case_id)  # no transaction is open
@@ -115,6 +131,9 @@ async def score_focus(ctx: JobContext) -> None:
         "words" in routes and bool(terms),
     )
     searches = [_codes(routes, pack, topics, ctx.case_id)]
+    if by_entry:
+        asked = focus_meaning.questions(pack, sorted(topics), [issue.text for issue in issues])
+        searches.append(await _meaning(ctx, services, pack, who, entries, asked, meaning_started))
     by_page: dict[uuid.UUID, list[focus_repo.EntryRow]] = {}
     for row in entries:
         by_page.setdefault(row.page_id, []).append(row)
@@ -149,10 +168,13 @@ async def score_focus(ctx: JobContext) -> None:
     with_vector = {row.entry_id for row in entries if row.page_id in similarity}
     runs = [
         _run("words", scored, everything, with_words if by_words else None, words_started),
-        _run("meaning", scored, everything, with_vector if queries else None, meaning_started, words_started),
-        *(_run(s.route, scored, everything, s.covered, words_started) for s in searches if s.route in routes),
+        *(_run(s.route, scored, everything, s.covered, s.started_at) for s in searches if s.route in routes),
         *(_run(route, scored, everything, None, words_started) for route in settings.routes if route not in SEARCHES),
     ]
+    if not by_entry:
+        runs.append(
+            _run("meaning", scored, everything, with_vector if queries else None, meaning_started, words_started)
+        )
     async with ctx.transaction() as conn:
         latest = await current_focus_version(conn, ctx.case_id)
         if latest is not None and latest.id == version.id:  # else a newer version has its own job
@@ -169,7 +191,13 @@ async def score_focus(ctx: JobContext) -> None:
             for each in searches:
                 if each.covered:
                     await focus_raises_repo.replace_raises(
-                        conn, ctx.case_id, version.id, each.route, scored, each.covered
+                        conn,
+                        ctx.case_id,
+                        version.id,
+                        each.route,
+                        scored,
+                        each.covered,
+                        model_id=each.model_id,
                     )
             if queries:
                 await focus_raises_repo.replace_raises(
@@ -186,6 +214,33 @@ def _codes(routes: Collection[RouteKey], pack: Any, topics: Collection[str], cas
     if search is None and "codes" in routes:
         log.info("codes search not run for case %s: %s", case_id, focus_codes.NO_LIST)
     return EntrySearch("codes", search.raises if search else None)
+
+
+async def _meaning(
+    ctx: JobContext,
+    services: PipelineServices,
+    pack: Any,
+    who: Any,
+    entries: list[focus_repo.EntryRow],
+    asked: list[focus_meaning.Question],
+    started_at: datetime,
+) -> RankedSearch:
+    """The meaning search per entry. The questions are embedded first (identifiers stripped, rule 7): without them
+    there is nothing to compare, the search covers no entry and its run is recorded as failed."""
+    model = services.embedder.model
+    vectors: dict[uuid.UUID, entry_embeddings.Vector] = {}
+    found: dict[uuid.UUID, tuple[focus.Raise, ...]] = {}
+    try:
+        stripped = [pii.strip(q.text, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth) for q in asked]
+        questions = await embed.embed_batches(services.embedder, stripped, queries=True)
+    except Exception as exc:
+        log.warning("focus questions could not be embedded for case %s: %s", ctx.case_id, type(exc).__name__)
+    else:
+        async with ctx.transaction() as conn:
+            have = await entry_embeddings.stored(conn, ctx.case_id, model)
+        vectors = await entry_embeddings.fill(ctx, services, pack, who, entries, have)
+        found = focus_meaning.raises(list(zip(asked, questions, strict=True)), vectors)
+    return RankedSearch("meaning", found, vectors, started_at=started_at, model_id=model)
 
 
 def _run(
@@ -222,31 +277,12 @@ def _kept(scored: focus.Scored, before: dict[uuid.UUID, float]) -> focus.Scored:
     return replace(scored, band=focus.POSSIBLE, score=before[cast(uuid.UUID, scored.entry_id)])
 
 
-async def _open_words(
-    conn: AsyncConnection, case_id: uuid.UUID, services: PipelineServices, page_id: uuid.UUID
-) -> list[tuple[int, focus.Word]]:
-    return [
-        (
-            w.n,
-            focus.Word(
-                w.word_id,
-                (
-                    await services.crypto.decrypt(
-                        conn, case_id, w.sealed, purpose=paths.word_purpose(page_id, w.word_id)
-                    )
-                ).decode(),
-            ),
-        )
-        for w in await focus_repo.sealed_words(conn, page_id)
-    ]
-
-
 def _entry(
     row: focus_repo.EntryRow,
-    words: list[tuple[int, focus.Word]],
+    words: PageWords,
     facts: Any,
 ) -> focus.Entry:
-    inside = tuple(w for n, w in words if row.first_n <= n <= row.last_n)
+    inside = words_of(row, words)
     ids = {w.word_id for w in inside}
     kinds = tuple(sorted({kind for kind, word_ids in facts if word_ids & ids}))
     return focus.Entry(
