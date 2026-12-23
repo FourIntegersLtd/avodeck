@@ -29,7 +29,7 @@ describe("The way into the groups", () => {
   test("is a link on the reading screen when the flag is on", async () => {
     mockReader(launchPack, { flags: { focus_filter: true } });
     renderAt(`/cases/${CASE_ID}/read/118`);
-    const link = await screen.findByRole("link", { name: "Read what matters first" });
+    const link = await screen.findByRole("link", { name: "Your reading order" });
     expect(link).toHaveAttribute("href", `/cases/${CASE_ID}/read/piles`);
   });
 
@@ -37,7 +37,7 @@ describe("The way into the groups", () => {
     mockReader(launchPack);
     renderAt(`/cases/${CASE_ID}/read/118`);
     await screen.findByRole("link", { name: "Read by transcript" });
-    expect(screen.queryByRole("link", { name: "Read what matters first" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Your reading order" })).toBeNull();
   });
 });
 
@@ -52,7 +52,7 @@ describe("Focused review is the expert's choice for the case, beneath the flag",
     const api = mockReader(launchPack, { alreadyRead: true, flags: { focus_filter: true }, focusChoice: OFF, terms: TERMS });
     renderAt(`/cases/${CASE_ID}/read/118?match=p118w1a,p118w1b&term_id=${TERM}`);
     await screen.findByRole("link", { name: "Read by transcript" });
-    expect(screen.queryByRole("link", { name: "Read what matters first" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Your reading order" })).toBeNull();
     expect(screen.queryByTestId("match-mark-0")).toBeNull();
     expect(api.entryLists).toEqual([]);
   });
@@ -69,7 +69,7 @@ describe("Focused review is the expert's choice for the case, beneath the flag",
     mockReader(launchPack, { focusChoice: { available: false, case_choice: true, on: false } });
     renderAt(`/cases/${CASE_ID}/read/118`);
     await screen.findByRole("link", { name: "Read by transcript" });
-    expect(screen.queryByRole("link", { name: "Read what matters first" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Your reading order" })).toBeNull();
   });
 });
 
@@ -103,7 +103,7 @@ describe("The words that matched, on the page", () => {
   test("are not marked before the page is read (its words are not shown yet)", async () => {
     const api = mockReader(launchPack, { flags: { focus_filter: true } });
     renderAt(AT);
-    await screen.findByRole("link", { name: "Read what matters first" });
+    await screen.findByRole("link", { name: "Your reading order" });
     await waitFor(() => expect(api.read).toBe(false));
     expect(screen.queryByTestId("match-mark-0")).toBeNull();
   });
