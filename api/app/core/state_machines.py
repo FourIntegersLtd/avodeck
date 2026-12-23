@@ -31,7 +31,7 @@ JOB_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
 
 FACT_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
     "suggested": frozenset({"verified", "edited", "rejected"}),
-    "verified": frozenset({"rejected"}),
+    "verified": frozenset({"rejected", "suggested"}),  # suggested: undo a check (0042)
     "edited": frozenset({"rejected"}),
     "rejected": frozenset({"verified"}),
 }
