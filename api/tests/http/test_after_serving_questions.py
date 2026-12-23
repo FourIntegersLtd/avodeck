@@ -48,8 +48,8 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
     worker_db,
     world,
 )
-from tests.support.contracts import add_fact
 from tests.http.test_report_invoices import add_recipient
+from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
 
 pytestmark = pytest.mark.anyio

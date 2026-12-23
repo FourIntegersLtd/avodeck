@@ -36,11 +36,11 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
     ocr,
     pack_of,
     reads,
+    served,
     services,
     storage,
     worker_db,
     world,
-    served,
 )
 
 pytestmark = pytest.mark.anyio
