@@ -263,6 +263,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - Not tested at all (needs the phone code or a sign-out): sign and send, the recipient's email, the locked sent report, every Court tab after sending, supplementary report, trial pack, witness box offline, close, retention, certificate, delete, invoice, the Word file, sign-in tests, transcript, "not this patient", clips, dictation, keyboard-only, 200% zoom, 967 wide.
 - Proposals needing a product decision (not built until decided): ask for name, number and signature at first sign-in; letter and details on one full-width screen; collapse the case header in the reader; "None of these apply" on conflicts; timeline opens on the whole record; rename "Points against" to "Points for and against"; "served" to "sent" (the glossary decision of 22 Dec keeps "served").
 - Decided 23 Dec (decisions deferred by the founder): a page marked read is never marked unread again (A-09). The state machine says read does not go back, and the blind read depends on it.
+- Decided 23 Dec (decisions deferred by the founder): the timeline opens on the whole record (A-11).
 - Test data to remove from the live account: cases "Reaudit 23 Dec" (`4ae14877…`) and empty "New case" (`d6a71359…`); profile test values (registration number 1234567, hourly rate 200, role "GP partner (test)", the drawn signature).
 
 
