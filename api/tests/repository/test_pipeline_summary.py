@@ -110,6 +110,33 @@ async def test_each_source_names_its_first_page(world: dict[str, Any], admin_dsn
     assert got == [("alpha", 3, 1), ("beta", 2, 4), (None, 1, 3)]
 
 
+async def test_a_page_returned_to_the_bundle_still_counts_as_one_the_email_listed(
+    world: dict[str, Any], admin: psycopg.Connection, admin_dsn: str
+) -> None:
+    """R3-03: "I've sent it" records what the kept email listed, though a page has since been returned.
+    A page only suggested was never set aside, so it is not one."""
+    case_id = world["case"]
+    returned, suggested = (
+        r[0]
+        for r in admin.execute(
+            "select id from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+            " order by bundle_page_no limit 2",
+            (case_id,),
+        ).fetchall()
+    )
+    for page_id in (returned, suggested):
+        admin.execute(
+            "insert into app.page_quarantines (case_id, bundle_id, page_id, reason)"
+            " values (%s, (select bundle_id from app.cases where id = %s), %s, 'other_name')",
+            (case_id, case_id, page_id),
+        )
+    for status in ("confirmed", "undone"):
+        admin.execute("update app.page_quarantines set status = %s where page_id = %s", (status, returned))
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        assert await repo.count_quarantined(conn, case_id, [returned]) == 1
+        assert await repo.count_quarantined(conn, case_id, [suggested]) == 0
+
+
 async def test_the_summary_counts_pages_by_source_copies_unreadable_gaps_and_missing(
     world: dict[str, Any], client_for: ClientFor
 ) -> None:
