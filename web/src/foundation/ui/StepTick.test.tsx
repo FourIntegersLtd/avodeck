@@ -23,3 +23,8 @@ test("a finished step has a tick wherever it is, except the one on screen", () =
   const all = { done: 4, total: 4, percent: 100 };
   expect(ticked({ prepare: all, write: all, court: all })).toEqual([true, false, false, true]);
 });
+
+test("the server says when a step is truly finished: a full count alone is not a tick (N-010)", () => {
+  const full = { done: 2, total: 2, percent: 100 };
+  expect(ticked({ prepare: { ...full, finished: false }, read: { ...full, finished: true } })).toEqual([false, true, false, false]);
+});
