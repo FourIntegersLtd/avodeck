@@ -140,6 +140,7 @@ async def test_control_one_process_request_queues_one_job(
 ) -> None:
     expert = seed.person()
     case = seed.case(seed.org(kind="personal", members={expert: "owner"}), expert)
+    seed.document(case)  # a case with no records is refused (U-003)
     client = await client_for(expert)
     assert (await client.post(f"/v1/cases/{case}/process")).status_code == 202
     queued = admin.execute("select count(*) from app.jobs where case_id = %s and status = 'queued'", (case,)).fetchone()

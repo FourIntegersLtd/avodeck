@@ -218,13 +218,39 @@ async def test_a_second_reassignment_restores_the_same_suggestion(
     assert (after["status"], after["value"]) == ("suggested", desk.original["value"])
 
 
-async def test_the_running_app_cannot_put_a_checked_fact_back_by_itself(api_db: Database, desk: Desk) -> None:
-    """Only the reassignment resets checks: setting the reset marker by hand opens nothing."""
-    async with api_db.request(scope_for(desk.dr_k)) as conn:
-        await conn.execute("select set_config('app.fact_checks_reset', %s, true)", (str(desk.case),))
+async def test_the_running_app_cannot_put_a_checked_fact_back_by_itself(
+    api_db: Database, admin: psycopg.Connection, desk: Desk
+) -> None:
+    """Only the reassignment and a logged undo (decision 0042) take a check back.
+
+    Setting the reset marker by hand opens nothing: a verified fact without a row in the check log is refused
+    when the transaction commits (0226, PV-02), and edited and rejected facts are refused at once.
+    """
+    for fact in (desk.verified, desk.edited, desk.rejected):
         with pytest.raises(psycopg.Error) as err:
-            await conn.execute("update app.facts set status = 'suggested' where id = %s", (desk.verified,))
-    assert err.value.sqlstate == "AV409"
+            async with api_db.request(scope_for(desk.dr_k)) as conn:
+                await conn.execute("select set_config('app.fact_checks_reset', %s, true)", (str(desk.case),))
+                await conn.execute("update app.facts set status = 'suggested' where id = %s", (fact,))
+        assert err.value.sqlstate == "AV409"
+    assert [fact_row(admin, f)["status"] for f in (desk.verified, desk.edited, desk.rejected)] == [
+        "verified",
+        "edited",
+        "rejected",
+    ]
+
+
+async def test_the_named_expert_undoes_a_check_with_its_log_row(
+    api_db: Database, admin: psycopg.Connection, desk: Desk
+) -> None:
+    """The one allowed case, as slice B's undo writes it: the fact goes back and the check log says so."""
+    async with api_db.request(scope_for(desk.dr_k)) as conn:
+        await conn.execute("update app.facts set status = 'suggested' where id = %s", (desk.verified,))
+        await conn.execute(
+            "insert into app.fact_verifications (case_id, fact_id, person_id, action, old_value, new_value)"
+            " select f.case_id, f.id, %s, 'undo', f.value, f.value from app.facts f where f.id = %s",
+            (desk.dr_k, desk.verified),
+        )
+    assert fact_row(admin, desk.verified)["status"] == "suggested"
 
 
 # --- review follow-ups: concurrency, serving, grants ------------------------------------------------
