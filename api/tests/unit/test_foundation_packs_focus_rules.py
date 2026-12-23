@@ -161,7 +161,9 @@ def test_every_topic_has_typed_rules_and_every_reason_is_on_the_closed_list(
     for topic in pack.focus_topics():
         rules = pack.focus_topic_rules(topic["key"])
         assert rules.topic == topic["key"]
-        used |= {r.reason for r in (*rules.result_rules, *rules.drug_rules, *rules.appointment_rules)}
+        used |= {r.reason for r in rules.result_rules}
+        used |= {r.reason for r in rules.drug_rules}
+        used |= {r.reason for r in rules.appointment_rules}
         assert all(q.text and q.top > 0 for q in rules.sub_queries)
     assert used and used <= set(reasons)
 
