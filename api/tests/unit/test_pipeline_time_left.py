@@ -20,7 +20,7 @@ class _Ctx:
 
 def _run(monkeypatch: pytest.MonkeyPatch, reports: list[tuple[float, int]], total: int) -> list[int | None]:
     now = [100.0]
-    monkeypatch.setattr(service.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr("app.features.pipeline.service.time.monotonic", lambda: now[0])
     ctx = _Ctx()
 
     async def go() -> None:

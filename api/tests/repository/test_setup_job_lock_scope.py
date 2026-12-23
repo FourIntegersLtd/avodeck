@@ -5,8 +5,6 @@ lock writes. Two readings of one case still run one at a time."""
 
 from __future__ import annotations
 
-import uuid
-
 import psycopg
 import pytest
 

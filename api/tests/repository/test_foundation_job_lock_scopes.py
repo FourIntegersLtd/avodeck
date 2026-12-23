@@ -27,7 +27,8 @@ def lock_of(admin: psycopg.Connection, job: uuid.UUID) -> str | None:
         "select lock from procrastinate.procrastinate_jobs where args ->> 'job_id' = %s", (str(job),)
     ).fetchone()
     assert row is not None
-    return row[0]
+    lock: str | None = row[0]
+    return lock
 
 
 async def test_a_scoped_kind_locks_its_scope_and_the_others_keep_the_case_lock(
