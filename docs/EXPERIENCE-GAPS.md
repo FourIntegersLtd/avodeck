@@ -82,7 +82,7 @@ area that already has rows; fix the rows.
 - **U-011** · WRONG · fixed `99c5ee74`, `928fa6a0` · "## Breach of duty" shown with hash marks, then a build note. `packs/jurisdiction/gb-eaw/legal_tests.md`, `C/write/Opinion.tsx:704`
 - **U-027** · WRONG · fixed `67d7eeb0` · A clip shows "In report" and "Add to report" together. `W/foundation/ui/ClipsPanel.tsx:54`
 - **U-048** · ROUGH · fixed `928fa6a0`, `99c5ee74` · Checks appear five seconds after typing with no "Checking…"; only "obviously" flagged. `C/write/Opinion.tsx:125`, `packs/case-type/clin-neg-breach/opinion.yaml`
-- **U-062** · WRONG · partly fixed `42f6b3fb`, `cdc5b597` (re-audit 23 Dec: "Add the page" still adds nothing; a typed "(page 1)" not tried) · Three green ticks on an empty box; a typed "(page 1)" is not counted and nothing says why; "Add the page" adds nothing; "Fix it" opens the screen at the top. `F/write/lint_store.py:46`, `C/write/Opinion.tsx:752`, `C/report/FinalCheck.tsx:188`
+- **U-062** · WRONG · fixed 25a0e4e5 · Three green ticks on an empty box; a typed "(page 1)" is not counted and nothing says why; "Add the page" adds nothing; "Fix it" opens the screen at the top. `F/write/lint_store.py:46`, `C/write/Opinion.tsx:752`, `C/report/FinalCheck.tsx:188`
 
 ## 7. Report, final check, sign, invoice (slice F)
 
@@ -195,7 +195,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-013** · WRONG · fixed `193d70ab` · Bundle summary says "Sorted by source and date"; the reader runs in upload order. Slice A.
 - **N-014** · WRONG · fixed `9219fcb3`, `5090ee89` · Ask for what's missing drafts an email with two empty lists, and "Send from my email" records a request that was never sent. Slice A.
 - **N-015** · WRONG · fixed `e4f35352` · Clicking a fact puts "[[cite:1]]" into the opinion box. Slice E.
-- **N-016** · WRONG · partly fixed `bd4dcf8a` (outside-expertise questions show no views; an in-expertise causation question still shows breach views until `packs/case-type/clin-neg-breach/questions.yaml` gains `opinion_views` and `legal_test` per question type: foundation) · A causation question offers the breach views and the breach test. Slice E.
+- **N-016** · WRONG · fixed d9282ab1 (test; code was right since bd4dcf8a) · A causation question offers the breach views and the breach test. Slice E.
 - **N-017** · WRONG · fixed `42dd38d6` · Choosing the kind "Causation" makes the card say "You marked this question as outside your expertise". Slice C.
 - **N-018** · WRONG · open · The firm is put in "Their name"; defendants, patient name and date of birth are in the letter and none is filled. Slice C.
 - **N-019** · WRONG · fixed `698d74a6`, `907a7fda` · "abc" is accepted as an email address; "Date received" accepts 1 January 2030 with no warning and no "Saved". Slices C, A.
@@ -203,7 +203,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-021** · WRONG · fixed `e685c6fb` · Reader "Keyboard shortcuts" does nothing. Slice B.
 - **N-022** · WRONG · fixed `2bcb2ea3` · Timeline header "38 entries", footer "Showing 1 of 37"; the question filter offers Q1 to Q5 when two exist. Slice D.
 - **N-040** · WRONG · partly fixed `ed75b774` (an empty save saves nothing; "abc" is still accepted until the jurisdiction pack gains `registration_number_formats`: foundation) · Profile: "Save your details" on an empty form answers "Saved"; "abc" is accepted as a registration number. Slice C.
-- **N-041** · WRONG · partly fixed `e0391a6e` (the opinion screen and its count follow one rule; Today and the final check still count "an opinion exists") · A question counts as answered on a chosen view with an empty box and not on text with no view; an out-of-expertise causation question needs a breach verdict; the count changes only after a reload. Slice E.
+- **N-041** · WRONG · partly fixed 425c594b (the final check and the build count in slice F still count any non-empty answer) · A question counts as answered on a chosen view with an empty box and not on text with no view; an out-of-expertise causation question needs a breach verdict; the count changes only after a reload. Slice E.
 - **N-042** · WRONG · fixed `5e730b49` (it was real: a pending save was dropped on leaving the question) · Opinion text typed then "Next question" about 4 s later was gone on return (box focused by script; repeat by hand). Slice E.
 - **N-043** · WRONG · open · Ticking the nine court-part boxes quickly gives "Something went wrong" and keeps one tick. Slice F.
 - **N-044** · WRONG · fixed `ab2dda68`, `c1b7074d` · Code box: "Carry on" when empty answers "Something went wrong"; "before this" names nothing; the button behind already reads "Signing…". Foundation, slice F.
@@ -238,7 +238,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-01** · ROUGH · open · Dialogs do not close on a click outside; two inline forms do not close on Escape. Foundation.
 - **A-02** · ROUGH · open · Conflicts: "Not known yet" looks like a button; "5 questions" above six rows. Slice C.
 - **A-03** · ROUGH · open · "Answer timing only" makes no visible change; "Got a further letter or phone call? Add it" lands at the top of case details. Slice C.
-- **A-04** · ROUGH · open · Opinion: no jump between questions and no "previous"; "Earlier versions" opens below the fold with no restore; "Your view" twice. Slice E.
+- **A-04** · ROUGH · fixed 05fb469a · Opinion: no jump between questions and no "previous"; "Earlier versions" opens below the fold with no restore; "Your view" twice. Slice E.
 - **A-05** · ROUGH · open · Your cases: no column headings at 890; dates with no year; the footer names the side two ways. Foundation.
 - **A-06** · ROUGH · partly fixed `b835cc14` (the stack still cannot be clicked; the summary gives page counts and no page to open) · Bundle summary: no example for "How it was obtained"; an empty save closes silently; "Not added" and "Add" run together; the stack cannot be clicked. Slice A.
 - **A-07** · ROUGH · open · New case: no length limit on the name; no percentage while sending; lands on case details, not Preparing. Slice C.
@@ -246,7 +246,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-09** · ROUGH · partly fixed `fa27f5c7` ("mark unread" is closed by decision, see 13.5; "Whole page" at 32% and More reopening on "?" not changed) · Reader: every word is a tab stop; no delete of a note; no mark unread; link colour; "Whole page" gives 32%; "?" or a click reopened More. Slice B.
 - **A-10** · ROUGH · fixed `fa27f5c7` · Fact cards file text under "History", "Examination" by the system's judgement; mixed typefaces. Slices A, B.
 - **A-11** · ROUGH · open · Timeline opens on a window hiding 17 of 38 entries; an undated entry shows "1/7/9% 02:10"; chart columns cut off. Slice D.
-- **A-12** · ROUGH · open · "Points against" holds both sides; the question picker cuts both questions to the same words. Slice E.
+- **A-12** · ROUGH · fixed 56eeaee4 (the title "Points against" stays: glossary decision 22 Dec) · "Points against" holds both sides; the question picker cuts both questions to the same words. Slice E.
 - **A-13** · ROUGH · open · Report: editor buttons in the paper's serif; no hint per section; the chronology prints the date twice; "[p.31]" on an opinion sentence; paragraph numbers begin mid-section. Slice F.
 - **A-14** · ROUGH · open · "Ages agree with the date of birth: We couldn't check this yet" never resolves; buttons behind the code box turn into links. Slice F.
 - **A-15** · ROUGH · open · Time shown "0 h 17 m" after about 25 minutes. Slice F.
@@ -276,7 +276,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **R2-05** · ROUGH · fixed `bb5ba876` · caused by `42dd38d6` · The expert's "No" to outside expertise is overwritten by the pack's view when the kind changes on a suggested question. api/app/features/setup/routes_questions.py:411. Slice C.
 - **R2-06** · WRONG · fixed `8fa1d820` · caused by `9219fcb3` · "I've sent it" is kept only on the screen; leaving loses it and the request is never recorded as sent. web/src/capabilities/pipeline/AskInstructingParty.tsx:294. Slice A.
 - **R2-07** · ROUGH · open · caused by `30c7771e` · Support counts include removed questions. supabase/migrations/1011_organisations_support_diagnostics.sql:113, supabase/migrations/1021_organisations_bundle_rls.sql:87. Slice O.
-- **R2-08** · ROUGH · open · caused by `e4f35352` (the raw markers had the same weakness) · A citation pasted into another question can attach to that question's fact with the same number and page label. web/src/capabilities/write/citeText.ts. Slice E.
+- **R2-08** · ROUGH · fixed dbaac041 · caused by `e4f35352` (the raw markers had the same weakness) · A citation pasted into another question can attach to that question's fact with the same number and page label. web/src/capabilities/write/citeText.ts. Slice E.
 - **R2-09** · ROUGH · fixed `ecf0511b`, `7f814254`, `77c3aba7` · caused by `089f4e44` · The reader and the bundle step can read a two-digit year differently (latest printed date against the day received). api/app/features/reader/timeline_date.py:55, api/app/core/contracts/fact_dates.py:52. Foundation, slices A and B.
 - **R2-10** · ROUGH · partly fixed `03dab544`, `7f814254` (setup and report still use their own checks) · caused by `8af7344b` · Three email-address checks that disagree, plus a browser copy. api/app/features/setup/routes_case.py:316, api/app/features/report/routes_sign.py:97, api/app/features/pipeline/schemas.py:252. Foundation, slices C, F, A.
 - **R2-11** · ROUGH · open · caused by `d774472d` · Report section keys are written in slice code (rule 11); a one-word section counts as present. api/app/features/report/checks.py:602. Slice F and foundation.
