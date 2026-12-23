@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from app.core import audit
 from app.core.contracts.citations import Citation
 from app.core.contracts.profile import named_expert
+from app.core.contracts.served import require_served
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.features.after_serving import docs, signing, supplementary
@@ -45,7 +46,6 @@ from app.features.after_serving.common import (
     not_found,
     paragraphs,
     report_file,
-    require_served,
     seal,
     served_version,
     unseal,

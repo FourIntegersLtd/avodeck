@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.core import audit
 from app.core.contracts.citations import Citation
+from app.core.contracts.served import require_served
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.features.after_serving import docs, signing
@@ -46,7 +47,6 @@ from app.features.after_serving.common import (
     invalid,
     not_found,
     report_file,
-    require_served,
     seal,
     served_version,
     take_report_turn,
