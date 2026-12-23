@@ -285,6 +285,12 @@ unchecked → matches / wrong_page / wrong_value / not_on_page / contradicted (w
 
 Written once at the end of a sort, for each search of the focus version: `ran` (it looked at every entry), `partial` (some entries could not be looked at), `failed` (none could, for example the meaning model did not answer) or `off` (not in the version's searches, or nothing to look for: the pack lists no code, or has no rule, for the case's topics). There is no waiting state: a search with no row has not run. A new sort of the same version replaces the row, so any status may follow any other. `scoring_status` is `ready` when the newest sort job finished and every search the version froze has a row, whatever its status; a failed sort job is never `ready`. A version confirmed before searches were recorded has none to wait for; for the final check `core_read_in_full` it counts as not sorted under these rules (`sort_again_needed`).
 
+The AI read (`ai_read`) is written by its own job, `read_focus_entries`, which the sort queues when the version froze the search, flag `focus_ai_read` is on and entries are left to ask about; until that job ends the search has no row, so the piles wait. It ends `ran`, `partial` (some entries have no usable answer) or `failed` (none has). With the flag off, or not in the version, the sort writes `off` itself; answers already stored for the version are counted instead.
+
+## AI read of an entry (`focus_ai_reads.status`)
+
+`not_read` -> `read`, never back. `not_read` is an entry the model gave no usable answer for; the next sort of the same version asks again. `read` is final for the version. Neither ever lowers an entry.
+
 ## Focus spot check (`focus_spot_checks.answered_at`)
 
 open (`answered_at` empty) -> answered (every drawn entry has an answer; `answered_at` set). One draw for each case and focus version, made by the named expert (`focus.spot_check`); asking again shows the same draw. An answer (relevant or not relevant) is never changed or removed, and a draw is never changed; the database refuses both (migration 0231). A draw with no entries to look at is answered at once. A new focus version has a new draw. The draw is refused (409 `not_ready`) while the sort is running, has failed or has a search with no run record (decision 0048).

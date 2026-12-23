@@ -58,6 +58,10 @@ Six main topics (`colorectal_cancer`, `sepsis`, `opiate_dependence`, `ischaemic_
 3. **Invented only.** No real person, place, number or record. Named people and places come from the short list in the test.
 4. **A miss is a finding.** Fix the search or record the miss; do not reword the row.
 
+## Answers for the AI read
+
+`ai_read/<topic>.json` beside the bundles holds the model's own answers, so the harness never calls a model: `{"model_id", "prompt_version", "batches": [{"rows": [row ids in the order sent], "answer": {...}}]}`. They go through the product's own checks, and answers to another version of the prompt are not used. **There are none yet**, so the search is listed as not run. Only a real model's answers may be stored here, and making them costs money: ask first. Never write one by hand.
+
 ## Changes since the freeze
 
 None. The bundles are not frozen yet.
