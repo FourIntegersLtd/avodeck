@@ -487,6 +487,7 @@ EXPECTED_UNKEYED = {
     "case_purge_marks",
     "chain_checks",
     "job_kind_actions",
+    "job_lock_scopes",  # migration 0088: which lock scope a job kind takes; reference data, read only to the app roles
     "scheduled_runs",
     "spot_check_address_tries",
 }
@@ -513,7 +514,10 @@ OWNER_BLIND: set[str] = {
     "support_staff",  # the staff list is read by staff only (no policy for a person who is not on it)
 }
 # Tables `app_worker` can read with no job case set, although victim rows exist.
-WORKER_UNSCOPED_READ: set[str] = {"job_kind_actions"}  # reference data: which action each job kind needs
+WORKER_UNSCOPED_READ: set[str] = {  # reference data only, nothing of a tenant
+    "job_kind_actions",  # which action each job kind needs
+    "job_lock_scopes",  # which lock scope each job kind takes
+}
 
 
 def _tables(xfails: dict[str, str]) -> list[Any]:
