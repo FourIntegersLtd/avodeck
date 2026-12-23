@@ -1431,13 +1431,15 @@ Decision 0039, flag `focus_filter`.
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
 | snapshot | The issues, the words (each with where it came from: `pack`, `ai` or `expert`) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
+| snapshot, decision 0048 | What the version froze: `period_start` and `period_end` (the days the expert reads in full), `pack_versions` (each pack layer and its version), `rule_set` (the number of the sorting rules) and `routes` (the searches that were on). A version without them is read as rule set 1, with the period taken as the pack's days either side of `index_date`, or no period when there is no index date |
 
 ### focus_settings
 Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | Field | In plain words |
 |---|---|
 | index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only so that records from the days around it (how many days comes from the pack) are always shown to the expert; nothing is hidden |
-| created_at / updated_at | When the date was first given and when it last changed |
+| period_start / period_end | The first and last day of the period the expert will read in full (decision 0048), both included; empty until given, and the end is never before the start. Every record inside it is on the must-read list |
+| created_at / updated_at | When a date was first given and when one last changed |
 It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.
 
 ### focus_case_choices

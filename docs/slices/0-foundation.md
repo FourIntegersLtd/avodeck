@@ -265,6 +265,7 @@ Pull request 3 of the plan. Test first; the fixture twin proves rule 11.
 - `api/app/core/contracts/focus.py`: read functions for other slices (confirmed terms, current version, bands for a case). Contracts only grow.
 - Flags `verify_at_cite`, `focus_filter`, `focus_ai_terms` in `core/flags.py`, all off by default.
 - Amendment (the expert's choice, migration 0087, built): `people.focus_review_default` (Account and security switch, `GET/PUT /me/focus-default`), `focus_case_choices` (per case, named expert), `core/contracts/focus.py` `case_focus`, `on_for_case`, `require_focus_on`, `set_case_choice`, route `GET /cases/{case_id}/focus-choice`, web `useFocusOn` in `foundation/lib/focus.ts`. Slices C, A, B and F read `on_for_case` instead of the bare flag; C builds the setup switch and the route that calls `set_case_choice`.
+- Decision 0048, foundation part (built): `focus_settings.period_start` and `period_end` (migration 9019); in `core/contracts/focus.py` `frozen_settings` (setup merges it into the snapshot), `version_settings`, the types `FocusPeriod`, `FocusSettings`, `CoreEntry`, `EntryRaise` and `RouteRun`, `routes_settled`, `spot_check_history`; `scoring_status` follows the newest sort, so one under way or failed is never `ready`. Still to come: slice A's tables for core entries, raises and route runs (0154) with the functions that read them, their purge order (9020), and the route flags.
 
 ## Experience audit, batch 1 (decisions 0041 to 0046)
 

@@ -10,6 +10,9 @@ the reader and the report read what was confirmed through these functions:
 - `focus_index_date(conn, case_id, version=None)`: the date of the event the case is about that the expert gave when
   confirming a version (the current one unless named), or None. Read from the snapshot's `index_date` (`YYYY-MM-DD`);
   a missing, null or malformed value gives None. The pack's `always_show.days_around_index` is the window around it.
+- `version_settings(conn, case_id, version=None)`: what a version froze when it was confirmed (`FocusSettings`, decision
+  0048): the period of the must-read core, the pack versions, the rule set and the routes. `frozen_settings(pack,
+  start, end, routes=...)` builds the snapshot keys it reads; setup merges them into the snapshot on confirm.
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
 - `spot_check_intended(conn, case_id)`: how many entries that spot check is meant to cover (the sample size
   `SPOT_CHECK_SAMPLE_SIZE`, or the whole not-matched pile when smaller, pages set aside counted): more than the
@@ -19,9 +22,14 @@ the reader and the report read what was confirmed through these functions:
   `focus_spot_checks` row of (case, current version). Done means that row exists and every drawn entry has an answer
   (a draw of no entries, from an empty not-matched pile, is done). Not done when the case has no confirmed version or
   no row yet (the sorting is not finished).
+- `spot_check_history(conn, case_id)`: the same outcome for every version that has a check, oldest first, so a record
+  found in an earlier sample is never replaced by a later clean one.
+- `CoreEntry`, `EntryRaise` and `RouteRun`: the shapes of a must-read entry, one route's raise of one entry and the
+  record of one route's run (decision 0048). `routes_settled(routes, runs)`: whether every enabled route has a run.
 
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
-  counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready.
+  counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
+  sort under way or failed is never ready, even when an earlier one left scores).
   Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
 - `on_for_case(conn, case_id)`: whether focused review is on for the case: the staff flag `focus_filter` is on for the
@@ -42,11 +50,12 @@ None, False and []. The words are the case's own, so nothing here is logged.
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
-from typing import Any, Literal
+from collections.abc import Iterable, Sequence
+from datetime import date, datetime, timedelta
+from typing import Annotated, Any, Literal, Self, get_args
 
 from psycopg import AsyncConnection
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, StringConstraints, model_validator
 
 from app.core import packs
 from app.core.errors import ApiError
@@ -192,6 +201,185 @@ class SpotCheckOutcome(BaseModel):
     not_relevant: int = 0
 
 
+class VersionSpotCheck(SpotCheckOutcome):
+    """The spot check of one focus version, named."""
+
+    version: int
+    focus_version_id: uuid.UUID
+
+
+RouteKey = Literal["words", "codes", "meaning", "rules", "ai_read"]
+ROUTES: tuple[RouteKey, ...] = get_args(RouteKey)
+FIRST_ROUTES: tuple[RouteKey, ...] = ("words", "meaning")  # what ran before versions recorded their routes
+FOCUS_RULE_SET = 2  # the rules a sort follows; 1 is every version confirmed before the number was recorded
+
+CoreReason = Literal["period", "undated", "kind", "source"]
+MentionLabel = Literal["negated", "historical", "family"]  # none of them lowers an entry; None is a plain mention
+RouteStatus = Literal["ran", "partial", "failed", "off"]
+ReasonKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,59}$")]  # a pack key, never prose
+
+
+class FocusPeriod(BaseModel):
+    """The days the must-read core covers, both ends included. `source`: the expert set it, or (a version with no
+    period) it is the pack's days either side of the index date."""
+
+    model_config = ConfigDict(frozen=True)
+
+    start: date
+    end: date
+    source: Literal["expert", "index_date"]
+
+
+class FocusSettings(BaseModel):
+    """What a version froze. `period` is None when it has neither a period nor an index date with a pack window.
+    `pack_versions` (layer to `code@version`) is None for a version confirmed before it was recorded."""
+
+    model_config = ConfigDict(frozen=True)
+
+    period: FocusPeriod | None = None
+    pack_versions: dict[str, str] | None = None
+    rule_set: int = 1
+    routes: tuple[RouteKey, ...] = FIRST_ROUTES
+
+
+class CoreEntry(BaseModel):
+    """An entry the expert must read whatever the routes find, and why. Kept apart from the piles."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entry_id: uuid.UUID
+    reason: CoreReason
+
+
+class EntryRaise(BaseModel):
+    """One route's raise of one entry. There is no way to say that an entry was lowered. Ids and keys only, never the
+    words (rule 6); whoever writes one has checked the word ids against the entry's own words (rule 2)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entry_id: uuid.UUID
+    route: RouteKey
+    reason_key: ReasonKey | None = None
+    mention: MentionLabel | None = None
+    term_id: uuid.UUID | None = None
+    word_ids: tuple[str, ...] = ()
+    model_id: str | None = None
+    prompt_version: str | None = None
+
+    @model_validator(mode="after")
+    def _says_what_it_rests_on(self) -> Self:
+        if self.route == "words" and self.term_id is None:
+            raise ValueError("a words raise names its term")
+        if self.route != "words" and self.reason_key is None:
+            raise ValueError("a raise names its reason")
+        if self.route in ("words", "codes", "ai_read") and not self.word_ids:
+            raise ValueError("this route's raise cites its words")
+        if self.route == "ai_read" and not (self.model_id and self.prompt_version):
+            raise ValueError("an AI raise names its model and prompt version")
+        return self
+
+
+class RouteRun(BaseModel):
+    """The record of one route in one sort. `not_covered` counts entries the route should have looked at and could
+    not: with any, the route did not fully run, so it is `partial` or `failed`, never `ran`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    route: RouteKey
+    status: RouteStatus
+    considered: NonNegativeInt = 0
+    raised: NonNegativeInt = 0
+    not_covered: NonNegativeInt = 0
+    started_at: datetime
+    finished_at: datetime
+
+    @model_validator(mode="after")
+    def _counts_fit_the_status(self) -> Self:
+        if self.status == "ran" and self.not_covered:
+            raise ValueError("a route that left entries out did not fully run")
+        if self.status == "off" and (self.considered or self.raised):
+            raise ValueError("a route that is off looked at nothing")
+        return self
+
+
+def routes_settled(routes: Iterable[RouteKey], runs: Iterable[RouteRun]) -> bool:
+    """Whether every enabled route has a run record, whatever its status: a route that failed or was off is stated on
+    the screen and in the report, it does not hold up the spot check."""
+    return set(routes) <= {run.route for run in runs}
+
+
+def frozen_settings(
+    pack: packs.MergedPack, start: date, end: date, *, routes: Sequence[RouteKey] = FIRST_ROUTES
+) -> dict[str, Any]:
+    """The snapshot keys a confirm freezes, as `version_settings` reads them. ValueError when the period ends before it
+    starts or a route is unknown."""
+    if start > end:
+        raise ValueError("the period ends before it starts")
+    if not set(routes) <= set(ROUTES):
+        raise ValueError("unknown route")
+    return {
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "pack_versions": dict(pack.versions),
+        "rule_set": FOCUS_RULE_SET,
+        "routes": [r for r in ROUTES if r in routes],
+    }
+
+
+async def version_settings(
+    conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None
+) -> FocusSettings | None:
+    """What `version` (default: the current one) froze; None when there is no such version or the caller cannot see it.
+
+    A version with no period that can be read falls back to the days either side of its index date that the case's
+    pack gives today (versions confirmed before the period existed did not freeze that number). A stored date
+    that cannot be read counts as none given."""
+    cur = await conn.execute(
+        "select snapshot from app.focus_versions where case_id = %s and (%s::int is null or version = %s)"
+        " order by version desc limit 1",
+        (case_id, version, version),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    snapshot = row[0]
+    start, end = _iso_date(snapshot.get("period_start")), _iso_date(snapshot.get("period_end"))
+    if start is not None and end is not None and start <= end:
+        period: FocusPeriod | None = FocusPeriod(start=start, end=end, source="expert")
+    else:
+        period = await _period_around(conn, case_id, _iso_date(snapshot.get("index_date")))
+    if "rule_set" not in snapshot:
+        return FocusSettings(period=period)
+    return FocusSettings(
+        period=period,
+        pack_versions=snapshot.get("pack_versions"),
+        rule_set=snapshot["rule_set"],
+        routes=tuple(snapshot.get("routes", ())),
+    )
+
+
+async def _period_around(conn: AsyncConnection, case_id: uuid.UUID, index: date | None) -> FocusPeriod | None:
+    """The pack's days either side of the index date; None without a date, or when the pack has no such window."""
+    pack = await _pack_for_case(conn, case_id) if index is not None else None
+    days = int(pack.focus_always_show()["days_around_index"]) if pack is not None else 0
+    if index is None or days <= 0:
+        return None
+    try:
+        return FocusPeriod(start=index - timedelta(days=days), end=index + timedelta(days=days), source="index_date")
+    except OverflowError:  # a date at the edge of the calendar
+        return None
+
+
+def _iso_date(raw: Any) -> date | None:
+    """A stored `YYYY-MM-DD` value as a date; None for anything else."""
+    if not isinstance(raw, str) or len(raw) != 10:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
 async def current_focus_version(conn: AsyncConnection, case_id: uuid.UUID) -> FocusVersion | None:
     cur = await conn.execute(
         "select id, case_id, version, confirmed_by, created_at from app.focus_versions"
@@ -266,13 +454,7 @@ async def focus_index_date(conn: AsyncConnection, case_id: uuid.UUID, version: i
     row = await cur.fetchone()
     if row is None:
         return None
-    raw = row[0].get("index_date")
-    if not isinstance(raw, str) or len(raw) != 10:
-        return None
-    try:
-        return date.fromisoformat(raw)
-    except ValueError:
-        return None
+    return _iso_date(row[0].get("index_date"))
 
 
 async def focus_issues(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[FocusIssue]:
@@ -304,22 +486,37 @@ async def spot_check_outcome(conn: AsyncConnection, case_id: uuid.UUID) -> SpotC
     and every drawn entry is answered: a draw of no entries counts as done (an empty pile has nothing to sample, F134).
     Not done when the case has no confirmed version or no draw row exists yet (the sorting is not finished, F132)."""
     current = await current_focus_version(conn, case_id)
-    if current is None:
+    checks = await spot_check_history(conn, case_id) if current is not None else []
+    if current is None or not checks or checks[-1].focus_version_id != current.id:
         return SpotCheckOutcome(done=False)
-    cur = await conn.execute(
-        "select cardinality(entry_ids), count(*) filter (where a.value = 'relevant'),"
-        " count(*) filter (where a.value = 'not_relevant')"
-        " from app.focus_spot_checks c left join lateral jsonb_each_text(c.answers) a on true"
-        " where c.case_id = %s and c.focus_version_id = %s group by c.id",
-        (case_id, current.id),
-    )
-    row = await cur.fetchone()
-    if row is None:
-        return SpotCheckOutcome(done=False)
-    drawn, relevant, not_relevant = int(row[0]), int(row[1]), int(row[2])
+    found = checks[-1]
     return SpotCheckOutcome(
-        done=relevant + not_relevant == drawn, drawn=drawn, relevant=relevant, not_relevant=not_relevant
+        done=found.done, drawn=found.drawn, relevant=found.relevant, not_relevant=found.not_relevant
     )
+
+
+async def spot_check_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[VersionSpotCheck]:
+    """The spot check of every version that has one, oldest first: a record found in an earlier sample stays on
+    record when a later version draws a clean one. [] when there is none or the caller cannot see the case."""
+    cur = await conn.execute(
+        "select v.version, v.id, cardinality(c.entry_ids), count(*) filter (where a.value = 'relevant'),"
+        " count(*) filter (where a.value = 'not_relevant')"
+        " from app.focus_spot_checks c join app.focus_versions v on v.id = c.focus_version_id"
+        " left join lateral jsonb_each_text(c.answers) a on true"
+        " where c.case_id = %s group by c.id, v.id order by v.version",
+        (case_id,),
+    )
+    return [
+        VersionSpotCheck(
+            version=version,
+            focus_version_id=version_id,
+            done=relevant + not_relevant == drawn,
+            drawn=drawn,
+            relevant=relevant,
+            not_relevant=not_relevant,
+        )
+        for version, version_id, drawn, relevant, not_relevant in await cur.fetchall()
+    ]
 
 
 async def spot_check_intended(conn: AsyncConnection, case_id: uuid.UUID) -> int:
@@ -338,17 +535,22 @@ async def spot_check_intended(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     return min(SPOT_CHECK_SAMPLE_SIZE, int(row[0]) if row else 0)
 
 
-async def _topics_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, dict[str, Any]]:
-    """The case's pack topics by key; none if the case cannot be seen or its packs are not loaded."""
+async def _pack_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> packs.MergedPack | None:
+    """The case's packs merged; None if the case cannot be seen or its packs are not loaded."""
     cur = await conn.execute("select jurisdiction, case_type, specialty from app.cases where id = %s", (case_id,))
     case = await cur.fetchone()
     if case is None:
-        return {}
+        return None
     try:
-        pack = packs.default_library().combine(str(case[0]), str(case[1]), str(case[2]))
+        return packs.default_library().combine(str(case[0]), str(case[1]), str(case[2]))
     except packs.PackError:
-        return {}
-    return {str(t["key"]): t for t in pack.focus_topics()}
+        return None
+
+
+async def _topics_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+    """The case's pack topics by key; none if the case cannot be seen or its packs are not loaded."""
+    pack = await _pack_for_case(conn, case_id)
+    return {} if pack is None else {str(t["key"]): t for t in pack.focus_topics()}
 
 
 BANDS = ("match", "possible", "always", "unreadable", "none")
@@ -435,24 +637,25 @@ async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, version: int | 
 
 
 async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringStatus:
-    """Where the sorting of the case's records stands: `none` (no confirmed focus), `ready` (the current version has
-    scores), `scoring` (the scoring job is waiting, running or paused), `failed` (the newest job failed and the version
-    has no scores) or `idle` (confirmed, nothing queued, no scores). The reader shows page order for all but `ready`."""
+    """Where the sorting of the case's records stands, by its newest run: `none` (no confirmed focus), `scoring` (a
+    scoring job is waiting, running or paused), `failed` (the newest job failed), `ready` (the current version has
+    scores and its sort finished) or `idle` (confirmed, nothing under way, no scores). A sort under way or failed is
+    never `ready`, even when an earlier run left scores. The reader shows page order for all but `ready`."""
     found = await current_focus_version(conn, case_id)
     if found is None:
         return "none"
     cur = await conn.execute(
-        "select exists (select 1 from app.entry_focus_scores where case_id = %s and focus_version_id = %s)",
-        (case_id, found.id),
+        "select coalesce(bool_or(status in ('queued', 'running', 'paused')), false),"
+        " (array_agg(status order by created_at desc, id))[1],"
+        " exists (select 1 from app.entry_focus_scores where case_id = %s and focus_version_id = %s)"
+        " from app.jobs where case_id = %s and kind = %s",
+        (case_id, found.id, case_id, SCORE_FOCUS),
     )
-    scored = await cur.fetchone()
-    if scored is not None and scored[0]:
-        return "ready"
-    cur = await conn.execute(
-        "select status from app.jobs where case_id = %s and kind = %s order by created_at desc limit 1",
-        (case_id, SCORE_FOCUS),
-    )
-    job = await cur.fetchone()
-    if job is not None and job[0] in ("queued", "running", "paused"):
+    row = await cur.fetchone()
+    assert row is not None
+    under_way, newest, scored = row
+    if under_way:
         return "scoring"
-    return "failed" if job is not None and job[0] == "failed" else "idle"
+    if newest == "failed":
+        return "failed"
+    return "ready" if scored else "idle"
