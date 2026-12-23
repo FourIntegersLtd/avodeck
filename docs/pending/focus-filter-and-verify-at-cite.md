@@ -1,6 +1,8 @@
 # Focused review and check-when-you-cite: manual test (written 2026-11-17)
 
-Decision: `docs/decisions/0039-focused-review-and-verify-at-citation.md`. All code is merged on main (PRs #323, #324, #326, #336 to #341). Migrations 0077-0082, 0148, 0231, 0233, 0611, 0612, 9012, 9013 are already on the dev cloud DB (checked 2026-11-17: remote and local lists match).
+Decisions: `docs/decisions/0039-focused-review-and-verify-at-citation.md`, amended by `docs/decisions/0048-focused-review-union-of-routes.md` (2026-12-23). The rebuild under 0048 is in progress: a must-read core with a period, five searches that can only raise a record, and a 100-entry spot check. **Keep every flag off for real cases until it is finished.** The steps below test what is merged today, not the rebuild.
+
+The code for 0039 is merged on main (PRs #323, #324, #326, #336 to #341). Migrations 0077-0082, 0148, 0231, 0233, 0611, 0612, 9012, 9013 are already on the dev cloud DB (checked 2026-11-17: remote and local lists match).
 
 ## Flags (all seeded OFF, global, migration 0080)
 - `verify_at_cite`: findings are checked when cited, not line by line at reading time.
@@ -20,6 +22,11 @@ Turn on for ONE person (the named expert) only: insert a row in `app.feature_fla
 8. Turn `focus_filter` off again: the report falls back to all_pages_read (no stale scope).
 
 ## Known caveats
-- Recall gate (95% of expected entries outside "no match") passes at exactly 0.950 per issue on hand-written synthetic data. Real embeddings and real records are untested: judge the piles on a real-looking bundle before trusting it.
+- The old recall test (95% of expected entries outside "no match") passes at exactly 0.950 per issue, on hand-written rows. It says nothing about real records and is superseded by 0048 (planted hard cases, no percentage). Never quote it. Real embeddings and real records are untested.
+- The spot check still draws five entries until the rebuild makes it 100.
+- If the meaning search fails today the expert is not told; the rebuild records and shows it.
 - Topic and drug-class lists are hand-curated pack data; a dm+d / SNOMED import is in `docs/decisions/deferred.md`.
 - A cited fact still has to be verified by the named expert and sit on a page recorded as read; server rules (facts 423 until page read, value found in OCR words) are unchanged.
+
+## To do
+- [ ] **Placeholder: obtain the Expert Witness Institute's model declarations on AI use (December 2026)** and read them before any declaration wording is written or changed. The text could not be obtained during the evidence review: https://www.ewi.org.uk/News/interim-advice-on-disclosing-the-use-of-ai-for-preparing-expert-evidence. Do not draft or guess the wording. Until then the appendix states facts only.
