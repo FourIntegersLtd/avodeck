@@ -4,7 +4,8 @@ Given a `BatchScope` (the run, the batch, its page range and the plan-time date 
 
 - `_read_words`, `_extract` and `_embed` pass the range to the "what is left" queries, so only pages of the batch are
   touched, and call no function that looks across the whole case (`pages_without_language`, `reset_undone`,
-  `latest_printed_date`). Without a scope they call them as today (the control that keeps the spies honest).
+  `latest_printed_date`). Without a scope they call the first two (the control that keeps the spies honest);
+  extraction no longer asks for the latest printed date at all (N-005: a year is read back from the day received).
 - A refused guard (the run is closed) writes nothing at each of the store call sites; an allowed one writes as today.
 
 Ids, counts and page numbers only (rule 6).
@@ -266,7 +267,7 @@ async def test_without_a_scope_the_extraction_looks_across_the_case(h: Harness, 
     ctx = JobContext(h.worker_db, seed.job(h.case_id), h.case_id, "process_bundle", 1)
     await service._extract(ctx, services_of(h))
     assert extracted_numbers(h) == [1, 2, 3]
-    assert {"reset_undone", "latest_printed_date"} <= set(spies.called)
+    assert spies.called == ["reset_undone"]
 
 
 async def test_a_closed_run_refuses_the_extraction_and_nothing_is_written(h: Harness, seed: Seed) -> None:

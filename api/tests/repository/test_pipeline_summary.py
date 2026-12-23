@@ -12,16 +12,42 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import psycopg
 import pytest
 
-from app.features.pipeline import repo
+from app.core.crypto import CaseCrypto, LocalKeyProvider
+from app.core.packs import default_library
+from app.core.scan import RecordedScanner
+from app.features.pipeline import repo, wiring
 from tests.support.db import ClientFor
+from tests.support.files import local_storage
+from tests.support.jobs import isolated_registry
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(autouse=True)
+async def services(auth_env: dict[str, str]) -> AsyncIterator[None]:
+    """The stand-ins the other pipeline tests use: no cell settings are read (CI has none)."""
+    storage = await local_storage(auth_env)
+    stand_ins = wiring.PipelineServices(
+        storage=storage,
+        crypto=CaseCrypto(LocalKeyProvider.generate()),
+        scanner=RecordedScanner(),
+        ocr=None,
+        kit=None,
+        packs=default_library(),
+        registry=isolated_registry(),
+    )
+    try:
+        with wiring.use(stand_ins):
+            yield
+    finally:
+        await storage.aclose()
 
 
 def document(admin: psycopg.Connection, case_id: uuid.UUID, *, version: int, name: str) -> uuid.UUID:
