@@ -13,6 +13,8 @@ from app.core.errors import ApiError
 from tests.support.contracts import add_report_version
 from tests.support.seed import Seed
 
+pytestmark = pytest.mark.anyio
+
 
 def _case(seed: Seed) -> uuid.UUID:
     org = seed.org()

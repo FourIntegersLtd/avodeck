@@ -9,23 +9,11 @@ from __future__ import annotations
 import uuid
 from typing import Protocol
 
-from fastapi import Request
 from psycopg import AsyncConnection
 
-from app.core.auth.access import CaseAccess
 from app.core.contracts.pipeline import EntryPoint
 from app.core.crypto import CaseCrypto
-from app.core.http import DbConn
 from app.core.packs import MergedPack
-
-
-class AnsweredQuestions(Protocol):
-    async def __call__(self, case_id: uuid.UUID, request: Request, access: CaseAccess, conn: DbConn) -> tuple[int, int]:
-        """(questions answered, questions to answer): what the writing screens show."""
-        ...
-
-
-answered_questions: EntryPoint[AnsweredQuestions] = EntryPoint("answered_questions")
 
 
 class AnsweredCount(Protocol):
@@ -36,5 +24,5 @@ class AnsweredCount(Protocol):
         ...
 
 
-# Once filled this is used in place of `answered_questions`, and by the case's current step too.
+# Read by the step bar and by the case's current step; slice E fills it (`features/write/routes_progress.py`).
 answered_count: EntryPoint[AnsweredCount] = EntryPoint("answered_count")
