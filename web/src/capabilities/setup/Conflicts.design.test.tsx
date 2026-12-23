@@ -125,13 +125,20 @@ test("a bundle still being prepared shows how far it has got", async () => {
 test("the conflict check says how many other cases were compared and that none matched", async () => {
   open("launch");
   renderAt(`/cases/${CASE_A}/conflicts`);
-  expect(await screen.findByText("We've also checked 3 of your other cases, in Northgate and Your practice, for the same patient: no matches.")).toBeInTheDocument();
+  expect(await screen.findByText("We've also checked 3 of your other cases, in Northgate and Your practice, for the same claimant: no matches.")).toBeInTheDocument();
+});
+
+// Rule 11, decided 23 Dec: the word for who the case is about comes from the pack.
+test("the other-cases line uses the fixture pack's word for who the case is about", async () => {
+  open("fixture");
+  renderAt(`/cases/${CASE_A}/conflicts`);
+  expect(await screen.findByText(/for the same petitioner: no matches\./)).toBeInTheDocument();
 });
 
 test("a match asks the expert to look, and nothing is said when no case could be compared", async () => {
   open("launch", { other_cases: { checked: 2, matches: 1, organisations: ["Northgate"] } });
   const { unmount } = renderAt(`/cases/${CASE_A}/conflicts`);
-  expect(await screen.findByText("1 of your other cases is about the same patient. Please look at it before you go on.")).toBeInTheDocument();
+  expect(await screen.findByText("1 of your other cases is about the same claimant. Please look at it before you go on.")).toBeInTheDocument();
   unmount();
   open("launch", { other_cases: { checked: 0, matches: 0, organisations: [] } });
   renderAt(`/cases/${CASE_A}/conflicts`);
