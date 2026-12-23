@@ -70,12 +70,14 @@ def test_the_cell_config_builds_the_reranker_only_when_asked(tmp_path: Path) -> 
         reranker_from_env({"RERANKER": "somewhere-else"})
 
 
-def test_the_reranker_is_found_by_the_folder_its_pinned_files_are_fetched_into(tmp_path: Path) -> None:
+def test_the_reranker_stays_off_until_the_cell_switches_it_on_even_with_its_files_present(tmp_path: Path) -> None:
+    """The deployed image always has the files; ADR 0029 measured recall@10 0.38 with it, 0.40 without."""
     lock = json.loads((REPO / "api" / "models.lock.json").read_text())
     assert RERANKER_DIR.name in json.dumps(lock), "the pinned folder this test speaks of"
-    assert reranker_from_env({"MODELS_DIR": str(tmp_path)}) is None
     (tmp_path / RERANKER_DIR.name).mkdir()
-    assert isinstance(reranker_from_env({"MODELS_DIR": str(tmp_path)}), OnnxReranker)
+    for off in ({}, {"RERANKER": ""}, {"RERANKER": "off"}):
+        assert reranker_from_env({**off, "MODELS_DIR": str(tmp_path)}) is None
+    assert isinstance(reranker_from_env({"RERANKER": "onnx", "MODELS_DIR": str(tmp_path)}), OnnxReranker)
 
 
 @needs_embedder
