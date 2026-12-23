@@ -1,8 +1,9 @@
 """Screen 23, trial page numbers (architecture 5.2, `match_trial_bundle`).
 
 - `POST /cases/{c}/court-bundles` (`case.upload`): the court's re-paginated bundle as a PDF; 202 and the
-  matching job. One current bundle per case and hearing (409 `bundle_exists`): a re-issue goes through
-  `POST .../court-bundles/{id}/supersede`, which also marks trial packs built on it stale.
+  matching job. 409 `not_served` here and on a re-issue while no report is served. One current bundle per case
+  and hearing (409 `bundle_exists`): a re-issue goes through `POST .../court-bundles/{id}/supersede`, which also
+  marks trial packs built on it stale.
 - `GET /cases/{c}/concordance` (`case.view_content`): every page the expert read with its trial number,
   matched, to confirm or missing, and the served paragraphs citing it.
 - `PATCH /cases/{c}/concordance/{id}` (`fact.verify`, If-Match): the expert's own match (or none). A trial page
@@ -151,6 +152,12 @@ def _row(row: dict[str, Any], cited: dict[uuid.UUID, list[int]]) -> RowOut:
     )
 
 
+async def _require_served(conn: Any, crypto: Any, case_id: uuid.UUID) -> None:
+    """409 before serving: a court bundle is matched to the pages the served report relies on (N-046)."""
+    if await latest_served(conn, crypto, case_id) is None:
+        raise conflict("not_served", "The report has not been served yet.")
+
+
 async def _queue(conn: Any, storage: Any, crypto: Any, case_id: uuid.UUID, data: bytes, **values: Any) -> BundleQueued:
     bundle_id = uuid.uuid4()
     path = trial_path(case_id, "bundles", f"{bundle_id}.pdf")
@@ -184,6 +191,7 @@ async def upload_court_bundle(
     received_on: date | None = None,
     hearing_id: uuid.UUID | None = None,
 ) -> BundleQueued:
+    await _require_served(conn, crypto, case_id)
     if not await current().hearings.belongs(conn, case_id, hearing_id):
         raise invalid("hearing_id")
     data = await pdf_body(request)
@@ -218,6 +226,7 @@ async def supersede_court_bundle(
         raise not_found()
     if old["status"] == "superseded":
         raise conflict("superseded", "This court bundle has already been replaced.")
+    await _require_served(conn, crypto, case_id)
     data = await pdf_body(request)
     await conn.execute("update app.court_bundles set status = 'superseded' where id = %s", (bundle_id,))
     queued = await _queue(
