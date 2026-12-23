@@ -46,8 +46,10 @@ DECLARATIONS = "declarations"
 METHODOLOGY = "methodology"
 CHRONOLOGY = "chronology"
 LEADING_DATE = re.compile(
-    r"^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}(?:st|nd|rd|th)?\s+[^\W\d]{3,9}\s+\d{2,4})(?![\w/.-])[\s:,;-]*"
+    r"^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}(?:st|nd|rd|th)?\s+[^\W\d]{3,9}\s+\d{2,4})(?![\w/.-])"
 )
+_AFTER_DATE = " \t\r\n:,;"  # what may stand between an entry's date and its words
+_DASH = re.compile(r"[-–—](\s*)")
 DOCUMENTS_LIST = "documents_list"
 REFERENCES = "references"
 REVIEW_SCOPE = "review_scope"
@@ -780,7 +782,8 @@ def _chronology(
 
 
 def _without_leading_date(value: str, on: date, pack: MergedPack) -> str:
-    """The words without the entry's own date at their start: the line already begins with it (A-13)."""
+    """The words without the entry's own date at their start: the line already begins with it (A-13). A minus sign
+    stays with its number, and a date that opens a range stays with the range (R4-03)."""
     found = LEADING_DATE.match(value)
     if found is None:
         return value
@@ -789,7 +792,16 @@ def _without_leading_date(value: str, on: date, pack: MergedPack) -> str:
         languages=[pack.language.split("-")[0]],
         settings={"DATE_ORDER": pack.date_order, "STRICT_PARSING": True},
     )
-    return value[found.end() :] if read is not None and read.date() == on else value
+    if read is None or read.date() != on:
+        return value
+    rest = value[found.end() :].lstrip(_AFTER_DATE)
+    dash = _DASH.match(rest)
+    if dash is None:
+        return rest
+    after = rest[dash.end() :]
+    if LEADING_DATE.match(after) or (dash[1] and after[:1].isdigit()):
+        return value  # a range, or a number standing apart from its sign: nothing is taken off
+    return after if dash[1] else rest  # a dash with no space after it is a minus sign, and is kept
 
 
 async def _documents(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
