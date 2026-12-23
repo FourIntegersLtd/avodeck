@@ -14,6 +14,8 @@ citation is recorded, and the final check fails on it.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -130,6 +132,7 @@ class Methodology:
     pages_total: int
     tasks: list[ai_calls.AiCallSummary]
     pages_set_aside: int = 0
+    pages_scanned: int = 0  # pages whose words came from reading an image, not from the file's text
     incomplete: Completeness = field(default_factory=Completeness)
 
 
@@ -183,11 +186,14 @@ async def methodology(conn: AsyncConnection, case_id: uuid.UUID, reads: PageRead
         row = await cur.fetchone()
         if row is not None:
             read = await reads.read_page_ids(conn, case_id, row[0]) & pages
+    cur = await conn.execute("select id from app.pages where id = any(%s) and text_source = 'ocr'", (list(pages),))
+    scanned = {row[0] for row in await cur.fetchall()}
     return Methodology(
         len(read),
         len(pages),
         await ai_calls.ai_call_summary(conn, case_id),
         pages_set_aside=len(states) - len(pages),
+        pages_scanned=len(scanned),
         incomplete=await completeness(conn, case_id, states),
     )
 
@@ -426,7 +432,9 @@ async def assemble(
     )
 
 
-async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[str]:
+async def _title(
+    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto, *, expert_name: bool = True
+) -> list[str]:
     """The title page, from the case and the expert's profile: what is not recorded is left out."""
     language = pack.language
     out: list[str] = []
@@ -446,7 +454,8 @@ async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, cr
             out.append(word(language, "title_reference", reference=to.reference))
     expert = await profile.named_expert(conn, case_id)
     if expert is not None:
-        out.append(word(language, "title_expert", name=expert.full_name))
+        if expert_name:
+            out.append(word(language, "title_expert", name=expert.full_name))
         if expert.registration_body and expert.registration_number:
             out.append(
                 word(language, "title_registration", body=expert.registration_body, number=expert.registration_number)
@@ -641,6 +650,19 @@ async def _conflicts(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack
     return out
 
 
+async def front_matter_sha(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> str:
+    """A hash of what the build prints from case and profile details outside the report's own text: the title page,
+    the conflicts statement and what the expert added to the declaration. The court's wording is not in it (a
+    corrected declaration has its own acknowledgement, F34), nor the expert's name, which signing stamps as it is
+    on the day."""
+    lines = [
+        await _title(conn, case_id, pack, crypto, expert_name=False),
+        [p.text for p in await _conflicts(conn, case_id, pack, crypto)],
+        [" ".join(a.text.split()) for a in await profile.declarations(conn, case_id) if a.text],
+    ]
+    return hashlib.sha256(json.dumps(lines).encode()).hexdigest()
+
+
 async def _declarations(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
     """The court's wording first, then the conflicts statement, then what the expert added."""
     out: list[Para] = []
@@ -677,9 +699,9 @@ def _help(found: Methodology, language: str) -> list[str]:
         if not used & tasks:
             continue
         if key == "help_read":
-            # one call a page; a page read twice is still one page
+            # one call a page, but a page read again is still one page, and no more than were read from an image
             calls = sum(t.calls for t in found.tasks if t.task_id in tasks)
-            n = max(1, min(calls, found.pages_total))
+            n = max(1, min(calls, found.pages_scanned or found.pages_total))
             said.append(word(language, "help_read_one" if n == 1 else "help_read_other", n=n))
         else:
             said.append(word(language, key))

@@ -56,6 +56,8 @@ export function SignBlocked({ caseId, unmet }: { caseId: string; unmet: Unmet[] 
   const profile = me.data;
   const noDetails = !!profile && !(profile.full_name && profile.registration_body && profile.registration_number);
   const noSignature = !!profile?.missing_steps?.includes("signature");
+  // blocked, yet nothing left to list: what failed has been put right since the check ran
+  const nothing = !!profile && !noDetails && !noSignature && !bad && unmet.length === 0;
   return (
     <section ref={(el) => el?.scrollIntoView?.()} className="rp-card av-stack" aria-labelledby="blocked-title">
       <h2 id="blocked-title" className="rp-card__title">{w("sign.title")}</h2>
@@ -82,6 +84,12 @@ export function SignBlocked({ caseId, unmet }: { caseId: string; unmet: Unmet[] 
         {bad && to && (
           <li className="av-report-item">
             <BadAddress caseId={caseId} name={to.name} email={to.email} />
+          </li>
+        )}
+        {nothing && (
+          <li className="av-report-item">
+            <p>{w("sign.missing.check")}</p>
+            <LinkButton variant="secondary" to={`/cases/${caseId}/report`}>{w("sign.missing.report_link")}</LinkButton>
           </li>
         )}
       </ul>

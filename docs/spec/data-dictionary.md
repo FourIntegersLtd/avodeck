@@ -997,6 +997,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style / template_id / template_fallback | How the draft was laid out, and whether the standard layout replaced an unusable template |
 | page_count / pack_versions | Length of the PDF and the pack versions used |
+| front_matter_sha | A fingerprint (no words) of the title page, conflicts statement and added declaration lines as printed, so a draft whose details have since changed cannot be signed |
 | clips | The pictures the draft printed (number, clip, picture fingerprint, page, place) and any picture that could not be printed or any marker left in while pictures were off (with its reason). No captions and no words |
 
 ## Money

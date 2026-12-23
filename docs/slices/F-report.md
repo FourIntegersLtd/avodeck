@@ -83,6 +83,7 @@ Core checks include:
 - [ ] Final check on the synthetic case, with one planted uncited date, one unread page and one undecided finding, fails exactly those three checks. Each has a "Fix it" target (screen and item).
 - [ ] The statement of truth check fails if the text differs from `declarations.md` by one word. The expert cannot edit the wording.
 - [ ] `sign` returns 403 `step_up_required` without recent MFA, and 409 if the latest final check did not pass or is older than the latest draft.
+- [x] `sign` refuses (`final_check_needed`) a draft whose title page, conflicts statement or added declarations no longer match the case and profile; `recipient_email_invalid` refuses signing and every email serving while the newest instructing party has no real address.
 - [ ] Signing sets `locked_at`, stores SHA-256 of both files and writes to the audit log.
 - [ ] Any later change to that row returns 409 (API) and fails at database level (core test).
 - [ ] `serve` (🔒) records `served_on` and `sent_via`, sets case status `served`, and emits `report_served`.

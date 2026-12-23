@@ -131,7 +131,7 @@ async def serve_version(
     if status != "locked":
         raise ApiError("already_served", "This version has already been served.", 409)
     _not_future(body.served_on, pack.timezone)
-    if body.sent_via == "email" and body.recipient_party_id is None:  # by hand or post needs no address
+    if body.sent_via == "email":  # by hand or post needs no address
         await require_recipient_address(conn, case_id)
     await conn.execute("update app.report_versions set status = 'served' where id = %s", (version_id,))
     await _add_serving(conn, case_id, version_id, body)
@@ -163,6 +163,8 @@ async def add_serving(
     if await _status(conn, case_id, version_id) != "served":
         raise ApiError("not_served", "Only a served version has servings.", 409)
     _not_future(body.served_on, pack.timezone)
+    if body.sent_via == "email" and body.correction_of is None:  # a correction records what already happened
+        await require_recipient_address(conn, case_id)
     out = await _add_serving(conn, case_id, version_id, body)
     await audit.record(conn, action="report.serving_added", target=f"report_version:{version_id}", case_id=case_id)
     return out

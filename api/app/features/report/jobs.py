@@ -33,6 +33,7 @@ from app.features.report.assemble import (
     VALUE_PURPOSE,
     Assembly,
     assemble,
+    front_matter_sha,
     template_mapping,
 )
 from app.features.report.checks import gather, run_checks, tone_warnings
@@ -178,7 +179,8 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     await _store_rows(conn, crypto, case_id, version_id, assembly)
     await conn.execute(
         "insert into app.report_builds (report_version_id, case_id, job_id, citation_style, template_id,"
-        " template_fallback, page_count, pack_versions, clips) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " template_fallback, page_count, pack_versions, clips, front_matter_sha)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             version_id,
             case_id,
@@ -189,6 +191,7 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             pages,
             Jsonb(pack.versions),
             Jsonb(build_clips(assembly)),
+            await front_matter_sha(conn, case_id, pack, crypto),
         ),
     )
     return version_id

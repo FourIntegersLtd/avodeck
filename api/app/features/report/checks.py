@@ -40,6 +40,7 @@ from app.features.report.assemble import (
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
+    front_matter_sha,
     pack_file,
     review_scope,
     review_scope_active,
@@ -48,7 +49,7 @@ from app.features.report.assemble import (
     writable_keys,
 )
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
-from app.features.report.words import months
+from app.features.report.words import months, word
 
 CORE = (
     "report_built",
@@ -182,6 +183,7 @@ class Inputs:
     reads: PageReadLog | None
     version_id: uuid.UUID
     version_at: datetime
+    printed_sha: str | None  # `report_builds.front_matter_sha`
     page_count: int | None
     paragraphs: list[Paragraph]
     citations: list[DraftCitation]
@@ -243,13 +245,13 @@ async def gather(
     storage: CaseFileStorage | None = None,
 ) -> Inputs:
     cur = await conn.execute(
-        "select v.created_at, b.page_count, b.clips from app.report_versions v"
+        "select v.created_at, b.page_count, b.clips, b.front_matter_sha from app.report_versions v"
         " left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
         (version_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    version_at, page_count, built_clips = row
+    version_at, page_count, built_clips, printed_sha = row
     cur = await conn.execute(
         "select id, para_no, section, question_id, text from app.report_paragraphs"
         " where report_version_id = %s order by para_no",
@@ -296,6 +298,7 @@ async def gather(
         reads=reads,
         version_id=version_id,
         version_at=version_at,
+        printed_sha=printed_sha,
         page_count=page_count,
         paragraphs=paragraphs,
         citations=citations,
@@ -370,7 +373,10 @@ async def _draft_current(i: Inputs, r: Result) -> Result:
     )
     row = await cur.fetchone()
     changed = row[0] if row else None
-    return r.failing([fix("S16", "build")] if changed is not None and changed > i.version_at else [])
+    stale = changed is not None and changed > i.version_at
+    if not stale and i.printed_sha is not None:
+        stale = i.printed_sha != await front_matter_sha(i.conn, i.case_id, i.pack, i.crypto)
+    return r.failing([fix("S16", "build")] if stale else [])
 
 
 async def _questions_locked(i: Inputs, r: Result) -> Result:
@@ -612,7 +618,7 @@ async def _required_contents(i: Inputs, r: Result) -> Result:
     found = found_in(i.pack)
     built = {p.section for p in i.paragraphs}
     met = [found[k] in built if k in found else k in i.addressed for k in items]
-    return r.failing([fix("S16", key) for key, done in zip(items, met, strict=True) if not done])
+    return r.failing([fix("S16", found.get(key, key)) for key, done in zip(items, met, strict=True) if not done])
 
 
 async def _page_limit(i: Inputs, r: Result) -> Result:
@@ -738,8 +744,12 @@ def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
     own = set(writable_keys(i.pack))
     seen: set[uuid.UUID] = set()
     figure_lines = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
+    # the line naming the view is written by the build in the pack's words, not by the expert
+    views = {word(i.pack.language, "opinion_view", view=str(v["label"])) for v in i.pack.opinion_views()}
     out = []
     for p in i.paragraphs:
+        if p.section == OPINION and p.text in views:
+            continue
         if p.para_no in figure_lines:
             continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
         if p.section == OPINION and p.question_id is not None and p.question_id not in seen:

@@ -32,6 +32,7 @@ from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.errors import ApiError
 from app.core.http import DbConn
+from app.features.report.assemble import front_matter_sha
 from app.features.report.checks import declaration_version, named_expert, scope_problems, standing_problems
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
 from app.features.report.jobs import file_path, latest_draft
@@ -162,6 +163,12 @@ async def sign_report(
         raise conflict("not_built", "Build the report first.")
     await require_recipient_address(conn, case_id)
     await _final_check_gate(conn, case_id, version_id)
+    cur = await conn.execute(
+        "select front_matter_sha from app.report_builds where report_version_id = %s", (version_id,)
+    )
+    printed = await cur.fetchone()
+    if printed and printed[0] is not None and printed[0] != await front_matter_sha(conn, case_id, pack, crypto):
+        raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and
