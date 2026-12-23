@@ -107,7 +107,6 @@
 /* 30 */
 .pl-grid { list-style: none; margin: 0 0 28px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
 .pl-pagecard { display: flex; flex-direction: column; gap: var(--space-3); padding: 18px; border-radius: 18px; }
-.pl-excerpt { background: var(--surface-faint); border: 1px solid var(--line); border-radius: 6px; min-height: 150px; overflow: hidden; }
 .pl-thumb--excerpt { display: block; width: 100%; height: 190px; object-fit: cover; object-position: top; border: 0; border-radius: 0; }
 /* Screen 30: one page per row, the whole page on the left large enough to read, the choice beside it. */
 .pl-quarantine-page .pl-grid { grid-template-columns: 1fr; }

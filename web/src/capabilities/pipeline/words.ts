@@ -99,8 +99,6 @@ const WORDS = {
   "bundle.open_source": "{{source}}, {{count}} {{unit}}. Open at page {{page}}",
   "bundle.open_source_hint": "Choose a source to open its first page.",
   "bundle.source_unknown": "Not sorted yet",
-  "bundle.source_pages_one": "{{n}} page",
-  "bundle.source_pages_other": "{{n}} pages",
   "bundle.tile_unit_one": "page",
   "bundle.tile_unit_other": "pages",
   "bundle.numbered": "{{pages}} pages, numbered 1 to {{last}}.",
