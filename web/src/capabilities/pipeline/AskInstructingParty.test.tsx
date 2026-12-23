@@ -231,6 +231,37 @@ describe.each([
     expect(box).toBeEnabled();
   });
 
+  test("ticking the more-time box after editing asks first, and keeping my wording keeps it", async () => {
+    signedIn({ pack });
+    const extension = { days: 14, due_date: "2026-11-30", after_date: "2026-11-16" };
+    server.use(
+      http.get(`/v1/cases/${CASE_ID}`, () => json(theCase())),
+      http.post(`/v1/cases/${CASE_ID}/instructing-party-requests/draft`, async ({ request }) => {
+        const sent = (await request.json()) as Record<string, unknown>;
+        return json(draft({ extension, body: sent.extension ? "Body with the extra line" : "Body without it" }));
+      }),
+      http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => json(summary(pack))),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Edit the email" }));
+    const message = screen.getByRole("textbox", { name: "Message" });
+    await user.clear(message);
+    await user.type(message, "My own words");
+    await user.click(screen.getByRole("button", { name: "Done editing" }));
+    const box = screen.getByRole("checkbox", { name: /^Add a line asking for 14 more days/ });
+
+    await user.click(box);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Adding or removing this line writes the email again, without your changes.");
+    await user.click(screen.getByRole("button", { name: "Keep my wording" }));
+    expect(screen.getByText("My own words")).toBeVisible();
+    expect(box).not.toBeChecked();
+
+    await user.click(box);
+    await user.click(await screen.findByRole("button", { name: "Write it again" }));
+    expect(await screen.findByText("Body with the extra line")).toBeVisible();
+    expect(box).toBeChecked();
+  });
+
   test("opens as a read-only email with To, From and Subject rows; the fields come with Edit the email", async () => {
     mock(pack);
     const { user } = renderAt(PATH);
