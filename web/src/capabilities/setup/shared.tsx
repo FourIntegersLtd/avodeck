@@ -245,6 +245,13 @@ export interface UploadOutcome {
   failed: Array<{ name: string; reason: string }>;
 }
 
+/** Records an uploaded file as the case's letter (or a further one) and starts reading it. */
+export async function addLetter(caseId: string, document_id: string, further: boolean): Promise<void> {
+  const path = { params: { path: { case_id: caseId } } };
+  await unwrap(api.POST("/v1/cases/{case_id}/instructions", { ...path, body: { kind: further ? "supplementary" : "letter", document_id } }));
+  await unwrap(api.POST("/v1/cases/{case_id}/prefill", path));
+}
+
 /** Uploads each file (then runs `after` on it) and carries on past one that fails; says which were saved and which not. */
 export async function uploadFiles(
   caseId: string,

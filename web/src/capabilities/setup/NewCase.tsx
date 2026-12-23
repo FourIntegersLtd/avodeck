@@ -10,7 +10,7 @@ import { UploadStatus } from "../../foundation/lib/UploadControls";
 import { useUpload } from "../../foundation/lib/useUpload";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, DropZone, FocusedHeader, LoadError, Loading, Notice, TextField, Updating } from "../../foundation/ui";
-import { Choice, LinkAction, uploadFiles, uploadSummary, withEtag } from "./shared";
+import { addLetter, Choice, LinkAction, uploadFiles, uploadSummary, withEtag } from "./shared";
 import { sw } from "./words";
 
 /** One numbered part of the page: its own card, a header row and a line, then the fields. */
@@ -236,7 +236,6 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
     void guard(async () => {
       const id = await ensureCase();
       upload.begin();
-      const path = { params: { path: { case_id: id } } };
       let letters = added.letter.length;
       const out = await uploadFiles(
         id,
@@ -244,14 +243,8 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
         kind === "letter" ? "instructions" : kind,
         async (file, document_id) => {
           if (kind === "letter") {
-            await unwrap(
-              api.POST("/v1/cases/{case_id}/instructions", {
-                ...path,
-                body: { kind: letters > 0 ? "supplementary" : "letter", document_id },
-              }),
-            );
+            await addLetter(id, document_id, letters > 0);
             letters += 1;
-            await unwrap(api.POST("/v1/cases/{case_id}/prefill", path));
           }
           setAdded((a) => ({ ...a, [kind]: [...a[kind], { id: document_id, name: file.name }] }));
           if (kind === "records") setMissing((m) => ({ ...m, records: false }));

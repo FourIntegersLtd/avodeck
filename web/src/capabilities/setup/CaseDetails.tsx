@@ -25,7 +25,7 @@ import {
   TextField,
   useBusy,
 } from "../../foundation/ui";
-import { Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, withEtag, type Option } from "./shared";
+import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, withEtag, type Option } from "./shared";
 import { SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
 
@@ -233,7 +233,6 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           api.PATCH("/v1/cases/{case_id}", { ...path, body: bodyOf(form), headers: ifMatch(etag) }),
         );
         setSaved(next);
-        setForm(formOf(next.data).label === form.label.trim() ? form : { ...form });
       }
       setStale(null);
       await decide();
@@ -555,14 +554,7 @@ function Letter({ caseId }: { caseId: string }) {
     upload.begin();
     try {
       const document_id = await uploadFile(caseId, file, "instructions", upload.options());
-      const kind = letters.length > 0 ? "supplementary" : "letter";
-      await unwrap(
-        api.POST("/v1/cases/{case_id}/instructions", {
-          ...path,
-          body: { kind, document_id },
-        }),
-      );
-      await unwrap(api.POST("/v1/cases/{case_id}/prefill", path));
+      await addLetter(caseId, document_id, letters.length > 0);
       setReading(true);
       found.reload();
     } catch (err) {
