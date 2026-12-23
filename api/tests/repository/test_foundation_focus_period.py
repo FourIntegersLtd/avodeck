@@ -109,6 +109,22 @@ async def test_a_version_gives_back_the_settings_it_froze(
     assert got.routes == ("words", "rules")
 
 
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_version_says_which_meaning_search_it_froze(
+    api_db: Database, admin: psycopg.Connection, world: dict[str, uuid.UUID], on: bool
+) -> None:
+    """The search of whole pages and the one of each entry are both the route `meaning`. The snapshot names the newer
+    one only when it was on, so a version from before it existed still equals what a confirm would record."""
+    pack = packs.default_library().combine(*FIXTURE.codes)
+    frozen = focus.frozen_settings(pack, START, END, meaning_by_entry=on)
+    assert ("meaning_by_entry" in frozen) is on
+    add_focus_version(admin, world["case"], 1, world["expert"], snapshot(**frozen))
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        got = await focus.version_settings(conn, world["case"])
+    assert got is not None
+    assert (got.meaning_by_entry, got.routes) == (on, focus.FIRST_ROUTES)
+
+
 def test_settings_are_not_frozen_with_a_period_the_wrong_way_round_or_an_unknown_route() -> None:
     pack = packs.default_library().combine(*FIXTURE.codes)
     with pytest.raises(ValueError):

@@ -71,6 +71,40 @@ def test_an_unrelated_issue_does_not_select_the_topic(launch: packs.MergedPack) 
         assert TOPIC not in [t["key"] for t in launch.focus_topics_for(text)], text
 
 
+FEVER_ISSUE = (
+    "It is alleged that on 9 December 2019 the Defendant failed to assess the Claimant, a 7 month old baby with a high"
+    " fever, using the traffic light system, did not record heart rate or capillary refill, and failed to send him to"
+    " hospital."
+)
+PAINKILLER_ISSUE = (
+    "The Claimant alleges that from June 2017 to May 2018 the Defendant prescribed increasing doses of opioid"
+    " painkillers for low back pain without review, did not warn her about addiction, and did not act on signs that she"
+    " had become dependent."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "topic"),
+    [
+        (FEVER_ISSUE, "child_fever_illness"),
+        ("whether the child should have been seen the same day for her fever", "child_fever_illness"),
+        ("a toddler sent home with a high temperature", "child_fever_illness"),
+        (PAINKILLER_ISSUE, "opiate_dependence"),
+        ("she became addicted to the painkillers he prescribed", "opiate_dependence"),
+        ("back pain with numbness and loss of bladder control", "cauda_equina"),
+        ("the cause of his worsening back pain was not looked for", "cauda_equina"),
+        ("the red flags of back pain were not asked about", "cauda_equina"),
+    ],
+)
+def test_an_issue_selects_its_own_topic_and_no_other(launch: packs.MergedPack, text: str, topic: str) -> None:
+    assert [t["key"] for t in launch.focus_topics_for(text)] == [topic]
+
+
+def test_a_passing_mention_does_not_select_a_topic(launch: packs.MergedPack) -> None:
+    for text in ("fever in a man of 58", "a baby not weighed at the clinic", "tablets given for back pain"):
+        assert launch.focus_topics_for(text) == [], text
+
+
 @pytest.mark.parametrize("combo", ALL, ids=lambda c: c.specialty)
 def test_every_word_group_selects_its_topic_backwards(library: packs.PackLibrary, combo: Combo) -> None:
     pack = library.combine(*combo.codes)
