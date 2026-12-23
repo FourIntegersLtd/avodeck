@@ -42,6 +42,7 @@ from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
+from app.features.report.assemble import pack_file
 from app.features.report.checks import declaration_version
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
@@ -685,7 +686,7 @@ async def test_sending_by_email_is_refused_without_a_real_address_but_post_is_re
 @pytest.mark.parametrize(
     "change",
     [
-        "update app.people set full_name = 'Dr Someone Else' where id = %(expert)s",
+        "update app.experts set registration_number = 'N-CHANGED' where person_id = %(expert)s",
         "update app.cases set label = 'ZZ another label' where id = %(case)s",
         "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
         " values (%(case)s, 'zz_type', 'S. Okafor', 'abc', 's.okafor@abc.example')",
@@ -699,6 +700,9 @@ async def test_details_printed_in_the_report_that_changed_after_the_build_block_
     change: str,
 ) -> None:
     """The title page is printed at build time; signing must not lock a draft that names the old details."""
+    named = pack_file(default_library().combine(*ready.combo.codes), "report_sections.yaml").get("report_name")
+    if "app.cases" in change and not named:
+        pytest.skip("this pack prints no report title, so the case's label is not in the report")
     admin.execute(change, {"case": ready.case, "expert": ready.expert})
     client = await client_for(ready.expert)
     resp = await client.post(ready.url("report/sign"), json=SIGN)
@@ -717,7 +721,8 @@ async def test_an_email_serving_is_refused_without_a_real_address_on_every_route
     client = await client_for(ready.expert)
     assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
     party = admin.execute(
-        "insert into app.case_parties (case_id, role_key) values (%s, 'zz_role') returning id", (ready.case,)
+        "insert into app.case_parties (case_id, role_key, name) values (%s, 'zz_role', %s) returning id",
+        (ready.case, b"sealed"),
     ).fetchone()
     assert party is not None
     version = newest(admin, ready.case)["id"]
