@@ -406,6 +406,8 @@
    leads to the case), and the bars around the page close up. */
 @media (max-width: 900px) {
   .rd-bar { flex-wrap: wrap; }
+  /* On a phone the page tools take as many rows as they need: one row is wider than the screen. */
+  .rd-view { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
 }
 @media (min-width: 901px) and (max-height: 900px) {
   main:has(> .rd > .rd-work) > .av-case-bar { min-height: 0; flex-wrap: nowrap; padding-block: 0; }
