@@ -7,6 +7,7 @@ import asyncio
 import dataclasses
 import re
 from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from app.core.db import Database
 from app.core.errors import ProcessingPaused
 from app.core.pdf import embedded_words, split_pages
 from app.features import pipeline
+from app.features.pipeline import service
 from app.features.pipeline.wiring import current
 from tests.repository.test_pipeline_extract import _wordy_lines, storage  # noqa: F401
 from tests.repository.test_pipeline_kit_limits import LimitedKit, opened_args  # noqa: F401
@@ -30,18 +32,50 @@ pytestmark = pytest.mark.anyio
 PAGES = 12
 
 
+def watch_bounded(monkeypatch: pytest.MonkeyPatch, kind: type[Exception]) -> asyncio.Event:
+    """An event set the moment a `kind` raised by one item's work reaches `service.bounded`."""
+    reached = asyncio.Event()
+    real: Any = service.bounded
+
+    async def watched(
+        items: Sequence[Any], work: Callable[[Any], Awaitable[None]], *args: Any, **kwargs: Any
+    ) -> None:
+        async def one(item: Any) -> None:
+            try:
+                await work(item)
+            except kind:
+                reached.set()
+                raise
+
+        await real(items, one, *args, **kwargs)
+
+    monkeypatch.setattr(service, "bounded", watched)
+    return reached
+
+
+async def after(reached: asyncio.Event) -> None:
+    """Returns once `reached` is set and whatever `bounded` does about it has happened: the turns of the event
+    loop let a cancellation land on the waiting caller before it goes on. No clock is involved."""
+    await asyncio.wait_for(reached.wait(), timeout=30)
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
 class PausingKit(LimitedKit):
     """The first call about page `pauses_on` is refused with `cost_guard` once every other first call is in
-    flight; those are answered afterwards. A page in `thin` gets an answer with no facts the first time."""
+    flight; those are answered once the pause has reached `bounded` (`paused`). A page in `thin` gets an answer
+    with no facts the first time."""
 
-    def __init__(self, *args: Any, pauses_on: int, calls_at_once: int, thin: tuple[int, ...] = ()) -> None:
+    def __init__(
+        self, *args: Any, paused: asyncio.Event, pauses_on: int, calls_at_once: int, thin: tuple[int, ...] = ()
+    ) -> None:
         super().__init__(*args)
+        self.paused = paused
         self.pauses_on = pauses_on
         self.calls_at_once = calls_at_once
         self.thin = thin
         self.asked: Counter[int] = Counter()
         self.all_in_flight = asyncio.Event()
-        self.refused_at = asyncio.Event()
 
     async def run_detached(self, database: Any, case_id: Any, task: Any, **kwargs: Any) -> dict[str, Any]:
         (number,) = (int(n) for n in re.findall(r"=== PAGE (\d+) ===", kwargs["text"]))
@@ -52,11 +86,8 @@ class PausingKit(LimitedKit):
                 self.all_in_flight.set()
             if number == self.pauses_on:
                 await asyncio.wait_for(self.all_in_flight.wait(), timeout=30)
-                self.refused_at.set()
                 raise ProcessingPaused("cost_guard")
-            if not self.refused_at.is_set():
-                await asyncio.wait_for(self.refused_at.wait(), timeout=30)
-            await asyncio.sleep(0.3)  # answered well after the pause reached the job
+            await after(self.paused)
         answer = await super().run_detached(database, case_id, task, **kwargs)
         if first and number in self.thin:
             answer["pages"][0]["facts"] = []
@@ -65,6 +96,7 @@ class PausingKit(LimitedKit):
 
 async def pause_then_carry_on(
     opened_args: tuple[Any, ...],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
     *,
     thin: tuple[int, ...] = (),
 ) -> tuple[PausingKit, list[int], Counter[int], list[int]]:
@@ -97,6 +129,7 @@ async def pause_then_carry_on(
             AiKit(cell(AI_EXTRACTION_BATCH_SIZE="10"), ScriptedBedrock([])),
             Limits(1000, 1, 8000, PAGES),
             words,
+            paused=watch_bounded(monkeypatch, ProcessingPaused),
             pauses_on=1,
             calls_at_once=PAGES,
             thin=thin,
@@ -120,8 +153,9 @@ async def pause_then_carry_on(
 
 async def test_calls_in_flight_at_a_pause_are_stored_and_not_asked_again(
     opened_args: tuple[Any, ...],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    kit, stored, asked, at_end = await pause_then_carry_on(opened_args)
+    kit, stored, asked, at_end = await pause_then_carry_on(opened_args, monkeypatch)
     every = list(range(1, PAGES + 1))
     assert stored == every[1:]  # every call that was in flight finished, and its page was stored
     assert asked == Counter(every)
@@ -131,10 +165,11 @@ async def test_calls_in_flight_at_a_pause_are_stored_and_not_asked_again(
 
 async def test_a_page_owed_a_second_ask_at_a_pause_is_left_to_be_read_again(
     opened_args: tuple[Any, ...],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Page 2's answer has no facts, so it would be asked once more: that call is not started after the pause,
     and the page is not stored as finished without it."""
-    kit, stored, asked, at_end = await pause_then_carry_on(opened_args, thin=(2,))
+    kit, stored, asked, at_end = await pause_then_carry_on(opened_args, monkeypatch, thin=(2,))
     every = list(range(1, PAGES + 1))
     assert stored == every[2:]
     assert asked == Counter(every)
