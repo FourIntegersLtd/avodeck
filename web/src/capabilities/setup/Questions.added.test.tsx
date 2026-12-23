@@ -129,3 +129,24 @@ test("the pack's suggestion about expertise is a question with Yes and No, not a
   await user.click(within(card).getByRole("button", { name: "No" }));
   await waitFor(() => expect(sent).toEqual([{ outside_expertise: true }, { outside_expertise: false }]));
 });
+
+test("a question in your own wording shows as confirmed like any other, with no Confirm button", async () => {
+  asked({ questions: [question({ status: "edited", confirmed_text: "Were the results acted on?" })], assumptions: [] });
+  renderAt(`/cases/${CASE_A}/questions`);
+  const card = await screen.findByRole("article", { name: "Question 1" });
+  expect(within(card).getByText("Confirmed")).toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+});
+
+test.each([
+  ["edited", "Your wording is saved, and this is now confirmed."],
+  ["suggested", "Your wording is saved. Confirm it when you're ready."],
+] as const)("saving the wording says what it did (%s)", async (status, said) => {
+  asked({ questions: [question()], assumptions: [] });
+  server.use(http.patch("/v1/cases/:caseId/questions/:id", () => HttpResponse.json(question({ status, version: 2 }), { headers: { etag: '"2"' } })));
+  const { user } = renderAt(`/cases/${CASE_A}/questions`);
+  const card = await screen.findByRole("article", { name: "Question 1" });
+  await user.click(within(card).getByRole("button", { name: "Edit wording" }));
+  await user.click(within(card).getByRole("button", { name: "Save the wording" }));
+  expect(await within(card).findByText(said)).toBeInTheDocument();
+});
