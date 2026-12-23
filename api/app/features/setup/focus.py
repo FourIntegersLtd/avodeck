@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 
 from psycopg import AsyncConnection
 
@@ -143,6 +144,31 @@ async def issue_standing_for(
         if stands_for(wordings, word_ids, (text, confirmed), ids or []):
             return uuid.UUID(str(issue_id))
     return None
+
+
+async def seeded_issue(conn: AsyncConnection, question_id: uuid.UUID) -> tuple[uuid.UUID, datetime] | None:
+    """The issue a question gave or was tied to, with when the question was added (read before it is removed)."""
+    cur = await conn.execute(
+        "select seeded_issue_id, created_at from app.questions where id = %s and seeded_issue_id is not null",
+        (question_id,),
+    )
+    row = await cur.fetchone()
+    return (row[0], row[1]) if row else None
+
+
+async def withdraw_issue_of_removed_question(
+    conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, asked_at: datetime
+) -> None:
+    """Take out the expert-worded issue a removed question gave. An issue from the letter, one that was there before
+    the question, or one another question stands on is kept; a removed issue can still be brought back."""
+    cur = await conn.execute(
+        "update app.focus_issues set status = 'removed' where id = %s and case_id = %s and origin = 'expert'"
+        " and status <> 'removed' and created_at >= %s"
+        " and not exists (select 1 from app.questions q where q.seeded_issue_id = app.focus_issues.id) returning id",
+        (issue_id, case_id, asked_at),
+    )
+    if await cur.fetchone():
+        await audit.record(conn, action="focus.issue_changed", target=f"focus_issue:{issue_id}", case_id=case_id)
 
 
 async def seed_issues_from_questions(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack) -> int:

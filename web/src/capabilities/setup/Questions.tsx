@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
@@ -92,13 +93,24 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
     }
   };
 
+  const confirm = useConfirm();
+  const askRemove = async (target: QuestionItem) => {
+    const yes = await confirm({
+      title: sw("questions.delete_title", { number: target.number }),
+      message: sw("questions.delete_message"),
+      confirmLabel: sw("questions.delete_yes"),
+      cancelLabel: sw("questions.delete_keep"),
+      danger: true,
+    });
+    if (yes) await remove(target);
+  };
   const remove = async (target: QuestionItem) => {
     setError(null);
     try {
       await unwrap(api.DELETE("/v1/cases/{case_id}/questions/{question_id}", { params: { path: { case_id: caseId, question_id: target.id } }, headers: ifMatch(versionTag(target.version)) }));
       setNote(null);
     } catch (err) {
-      setError(errorMessage(err, { stale: "setup.questions.changed" }));
+      setError(errorMessage(err, { stale: "setup.questions.changed", question_has_writing: "setup.questions.delete_has_writing" }));
     }
     reload();
   };
@@ -164,7 +176,7 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           item={q}
           locked={asked.locked}
           onSeen={() => goToPage(q.page)}
-          onRemove={q.removable ? () => remove(q) : undefined}
+          onRemove={q.removable ? () => askRemove(q) : undefined}
           twin={questions.find((x) => x.id === q.same_as && x.removable)}
           onRemoveTwin={remove}
           onChange={(next) => {
@@ -290,9 +302,10 @@ function ItemCard({
   const [wording, setWording] = useState(item.confirmed_text ?? item.text_verbatim);
   const [error, setError] = useState<string | null>(null);
   const [paraRef, setParaRef] = useState(item.para_ref ?? "");
-  const [removing, setRemoving] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const confirmed = item.status === "confirmed" || item.status === "edited";
+  // the letter's words, once confirmed as they are, cannot be reworded (state-machines.md); the rest still can change
+  const rewordable = (kind === "question" && (item as QuestionItem).source === "expert") || item.status !== "confirmed";
   const headingId = `setup-${kind}-${item.id}`;
 
   const [pending, setPending] = useState<Change>({});
@@ -396,15 +409,17 @@ function ItemCard({
             void save({ text: wording.trim(), ...(own ? { para_ref: paraRef.trim() } : {}) });
           }}
         >
-          <TextArea label={sw("questions.box_label")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
+          {rewordable && <TextArea label={sw("questions.box_label")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />}
           {own && <TextField name="edit_para_ref" label={t("setup.questions.add_question_para")} placeholder="4(a)" value={paraRef} onChange={(e) => setParaRef(e.target.value)} />}
           {extra?.(save, saving.busy)}
           <div className="av-row">
-            <Button type="submit" variant="secondary" busy={saving.busy} disabled={!wording.trim()}>
-              {t("setup.questions.save_wording")}
-            </Button>
+            {rewordable && (
+              <Button type="submit" variant="secondary" busy={saving.busy} disabled={!wording.trim()}>
+                {t("setup.questions.save_wording")}
+              </Button>
+            )}
             <Button variant="quiet" onClick={() => setEditing(false)}>
-              {t("setup.cancel")}
+              {rewordable ? t("setup.cancel") : sw("questions.done")}
             </Button>
           </div>
         </form>
@@ -422,24 +437,16 @@ function ItemCard({
       {!locked && !editing && (
         <div className="av-row">
           {!confirmed && <Button variant="secondary" onClick={() => save({ confirm: true })}>{t("setup.questions.confirm")}</Button>}
-          <Button variant="quiet" onClick={() => setEditing(true)}>
-            {t("setup.questions.change_wording")}
-          </Button>
-          {onRemove &&
-            (removing ? (
-              <>
-                <Button variant="secondary" onClick={() => void onRemove()}>
-                  {sw("questions.delete_yes")}
-                </Button>
-                <Button variant="quiet" onClick={() => setRemoving(false)}>
-                  {sw("questions.delete_keep")}
-                </Button>
-              </>
-            ) : (
-              <Button variant="quiet" onClick={() => setRemoving(true)}>
-                {sw("questions.delete")}
-              </Button>
-            ))}
+          {(rewordable || extra) && (
+            <Button variant="quiet" onClick={() => setEditing(true)}>
+              {rewordable ? t("setup.questions.change_wording") : sw("questions.change_kind")}
+            </Button>
+          )}
+          {onRemove && (
+            <Button variant="quiet" onClick={() => void onRemove()}>
+              {sw("questions.delete")}
+            </Button>
+          )}
         </div>
       )}
       {stale && (

@@ -419,7 +419,7 @@ async def update_question(
             parts = (await _pack(request, conn, case_id)).outside_expertise_parts()
             on = body.outside_expertise
             changes["answer_parts"] = (parts or None) if on else None
-            changes["outside_expertise_source"] = "expert" if on else None
+            changes["outside_expertise_source"] = "expert"  # their yes or their no
     await _update(conn, "questions", question_id, if_match, changes)
     if changes.get("status") in ("confirmed", "edited"):  # a confirmed question is also offered as an issue
         await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
@@ -515,10 +515,20 @@ async def delete_question(
     if row["version"] != if_match:
         raise stale()
     await _refuse_if_locked(conn, case_id)
-    cur = await conn.execute("select app.question_remove(%s)", (question_id,))
+    seeded = await focus.seeded_issue(conn, question_id)
+    try:
+        cur = await conn.execute("select app.question_remove(%s)", (question_id,))
+    except RaiseException as refused:
+        if refused.diag.message_primary != "question_has_writing":
+            raise
+        raise ApiError(
+            "question_has_writing", "You've already written on this question, so it can't be deleted.", 409
+        ) from None
     removed = await cur.fetchone()
     if not (removed and removed[0]):
         raise conflict("Only a question you added, before you confirmed the questions, can be deleted.")
+    if seeded:
+        await focus.withdraw_issue_of_removed_question(conn, case_id, *seeded)
     await audit.record(conn, action="question.removed", target=f"question:{question_id}", case_id=case_id)
     return Response(status_code=204)
 

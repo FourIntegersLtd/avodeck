@@ -123,7 +123,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 
 ## Re-audit of 23 Dec 2026 (N-004, N-008, N-017, N-025, N-035)
 
-- `DELETE /v1/cases/{id}/questions/{q_id}` (If-Match): only a question the expert added, before the questions were confirmed; soft removal (migration 0382). A letter question that repeats a typed one carries `same_as`, and the screen offers to delete the typed one; nothing is merged without the expert.
+- `DELETE /v1/cases/{id}/questions/{q_id}` (If-Match): only a question the expert added, before the questions were confirmed; soft removal (migration 0382). One with an opinion or range note answers 409 `question_has_writing` (0383); the expert-worded issue it gave is removed with it. A letter question that repeats a typed one carries `same_as`, and the screen offers to delete the typed one; nothing is merged without the expert.
 - A kind's suggested "outside expertise" is the pack's mark until the expert answers Yes or No.
 - A drafted note can be copied, opened in the expert's email, or closed.
 

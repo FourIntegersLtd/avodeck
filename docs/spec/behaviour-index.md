@@ -41,7 +41,7 @@ One line per table, answering the behaviour questions in plain words: who owns i
 | `conflict_answer_history` | C | Database trigger on `conflict_answers` (no direct writes) | One per answer given or changed | Append only; same answer again adds nothing | Case deletion |
 | `conflict_declarations` | C | Named expert | Many; latest is current | Append only | Case deletion |
 | `case_withdrawals` | C | Named expert (step-up) | One per case | Append only | Case deletion |
-| `questions` | C | Named expert | Many per instruction version | Each confirmed question remembers the issue it gave (`seeded_issue_id`). Locked with the set (answer parts and expertise source too); reopened by new instructions before serving | Case deletion |
+| `questions` | C | Named expert | Many per instruction version | The expert can correct the words of a question they added, or remove it (`removed_at`: kept, hidden) if it was never in a confirmed set and has no opinion or range note. Each confirmed question remembers the issue it gave (`seeded_issue_id`). Locked with the set (answer parts and expertise source too); reopened by new instructions before serving | Case deletion |
 | `assumptions` | C | Named expert | Many | Lock and reopen with the question set | Case deletion |
 | `instruction_extractions` | C | Worker (`extract_questions`) | One per letter version | Append only; counts only | Case deletion |
 | `prefill_suggestions` | C | Worker (T-04); named expert or assistant decide | Many per letter version | Decided once (accepted/dismissed); never applied by the server | Case deletion |
