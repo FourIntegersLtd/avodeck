@@ -41,6 +41,11 @@ checks.unsupported_method.enabled = false
 checks.allow_header_conformance.enabled = false
 
 [[operations]]
+include-path = "/v1/cases/{case_id}/points/from-fact"
+checks.unsupported_method.enabled = false
+checks.allow_header_conformance.enabled = false
+
+[[operations]]
 include-path = "/v1/cases/{case_id}/questions/confirm-all"
 checks.unsupported_method.enabled = false
 checks.allow_header_conformance.enabled = false
