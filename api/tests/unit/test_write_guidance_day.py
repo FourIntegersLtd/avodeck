@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 
 from app.core.contracts.facts import Fact
 from app.core.packs import default_library
 from app.features.write.guidance import consultation_day
 from tests.support.packs import LAUNCH
 
+NOW = datetime(2025, 1, 1, tzinfo=UTC)
 PACK = default_library().combine(*LAUNCH.codes)
 VISIT = next(str(k["key"]) for k in PACK.fact_kinds() if k.get("author_field"))
 OTHER = next(str(k["key"]) for k in PACK.fact_kinds() if not k.get("author_field"))
@@ -18,7 +19,7 @@ OTHER = next(str(k["key"]) for k in PACK.fact_kinds() if not k.get("author_field
 def fact(kind: str, day: date | None) -> Fact:
     return Fact(
         id=uuid.uuid4(), case_id=uuid.uuid4(), page_id=uuid.uuid4(), kind=kind, value="x", word_ids=["w1"],
-        event_date=day, status="verified", version=1,
+        event_date=day, status="verified", version=1, created_at=NOW, updated_at=NOW,
     )  # fmt: skip
 
 

@@ -100,6 +100,7 @@ const WORDS = {
   "check.needs_text": "Please say what the page says.",
   "opinion.guidance": "Guidance on {{date}}",
   "opinion.guidance_force": "In force on the day",
+  "opinion.other_guidance": "Other guidance in force that day, not matched to the questions ({{count}})",
   "opinion.points": "Your points against",
   "opinion.points_summary": "{{side}}: {{count}}",
   "opinion.points_differ_one": "{{count}} account differs",

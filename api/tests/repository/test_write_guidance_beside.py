@@ -39,7 +39,7 @@ async def test_guidance_on_a_subject_nobody_asked_about_is_set_apart(
     org = seed.org(kind="team", members={expert: "expert"})
     case = seed.case(org, expert, status="active", packs=FIXTURE.case_row())
     asked = add_question(admin, case, status="confirmed")
-    admin.execute("update app.questions set status = 'edited', confirmed_text = 'Was zzalpha met?' where id = %s", (asked,))
+    admin.execute("update app.questions set confirmed_text = %s where id = %s", ("Was zzalpha met?", asked))
     pack = default_library().combine(*FIXTURE.codes)
 
     async with await AsyncConnection.connect(admin_dsn, autocommit=True) as conn:

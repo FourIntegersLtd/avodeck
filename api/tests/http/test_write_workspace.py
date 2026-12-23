@@ -4,7 +4,7 @@ It returns the verified facts linked to the question as chips, each carrying the
 (the browser never builds them), the guidance in force on the consultation date (slice D's guideline
 table, behind a port), the points summary by side with the pack's labels, the pack's views and legal test
 text, and the expert's saved opinion with its open warnings. The guidance date is `?on=` when given,
-otherwise the latest event date among the chips. Anyone who can see the case content reads it; it runs
+otherwise that of the consultation the opinion is about. Anyone who can see the case content reads it; it runs
 unchanged under the fixture packs.
 """
 

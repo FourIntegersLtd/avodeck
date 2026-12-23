@@ -570,6 +570,18 @@ function Editor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const guidanceEntry = (g: Schemas["WorkspaceGuidance"]) => (
+    <div key={g.code}>
+      <p>
+        {g.url ? <a href={g.url}>{g.title}</a> : g.title}
+        <br />
+        <span className="av-muted">{g.source}</span>
+      </p>
+      <span className="av-write-badge">{w("opinion.guidance_force")}</span>
+    </div>
+  );
+  // The server sets apart what matches no asked question (N-036); the generated types do not have the field yet.
+  const otherGuidance = (space as { other_guidance?: Schemas["WorkspaceGuidance"][] }).other_guidance ?? [];
   const chipFor = (n: number) =>
     space.chips.find((c) => c.fact_id === latest.current.refs[n - 1]?.fact_id);
   const recite = (n: number) => {
@@ -760,7 +772,7 @@ function Editor({
               onClose={() => setFinding(null)}
             />
           )}
-          {space.guidance.length > 0 && space.guidance_on && (
+          {space.guidance.length + otherGuidance.length > 0 && space.guidance_on && (
             <section
               className="av-card av-stack"
               aria-labelledby="guidance-title"
@@ -768,18 +780,13 @@ function Editor({
               <h3 id="guidance-title">
                 {w("opinion.guidance", { date: dateOf(space.guidance_on) })}
               </h3>
-              {space.guidance.map((g) => (
-                <div key={g.code}>
-                  <p>
-                    {g.url ? <a href={g.url}>{g.title}</a> : g.title}
-                    <br />
-                    <span className="av-muted">{g.source}</span>
-                  </p>
-                  <span className="av-write-badge">
-                    {w("opinion.guidance_force")}
-                  </span>
+              {space.guidance.map(guidanceEntry)}
+              {otherGuidance.length > 0 && (
+                <div className="av-stack">
+                  <h4>{w("opinion.other_guidance", { count: otherGuidance.length })}</h4>
+                  {otherGuidance.map(guidanceEntry)}
                 </div>
-              ))}
+              )}
             </section>
           )}
           <section className="av-card av-stack" aria-labelledby="points-title">

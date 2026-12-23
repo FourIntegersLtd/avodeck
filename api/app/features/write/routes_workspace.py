@@ -2,9 +2,9 @@
 
 Chips are the citable facts linked to the question (slice D's links behind a port), each with the words a
 citation quotes, so the browser never builds citation text (rule 2). Guidance comes from slice D's table
-behind a port, for `?on=` or else the latest event date among the chips. The points summary counts the
-points not dismissed on each side, with the pack's labels, and the accounts that differ. The views and
-the legal test text come from the packs (rule 11).
+behind a port, for `?on=` or else the day of the consultation the opinion is about (`guidance`). The points
+summary counts the points not dismissed on each side, with the pack's labels, and the accounts that differ. The
+views and the legal test text come from the packs (rule 11).
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from app.features.write.common import (
     question_header,
     require_question,
 )
+from app.features.write.guidance import beside, consultation_day
 from app.features.write.lint_regex import without_clip_lines
 from app.features.write.lint_store import LintCheck, checks_for, checks_not_run, open_issues
 from app.features.write.ports import WorkspaceGuidance
@@ -72,6 +73,7 @@ class Workspace(BaseModel):
     unlinked: list[Chip] = []  # checked, but not linked to this question (U-004)
     guidance_on: date | None
     guidance: list[WorkspaceGuidance]
+    other_guidance: list[WorkspaceGuidance] = []  # in force that day, matched to no question asked (N-036)
     points: PointsSummary
     views: list[OpinionView]
     legal_test: str
@@ -105,10 +107,11 @@ async def workspace(
     pages = {r[0]: r[1] for r in await cur.fetchall()}
     chips = _chips(linked, pages)
     taken = {f.id for f in linked}
-    if on is None:
-        on = max((c.event_date for c in chips if c.event_date), default=None)
-    guidance = [] if on is None else await current.guidance.in_force(conn, case_id, pack, on)
     opinion = await _opinion(conn, crypto, case_id, question_id, facts)
+    if on is None:
+        cited = [c.fact_id for c in opinion.citation_refs] if opinion else []
+        on = consultation_day(pack, facts, [f for f in linked if f.value], cited)
+    guidance, other_guidance = await beside(conn, case_id, pack, on, current.guidance)
     kind, outside = await asked_of(conn, question_id)
     return Workspace(
         question_id=question_id,
@@ -116,6 +119,7 @@ async def workspace(
         unlinked=_chips([f for f in facts if f.id not in taken], pages),
         guidance_on=on,
         guidance=guidance,
+        other_guidance=other_guidance,
         points=await _summary(conn, crypto, case_id, question_id, pack.point_sides()),
         views=[OpinionView(**v) for v in views_for(pack, kind, outside=outside)],
         legal_test=test_for(pack, kind, outside=outside),
