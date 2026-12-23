@@ -205,7 +205,7 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
           <p className="av-setup-quote">{state.paragraph}</p>
         </section>
       )}
-      {note && <NoteView note={note} />}
+      {note && <NoteView note={note} onClose={() => setNote(null)} />}
       <div className="av-row av-row--spread av-setup-actions">
         <span />
         {!withdrawn && state.declared_at && (

@@ -1,13 +1,14 @@
 // Parts shared by slice C's screens: choices, a labelled box, the balance of sides, a drafted note and
 // file uploads. Words come from keys or from the pack (rule 11); files go only to FastAPI (rule 4).
-import { useId, type ButtonHTMLAttributes, type ChangeEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useId, useState, type ButtonHTMLAttributes, type ChangeEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { hasMessage, humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { uploadInParts, type UploadOptions } from "../../foundation/lib/chunkedUpload";
+import { mail } from "./mail";
 import { sw } from "./words";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { ChoicePills, cx, Segmented, Spinner, StackedBar } from "../../foundation/ui";
+import { Button, ChoicePills, cx, Notice, Segmented, Spinner, StackedBar } from "../../foundation/ui";
 import { bytesOf } from "../../foundation/lib/files";
 
 /** Waits for a client call and returns its body with the ETag it carried (for If-Match later). */
@@ -200,7 +201,27 @@ export function Balance({ words }: { words: Record<string, string> }) {
 }
 
 /** A note drafted for whoever instructed the expert: the words to send, for the expert to copy. */
-export function NoteView({ note }: { note: Schemas["NoteDraft"] }) {
+export function NoteView({ note, onClose }: { note: Schemas["NoteDraft"]; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const lines = note.items.map((item) =>
+    item.number != null
+      ? t("setup.notes.item", { number: item.number, text: item.text ?? "" })
+      : [item.label ?? (item.label_key && hasMessage(item.label_key) ? t(item.label_key) : null), item.text].filter(Boolean).join(": "),
+  );
+  const subject = t(note.subject_key);
+  const body = [t(note.body_key), lines.join("\n"), note.joint ? t("setup.notes.joint") : ""].filter(Boolean).join("\n\n");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(`${subject}\n\n${body}`);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  const send = () => {
+    const to = note.recipients.flatMap((r) => (r.email ? [r.email] : [])).join(",");
+    mail.open(`mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`);
+  };
   return (
     <section aria-labelledby="setup-note" className="av-card av-stack">
       <h2 id="setup-note">{t("setup.notes.title")}</h2>
@@ -219,18 +240,28 @@ export function NoteView({ note }: { note: Schemas["NoteDraft"] }) {
         </div>
       </div>
       <p>{t(note.body_key)}</p>
-      {note.items.length > 0 && (
+      {lines.length > 0 && (
         <ul className="av-setup-plain">
-          {note.items.map((item, i) => (
-            <li key={item.question_id ?? i}>
-              {item.number != null
-                ? t("setup.notes.item", { number: item.number, text: item.text ?? "" })
-                : [item.label ?? (item.label_key && hasMessage(item.label_key) ? t(item.label_key) : null), item.text].filter(Boolean).join(": ")}
-            </li>
+          {lines.map((line, i) => (
+            <li key={note.items[i]!.question_id ?? i}>{line}</li>
           ))}
         </ul>
       )}
       {note.joint && <p className="av-muted">{t("setup.notes.joint")}</p>}
+      {copied && (
+        <Notice tone="success">
+          <p>{sw("notes.copied")}</p>
+        </Notice>
+      )}
+      <div className="av-row">
+        <Button onClick={send}>{sw("notes.send")}</Button>
+        <Button variant="secondary" onClick={() => void copy()}>
+          {sw("notes.copy")}
+        </Button>
+        <Button variant="quiet" onClick={onClose}>
+          {sw("notes.close")}
+        </Button>
+      </div>
     </section>
   );
 }

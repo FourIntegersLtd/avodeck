@@ -202,7 +202,7 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           }}
         />
       ))}
-      {note && <NoteView note={note} />}
+      {note && <NoteView note={note} onClose={() => setNote(null)} />}
       {!asked.locked && (
         <AddQuestion
           open={adding}
