@@ -8,6 +8,8 @@ from typing import Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.core.contracts.email_address import EMAIL_MAX, EMAIL_PATTERN
+
 
 class DuplicatePage(BaseModel):
     page_id: uuid.UUID
@@ -262,11 +264,8 @@ class RequestDraft(BaseModel):
     opened: OpenedRequest | None = None
 
 
-_ADDRESS = r"^[^@\s,;?&]+@[^@\s,;?&]+\.[^@\s,;?&]+$"
-
-
 class RequestSent(BaseModel):
-    to: str | None = Field(default=None, max_length=320, pattern=_ADDRESS)
+    to: str | None = Field(default=None, max_length=EMAIL_MAX, pattern=EMAIL_PATTERN)
     subject: str = Field(min_length=1, max_length=500)
     body: str = Field(min_length=1, max_length=20000)
     missing_item_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)

@@ -12,7 +12,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
-from app.core.contracts import record_entries
+from app.core.contracts import fact_dates, record_entries
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
@@ -381,15 +381,8 @@ def stored_name(name: str) -> str:
 
 
 async def received_day(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date:
-    """The day the bundle was received: the latest day given on a document, or else the day it was uploaded;
-    never after today. A two-digit year is read back from it (N-005)."""
-    cur = await conn.execute(
-        "select least(current_date, max(coalesce(received_on, created_at::date))) from app.documents"
-        " where bundle_id = (select bundle_id from app.cases where id = %s)",
-        (case_id,),
-    )
-    row = await cur.fetchone()
-    return row[0] if row and row[0] else dt.date.today()
+    """The day the bundle was received, by the one shared rule (N-005)."""
+    return await fact_dates.received_day(conn, case_id)
 
 
 async def add_part(

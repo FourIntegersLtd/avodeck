@@ -10,7 +10,7 @@ import { screenPath } from "../../foundation/lib/screens";
 import { useCaseJobs, useOnCaseChange, type LiveJob } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, cx, IconTile, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, TextField, TextLink } from "../../foundation/ui";
+import { Button, cx, IconTile, LinkButton, LoadError, Loading, Notice, PageLinks, ProgressBar, SectionIcon, TextField, TextLink } from "../../foundation/ui";
 import { formatDay } from "../../foundation/i18n/dates";
 import { can, casePath, documentsOf, requestLabel, sourceWord, recordsWithoutPages } from "./data";
 import { formatNumber, languageName, pageList } from "./format";
@@ -45,6 +45,8 @@ function RetryNotice({ retry, live, locale }: { retry: Schemas["RetryProgress"] 
     </Notice>
   );
 }
+
+const noFactsPage = (page: number) => w("bundle.no_facts_page", { page });
 
 export function BundleReady() {
   const { item, pack } = useCaseFrame();
@@ -230,8 +232,8 @@ export function BundleReady() {
       {(s.no_facts?.count ?? 0) > 0 && (
         <Notice tone="warning">
           <p><strong>{wn("bundle.no_facts", s.no_facts!.count, locale)}</strong></p>
-          <PageLinks title={w("bundle.no_facts_failed")} pages={s.no_facts!.failed_pages ?? []} caseId={caseId} />
-          <PageLinks title={w("bundle.no_facts_empty")} pages={s.no_facts!.empty_pages ?? []} caseId={caseId} />
+          <PageLinks label={noFactsPage} title={w("bundle.no_facts_failed")} pages={s.no_facts!.failed_pages ?? []} caseId={caseId} />
+          <PageLinks label={noFactsPage} title={w("bundle.no_facts_empty")} pages={s.no_facts!.empty_pages ?? []} caseId={caseId} />
         </Notice>
       )}
       <div className="pl-ready">
@@ -343,20 +345,6 @@ export function BundleReady() {
         <LinkButton to={reader} arrow>{w("bundle.start")}</LinkButton>
       </div>
     </div>
-  );
-}
-
-function PageLinks({ title, pages, caseId }: { title: string; pages: number[]; caseId: string }) {
-  if (pages.length === 0) return null;
-  return (
-    <>
-      <p>{title}</p>
-      <ul className="pl-plain pl-pagelinks">
-        {pages.map((n) => (
-          <li key={n}><TextLink to={`/cases/${caseId}/read/${n}`}>{w("bundle.no_facts_page", { page: n })}</TextLink></li>
-        ))}
-      </ul>
-    </>
   );
 }
 

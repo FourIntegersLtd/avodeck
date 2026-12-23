@@ -31,7 +31,7 @@ import { formatDay } from "../../foundation/i18n/dates";
 import { casePath } from "./data";
 import { formatNumber } from "./format";
 import { TickIcon } from "./icons";
-import { mail } from "./mail";
+import { mail } from "../../foundation/lib/mail";
 import { w, wn } from "./words";
 
 // What goes in the email, and whether the more-time line is in it.
