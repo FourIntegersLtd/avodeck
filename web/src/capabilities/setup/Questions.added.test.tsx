@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { inCase, question, questions } from "./testing";
+import { casePack, inCase, question, questions } from "./testing";
 
 type Over = Parameters<typeof questions>[0];
 
@@ -108,4 +108,23 @@ test("an added question is the expert's: never 'The letter says', and its words 
   await user.type(para, "4(c)");
   await user.click(within(card).getByRole("button", { name: "Save the wording" }));
   await waitFor(() => expect(sent).toEqual({ text: "Were the results acted on in time?", para_ref: "4(c)" }));
+});
+
+test("the pack's suggestion about expertise is a question with Yes and No, not a mark the expert made", async () => {
+  asked({ questions: [question({ kind: "causation", outside_expertise: true, outside_expertise_source: "pack" })], assumptions: [] });
+  const sent: unknown[] = [];
+  server.use(
+    http.patch("/v1/cases/:caseId/questions/:id", async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(question({ version: 2 }), { headers: { etag: '"2"' } });
+    }),
+  );
+  const { user } = renderAt(`/cases/${CASE_A}/questions`);
+  const card = await screen.findByRole("article", { name: "Question 1" });
+  expect(within(card).getByText(`Is this outside your expertise as a ${casePack("launch").profession}?`)).toBeInTheDocument();
+  expect(within(card).queryByText("You marked this question as outside your expertise.")).not.toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Yes" }));
+  await waitFor(() => expect(sent).toEqual([{ outside_expertise: true }]));
+  await user.click(within(card).getByRole("button", { name: "No" }));
+  await waitFor(() => expect(sent).toEqual([{ outside_expertise: true }, { outside_expertise: false }]));
 });

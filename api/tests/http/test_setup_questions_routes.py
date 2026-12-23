@@ -734,3 +734,21 @@ async def test_the_expert_corrects_their_own_questions_words_and_paragraph(
         url(world, f"questions/{letter['id']}"), json={"para_ref": "9"}, headers={"if-match": f'"{letter["version"]}"'}
     )
     assert refused.status_code == 422, refused.status_code
+
+
+async def test_the_packs_view_of_a_kind_is_never_recorded_as_the_experts_mark(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    outside = next(q["kind"] for q in got["questions"] if q["outside_expertise"])
+    plain = next(q for q in got["questions"] if not q["outside_expertise"])
+    added = (await client.post(url(world, "questions"), json={"text": "Did delay cause harm?", "kind": outside})).json()
+    assert added["outside_expertise"] is True and added["outside_expertise_source"] == "pack"
+    path = url(world, f"questions/{plain['id']}")
+    changed = await client.patch(path, json={"kind": outside}, headers={"if-match": f'"{plain["version"]}"'})
+    assert changed.json()["outside_expertise"] is True and changed.json()["outside_expertise_source"] == "pack"
+    warnings = (await client.get(url(world, "questions"))).json()["warnings"]
+    assert "setup.questions.warning.outside_expertise" not in warnings
+    back = await client.patch(path, json={"kind": plain["kind"]}, headers={"if-match": changed.headers["etag"]})
+    assert back.json()["outside_expertise"] is False and back.json()["outside_expertise_source"] is None
