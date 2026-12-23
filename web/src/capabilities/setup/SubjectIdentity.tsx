@@ -15,7 +15,7 @@ export interface Identity {
 }
 
 /** A date of birth written the way this reader writes dates, as the example beside the box. */
-const example = (locale: string) =>
+export const dateExample = (locale: string) =>
   new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(1961, 2, 4));
 
 export function SubjectIdentity({
@@ -72,7 +72,7 @@ export function SubjectIdentity({
           />
           <TextField
             label={t("setup.subject_identity.date_of_birth")}
-            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: example(locale) })}${notes.born ? ` ${notes.born}` : ""}`}
+            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: dateExample(locale) })}${notes.born ? ` ${notes.born}` : ""}`}
             name="subject_date_of_birth"
             autoComplete="off"
             {...(errors.born ? { error: errors.born } : {})}

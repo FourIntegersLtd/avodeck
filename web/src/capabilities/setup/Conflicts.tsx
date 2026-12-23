@@ -11,6 +11,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Callout, ChoicePills, Dialog, LoadError, Loading, Notice, SectionIcon, TextLink, useBusy } from "../../foundation/ui";
 import { NoteView, TextArea } from "./shared";
+import { sw } from "./words";
 
 type Answer = { answer: "yes" | "no" | null; detail: string };
 
@@ -166,6 +167,7 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
       <section ref={questions} aria-labelledby="setup-conflict-questions" className="av-card av-stack av-setup-qs">
         <SectionIcon glyph="question" />
         <h3 id="setup-conflict-questions">{t("setup.conflicts.questions")}</h3>
+        <p className="av-muted">{sw("conflicts.answered", { done: state.questions.filter((q) => answers[q.key]?.answer).length, total: state.questions.length })}</p>
         {state.questions.map((q) => {
           const a = answers[q.key] ?? { answer: null, detail: "" };
           return (
@@ -205,7 +207,8 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
         )}
       </section>
       {state.coverage_question && (
-        <div className="av-card">
+        <div className="av-card av-stack">
+          <h3>{sw("conflicts.from_profile_title")}</h3>
           <CoverageRow question={state.coverage_question} status={state.coverage.status} />
         </div>
       )}
@@ -286,9 +289,11 @@ function CoverageRow({ question, status }: { question: string; status: Schemas["
           {question}
           <span className="av-muted av-setup-row__source">{t("setup.conflicts.from_profile")}</span>
         </p>
-        <span className="av-pill-group">
-          {answer === "yes" || answer === "no" ? [pill("yes", answer === "yes"), pill("no", answer === "no")] : pill(answer, true)}
-        </span>
+        {answer === "yes" || answer === "no" ? (
+          <span className="av-pill-group">{[pill("yes", answer === "yes"), pill("no", answer === "no")]}</span>
+        ) : (
+          <span className="av-setup-answer">{t(`setup.conflicts.coverage.${answer}`)}</span>
+        )}
       </div>
     </div>
   );

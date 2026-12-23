@@ -240,7 +240,7 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           ) : (
             <>
               <span className="av-setup-footer__hint">
-                {waitingFor(asked) ?? toConfirm(done, total)} · <TextLink to={`/cases/${caseId}/details`}>{t("setup.questions.further")}</TextLink>
+                {waitingFor(asked) ?? toConfirm(done, total)} · <TextLink to={`/cases/${caseId}/details`} state={{ at: "setup-letter" }}>{t("setup.questions.further")}</TextLink>
               </span>
               <Button arrow disabled={done < total || waitingFor(asked) !== null} onClick={() => confirmAll()}>
                 {t("setup.questions.confirm_all")}
@@ -526,6 +526,7 @@ function OutsideExpertise({
           </Button>
         </div>
       )}
+      {parts && question.outside_expertise && question.status === "confirmed" && <p className="av-setup-answer">{sw("questions.parts_only", { parts })}</p>}
       {!locked && (
         <div className="av-row">
           {parts && question.status === "suggested" && (

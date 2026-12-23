@@ -2,7 +2,7 @@
 // from the letter and saved only when the expert saves. Labels and choices come from the case's packs; the server
 // decides everything. The letter upload and the look-up for an earlier case are their own actions.
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { formatDay } from "../../foundation/i18n/dates";
 import { caseProgressChanged } from "../../foundation/lib/caseProgress";
@@ -28,7 +28,7 @@ import {
 } from "../../foundation/ui";
 import { editChanges, InstructingPeople, type PersonEdit } from "./InstructingPeople";
 import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, useRefused, withEtag, type Option } from "./shared";
-import { SubjectIdentity, type Identity } from "./SubjectIdentity";
+import { dateExample, SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
 
 const trackLabel = (key: string) => t(`setup.court_track.${key}`, {}, humanise(key));
@@ -405,7 +405,8 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         oral: "setup.oral.invalid",
       };
       const refused = fieldErrors(err, { email: "setup.details.bad_email" }, { invalid: invalid[part]! });
-      setErrors(Object.fromEntries(Object.entries(refused.fields).map(([k, v]) => [`${part}.${k}`, v])));
+      const lines = Object.entries(refused.fields).map(([k, v]) => [`${part}.${k}`, k === "date_of_birth" ? sw("details.bad_born", { date: dateExample(locale) }) : v]);
+      setErrors(Object.fromEntries(lines));
       setMessage({ tone: "error", text: refused.summary ?? errorMessage(err) });
     }
   };
@@ -445,7 +446,15 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       <Letter caseId={caseId} />
       <SamePerson caseId={caseId} jurisdiction={saved.data.jurisdiction} identifierName={typeof vocabulary.subject_identifier === "string" ? vocabulary.subject_identifier : undefined} />
       <div ref={area}>
-      <form className="av-stack" noValidate onSubmit={save}>
+      <form
+        className="av-stack"
+        noValidate
+        onSubmit={save}
+        onKeyDown={(e) => {
+          // One Enter must not save fifteen boxes at once (A-08); the buttons still work from the keyboard.
+          if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
+        }}
+      >
         <Section id="setup-read" title={sw("details.read_title")} intro={sw("details.read_intro")}>
           {reading && (
             <Notice>
@@ -459,6 +468,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
             <TextField
               label={t("setup.case.label")}
               name="label"
+              maxLength={200}
               {...bad("case.label")}
               value={form.label}
               onChange={(e) => set("label", e.target.value)}
@@ -678,6 +688,11 @@ function DetailsView({ caseId, item, pack, place }: Props) {
 }
 
 function Letter({ caseId }: { caseId: string }) {
+  // "Got a further letter?" on the questions screen lands here, not at the top of the page.
+  const at = (useLocation().state as { at?: string } | null)?.at;
+  useEffect(() => {
+    if (at === "setup-letter") document.getElementById("setup-letter")?.scrollIntoView?.();
+  }, [at]);
   const path = { params: { path: { case_id: caseId } } };
   const found = useResource(
     () => unwrap(api.GET("/v1/cases/{case_id}/instructions", { params: { ...path.params, query: { letters_only: true } } })),
