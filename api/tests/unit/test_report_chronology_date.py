@@ -61,3 +61,13 @@ def test_taking_the_date_off_never_takes_a_minus_sign_or_a_range() -> None:
     }
     for value, expected in kept.items():
         assert _without_leading_date(value, on, pack) == expected, value
+
+
+def test_a_leading_date_however_it_is_written_is_taken_off() -> None:
+    """R4-09: two-figure years, ordinals and dotted dates, read in the pack's order; another day stays."""
+    pack = packs.load_library(LAUNCH_ROOT, FIXTURE_ROOT).combine(*LAUNCH.codes)
+    on = date(2021, 3, 12)
+    for value in ("12/03/21 seen", "12.3.2021 seen", "12-03-2021 seen", "12th March 2021 seen", "12 Mar 21 seen"):
+        assert _without_leading_date(value, on, pack) == "seen", value
+    for value in ("12/03/19 seen", "03/12/2021 seen", "12/03/1921 seen"):
+        assert _without_leading_date(value, on, pack) == value, value

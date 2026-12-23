@@ -23,7 +23,6 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-import dateparser
 from psycopg import AsyncConnection
 
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
@@ -37,6 +36,7 @@ from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.instructing_parties import instructing_party_contacts, instructing_party_requests
 from app.core.contracts.reading import PageReadLog, entry_read_page_ids, page_read_log, served_page_ids
 from app.core.crypto import CaseCrypto
+from app.core.dates import read_whole_date
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
@@ -795,12 +795,9 @@ def _without_leading_date(value: str, on: date, pack: MergedPack) -> str:
     found = LEADING_DATE.match(value)
     if found is None:
         return value
-    read = dateparser.parse(
-        found[1],
-        languages=[pack.language.split("-")[0]],
-        settings={"DATE_ORDER": pack.date_order, "STRICT_PARSING": True},
-    )
-    if read is None or read.date() != on:
+    # A two-figure year counts as this entry's own year; the core reader takes four figures only.
+    written = re.sub(rf"(?<=[./\s-]){on.year % 100:02d}$", str(on.year), found[1])
+    if read_whole_date(written, pack) != on:
         return value
     rest = value[found.end() :].lstrip(_AFTER_DATE)
     dash = _DASH.match(rest)
