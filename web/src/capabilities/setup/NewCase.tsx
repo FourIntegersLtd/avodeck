@@ -8,7 +8,7 @@ import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { UploadStatus } from "../../foundation/lib/UploadControls";
 import { useUpload } from "../../foundation/lib/useUpload";
-import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
+import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, DropZone, FocusedHeader, LoadError, Loading, Notice, TextField, Updating } from "../../foundation/ui";
 import { Choice, LinkAction, uploadFiles, uploadSummary, withEtag } from "./shared";
 import { sw } from "./words";
@@ -198,19 +198,25 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
     made.current = { id: created.data.id, label: first };
     return created.data.id;
   };
+  const rename = async (id: string, label: string) => {
+    const next = await withEtag(
+      api.PATCH("/v1/cases/{case_id}", { params: { path: { case_id: id } }, body: { label }, headers: ifMatch(etag.current) }),
+    );
+    etag.current = next.etag;
+    made.current = { id, label };
+  };
   /** The case with the name as it is typed now. */
   const saveName = async (): Promise<string> => {
     const id = await ensureCase();
     if (made.current && made.current.label !== name()) {
-      const next = await withEtag(
-        api.PATCH("/v1/cases/{case_id}", {
-          params: { path: { case_id: id } },
-          body: { label: name() },
-          headers: ifMatch(etag.current),
-        }),
-      );
-      etag.current = next.etag;
-      made.current = { id, label: name() };
+      try {
+        await rename(id, name());
+      } catch (err) {
+        if (!(err instanceof ApiError && err.code === "stale")) throw err;
+        // Preparing the files moves the case on by itself: read it again and save the name once more.
+        etag.current = (await withEtag(api.GET("/v1/cases/{case_id}", { params: { path: { case_id: id } } }))).etag;
+        await rename(id, name());
+      }
     }
     return id;
   };
