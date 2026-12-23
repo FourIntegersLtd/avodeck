@@ -87,6 +87,12 @@ Copy every name from `api/.env.example` into both services (Railway "shared vari
 - `API_DB_ACQUIRE_TIMEOUT_SECONDS` (default 2), `API_DB_MAX_WAITING` (default 50), `API_DB_STATEMENT_TIMEOUT_MS` (default 5000, 0 = off): the API pool fails fast. A request that cannot get a connection in time, finds more than that many already waiting, or runs a statement past the limit gets 503 `busy` with `Retry-After: 2` (failure mode F53). The worker's pool has none of these limits.
 - `OPS_METRICS_TOKEN`: long random string. `GET /v1/internal/metrics` with `Authorization: Bearer <token>` returns the API's pool, event-loop lag and provider 429 counts, plus queue depth, oldest wait and job run times from the database (numbers only). Unset, the route answers 404. The worker logs the same snapshot every 60 seconds. Generate with `openssl rand -base64 32`; never paste it into chat.
 - `SENTRY_TRACES_SAMPLE_RATE` (default 0.05, 0 to 1): the share of requests Sentry traces. Events are still scrubbed.
+- `AI_STRICT_FLAT_NULLS` (1 or 0, default 0 = off), worker and api: only matters with `AI_PRIMARY_PROVIDER=anthropic`
+  (ADR 0036). The direct API refuses a strict tool schema with more than 16 union-typed (nullable) fields, so the
+  extraction schema is refused and every call goes without it. On, an absent value is sent and answered as an empty
+  string instead of a null union (`app/core/ai/strict.py`) and put back before any check. **Leave it off until one
+  paid live check** has shown the provider accepts the schema and extraction is no less accurate. A refusal is
+  logged by `app.ai.anthropic` as `strict schema fallback: task=... reason=...`.
 - `AI_ENTRY_COVERAGE_FLOOR` (default 0.8, more than 0 and at most 1): the share of a page's words the entries read from it must cover.
 - `AI_COST_GUARD_MULTIPLE` (default 3), `AI_EXPECTED_TOKENS_PER_PAGE` (4000), `AI_MIN_EXPECTED_PAGES` (100): the cost guard
   (F11). The worker pauses a case once its tokens pass multiple x tokens per page x max(pages, minimum pages), and the

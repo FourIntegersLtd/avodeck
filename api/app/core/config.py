@@ -592,6 +592,9 @@ class AiSettings:
     primary_provider: str = "bedrock"
     direct_models: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     anthropic_endpoint: str = ""
+    # Direct API only: send the strict schema with "" for an absent value, so it fits the union-type limit
+    # (env AI_STRICT_FLAT_NULLS, `core/ai/strict.py`). Off: the request is as before.
+    strict_flat_nulls: bool = False
 
     @property
     def cost_guard(self) -> CostGuard:
@@ -753,6 +756,7 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
         primary_provider=provider,
         direct_models=MappingProxyType(dict(ANTHROPIC_DIRECT_MODELS)) if direct else MappingProxyType({}),
         anthropic_endpoint=ANTHROPIC_ENDPOINT if direct else "",
+        strict_flat_nulls=env_bool(source, "AI_STRICT_FLAT_NULLS"),
         overflow_models=overflow,
     )
 

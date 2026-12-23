@@ -23,14 +23,35 @@ against it afterwards: that is the backstop for lengths and ranges) in which
   instead, as the root must stay an object; the kit's check afterwards covers them.
 
 Anthropic also limits strict schemas (20 strict tools, 24 optional properties, 16 union-typed properties, grammar
-size). A schema over a limit is refused with a 400; `LiveAnthropic` then sends it once without strict.
-Bedrock's Converse `toolSpec` has no strict flag, so Bedrock requests are not changed.
+size; only one tool is ever sent here). A schema over a limit is refused with a 400; `LiveAnthropic` then sends it
+once without strict. Bedrock's Converse `toolSpec` has no strict flag, so Bedrock requests are not changed.
+
+`flat_nulls` (cell setting `AI_STRICT_FLAT_NULLS`, off by default; used only for a schema over the limits) keeps
+it under the union limit: a property that may be left out or null is instead required with one plain type, and the
+empty string means "not given"; each such property carries a description saying so. No page's value is taken for
+absence:
+
+- text, dates and other strings: `""`. The page's own words are never empty, and an empty field was never stored;
+- yes/no: a string from `"true"`, `"false"`, `""`;
+- numbers: a string holding the number, or `""`;
+- closed lists of text: `""` is added to the list.
+
+- the text "null" (any case) is read as not given too, except in a closed list: the model can only write text
+  there. "none" is a value, as a page can say it.
+
+A property keeps its null union where `""` could mean something else or could not be written: a list that already
+has `""`, a string with a `format` or `pattern`, an object, a list of items, a union of two types. `from_flat`
+puts an answer back in the task's own shape: a property that was optional is left out again (also when it could
+have been null: the two mean the same), a required nullable one is `null`, and types are the schema's own.
 """
 
 from __future__ import annotations
 
 import copy
+import json
+import math
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 # Keywords strict mode refuses. `minItems` of 0 or 1 is kept (handled below).
@@ -54,13 +75,171 @@ _DROPPED = frozenset(
 _MAPS = ("properties", "$defs", "definitions", "patternProperties")
 _LISTS = ("anyOf", "allOf", "oneOf", "prefixItems")
 
+# The published limits on the strict schemas of one request
+# (https://platform.claude.com/docs/en/build-with-claude/structured-outputs, "Schema complexity limits").
+# The grammar's size has a limit too, but no published number, so it cannot be counted here.
+MAX_OPTIONAL_PARAMETERS = 24
+MAX_UNION_PARAMETERS = 16  # parameters using `anyOf` or a list of types (a nullable type is one)
 
-def strict_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+
+@dataclass(frozen=True)
+class StrictCounts:
+    union_parameters: int
+    optional_parameters: int
+
+    @property
+    def within_limits(self) -> bool:
+        return (
+            self.union_parameters <= MAX_UNION_PARAMETERS and self.optional_parameters <= MAX_OPTIONAL_PARAMETERS
+        )
+
+
+def strict_limits(schema: Mapping[str, Any]) -> StrictCounts:
+    """What `schema`, in the form it is sent, counts against the limits. Every node is counted, a list's item
+    as much as a named property, so the count is never below the provider's."""
+    union = int("anyOf" in schema or isinstance(schema.get("type"), list))
+    optional = len(set(schema.get("properties", {})) - set(schema.get("required", [])))
+    for child in _children(schema):
+        counts = strict_limits(child)
+        union += counts.union_parameters
+        optional += counts.optional_parameters
+    return StrictCounts(union, optional)
+
+
+def _children(node: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The schema nodes directly under `node` (never an `enum`'s values or a property's name)."""
+    found: list[Any] = []
+    for key in _MAPS:
+        if isinstance(node.get(key), dict):
+            found.extend(node[key].values())
+    for key in _LISTS:
+        if isinstance(node.get(key), list):
+            found.extend(node[key])
+    found.extend([node.get("items"), node.get("additionalProperties")])
+    return [child for child in found if isinstance(child, dict)]
+
+
+# Where `flat_nulls` changed a property: how to read it back. Never sent. `drop`: it was optional, so "not given"
+# leaves it out (else it is `null`). `type`: what it was before it became text; None when it kept its null union.
+# `open`: it was not a closed list, so "null" written as text can only mean not given.
+_FLAT = "x-flat"
+# Sent with each flattened property: nothing else says what "" means, and prompts say "leave it null".
+_ABSENT = "An empty string means the page does not give it."
+
+
+def strict_schema(schema: Mapping[str, Any], *, flat_nulls: bool = False) -> dict[str, Any]:
     """`schema` in strict-mode form; see the module note. The given schema is not changed."""
-    return _schema(copy.deepcopy(dict(schema)), root=True)
+    made = _schema(copy.deepcopy(dict(schema)), root=True, flat=flat_nulls)
+    return _unmarked(made) if flat_nulls else made
 
 
-def _schema(node: dict[str, Any], root: bool = False) -> dict[str, Any]:
+def from_flat(answer: Any, schema: Mapping[str, Any]) -> Any:
+    """An `answer` to `strict_schema(schema, flat_nulls=True)` in `schema`'s own shape. An answer that does not fit
+    is passed on as it is, for the check against `schema` to refuse. The given answer is not changed."""
+    marked = _schema(copy.deepcopy(dict(schema)), root=True, flat=True)
+    return _restore(answer, marked, marked)
+
+
+def _restore(value: Any, node: Mapping[str, Any], root: Mapping[str, Any]) -> Any:
+    if "$ref" in node:  # local definitions only (`#/$defs/name`), as strict mode requires
+        _, where, name = str(node["$ref"]).split("/")
+        node = root[where][name]
+    if "anyOf" in node:
+        branch = next((b for b in node["anyOf"] if b.get("type") != "null" and _fits(value, b)), None)
+        return value if branch is None else _restore(value, branch, root)
+    if isinstance(value, list) and isinstance(node.get("items"), dict):
+        return [_restore(item, node["items"], root) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out: dict[str, Any] = {}
+    for name, given in value.items():
+        sub = node.get("properties", {}).get(name)
+        mark = sub.get(_FLAT) if sub is not None else None
+        if mark is not None and (given is None or _written_absent(given, mark)):
+            if not mark["drop"]:
+                out[name] = None
+        elif sub is None:
+            out[name] = given
+        elif mark is not None and isinstance(given, str):
+            out[name] = _typed(given, mark["type"])
+        else:
+            out[name] = _restore(given, sub, root)
+    return out
+
+
+def _written_absent(given: Any, mark: Mapping[str, Any]) -> bool:
+    """Whether the text written for a flattened property means "not given". "none" is not one: a page can say it."""
+    if mark["type"] is None or not isinstance(given, str):
+        return False
+    return given == "" or (mark["open"] and given.strip().lower() == "null")
+
+
+def _fits(value: Any, branch: Mapping[str, Any]) -> bool:
+    """Whether `value` belongs to this branch: every property the branch narrows to one value has that value."""
+    if not isinstance(value, dict):
+        return True
+    return all(
+        value.get(name) == sub["enum"][0]
+        for name, sub in branch.get("properties", {}).items()
+        if len(sub.get("enum", ())) == 1
+    )
+
+
+def _typed(text: str, kind: str | None) -> Any:
+    """The text written for a yes/no or a number, as that type; anything else unchanged."""
+    if kind == "boolean":
+        return {"true": True, "false": False}.get(text, text)
+    if kind in ("integer", "number"):
+        try:
+            number = json.loads(text)
+        except (ValueError, RecursionError):
+            return text
+        wanted = (int,) if kind == "integer" else (int, float)
+        if type(number) in wanted and math.isfinite(number):
+            return number
+    return text
+
+
+def _flat(node: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
+    """`node` as one plain type that can also say "not given" with `""`, and what it was; None when it cannot."""
+    if "anyOf" in node or "const" in node or "format" in node or "pattern" in node:
+        return None
+    declared = node.get("type")
+    listed = [declared] if isinstance(declared, str) else list(declared or [])
+    kinds = [kind for kind in listed if kind != "null"]
+    values = [value for value in node.get("enum", []) if value is not None]
+    if "enum" in node and (not all(isinstance(value, str) for value in values) or "" in values):
+        return None
+    if not listed and "enum" in node:
+        return {**node, "enum": [*values, ""]}, "string"
+    if len(kinds) != 1:
+        return None
+    kind = kinds[0]
+    if kind == "string":
+        return {**node, "type": "string", **({"enum": [*values, ""]} if "enum" in node else {})}, kind
+    if "enum" in node:
+        return None
+    if kind == "boolean":
+        return {**node, "type": "string", "enum": ["true", "false", ""]}, kind
+    if kind in ("integer", "number"):
+        return {**node, "type": "string"}, kind
+    return None
+
+
+def _takes_null(node: Mapping[str, Any]) -> bool:
+    kind = node.get("type")
+    return isinstance(kind, list) and "null" in kind
+
+
+def _unmarked(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {key: _unmarked(value) for key, value in node.items() if key != _FLAT}
+    if isinstance(node, list):
+        return [_unmarked(value) for value in node]
+    return node
+
+
+def _schema(node: dict[str, Any], root: bool = False, flat: bool = False) -> dict[str, Any]:
     node = _split_conditions(node, root)
     for key in _DROPPED:
         node.pop(key, None)
@@ -68,20 +247,29 @@ def _schema(node: dict[str, Any], root: bool = False) -> dict[str, Any]:
         del node["minItems"]
     for key in _MAPS:
         if isinstance(node.get(key), dict):
-            node[key] = {name: _schema(sub) for name, sub in node[key].items() if isinstance(sub, dict)}
+            node[key] = {name: _schema(sub, flat=flat) for name, sub in node[key].items() if isinstance(sub, dict)}
     for key in _LISTS:
         if isinstance(node.get(key), list):
-            node[key] = [_schema(sub) if isinstance(sub, dict) else sub for sub in node[key]]
+            node[key] = [_schema(sub, flat=flat) if isinstance(sub, dict) else sub for sub in node[key]]
     if isinstance(node.get("items"), dict):
-        node["items"] = _schema(node["items"])
+        node["items"] = _schema(node["items"], flat=flat)
     if node.get("type") == "object" or "properties" in node:
         if not isinstance(node.get("additionalProperties"), dict):
             node["additionalProperties"] = False
         properties = node.get("properties", {})
         optional = set(properties) - set(node.get("required", []))
-        for name in optional:
-            if isinstance(properties[name], dict):
-                properties[name] = _nullable(properties[name])
+        for name, value in properties.items():
+            if not isinstance(value, dict) or not (name in optional or (flat and _takes_null(value))):
+                continue
+            made = _flat(value) if flat else None
+            if made is not None:
+                said = " ".join(filter(None, [value.get("description"), _ABSENT]))
+                mark = {"drop": name in optional, "type": made[1], "open": "enum" not in value}
+                properties[name] = {**made[0], "description": said, _FLAT: mark}
+            elif name in optional:
+                properties[name] = _nullable(value)
+                if flat:
+                    properties[name][_FLAT] = {"drop": True, "type": None}
         node["required"] = list(properties)
     return node
 
