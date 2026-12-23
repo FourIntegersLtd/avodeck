@@ -919,6 +919,22 @@ async def unhashable_pages(conn: AsyncConnection, job_id: uuid.UUID) -> set[uuid
 async def store_hashes(
     conn: AsyncConnection, page_id: uuid.UUID, picture: int, words: list[int], typed_words: int
 ) -> None:
+    """Stores the page's hashes. A page already marked compared but with no hash (it failed) took no part in that
+    comparison: it, and each later page not set aside or reviewed, is compared again, so a copy on either side of
+    it is found. The lock keeps two such pages from locking each other's rows."""
+    await conn.execute(
+        "select pg_advisory_xact_lock(hashtextextended('pipeline_hashes:' || bundle_id::text, 0))"
+        " from app.page_analysis where page_id = %s",
+        (page_id,),
+    )
+    await conn.execute(
+        "update app.page_analysis b set duplicate_checked_at = null, updated_at = now()"
+        " from app.page_analysis a join app.pages p on p.id = a.page_id, app.pages q"
+        " where a.page_id = %s and a.phash is null and a.duplicate_checked_at is not null"
+        " and b.bundle_id = a.bundle_id and q.id = b.page_id and q.bundle_page_no >= p.bundle_page_no"
+        " and b.duplicate_status is null and q.duplicate_of_page_id is null",
+        (page_id,),
+    )
     await conn.execute(
         "update app.page_analysis set phash = %s, minhash = %s, typed_words = %s, updated_at = now()"
         " where page_id = %s",
