@@ -687,3 +687,27 @@ async def test_added_question_invalid_kind_is_rejected(
     await read_letter(client, world, worker_db)
     added = await client.post(url(world, "questions"), json={"text": "Why?", "kind": "not_a_real_kind"})
     assert added.status_code == 422
+
+
+# --- N-004, N-008, N-017: questions the expert added -------------------------------------------------------
+
+
+async def test_a_letter_question_the_expert_had_typed_is_pointed_out_and_theirs_can_be_deleted(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    letter = got["questions"][0]
+    body = {"text": letter["text_verbatim"], "kind": letter["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    listed = (await client.get(url(world, "questions"))).json()["questions"]
+    assert next(q for q in listed if q["id"] == letter["id"])["same_as"] == mine["id"]
+    assert next(q for q in listed if q["id"] == mine["id"])["removable"] is True
+    path = url(world, f"questions/{mine['id']}")
+    gone = await client.delete(path, headers={"if-match": f'"{mine["version"]}"'})
+    assert gone.status_code == 204, gone.status_code
+    listed = (await client.get(url(world, "questions"))).json()["questions"]
+    assert mine["id"] not in {q["id"] for q in listed}
+    assert all(q["same_as"] is None for q in listed)
+    refused = await client.delete(url(world, f"questions/{letter['id']}"), headers={"if-match": '"1"'})
+    assert refused.status_code == 409, refused.status_code
