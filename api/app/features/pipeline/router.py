@@ -84,6 +84,7 @@ from app.features.pipeline.schemas import (
     MissingItem,
     MissingItemChange,
     MissingItems,
+    NoFacts,
     PageReplacement,
     PageShortfall,
     Processing,
@@ -425,6 +426,8 @@ async def bundle_summary(
     set_aside = [_quarantine(q) for q in held if q.status in ("confirmed", "purged")]
     unopened = [_document(d) for d in docs if d.unreadable_reason]
     failed = await record_entries.retryable_unread_pages(conn, case_id)
+    unlisted_failed, unlisted_empty = await repo.no_fact_pages(conn, case_id)
+    unlisted = sorted(unlisted_failed + unlisted_empty)
     return BundleSummary(
         pages=sum(n for _, n in sources),
         by_source=[SourceCount(source_type=k, pages=n) for k, n in sources],
@@ -451,6 +454,7 @@ async def bundle_summary(
         retry=_retry_progress(await repo.retry_progress(conn, case_id, cost_guard())),
         unread_pages=await repo.unread_page_numbers(conn, case_id),
         processing=await _processing_open(conn, case_id),
+        no_facts=NoFacts(count=len(unlisted), pages=unlisted, failed_pages=unlisted_failed, empty_pages=unlisted_empty),
     )
 
 

@@ -166,6 +166,15 @@ class RetryProgress(BaseModel):
     allowance_used_up: bool = False  # paused by the cost guard and the case is still over its allowance: no button
 
 
+class NoFacts(BaseModel):
+    """Pages that were read, or could not be, and gave no facts, for the expert to read themselves."""
+
+    count: int = 0
+    pages: list[int] = []  # all of them: `failed_pages` and `empty_pages` together
+    failed_pages: list[int] = []  # the read failed: it says nothing about what the page holds
+    empty_pages: list[int] = []  # read, and nothing found to list
+
+
 class BundleSummary(BaseModel):
     pages: int
     by_source: list[SourceCount]
@@ -193,6 +202,7 @@ class BundleSummary(BaseModel):
     retry: RetryProgress | None = None  # the latest retry run's progress, while it runs and for a while after
     unread_pages: list[int] = []  # page numbers the processing has not finished; `/process` reads them
     processing: bool = False  # a bundle or scan job is waiting, running or paused to carry on by itself
+    no_facts: NoFacts = NoFacts()
 
 
 class ProvenanceChange(BaseModel):

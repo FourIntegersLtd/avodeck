@@ -227,6 +227,13 @@ export function BundleReady() {
           )}
         </Notice>
       )}
+      {(s.no_facts?.count ?? 0) > 0 && (
+        <Notice tone="warning">
+          <p><strong>{wn("bundle.no_facts", s.no_facts!.count, locale)}</strong></p>
+          <PageLinks title={w("bundle.no_facts_failed")} pages={s.no_facts!.failed_pages ?? []} caseId={caseId} />
+          <PageLinks title={w("bundle.no_facts_empty")} pages={s.no_facts!.empty_pages ?? []} caseId={caseId} />
+        </Notice>
+      )}
       <div className="pl-ready">
         <section className="av-card pl-sources">
           <SourceBar pack={pack} bySource={s.by_source} />
@@ -336,6 +343,20 @@ export function BundleReady() {
         <LinkButton to={reader} arrow>{w("bundle.start")}</LinkButton>
       </div>
     </div>
+  );
+}
+
+function PageLinks({ title, pages, caseId }: { title: string; pages: number[]; caseId: string }) {
+  if (pages.length === 0) return null;
+  return (
+    <>
+      <p>{title}</p>
+      <ul className="pl-plain pl-pagelinks">
+        {pages.map((n) => (
+          <li key={n}><TextLink to={`/cases/${caseId}/read/${n}`}>{w("bundle.no_facts_page", { page: n })}</TextLink></li>
+        ))}
+      </ul>
+    </>
   );
 }
 

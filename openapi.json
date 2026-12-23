@@ -1217,6 +1217,15 @@
             "title": "Missing Items",
             "type": "integer"
           },
+          "no_facts": {
+            "$ref": "#/components/schemas/NoFacts",
+            "default": {
+              "count": 0,
+              "empty_pages": [],
+              "failed_pages": [],
+              "pages": []
+            }
+          },
           "pages": {
             "title": "Pages",
             "type": "integer"
@@ -11735,6 +11744,42 @@
           "term"
         ],
         "title": "NewTerm",
+        "type": "object"
+      },
+      "NoFacts": {
+        "description": "Pages that were read, or could not be, and gave no facts, for the expert to read themselves.",
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "empty_pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Empty Pages",
+            "type": "array"
+          },
+          "failed_pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Failed Pages",
+            "type": "array"
+          },
+          "pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "title": "NoFacts",
         "type": "object"
       },
       "Note": {

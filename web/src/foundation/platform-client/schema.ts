@@ -6144,6 +6144,15 @@ export interface components {
             gaps: number;
             /** Missing Items */
             missing_items: number;
+            /**
+             * @default {
+             *       "count": 0,
+             *       "empty_pages": [],
+             *       "failed_pages": [],
+             *       "pages": []
+             *     }
+             */
+            no_facts: components["schemas"]["NoFacts"];
             /** Pages */
             pages: number;
             /**
@@ -10156,6 +10165,32 @@ export interface components {
         NewTerm: {
             /** Term */
             term: string;
+        };
+        /**
+         * NoFacts
+         * @description Pages that were read, or could not be, and gave no facts, for the expert to read themselves.
+         */
+        NoFacts: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /**
+             * Empty Pages
+             * @default []
+             */
+            empty_pages: number[];
+            /**
+             * Failed Pages
+             * @default []
+             */
+            failed_pages: number[];
+            /**
+             * Pages
+             * @default []
+             */
+            pages: number[];
         };
         /** Note */
         Note: {

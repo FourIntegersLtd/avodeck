@@ -674,6 +674,25 @@ async def unread_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list
     return [int(r[0]) for r in await cur.fetchall()]
 
 
+async def no_fact_pages(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[int], list[int]]:
+    """Page numbers with no facts, as (read failed, nothing found). Pages still waiting to be read are
+    `unread_page_numbers`. A fact the expert rejected was still listed; one a re-read replaced was not."""
+    cur = await conn.execute(
+        "select p.bundle_page_no, p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
+        " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words')"
+        " from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
+        " and not exists (select 1 from app.facts f where f.page_id = p.id"
+        " and (f.status <> 'rejected' or f.withdrawn_reason is distinct from 'replaced'))"
+        " order by p.bundle_page_no",
+        (case_id,),
+    )
+    rows = await cur.fetchall()
+    return [int(n) for n, failed in rows if failed], [int(n) for n, failed in rows if not failed]
+
+
 @dataclass(frozen=True)
 class StoredWord:
     word_id: str
