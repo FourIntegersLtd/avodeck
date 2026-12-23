@@ -8,7 +8,9 @@ test("a full load shows the brand header above the loading words", async () => {
   signedIn();
   server.use(http.get("/v1/me", () => new Promise<never>(() => {})));
   renderAt("/today");
-  const banner = await screen.findByRole("banner");
-  expect(within(banner).getByText("Avodeck")).toBeInTheDocument();
+  // Deliberately not the banner landmark: with that role, every test (and screen reader) that waits for the
+  // app's banner would take this passing one instead (R5-03).
+  const head = await screen.findByTestId("loading-head");
+  expect(within(head).getByText("Avodeck")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
 });
