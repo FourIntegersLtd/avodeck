@@ -224,7 +224,9 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   const gaps = () => {
     const found: Record<string, string> = {};
     if (!form.label.trim()) found["case.label"] = sw("new_case.need_name");
-    if (showPerson && (person.name.trim() || person.firm.trim() || person.email.trim())) {
+    // A firm only the letter put there does not ask for a name: it stays a suggestion until there is one.
+    const typedPerson = ["name", "firm", "email"].some((key) => touched.current.has(key));
+    if (showPerson && (person.name.trim() || (typedPerson && (person.firm.trim() || person.email.trim())))) {
       if (!person.name.trim()) found["instructing.name"] = sw("details.need_their_name");
       if (!person.firm.trim()) found["instructing.firm"] = sw("details.need_firm");
     }
@@ -240,28 +242,10 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     return found;
   };
 
-  /** Records what the expert did with each suggestion, now that the value is saved. */
-  const decide = async () => {
-    const kept: Partial<Record<string, string>> = {
-      due_date: form.due_date,
-      party_role: form.party_role ?? "",
-      court_track: form.court_track ?? "",
-      instructing_party_name: showPerson ? person.name.trim() : "",
-      instructing_party_type: showPerson && person.name.trim() ? typeKey : "",
-    };
-    kept.instructing_party_firm = showPerson && person.name.trim() ? person.firm.trim() : "";
-    const against = [...others, ...otherSide.map((p) => p.name)];
+  /** Records what the expert did with each suggestion whose value has just been saved, and no other. */
+  const decide = async (saved: (field: string, value: string) => string) => {
     for (const s of suggestions) {
-      // Each name on the other side is its own suggestion; one the expert took out is dismissed.
-      const value =
-        // The client types do not list the newer fields yet.
-        (s.field as string) === "other_side_name"
-          ? against.some((n) => same(n, s.value))
-            ? s.value
-            : touched.current.has("others")
-              ? "removed"
-              : ""
-          : kept[s.field];
+      const value = saved(s.field, s.value);
       if (!value || sent.current.decided.has(s.id)) continue;
       await unwrap(
         api.PATCH("/v1/cases/{case_id}/prefill/{suggestion_id}", {
@@ -272,6 +256,10 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       sent.current.decided.add(s.id);
     }
   };
+  const decideFields = (values: Partial<Record<string, string>>) => decide((field) => values[field] ?? "");
+  // Each name on the other side is its own suggestion. The client types do not list this field yet.
+  const decideOtherSide = (on: string[], orElse: string) =>
+    decide((field, value) => (field !== "other_side_name" ? "" : on.some((n) => same(n, value)) ? value : orElse));
 
   const send = async (etag: string) => {
     setMessage(null);
@@ -291,6 +279,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         setSaved(next);
       }
       setStale(null);
+      await decideFields({ due_date: form.due_date, party_role: form.party_role ?? "", court_track: form.court_track ?? "" });
       part = "edit";
       if (editing) {
         const changes = editChanges(editing);
@@ -315,6 +304,11 @@ function DetailsView({ caseId, item, pack, place }: Props) {
             body: { type_key: typeKey, name: person.name.trim(), firm: person.firm.trim(), ...(email ? { email } : {}) },
           }),
         );
+        await decideFields({
+          instructing_party_name: person.name.trim(),
+          instructing_party_type: typeKey,
+          instructing_party_firm: person.firm.trim(),
+        });
         setPerson(NOBODY);
         setAdding(false);
         instructing.reload();
@@ -323,8 +317,11 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       const names = others.map((n) => n.trim()).filter(Boolean);
       for (const name of names) {
         await unwrap(api.POST("/v1/cases/{case_id}/parties", { ...path, body: { role_key: "other_side", name } }));
+        await decideOtherSide([name], "");
         setOthers((o) => o.filter((x) => x.trim() !== name));
       }
+      // A name already on the other side is accepted; one the expert took out is dismissed.
+      await decideOtherSide([...names, ...otherSide.map((p) => p.name)], touched.current.has("others") ? "removed" : "");
       if (names.length) {
         setOthers([""]);
         parties.reload();
@@ -346,8 +343,6 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         setIdentitySaved({ dob: identity.born.trim() !== "", fresh: true });
         prefill.reload(); // the name may have just started the reading of a letter
       }
-      part = "decision";
-      await decide();
       part = "oral";
       const told = JSON.stringify(oral);
       if (oral.text.trim() && told !== sent.current.oral) {
