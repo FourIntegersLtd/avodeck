@@ -2,6 +2,7 @@
 // test they apply, checks on what they wrote, autosave with a version, the two-windows prompt and versions.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { registerMessages } from "../../foundation/i18n";
 import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
@@ -334,6 +335,22 @@ test("a typed page number says how to add it, and Add the page shows that page's
   expect(screen.getByRole("button", { name: /Iron deficiency on file/ })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: M["write.opinion.all_facts"]! }));
   expect(screen.getByRole("button", { name: /Bleeding for 3 weeks/ })).toBeInTheDocument();
+});
+
+test("the words for a page come from the words list, not the code", async () => {
+  const key = "write.opinion.typed_page_words";
+  const before = M[key]!;
+  registerMessages({ [key]: "seite" });
+  try {
+    const body = "Noted (Seite 214).";
+    const issue = lintIssue({ words: "Seite 214", sentence_start: 0, sentence_end: body.length });
+    serve("launch", { workspace: workspace("launch", { opinion: opinionOut({ body, lint: [issue] }) }) });
+    renderAt(url);
+    const region = await screen.findByRole("region", { name: M["write.opinion.checks"] });
+    expect(within(region).getByText(M["write.opinion.typed_page"]!)).toBeInTheDocument();
+  } finally {
+    registerMessages({ [key]: before });
+  }
 });
 
 test("a link with a sentence lands on that sentence", async () => {
