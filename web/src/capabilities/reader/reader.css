@@ -38,7 +38,7 @@
 .rd-bar .rd-view__chip { color: var(--green-dark); background: var(--green-tint); }
 
 /* The View menu is the shared Menu (foundation/ui). */
-.av-menu .rd-keys { padding: var(--space-2); }
+.rd-keys { padding: var(--space-2) 0; }
 .rd-more__group { display: flex; flex-direction: column; gap: var(--space-2); }
 .rd-more__head { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink-soft); }
 .rd-view__group { display: inline-flex; align-items: center; gap: var(--space-2); }

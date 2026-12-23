@@ -9,7 +9,7 @@ import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, SegmentedControl, LinkButton } from "../../foundation/ui";
+import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, SegmentedControl, LinkButton, Checkbox, Dialog } from "../../foundation/ui";
 import { casePath, count, periodRange, sourceLabel } from "./data";
 import { dateFieldKey, suggestTimelineDate } from "./timelineDate";
 import { allowed, editableFields, FactCard, fieldTypes } from "./FactCard";
@@ -627,8 +627,9 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
 
   /** A tool from More tools: do it, close the panel, and keep the keyboard on the More tools button. */
   const pick = (run: () => void) => () => run();
+  /** The shortcuts have their own box: in More they sat below the fold of its sheet (N-021). */
   function openKeys() {
-    setMore(true);
+    setMore(false);
     setKeys(true);
   }
   function closeClearer() {
@@ -637,7 +638,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   }
   function closeMore() {
     setMore(false);
-    setKeys(false);
     document.getElementById("rd-more-button")?.focus();
   }
 
@@ -847,9 +847,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onOpenChange={(o) => {
         if (o) ignoreOpeningRelease();
         setMore(o);
-        if (!o) setKeys(false);
       }}
-      onCloseFocus={(e) => clearer && e.preventDefault()}
+      onCloseFocus={(e) => (clearer || keys) && e.preventDefault()}
       triggerId="rd-more-button"
       triggerClassName="av-button av-button--secondary rd-tool rd-view__more"
       noChevron
@@ -881,26 +880,30 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       <MenuSection label={w("read.more.page")}>
         <MenuRow icon={<ClipIcon />} pressed={clipping} onClick={pick(() => setClipping((on) => !on))}>{w("clips.button")}</MenuRow>
         <MenuLink icon={<NotPatientIcon />} to={`/cases/${caseId}/bundle/not-this-patient?page=${pageNo}`}>{w("read.not_patient")}</MenuLink>
-        <MenuRow icon={<KeyboardIcon />} keepOpen aria-expanded={keys} aria-controls="rd-keys" onClick={() => setKeys((o) => !o)}>{w("read.keys.heading")}</MenuRow>
-        {keys && (
-          <MenuRow icon={<KeyboardIcon />} keepOpen pressed={saveKeys} onClick={() => { setSaveKeys(!saveKeys); setKeysOn(!saveKeys); }}>{w("read.keys.switch")}</MenuRow>
-        )}
-        {keys && (
-          <div id="rd-keys" className="rd-keys" role="group" aria-label={w("read.keys.heading")}>
-            <p className="rd-hints">
-              <span><kbd>C</kbd> {w("read.keys.correct")}</span>
-              <span><kbd>N</kbd> {w("read.keys.not_right")}</span>
-              <span><kbd>→</kbd> {w("read.keys.next")}</span>
-            </p>
-            <p>{w("read.keys.more")}</p>
-          </div>
-        )}
+        {/* The button takes the keyboard back first, so closing the box returns it there. */}
+        <MenuRow icon={<KeyboardIcon />} onClick={pick(() => { document.getElementById("rd-more-button")?.focus(); openKeys(); })}>{w("read.keys.heading")}</MenuRow>
       </MenuSection>
     </Menu>
   );
 
+  const shortcuts = keys && (
+    <Dialog title={w("read.keys.heading")} onClose={() => setKeys(false)}>
+      <Checkbox label={w("read.keys.switch")} checked={saveKeys} onChange={() => { setSaveKeys(!saveKeys); setKeysOn(!saveKeys); }} />
+      <div className="rd-keys" role="group" aria-label={w("read.keys.heading")}>
+        <p className="rd-hints">
+          <span><kbd>C</kbd> {w("read.keys.correct")}</span>
+          <span><kbd>N</kbd> {w("read.keys.not_right")}</span>
+          <span><kbd>→</kbd> {w("read.keys.next")}</span>
+        </p>
+        <p>{w("read.keys.more")}</p>
+      </div>
+      <Button variant="secondary" onClick={() => setKeys(false)}>{w("read.done")}</Button>
+    </Dialog>
+  );
+
   return (
     <div className={tools.full ? "rd rd--full" : "rd"}>
+      {shortcuts}
       {page.in_period && (
         <div className="rd-banner">
           <div className="rd-banner__row">
