@@ -7,7 +7,7 @@ const WORDS = {
   // S22: the meeting of experts and its statement
   "meeting.setup_title": "Set up the {{meeting}}",
   "meeting.setup_lead": "Add the date you discussed the case and the other expert. Your positions come from your served report.",
-  "meeting.type": "What kind of meeting",
+  "meeting.type": "What kind of statement",
   "meeting.discussion_on": "Date of the discussion",
   "meeting.other_expert": "The other expert's name",
   "meeting.setup": "Set it up",
@@ -138,8 +138,8 @@ const WORDS = {
   "pack.sheet.title": "Question {{number}} · {{text}}",
   "pack.sheet.trial_page": "{{court_bundle}} p.{{page}}",
   "pack.sheet.not_in_bundle": "not yet in the {{court_bundle}}",
-  "pack.sheet.my_answer": "MY ANSWER",
-  "pack.sheet.asked": "WHAT I MAY BE ASKED",
+  "pack.sheet.my_answer": "My answer",
+  "pack.sheet.asked": "What I may be asked",
   "pack.sheet.reason": "Where you differ: {{reason}}",
   "pack.sheet.my_reply": "My reply",
   "pack.sheet.col_against": "Point against",
@@ -250,7 +250,7 @@ const WORDS = {
   "lookup.footer": "Use only where the court allows a device in the witness box. Nothing can be edited here, and nothing is sent anywhere.",
 
   // Today (screen 03)
-  "today.joint_statement_to_sign": "{{case}}: the meeting statement is waiting to be signed",
+  "today.joint_statement_to_sign": "{{case}}: your statement with the other expert is waiting to be signed",
   "today.joint_statement_to_sign_action": "Open the statement",
   "today.pages_to_confirm_one": "{{case}}: {{count}} trial page number to confirm",
   "today.pages_to_confirm_other": "{{case}}: {{count}} trial page numbers to confirm",
