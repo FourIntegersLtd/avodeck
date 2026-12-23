@@ -56,6 +56,7 @@ class PackCombination(BaseModel):
 
 class CasePack(BaseModel):
     versions: dict[str, str]
+    case_type_name: str
     timezone: str
     date_order: str
     locale: str
@@ -109,6 +110,7 @@ def case_pack(pack: MergedPack) -> CasePack:
     """The pack data a case's screens use (also exported for the web tests by `make api-client`)."""
     return CasePack(
         versions=pack.versions,
+        case_type_name=pack.case_type_name,
         timezone=pack.timezone,
         date_order=pack.date_order,
         locale=pack.locale,

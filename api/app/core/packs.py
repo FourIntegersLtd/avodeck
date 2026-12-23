@@ -486,6 +486,10 @@ class MergedPack:
         return str(self._sp["profession"])
 
     @property
+    def case_type_name(self) -> str:
+        return str(self._ct["name"])
+
+    @property
     def working_week(self) -> list[int]:
         return list(self._j["working_week"])
 

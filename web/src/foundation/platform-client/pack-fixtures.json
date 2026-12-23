@@ -1,6 +1,7 @@
 {
   "fixture": {
     "case_pack": {
+      "case_type_name": "Test case type",
       "checks": [
         {
           "action_kinds": [
@@ -577,6 +578,7 @@
   },
   "launch": {
     "case_pack": {
+      "case_type_name": "Clinical negligence, breach of duty",
       "checks": [
         {
           "action_kinds": [
