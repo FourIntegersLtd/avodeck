@@ -99,3 +99,17 @@ describe("the code box", () => {
     await waitFor(() => expect(screen.queryByText("Signing…")).toBeNull());
   });
 });
+
+// Deleting and keeping share one address: the box names what is being asked for.
+describe("the code box on how long a case is kept", () => {
+  test.each([
+    ["delete_now", "before you delete this case."],
+    ["keep_default", "before you change how long this case is kept."],
+  ] as const)("a %s call reads '%s'", async (policy, ending) => {
+    server.use(http.put("/v1/cases/:caseId/retention", () => apiError(403, "step_up_required")));
+    const keep = () => unwrap(api.PUT("/v1/cases/{case_id}/retention", { params: { path: { case_id: CASE } }, body: { policy } }));
+    const { user } = renderUi(<Caller action={keep} />);
+    await user.click(screen.getByRole("button", { name: "Sign" }));
+    expect(await screen.findByText(`For your safety, we ask for the 6-digit code from your phone again ${ending}`)).toBeInTheDocument();
+  });
+});
