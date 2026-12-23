@@ -27,7 +27,7 @@ import {
   useBusy,
 } from "../../foundation/ui";
 import { editChanges, InstructingPeople, type PersonEdit } from "./InstructingPeople";
-import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, withEtag, type Option } from "./shared";
+import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, useRefused, withEtag, type Option } from "./shared";
 import { SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
 
@@ -129,9 +129,28 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   const [identity, setIdentity] = useState<Identity>({ name: "", other_names: "", born: "" });
   const [identitySaved, setIdentitySaved] = useState<{ dob: boolean; fresh: boolean } | null>(null);
   const [oral, setOral] = useState({ text: "", on: "" });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [stale, setStale] = useState<{ data: Schemas["Case"]; etag: string } | null>(null);
+  const {
+    errors,
+    refuse: setErrors,
+    area,
+    fixed,
+  } = useRefused({
+    "case.label": form.label,
+    "case.due_date": form.due_date,
+    "instructing.name": person.name,
+    "instructing.firm": person.firm,
+    "instructing.email": person.email,
+    "edit.name": editing?.name ?? "",
+    "edit.firm": editing?.firm ?? "",
+    "edit.email": editing?.email ?? "",
+    "party.name": others[0] ?? "",
+    "identity.name": identity.name,
+    "identity.date_of_birth": identity.born,
+    "oral.text": oral.text,
+    "oral.received_on": oral.on,
+  });
   const sent = useRef({ identity: "", oral: "", decided: new Set<string>() });
   const touched = useRef(new Set<string>());
 
@@ -425,6 +444,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       </div>
       <Letter caseId={caseId} />
       <SamePerson caseId={caseId} jurisdiction={saved.data.jurisdiction} identifierName={typeof vocabulary.subject_identifier === "string" ? vocabulary.subject_identifier : undefined} />
+      <div ref={area}>
       <form className="av-stack" noValidate onSubmit={save}>
         <Section id="setup-read" title={sw("details.read_title")} intro={sw("details.read_intro")}>
           {reading && (
@@ -624,7 +644,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
             onChange={(e) => setOral((o) => ({ ...o, on: e.target.value }))}
           />
         </Section>
-        {message && (
+        {message && !(message.tone === "error" && fixed) && (
           <Notice tone={message.tone}>
             <p>{message.text}</p>
           </Notice>
@@ -638,6 +658,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           </LinkButton>
         </div>
       </form>
+      </div>
       {stale && (
         <StaleChoice
           draft={form}
@@ -742,8 +763,7 @@ function SamePerson({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const checking = useBusy();
-  const check = async (e: FormEvent) => {
-    e.preventDefault();
+  const check = async () => {
     setError(null);
     try {
       const value = identifier.trim();
@@ -763,20 +783,38 @@ function SamePerson({
       setError(errorMessage(err, { invalid: "setup.same_person.invalid" }));
     }
   };
+  const box = useRef<HTMLFormElement>(null);
+  const [empty, setEmpty] = useState(false);
   return (
     <Section
       id="setup-same-person"
       title={t("setup.same_person.title")}
       intro={t("setup.same_person.intro")}
     >
-      <form className="av-stack" onSubmit={(e) => void checking.run(() => check(e))}>
+      <form
+        ref={box}
+        className="av-stack"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!identifier.trim()) {
+            setEmpty(true);
+            box.current?.querySelector("input")?.focus();
+            return;
+          }
+          void checking.run(check);
+        }}
+      >
         <TextField
           label={identifierName ? t("setup.same_person.identifier_named", { identifier: identifierName }) : t("setup.same_person.identifier")}
           name="identifier"
           autoComplete="off"
-          required
+          {...(empty ? { error: sw("same_person.need_identifier") } : {})}
           value={identifier}
-          onChange={(e) => setIdentifier(e.target.value)}
+          onChange={(e) => {
+            setEmpty(false);
+            setIdentifier(e.target.value);
+          }}
         />
         <div>
           <Button type="submit" variant="secondary" busy={checking.busy}>

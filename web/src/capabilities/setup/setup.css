@@ -152,3 +152,8 @@
 .av-setup-progress {
   width: 100%;
 }
+
+/* A wrapper that only marks an area (for moving to a refused box); it takes no part in the layout. */
+.av-setup-contents {
+  display: contents;
+}

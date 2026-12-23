@@ -1,6 +1,6 @@
 // Parts shared by slice C's screens: choices, a labelled box, the balance of sides, a drafted note and
 // file uploads. Words come from keys or from the pack (rule 11); files go only to FastAPI (rule 4).
-import { useId, type ButtonHTMLAttributes, type ChangeEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { type ButtonHTMLAttributes, type ChangeEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useCallback, useEffect, useId, useRef, useState } from "react";
 import { hasMessage, humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { uploadInParts, type UploadOptions } from "../../foundation/lib/chunkedUpload";
@@ -306,4 +306,24 @@ export function FileButton({ label, accept, onChange, link, busy }: { label: str
       <input id={id} type="file" accept={accept} className="av-visually-hidden" disabled={busy} onChange={onChange} />
     </div>
   );
+}
+
+/**
+ * A refused save: `errors` holds each box's line until that box's value changes, focus moves to the first of
+ * them inside `area`, and `fixed` says every one has been typed over (so the line by the button can go too).
+ */
+export function useRefused(values: Record<string, string>) {
+  const [refused, setRefused] = useState<{ errors: Record<string, string>; at: Record<string, string> }>({ errors: {}, at: {} });
+  const latest = useRef(values);
+  latest.current = values;
+  const area = useRef<HTMLDivElement>(null);
+  const refuse = useCallback((errors: Record<string, string>) => setRefused({ errors, at: latest.current }), []);
+  useEffect(() => {
+    if (Object.values(refused.errors).some(Boolean)) area.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [refused]);
+  const errors: Record<string, string> = Object.fromEntries(
+    Object.entries(refused.errors).filter(([key, line]) => line && refused.at[key] === values[key]),
+  );
+  const fixed = Object.values(refused.errors).some(Boolean) && Object.keys(errors).length === 0;
+  return { errors, refuse, area, fixed };
 }

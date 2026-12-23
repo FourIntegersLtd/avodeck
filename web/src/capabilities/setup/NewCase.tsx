@@ -277,6 +277,7 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
   const prepare = () => {
     const gaps = { label: !label.trim(), records: added.records.length === 0 };
     setMissing(gaps);
+    if (gaps.label) document.querySelector<HTMLInputElement>('input[name="label"]')?.focus();
     if (gaps.label || gaps.records) return;
     void guard(async () => {
       const id = await saveName();

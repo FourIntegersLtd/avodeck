@@ -49,6 +49,7 @@ const WORDS = {
   "details.date_passed": "This date has passed. Please check it.",
   "details.their_email": "Their email address (optional)",
   "details.need_their_name": "Add their name.",
+  "same_person.need_identifier": "Type the number first.",
   "details.need_firm": "Add their firm or organisation.",
   "details.need_date": "Add the date you were told.",
   "details.need_told": "Add what you were told.",
