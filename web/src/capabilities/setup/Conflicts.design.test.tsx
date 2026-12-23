@@ -2,7 +2,7 @@
 // footer linked to the Preparing screen, and one "Confirm and continue" that saves, declares and moves on.
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import { http, json, server } from "../../test/api";
+import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { casePack, inCase, launchWords, note, type PackRun } from "./testing";
@@ -147,4 +147,25 @@ test("a match asks the expert to look, and nothing is said when no case could be
   renderAt(`/cases/${CASE_A}/conflicts`);
   await screen.findByText("Confirm and continue");
   expect(screen.queryByText(/other cases/)).toBeNull();
+});
+
+// R6-05: the warning never depends on the pack; without the pack's word it names no party.
+const WITHOUT_WORD = {
+  "still loading": () => new Promise<never>(() => {}),
+  "failed to load": () => apiError(500, "server_error"),
+  "with no word for them": () => json({ ...casePack("launch"), vocabulary: {} }),
+};
+
+test.each(Object.entries(WITHOUT_WORD))("a match is still shown when the pack is %s", async (_state, answer) => {
+  open("launch", { other_cases: { checked: 2, matches: 1, organisations: ["Northgate"] } });
+  server.use(http.get("/v1/cases/:caseId/pack", answer));
+  renderAt(`/cases/${CASE_A}/conflicts`);
+  expect(await screen.findByText("1 of your other cases is about the same person. Please look at it before you go on.")).toBeInTheDocument();
+});
+
+test.each(Object.entries(WITHOUT_WORD))("no match is still reported when the pack is %s", async (_state, answer) => {
+  open("launch");
+  server.use(http.get("/v1/cases/:caseId/pack", answer));
+  renderAt(`/cases/${CASE_A}/conflicts`);
+  expect(await screen.findByText("We've also checked 3 of your other cases, in Northgate and Your practice, for the same person: no matches.")).toBeInTheDocument();
 });
