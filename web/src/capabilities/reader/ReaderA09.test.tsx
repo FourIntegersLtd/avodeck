@@ -8,7 +8,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { CASE_ID, fact } from "./testData";
-import { mockReader } from "./testing";
+import { mockReader, openTab } from "./testing";
 import "./index";
 
 beforeEach(() => {
@@ -38,7 +38,7 @@ test.each([launchPack, fixturePack])("the page's words are one tab stop, and the
 test("a saved note can be deleted, keeping the bookmark, and saved again from the box", async () => {
   const api = mockReader(launchPack, { alreadyRead: true, notes: [{ page_no: 118, bookmarked: true, note: "Ask about this" }] });
   const { user } = renderAt(PATH);
-  await user.click(await screen.findByRole("radio", { name: "My notes" }));
+  await openTab(user, "My notes");
   await user.click(await screen.findByRole("button", { name: "Your note on this page" }));
   await user.click(screen.getByRole("button", { name: "Delete note" }));
   await waitFor(() => expect(api.noteSaves.map((s) => s.body)).toEqual([{ bookmarked: true, note: "" }]));
@@ -50,7 +50,7 @@ test("a saved note can be deleted, keeping the bookmark, and saved again from th
 test("only the pages we couldn't read are linked in the warning colour", async () => {
   mockReader(launchPack, { alreadyRead: true });
   renderAt(PATH);
-  expect(await screen.findByRole("link", { name: /couldn.t read/ })).toHaveClass("rd-hard--warn");
+  expect(await screen.findByRole("link", { name: /^\d+ pages? we couldn.t read$/ })).toHaveClass("rd-hard--warn");
   expect(screen.getByRole("link", { name: "Read by transcript" })).not.toHaveClass("rd-hard--warn");
 });
 
