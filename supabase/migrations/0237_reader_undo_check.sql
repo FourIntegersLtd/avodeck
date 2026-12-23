@@ -9,13 +9,16 @@ alter table app.fact_verifications add constraint fact_verifications_action_chec
   check (action in ('correct', 'not_right', 'edit', 'move', 'remapped', 'reset', 'undo'));
 
 -- A suggested or dismissed point is not yet (or no longer) the expert's, so it holds nothing.
+-- plpgsql, not sql: the points, opinions and citations tables are created by later (05xx, 06xx) migrations, so
+-- the names are looked up when the function runs, not when it is made.
 create function app.fact_relied_on(fact uuid) returns boolean
-  language sql
+  language plpgsql
   stable
   security definer
   set search_path = ''
 as $$
-  select exists (
+begin
+  return exists (
     select 1 from app.facts f
     where f.id = fact and app.can_access_case(f.case_id, 'fact.verify') and (
       exists (select 1 from app.opinions o where o.case_id = f.case_id
@@ -23,7 +26,8 @@ as $$
       or exists (select 1 from app.citations c where c.fact_id = f.id)
       or exists (select 1 from app.points p where p.fact_id = f.id and p.status in ('accepted', 'stale'))
       or exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = 'points'))
-  )
+  );
+end
 $$;
 revoke all on function app.fact_relied_on(uuid) from public;
 grant execute on function app.fact_relied_on(uuid) to app_api, app_worker;
