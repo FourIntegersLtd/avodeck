@@ -174,7 +174,9 @@ async def test_the_draw_is_refused_while_a_sort_is_under_way_or_failed(
     client_for: Any, admin: psycopg.Connection, seed: Seed, big: dict[str, Any], state: str
 ) -> None:
     job = seed.job(big["case"], kind=focus.SCORE_FOCUS)
-    admin.execute("update app.jobs set status = %s where id = %s", (state, job))
+    steps = {"queued": [], "running": ["running"]}.get(state, ["running", state])  # as the jobs guard allows
+    for step in steps:
+        admin.execute("update app.jobs set status = %s where id = %s", (step, job))
     client = await client_for(big["expert"])
     refused = await client.post(url(big))
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "not_ready"
