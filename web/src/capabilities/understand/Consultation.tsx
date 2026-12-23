@@ -2,7 +2,7 @@
 // come from the API (both from the case's packs); later entries are counted and folded away; entries with no
 // known arrival are shown as not known. Any day can be chosen. Each person keeps a private note, and the named
 // expert may change when something arrived, with a reason. Buttons follow what the person may do on the case.
-import { useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -29,6 +29,36 @@ function StateDot({ entry }: { entry: Entry }) {
   return <span className="av-understand-key" data-state={state} aria-hidden="true" />;
 }
 
+/** An entry's words, folded to two lines, with a button to open them only where the fold hides some. */
+function FoldedWords({ words }: { words?: string | null }) {
+  const id = useId();
+  const ref = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const read = () => setHidden(el.scrollHeight > el.clientHeight + 1);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(read);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [words, open]);
+  return (
+    <>
+      <span ref={ref} id={id} className={`av-understand-entry__summary${open ? " av-understand-entry__summary--open" : ""}`}>
+        {words}
+      </span>
+      {(hidden || open) && (
+        <button type="button" className="av-understand-entry__set-arrival" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          {w(open ? "consultation.fewer_words" : "consultation.all_words")}
+        </button>
+      )}
+    </>
+  );
+}
+
 function EntryRow({ entry, variant, onChange }: { entry: Entry; variant: EntryVariant; onChange?: (e: Entry) => void }) {
   const word = useKindWord();
   const pageGuess = usePageGuessWords();
@@ -41,8 +71,8 @@ function EntryRow({ entry, variant, onChange }: { entry: Entry; variant: EntryVa
           <strong>
             {word(entry.kind)}, {longDate(entry.event_date)}.
           </strong>{" "}
-          <span className="av-understand-entry__summary">{entry.summary}</span>
         </span>
+        <FoldedWords words={entry.summary} />
         <div className="av-understand-entry__meta">
           {variant === "known" && entry.available_at && <span className="av-muted">{w("consultation.arrived", { date: longDate(entry.available_at) })}</span>}
           {entry.availability_basis === "software_label" && <span className="av-muted">{pageGuess(entry.kind)}</span>}

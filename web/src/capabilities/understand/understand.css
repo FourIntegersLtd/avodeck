@@ -74,6 +74,7 @@
 .av-understand-entry--compact > .av-understand-key { margin-top: 0; }
 .av-understand-entry__line { display: block; min-width: 0; }
 .av-understand-entry__summary { color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.av-understand-entry__summary--open { display: block; overflow: visible; }
 .av-understand-entry__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-top: var(--space-1); }
 .av-understand-entry__set-arrival { font-weight: 700; font-size: var(--text-body); min-height: var(--button-min-height); padding: 0; border: 0; background: none; color: var(--green); cursor: pointer; text-decoration: underline; }
 .av-understand-entry__set-arrival:hover { color: var(--green-dark); }

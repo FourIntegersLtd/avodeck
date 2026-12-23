@@ -33,13 +33,14 @@ def split_by_questions(
 ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     """(matched, other): a row is set apart only when the pack's focus topics place its title in a subject that
     none of the questions is in. A title in no topic stays with the matched ones, and so does every row when there
-    is no question to compare with. Titles and question words only, matched by code; nothing is dropped."""
+    is no question, or no question in any topic, to compare with. Titles and question words only, matched by code;
+    nothing is dropped."""
     asked = {t["key"] for w in wordings for t in pack.focus_topics_for(w)}
     matched: list[Mapping[str, Any]] = []
     other: list[Mapping[str, Any]] = []
     for row in rows:
         topics = {t["key"] for t in pack.focus_topics_for(str(row.get("title") or ""))}
-        (other if wordings and topics and not topics & asked else matched).append(row)
+        (other if asked and topics and not topics & asked else matched).append(row)
     return matched, other
 
 

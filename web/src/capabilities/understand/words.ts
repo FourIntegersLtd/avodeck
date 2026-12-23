@@ -112,6 +112,8 @@ const WORDS = {
   "timeline.question_only": "Question {{n}} only",
   "timeline.question_clear": "Show every question",
   "timeline.updating": "Updating the timeline…",
+  "consultation.all_words": "Show all the words",
+  "consultation.fewer_words": "Show fewer words",
   "consultation.updating": "Updating this consultation…",
   "consultation.page_updating": "Updating the page…",
   "consultation.later_notes_updating": "Updating the later entries…",
