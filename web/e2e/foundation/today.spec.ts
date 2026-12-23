@@ -5,7 +5,7 @@ import { stubApi } from "./helpers";
 test("Today shows what needs you and passes axe with colour contrast", async ({ page }) => {
   await stubApi(page, { signedIn: true });
   await page.goto("/today");
-  await expect(page.getByText("Mrs A · 127 pages left to read")).toBeVisible();
+  await expect(page.getByText("Mrs A: 127 pages left to read")).toBeVisible();
   const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   expect(axe.violations).toEqual([]);
 });

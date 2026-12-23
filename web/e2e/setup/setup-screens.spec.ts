@@ -13,8 +13,8 @@ test("S02 Your expert profile", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Where you've practised" }).getByText("2011 – now")).toBeVisible();
   await page.getByRole("button", { name: "Match your headings to report sections" }).click();
   await expect(page.getByRole("region", { name: "Your report template" }).getByLabel("My opinion")).toBeVisible();
-  await page.getByRole("button", { name: "See your balance over the last 12 months" }).click();
-  await expect(page.getByRole("region", { name: "Your balance over the last 12 months" })).toBeVisible();
+  await page.getByRole("button", { name: "See who you acted for in the last 12 months" }).click();
+  await expect(page.getByRole("region", { name: "Who you acted for in the last 12 months" })).toBeVisible();
   await expectAccessible(page);
 });
 

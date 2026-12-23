@@ -61,7 +61,8 @@ for (const path of ROUTES) {
     await stubReader(page, PACKS[0]!.pack);
     await page.goto(path);
     await page.waitForLoadState("networkidle");
-    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    // A phone widens its layout to hold anything too wide, so measure against the screen, not innerWidth.
+    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= 390);
     expect(fits, `${path} scrolls sideways`).toBe(true);
   });
 }
@@ -83,6 +84,7 @@ test("Read full-screen scrolls to the bottom on a phone", async ({ page }) => {
 test("the timeline scrolls sideways inside its own scroller, not the page", async ({ page }) => {
   await stubUnderstand(page, UNDERSTAND_PACKS[0]!);
   await page.goto(`/cases/${CASE_A}/timeline`);
+  await page.getByRole("button", { name: "See it as a chart" }).click();
   const scroller = page.locator(".av-story-scroll").first();
   await expect(scroller).toBeVisible();
   const wide = await scroller.evaluate((el) => el.scrollWidth > el.clientWidth);

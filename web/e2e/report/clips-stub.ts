@@ -169,7 +169,7 @@ export async function stubClipsApi(page: Page): Promise<World> {
     if (path === `${c}/write-progress`) return json(route, { answered: 1, total: 1, questions: [{ question_id: Q, number: 2, short_title: "A question", points_done: true, has_opinion: true }] });
     if (path === `${c}/questions/${Q}/workspace`) {
       return json(route, {
-        question_id: Q, chips: [{ fact_id: FACT, page_id: PAGE_ID, page_no: 118, kind: "symptom", value: "Bleeding for 3 weeks", event_date: null, quote_verbatim: "bleeding" }],
+        question_id: Q, unlinked: [], chips: [{ fact_id: FACT, page_id: PAGE_ID, page_no: 118, kind: "symptom", value: "Bleeding for 3 weeks", event_date: null, quote_verbatim: "bleeding" }],
         guidance_on: null, guidance: [], checks: opinionOut().checks, not_run: [], suggested: [], can_check: true,
         points: { sides: [{ code: "a", label: "Side one", count: 1 }, { code: "b", label: "Side two", count: 1 }], differ: 0 },
         views: [{ code: "v1", label: "View one" }, { code: "v2", label: "View two" }], legal_test: "The pack's test of what a reasonable practitioner would have done.",

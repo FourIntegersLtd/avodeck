@@ -72,7 +72,7 @@ test("in Pause deletion every choice sits under the question", async ({ page }) 
   await page.goto(`/cases/${CASE_A}/close`);
   await page.getByRole("button", { name: "Pause deletion" }).click();
   const dialog = page.getByRole("dialog");
-  const legend = (await dialog.locator("legend").boundingBox())!;
-  const first = (await dialog.locator(".av-close-option").first().boundingBox())!;
+  const legend = (await dialog.locator(".av-choice__label").boundingBox())!;
+  const first = (await dialog.locator(".av-choice-card").first().boundingBox())!;
   expect(first.y).toBeGreaterThanOrEqual(legend.y + legend.height);
 });
