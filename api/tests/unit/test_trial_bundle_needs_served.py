@@ -51,6 +51,12 @@ async def test_a_court_bundle_cannot_be_reissued_before_the_report_is_served(mon
     conn: Any = _NothingServed()
     await _refused(
         routes.supersede_court_bundle(  # type: ignore[call-arg]
-            uuid.uuid4(), uuid.uuid4(), _Unread(), conn, None, _Unread(), _Unread()  # type: ignore[arg-type]
+            uuid.uuid4(),
+            uuid.uuid4(),
+            _Unread(),
+            conn,
+            None,
+            _Unread(),
+            _Unread(),  # type: ignore[arg-type]
         )
     )
