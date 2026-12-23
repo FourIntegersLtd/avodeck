@@ -64,8 +64,8 @@ test("a week with nothing due says so once", async () => {
   renderAt("/today");
   const week = await screen.findByRole("region", { name: "This week" });
   expect(week).toHaveTextContent("Nothing due this week");
-  await userEvent.click(within(week).getByRole("button", { name: "See what is due this week" }));
-  expect(await screen.findByRole("dialog", { name: "This week" })).toHaveTextContent("Nothing due this week");
+  // U-046: with nothing due there is nothing to open, so no button.
+  expect(within(week).queryByRole("button")).toBeNull();
 });
 
 test("pick up where you left off opens the case that needs you most", async () => {
