@@ -255,7 +255,7 @@ function toConfirm(done: number, total: number): string {
   return t("setup.questions.last", { count: total - done });
 }
 
-type Change = { text?: string; confirm?: boolean; kind?: string; outside_expertise?: boolean };
+type Change = { text?: string; confirm?: boolean; kind?: string; outside_expertise?: boolean; para_ref?: string };
 
 function ItemCard({
   kind,
@@ -289,6 +289,7 @@ function ItemCard({
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState(item.confirmed_text ?? item.text_verbatim);
   const [error, setError] = useState<string | null>(null);
+  const [paraRef, setParaRef] = useState(item.para_ref ?? "");
   const [removing, setRemoving] = useState(false);
   const headingId = `setup-${kind}-${item.id}`;
 
@@ -332,7 +333,9 @@ function ItemCard({
       setError(errorMessage(err, { locked: "setup.questions.locked" }));
     }
   };
-  const reworded = item.confirmed_text && item.confirmed_text !== item.text_verbatim;
+  // A question the expert added has no letter wording behind it: only the words as they stand now are theirs.
+  const own = kind === "question" && (item as QuestionItem).source === "expert";
+  const reworded = !own && item.confirmed_text && item.confirmed_text !== item.text_verbatim;
   const outside = kind === "question" && (item as QuestionItem).outside_expertise;
 
   return (
@@ -369,9 +372,9 @@ function ItemCard({
           <p className="av-setup-quote av-muted">{item.text_verbatim}</p>
         </>
       ) : (
-        <p className="av-setup-text">{item.text_verbatim}</p>
+        <p className="av-setup-text">{own ? wordsOf(item) : item.text_verbatim}</p>
       )}
-      {kind === "question" && (item as QuestionItem).source === "expert" && <p className="av-small av-muted">{t("setup.questions.you_added")}</p>}
+      {own && <p className="av-small av-muted">{t("setup.questions.you_added")}</p>}
       {item.para_ref && <p className="av-mono av-muted av-setup-ref">{t("setup.questions.from_paragraph", { ref: item.para_ref })}</p>}
       {twin && !locked && (
         <Notice tone="warning">
@@ -387,10 +390,11 @@ function ItemCard({
           className="av-stack"
           onSubmit={(e) => {
             e.preventDefault();
-            void save({ text: wording.trim() });
+            void save({ text: wording.trim(), ...(own ? { para_ref: paraRef.trim() } : {}) });
           }}
         >
           <TextArea label={sw("questions.box_label")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
+          {own && <TextField name="edit_para_ref" label={t("setup.questions.add_question_para")} placeholder="4(a)" value={paraRef} onChange={(e) => setParaRef(e.target.value)} />}
           {extra?.(save, saving.busy)}
           <div className="av-row">
             <Button type="submit" variant="secondary" busy={saving.busy} disabled={!wording.trim()}>
@@ -533,6 +537,8 @@ function AddQuestion({ open, onOpen, onClose, caseId, kinds, onAdded }: { open: 
       setError(null);
       try {
         await unwrap(api.POST("/v1/cases/{case_id}/questions", { params: { path: { case_id: caseId } }, body: { text: text.trim(), para_ref: para.trim() || null, kind } }));
+        setText("");
+        setPara("");
         onAdded();
       } catch (err) {
         setError(errorMessage(err));

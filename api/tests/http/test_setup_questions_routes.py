@@ -464,7 +464,6 @@ async def test_confirming_the_set_asks_for_suggested_links_once(
     assert queued() == 1
 
 
-
 async def test_a_supplementary_letter_reopens_the_set_and_keeps_the_questions(
     client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
 ) -> None:
@@ -723,7 +722,9 @@ async def test_the_expert_corrects_their_own_questions_words_and_paragraph(
     mine = (await client.post(url(world, "questions"), json=body)).json()
     path = url(world, f"questions/{mine['id']}")
     changed = await client.patch(
-        path, json={"text": "Was the referral made in time?", "para_ref": ""}, headers={"if-match": f'"{mine["version"]}"'}
+        path,
+        json={"text": "Was the referral made in time?", "para_ref": ""},
+        headers={"if-match": f'"{mine["version"]}"'},
     )
     assert changed.status_code == 200, changed.status_code
     out = changed.json()

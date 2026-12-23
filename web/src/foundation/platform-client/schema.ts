@@ -11821,6 +11821,11 @@ export interface components {
             kind?: string | null;
             /** Outside Expertise */
             outside_expertise?: boolean | null;
+            /**
+             * Para Ref
+             * @description Only for a question the expert added; an empty string takes it off.
+             */
+            para_ref?: string | null;
             /** Text */
             text?: string | null;
         };

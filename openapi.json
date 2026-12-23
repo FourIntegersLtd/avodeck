@@ -16425,6 +16425,20 @@
             ],
             "title": "Outside Expertise"
           },
+          "para_ref": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^$|^\\d{1,3}(\\([a-z]{1,4}\\)|\\(\\d{1,2}\\))?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a question the expert added; an empty string takes it off.",
+            "title": "Para Ref"
+          },
           "text": {
             "anyOf": [
               {

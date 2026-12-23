@@ -303,6 +303,12 @@ class QuestionUpdate(BaseModel):
     confirm: bool | None = None
     kind: str | None = Field(default=None, pattern=CODE)
     outside_expertise: bool | None = None
+    para_ref: str | None = Field(
+        default=None,
+        max_length=20,
+        pattern=r"^$|^\d{1,3}(\([a-z]{1,4}\)|\(\d{1,2}\))?$",
+        description="Only for a question the expert added; an empty string takes it off.",
+    )
 
     @model_validator(mode="after")
     def _something(self) -> QuestionUpdate:
@@ -383,7 +389,19 @@ async def update_question(
     if row["version"] != if_match:
         raise stale()
     await _refuse_if_locked(conn, case_id)
-    changes = _changes(row["status"], body.text, body.confirm)
+    own = row["source"] == "expert"
+    if body.para_ref is not None and not own:
+        raise invalid("para_ref")
+    if own and body.text is not None:  # their own words: corrected in place, there is no letter wording to keep
+        changes: dict[str, Any] = {
+            "text_verbatim": body.text,
+            "confirmed_text": None,
+            "short_title": short_title(body.text),
+        }
+    else:
+        changes = _changes(row["status"], body.text, body.confirm)
+    if body.para_ref is not None:
+        changes["para_ref"] = body.para_ref or None
     if body.kind is not None:
         pack = await _pack(request, conn, case_id)
         if body.kind not in {q["key"] for q in pack.question_types()}:
