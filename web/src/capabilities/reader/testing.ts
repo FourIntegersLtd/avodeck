@@ -271,6 +271,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       const counts = { match: 0, possible: 0, always: 0, unreadable: 0, none: 0, unsorted: 0 };
       return json({ status: "ready", focus_version: 1, counts, terms: opts.terms ?? [], entries: [], next_cursor: null });
     }),
+    http.get(`${c}/focus/searches`, () => json({ focus_version: null, searches: [] })),
     http.post(`${c}/entries/:id/read`, async ({ params, request }) => {
       api.entryReads.push({ id: String(params.id), body: (await request.json()) as { dwell_seconds: number } });
       await opts.holdEntryRead;
