@@ -3,7 +3,8 @@ set from the environment. A hosted session pooler lets only so many clients in a
 the defaults add up to less than that and the setting is documented next to the pooler's own number.
 
 Without this the worker took 20 + 10 connections, the pooler refused the 16th client with
-EMAXCONNSESSION, and jobs stopped. A page's model calls in flight follow the worker's pool, too."""
+EMAXCONNSESSION, and jobs stopped. The sort step's database work stays under the worker's pool, too; its
+model calls in flight follow the provider limit, not the pool."""
 
 from __future__ import annotations
 
