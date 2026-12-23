@@ -5,7 +5,7 @@ checks:
     explain: "The declaration must appear word for word as the court requires."
   - key: required_contents_present
     text: Your report has every part the court asks for
-    explain: "The court expects every item on the list beside your report to be covered."
+    explain: "The court expects every item on the list on this screen to be covered."
   - key: page_limit
     text: Your report is within the court's page limit, if there is one
     explain: "Your report is longer than the court allows on this track. Shorten it, or ask the court."

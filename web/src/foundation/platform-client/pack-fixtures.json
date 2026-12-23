@@ -1017,7 +1017,7 @@
           "text": "Your statement of truth is included, word for word"
         },
         {
-          "explain": "The court expects every item on the list beside your report to be covered.",
+          "explain": "The court expects every item on the list on this screen to be covered.",
           "key": "required_contents_present",
           "text": "Your report has every part the court asks for"
         },
@@ -1066,7 +1066,17 @@
           "key": "results",
           "kinds": [
             "result"
-          ]
+          ],
+          "series": {
+            "kinds": [
+              "result"
+            ],
+            "max_gap_days": 0,
+            "min_count": 2,
+            "same": [
+              "test"
+            ]
+          }
         },
         {
           "icon": "moon",

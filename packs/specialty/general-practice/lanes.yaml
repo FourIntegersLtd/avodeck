@@ -4,7 +4,7 @@
 # `icon` names one of the generic line drawings the screen has (visit, flask, moon, pill, mail, calendar).
 lanes:
   - {key: primary_care_visits, icon: visit, kinds: [consultation, phone_consultation, home_visit, examination, safety_netting, task]}
-  - {key: results, icon: flask, kinds: [result]}
+  - {key: results, icon: flask, kinds: [result], series: {kinds: [result], same: [test], max_gap_days: 0, min_count: 2}}
   - key: out_of_hours
     icon: moon
     kinds: [consultation, phone_consultation, home_visit, examination, safety_netting, task]
