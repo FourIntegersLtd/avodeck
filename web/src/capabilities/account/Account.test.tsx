@@ -30,7 +30,7 @@ test("shows email, the code, backup codes and devices, and passes axe", async ()
   const devices = await screen.findByRole("region", { name: "Where you're signed in" });
   expect(within(devices).getByText("Chrome on Windows")).toBeInTheDocument();
   expect(within(devices).getByText("This device · now")).toBeInTheDocument();
-  expect(within(devices).getByText("2 days ago")).toBeInTheDocument();
+  expect(within(devices).getByText("Last used 2 days ago")).toBeInTheDocument();
   expect(await axeViolations(container)).toEqual([]);
 });
 
@@ -196,6 +196,6 @@ test("each other session says the time shown is when it was last used (N-050)", 
   );
   renderAt("/account");
   const devices = await screen.findByRole("region", { name: "Where you're signed in" });
-  await within(devices).findByText("2 days ago");
+  await within(devices).findByText("Last used 2 days ago");
   expect(devices).toHaveTextContent("Last used 2 days ago");
 });
