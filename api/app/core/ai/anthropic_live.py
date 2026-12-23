@@ -130,13 +130,15 @@ class LiveAnthropic:
         flat = self.settings.strict_flat_nulls
         params = _params(request, strict=strict, flat_nulls=flat)
         failure: ModelCallFailure | None = None
+        if not strict:
+            _log_fallback(request, "refused_earlier")
         try:
             try:
                 # Always streamed: a large answer (max_tokens ~64k) would otherwise be refused by the SDK as
                 # too slow for one request. Only the final message is used.
                 async with self.client.messages.stream(**params) as stream:
                     reply = await stream.get_final_message()
-            except anthropic.BadRequestError as exc:
+            except anthropic.BadRequestError:
                 if not strict:
                     raise
                 # A schema over strict mode's limits is a 400 naming no content. Remember it at once (a retry after
@@ -144,11 +146,7 @@ class LiveAnthropic:
                 # stays the guard); a second 400 is raised as it is.
                 self._not_strict.add(key)
                 strict = False
-                logger.warning(
-                    "strict tool schema refused: task=%s request_id=%s; sending without strict",
-                    request.task_id or "-",
-                    _safe_id(getattr(exc, "request_id", None)) or "-",
-                )
+                _log_fallback(request, "schema_refused")
                 async with self.client.messages.stream(**_params(request, strict=False)) as stream:
                     reply = await stream.get_final_message()
         except anthropic.APIStatusError as exc:
@@ -242,6 +240,12 @@ class LiveAnthropic:
             show(stop),
             who,
         )
+
+
+def _log_fallback(request: ModelRequest, reason: str) -> None:
+    """This call goes without the strict schema. The task and a reason code, nothing else (rule 6); `ai_calls`
+    has no column for it, so the log is where it is counted."""
+    logger.warning("strict schema fallback: task=%s reason=%s", request.task_id or "-", reason)
 
 
 _OUTCOMES: dict[type[ModelCallFailure], str] = {
