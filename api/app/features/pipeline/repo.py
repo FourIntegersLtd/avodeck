@@ -1390,14 +1390,15 @@ async def sorted_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[
 # --- bundle summary --------------------------------------------------------------------------------
 
 
-async def source_counts(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[str | None, int]]:
+async def source_counts(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[str | None, int, int | None]]:
+    """Per source: its pages not set aside, and the first of their page numbers."""
     cur = await conn.execute(
-        "select source_type, count(*) from app.pages"
+        "select source_type, count(*), min(bundle_page_no) from app.pages"
         " where bundle_id = (select bundle_id from app.cases where id = %s) and not quarantined"
         " group by source_type order by count(*) desc, source_type nulls last",
         (case_id,),
     )
-    return [(r[0], int(r[1])) for r in await cur.fetchall()]
+    return [(r[0], int(r[1]), r[2]) for r in await cur.fetchall()]
 
 
 async def summary_counts(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[int, int, int, int]:

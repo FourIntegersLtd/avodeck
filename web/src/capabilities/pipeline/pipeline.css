@@ -44,6 +44,9 @@
 .av-notice + .av-notice { margin-top: var(--space-4); }
 .pl-sources { flex: 0 1 420px; padding: var(--space-6); border-radius: 20px; display: flex; align-items: center; }
 .pl-stack { width: 100%; }
+.pl-stack__hit { fill: transparent; }
+.pl-stack__link:hover .pl-stack__name, .pl-stack__link:focus-visible .pl-stack__name { text-decoration: underline; }
+.pl-stack__link:focus-visible .pl-stack__hit { stroke: var(--ink); stroke-width: 3; }
 .pl-stack__drawing { display: block; width: 100%; max-width: 420px; height: auto; }
 .pl-stack__shadow { fill: #E9ECEA; }
 .pl-stack__page { fill: var(--surface-subtle); stroke: var(--line); }

@@ -238,7 +238,7 @@ export function BundleReady() {
       )}
       <div className="pl-ready">
         <section className="av-card pl-sources">
-          <SourceBar pack={pack} bySource={s.by_source} />
+          <SourceBar pack={pack} caseId={caseId} bySource={s.by_source} />
         </section>
         <div className="pl-cards">
           <Card icon={<PageIcon />} title={w("bundle.numbered", { pages: num(s.pages), last: num(last) })}>
@@ -375,23 +375,40 @@ function Card({ icon, title, tone, action, children, below }: CardProps) {
   );
 }
 
-function SourceBar({ pack, bySource }: { pack: Schemas["CasePack"]; bySource: Schemas["BundleSummary"]["by_source"] }) {
+// `first_page_no` joins the generated type when the client is next regenerated.
+type SourceRow = Schemas["BundleSummary"]["by_source"][number] & { first_page_no?: number | null };
+
+function SourceBar({ pack, caseId, bySource }: { pack: Schemas["CasePack"]; caseId: string; bySource: SourceRow[] }) {
   const types = pack.source_types as Array<{ key: string; colour?: string }>;
   const order = (key: string) => {
     const i = types.findIndex((t) => t.key === key);
     return i < 0 ? types.length : i;
   };
-  const rows = bySource.filter((r) => r.pages > 0).map((r) => ({ key: r.source_type ?? "", pages: r.pages })).sort((a, b) => order(a.key) - order(b.key));
+  const rows = bySource.filter((r) => r.pages > 0).map((r) => ({ key: r.source_type ?? "", pages: r.pages, first: r.first_page_no })).sort((a, b) => order(a.key) - order(b.key));
   const colour = (key: string) => types.find((t) => t.key === key)?.colour ?? UNKNOWN_COLOUR;
   const label = (key: string) => (key ? (sourceWord(pack, key) ?? humanise(key)) : w("bundle.source_unknown"));
   const locale = pack.locale;
+  const format = (n: number) => formatNumber(n, locale);
+  const unit = (n: number) => wn("bundle.tile_unit", n, locale);
   return (
-    <SourceStack
-      label={w("bundle.sources")}
-      rows={rows.map((r) => ({ key: r.key, pages: r.pages, colour: colour(r.key), label: label(r.key) }))}
-      format={(n) => formatNumber(n, locale)}
-      unit={(n) => wn("bundle.tile_unit", n, locale)}
-    />
+    <>
+      <SourceStack
+        label={w("bundle.sources")}
+        rows={rows.map((r) => ({
+          key: r.key,
+          pages: r.pages,
+          colour: colour(r.key),
+          label: label(r.key),
+          open:
+            r.first == null
+              ? undefined
+              : { to: `/cases/${caseId}/read/${r.first}`, name: w("bundle.open_source", { source: label(r.key), count: format(r.pages), unit: unit(r.pages), page: format(r.first) }) },
+        }))}
+        format={format}
+        unit={unit}
+      />
+      {rows.some((r) => r.first != null) && <p className="pl-note">{w("bundle.open_source_hint")}</p>}
+    </>
   );
 }
 

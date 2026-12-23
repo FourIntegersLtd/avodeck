@@ -431,8 +431,8 @@ async def bundle_summary(
     unlisted_failed, unlisted_empty = await repo.no_fact_pages(conn, case_id)
     unlisted = sorted(unlisted_failed + unlisted_empty)
     return BundleSummary(
-        pages=sum(n for _, n in sources),
-        by_source=[SourceCount(source_type=k, pages=n) for k, n in sources],
+        pages=sum(n for _, n, _ in sources),
+        by_source=[SourceCount(source_type=k, pages=n, first_page_no=first) for k, n, first in sources],
         duplicates=copies,
         unreadable=unreadable,
         straightened=await repo.straightened_count(conn, case_id),

@@ -71,6 +71,7 @@ class MissingItemChange(BaseModel):
 class SourceCount(BaseModel):
     source_type: str | None
     pages: int
+    first_page_no: int | None = None  # where this source's stack opens the reader
 
 
 class Document(TypedDict):

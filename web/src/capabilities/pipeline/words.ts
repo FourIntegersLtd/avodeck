@@ -96,6 +96,8 @@ const WORDS = {
   "bundle.retry_left_other": "{{n}} pages still could not be read.",
   "bundle.try_again_error": "We couldn't start that just now. Please try again.",
   "bundle.sources": "Where the pages came from",
+  "bundle.open_source": "{{source}}, {{count}} {{unit}}. Open at page {{page}}",
+  "bundle.open_source_hint": "Choose a source to open its first page.",
   "bundle.source_unknown": "Not sorted yet",
   "bundle.source_pages_one": "{{n}} page",
   "bundle.source_pages_other": "{{n}} pages",
