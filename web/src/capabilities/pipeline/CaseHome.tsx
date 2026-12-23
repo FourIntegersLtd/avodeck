@@ -9,8 +9,8 @@ import { errorMessage } from "../../foundation/lib/errors";
 import { carryOnPath, screenPath, type CarryOn } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LinkButton, LoadError, Loading, ProgressBar, SectionIcon, StatusMark, stepLabel } from "../../foundation/ui";
-import { can, casePath, documentsOf, kindWord } from "./data";
+import { Button, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, StatusMark, stepLabel } from "../../foundation/ui";
+import { can, casePath, documentsOf, kindWord, recordsWithoutPages } from "./data";
 import { formatDate, formatNumber } from "./format";
 import { w, wn } from "./words";
 
@@ -65,6 +65,9 @@ export function CaseHome() {
   const toggle = (kind: string) => setShut((prev) => { const next = new Set(prev); if (!next.delete(kind)) next.add(kind); return next; });
   const reader = (page: number) => screenPath("reader", { caseId, params: { page } });
   const addPapers = can(item, "case.upload") ? screenPath("add_papers", { caseId }) : null;
+  // A case can be open with nothing numbered (every records file refused or unopenable): say so, never look finished.
+  const processing = (s as typeof s & { processing?: boolean }).processing; // until regenerated
+  const nothingRead = s.pages === 0 && !processing && recordsWithoutPages(s, pack) === "unreadable";
 
   const steps = pack.workflow_steps as Array<{ key: string; screens?: string[] }>;
   const stage = (item as { stage?: string | null }).stage;
@@ -103,6 +106,14 @@ export function CaseHome() {
             ? <LinkButton to={addPapers}>{w("home.add_first")}</LinkButton>
             : <LinkButton to={addPapers} variant="secondary">{w("home.add")}</LinkButton>)}
         </div>
+
+        {nothingRead && (
+          <Notice tone="warning">
+            <p><strong>{w("bundle.unreadable_title")}</strong></p>
+            {addPapers && <LinkButton to={addPapers}>{w("bundle.add_records")}</LinkButton>}
+            <Link className="pl-file__open" to={`/cases/${caseId}/bundle`}>{w("home.see_why")}</Link>
+          </Notice>
+        )}
 
         {groups.map((g, i) => {
           const open = !shut.has(g.kind);

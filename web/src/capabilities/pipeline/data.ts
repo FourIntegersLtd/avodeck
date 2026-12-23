@@ -6,6 +6,17 @@ import { wordFor } from "./words";
 /** The bundle's files (`media_type` and `part_of` appear once a file has been sniffed). */
 export const documentsOf = (s: Schemas["BundleSummary"]): Schemas["Document"][] => s.documents;
 
+/** Where the records files stand on a case with no numbered pages. Letters, other papers and the pack's own document
+ *  kinds are never numbered, and a file that was opened into others is judged by what came out of it. */
+export function recordsWithoutPages(s: Schemas["BundleSummary"], pack: Schemas["CasePack"]): "none" | "unreadable" | "waiting" {
+  const words = pack.vocabulary as { document_kinds?: Record<string, string> };
+  const neverNumbered = new Set(["letter", "other", ...Object.keys(words.document_kinds ?? {}).filter((k) => k !== "records")]);
+  const opened = new Set(s.documents.map((d) => d.part_of));
+  const records = s.documents.filter((d) => !neverNumbered.has(d.kind) && !opened.has(d.id));
+  if (records.length === 0) return "none";
+  return records.every((d) => d.unreadable_reason) ? "unreadable" : "waiting";
+}
+
 export const casePath = (caseId: string) => ({ params: { path: { case_id: caseId } } });
 
 export const can = (item: Schemas["Case"], action: string) => (item.allowed_actions ?? []).includes(action);

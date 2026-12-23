@@ -11,7 +11,7 @@ import { useCaseJobs, useOnCaseChange, type LiveJob } from "../../foundation/lib
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, cx, IconTile, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, TextField, TextLink } from "../../foundation/ui";
-import { can, casePath, documentsOf, requestLabel, sourceWord } from "./data";
+import { can, casePath, documentsOf, requestLabel, sourceWord, recordsWithoutPages } from "./data";
 import { formatDate, formatNumber, languageName, pageList } from "./format";
 import { AlertIcon, CopyIcon, MicIcon, OtherPersonIcon, PageIcon, SearchIcon } from "./icons";
 import { SourceStack } from "./SourceStack";
@@ -123,20 +123,20 @@ export function BundleReady() {
   );
 
   if (s.pages === 0) {
-    const nothingAdded = s.documents.length === 0;
-    const nothingReadable = !nothingAdded && unopened.length === s.documents.length;
+    const state = recordsWithoutPages(s, pack);
     const addPapers = can(item, "case.upload") ? screenPath("add_papers", { caseId }) : null;
     const addButton = addPapers && <LinkButton to={addPapers}>{w("bundle.add_records")}</LinkButton>;
-    if (nothingAdded) {
+    if (state === "none") {
       return (
         <div className="av-page av-stack">
           <h1>{w("bundle.records_title")}</h1>
           <Notice><p>{w("bundle.none_yet")}</p></Notice>
           {addButton ?? <Notice><p>{w("bundle.waiting_for_records")}</p></Notice>}
+          {unopenedCard}
         </div>
       );
     }
-    if (nothingReadable) {
+    if (state === "unreadable") {
       return (
         <div className="av-page av-stack">
           <h1>{w("bundle.unreadable_title")}</h1>

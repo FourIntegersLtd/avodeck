@@ -265,6 +265,7 @@ const WORDS = {
   "home.questions": "Questions you were asked",
   "home.copies": "Copies set aside",
   "home.unreadable": "Pages we couldn't read",
+  "home.see_why": "See why",
   "home.see_questions": "See the questions",
 
   "add.title": "Add more papers",
