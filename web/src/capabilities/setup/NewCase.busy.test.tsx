@@ -40,7 +40,7 @@ test("one Save sends who instructed you and what you were told once each, howeve
   );
   try {
     const who = within(await screen.findByRole("region", { name: "Who instructed you?" }));
-    await user.type(who.getByLabelText("Their name"), "Ms Rees");
+    await user.type(who.getByLabelText("Name of the person who instructed you"), "Ms Rees");
     await user.type(who.getByLabelText("Firm or organisation"), "Rees & Co");
     await user.type(screen.getByLabelText("What you were told"), "Concentrate on May.");
     await user.type(screen.getByLabelText("When were you told?"), "2026-10-03");

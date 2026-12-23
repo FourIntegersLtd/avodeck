@@ -40,13 +40,25 @@ export function NewMaterial() {
       throw err;
     }
   }, [caseId, document]);
+  const served = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/served", path)), [caseId], { cache: "after-serving/NewMaterial#NewMaterial:served" });
   const checking = useWaiting(() => pages.reload(), pages.data?.pages.length);
   const updating = report.loading && !!report.data;
   const registering = useWaiting(() => report.reload(), report.data?.claims.length);
   const [error, setError] = useState<string | null>(null);
 
-  if (pages.error || report.error) return <div className="av-page"><LoadError onRetry={() => { pages.reload(); report.reload(); }} /></div>;
-  if (!pages.data || report.data === undefined) return <div className="av-page"><Loading /></div>;
+  if (pages.error || report.error || served.error) return <div className="av-page"><LoadError onRetry={() => { pages.reload(); report.reload(); served.reload(); }} /></div>;
+  if (!pages.data || report.data === undefined || !served.data) return <div className="av-page"><Loading /></div>;
+  if (!served.data.version) {
+    return (
+      <div className="av-page av-after-page av-stack">
+        <div>
+          <BackLink to={`/cases/${caseId}/served`}>{w("back")}</BackLink>
+          <h2>{w("served.new")}</h2>
+        </div>
+        <Notice><p>{w("new.not_served")}</p></Notice>
+      </div>
+    );
+  }
   const list = pages.data.pages;
   const fmt = (n: number) => new Intl.NumberFormat(locale).format(n);
   const unread = list.find((p) => !p.read);

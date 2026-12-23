@@ -5,6 +5,7 @@ import { t } from "../../foundation/i18n";
 import { useBusy } from "../../foundation/lib/useBusy";
 import { api, ApiError, unwrap } from "../../foundation/platform-client";
 import { Button, ChoicePills, Notice } from "../../foundation/ui";
+import { HelpGuidance } from "./HelpGuidance";
 
 const TOPICS = ["case", "account", "billing", "other"] as const;
 type Topic = (typeof TOPICS)[number];
@@ -59,6 +60,7 @@ export function Help() {
       <h1>{t("help.title")}</h1>
       <p>{t("help.intro")}</p>
       <HelpForm />
+      <HelpGuidance />
     </div>
   );
 }

@@ -113,6 +113,7 @@ const WORDS = {
   "picker.sending": "Sending…",
   "pages.export_csv": "Download as a spreadsheet",
   "pages.export_pdf": "Print this table",
+  "pages.error.not_served": "Trial page numbers are matched to the pages your served report relies on. Serve it first.",
   "pages.error.stale": "Someone else changed this row. We've loaded the latest version.",
   "pages.error.invalid": "That page number isn't in the {{court_bundle}}.",
 
@@ -234,7 +235,7 @@ const WORDS = {
   "lookup.in_answer": "Your written answer to question {{number}}.",
   "lookup.your_position": "Your position: {{text}}",
   "lookup.nothing": "Nothing found. Try a date, other words or a page number.",
-  "lookup.none": "Nothing is saved on this computer yet. Make a copy from your trial pack while you are online.",
+  "lookup.none": "Nothing is saved on this computer yet. Make a copy from your trial pack while you are online. A copy can only be made once your report has been served.",
   "lookup.expired": "This copy has passed its end date and has been removed from this device.",
   "lookup.broken": "This copy can't be opened. Make a new one from your trial pack.",
   "lookup.revoked": "This copy has been removed or has ended, so it has been wiped from this device.",

@@ -32,7 +32,7 @@ export function versionOut(over: Partial<Schemas["VersionOut"]> = {}): Schemas["
 
 export function reportOut(run: PackRun, over: Partial<Schemas["ReportOut"]> = {}): Schemas["ReportOut"] {
   const version = versionOut();
-  const items = checklistItems(run).map((item, i) => ({ key: item.key, text: item.text ?? null, text_key: item.text_key ?? null, done: i === 0 }));
+  const items = checklistItems(run).map((item, i) => ({ key: item.key, text: item.text ?? null, text_key: item.text_key ?? null, done: i === 0, automatic: false, section: null }));
   const out = {
     checklist: { rule_ref: "ref", items, done: items.filter((i) => i.done).length, total: items.length },
     sections: sectionKeys(run).map((key, i) => ({ key, written: i === 0, generated: i !== 0 })),
@@ -103,8 +103,9 @@ export function serve(run: PackRun, opts: {
   report?: Schemas["ReportOut"] | null; settings?: Schemas["SettingsOut"]; check?: Schemas["FinalCheckOut"] | null;
   spots?: Schemas["SpotCheckOut"][]; time?: Schemas["TimeOut"]; profile?: Schemas["BillingProfile"] | null; invoices?: Schemas["InvoiceOut"][];
   servings?: Schemas["ServingOut"][]; paragraphs?: Array<{ para_no: number; section: string; text: string; question_id: string | null }>;
+  actions?: string[];
 } = {}) {
-  inCase(run, { instructing_party_type: (casePack(run).instructing_party_types[0] as { key: string }).key });
+  inCase(run, { instructing_party_type: (casePack(run).instructing_party_types[0] as { key: string }).key, allowed_actions: opts.actions ?? ["report.build", "report.sign"] });
   const sent: Sent[] = [];
   const record = async (request: Request) => {
     const text = await request.text();
@@ -120,6 +121,7 @@ export function serve(run: PackRun, opts: {
       const section = new URL(request.url).searchParams.get("section");
       return json({ version_id: V1, paragraphs: (opts.paragraphs ?? []).filter((p) => !section || p.section === section) } as never);
     }),
+    http.get("/v1/cases/:caseId/bundle/summary", () => json({ documents: [{ kind: "records" }] } as never)),
     http.get("/v1/cases/:caseId/clips", () => json({ clips: [] })), // S16 always asks for the case's clips (decision 0040)
     http.get("/v1/cases/:caseId/spot-checks", () => json({ spot_checks: opts.spots ?? [] })),
     http.get("/v1/cases/:caseId/report/versions/:v/servings", () => json({ servings: opts.servings ?? [] })),

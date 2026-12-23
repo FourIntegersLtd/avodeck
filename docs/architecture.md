@@ -258,7 +258,7 @@ One instruction: who it's for, who's involved, what was asked.
 | `conflict_answer_history` | Every conflict answer as it was given or changed, written only by a database trigger; append-only. The answers behind a declaration are the latest rows before it; a newer row means the declaration is out of date. Slice C. | case_id, question_key, answer (yes/no), detail (encrypted), answered_by, created_at, recorded_at |
 | `conflict_declarations` | Each time the expert declares conflicts (at the start, or mid-case). Append-only; the latest is current. Slice C. | case_id, outcome (none/disclosed), declared_by, created_at |
 | `case_withdrawals` | Why the expert withdrew from the case (one per case; the case moves to `withdrawn` in the same transaction). Slice C. | case_id, reason (encrypted), withdrawn_by, created_at |
-| `questions` | The questions the expert has been asked to answer, word for word from the instructions. | case_id, instruction_version_id, number, text_verbatim, short_title, source_word_ids[], para_ref, kind, outside_expertise, answer_parts[], outside_expertise_source, status, confirmed_text, seeded_issue_id |
+| `questions` | The questions the expert has been asked to answer, word for word from the instructions. | case_id, instruction_version_id, number, text_verbatim, short_title, source_word_ids[], para_ref, kind, outside_expertise, answer_parts[], outside_expertise_source, status, confirmed_text, seeded_issue_id, removed_at |
 | `assumptions` | Things the instructions tell the expert to assume. | case_id, instruction_version_id, number, text_verbatim, source_word_ids[], para_ref, status, confirmed_text |
 | `instruction_extractions` | One record per letter read by `extract_questions`: counts kept and refused, whether it reopened the set. Counts only. Slice C. | instruction_version_id, case_id, job_id, questions, assumptions, rejected, reopened, model_task, prompt_version |
 | `prefill_suggestions` | Case details T-04 suggested from the letter, each citing its words, waiting for the expert to accept or dismiss. Never applied to the case by the server. Slice C. | case_id, instruction_version_id, field, value (encrypted), word_ids[], status (suggested/accepted/dismissed), decided_by, decided_at, model_task, prompt_version |
@@ -312,7 +312,7 @@ A bundle's pages and documents belong to the bundle, not to any one case (ADR 00
 | `focus_spot_checks` | The spot check of the "not matched" pile (ADR 0039): one seeded draw of entries for each confirmed focus version, and the named expert's answer (relevant or not relevant) for each drawn entry. Ids and answers only; a draw and an answer are never changed (0231). | case_id, focus_version_id, seed, entry_ids, answers, created_by, created_at, answered_at |
 | `instructing_party_requests` | Emails asking the instructing party for missing or clearer records, and when they were sent. | case_id, items, body_text, sent_via, sent_at, message_id, follow_up_on, quarantined_page_ids |
 | `pipeline_job_retries` | How many times a person has put one failed processing job back with "Try again" (at most 5 in its life). Numbers and ids only. | job_id, retries, created_at, updated_at |
-| `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by |
+| `case_processing` | The expert's controls over reading the bundle: a request to stop at the next page, and the opt-in to read it again with a newer model. | case_id, cancel_requested_at, cancel_requested_by, reprocess_opted_at, reprocess_opted_by, request_draft (sealed; the opened, unconfirmed email of screen 08b), ready_told_at |
 
 ### 4.5 Understand
 
@@ -341,7 +341,7 @@ The expert's own reasoning and words.
 | `relevant_facts` | Checked facts the draft does not use yet that may bear on it (T-14b), until used or dismissed. | case_id, question_id, fact_id, why_relevant, status |
 | `witness_claims` | Statements in a witness statement compared with the records. | case_id, document_id, text_verbatim, word_ids[], verdict, fact_ids[], status |
 | `witness_comparisons` | Each request to compare a witness statement with the records (T-14c job). | case_id, document_id, job_id, status, claims |
-| `opinions` | The expert's own words answering each question, with citations to checked facts. | case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, updated_at, etag |
+| `opinions` | The expert's own words answering each question, with citations to checked facts. | case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, has_words, updated_at, etag |
 | `opinion_versions` | Every saved version of an opinion, so earlier wording can be seen or restored. | opinion_id, version_no, body, citation_refs, clip_refs, test_text, saved_at, saved_by |
 | `lint_issues` | Gentle warnings about wording (uncited facts, loaded words, outside expertise) and why the expert dismissed them. | case_id, opinion_id or paragraph_id, sentence_index, type, words, dismissed_reason |
 | `opinion_lint_checks` | Whether the model check ran on the saved text of an opinion, readable by everyone who may view it (so a check that could not run never shows as passed). | opinion_id, opinion_version, model_answered |
@@ -363,7 +363,7 @@ Built reports, what was frozen at signing, and who received them.
 | `report_settings` | The case's report choices: citation style and the declaration version the expert acknowledged. | case_id, citation_style, acknowledged_declaration_version |
 | `report_section_texts` | Sections the expert writes themselves (outside the opinions), sealed with the case key. | case_id, section, body, citation_refs, clip_refs, version |
 | `report_section_versions` | Every body the expert saved for a section, with who and when; never changed (audit 16, PV-12). | section_text_id, version_no, body, citation_refs, clip_refs, recorded_by, created_at |
-| `report_builds` | How each draft was built: citation style, template or fallback, page count and pack versions. | report_version_id, job_id, citation_style, template_id, template_fallback, page_count, pack_versions, clips |
+| `report_builds` | How each draft was built: citation style, template or fallback, page count, pack versions a hash of the title page, conflicts statement, added declaration lines and confirmed questions, and one of the opinions and report sections it was built from (signing refuses a draft either has moved on from). | report_version_id, job_id, citation_style, template_id, template_fallback, page_count, pack_versions, clips, front_matter_sha |
 
 ### 4.8 Money
 
@@ -517,7 +517,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/packs` | Pack combinations available in this cell (launch: gb-eaw · clin-neg-breach · general-practice) | |
 | POST | `/cases` | Create draft case (jurisdiction, case type, specialty, label, party role, instructing party type and name, due date, optional court track) | Pack versions stamped on the case |
 | GET | `/cases/{case_id}/pack` | Merged pack for this case: vocabulary, workflow steps and screens, lanes, question types, deadlines, declarations | Drives the case header and wording |
-| GET | `/cases/{case_id}/steps/progress` | One entry per pack workflow step: `done`, `total`, `percent` (null when the step has nothing to count). A step names its counts in `meters` in `workflow.yaml` (`pages_read`, `questions_confirmed`, `facts_decided`, `questions_with_opinion`, `report_stages`); read-only | Shows on each step pill in the case header |
+| GET | `/cases/{case_id}/steps/progress` | One entry per pack workflow step: `done`, `total`, `percent` (null when the step has nothing to count, and for every step while the case is still being set up) and `finished` (the only thing that earns a tick). `questions_with_opinion` is the writing slice's own count (`core/contracts/step_meters.py`); `report_stages` decides `finished` and never changes the numbers. The case's current step on Today and Your cases is the furthest step with work outstanding (`core/stage.py`). A step names its counts in `meters` in `workflow.yaml` (`pages_read`, `questions_confirmed`, `facts_decided`, `questions_with_opinion`, `report_stages`); read-only | Shows on each step pill in the case header |
 | PATCH | `/cases/{case_id}` | Update case details | |
 | POST | `/cases/{case_id}/uploads` | Start an upload `{kind, filename, size, sha256, append?}` → `upload_id`; `append` marks later records | 422 `file_empty` on size 0; the filename refuses control characters; 429 `too_many_uploads` above 20 open or finalizing uploads per person. `Idempotency-Key`: the same key replays |
 | PUT | `/uploads/{upload_id}/chunks/{n}` | Send an 8 MB chunk with `X-Chunk-SHA256` (required); FastAPI streams it to S3 | Resumable: missing chunks can be re-sent. `Content-Length` is checked before the body is read and the stream is capped (413 `chunk_too_large`). 422 `chunk_sha_missing`, 422 `chunk_corrupted` (nothing stored), 409 `upload_busy` (another part or a complete holds the lock; retry), 409 `upload_closed` |
@@ -550,6 +550,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | GET | `/cases/{case_id}/files` | The case's uploaded files with `page_count` read from the PDF page tree (no OCR; null when unknown) | `case.view_content` |
 | PATCH | `/cases/{case_id}/questions/{q_id}` | Confirm / edit wording / change kind | |
 | PATCH | `/cases/{case_id}/assumptions/{a_id}` | Confirm / edit | |
+| DELETE | `/cases/{case_id}/questions/{question_id}` | Remove a question the expert added (hidden, not erased) | Not one that was in a confirmed set (409 `conflict`) or one with an opinion or range note (409 `question_has_writing`); `If-Match` |
 | POST | `/cases/{case_id}/questions/confirm-all` | Lock the question set | Required before writing |
 | POST | `/cases/{case_id}/questions/read-again` | Queue `extract_questions` again after a failed reading (202 + job; 409 if nothing is waiting to be read or a reading is under way) | `case.upload` |
 | GET | `/cases/{case_id}/focus` | **Planned (decision 0039, flag `focus_filter`).** The issues in play, their words and the current focus version | `case.view_content` |
@@ -890,7 +891,7 @@ The rules in section 10 need these routes. Owner = the slice that builds them. A
 | POST | `/cases/{case_id}/named-expert` | Change the named expert (before serving only) | Owner/admin, 🔒; 409 after serving |
 | POST | `/cases/{case_id}/replacement` | After serving: a new case for the replacement expert, linked `replaces`, recording whether the instructing party consented to the bundle being copied (nothing is copied yet) | Owner/admin, 🔒; 409 `not_served` before serving |
 | GET | `/cases/{case_id}/named-expert/candidates` | Who may become the named expert, and whether the case was served | Owner/admin |
-| PUT | `/me/custodian` | Name a records custodian | 🔒 |
+| GET / PUT | `/me/custodian` | Whether a records custodian is set (and their name); name one | 🔒 to name |
 | GET | `/me/close` | The cases closing would delete, with their export status | |
 | POST | `/me/close` | Close account after export; served cases kept read-only | 🔒 |
 | POST | `/cases/{case_id}/support-access` | Named expert grants support 24-hour access to one case | 🔒; shown on the case |
@@ -919,6 +920,7 @@ The rules in section 10 need these routes. Owner = the slice that builds them. A
 | PATCH / DELETE | `/cases/{case_id}/parties/{party_id}` | Edit or remove before serving | |
 | GET / POST | `/cases/{case_id}/instructing-parties` | Instructing parties (two for a joint expert) | |
 | PATCH | `/cases/{case_id}/instructing-parties/{ip_id}` | Change of firm (effective date) | |
+| DELETE | `/cases/{case_id}/instructing-parties/{ip_id}` | End the instruction (history kept) | 409 if already ended |
 | GET / POST | `/cases/{case_id}/instructions` | Instruction versions: letters and oral instructions | New version after lock reopens the question set |
 | GET / POST | `/cases/{case_id}/links` | Linked cases | |
 | DELETE | `/cases/{case_id}/links/{link_id}` | Remove a link | |
@@ -996,7 +998,7 @@ The rules in section 10 need these routes. Owner = the slice that builds them. A
 | **M6** | Azure Speech real-time, language from the jurisdiction pack (en-GB at launch) + Custom Speech phrase list from the overlay pack (local drug names, abbreviations) | Azure UK South (API) | All dictation | Real-time streaming |
 | **M7** | `bge-small-en-v1.5` embeddings (33M params, CPU) + pgvector | FastAPI worker, Railway Amsterdam | Finding candidate links: events to questions, facts to drafts, notes to served documents | Batch + real-time |
 | **M8** | `bge-reranker-base` cross-encoder (CPU) | FastAPI worker, Railway Amsterdam | Re-ordering M7 candidates before M3 sees them | Real-time |
-| **M9** | Microsoft Presidio + spaCy model for the pack's language + recognisers from the jurisdiction pack (at launch: NHS number mod-11, UK postcode) + DOB and per-case name list | FastAPI worker, Railway Amsterdam | Stripping identifiers before every M3/M4/M5 call | Inline |
+| **M9** | Microsoft Presidio + spaCy model for the pack's language + recognisers from the jurisdiction pack (at launch: NHS number mod-11, UK postcode, numbered street addresses) + DOB and per-case name list | FastAPI worker, Railway Amsterdam | Stripping identifiers before every M3/M4/M5 call | Inline |
 
 Later, once confirmed as London in-region: Claude Haiku 5.5 can replace M3 for simple classification (T-13a, T-15a regex fallbacks) to cut cost.
 
@@ -1025,7 +1027,7 @@ Later, once confirmed as London in-region: Claude Haiku 5.5 can replace M3 for s
 | 02 Profile | T-02 Template mapping (optional) | M3 | Template uploaded | List of headings and styles from the .docx | `{heading, maps_to_section: intro|instructions|documents|chronology|opinion|range|summary|declarations|other}` | Expert confirms the mapping |
 | 03 Today | — | No AI | — | — | — | — |
 | 04 New case | T-DICT Dictation | M6 | Mic pressed | Audio stream | Transcript text + word timings | Expert edits; drugs and numbers highlighted; audio deleted |
-| 04 New case | T-04 Prefill from letter (optional) | M1 → M3 | Letter uploaded | LOI OCR text | `{instructing_party_name, instructing_party_type, party_role, due_date, court_track?, word_ids per field}` (allowed values from the packs) | Expert confirms each field |
+| 04 New case | T-04 Prefill from letter (optional) | M1 → M3 | Letter uploaded | LOI OCR text | `{instructing_party_name, instructing_party_firm, instructing_party_type, party_role, other_side_name, due_date, court_track?, word_ids per field}` (allowed values from the packs; the person the case is about is never asked for, and the letter is read only once their name is recorded) | Expert confirms each field |
 | 05 Conflicts | — | No AI | — | — | — | — |
 | 06 Questions | T-06 Question and assumption extraction | M1 → M3 | LOI OCR done | LOI OCR text with word IDs | `questions[{number, text_verbatim, word_ids, para_ref, type: (from the case-type pack's question types), outside_expertise: bool, reason}]`, `assumptions[{text_verbatim, word_ids}]` | Exact-substring check; expert confirms each |
 | 06 Questions | T-06b Issues in play (decision 0039, flag `focus_filter`) | M1 → M3 | In the `extract_questions` job | LOI OCR text with word IDs | `issues[{text_verbatim, word_ids, para_ref}]` | Exact-substring check by `letter.verify()`; expert confirms, edits or removes each issue |

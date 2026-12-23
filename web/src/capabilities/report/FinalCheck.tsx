@@ -2,8 +2,8 @@
 // the report when it is out of date and checks it; the score ring and what failed, each with a way to the exact
 // place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
 // spot-check behind one link; and, once nothing fails, signing.
-import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
@@ -13,7 +13,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, ProgressRing, SectionIcon, TextField } from "../../foundation/ui";
 import { longDate, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
-import { Acknowledge, AfterSigning, SignPanel } from "./SignSend";
+import { Acknowledge, AfterSigning, SignBlocked, SignPanel, type Unmet } from "./SignSend";
 import { w } from "./words";
 
 type Check = Schemas["FinalCheckOut"];
@@ -71,7 +71,8 @@ function AlertIcon() {
   );
 }
 
-export function FinalCheck() {
+/** `signing` is the sign address: the same screen, saying what still stops the report being signed. */
+export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const { caseId = "" } = useParams();
   const found = useResource(() => latest(caseId), [caseId]);
   const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#FinalCheck:report" });
@@ -96,6 +97,23 @@ export function FinalCheck() {
     }
   };
 
+  // "Check my report" on Your report arrives asking for a run, and a result older than the report is run again (N-024).
+  // The history entry then drops the request, so a reload or Back does not ask again (R4-05).
+  const location = useLocation();
+  const navigate = useNavigate();
+  const asked = (location.state as { run?: boolean } | null)?.run === true;
+  const mayBuild = useCaseFrame().item.allowed_actions.includes("report.build");
+  const ran = useRef(false);
+  const draft = report.data !== undefined && (report.data?.version?.status ?? "draft") === "draft";
+  const due = mayBuild && draft && found.data !== undefined && !!pack.data && (asked || (!!found.data && !found.data.current));
+  useEffect(() => {
+    if (!due || ran.current) return;
+    ran.current = true;
+    if (asked) navigate(location.pathname + location.search, { replace: true, state: null });
+    void run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [due]);
+
   const problem = found.error || report.error || pack.error;
   if (problem) return <div className="av-page"><LoadError onRetry={() => { found.reload(); report.reload(); pack.reload(); }} /></div>;
   if (found.data === undefined || report.data === undefined || !pack.data) return <div className="av-page"><Loading /></div>;
@@ -116,6 +134,16 @@ export function FinalCheck() {
     warned.length > 0 ? w("check.sum.warned", { count: warned.length }) : null,
   ].filter(Boolean).join(", ");
   const title = ready ? w("sign.title_ready") : failed.length > 0 ? w("check.title_result", { result: parts }) : w("check.title");
+
+  // The details and signature lines come from the profile, so their two checks are not listed twice.
+  const unmet: Unmet[] = [];
+  const reportLink = { to: `/cases/${caseId}/report`, link: w("sign.missing.report_link") };
+  if (!version) unmet.push({ key: "report", text: w("sign.missing.report"), ...reportLink });
+  else if (!check || !check.current) unmet.push({ key: "check", text: w("sign.missing.check"), ...reportLink });
+  for (const r of failed.filter((f) => f.key !== "expert_details_complete" && f.key !== "signature_ready")) {
+    const fix = r.fixes[0] ?? r.fix;
+    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: w("check.fix") });
+  }
 
   return (
     <div className="av-page rp-page rp-page--narrow">
@@ -140,6 +168,8 @@ export function FinalCheck() {
       {check && !check.current && <Notice tone="amber"><p>{w("check.out_of_date")}</p></Notice>}
       {check?.declaration_changed && <Notice tone="amber"><p>{w("check.declaration_changed")}</p></Notice>}
 
+      {signing && !ready && <SignBlocked caseId={caseId} unmet={unmet} />}
+
       {(failed.length > 0 || notRun.length > 0) && (
         <ul className="rp-fixes">
           {failed.map((r) =>
@@ -151,8 +181,9 @@ export function FinalCheck() {
           )}
           {notRun.map((r) => (
             <li key={r.key} aria-label={nameOf(r)}>
-              <Callout title={nameOf(r)} icon={<AlertIcon />}>
+              <Callout title={<Titled lead={w("check.unchecked_title")} name={nameOf(r)} />} icon={<AlertIcon />}>
                 <p>{w("check.not_run")}</p>
+                {explanation(r) && <p>{explanation(r)}</p>}
               </Callout>
             </li>
           ))}
@@ -182,16 +213,16 @@ export function FinalCheck() {
           <p className="av-muted">{w("check.warned_intro")}</p>
           <ul className="rp-fixes">
             {warned.map((r) => (
-              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
+              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} lead={w("check.warned_title")} />
             ))}
           </ul>
         </section>
       )}
-      {check && check.warnings.length > 0 && <Warnings warnings={check.warnings} />}
+      {check && check.warnings.length > 0 && <Warnings caseId={caseId} warnings={check.warnings} />}
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel caseId={caseId} version={version} declarations={declarations} onDone={report.reload} />}
+      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 
@@ -218,39 +249,76 @@ export function FinalCheck() {
 function Contents({ caseId, result, items }: { caseId: string; result: Result; items: Schemas["ReportOut"]["checklist"]["items"] }) {
   const nameOf = useResultName();
   const settings = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } } })), [caseId]);
-  const [saved, setSaved] = useState<{ addressed: string[]; version: number } | null>(null);
+  // Ticks show at once and save one at a time, each from the version the last save answered with (N-043).
+  const [wanted, setWanted] = useState<string[] | null>(null);
+  const next = useRef<string[] | null>(null);
+  const saved = useRef<Schemas["SettingsOut"] | null>(null);
+  const queue = useRef(Promise.resolve());
   const [error, setError] = useState<string | null>(null);
-  const at = saved ?? settings.data ?? null;
-  const toggle = async (key: string, on: boolean) => {
-    if (!at) return;
-    setError(null);
+  const addressed = wanted ?? settings.data?.addressed ?? null;
+  const save = async () => {
+    const at = saved.current ?? settings.data;
+    const body = next.current;
+    if (!at || !body) return;
     try {
-      const addressed = on ? [...at.addressed, key] : at.addressed.filter((k) => k !== key);
-      setSaved(await unwrap(api.PATCH("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } }, body: { addressed }, headers: ifMatch(versionTag(at.version)) })));
+      saved.current = await unwrap(api.PATCH("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } }, body: { addressed: body }, headers: ifMatch(versionTag(at.version)) }));
     } catch (err) {
+      next.current = null;
+      saved.current = null;
+      setWanted(null);
+      settings.reload();
       setError(errorMessage(err, ERRORS));
     }
   };
+  const toggle = (key: string, on: boolean) => {
+    if (!addressed) return;
+    setError(null);
+    const from = next.current ?? addressed;
+    next.current = on ? [...from, key] : from.filter((k) => k !== key);
+    setWanted(next.current);
+    queue.current = queue.current.then(save);
+  };
   return (
     <li aria-label={nameOf(result)}>
-      <Callout title={nameOf(result)} icon={<AlertIcon />}>
-        <p>{w("check.contents_intro")}</p>
+      <Callout title={<Titled lead={w("check.failed_title")} name={nameOf(result)} />} icon={<AlertIcon />}>
+        {items.some((entry) => entry.automatic && !entry.done) && (
+          <>
+            <p>{w("check.contents_missing")}</p>
+            <ul className="av-report-list">
+              {items.filter((entry) => entry.automatic && !entry.done).map((entry) => (
+                <li key={entry.key} className="av-report-item">
+                  <LinkButton variant="secondary" to={`/cases/${caseId}/report?item=${entry.section}`}>{w("check.contents_write", { part: entry.text ?? humanise(entry.key) })}</LinkButton>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {items.some((entry) => !entry.automatic) && <p>{w("check.contents_intro")}</p>}
         {error && <Notice tone="error"><p>{error}</p></Notice>}
-        {at && items.map((entry) => (
-          <Checkbox key={entry.key} label={entry.text ?? humanise(entry.key)} checked={at.addressed.includes(entry.key)} onChange={(e) => toggle(entry.key, e.target.checked)} />
+        {addressed && items.filter((entry) => !entry.automatic).map((entry) => (
+          <Checkbox key={entry.key} label={entry.text ?? humanise(entry.key)} checked={addressed.includes(entry.key)} onChange={(e) => toggle(entry.key, e.target.checked)} />
         ))}
       </Callout>
     </li>
   );
 }
 
-function Failed({ caseId, result, declarations }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"] }) {
+/** A check's name is what should be true, so its card says first that it is not (N-024). */
+function Titled({ lead, name }: { lead: string; name: string }) {
+  return (
+    <>
+      <span>{lead}</span> <span>{name}</span>
+    </>
+  );
+}
+
+function Failed({ caseId, result, declarations, lead = w("check.failed_title") }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"]; lead?: string }) {
   const nameOf = useResultName();
   const fix = result.fixes[0] ?? result.fix;
   const to = fix ? fixPath(fix, caseId) : null;
   return (
     <li aria-label={nameOf(result)}>
-      <Callout title={nameOf(result)} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
+      <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
         {explanation(result) && <p>{explanation(result)}</p>}
         {result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
         {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} declarations={declarations} />}
@@ -259,8 +327,15 @@ function Failed({ caseId, result, declarations }: { caseId: string; result: Resu
   );
 }
 
-function Warnings({ warnings }: { warnings: Schemas["Warning"][] }) {
+function Warnings({ caseId, warnings }: { caseId: string; warnings: Schemas["Warning"][] }) {
   const nameOf = useSectionName();
+  // Your report numbers paragraphs within each section, so a warning does too (A-13).
+  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/paragraphs", { params: { path: { case_id: caseId } } })), [caseId]);
+  const placed = (warning: Schemas["Warning"]) => {
+    const inSection = (found.data?.paragraphs ?? []).filter((p) => p.section === warning.section);
+    const at = inSection.findIndex((p) => p.para_no === warning.para_no);
+    return at < 0 ? warning.para_no : at + 1;
+  };
   const { pack } = useCaseFrame();
   return (
     <section className="av-card av-stack" aria-labelledby="warn-title">
@@ -273,7 +348,7 @@ function Warnings({ warnings }: { warnings: Schemas["Warning"][] }) {
           return (
             <li key={`${warning.paragraph_id}-${warning.type}-${warning.words}`} className="av-report-item">
               <p><strong>{known ? w(`check.warning.${warning.type as (typeof WARNING_TYPES)[number]}`) : kindWord(pack, warning.type)}</strong></p>
-              <p className="av-muted">{w("check.warning.where", { section: nameOf(warning.section), para: warning.para_no })}</p>
+              <p className="av-muted">{w("check.warning.where", { section: nameOf(warning.section), para: placed(warning) })}</p>
               <p className="av-report-words">{warning.words}</p>
             </li>
           );

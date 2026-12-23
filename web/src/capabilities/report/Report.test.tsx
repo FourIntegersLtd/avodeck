@@ -371,3 +371,41 @@ test("the address can name the section to open (the final check's Fix it)", asyn
   renderAt(`${url}?item=${second}`);
   expect(await screen.findByRole("heading", { name: `2. ${sectionLabel("launch", second)}` })).toBeInTheDocument();
 });
+
+test("on a case with no records, every section says to add them first (N-047)", async () => {
+  serve("launch", { report: reportOut("launch", { version: null, versions: [] }) });
+  server.use(http.get("/v1/cases/:caseId/bundle/summary", () => json({ documents: [] } as never)));
+  renderAt(url);
+  const contents = await screen.findByRole("list", { name: M["report.report.contents"]! });
+  await waitFor(() => expect(within(contents).getAllByText("Add the records first")).toHaveLength(sectionKeys("launch").length));
+  expect(within(contents).queryByText(M["report.report.section.todo"]!)).toBeNull();
+});
+
+test("Open in Word saves the file, says so, and stays on this screen (N-045)", async () => {
+  serve("launch");
+  let fetched = 0;
+  server.use(http.get("/v1/cases/:caseId/report/versions/:v/download", () => ((fetched += 1), new Response("docx-bytes"))));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("link", { name: M["report.report.open_word"]! }));
+  expect(await screen.findByText("Saved to your downloads.")).toBeInTheDocument();
+  expect(fetched).toBe(1);
+});
+
+test("paragraph numbers start at 1 in each section (A-13)", async () => {
+  const second = sectionKeys("launch")[1]!;
+  serve("launch", { paragraphs: [{ para_no: 14, section: second, text: "Fourteenth.", question_id: null }, { para_no: 15, section: second, text: "Fifteenth.", question_id: null }] });
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: sectionLabel("launch", second) }));
+  const paper = await screen.findByRole("region", { name: M["report.report.paper"]! });
+  expect(await within(paper).findByText("2.1")).toBeInTheDocument();
+  expect(within(paper).getByText("2.2")).toBeInTheDocument();
+});
+
+test("a section shows the pack's hint for it, when the pack gives one (A-13)", async () => {
+  serve("launch");
+  const pack = casePack("launch");
+  const sections = pack.report_sections.map((s, i) => (i === 0 ? { ...s, hint: "Say who you are." } : s));
+  server.use(http.get("/v1/cases/:caseId/pack", () => json({ ...pack, report_sections: sections } as never)));
+  renderAt(url);
+  expect(await screen.findByText("Say who you are.")).toBeInTheDocument();
+});

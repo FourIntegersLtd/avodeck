@@ -91,7 +91,14 @@ async def read_letter(ctx: JobContext, pack: MergedPack, document_prefix: str, w
 _LETTERS = "app.instruction_versions v join app.documents d on d.id = v.document_id where v.kind <> 'oral'"
 
 
-async def _latest_letter(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, int, str] | None:
+async def _named(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether the person the case is about is named. No letter is given to a model before that: identifier
+    stripping would have nothing of theirs to hide (rule 7). Saving the name queues the reading."""
+    cur = await conn.execute("select 1 from app.case_subject_identity where case_id = %s", (case_id,))
+    return await cur.fetchone() is not None
+
+
+async def latest_letter(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, int, str] | None:
     cur = await conn.execute(
         f"select v.id, v.version_no, d.storage_path from {_LETTERS} and v.case_id = %s"  # noqa: S608
         " order by v.version_no desc limit 1",
@@ -150,6 +157,8 @@ ISSUES_STEP = "save_focus_issues_"
 @registry.kind("extract_questions", interactive=True, changes_case=True)
 async def extract_questions(ctx: JobContext) -> None:
     async with ctx.transaction() as conn:
+        if not await _named(conn, ctx.case_id):
+            return
         letters = await unread_letters(conn, ctx.case_id)
         # a letter read for questions whose issues were never asked (a job paused or failed on them, or the letter was
         # read while focused review was off for the case and it has been switched on since)
@@ -375,6 +384,7 @@ async def _next_number(conn: AsyncConnection, table: str, case_id: uuid.UUID) ->
 
 
 _PLACEHOLDER = re.compile(r"\[[A-Z][A-Z0-9_]*_\d+\]")
+_NAME_FIELDS = ("instructing_party_name", "instructing_party_firm", "other_side_name")
 
 
 def _labels(pack: MergedPack, field: str) -> dict[str, list[str]]:
@@ -414,7 +424,7 @@ def check_suggestion(letter: Letter, pack: MergedPack, item: Mapping[str, Any]) 
     the cited words must carry the pack's word for that key (rule 11). A due date must be written out.
     """
     field, value, word_ids = str(item["field"]), str(item["value"]), [str(w) for w in item["word_ids"]]
-    if field == "instructing_party_name":
+    if field in _NAME_FIELDS:
         if _PLACEHOLDER.search(value):
             return None
         found = letter.verify(value, word_ids)
@@ -454,7 +464,7 @@ async def prefill_case(ctx: JobContext) -> None:
     kit, _ = services.ai()
     _, crypto = services.files()
     async with ctx.transaction() as conn:
-        latest = await _latest_letter(conn, ctx.case_id)
+        latest = await latest_letter(conn, ctx.case_id) if await _named(conn, ctx.case_id) else None
         if latest is None:
             return
         version_id, _, prefix = latest

@@ -382,3 +382,31 @@ async def test_century_and_line_above_dates_match_the_expected_ones(subset: Harn
         if fact["date_basis"] in ("printed_century", "line_above") and expect is not None:
             got = fact["event_date"].isoformat()
             assert got == expect, f"page {n}: a {fact['date_basis']} date differs from the expected one"
+
+
+async def test_an_older_printed_date_does_not_push_a_two_digit_year_back_a_century(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    """N-005: "21/10/24" after a latest printed date of 2023 is 2024, not 1924."""
+    opened = await _open(
+        LAUNCH,
+        None,
+        ScriptedBedrock([_answer_with(LAUNCH, [("Hb 112", None, ["p1w4", "p1w5"])])]),
+        admin=admin,
+        api_db=api_db,
+        worker_dsn=worker_dsn,
+        auth_env=auth_env,
+        seed=seed,
+        storage=storage,
+    )
+    async with opened as h:
+        await h.upload(text_pdf([["Printed 03/05/2023", "21/10/24 Hb 112"]]))
+        finished = await h.drain()
+        assert set(finished.values()) == {"done"}
+        (fact,) = facts_of(h)
+        assert fact["event_date"] == dt.date(2024, 10, 21)

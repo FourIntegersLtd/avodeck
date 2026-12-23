@@ -27,9 +27,17 @@ from app.core.auth.step_up import check_step_up
 from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
+from app.core.contracts.email_address import is_email
+from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.errors import ApiError
 from app.core.http import DbConn
-from app.features.report.checks import declaration_version, named_expert, scope_problems, standing_problems
+from app.features.report.checks import (
+    declaration_version,
+    draft_out_of_date,
+    named_expert,
+    scope_problems,
+    standing_problems,
+)
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
 from app.features.report.jobs import file_path, latest_draft
 from app.features.report.router import router
@@ -90,6 +98,17 @@ def conflict(code: str, message: str) -> ApiError:
     return ApiError(code, message, 409)
 
 
+async def require_recipient_address(conn: Any, case_id: uuid.UUID) -> None:
+    """Before an email serving: the report goes to the newest current instructing party, so refuse when there is
+    none or their email address is not one (N-038). Signing needs no address: the report may not go by email."""
+    current = await instructing_party_contacts(conn, case_id)
+    if not current or not is_email(current[-1].email):
+        raise conflict(
+            "recipient_email_invalid",
+            "There is no real email address for the person this report goes to. Add or correct it in case details.",
+        )
+
+
 async def _final_check_gate(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
     cur = await conn.execute(
         "select report_version_id, passed from app.final_check_runs where case_id = %s"
@@ -145,6 +164,11 @@ async def sign_report(
     if row is None:
         raise conflict("not_built", "Build the report first.")
     await _final_check_gate(conn, case_id, version_id)
+    stale = await draft_out_of_date(conn, case_id, pack, crypto, version_id)
+    if stale == "writing":
+        raise conflict("final_check_needed", "Your writing has changed since the final check. Check my report again.")
+    if stale == "details":
+        raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and

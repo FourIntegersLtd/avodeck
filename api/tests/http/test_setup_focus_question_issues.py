@@ -415,3 +415,24 @@ async def test_no_question_or_issue_text_reaches_a_log(
     printed = "\n".join(r.getMessage() for r in caplog.records)
     assert PARTY not in printed
     assert not any(q["text_verbatim"][:30] in printed for q in got["questions"])
+
+
+async def test_deleting_the_experts_question_removes_the_issue_it_gave(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    body = {"text": "Was the safety netting advice enough?", "kind": got["questions"][0]["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    mine = await confirm(client, world, mine)
+    assert rows(admin, world)[-1][1:4] == (body["text"], "expert", "confirmed")
+    before = rows(admin, world)[:-1]
+    gone = await client.delete(url(world, f"questions/{mine['id']}"), headers={"if-match": f'"{mine["version"]}"'})
+    assert gone.status_code == 204, gone.status_code
+    assert rows(admin, world)[-1][1:4] == (body["text"], "expert", "removed")
+    assert rows(admin, world)[:-1] == before

@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from app.core.packs import MergedPack
 from app.features.understand import repo, services
-from app.features.understand.lanes import arrange
+from app.features.understand.lanes import arrange_for
 from app.features.understand.timeline_models import Overview, OverviewLane, Pin, Range
 
 
@@ -55,7 +55,7 @@ async def build(
     ]
     links = await repo.linked_questions(conn, case_id)
     flagged = await repo.flagged_facts(conn, case_id)
-    placed, _ = arrange(facts, pack.lanes(), kind=lambda f: f.kind, fields=lambda f: f.fields)
+    placed, _ = arrange_for(pack, facts)
     days = [f.event_date for f in facts if f.event_date is not None]
     if not days:
         return Overview(

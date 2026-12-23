@@ -1,10 +1,10 @@
 sections:
-  - {key: introduction, label: Zz opening}
-  - {key: findings, label: Zz findings}
-  - {key: opinion, label: Zz view}
-  - {key: declarations, label: Zz closing words}
+  - {key: introduction, label: Zz opening, hint: "Zz say who you are."}
+  - {key: findings, label: Zz findings, hint: "Zz say what was found."}
+  - {key: opinion, label: Zz view, hint: "Zz give the view."}
+  - {key: declarations, label: Zz closing words, hint: "Zz sign off."}
 appendices:
-  - {key: methodology, label: Zz method}
+  - {key: methodology, label: Zz method, hint: "Zz say how."}
 opinion_per: question
 uses_points_against: false
 uses_as_clinician_saw_it: false

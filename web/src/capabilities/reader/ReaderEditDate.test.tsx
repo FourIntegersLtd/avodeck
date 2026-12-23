@@ -31,6 +31,15 @@ test("the edit form shows Date on timeline prefilled from the printed date", asy
   expect(within(c).getByLabelText("Date on timeline")).toHaveValue("1993-12-31");
 });
 
+test("a two-digit year is read back from the day the papers were received, not from today (R2-09)", async () => {
+  const printed = fact(1, { event_date: null, fields: { date: "31.12.24" }, value: "31.12.24 -Pitt Pill check" });
+  mockReader(launchPack, { alreadyRead: true, facts: [printed], receivedDay: "2024-06-01" });
+  const { user } = renderAt(PATH);
+  const c = await screen.findByRole("article", { name: /Pitt Pill/ });
+  await user.click(within(c).getByRole("button", { name: "Change a detail" }));
+  expect(within(c).getByLabelText("Date on timeline")).toHaveValue("1924-12-31");
+});
+
 test("the date as written is not a second box: the calendar is the only date", async () => {
   const { c } = await openEdit();
   expect(within(c).queryByLabelText("Date")).toBeNull();

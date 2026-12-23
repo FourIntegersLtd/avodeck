@@ -176,3 +176,13 @@ def test_the_worker_cannot_create_a_replacement(admin: psycopg.Connection) -> No
         " 'execute')"
     ).fetchone()
     assert row == (False,)
+
+
+async def test_a_replacement_case_keeps_the_court_number(
+    api_db: Database, admin: psycopg.Connection, agency: Agency
+) -> None:
+    """R5-05: it is the same claim before the same court."""
+    admin.execute("update app.cases set court_number = 'ZZ-12/7' where id = %s", (agency.served,))
+    made = await replace(api_db, agency.owner, agency.served, agency.dr_m)
+    row = admin.execute("select court_number from app.cases where id = %s", (made.case_id,)).fetchone()
+    assert row == ("ZZ-12/7",)

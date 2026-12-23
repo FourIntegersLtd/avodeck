@@ -242,6 +242,20 @@ async def test_counts_include_undated_facts(client_for: ClientFor, seed: Seed) -
     assert str(undated) in ids or str(undated) in {e["fact_id"] for e in resp.json()["unplaced"]}
 
 
+async def test_an_undated_entry_is_not_named_by_a_date_that_does_not_read(client_for: ClientFor, seed: Seed) -> None:
+    case = Case(seed)
+    kind = _plain_lanes(case.pack)[0]["kinds"][0]
+    words = {"1/7/9% 02:10": None, "03/04/2021": "03/04/2021"}
+    ids = {}
+    for said in words:
+        ids[said] = str(case.fact(kind, None))
+        case.admin.execute("update app.facts set value = %s where id = %s", (said, ids[said]))
+    body = (await (await client_for(case.expert)).get(f"/v1/cases/{case.id}/timeline")).json()
+    got = {e["fact_id"]: e["summary"] for lane in body["lanes"] for e in lane["events"]}
+    got.update({e["fact_id"]: e["summary"] for e in body["unplaced"]})
+    assert {said: got[ids[said]] for said in words} == words
+
+
 async def test_an_event_carries_its_date_basis_and_first_word_order(client_for: ClientFor, seed: Seed) -> None:
     case = Case(seed)
     kind = _plain_lanes(case.pack)[0]["kinds"][0]

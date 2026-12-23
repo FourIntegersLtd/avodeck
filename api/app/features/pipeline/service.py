@@ -54,7 +54,7 @@ from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
 from app.core.config import ConfigError, document_limits, sandbox_settings
-from app.core.contracts.fact_dates import case_anchor, latest_printed_date
+from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES, transcription_purpose
@@ -1035,7 +1035,6 @@ async def _ask(
 class _LoadedPage:
     stored: list[Any]
     size: tuple[float, float] | None
-    latest: Any
     texts: dict[str, str]
     ordered: list[tuple[str, str]]
     struck: set[str]
@@ -1044,27 +1043,18 @@ class _LoadedPage:
     read_failure: str | None = None  # why the page has no words: `ocr_failed`, or `altered` (PV-07, PV-10)
 
 
-_ASK_THE_BUNDLE: Any = object()  # `_load_page`'s default: ask the bundle for its latest printed date
-
-
 async def _load_page(
     ctx: JobContext,
     services: PipelineServices,
     pack: Any,
     who: Any,
     page_id: uuid.UUID,
-    *,
-    anchor: date | None = _ASK_THE_BUNDLE,
 ) -> _LoadedPage:
-    """A page's words opened, and the identifier-stripped one-word-per-line text T-07b is asked about.
-
-    A page-batch child passes `anchor`, the latest printed date fixed when the run was planned (`None` when the
-    bundle had none): the page is read against that, never against a query across the whole case."""
+    """A page's words opened, and the identifier-stripped one-word-per-line text T-07b is asked about."""
     async with ctx.transaction() as conn:
         stored = await repo.words_of(conn, page_id)
         size = await repo.page_size(conn, page_id)
         failure = await repo.read_failure(conn, page_id)
-        latest = await latest_printed_date(conn, ctx.case_id) if anchor is _ASK_THE_BUNDLE else anchor
         texts = {
             w.word_id: (
                 await services.crypto.decrypt(
@@ -1094,12 +1084,7 @@ async def _load_page(
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
-    return _LoadedPage(stored, size, latest, texts, ordered, struck, text, page_subject(ordered), failure)
-
-
-def _page_anchor(found: Sequence[dates.Printed], latest: date | None) -> date:
-    """The date a two-digit year is read back from: the latest date printed in full in the bundle so far."""
-    return dates.bundle_anchor([*found, *([dates.Printed((), latest, None, False)] if latest is not None else [])])
+    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), failure)
 
 
 def _entries_of(
@@ -1113,8 +1098,8 @@ def _entries_of(
     """The page's entries that pass provenance (overlaps trimmed), an entry that holds two or more lines that
     start with different printed dates split into one entry per dated line, each dated from the dates printed
     inside it (never a birth date, recorded or printed after a birth label), and the count dropped. A two-digit
-    year is never read in a century here: the bundle's latest date is not known while pages are read in any
-    order, so the entry stays `please_check` and the repair job reads it with the whole bundle's."""
+    year is not read in a century here: the entry stays `please_check`, and the repair job, which runs after
+    the pages, reads it back from the day the bundle was received."""
     positions = {word_id: n for n, (word_id, _) in enumerate(ordered, start=1)}
     sorted_entries = extract.sort_entries(output, positions, pack)
     entries = []
@@ -1148,9 +1133,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     `low_coverage`) is asked once more, on its own; the second answer replaces the first only when
     it keeps strictly more facts and is not itself refused.
 
-    A page-batch child passes its `scope`: only its page range is extracted, the bundle's latest date is the one
-    fixed at planning (`scope.date_anchor`), pages brought back from quarantine were reset by the parent, every
-    page write goes through the write guard, and no progress is reported on the child's own row.
+    A page-batch child passes its `scope`: only its page range is extracted, pages brought back from quarantine
+    were reset by the parent, every page write goes through the write guard, and no progress is reported on the
+    child's own row.
     """
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
@@ -1161,6 +1146,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             return 0
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
+        received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
@@ -1182,10 +1168,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         loaded: dict[uuid.UUID, _LoadedPage] = {}
 
         async def load(item: tuple[uuid.UUID, int]) -> None:
-            if scope is None:
-                loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
-            else:
-                loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0], anchor=scope.date_anchor)
+            loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
 
         await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope))
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
@@ -1260,16 +1243,12 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if askable:
             asked = True
             answers = await ask_pages(askable)
+
         async def finish_page(item: tuple[uuid.UUID, int]) -> None:
             nonlocal done
             page_id, page_no = item
             loaded_page = loaded[page_id]
-            stored, size_, latest, texts = (
-                loaded_page.stored,
-                loaded_page.size,
-                loaded_page.latest,
-                loaded_page.texts,
-            )
+            stored, size_, texts = loaded_page.stored, loaded_page.size, loaded_page.texts
             ordered, struck = loaded_page.ordered, loaded_page.struck
             raw_output = answers.get(page_no) if stored else None
             output = dict(raw_output) if raw_output is not None else None
@@ -1295,7 +1274,6 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             evidence = extract.sort_evidence(output, ordered, struck, pack)
             lines = dates.line_numbers([(w.word_id, w.polygon) for w in stored])
             entries: list[Any] | None
-            anchor = _page_anchor(found, latest)
             entries, entries_rejected = _entries_of(output, ordered, struck, pack, who.dates_of_birth, lines)
             if stored and output is None:
                 entries = None  # no usable answer: not "no entries"; the page is left for a person
@@ -1335,7 +1313,15 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             for f in kept:
                 fields = dict(f.get("fields") or {})
                 when, basis, extra = date_repair.resolve_dated(
-                    str(f["kind"]), fields, f["word_ids"], ordered, struck, lines, pack, anchor=anchor
+                    str(f["kind"]),
+                    fields,
+                    f["word_ids"],
+                    ordered,
+                    struck,
+                    lines,
+                    pack,
+                    anchor=received,
+                    dates_of_birth=who.dates_of_birth,
                 )
                 when, basis = dates.checked(when, basis, who.dates_of_birth)
                 facts.append(
@@ -1679,6 +1665,8 @@ async def _ready(ctx: JobContext, services: PipelineServices) -> None:
         opened = await repo.activate_case(conn, ctx.case_id)
         if not opened and not await repo.split_in_job(conn, ctx.case_id, ctx.job_id):
             return
+        if not await repo.claim_ready_notice(conn, ctx.case_id):
+            return  # another job already told them about these pages
         expert, organisation = await repo.case_people(conn, ctx.case_id)
         await notifications.notify(
             conn, services.mailer, person_id=expert, organisation_id=organisation, kind=READY, case_id=ctx.case_id
@@ -1995,7 +1983,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         rows = await repo.undated_facts(conn, ctx.case_id)
         entry_rows = await repo.undated_entries(conn, ctx.case_id)
-        anchor = await case_anchor(conn, ctx.case_id)
+        anchor = await repo.received_day(conn, ctx.case_id)
         who = await services.identity(conn, ctx.case_id)
     if not rows and not entry_rows:
         await ctx.progress(100, step="repair")
@@ -2048,6 +2036,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     lines,
                     pack,
                     anchor=anchor,
+                    dates_of_birth=who.dates_of_birth,
                     line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
                 )
                 if when is not None and basis is not None and basis != dates.PLEASE_CHECK:

@@ -288,7 +288,10 @@ async def progress_many(
 
 
 def _row(cur: Any, row: tuple[Any, ...]) -> dict[str, Any]:
-    return {d.name: v for d, v in zip(cur.description, row, strict=True)}
+    got = {d.name: v for d, v in zip(cur.description, row, strict=True)}
+    if "unsure_word_ids" in got:
+        got["unsure_words"] = bool(got["unsure_word_ids"])
+    return got
 
 
 # How a date the expert typed is labelled (not a date read from the page). Foundation: add the same constant
@@ -299,9 +302,11 @@ DATE_BASIS_EXPERT = "expert_entered"
 
 # `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read again.
 _FACT_COLUMNS = """f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status, f.version,
-    exists (select 1 from app.ocr_words o where o.page_id = f.page_id and o.word_id = any (f.word_ids)
-            and o.confidence < %(unsure)s and not exists (select 1 from app.word_corrections c
-            where c.page_id = f.page_id and c.superseded_at is null and o.word_id = any (c.word_ids))) as unsure_words,
+    array(select u.word_id from unnest(f.word_ids) with ordinality as u(word_id, i)
+          where exists (select 1 from app.ocr_words o where o.page_id = f.page_id and o.word_id = u.word_id
+            and o.confidence < %(unsure)s) and not exists (select 1 from app.word_corrections c
+            where c.page_id = f.page_id and c.superseded_at is null and u.word_id = any (c.word_ids))
+          order by u.i) as unsure_word_ids,
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(points)s) as flagged,
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(recheck)s) as needs_recheck,
     exists (select 1 from app.word_corrections c where c.page_id = f.page_id and c.superseded_at is null
@@ -630,6 +635,21 @@ async def unreadable_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[di
         (case_id,),
     )
     return [_row(cur, r) for r in await cur.fetchall()]
+
+
+async def hard_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list[int]:
+    """Pages the pipeline flagged for a person to check that are not in `unreadable_pages` and that the expert
+    has not typed out, set aside or marked as of no relevance (N-011)."""
+    cur = await conn.execute(
+        f"""select p.bundle_page_no from app.pages p join app.page_analysis a on a.page_id = p.id
+           where p.bundle_id = (select bundle_id from app.cases where id = %s) and a.needs_human
+             and not p.unreadable and not p.quarantined and p.superseded_by_page_id is null
+             and p.transcribed_by_expert_text is null and p.relevance is distinct from 'nothing'
+             and not ({CONFIRMED_COPY})
+           order by p.bundle_page_no""",  # noqa: S608
+        (case_id,),
+    )
+    return [r[0] for r in await cur.fetchall()]
 
 
 async def save_transcription(

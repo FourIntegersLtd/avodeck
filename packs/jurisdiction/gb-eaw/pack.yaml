@@ -1,6 +1,6 @@
 code: gb-eaw
 name: England and Wales
-version: 2026.10.6
+version: 2026.10.8
 cell: uk
 locale: en-GB
 language: en
@@ -18,6 +18,9 @@ registration_bodies:       # by profession (the specialty pack declares the prof
   physiotherapist: [HCPC]
   psychologist: [HCPC]
   dentist: [GDC]
+registration_number_formats:     # matched whole; a body with no form takes any number
+  GMC: '\d{7}'
+  NMC: '\d{2}[A-Za-z]\d{4}[A-Za-z]'
 professional_titles: {doctor: Dr, dentist: Dr}   # how a greeting addresses them: "Dr Morgan"
 default_retention_years: 6 # expert's default; configurable per case
 quarantine_purge_days: 14        # a file that failed the virus scan is set aside this long, then purged

@@ -12,7 +12,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
-from app.core.contracts import record_entries
+from app.core.contracts import fact_dates, record_entries
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
@@ -380,6 +380,11 @@ def stored_name(name: str) -> str:
     return clean or "file"
 
 
+async def received_day(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date:
+    """The day the bundle was received, by the one shared rule (N-005)."""
+    return await fact_dates.received_day(conn, case_id)
+
+
 async def add_part(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -672,6 +677,25 @@ async def unread_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list
         (case_id,),
     )
     return [int(r[0]) for r in await cur.fetchall()]
+
+
+async def no_fact_pages(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[int], list[int]]:
+    """Page numbers with no facts, as (read failed, nothing found). Pages still waiting to be read are
+    `unread_page_numbers`. A fact the expert rejected was still listed; one a re-read replaced was not."""
+    cur = await conn.execute(
+        "select p.bundle_page_no, p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
+        " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words')"
+        " from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
+        " and not exists (select 1 from app.facts f where f.page_id = p.id"
+        " and (f.status <> 'rejected' or f.withdrawn_reason is distinct from 'replaced'))"
+        " order by p.bundle_page_no",
+        (case_id,),
+    )
+    rows = await cur.fetchall()
+    return [int(n) for n, failed in rows if failed], [int(n) for n, failed in rows if not failed]
 
 
 @dataclass(frozen=True)
@@ -1246,6 +1270,32 @@ async def change_missing(
 # --- bundle ready ----------------------------------------------------------------------------------
 
 
+async def claim_ready_notice(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """True once for the pages split so far, and only when nothing in the bundle is still waiting to be read
+    (a records file not yet cut, a page with no picture, words or extraction): whoever claims it tells the
+    expert the bundle is ready. A page listed as lost and a file that would not open are not waited for."""
+    cur = await conn.execute(
+        "insert into app.case_processing (case_id, ready_told_at)"
+        " select c.id, now() from app.cases c where c.id = %(case)s"
+        " and not exists (select 1 from app.documents d join app.document_scans s on s.document_id = d.id"
+        "  where d.bundle_id = c.bundle_id and d.kind = %(records)s and d.unreadable_reason is null"
+        "  and s.clean and s.split_at is null)"
+        " and not exists (select 1 from app.pages p"
+        "  join app.documents d on d.id = p.document_id and d.unreadable_reason is null"
+        "  left join app.page_analysis a on a.page_id = p.id"
+        "  where p.bundle_id = c.bundle_id and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + "  and ((p.text_source is null and (p.image_path is not null or not p.unreadable))"
+        "   or (p.text_source is not null and a.extracted_at is null)))"
+        " on conflict (case_id) do update set ready_told_at = now(), updated_at = now()"
+        " where app.case_processing.ready_told_at is null or app.case_processing.ready_told_at <"
+        " (select max(s.split_at) from app.document_scans s"
+        "  where s.bundle_id = (select bundle_id from app.cases where id = excluded.case_id))",
+        {"case": case_id, "records": RECORDS_KIND},
+    )
+    return cur.rowcount > 0
+
+
 async def split_in_job(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> bool:
     """Whether a document of the case was cut into pages since this job was queued."""
     cur = await conn.execute(
@@ -1353,14 +1403,15 @@ async def sorted_pages(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[
 # --- bundle summary --------------------------------------------------------------------------------
 
 
-async def source_counts(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[str | None, int]]:
+async def source_counts(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[str | None, int, int | None]]:
+    """Per source: its pages not set aside, and the first of their page numbers."""
     cur = await conn.execute(
-        "select source_type, count(*) from app.pages"
+        "select source_type, count(*), min(bundle_page_no) from app.pages"
         " where bundle_id = (select bundle_id from app.cases where id = %s) and not quarantined"
         " group by source_type order by count(*) desc, source_type nulls last",
         (case_id,),
     )
-    return [(r[0], int(r[1])) for r in await cur.fetchall()]
+    return [(r[0], int(r[1]), r[2]) for r in await cur.fetchall()]
 
 
 async def summary_counts(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[int, int, int, int]:
@@ -1584,6 +1635,29 @@ async def count_known(conn: AsyncConnection, table: str, case_id: uuid.UUID, ids
     cur = await conn.execute(f"select count(*) from app.{table} where {col} and id = any(%s)", (case_id, ids))
     row = await cur.fetchone()
     return int(row[0]) if row else 0
+
+
+async def keep_opened_request(conn: AsyncConnection, case_id: uuid.UUID, sealed: bytes) -> None:
+    """The email the expert's own program opened, until they say they sent it (S08b)."""
+    await conn.execute(
+        "insert into app.case_processing (case_id, request_draft) values (%s, %s)"
+        " on conflict (case_id) do update set request_draft = excluded.request_draft, updated_at = now()",
+        (case_id, sealed),
+    )
+
+
+async def opened_request(conn: AsyncConnection, case_id: uuid.UUID) -> bytes | None:
+    cur = await conn.execute("select request_draft from app.case_processing where case_id = %s", (case_id,))
+    row = await cur.fetchone()
+    return bytes(row[0]) if row and row[0] is not None else None
+
+
+async def forget_opened_request(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    await conn.execute(
+        "update app.case_processing set request_draft = null, updated_at = now()"
+        " where case_id = %s and request_draft is not null",
+        (case_id,),
+    )
 
 
 async def log_request(
@@ -2043,10 +2117,11 @@ async def reset_undone(conn: AsyncConnection, case_id: uuid.UUID) -> None:
 
 
 async def count_quarantined(conn: AsyncConnection, case_id: uuid.UUID, page_ids: list[uuid.UUID]) -> int:
-    """How many of `page_ids` are the case's confirmed (or already deleted) quarantines."""
+    """How many of `page_ids` the case has set aside: still, already deleted, or since returned to the bundle
+    (the email that listed them was sent with them in it; a returned page is never deleted)."""
     cur = await conn.execute(
         "select count(distinct page_id) from app.page_quarantines"
-        " where case_id = %s and page_id = any(%s) and status in ('confirmed', 'purged')",
+        " where case_id = %s and page_id = any(%s) and status in ('confirmed', 'purged', 'undone')",
         (case_id, page_ids),
     )
     row = await cur.fetchone()

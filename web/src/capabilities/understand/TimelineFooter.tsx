@@ -12,10 +12,10 @@ import { formatNumber } from "../../foundation/i18n/dates";
 /** The pack's word for a kind of record; when the pack has none the API sends the key back, so make it plain. */
 export const sourceLabel = (s: Schemas["TimelineSource"]) => (s.label && s.label !== s.key ? s.label : humanise(s.key));
 
-export function TimelineFooter({ caseId, shown, total, sources, found }: { caseId: string; shown: number; total: number; sources?: Schemas["TimelineSource"][]; found: number }) {
+export function TimelineFooter({ caseId, shown, total, sources, found, listed }: { listed?: boolean; caseId: string; shown: number; total: number; sources?: Schemas["TimelineSource"][]; found: number }) {
   return (
     <div className="av-calm-foot">
-      <p className="av-story-shown">{w("timeline.shown", { shown: formatNumber(shown, undefined), total: formatNumber(total, undefined) })}</p>
+      <p className="av-story-shown">{w(listed ? "timeline.shown_list" : "timeline.shown", { shown: formatNumber(shown, undefined), total: formatNumber(total, undefined) })}</p>
       <p className="av-muted av-calm-foot__hint">{w("timeline.blind_read_hint")}</p>
       <details className="av-understand-later av-understand-key-fold">
         <summary>{w("timeline.legend_fold")}</summary>

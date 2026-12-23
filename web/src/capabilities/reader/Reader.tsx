@@ -9,7 +9,7 @@ import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, SegmentedControl, LinkButton } from "../../foundation/ui";
+import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, SegmentedControl, LinkButton, Checkbox, Dialog } from "../../foundation/ui";
 import { casePath, count, periodRange, sourceLabel } from "./data";
 import { dateFieldKey, suggestTimelineDate } from "./timelineDate";
 import { allowed, editableFields, FactCard, fieldTypes } from "./FactCard";
@@ -17,10 +17,11 @@ import { FactList } from "./FactList";
 import { caseProgressChanged } from "../../foundation/lib/caseProgress";
 import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./splitPane";
 import { BundleSearch, SearchMarks } from "./BundleSearch";
-import { Highlights } from "./Highlights";
+import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusOn } from "../../foundation/lib/focus";
 import { MyNotes } from "./MyNotes";
+import { NoPages } from "./NoPages";
 import { AgainstDialog } from "./AgainstDialog";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
@@ -150,6 +151,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), []);
   const cite = flags.data === true;
   const [read, setRead] = useState(false);
+  const [lastChecked, setLastChecked] = useState<string | null>(null);
+  const receivedDay = detail.data?.received_day;
   const focused = useFocusOn(caseId); // the staff flag and the expert's choice for the case
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
   const [clipping, setClipping] = useState(false);
@@ -240,6 +243,21 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     }
   }, [caseId, pageNo, factFromUrl]);
 
+  // The words behind "we weren't sure": asked for only when a suggestion has some (the page is then read).
+  const unsureIds = (facts ?? []).flatMap((f) => (f.status === "suggested" ? (f.unsure_word_ids ?? []) : []));
+  const wantWords = unsureIds.length > 0 && pageWords === null;
+  useEffect(() => {
+    if (!wantWords) return;
+    let live = true;
+    unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/words", { params: { path: { case_id: caseId, page_no: String(pageNo) } } })).then(
+      ({ words }) => live && setPageWords(words),
+      () => undefined, // the card still says to check the words against the page
+    );
+    return () => {
+      live = false;
+    };
+  }, [wantWords, caseId, pageNo]);
+
   // The page says whether it was read; suggestions are asked for only when it was.
   useEffect(() => {
     if (!detail.data) return;
@@ -289,7 +307,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   // chosen again (the server refuses its change without them). The page's words load once.
   async function startEdit(fact: Fact) {
     setFormError(null);
-    setEditing({ id: fact.id, text: fact.value ?? "", words: fact.needs_recheck ? [] : fact.word_ids, fields: fieldDraft(fact, pack), eventDate: hasDate(fact) ? suggestTimelineDate(fact, pack) : null, misread: false });
+    setEditing({ id: fact.id, text: fact.value ?? "", words: fact.needs_recheck ? [] : fact.word_ids, fields: fieldDraft(fact, pack), eventDate: hasDate(fact) ? suggestTimelineDate(fact, pack, receivedDay) : null, misread: false });
     if (pageWords !== null) return;
     try {
       const { words } = await unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/words", { params: { path: { case_id: caseId, page_no: String(pageNo) } } }));
@@ -332,6 +350,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       setFacts(list);
       setEditing(null);
       setTimelineDraft(null);
+      setLastChecked(action === "correct" ? next.id : null);
       advanceFrom(list, next.id);
       caseProgressChanged(caseId);
       await loadFacts(); // the server recounts progress and highlights
@@ -482,6 +501,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       );
       setFacts((list) => (list ?? []).map((f) => (f.id === next.id ? { ...next, related: f.related } : f)));
       setFocus(next.id);
+      setLastChecked(null);
       caseProgressChanged(caseId);
       await loadFacts();
     } catch (error) {
@@ -607,8 +627,9 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
 
   /** A tool from More tools: do it, close the panel, and keep the keyboard on the More tools button. */
   const pick = (run: () => void) => () => run();
+  /** The shortcuts have their own box: in More they sat below the fold of its sheet (N-021). */
   function openKeys() {
-    setMore(true);
+    setMore(false);
     setKeys(true);
   }
   function closeClearer() {
@@ -617,7 +638,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   }
   function closeMore() {
     setMore(false);
-    setKeys(false);
     document.getElementById("rd-more-button")?.focus();
   }
 
@@ -736,7 +756,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     return () => document.removeEventListener("click", clear);
   }, [gotoError]);
 
-  if (detail.error) return <LoadError onRetry={detail.reload} />;
+  if (detail.error) {
+    // No page to show because the case has none (N-047): that is not a failure to load.
+    if (progress.data?.total === 0) return <NoPages caseId={caseId} />;
+    if (!progress.data && !progress.error) return <Loading />;
+    return <LoadError onRetry={detail.reload} />;
+  }
   if (!detail.data || flags.data === undefined) return <Loading />;
   const page = detail.data;
   const left = progress.data ? Math.max(0, progress.data.total - progress.data.read) : 0;
@@ -751,6 +776,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       fact={f}
       pack={pack}
       allFacts={facts ?? []}
+      unsureWords={(f.unsure_word_ids ?? []).flatMap((id) => pageWords?.filter((x) => x.word_id === id).map((x) => x.text) ?? [])}
       focused={true}
       busy={busy}
       editing={editing?.id === f.id ? editing.text : null}
@@ -789,7 +815,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onStartTimelineDate={() => {
         setEditing(null);
         setFormError(null);
-        setTimelineDraft({ id: f.id, value: suggestTimelineDate(f, pack) });
+        setTimelineDraft({ id: f.id, value: suggestTimelineDate(f, pack, receivedDay) });
       }}
       onTimelineDateChange={(value) => setTimelineDraft((d) => d && d.id === f.id ? { ...d, value } : d)}
       onSaveTimelineDate={() => {
@@ -799,6 +825,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onCancelTimelineDate={() => { setTimelineDraft(null); setFormError(null); }}
     />
   );
+  // Only while it is on this page and still checked: turning the page drops it with the page's facts.
+  const checkedJustNow = tab === "page" ? facts?.find((f) => f.id === lastChecked && f.status === "verified") : undefined;
   const hardLink = (
     <>
       <Link className="rd-hard" to={`/cases/${caseId}/read/transcript`}>
@@ -810,7 +838,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         </Link>
       )}
       {hard > 0 && (
-        <Link className="rd-hard" to={`/cases/${caseId}/read/couldnt-read`}>
+        <Link className="rd-hard rd-hard--warn" to={`/cases/${caseId}/read/couldnt-read`}>
           {w("read.couldnt_read", { count: hard })}
         </Link>
       )}
@@ -826,9 +854,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       open={more}
       onOpenChange={(o) => {
         setMore(o);
-        if (!o) setKeys(false);
       }}
-      onCloseFocus={(e) => clearer && e.preventDefault()}
+      onCloseFocus={(e) => (clearer || keys) && e.preventDefault()}
       triggerId="rd-more-button"
       triggerClassName="av-button av-button--secondary rd-tool rd-view__more"
       noChevron
@@ -860,26 +887,30 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       <MenuSection label={w("read.more.page")}>
         <MenuRow icon={<ClipIcon />} pressed={clipping} onClick={pick(() => setClipping((on) => !on))}>{w("clips.button")}</MenuRow>
         <MenuLink icon={<NotPatientIcon />} to={`/cases/${caseId}/bundle/not-this-patient?page=${pageNo}`}>{w("read.not_patient")}</MenuLink>
-        <MenuRow icon={<KeyboardIcon />} keepOpen aria-expanded={keys} aria-controls="rd-keys" onClick={() => setKeys((o) => !o)}>{w("read.keys.heading")}</MenuRow>
-        {keys && (
-          <MenuRow icon={<KeyboardIcon />} keepOpen pressed={saveKeys} onClick={() => { setSaveKeys(!saveKeys); setKeysOn(!saveKeys); }}>{w("read.keys.switch")}</MenuRow>
-        )}
-        {keys && (
-          <div id="rd-keys" className="rd-keys" role="group" aria-label={w("read.keys.heading")}>
-            <p className="rd-hints">
-              <span><kbd>C</kbd> {w("read.keys.correct")}</span>
-              <span><kbd>N</kbd> {w("read.keys.not_right")}</span>
-              <span><kbd>→</kbd> {w("read.keys.next")}</span>
-            </p>
-            <p>{w("read.keys.more")}</p>
-          </div>
-        )}
+        {/* The button takes the keyboard back first, so closing the box returns it there. */}
+        <MenuRow icon={<KeyboardIcon />} onClick={pick(() => { document.getElementById("rd-more-button")?.focus(); openKeys(); })}>{w("read.keys.heading")}</MenuRow>
       </MenuSection>
     </Menu>
   );
 
+  const shortcuts = keys && (
+    <Dialog title={w("read.keys.heading")} onClose={() => setKeys(false)}>
+      <Checkbox label={w("read.keys.switch")} checked={saveKeys} onChange={() => { setSaveKeys(!saveKeys); setKeysOn(!saveKeys); }} />
+      <div className="rd-keys" role="group" aria-label={w("read.keys.heading")}>
+        <p className="rd-hints">
+          <span><kbd>C</kbd> {w("read.keys.correct")}</span>
+          <span><kbd>N</kbd> {w("read.keys.not_right")}</span>
+          <span><kbd>→</kbd> {w("read.keys.next")}</span>
+        </p>
+        <p>{w("read.keys.more")}</p>
+      </div>
+      <Button variant="secondary" onClick={() => setKeys(false)}>{w("read.done")}</Button>
+    </Dialog>
+  );
+
   return (
     <div className={tools.full ? "rd rd--full" : "rd"}>
+      {shortcuts}
       {page.in_period && (
         <div className="rd-banner">
           <div className="rd-banner__row">
@@ -951,7 +982,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </span>
           <Button variant="secondary" className="rd-tool" aria-expanded={find.open} aria-controls="rd-find" onClick={find.toggle}>
             <FindIcon />
-            {w("read.find")}
+            <span className="rd-tool__label">{w("read.find")}</span>
           </Button>
           {filter && (
             <Button variant="secondary" className="rd-tool rd-view__chip" aria-expanded={clearer} aria-controls="rd-clearer" onClick={() => setClearer(true)}>
@@ -1073,6 +1104,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
                 }
               >
                 <Highlights highlights={counts.highlights} focus={focusedFact?.id ?? null} />
+                <UnsureMarks words={(pageWords ?? []).filter((x) => unsureIds.includes(x.word_id))} />
                 <SearchMarks result={found} pageNo={pageNo} />
                 <MatchMarks boxes={matched.boxes} />
                 {editing && pageWords && <WordToggles words={pageWords} chosen={editing.words} onToggle={toggleWord} />}
@@ -1091,6 +1123,15 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         <aside className="rd-side" aria-label={w("read.found")}>
           {notice && <Notice tone="error">{notice}</Notice>}
           {info && !notice && <Notice tone="success">{info}</Notice>}
+          {/* The queue has moved on, so the check just made can be taken back from here. */}
+          {checkedJustNow && (
+            <div className="rd-done" role="status">
+              <p>{w("fact.marked_correct")}</p>
+              <Button variant="quiet" disabled={busy} onClick={() => void undoCheck(checkedJustNow)}>
+                {w("fact.undo_last")}
+              </Button>
+            </div>
+          )}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
           <div className="rd-tabs">

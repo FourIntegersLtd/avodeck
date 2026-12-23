@@ -11,6 +11,7 @@ from __future__ import annotations
 from psycopg import AsyncConnection
 
 from app.core.contracts.today import CaseCard, NeedsYouItem, needs_you
+from app.features.setup.common import STEPS_DONE
 
 _WAITING = """
 select q.case_id, count(*)::int
@@ -22,15 +23,10 @@ where q.case_id = any(%s) and c.named_expert_id = app.current_person_id()
 group by q.case_id
 """
 
-_MISSING = """
-select (p.full_name is null or btrim(p.full_name) = '')::int
-     + (e.profession is null)::int
-     + (e.registration_body is null or btrim(e.registration_body) = '')::int
-     + (e.registration_number is null or btrim(e.registration_number) = '')::int
-     + (coalesce(cardinality(e.specialties), 0) = 0)::int
-from app.people p left join app.experts e on e.person_id = p.id
-where p.id = app.current_person_id()
-"""
+_MISSING = (
+    f"select cardinality(array_positions({STEPS_DONE}, false))"  # noqa: S608
+    " from app.people p left join app.experts e on e.person_id = p.id where p.id = app.current_person_id()"
+)
 
 
 @needs_you.provider("setup_questions_to_confirm")

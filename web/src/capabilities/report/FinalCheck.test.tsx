@@ -1,6 +1,7 @@
 // S17 Final check: what failed with a "Fix it" way in, what passed, the tone warnings as places (never edits),
 // running the check, and the colleague spot-check (link once, the code by email).
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { delay } from "msw";
 import { describe, expect, test } from "vitest";
 import { humanise, t } from "../../foundation/i18n";
 import { apiError, http, json, server } from "../../test/api";
@@ -8,7 +9,7 @@ import { CASE_A } from "../../test/fixtures";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { axeViolations, renderAt } from "../../test/render";
 import { launchWords } from "../setup/testing";
-import { casePack, checklistItems, checkResult, failedCheck, finalCheck, PARA, sectionLabel, serve, settingsOut, spotOut, type PackRun } from "./testing";
+import { casePack, checklistItems, checkResult, failedCheck, finalCheck, PARA, reportOut, sectionLabel, serve, settingsOut, spotOut, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/final-check`;
@@ -225,4 +226,128 @@ test("the review-scope checks have plain names and explanations, and the spot ch
   await user.click(screen.getByRole("button", { name: "See what passed" }));
   expect(screen.getByText(M["report.check.explain.spot_check_done"]!)).toBeInTheDocument();
   expect(screen.getByText(M["report.check.name.review_scope_stated"]!)).toBeInTheDocument();
+});
+
+test("a part the build can find is not a tick: a missing one links to its section", async () => {
+  const fix = { screen: "S16", item: "summary" };
+  const items = [
+    { key: "literature", text: "The literature relied on", text_key: null, done: false, automatic: false, section: null },
+    { key: "summary", text: "A summary of the conclusions reached", text_key: null, done: false, automatic: true, section: "summary" },
+    { key: "instructions", text: "The substance of the instructions", text_key: null, done: true, automatic: true, section: "instructions" },
+  ];
+  serve("launch", {
+    report: reportOut("launch", { checklist: { rule_ref: "ref", items, done: 1, total: 3 } }),
+    check: finalCheck({ passed: false, results: [checkResult({ key: "required_contents_present", source: "pack", text: "Every part the court asks for", outcome: "failed", count: 2, fix, fixes: [fix] })] }),
+  });
+  renderAt(url);
+  const card = await screen.findByRole("listitem", { name: "Every part the court asks for" });
+  const boxes = await within(card).findAllByRole("checkbox");
+  expect(boxes).toHaveLength(1);
+  expect(boxes[0]).toHaveAccessibleName("The literature relied on");
+  expect(within(card).getByRole("link", { name: "Write: A summary of the conclusions reached" })).toHaveAttribute("href", `/cases/${CASE_A}/report?item=summary`);
+  expect(within(card).queryByText("The substance of the instructions")).toBeNull();
+});
+
+test("ticking court parts quickly keeps every tick and shows no error (N-043)", async () => {
+  const items = checklistItems("launch").slice(0, 3);
+  const fix = { screen: "S16", item: "final-check" };
+  serve("launch", { check: finalCheck({ passed: false, results: [checkResult({ key: "required_contents_present", source: "pack", text: "Every part the court asks for", outcome: "failed", count: 1, fix, fixes: [fix] })] }) });
+  // A server that behaves as the real one: a save from an older version is refused.
+  let saved = settingsOut();
+  server.use(
+    http.patch("/v1/cases/:caseId/report/settings", async ({ request }) => {
+      const body = (await request.json()) as { addressed: string[] };
+      if (request.headers.get("if-match") !== `"${saved.version}"`) return apiError(412, "stale");
+      saved = settingsOut({ addressed: body.addressed, version: saved.version + 1 });
+      const answer = saved;
+      await delay(50); // the next tick lands before this save's answer does
+      return json(answer);
+    }),
+  );
+  const { user } = renderAt(url);
+  const card = await screen.findByRole("listitem", { name: "Every part the court asks for" });
+  const boxes = await within(card).findAllByRole("checkbox");
+  await user.click(boxes[0]!);
+  await user.click(boxes[1]!);
+  await user.click(boxes[2]!);
+  await waitFor(() => expect(saved.addressed).toEqual(items.map((i) => i.key)));
+  for (const box of boxes.slice(0, 3)) expect(box).toBeChecked();
+  await act(() => delay(200));
+  expect(card.textContent).not.toMatch(/went wrong/i);
+});
+
+test("Check my report on Your report runs the check, not only opens the screen (N-024)", async () => {
+  serve("launch", { check: null });
+  let asked: string | null = null;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", ({ request }) => ((asked = new URL(request.url).search), json({ job_id: "j" }, 202))));
+  const { user } = renderAt(`/cases/${CASE_A}/report`);
+  await user.click(await screen.findByRole("link", { name: M["report.report.final_check"]! }));
+  await waitFor(() => expect(asked).toBe("?build=true"));
+  expect(await screen.findByText(M["report.check.running"]!)).toBeInTheDocument();
+});
+
+test("an out-of-date result is run again without asking (N-024)", async () => {
+  serve("launch", { check: finalCheck({ current: false }) });
+  let runs = 0;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", () => ((runs += 1), json({ job_id: "j" }, 202))));
+  renderAt(url);
+  expect(await screen.findByText(M["report.check.running"]!)).toBeInTheDocument();
+  expect(runs).toBe(1);
+});
+
+test("a failed or unchecked card does not claim the thing is done (N-024)", async () => {
+  serve("launch", { check: finalCheck({ passed: false, results: [
+    checkResult({ key: "all_pages_read", outcome: "failed", count: 1, text: "Every page read by you" }),
+    checkResult({ key: "age_consistent", outcome: "not_run", code: "no_date_of_birth", text: "Ages agree with the date of birth" }),
+  ] }) });
+  renderAt(url);
+  const failed = await screen.findByRole("listitem", { name: "Every page read by you" });
+  expect(failed.textContent).toContain("Still to fix: Every page read by you");
+  const unchecked = screen.getByRole("listitem", { name: "Ages agree with the date of birth" });
+  expect(unchecked.textContent).toContain("Not checked: Ages agree with the date of birth");
+  // A-14: this one never resolves by itself, so it says what to do.
+  expect(within(unchecked).getByText(/check any age in your report yourself/i)).toBeInTheDocument();
+});
+
+test("a warning names the paragraph by its number within the section (A-13)", async () => {
+  serve("launch", {
+    check: finalCheck({ warnings: [{ paragraph_id: PARA, para_no: 14, section: "opinion", type: "uncited_fact", words: "BP was high", start: 0, end: 11 } as never] }),
+    paragraphs: [{ para_no: 13, section: "opinion", text: "a", question_id: null }, { para_no: 14, section: "opinion", text: "b", question_id: null }],
+  });
+  renderAt(url);
+  expect(await screen.findByText(`Section ${sectionLabel("launch", "opinion")}, paragraph 2`)).toBeInTheDocument();
+});
+
+test("the run asked for by the link is not asked for again from history (R4-05)", async () => {
+  serve("launch", { check: finalCheck() });
+  let runs = 0;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", () => ((runs += 1), json({ job_id: "j" }, 202))));
+  const { user, router } = renderAt(`/cases/${CASE_A}/report`);
+  await user.click(await screen.findByRole("link", { name: M["report.report.final_check"]! }));
+  await waitFor(() => expect(runs).toBe(1));
+  // A reload or Back reads the history entry again: it must no longer ask for a run.
+  await waitFor(() => expect(router.state.location.state).toBeNull());
+  expect(runs).toBe(1);
+});
+
+test("nobody without report.build has the check run for them (R4-05)", async () => {
+  serve("launch", { check: finalCheck({ current: false }), actions: [] });
+  let runs = 0;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", () => ((runs += 1), json({ job_id: "j" }, 202))));
+  renderAt(url);
+  expect(await screen.findByText(M["report.check.out_of_date"]!)).toBeInTheDocument();
+  await act(() => delay(50));
+  expect(runs).toBe(0);
+});
+
+test.each([
+  ["no_date_of_birth", /no date of birth in the case details/i],
+  ["fact_undated", /states an age has no date/i],
+])("the age card says which date is missing: %s (A-14)", async (code, said) => {
+  serve("launch", { check: finalCheck({ passed: true, results: [
+    checkResult({ key: "age_consistent", outcome: "not_run", code, text: "Ages agree with the date of birth" }),
+  ] }) });
+  renderAt(url);
+  const card = await screen.findByRole("listitem", { name: "Ages agree with the date of birth" });
+  expect(within(card).getByText(said)).toBeInTheDocument();
 });

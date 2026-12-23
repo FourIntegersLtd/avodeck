@@ -22,7 +22,7 @@ from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report.assemble import PARAGRAPH_PURPOSE
-from app.features.report.checks import declaration_version
+from app.features.report.checks import declaration_version, draft_out_of_date
 from app.features.report.common import Build, Crypto, Pack, Queued, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
 from app.features.report.router import router
@@ -139,7 +139,8 @@ async def latest_final_check(
         raise not_found()
     run_id, version_id, at, passed, results, warnings, status, versions = row
     cur = await conn.execute(
-        "select id from app.report_versions where case_id = %s and type <> all(%s) order by version_no desc limit 1",
+        "select id, status from app.report_versions where case_id = %s and type <> all(%s)"
+        " order by version_no desc limit 1",
         (case_id, list(AFTER_SERVING_TYPES)),
     )
     newest = await cur.fetchone()
@@ -161,6 +162,12 @@ async def latest_final_check(
     acknowledged = await _acknowledged(conn, case_id)
     checks = [CheckResult.model_validate(r) for r in results]
     current = newest is not None and newest[0] == version_id
+    # a signed version keeps what it was signed with; only a draft can fall behind the case
+    if current and newest is not None and newest[1] == "draft":
+        # the added declaration wording is readable only with `report.build`: without it the details cannot be
+        # compared (and such a person cannot sign)
+        details = "report.build" in access.allowed_actions
+        current = await draft_out_of_date(conn, case_id, pack, crypto, version_id, details=details) is None
     return FinalCheckOut(
         id=run_id,
         report_version_id=version_id,

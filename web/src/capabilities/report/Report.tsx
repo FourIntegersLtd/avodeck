@@ -9,9 +9,10 @@ import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { screenPath } from "../../foundation/lib/screens";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
-import { api, ApiError, apiOrigin, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
+import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, ClipPlacingProvider, ClipsPanel, DictationBox, LinkButton, LoadError, Loading, Notice, PageViewer, ProseWithFigures, SegmentedControl, SplitDivider, StaleChoice, Updating, useBusy, type ClipRef } from "../../foundation/ui";
-import { downloadPath, REVIEW_SCOPE, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { reportFile, REVIEW_SCOPE, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { DownloadLink } from "./download";
 import { useReportClips } from "./useReportClips";
 import { w } from "./words";
 
@@ -37,6 +38,8 @@ export function ReportScreen() {
   const [search] = useSearchParams();
   const [chosen, setChosen] = useState<string | null>(search.get("item"));
   const [refused, setRefused] = useState(false);
+  // A case with no records yet says so on each section, never "to do" (N-047). Nothing waits for it.
+  const bundle = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/bundle/summary", { params: { path: { case_id: caseId } } })), [caseId]);
   const { busy: styling, run: guard } = useBusy();
   // Clips (decision 0040): always on, nothing reads a flag.
   const clips = useReportClips(caseId);
@@ -120,7 +123,7 @@ export function ReportScreen() {
           <SegmentedControl label={w("report.style")} value={currentStyle} onChange={(next) => { void guard(() => changeStyle(next)); }} options={STYLES.map((key) => ({ value: key, label: w(`report.style.${key}`), disabled: styling }))} />
           <span className="av-visually-hidden">{w("report.style_changed")}</span>
           <Button variant="quiet" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>{panelOpen ? w("report.clips.hide") : w("report.clips.show")}</Button>
-          {version && <a className="av-button av-button--quiet" href={`${apiOrigin()}${downloadPath(caseId, version.id, "docx")}`}>{w("report.open_word")}</a>}
+          {version && <DownloadLink className="av-button av-button--quiet" {...reportFile(caseId, version.id, "docx")}>{w("report.open_word")}</DownloadLink>}
         </div>
       </div>
       {error && <Notice tone="error"><p>{error}</p></Notice>}
@@ -136,7 +139,7 @@ export function ReportScreen() {
 
       <div className="rp-report">
         <div className="rp-side">
-          <Contents sections={data.sections} selected={selected?.key ?? null} onChoose={setChosen} appendices={appendices} />
+          <Contents noRecords={!!bundle.data && !bundle.data.documents.some((d) => d.kind === "records")} sections={data.sections} selected={selected?.key ?? null} onChoose={setChosen} appendices={appendices} />
           <Methodology caseId={caseId} locale={locale} />
         </div>
         {centre}
@@ -150,7 +153,7 @@ export function ReportScreen() {
           ) : (
             <Button onClick={() => build()} disabled={wait.waiting}>{w("report.build")}</Button>
           )) : null}
-          {version && <LinkButton arrow to={`/cases/${caseId}/final-check`}>{w("report.final_check")}</LinkButton>}
+          {version && <LinkButton arrow to={`/cases/${caseId}/final-check`} state={{ run: true }}>{w("report.final_check")}</LinkButton>}
         </div>
       </div>
     </div>
@@ -166,7 +169,7 @@ function TickIcon() {
   );
 }
 
-function Contents({ sections, selected, onChoose, appendices }: { sections: Report["sections"]; selected: string | null; onChoose: (key: string) => void; appendices: string[] }) {
+function Contents({ noRecords, sections, selected, onChoose, appendices }: { noRecords: boolean; sections: Report["sections"]; selected: string | null; onChoose: (key: string) => void; appendices: string[] }) {
   const nameOf = useSectionName();
   return (
     <nav className="rp-contents" aria-label={w("report.sections")}>
@@ -179,7 +182,9 @@ function Contents({ sections, selected, onChoose, appendices }: { sections: Repo
             <li key={section.key} aria-label={name} className={`rp-contents__row${section.key === selected ? " rp-contents__row--on" : ""}`}>
               <span className="rp-contents__no" aria-hidden="true">{index + 1}</span>{" "}
               <button type="button" className="rp-contents__name" aria-current={section.key === selected ? "true" : undefined} onClick={() => onChoose(section.key)}>{name}</button>
-              {partway ? (
+              {noRecords ? (
+                <span className="rp-contents__progress">{w("report.section.no_records")}</span>
+              ) : partway ? (
                 <span className="rp-contents__progress">{w("report.progress", { done: section.done ?? 0, total: section.total ?? 0 })}</span>
               ) : isDone ? (
                 <>
@@ -208,6 +213,8 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
   // No built report yet answers 404: that is the empty section, not a failure.
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/paragraphs", { params: { path: { case_id: caseId }, query: { section: section.key } } })).catch((err: unknown) => { if (err instanceof ApiError && err.status === 404) return { paragraphs: [] as Schemas["ParagraphOut"][] }; throw err; }), [caseId, section.key, data.version?.id], { cache: "report/Report#Paper:found" });
   const updating = found.loading && !!found.data;
+  // What goes in this section, in the pack's words, when the pack says (A-13).
+  const hint = (useCaseFrame().pack.report_sections as Array<{ key: string; hint?: string }>).find((s) => s.key === section.key)?.hint;
   const writable = section.key !== REVIEW_SCOPE && !data.locked;
   return (
     <div className="rp-centre">
@@ -215,6 +222,7 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
         {updating && <Updating label={w("report.updating")} />}
         <h2 className="rp-paper__heading">{`${number}. ${name}`}</h2>
         {section.key === REVIEW_SCOPE && <p className="rp-paper__note">{w("report.scope.intro")}</p>}
+        {hint && <p className="rp-paper__note">{hint}</p>}
         {editing ? (
           <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} clips={clips} />
         ) : found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : (
@@ -223,9 +231,9 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
             {found.data.paragraphs.length === 0 ? (
               <p className="rp-paper__empty">{w("report.section.empty")}</p>
             ) : (
-              found.data.paragraphs.map((p) => (
+              found.data.paragraphs.map((p, i) => (
                 <div key={p.para_no} className="rp-para">
-                  <span className="rp-para__no">{`${number}.${p.para_no}`}</span>
+                  <span className="rp-para__no">{`${number}.${i + 1}`}</span>
                   <span>{p.text}</span>
                 </div>
               ))

@@ -28,8 +28,9 @@ function pickPastCentury(day: number, month: number, yy: number, anchor: string)
   return options.length ? options.sort().pop()! : null;
 }
 
-/** Value for `<input type="date">` when setting the timeline date from the record. */
-export function suggestTimelineDate(fact: Schemas["FactOut"], pack: Schemas["CasePack"]): string {
+/** Value for `<input type="date">` when setting the timeline date from the record. A two-digit year is read
+ * back from the day the papers were received, as the server does (R2-09); today only if that isn't known. */
+export function suggestTimelineDate(fact: Schemas["FactOut"], pack: Schemas["CasePack"], receivedDay?: string | null): string {
   if (fact.event_date) return fact.event_date.slice(0, 10);
   const key = dateFieldKey(pack, fact.kind);
   const raw = key ? String(fact.fields?.[key] ?? "").trim() : "";
@@ -44,6 +45,6 @@ export function suggestTimelineDate(fact: Schemas["FactOut"], pack: Schemas["Cas
   const yearPart = m[3]!;
   if (yearPart.length === 4) return toIso(Number(yearPart), month, day);
   const now = new Date();
-  const anchor = toIso(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  const anchor = receivedDay ?? toIso(now.getFullYear(), now.getMonth() + 1, now.getDate());
   return pickPastCentury(day, month, Number(yearPart), anchor) ?? "";
 }

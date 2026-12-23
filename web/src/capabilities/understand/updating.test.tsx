@@ -24,7 +24,7 @@ test("changing the window shows that the timeline is updating until the new lane
 
   hold = true;
   await user.click(screen.getByRole("button", { name: "More" }));
-  await user.click(screen.getByRole("button", { name: "Whole record" }));
+  await user.click(screen.getByRole("button", { name: "Instruction period" }));
   try {
     const note = await screen.findByText("Updating the timeline…");
     expect(note.closest("[role=status]")).not.toBeNull();

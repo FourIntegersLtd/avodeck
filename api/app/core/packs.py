@@ -93,6 +93,7 @@ _SCREEN_ONLY_VOCABULARY = frozenset(
         "coverage_question",
         "company_registration_place",
         "company_registered_office",
+        "court_number",
     }
 )
 CHECK_KIND_LISTS = ("action_kinds", "acknowledged_kinds", "followup_kinds", "or_kinds")
@@ -340,6 +341,12 @@ def _validate(pack: Pack, schema_dir: Path) -> None:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise PackError(f"{pack.rel('pack.yaml')}: timezone '{tz}' is not a known timezone") from exc
         _identifier_finder(pack.files["identifiers.py"], pack.rel("identifiers.py"))
+        for body, form in pack.meta.get("registration_number_formats", {}).items():
+            try:
+                re.compile(form)
+            except re.error as exc:
+                where = f"{pack.rel('pack.yaml')}: registration_number_formats/{body}"
+                raise PackError(f"{where} is not a regular expression") from exc
     if pack.layer == "case-type":
         blind_read_duties = pack.meta.get("blind_read_duties", ["named_expert"])
         if "named_expert" not in blind_read_duties:
@@ -639,6 +646,11 @@ class MergedPack:
         """How the jurisdiction sorts written questions from the other side (first: within the rules)."""
         return [str(k) for k in self._j.get("written_question_classifications", [])]
 
+    def registration_number_format(self, body: str) -> str | None:
+        """The pattern a registration number of this body matches whole; None takes any number."""
+        form: str | None = self._j.get("registration_number_formats", {}).get(body)
+        return form
+
     def registration_bodies(self) -> list[str]:
         return list(self._j["registration_bodies"].get(self.profession, []))
 
@@ -833,6 +845,14 @@ class MergedPack:
             "items": _enabled(report["required_contents"]),
             "page_limit": self.page_limits(),
         }
+
+    def conflicts_wording(self) -> dict[str, str]:
+        """The report's conflicts section (report.yaml `conflicts_wording`): `heading`, `none`, `declared`."""
+        return {k: str(v) for k, v in self._files["report.yaml"]["conflicts_wording"].items()}
+
+    def age_patterns(self) -> tuple[re.Pattern[str], ...]:
+        """How a record states someone's age in years (report.yaml `age_phrases`): the number is group `age`."""
+        return tuple(re.compile(p, re.IGNORECASE) for p in self._files["report.yaml"].get("age_phrases", []))
 
     def declarations(self) -> list[dict[str, str]]:
         return [_declaration(self._files["declarations.md"])]

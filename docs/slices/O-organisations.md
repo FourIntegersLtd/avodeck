@@ -19,7 +19,7 @@ Agencies, chambers and NHS teams can work in Avodeck together. One person, one s
 - `POST /v1/organisations/{org_id}/leave`; `POST /v1/organisations/{org_id}/close` 🔒
 - `GET/PUT /v1/organisations/{org_id}/billing-profile`; `GET/PUT /v1/me/billing-profile`
 - `POST /v1/cases/{id}/named-expert` 🔒 (before serving; 409 after)
-- `PUT /v1/me/custodian` 🔒; `POST /v1/me/close` 🔒
+- `GET /v1/me/custodian`, `PUT /v1/me/custodian` 🔒; `POST /v1/me/close` 🔒
 - `GET/POST /v1/cases/{id}/support-access` 🔒 (POST); `DELETE /v1/cases/{id}/support-access/{grant_id}` 🔒
 - Support console: `GET /v1/support/cases?q=`, `GET /v1/support/cases/{case_id}` (staff, step-up on every call); the case page `/support/cases/:caseId` shows where a case is stuck (migration 1011, counts and codes only); `GET /v1/support/people?q=`, `GET /v1/support/organisations/{organisation_id}`, `GET /v1/support/cell/status` (migration 1020, flags, counts and dates only)
 - Support console: `GET /v1/support/cases?q=`, `GET /v1/support/cases/{case_id}` (staff, MFA completed at sign-in for the session, ADR 0020; since ADR 0023 no support action asks for a fresh code); the case page `/support/cases/:caseId` shows where a case is stuck (migration 1011, counts and codes only)

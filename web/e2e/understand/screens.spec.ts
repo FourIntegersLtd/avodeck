@@ -59,9 +59,17 @@ test("11 The timeline draws 1,500 events in under one second", async ({ page }) 
   test.setTimeout(90_000);
   const stub = await stubUnderstand(page, PACKS[0]!, { events: 1500 });
   await page.goto(`/cases/${CASE_A}/timeline`);
+  // The list is the first view: 1,500 dated entries and the stub's one undated letter.
+  await expect(page.getByText("1,501 entries in these dates", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("timeline-chronology")).toBeVisible();
+  const listTook = Date.now() - stub.timelineSentAt();
+  const asked = Date.now();
   await showTimelineMap(page);
-  await expect(page.getByText(/^Showing [\d,]+ of 1,500 entries/)).toBeVisible({ timeout: 60_000 });
-  expect(Date.now() - stub.timelineSentAt()).toBeLessThan(5000);
+  await expect(page.getByText(/^Showing [\d,]+ of 1,501 entries/)).toBeVisible({ timeout: 60_000 });
+  const boardTook = Date.now() - asked;
+  console.log(`timeline, 1,500 events: list ${listTook} ms, chart ${boardTook} ms`);
+  expect(listTook).toBeLessThan(5000);
+  expect(boardTook).toBeLessThan(5000);
 });
 
 test("11 A dense board keeps cards inside their lanes and the axis labels apart", async ({ page }) => {

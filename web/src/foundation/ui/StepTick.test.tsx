@@ -5,7 +5,7 @@ import { renderUi } from "../../test/render";
 import { CaseHeader } from "./CaseHeader";
 
 const steps = [{ key: "prepare" }, { key: "read" }, { key: "write" }, { key: "court" }];
-const ticked = (progress?: Record<string, { done: number; total: number; percent: number }>) => {
+const ticked = (progress?: Record<string, { done: number; total: number; percent: number; finished?: boolean }>) => {
   const { container } = renderUi(
     <MemoryRouter>
       <CaseHeader bar caseId="c1" steps={steps} current="write" progress={progress} title="Mrs A" />
@@ -22,4 +22,9 @@ test("an earlier step with work left, or nothing counted, has no tick", () => {
 test("a finished step has a tick wherever it is, except the one on screen", () => {
   const all = { done: 4, total: 4, percent: 100 };
   expect(ticked({ prepare: all, write: all, court: all })).toEqual([true, false, false, true]);
+});
+
+test("the server says when a step is truly finished: a full count alone is not a tick (N-010)", () => {
+  const full = { done: 2, total: 2, percent: 100 };
+  expect(ticked({ prepare: { ...full, finished: false }, read: { ...full, finished: true } })).toEqual([false, true, false, false]);
 });

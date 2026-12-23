@@ -676,3 +676,23 @@ async def test_two_builds_of_one_case_at_once_take_turns(
         await asyncio.wait([second], timeout=2)  # it reaches the version number while this one is uncommitted
     await second
     assert version_numbers(admin, world) == [1, 2]
+
+
+async def test_the_generated_view_line_is_not_sent_to_the_model_as_the_experts_words(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    model: Callable[..., Answering],
+) -> None:
+    answering = model(quiet)
+    await make_ready(seed, admin, aconn, world, reads)
+    view = default_library().combine(*world.combo.codes).opinion_views()[0]
+    admin.execute("update app.opinions set view = %s where case_id = %s", (view["code"], world.case))
+    await build_now(client_for, worker_db, world)
+    await check_now(client_for, worker_db, world)
+    [request] = answering.requests
+    assert "result was low" in request.text and view["label"] not in request.text

@@ -182,15 +182,19 @@ async def test_required_contents_come_from_the_pack_and_are_ticked_by_the_expert
     before = (await client.get(world.url("report"))).json()["checklist"]
     assert [i["key"] for i in before["items"]] == [i["key"] for i in items]
     assert not any(i["done"] for i in before["items"])
+    # a part with a section is worked out from the report, so its tick counts for nothing (N-039)
+    automatic = {i["key"] for i in before["items"] if i["automatic"]}
+    assert items[0]["key"] in automatic
+    by_hand = [i["key"] for i in items if i["key"] not in automatic][:1]
     settings = await client.get(world.url("report/settings"))
     ticked = await client.patch(
         world.url("report/settings"),
-        json={"addressed": [items[0]["key"]]},
+        json={"addressed": [items[0]["key"], *by_hand]},
         headers={"If-Match": settings.headers["etag"]},
     )
     assert ticked.status_code == 200, ticked.text
     after = (await client.get(world.url("report"))).json()["checklist"]
-    assert [i["done"] for i in after["items"]] == [True] + [False] * (len(items) - 1)
+    assert [i["done"] for i in after["items"]] == [i["key"] in by_hand for i in items]
     refused = await client.patch(
         world.url("report/settings"),
         json={"addressed": ["not_a_pack_item"]},

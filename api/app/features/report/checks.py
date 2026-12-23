@@ -9,15 +9,16 @@ does not know fails as `unknown_check` so a new pack rule never passes silently.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import hashlib
 import json
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Any
+from datetime import date
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
@@ -28,6 +29,7 @@ from app.core.contracts.citations import Citation, CitationProblem, citation_pro
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog
+from app.core.contracts.step_meters import answered_count
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
@@ -40,13 +42,17 @@ from app.features.report.assemble import (
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
+    front_matter_sha,
+    pack_file,
     review_scope,
     review_scope_active,
+    section_keys,
     section_texts,
     writable_keys,
+    writing_sha,
 )
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
-from app.features.report.words import months
+from app.features.report.words import months, word
 
 CORE = (
     "report_built",
@@ -98,16 +104,11 @@ def declaration_paragraphs(pack: MergedPack) -> list[str]:
     return [" ".join(c.split()) for d in pack.declarations() for c in re.split(r"\n\s*\n", d["text"]) if c.strip()]
 
 
-def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
-    # Foundation request (slice F brief): accessors for report.yaml page_limit and report_sections.yaml
-    # uses_points_against; until then read the merged file.
-    files: dict[str, Any] = getattr(pack, "_files", {})
-    content = files.get(name, {})
-    return content if isinstance(content, dict) else {}
-
-
 def fix(screen: str, item: object, sentence: int | None = None) -> dict[str, Any]:
     return {"screen": screen, "item": str(item)} | ({} if sentence is None else {"sentence": sentence})
+
+
+_CLIP_LINE = re.compile(r"^[ \t]*\[\[clip:\d+\]\][ \t]*$", re.M)
 
 
 @dataclass
@@ -187,7 +188,6 @@ class Inputs:
     crypto: CaseCrypto
     reads: PageReadLog | None
     version_id: uuid.UUID
-    version_at: datetime
     page_count: int | None
     paragraphs: list[Paragraph]
     citations: list[DraftCitation]
@@ -249,13 +249,13 @@ async def gather(
     storage: CaseFileStorage | None = None,
 ) -> Inputs:
     cur = await conn.execute(
-        "select v.created_at, b.page_count, b.clips from app.report_versions v"
+        "select b.page_count, b.clips from app.report_versions v"
         " left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
         (version_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    version_at, page_count, built_clips = row
+    page_count, built_clips = row
     cur = await conn.execute(
         "select id, para_no, section, question_id, text from app.report_paragraphs"
         " where report_version_id = %s order by para_no",
@@ -301,7 +301,6 @@ async def gather(
         crypto=crypto,
         reads=reads,
         version_id=version_id,
-        version_at=version_at,
         page_count=page_count,
         paragraphs=paragraphs,
         citations=citations,
@@ -368,15 +367,43 @@ async def _report_built(i: Inputs, r: Result) -> Result:
     return r.failing([] if i.paragraphs and i.page_count is not None else [fix("S16", "build")])
 
 
-async def _draft_current(i: Inputs, r: Result) -> Result:
-    cur = await i.conn.execute(
-        "select greatest((select max(updated_at) from app.opinions where case_id = %s),"
-        " (select max(updated_at) from app.report_section_texts where case_id = %s))",
-        (i.case_id, i.case_id),
+async def draft_out_of_date(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    version_id: uuid.UUID,
+    *,
+    details: bool = True,
+) -> Literal["writing", "details"] | None:
+    """What has moved on since this draft was built.
+
+    `writing`: the opinions or report sections are not the ones it was built from (R4-02; R6-04: both times are
+    transaction starts, so a save in flight as the build starts is only seen by its words), or were saved after it.
+    `details`: the case or profile details printed in it (the expert's name among them) have changed.
+    `details=False` leaves the second out, for a reader who cannot read the added declaration wording."""
+    cur = await conn.execute(
+        "select v.created_at, b.front_matter_sha, b.writing_sha, greatest("
+        " (select max(updated_at) from app.opinions where case_id = v.case_id),"
+        " (select max(updated_at) from app.report_section_texts where case_id = v.case_id))"
+        " from app.report_versions v left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
+        (version_id,),
     )
     row = await cur.fetchone()
-    changed = row[0] if row else None
-    return r.failing([fix("S16", "build")] if changed is not None and changed > i.version_at else [])
+    assert row is not None
+    built_at, printed_sha, written_sha, written_at = row
+    if written_at is not None and written_at > built_at:
+        return "writing"
+    if written_sha is not None and written_sha != await writing_sha(conn, case_id, crypto):
+        return "writing"
+    if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
+        return "details"
+    return None
+
+
+async def _draft_current(i: Inputs, r: Result) -> Result:
+    stale = await draft_out_of_date(i.conn, i.case_id, i.pack, i.crypto, i.version_id)
+    return r.failing([fix("S16", "build")] if stale else [])
 
 
 async def _questions_locked(i: Inputs, r: Result) -> Result:
@@ -582,10 +609,34 @@ async def _declaration_acknowledged(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S18", "declaration")] if changed else [])
 
 
+def _stated_ages(fact: Fact, pack: MergedPack) -> set[int]:
+    words = [fact.value, *(v for v in fact.fields.values() if isinstance(v, str))]
+    return {int(m.group("age")) for text in words if text for p in pack.age_patterns() for m in p.finditer(text)}
+
+
+def _years_old(born: date, on: date) -> int:
+    return on.year - born.year - ((on.month, on.day) < (born.month, born.day))
+
+
 async def _age_consistent(i: Inputs, r: Result) -> Result:
-    # No date of birth reaches slice F yet (contract request in the slice F brief).
-    r.outcome, r.code = "not_run", "no_date_of_birth"
-    return r
+    """An age a verified fact states agrees with the date of birth on the day of that entry, one year either way
+    (A-14). A warning, not a block: the words may give someone else's age, such as a relative's."""
+    born = (await identity_for(i.conn, i.crypto, i.case_id)).dates_of_birth
+    if not born:
+        r.outcome, r.code = "not_run", "no_date_of_birth"
+        return r
+    wrong: list[dict[str, str]] = []
+    undated = False
+    for fact in i.citable.values():
+        for age in _stated_ages(fact, i.pack):
+            if fact.event_date is None:
+                undated = True
+            elif all(abs(age - _years_old(day, fact.event_date)) > 1 for day in born):
+                state = i.states.get(fact.page_id)
+                wrong.append(fix("S09", state.no) if state is not None else fix("S16", "build"))
+    if undated and not wrong:
+        r.outcome, r.code = "not_run", "fact_undated"
+    return r.warning(wrong)
 
 
 # pack checks -------------------------------------------------------------------------------------------------
@@ -597,9 +648,29 @@ async def _statement_exact(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S16", DECLARATIONS)] if missing else [])
 
 
+# The required parts a build can find: each is looked for in the report section the pack names for it
+# (`section` on the required-content item). A part the pack names no section for, or names one the case's packs do not
+# have, cannot be detected, so it stays a tick the expert makes.
+def found_in(pack: MergedPack) -> dict[str, str]:
+    keys = set(section_keys(pack))
+    named = {str(item["key"]): item.get("section") for item in pack.compliance_checklist()["items"]}
+    return {part: str(section) for part, section in named.items() if section in keys}
+
+
+def built_sections(paragraphs: Iterable[tuple[str, str]]) -> set[str]:
+    """The sections of a built report (`section`, `text`) that say something: a single word is not content."""
+    words: collections.Counter[str] = collections.Counter()
+    for section, text in paragraphs:
+        words[section] += len(text.split())
+    return {section for section, n in words.items() if n > 1}
+
+
 async def _required_contents(i: Inputs, r: Result) -> Result:
     items = [str(item["key"]) for item in i.pack.compliance_checklist()["items"]]
-    return r.failing([fix("S16", key) for key in items if key not in i.addressed])
+    found = found_in(i.pack)
+    built = built_sections((p.section, p.text) for p in i.paragraphs)
+    met = [found[k] in built if k in found else k in i.addressed for k in items]
+    return r.failing([fix("S16", found.get(key, key)) for key, done in zip(items, met, strict=True) if not done])
 
 
 async def _page_limit(i: Inputs, r: Result) -> Result:
@@ -609,11 +680,35 @@ async def _page_limit(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S16", "page_limit")] if over else [])
 
 
+def _views_offered(pack: MergedPack, kind: str, *, outside: bool) -> set[str]:
+    """The view codes a question is asked for, by the writing screens' rule (slice E's `views_for`): none outside
+    the expert's expertise; once any question type names views, a type that names none is offered none."""
+    if outside:
+        return set()
+    every = {v["code"] for v in pack.opinion_views()}
+    types = pack.question_types()
+    if not any("opinion_views" in t for t in types):
+        return every
+    return every & set(next((t.get("opinion_views", []) for t in types if t["key"] == kind), []))
+
+
 async def _questions_answered(i: Inputs, r: Result) -> Result:
-    answered = {o.question_id for o in i.opinions if o.body.strip()}
-    return r.counted(len(i.questions), "question").failing(
-        [fix("S15", q.id) for q in i.questions if q.id not in answered]
-    )
+    """Counted by the writing screens' rule (`answered_count`); the places to fix are worked out from the text."""
+    answered, total = await answered_count.get()(i.conn, i.crypto, i.case_id, i.pack)
+    r.counted(len(i.questions), "question")
+    if answered >= total:
+        return r
+    opinion = {o.question_id: o for o in i.opinions}
+    # a clip marker alone is not words
+    wordless = [q for q in i.questions if q.id not in opinion or not _CLIP_LINE.sub("", opinion[q.id].body).strip()]
+    no_view = [
+        q
+        for q in i.questions
+        if q.id in opinion
+        and (offered := _views_offered(i.pack, q.kind, outside=q.outside_expertise))
+        and opinion[q.id].view not in offered
+    ]
+    return r.failing([fix("S15", q.id) for q in wordless or no_view or i.questions])
 
 
 async def _points_considered(i: Inputs, r: Result) -> Result:
@@ -725,8 +820,12 @@ def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
     own = set(writable_keys(i.pack))
     seen: set[uuid.UUID] = set()
     figure_lines = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
+    # the line naming the view is written by the build in the pack's words, not by the expert
+    views = {word(i.pack.language, "opinion_view", view=str(v["label"])) for v in i.pack.opinion_views()}
     out = []
     for p in i.paragraphs:
+        if p.section == OPINION and p.text in views:
+            continue
         if p.para_no in figure_lines:
             continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
         if p.section == OPINION and p.question_id is not None and p.question_id not in seen:

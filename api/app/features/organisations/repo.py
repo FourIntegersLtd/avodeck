@@ -351,6 +351,12 @@ async def set_custodian(conn: AsyncConnection, name: str | None, email: str | No
     )
 
 
+async def custodian_name(conn: AsyncConnection) -> str | None:
+    cur = await conn.execute("select records_custodian_name from app.people where id = app.current_person_id()")
+    row = await cur.fetchone()
+    return row[0] if row else None
+
+
 async def support_account_precheck(conn: AsyncConnection, email: str) -> None:
     await conn.execute("select app.support_account_precheck(%s)", (email,))
 

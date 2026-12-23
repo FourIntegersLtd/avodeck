@@ -1,21 +1,21 @@
 report_name: Breach of duty report   # the document title is this, a colon and the case's patient label
 # Sections assembled into the expert's own Word template (mapped on screen 02).
 sections:
-  - {key: introduction, label: Introduction}
-  - {key: instructions, label: My instructions}
-  - {key: documents, label: Documents I have seen}
-  - {key: background, label: Background}
-  - {key: what_happened, label: What happened}
-  - {key: opinion, label: My opinion}
-  - {key: range_of_opinion, label: Range of opinion}
-  - {key: summary, label: Summary of my conclusions}
-  - {key: declarations, label: Declarations}
+  - {key: introduction, label: Introduction, hint: "Who you are, what you were asked to do, and who the report is about."}
+  - {key: instructions, label: My instructions, hint: "The substance of every instruction you were given, written or spoken."}
+  - {key: documents, label: Documents I have seen, hint: "The records and other papers you were given."}
+  - {key: background, label: Background, hint: "The history before the events in question."}
+  - {key: what_happened, label: What happened, hint: "The events in date order, as the records show them."}
+  - {key: opinion, label: My opinion, hint: "Your answer to each question, with your reasons."}
+  - {key: range_of_opinion, label: Range of opinion, hint: "The other views a responsible body could hold, and why you prefer yours."}
+  - {key: summary, label: Summary of my conclusions, hint: "Your conclusions in a few short paragraphs."}
+  - {key: declarations, label: Declarations, hint: "The statements the court requires, in their set words."}
 appendices:
-  - {key: cv, label: My CV}
-  - {key: glossary, label: Glossary}
-  - {key: documents_list, label: List of documents}
-  - {key: methodology, label: How I carried out this review}
-  - {key: chronology, label: Chronology}
+  - {key: cv, label: My CV, hint: "Your qualifications and experience."}
+  - {key: glossary, label: Glossary, hint: "Plain meanings of the medical words you use."}
+  - {key: documents_list, label: List of documents, hint: "Each document you relied on."}
+  - {key: methodology, label: How I carried out this review, hint: "How you went through the records, and what you did not read."}
+  - {key: chronology, label: Chronology, hint: "Dated events with their page numbers."}
 opinion_per: question          # one opinion block per breach question
 uses_points_against: true
 uses_as_clinician_saw_it: true

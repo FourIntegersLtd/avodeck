@@ -39,6 +39,8 @@ class PageDetail(PageSummary):
     handwriting: bool | None
     has_transcription: bool
     first_read_at: datetime | None
+    # The day the papers were received: a two-digit year is read back from it (R2-09). Given by GET one page.
+    received_day: date | None = None
 
 
 class ReadIn(BaseModel):
@@ -79,6 +81,7 @@ class FactOut(BaseModel):
         default=False, description="Cites words the expert read differently from the computer ('Read by you')."
     )
     unsure_words: bool = Field(default=False, description="The computer was not sure of a cited word.")
+    unsure_word_ids: list[str] = Field(default_factory=list, description="The cited words it was not sure of.")
     verified_by: uuid.UUID | None = Field(
         default=None, description="Who last checked it (right, changed or not right); none while it is only suggested."
     )
@@ -207,6 +210,9 @@ class UnreadableQueue(BaseModel):
     pages: list[UnreadablePage]
     done: int
     total: int
+    hard_pages: list[int] = Field(
+        default_factory=list, description="Pages that were read but hard to read, to be read carefully."
+    )
 
 
 class TranscriptionIn(BaseModel):

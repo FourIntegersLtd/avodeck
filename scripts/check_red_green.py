@@ -64,6 +64,7 @@ EXCUSED = {
     "e5df6e949aaa636373ab4c372cc3452049bab54d": "feat/focus-user-choice: built on top of migration 0087 as it was at 0b514238 (before fd339be3), so the database at this commit cannot be built; the branch head was tested as a whole, history kept (no force push)",
     "3c8f5c6ee85cb7a7460dd93cda261689b36fadd1": "feat/focus-user-choice: its test commit 146af598 also holds the tests for the next commit (b4a97a2a), so they are not all green until then; branch head tested as a whole, history kept (no force push)",
     "b4a97a2aa2e0ac1bc6d9142e9c615a352ab4b4f8": "feat/focus-user-choice: follows 3c8f5c6e rather than a test commit; its tests are in 146af598, two commits before; branch head tested as a whole, history kept (no force push)",
+    "c4fb3b2f99c34de7f8e4f9dddd4d0ed4b32b68fb": "fix/reaudit-2026-12-23: three slices worked in parallel, so this pipeline feat follows the setup test commit fed7a6cb (made green by 698d74a6) and not its own (4711dce4, three commits before); branch head tested as a whole (#398, every test step passed), history kept (no force push)",
 }
 
 

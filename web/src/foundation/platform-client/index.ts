@@ -19,6 +19,8 @@ export class ApiError extends Error {
     readonly extra: Record<string, unknown> = {},
     /** True when the code prompt was already shown for this call (cancelled, or still asked for). */
     readonly stepUpAsked = false,
+    /** The call's path, so the code box can say what it is for. */
+    readonly path?: string,
   ) {
     super(code);
     this.name = "ApiError";
@@ -100,7 +102,7 @@ const csrf: Middleware = {
  * the authenticator set up first: `setup` is true when the API says it is not set up yet. */
 export interface StepUpPrompt {
   /** Shows the code prompt (or the set-up); true once a code is accepted, false if cancelled. */
-  ask(setup: boolean): Promise<boolean>;
+  ask(setup: boolean, path?: string, body?: string): Promise<boolean>;
   /** The code was given but the call still needs it: tell the person nothing was changed. */
   nothingChanged(): void;
 }
@@ -113,7 +115,9 @@ const ASKED = "x-avodeck-step-up-asked";
 export function onStepUpRequired(prompt: StepUpPrompt): () => void {
   stepUpPrompt = prompt;
   return () => {
-    if (stepUpPrompt === prompt) stepUpPrompt = null;
+    if (stepUpPrompt !== prompt) return;
+    stepUpPrompt = null;
+    asking = null; // a box that has gone can never answer: the next call asks afresh
   };
 }
 
@@ -153,9 +157,13 @@ async function send(request: Request): Promise<Response> {
   const first = await globalThis.fetch(request); // looked up on each call, so test doubles of fetch are honoured
   const needed = prompt && spare ? await codeNeeded(first) : null;
   if (!prompt || !spare || !needed) return first;
-  asking ??= prompt.ask(needed.setup).finally(() => {
-    asking = null;
-  });
+  if (!asking) {
+    // The body too: two actions can share one address (keeping a case and deleting it).
+    const body = await spare.clone().text();
+    asking ??= prompt.ask(needed.setup, new URL(request.url).pathname, body).finally(() => {
+      asking = null;
+    });
+  }
   if (!(await asking)) return markAsked(first);
   // Giving the code made the API issue new cookies, so the saved copy's CSRF token is stale: take the new one.
   const token = readCookie("av_csrf");
@@ -173,14 +181,16 @@ export const api = createClient<paths>({
 });
 api.use(csrf, mutations);
 
-function toApiError(status: number, body: unknown, stepUpAsked = false): ApiError {
+function toApiError(status: number, body: unknown, stepUpAsked = false, path?: string): ApiError {
   if (body && typeof body === "object" && "error" in body) {
     const { code, ...extra } = (body as { error: Record<string, unknown> }).error;
     delete extra.message; // the API's own text is for logs; screens show their own words
-    if (typeof code === "string") return new ApiError(status, code, extra, stepUpAsked);
+    if (typeof code === "string") return new ApiError(status, code, extra, stepUpAsked, path);
   }
   return new ApiError(status, "server_error");
 }
+
+const pathOf = (url: string) => (url ? new URL(url).pathname : undefined);
 
 /** Waits for a client call and returns its body, or throws ApiError. */
 export async function unwrap<D>(call: Promise<{ data?: D; error?: unknown; response: Response }>): Promise<D> {
@@ -191,7 +201,7 @@ export async function unwrap<D>(call: Promise<{ data?: D; error?: unknown; respo
     throw new ApiError(0, "network_error");
   }
   if (result.response.ok) return result.data as D;
-  const err = toApiError(result.response.status, result.error, result.response.headers.get(ASKED) === "1");
+  const err = toApiError(result.response.status, result.error, result.response.headers.get(ASKED) === "1", pathOf(result.response.url));
   if (err.status === 401 && SIGNED_OUT_CODES.has(err.code)) signedOutListeners.forEach((listener) => listener(err.code));
   if (err.status === 403 && err.code === "password_change_required") passwordListeners.forEach((listener) => listener());
   throw err;

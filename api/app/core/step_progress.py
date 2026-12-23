@@ -2,7 +2,13 @@
 
 A pack step names the things to count in its `meters` (workflow.yaml); this file knows how to count
 each one, read-only, from the shared tables. A step with no meters, or a meter nobody knows, has no
-countable unit and answers null. Counts only: never page text, names or other patient data.
+countable unit and answers null. So does every step while the case is still being set up: no total is known
+until the bundle is prepared (N-010). Counts only: never page text, names or other patient data.
+
+Two meters are special, so that there is one source for each count:
+
+- `questions_with_opinion` is the writing slice's own "answered" count (`contracts/step_meters.py`);
+- `report_stages` decides whether its step is finished and never changes the numbers shown.
 
 Every meter the steps name is counted in one statement, so the whole answer is one round trip to the
 database however many steps and meters the pack has.
@@ -11,11 +17,18 @@ database however many steps and meters the pack has.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg import AsyncConnection
+from psycopg.rows import tuple_row
 
 Count = tuple[int, int]  # (done, total)
+
+ANSWERED_METER = "questions_with_opinion"
+_TICK_ONLY = frozenset({"report_stages"})
+# Case statuses in which pages, facts and questions are still arriving (state-machines.md).
+NOT_YET_PREPARED = frozenset({"draft", "processing"})
 
 _ANSWERED = "('confirmed', 'edited')"
 
@@ -52,29 +65,74 @@ METERS: dict[str, tuple[str, str]] = {
 }
 
 
+def _columns(meters: list[str], case: str = "%(case)s") -> str:
+    """Each meter's (done, total) as columns, about the case `case` names."""
+    return ", ".join(sql.replace("%(case)s", case) for m in meters for sql in METERS[m])
+
+
+def _pairs(meters: list[str], values: Sequence[Any]) -> dict[str, Count]:
+    return {m: (int(values[2 * i]), int(values[2 * i + 1])) for i, m in enumerate(meters)}
+
+
+def finished(counts: Mapping[str, Count], meters: list[str]) -> bool:
+    """Whether every meter has something to count and all of it is done."""
+    return all(0 < counts[m][1] <= counts[m][0] for m in meters)
+
+
 async def meter_counts(conn: AsyncConnection, case_id: uuid.UUID, meters: list[str]) -> dict[str, Count]:
     """(done, total) for each known meter named, all counted in one statement."""
     known = sorted({m for m in meters if m in METERS})
     if not known:
         return {}
-    columns = ", ".join(f"{METERS[m][0]}, {METERS[m][1]}" for m in known)
-    cur = await conn.execute(f"select {columns}", {"case": case_id})  # noqa: S608 (fixed SQL above)
+    columns = _columns(known)
+    cur = conn.cursor(row_factory=tuple_row)
+    await cur.execute(f"select {columns}", {"case": case_id})  # noqa: S608 (fixed SQL above)
     row = await cur.fetchone()
     assert row is not None
-    return {m: (int(row[2 * i]), int(row[2 * i + 1])) for i, m in enumerate(known)}
+    return _pairs(known, row)
 
 
-async def step_counts(conn: AsyncConnection, case_id: uuid.UUID, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One entry per pack step: `done`, `total` and `percent` (null when the step has nothing to count)."""
+async def step_counts(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    steps: list[dict[str, Any]],
+    *,
+    prepared: bool,
+    answered: Count | None,
+) -> list[dict[str, Any]]:
+    """One entry per pack step: `done`, `total`, `percent` (null when there is no count to show) and `finished`.
+
+    `answered` is the writing slice's count, or None when this person may not see it.
+    """
     counts = await meter_counts(conn, case_id, [m for step in steps for m in step.get("meters", [])])
-    out: list[dict[str, Any]] = []
-    for step in steps:
-        known = [counts[m] for m in step.get("meters", []) if m in counts]
-        if not known:
-            out.append({"key": step["key"], "done": None, "total": None, "percent": None})
-            continue
-        done, total = sum(d for d, _ in known), sum(t for _, t in known)
-        out.append(
-            {"key": step["key"], "done": done, "total": total, "percent": round(100 * done / total) if total else None}
-        )
-    return out
+    if answered is None:
+        counts.pop(ANSWERED_METER, None)
+    elif ANSWERED_METER in counts:
+        counts[ANSWERED_METER] = answered
+    return [_step(step, counts if prepared else {}) for step in steps]
+
+
+def _step(step: dict[str, Any], counts: dict[str, Count]) -> dict[str, Any]:
+    meters = [m for m in step.get("meters", []) if m in METERS]
+    empty = {"key": step["key"], "done": None, "total": None, "percent": None, "finished": False}
+    if not meters or any(m not in counts for m in meters):
+        return empty
+    done_all = finished(counts, meters)
+    shown = [counts[m] for m in meters if m not in _TICK_ONLY]
+    if not shown:
+        return {**empty, "finished": done_all}
+    done, total = sum(d for d, _ in shown), sum(t for _, t in shown)
+    if total == 0:
+        return {**empty, "done": 0, "total": 0}
+    return {**empty, "done": done, "total": total, "percent": round(100 * done / total), "finished": done_all}
+
+
+async def reached_steps(conn: AsyncConnection, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Count]]:
+    """Every meter for each of the cases, in one statement: where each case's work has got to (`core/stage.py`)."""
+    if not case_ids:
+        return {}
+    names = sorted(METERS)
+    columns = _columns(names, "c.id")
+    cur = conn.cursor(row_factory=tuple_row)
+    await cur.execute(f"select c.id, {columns} from app.cases c where c.id = any(%s)", (case_ids,))  # noqa: S608
+    return {row[0]: _pairs(names, row[1:]) for row in await cur.fetchall()}

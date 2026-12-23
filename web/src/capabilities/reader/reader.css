@@ -38,7 +38,7 @@
 .rd-bar .rd-view__chip { color: var(--green-dark); background: var(--green-tint); }
 
 /* The View menu is the shared Menu (foundation/ui). */
-.av-menu .rd-keys { padding: var(--space-2); }
+.rd-keys { padding: var(--space-2) 0; }
 .rd-more__group { display: flex; flex-direction: column; gap: var(--space-2); }
 .rd-more__head { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink-soft); }
 .rd-view__group { display: inline-flex; align-items: center; gap: var(--space-2); }
@@ -76,6 +76,9 @@
   .rd-split { display: none; }
   .rd-pane, .rd-side { flex: 1 1 100%; max-width: none; }
   .rd-paper { max-height: 55vh; max-height: 55dvh; flex: none; }
+  /* Whole page: the space is set by the window, never by the page drawn in it (it would shrink with a zoom
+     and stay small). The screen scrolls, so the space may take all of the window but its top bars. */
+  .rd-paper[data-fit="page"] { height: 55vh; height: max(55dvh, 100dvh - 12rem); max-height: none; }
   .rd-strip-col, .rd-strip-show { display: none; }
   .rd-viewer { display: block; }
 }
@@ -107,7 +110,8 @@
 .rd-progress p { margin: 0; text-align: center; }
 .rd-progress__left { color: var(--ink-soft); }
 .rd-progress .av-progress { width: min(100%, 420px); height: 6px; }
-.rd-hard { display: inline-flex; align-items: center; min-height: 52px; color: var(--amber); font-weight: 700; }
+.rd-hard { display: inline-flex; align-items: center; min-height: 52px; color: var(--green); font-weight: 700; }
+.rd-hard--warn { color: var(--amber); }
 .rd-back { display: inline-flex; align-items: center; min-height: var(--button-min-height); color: var(--green); font-weight: 700; }
 .rd-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-5); flex-wrap: wrap; }
 .rd-head h1 { margin: 0; }
@@ -116,9 +120,6 @@
 .rd-form { display: flex; flex-direction: column; gap: var(--space-4); }
 .rd-choice { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .rd-choice legend { padding: 0; margin-bottom: var(--space-2); color: var(--ink-soft); }
-.rd-radio { display: inline-flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 0 var(--space-4); border: 2px solid var(--line); border-radius: var(--radius); font-weight: 700; cursor: pointer; }
-.rd-radio--on { border-color: var(--green); background: var(--green-tint); }
-.rd-radio input { width: 22px; height: 22px; accent-color: var(--green); }
 .rd-queue { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .rd-queue__item { min-height: 52px; padding: 0 var(--space-4); font: inherit; font-weight: 700; color: var(--ink); background: var(--surface); border: 2px solid var(--line); border-radius: var(--radius); cursor: pointer; }
 .rd-queue__item[aria-current="true"] { border-color: var(--green); background: var(--green-tint); }
@@ -213,7 +214,7 @@
 .rd-row__head:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 .rd-row--done .rd-row__head { opacity: 0.75; }
 .rd-row__text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
-.rd-row__meta { font-family: var(--font-mono); font-size: 17px; color: var(--ink-soft); }
+.rd-row__meta { font-size: 17px; color: var(--ink-soft); }
 .rd-row__words { font-family: Georgia, serif; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-row--open .rd-row__words { color: var(--ink); }
 .rd-row > .rd-card { padding: var(--space-1) var(--space-2) var(--space-4); }
@@ -407,7 +408,21 @@
 @media (max-width: 900px) {
   .rd-bar { flex-wrap: wrap; }
   /* On a phone the page tools take as many rows as they need: one row is wider than the screen. */
-  .rd-view { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
+  .rd-view { flex-wrap: wrap; min-width: 0; }
+  /* The page gets the room (U-002): the bars above it close up, and nothing floats over it (N-027). */
+  .rd-banner { padding-block: 0; }
+  .rd-banner__row p { min-width: 0; }
+  .rd-bar { padding-block: 0; gap: 0 var(--space-2); }
+  .rd-bar .rd-tool__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rd-source { margin: 0; }
+  .rd-pane { padding-block: var(--space-1); }
+}
+@media (max-width: 600px) {
+  .rd-view { flex: 1 1 100%; gap: 0; }
+  /* Narrower sides, same 52px targets: every tool, Full screen included, fits one row. */
+  .rd-bar .rd-view .av-button { padding-inline: var(--space-2); }
+  .rd-view__level { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rd-bar .rd-source { flex: 1 1 100%; min-height: 0; line-height: 1.4; }
 }
 @media (min-width: 901px) and (max-height: 900px) {
   main:has(> .rd > .rd-work) > .av-case-bar { min-height: 0; flex-wrap: nowrap; padding-block: 0; }
@@ -416,9 +431,16 @@
   main:has(> .rd > .rd-work) > .av-case-bar > .av-avatar-menu { margin-left: auto; }
   main:has(> .rd > .rd-work) .av-case-bar__sub { display: none; }
   .rd-banner { padding-block: 0; }
-  .rd-banner__row p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rd-bar { padding-block: 0; gap: var(--space-2); }
   .rd-pane { padding-block: var(--space-1); gap: var(--space-1); }
   .rd-foot { padding-block: 0; }
   .rd-foot p { margin: 0; }
+}
+.rd-mark-unsure { position: absolute; border: 2px dashed var(--amber-border); pointer-events: none; }
+.rd-unsure p { margin: 0; }
+.rd-unsure__words { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.rd-unsure mark { background: var(--amber-tint); color: var(--ink); padding: 0 var(--space-1); border-bottom: 2px dashed var(--amber-border); }
+/* Stacked layout: the whole screen scrolls, so tabs and card buttons stay in their place (N-027). */
+@media (max-width: 900px) {
+  .rd-tabs, .rd-side .rd-card .rd-actions:not(.rd-actions--quiet) { position: static; }
 }

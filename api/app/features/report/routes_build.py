@@ -19,7 +19,8 @@ from typing import Annotated, Literal
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts import opinions, profile, questions
+from app.core.contracts import profile
+from app.core.contracts.step_meters import answered_count
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -29,11 +30,12 @@ from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     REVIEW_SCOPE,
     methodology,
+    pack_file,
     review_scope_active,
     section_keys,
     template_order,
 )
-from app.features.report.checks import pack_file
+from app.features.report.checks import built_sections, found_in
 from app.features.report.common import (
     Build,
     Crypto,
@@ -79,6 +81,8 @@ class ChecklistItem(BaseModel):
     text: str | None = None
     text_key: str | None = None
     done: bool
+    automatic: bool = False  # worked out from what the built report contains, so there is nothing to tick
+    section: str | None = None  # where an automatic part is found
 
 
 class Checklist(BaseModel):
@@ -198,8 +202,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
         # generated from the read log; the expert cannot write in it
         order.append(REVIEW_SCOPE)
     _, addressed, _, _ = await _settings(conn, case_id)
-    asked = {q.id for q in await questions.confirmed_questions(conn, case_id)}
-    answered = len(asked & {o.question_id for o in await opinions.latest_opinions(conn, case_id, crypto)})
+    answered, total = await answered_count.get()(conn, crypto, case_id, pack)
     checklist = pack.compliance_checklist()
     cur = await conn.execute("select label, court_track from app.cases where id = %s", (case_id,))
     label, track = await cur.fetchone() or ("", None)
@@ -208,8 +211,26 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
         version.title = f"{report_name}: {label}" if report_name and label else version.display_name
     tracks = pack.vocabulary.get("court_tracks")
     track_label = (tracks.get(track) if isinstance(tracks, dict) else None) or track
+    found = found_in(pack)
+    cur = await conn.execute(
+        "select section, text from app.report_paragraphs where report_version_id = %s and section = any(%s)",
+        (versions[0].id if versions else None, list(set(found.values()))),
+    )
+    built = built_sections(
+        [
+            (s, (await crypto.decrypt(conn, case_id, bytes(t), purpose=PARAGRAPH_PURPOSE)).decode())
+            for s, t in await cur.fetchall()
+        ]
+    )
     items = [
-        ChecklistItem(key=i["key"], text=i.get("text"), text_key=i.get("text_key"), done=i["key"] in addressed)
+        ChecklistItem(
+            key=i["key"],
+            text=i.get("text"),
+            text_key=i.get("text_key"),
+            done=found[i["key"]] in built if i["key"] in found else i["key"] in addressed,
+            automatic=i["key"] in found,
+            section=found.get(i["key"]),
+        )
         for i in checklist["items"]
     ]
     return ReportOut(
@@ -223,7 +244,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
                 generated=k in GENERATED,
                 written=k in written,
                 done=answered if k == OPINION else None,
-                total=len(asked) if k == OPINION else None,
+                total=total if k == OPINION else None,
             )
             for k in order
         ],

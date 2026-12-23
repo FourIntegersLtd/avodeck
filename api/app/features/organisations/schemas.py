@@ -417,6 +417,13 @@ class Custodian(Strict):
         return self
 
 
+class CustodianStatus(BaseModel):
+    """Whether the person has named a records custodian, and the name they entered."""
+
+    set: bool
+    name: str | None
+
+
 class NamedExpertCandidate(BaseModel):
     person_id: uuid.UUID
     full_name: str | None

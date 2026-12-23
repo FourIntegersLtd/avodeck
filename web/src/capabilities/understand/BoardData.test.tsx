@@ -26,8 +26,8 @@ describe("S11 lanes", () => {
     serveTimeline(
       timeline({
         lanes: [
-          { key: "lane_one", label: "Lane one words", events: [event(), event({ fact_id: FACT_3 })], colour: "#2a6f97", icon: "flask", subtitle: "2 zz tests" },
-          { key: "lane_two", label: "Lane two words", events: [event({ fact_id: FACT_2 })], colour: null, icon: null, subtitle: null },
+          { key: "lane_one", label: "Lane one words", grouped_by_day: false, events: [event(), event({ fact_id: FACT_3 })], colour: "#2a6f97", icon: "flask", subtitle: "2 zz tests" },
+          { key: "lane_two", label: "Lane two words", grouped_by_day: false, events: [event({ fact_id: FACT_2 })], colour: null, icon: null, subtitle: null },
         ],
       }),
     );
@@ -43,7 +43,7 @@ describe("S11 lanes", () => {
 
   test("an icon name this screen has no drawing for falls back to the first letter", async () => {
     inCase("fixture");
-    serveTimeline(timeline({ lanes: [{ key: "lane_one", label: "Zed words", events: [event()], icon: "no_such_drawing", subtitle: "1 zz" }] }));
+    serveTimeline(timeline({ lanes: [{ key: "lane_one", label: "Zed words", grouped_by_day: false, events: [event()], icon: "no_such_drawing", subtitle: "1 zz" }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Zed words" });
     expect(within(lane).getByTestId("lane-icon")).toHaveTextContent("Z");

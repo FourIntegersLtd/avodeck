@@ -23,6 +23,7 @@ from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts import served
 from app.core.contracts.document_words import Correction, apply_corrections
 from app.core.contracts.document_words import box as word_box
+from app.core.contracts.fact_dates import case_anchor
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.focus import on_for_case
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
@@ -139,12 +140,15 @@ async def unreadable_pages(case_id: uuid.UUID, access: View, conn: DbConn) -> Un
         )
         for r in await repo.unreadable_pages(conn, case_id)
     ]
-    return UnreadableQueue(pages=pages, done=sum(p.done for p in pages), total=len(pages))
+    hard = await repo.hard_page_numbers(conn, case_id)
+    return UnreadableQueue(pages=pages, done=sum(p.done for p in pages), total=len(pages), hard_pages=hard)
 
 
 @router.get("/pages/{page_no}", response_model=PageDetail)
 async def get_page(case_id: uuid.UUID, page_no: int, access: View, conn: DbConn, scope: CurrentScope) -> PageDetail:
-    return _detail(await _page(conn, case_id, page_no, scope))
+    detail = _detail(await _page(conn, case_id, page_no, scope))
+    detail.received_day = await case_anchor(conn, case_id)
+    return detail
 
 
 def _detail(r: dict) -> PageDetail:  # type: ignore[type-arg]

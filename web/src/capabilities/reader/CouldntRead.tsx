@@ -6,7 +6,7 @@ import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useUpload } from "../../foundation/lib/useUpload";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { BackLink, Button, ChoicePills, DictationBar, LoadError, Loading, Notice, ProgressBar } from "../../foundation/ui";
+import { BackLink, Button, ChoicePills, DictationBar, LoadError, Loading, Notice, PageLinks, ProgressBar } from "../../foundation/ui";
 import { casePath, count, sourceLabel } from "./data";
 import { PageImage } from "./PageImage";
 import { SecondReading } from "./SecondReading";
@@ -16,6 +16,9 @@ import { w } from "./words";
 
 type Queue = Schemas["UnreadableQueue"];
 type Relevance = "relevant" | "background";
+type NoFacts = Schemas["NoFacts"];
+
+const pageLabel = (page: number) => w("unreadable.page_link", { page });
 
 export function CouldntRead() {
   const { item, pack } = useCaseFrame();
@@ -35,6 +38,9 @@ export function CouldntRead() {
   const [copying, setCopying] = useState(false);
   const [copyOf, setCopyOf] = useState("");
   const fileId = useId();
+  const hardId = useId();
+  // The pipeline's list of pages that gave no facts: undefined while it loads, null if it could not be loaded.
+  const [noFacts, setNoFacts] = useState<NoFacts | null | undefined>(undefined);
   const [params] = useSearchParams();
   const wanted = Number(params.get("page")) || null;
   const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
@@ -65,6 +71,17 @@ export function CouldntRead() {
       /* not read yet, or no words: start empty */
     }
   }
+
+  useEffect(() => {
+    let live = true;
+    unwrap(api.GET("/v1/cases/{case_id}/bundle/summary", casePath(caseId))).then(
+      (s) => live && setNoFacts(s.no_facts ?? null),
+      () => live && setNoFacts(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [caseId]);
 
   useEffect(() => {
     let live = true;
@@ -99,6 +116,14 @@ export function CouldntRead() {
   if (failed) return <LoadError onRetry={() => window.location.reload()} />;
   if (!queue) return <Loading />;
   const current = queue.pages.find((p) => p.page_no === selected);
+  // A page waiting to be typed out is not listed again.
+  const waiting = new Set(queue.pages.map((p) => p.page_no));
+  const others = (list: number[] | undefined) => (list ?? []).filter((n) => !waiting.has(n));
+  const hardPages = others(queue.hard_pages);
+  const failedPages = others(noFacts?.failed_pages);
+  const emptyPages = others(noFacts?.empty_pages);
+  const anyNoFacts = failedPages.length + emptyPages.length > 0;
+  const nothing = noFacts && !anyNoFacts && hardPages.length === 0;
 
   async function saveAndNext() {
     if (!current || busy) return;
@@ -202,9 +227,11 @@ export function CouldntRead() {
       )}
 
       {!current ? (
-        <Notice tone="success">
-          <p>{w(queue.total === 0 ? "unreadable.none" : "unreadable.all_done")}</p>
-        </Notice>
+        (queue.total > 0 || nothing) && (
+          <Notice tone="success">
+            <p>{w(queue.total === 0 ? "unreadable.none" : "unreadable.all_done")}</p>
+          </Notice>
+        )
       ) : (
         <div className="rd-work">
           <section className="rd-pane" aria-label={w("read.page_alt", { page: current.page_no })}>
@@ -279,6 +306,22 @@ export function CouldntRead() {
           </section>
         </div>
       )}
+
+      {hardPages.length > 0 && (
+        <section aria-labelledby={`${hardId}-h`}>
+          <h2 id={`${hardId}-h`}>{w("unreadable.hard_title")}</h2>
+          <p>{w("unreadable.hard_lead")}</p>
+          <PageLinks label={pageLabel} caseId={caseId} pages={hardPages} />
+        </section>
+      )}
+      {anyNoFacts && (
+        <section aria-labelledby={`${hardId}-n`}>
+          <h2 id={`${hardId}-n`}>{w("unreadable.no_facts_title")}</h2>
+          <PageLinks label={pageLabel} caseId={caseId} pages={failedPages} title={w("unreadable.no_facts_failed")} />
+          <PageLinks label={pageLabel} caseId={caseId} pages={emptyPages} title={w("unreadable.no_facts_empty")} />
+        </section>
+      )}
+      {noFacts === null && <Notice tone="error">{w("unreadable.no_facts_error")}</Notice>}
 
       {queue.total > 0 && <details className="rd-pages">
         <summary>{w("unreadable.all_pages")}</summary>

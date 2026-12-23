@@ -117,4 +117,4 @@ Audit tests: `api/tests/security/test_trial_provenance_integrity.py` (PV-16a to 
 
 ## Before serving (UX audit, U-012 and U-056)
 
-`GET …/expert-meetings` and `GET …/trial-pack/latest` carry `served`. While it is false, S22 and S24 say the report must be served first and link to it (no set-up form, no build button), and `POST …/expert-meetings` is refused with 409 `not_served`. Each meeting also carries `send_caption`, the server's words for both pack periods behind `send_by`.
+`GET …/expert-meetings` and `GET …/trial-pack/latest` carry `served`. While it is false, S22 and S24 say the report must be served first and link to it (no set-up form, no build button), and `POST …/expert-meetings`, `POST …/court-bundles` and `POST …/court-bundles/{id}/supersede` are refused with 409 `not_served`. S23 then says the report comes first and offers no upload (it reads `served` from `GET …/trial-pack/latest`); S25 with no copy on the device says a copy needs the served report. Each meeting also carries `send_caption`, the server's words for both pack periods behind `send_by`.

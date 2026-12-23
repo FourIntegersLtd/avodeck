@@ -50,7 +50,14 @@ def _documents_pages_facts(admin: psycopg.Connection, seed: Seed, w: CaseWorld) 
 def _jobs(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dict[str, int]:
     job = seed.job(w.case)
     admin.execute("insert into app.job_steps (job_id, case_id, step) values (%s, %s, 'zz_step')", (job, w.case))
-    admin.execute("insert into app.ai_request_slots (job_id, case_id) values (%s, %s)", (job, w.case))
+    # Dated ahead so another session's "empty the slot pool" (conftest) cannot take it mid-test. It outlives the
+    # test, so its job is finished: the scheduler never waits its turn behind it.
+    for status in ("running", "done"):
+        admin.execute("update app.jobs set status = %s where id = %s", (status, job))
+    admin.execute(
+        "insert into app.ai_request_slots (job_id, case_id, requested_at) values (%s, %s, now() + interval '1 day')",
+        (job, w.case),
+    )
     admin.execute("insert into app.pipeline_job_retries (job_id) values (%s)", (job,))  # no `case_id`: not counted
     admin.execute("insert into app.transcript_files (job_id, fmt, sha256) values (%s, 'pdf', %s)", (job, "0" * 64))
     return {"jobs": 1, "job_steps": 1, "ai_request_slots": 1}

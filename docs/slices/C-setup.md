@@ -30,6 +30,8 @@ The expert sets up their profile once, then for each case enters the details, de
 ## Worker jobs: `extract_questions`, `prefill_case`
 `extract_questions`: OCR the letter of instruction (T-07a kit) → `pii.strip` → **T-06** → exact-substring check → `questions` and `assumptions` rows with status `suggested`. Queued by `POST /instructions` when a document is attached.
 
+No letter is read (T-06 or T-04) until the person the case is about is named; saving the name queues both (R4-11, rule 7).
+
 `prefill_case` (chunk B): OCR the latest letter → `pii.strip` → **T-04** → checks (a name is exactly the cited words; a key is one of the pack's; a due date is written out in the cited words, read with the pack's date order and language) → `prefill_suggestions` (encrypted) waiting for the expert. Accepting only records the choice; the case changes when the expert saves the screen 04 form.
 
 ## AI tasks (architecture 6.3)
@@ -68,7 +70,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 
 **Extra tables owned:** `case_parties`, `case_instructing_parties`, `case_links`, `case_instructions` (oral wording), `case_subject_keys` (migration 0310), `case_subject_identity` (the subject's name, other names and date of birth, sealed; migration 0396, ADR 0026). `instruction_versions` is a foundation table (0019) that this slice fills. Screens for `case_members` (table from foundation).
 
-**Extra endpoints:** `PUT /v1/cases/{id}/subject/identity` (named expert only; sealed, never returned), `GET/POST /v1/cases/{id}/members`, `DELETE /v1/cases/{id}/members/{member_id}`, `GET/POST /v1/cases/{id}/parties`, `PATCH/DELETE /v1/cases/{id}/parties/{party_id}`, `GET/POST /v1/cases/{id}/instructing-parties`, `PATCH /v1/cases/{id}/instructing-parties/{ip_id}`, `GET/POST /v1/cases/{id}/instructions`, `GET/POST /v1/cases/{id}/links`, `DELETE /v1/cases/{id}/links/{link_id}`, `POST /v1/cases/{id}/conflicts/declare`, `POST /v1/cases/{id}/withdraw` 🔒, `POST /v1/cases/{id}/hold`, `POST /v1/cases/{id}/resume`, `PATCH /v1/cases/{id}/jurisdiction` 🔒, `POST /v1/cases/duplicate-check`; added in chunk A: `PUT /v1/cases/{id}/subject-key` (stores the keyed hash the duplicate check compares) and `GET /v1/cases/{id}/subject` (the subject's words for the current status).
+**Extra endpoints:** `PUT /v1/cases/{id}/subject/identity` (named expert only; sealed, never returned), `GET/POST /v1/cases/{id}/members`, `DELETE /v1/cases/{id}/members/{member_id}`, `GET/POST /v1/cases/{id}/parties`, `PATCH/DELETE /v1/cases/{id}/parties/{party_id}`, `GET/POST /v1/cases/{id}/instructing-parties`, `PATCH/DELETE /v1/cases/{id}/instructing-parties/{ip_id}` (DELETE ends the row; history is kept), `GET/POST /v1/cases/{id}/instructions`, `GET/POST /v1/cases/{id}/links`, `DELETE /v1/cases/{id}/links/{link_id}`, `POST /v1/cases/{id}/conflicts/declare`, `POST /v1/cases/{id}/withdraw` 🔒, `POST /v1/cases/{id}/hold`, `POST /v1/cases/{id}/resume`, `PATCH /v1/cases/{id}/jurisdiction` 🔒, `POST /v1/cases/duplicate-check`; added in chunk A: `PUT /v1/cases/{id}/subject-key` (stores the keyed hash the duplicate check compares) and `GET /v1/cases/{id}/subject` (the subject's words for the current status).
 
 - [x] New case asks "Who is this case for?" and sets `organisation_id` and `named_expert_id`
 - [x] Any number of parties with pack role keys; a joint expert has two instructing parties and every draft is addressed to both (S4)
@@ -88,6 +90,8 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - **Gap, evals:** no `evals/.../expected/setup-*.json` rows yet; T-04 and the conflicts expectations are in the recorded fixtures and tests (`api/tests/fixtures/setup/record_setup.py`).
 - Conflicts: the paragraph is the pack's `statement.none`, or `statement.disclosed` followed by the expert's details. Coverage counts roles whose `setting` is one of the specialty's `coverage_roles` (covered/partial/none/unknown); roles stay private to the expert.
 - Today: "questions to confirm" per case for the named expert (screen 06); "profile incomplete" once, on the first case shown, while the name, profession, registration body or number, or a specialty is missing (screen 02).
+- Report recipients: every current row of `instructing_party_contacts` (two or more are a joint instruction and all are recipients); a removed or replaced row is not one. An email address is validated on save; rows saved before 23 Dec 2026 are not cleaned.
+- Profile: an empty save saves nothing. The registration number is checked against the jurisdiction pack's `registration_number_formats` (body name to regular expression) when the pack gives one; no pack does yet.
 
 ## Chunk C notes (2026-10-17)
 - Screens built: S02 at `/profile`; S04 at `/cases/new` (new case) and `/cases/{id}/details` (letter upload and prefill, case details, who instructed you, same person check, oral instructions); S05 at `/cases/{id}/conflicts` (including declaring a change and stepping back with step-up); S06 at `/cases/{id}/questions`. Vitest under the launch and fixture packs; Playwright with axe, buttons at least 52px and text at least 17px in `web/e2e/setup/`.
@@ -118,6 +122,12 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - Joint expert: every draft (each note topic, the declaration and the withdrawal) is tested to go to both current instructing parties and to no ended one.
 - Withdraw and retention: slice H's 0802 records the withdrawal and starts retention for withdrawn cases (`close_cases_without_retention`), so C sets nothing. Deadlines on withdraw stay with slice G.
 - Founder decision (case links): a link needs access to both cases. The linked case needs `case.view_metadata` for the person; otherwise it answers 404 and the database policy refuses the insert, so a link never reveals a case (0390 replaces the same-organisation allowance of 0350).
+
+## Re-audit of 23 Dec 2026 (N-004, N-008, N-017, N-025, N-035)
+
+- `DELETE /v1/cases/{id}/questions/{q_id}` (If-Match): only a question the expert added, before the questions were confirmed; soft removal (migration 0382). One with an opinion or range note answers 409 `question_has_writing` (0383); the expert-worded issue it gave is removed with it. A letter question that repeats a typed one carries `same_as`, and the screen offers to delete the typed one; nothing is merged without the expert.
+- A kind's suggested "outside expertise" is the pack's mark until the expert answers Yes or No.
+- A drafted note can be copied, opened in the expert's email, or closed.
 
 ## Rules that apply
 1, 2, 4, 5, 6, 7, 9 from the root `AGENTS.md`.

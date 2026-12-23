@@ -29,7 +29,7 @@ test("citation markers are also shown as page numbers in a readable copy when no
   serve("launch", { workspace: workspace("launch", { opinion: opinionOut({ body: "It began early [[cite:1]].", citation_refs: [ref], lint: [] }) }) });
   renderAt(url);
   const copy = await screen.findByRole("region", { name: M["write.opinion.readable_copy"] });
-  expect(within(copy).getByText("It began early p.118.")).toBeInTheDocument();
+  expect(within(copy).getByText("It began early (page 118).")).toBeInTheDocument();
   expect(within(copy).queryByText(/\[\[cite/)).not.toBeInTheDocument();
 });
 

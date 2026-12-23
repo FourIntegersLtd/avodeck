@@ -18,6 +18,8 @@ from psycopg.rows import dict_row
 
 from app.core.contracts.fact_flags import RECHECK
 from app.core.contracts.reading import PageReadLog
+from app.features.understand import arrival
+from app.features.understand.common import case_pack
 
 CHECKED = ("verified", "edited")
 
@@ -55,6 +57,25 @@ async def person_id(conn: AsyncConnection) -> uuid.UUID:
     return uuid.UUID(str(row[0]))
 
 
+Arrivals = tuple[list[uuid.UUID], list[date | None], list[str | None]]
+"""Fact ids with the day and basis worked out for each, in step, to pass to `_BASE`."""
+
+
+async def arrivals(request: Request, conn: AsyncConnection, case_id: uuid.UUID) -> Arrivals:
+    """Worked out once per request, for the facts nothing has stored an arrival for yet."""
+    cached: dict[uuid.UUID, Arrivals] = getattr(request.state, "arrivals", {})
+    if case_id not in cached:
+        pack = await case_pack(request, conn, case_id)
+        worked = (await arrival.work_out(conn, case_id, pack)).worked
+        cached[case_id] = (
+            list(worked),
+            [a.available_at for a in worked.values()],
+            [a.basis for a in worked.values()],
+        )
+        request.state.arrivals = cached
+    return cached[case_id]
+
+
 async def read_pages(request: Request, conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
     log: PageReadLog | None = getattr(request.app.state, "page_reads", None)
     if log is None:
@@ -64,13 +85,14 @@ async def read_pages(request: Request, conn: AsyncConnection, case_id: uuid.UUID
 
 _BASE = (
     "select f.id as fact_id, f.page_id, p.bundle_page_no as page_no, f.kind, f.fields, f.value, f.event_date,"
-    " case when o.unknown then null else coalesce(o.at, (f.available_at at time zone 'UTC')::date) end"
-    " as available_at, f.status, f.version,"
+    " case when o.unknown then null else coalesce(o.at, (f.available_at at time zone 'UTC')::date,"
+    " case when f.availability_basis is null then n.day end) end as available_at, f.status, f.version,"
     " p.source_type as source, f.bbox, f.date_basis, w.n as first_word_n,"
-    " f.availability_basis as stored_basis,"
+    " coalesce(f.availability_basis, n.basis) as stored_basis,"
     " case when o.unknown is null then null when o.unknown then 'unknown' else 'set' end as override,"
     f" exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = '{RECHECK}') as needs_recheck"
     " from app.facts f join app.pages p on p.id = f.page_id"
+    " left join unnest(%s::uuid[], %s::date[], %s::text[]) n(fact_id, day, basis) on n.fact_id = f.id"
     " left join app.ocr_words w on w.page_id = f.page_id and w.word_id = f.word_ids[1]"
     " left join lateral (select ao.available_at::date as at, ao.unknown from app.availability_overrides ao"
     "   where ao.fact_id = f.id order by ao.created_at desc, ao.id desc limit 1) o on true"
@@ -188,7 +210,7 @@ async def visible_facts(
         else "s.event_date nulls last, s.page_no, s.fact_id"
     )
     sql = f"select * from ({_BASE}) s{' where ' + ' and '.join(where) if where else ''} order by {order}"
-    params: list[Any] = [case_id, list(read)]
+    params: list[Any] = [*await arrivals(request, conn, case_id), case_id, list(read)]
     # the placeholders run in text order: base, then the filters, then the order by
     params += args + ([_FAR, _FAR] if paged else [])
     if limit is not None:
@@ -236,7 +258,8 @@ async def totals(
     )
     earliest, latest = bounds or (date.min, date.max)
     params: list[Any] = [case_id, list(named[0]), list(named[1])]
-    cur = await conn.execute(sql, params + [earliest, latest] * 3 + [case_id, list(read)])
+    worked = await arrivals(request, conn, case_id)
+    cur = await conn.execute(sql, params + [earliest, latest] * 3 + [*worked, case_id, list(read)])
     row = await cur.fetchone()
     assert row is not None
     return Totals(*row)
@@ -266,15 +289,9 @@ async def linked_questions(
     return out
 
 
-SUMMARY_LENGTH = 80
-
-
 def summary_of(fact: SeenFact) -> str | None:
-    """A short label for an entry: the words copied from the page, cut to one line."""
-    text = " ".join((fact.value or "").split())
-    if not text:
-        return None
-    return text if len(text) <= SUMMARY_LENGTH else text[: SUMMARY_LENGTH - 1].rstrip() + "…"
+    """An entry's words as one line: the words copied from the page, whole (the screen wraps or folds them)."""
+    return " ".join((fact.value or "").split()) or None
 
 
 async def flagged_facts(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:

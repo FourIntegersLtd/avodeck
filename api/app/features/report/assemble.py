@@ -14,6 +14,8 @@ citation is recorded, and the final check fails on it.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -24,21 +26,32 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
+from app.core.contracts.case_identity import court_number
+from app.core.contracts.case_names import party_names
 from app.core.contracts.citations import Citation, differs
 from app.core.contracts.clips import ClipImage, ClipRef, ClipRow, ClipUnavailable, clip_image, clip_rows
+from app.core.contracts.conflict_detail import CONFLICT_DETAIL_PURPOSE
 from app.core.contracts.fact_dates import DATE_BASIS_PRINTED
 from app.core.contracts.facts import Fact, citable_facts
+from app.core.contracts.instructing_parties import instructing_party_contacts, instructing_party_requests
 from app.core.contracts.reading import PageReadLog, entry_read_page_ids, page_read_log, served_page_ids
 from app.core.crypto import CaseCrypto
+from app.core.dates import read_whole_date
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
+from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
-from app.features.report.words import by_number, counted, page_ranges, word
+from app.features.report.words import by_number, counted, page_ranges, section_label, word
 
 OPINION = "opinion"
 DECLARATIONS = "declarations"
 METHODOLOGY = "methodology"
 CHRONOLOGY = "chronology"
+LEADING_DATE = re.compile(
+    r"^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}(?:st|nd|rd|th)?\s+[^\W\d]{3,9}\s+\d{2,4})(?![\w/.-])"
+)
+_AFTER_DATE = " \t\r\n:,;"  # what may stand between an entry's date and its words
+_DASH = re.compile(r"[-–—](\s*)")
 DOCUMENTS_LIST = "documents_list"
 REFERENCES = "references"
 REVIEW_SCOPE = "review_scope"
@@ -107,6 +120,13 @@ class Assembly:
     blocks: list[Block]
     pictures: dict[uuid.UUID, ClipImage] = field(default_factory=dict)
     unresolved: list[Unresolved] = field(default_factory=list)
+    title: list[str] = field(default_factory=list)  # the title page: not a section, so no check reads it
+    labels: dict[str, str] = field(default_factory=dict)  # the pack's heading for each section key
+    front_matter_sha: str = ""  # of what was printed from case and profile details (`_Front.sha`)
+    writing_sha: str = ""  # of the opinions and sections it was built from (`_Writing.sha`)
+
+    def heading(self, key: str) -> str:
+        return self.labels.get(key) or section_label(key, self.language)
 
     def figures(self) -> list[Para]:
         return [p for b in self.blocks for p in b.paragraphs if p.figure is not None]
@@ -121,7 +141,16 @@ class Methodology:
     pages_total: int
     tasks: list[ai_calls.AiCallSummary]
     pages_set_aside: int = 0
+    pages_scanned: int = 0  # pages whose words came from reading an image, not from the file's text
     incomplete: Completeness = field(default_factory=Completeness)
+
+
+def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
+    # Foundation request (slice F brief): accessors for report.yaml page_limit and report_sections.yaml
+    # uses_points_against; until then read the merged file.
+    files: dict[str, Any] = getattr(pack, "_files", {})
+    content = files.get(name, {})
+    return content if isinstance(content, dict) else {}
 
 
 def appendices(pack: MergedPack) -> list[str]:
@@ -166,11 +195,14 @@ async def methodology(conn: AsyncConnection, case_id: uuid.UUID, reads: PageRead
         row = await cur.fetchone()
         if row is not None:
             read = await reads.read_page_ids(conn, case_id, row[0]) & pages
+    cur = await conn.execute("select id from app.pages where id = any(%s) and text_source = 'ocr'", (list(pages),))
+    scanned = {row[0] for row in await cur.fetchall()}
     return Methodology(
         len(read),
         len(pages),
         await ai_calls.ai_call_summary(conn, case_id),
         pages_set_aside=len(states) - len(pages),
+        pages_scanned=len(scanned),
         incomplete=await completeness(conn, case_id, states),
     )
 
@@ -326,6 +358,40 @@ async def section_clips(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, 
     return {str(key): [ClipRef.model_validate(r) for r in refs] for key, refs in await cur.fetchall()}
 
 
+@dataclass(frozen=True)
+class _Writing:
+    """The expert's own words as the build reads them, once, so that what is printed and the stored hash of it
+    cannot differ."""
+
+    texts: dict[str, tuple[str, list[Citation]]]
+    clips: dict[str, list[ClipRef]]
+    opinions: list[opinions.OpinionText]
+
+    def sha(self) -> str:
+        sections = [
+            (key, text, [c.model_dump(mode="json") for c in cites]) for key, (text, cites) in sorted(self.texts.items())
+        ]
+        clips = [(key, [c.model_dump(mode="json") for c in refs]) for key, refs in sorted(self.clips.items()) if refs]
+        said = [
+            o.model_dump(mode="json", exclude={"opinion_id", "version"})
+            for o in sorted(self.opinions, key=lambda o: str(o.question_id))
+        ]
+        return hashlib.sha256(json.dumps([sections, clips, said], sort_keys=True).encode()).hexdigest()
+
+
+async def _writing(conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto) -> _Writing:
+    return _Writing(
+        texts=await section_texts(conn, case_id, crypto),
+        clips=await section_clips(conn, case_id),
+        opinions=await opinions.latest_opinions(conn, case_id, crypto),
+    )
+
+
+async def writing_sha(conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto) -> str:
+    """The hash `assemble` would store now, to compare with the one a draft was built with."""
+    return (await _writing(conn, case_id, crypto)).sha()
+
+
 async def _usable_clips(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -360,30 +426,33 @@ async def assemble(
     language = pack.language
     page_nos = usable_pages(await page_states(conn, case_id))  # a citation to any other page is `[?]` (PV-14)
     citable = await citable_facts(conn, case_id, reads)
-    texts = await section_texts(conn, case_id, crypto)
-    found = await opinions.latest_opinions(conn, case_id, crypto) if OPINION in section_keys(pack) else []
+    writing = await _writing(conn, case_id, crypto)
+    texts = writing.texts
+    found = writing.opinions if OPINION in section_keys(pack) else []
     pictures: dict[uuid.UUID, ClipImage] = {}
     usable: dict[uuid.UUID, ClipRow] | None = None
     placed: dict[str, list[ClipRef]] = {}
     if storage is not None:
-        placed = await section_clips(conn, case_id)
+        placed = writing.clips
         every = [r.clip_id for refs in placed.values() for r in refs]
         every += [r.clip_id for o in found for r in opinion_clip_refs(o)]
         usable, pictures = await _usable_clips(conn, case_id, every, storage, crypto)
     citer = _Citer(style, citable, page_nos, usable, pack.figure_wording())
+    front = await _front(conn, case_id, pack, crypto)
     blocks: list[Block] = []
     for key in template_order(section_keys(pack), template):
         if key == OPINION:
-            paragraphs = await _opinions(conn, case_id, found, citer, language)
+            views = {v["code"]: v["label"] for v in pack.opinion_views()}
+            paragraphs = _opinions(front.asked, found, citer, language, views)
         elif key == DECLARATIONS:
-            blocks.append(Block(key, await _declarations(conn, case_id, pack), locked=True))
+            blocks.append(Block(key, _declarations(pack, front), locked=True))
             continue
         elif key == METHODOLOGY:
             paragraphs = _methodology(await methodology(conn, case_id, reads), language)
         elif key == CHRONOLOGY:
             paragraphs = _chronology(citable, page_nos, pack, language, style)
         elif key == DOCUMENTS_LIST:
-            paragraphs = await _documents(conn, case_id, language)
+            paragraphs = await _documents(conn, case_id, pack, crypto)
         elif key in texts:
             paragraphs = citer.render(*texts[key], clip_refs=placed.get(key, ()), section=key)
         else:
@@ -397,7 +466,48 @@ async def assemble(
         if listed:
             refs = [Para(word(language, "reference", n=c.cite_no, page=c.page_no)) for c in listed]
             blocks.append(Block(REFERENCES, refs))
-    return Assembly(style=style, language=language, blocks=blocks, pictures=pictures, unresolved=citer.unresolved)
+    return Assembly(
+        style=style,
+        language=language,
+        blocks=blocks,
+        pictures=pictures,
+        unresolved=citer.unresolved,
+        title=front.title,
+        front_matter_sha=front.sha(),
+        writing_sha=writing.sha(),
+        labels={str(s["key"]): str(s["label"]) for s in [*pack.report_sections(), *pack.report_appendices()]},
+    )
+
+
+async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[str]:
+    """The title page, from the case and the expert's profile: what is not recorded is left out."""
+    language = pack.language
+    out: list[str] = []
+    cur = await conn.execute("select label from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    name = pack_file(pack, "report_sections.yaml").get("report_name")
+    if name:
+        out.append(f"{name}: {row[0]}" if row and row[0] else str(name))
+    number = await court_number(conn, case_id)
+    if number:
+        out.append(f"{pack.term('court_number')}: {number}")
+    parties = await party_names(conn, crypto, case_id)
+    if parties:
+        out.append(word(language, "title_parties", names="; ".join(parties)))
+    current = await instructing_party_contacts(conn, case_id)
+    if current:
+        to = current[-1]  # the one added last is who instructs now
+        out.append(word(language, "title_instructed_by", name=to.name, firm=to.firm))
+        if to.reference:
+            out.append(word(language, "title_reference", reference=to.reference))
+    expert = await profile.named_expert(conn, case_id)
+    if expert is not None:
+        out.append(word(language, "title_expert", name=expert.full_name))
+        if expert.registration_body and expert.registration_number:
+            out.append(
+                word(language, "title_registration", body=expert.registration_body, number=expert.registration_number)
+            )
+    return out
 
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
@@ -538,16 +648,22 @@ async def _spot_check_line(
     return line + word(language, "scope_spot_smaller_aside" if aside else "scope_spot_smaller", intended=intended)
 
 
-async def _opinions(
-    conn: AsyncConnection, case_id: uuid.UUID, found: Sequence[opinions.OpinionText], citer: _Citer, language: str
+def _opinions(
+    questions_asked: Sequence[questions.Question],
+    found: Sequence[opinions.OpinionText],
+    citer: _Citer,
+    language: str,
+    views: Mapping[str, str],
 ) -> list[Para]:
-    asked = {q.id: q for q in await questions.confirmed_questions(conn, case_id)}
+    asked = {q.id: q for q in questions_asked}
     out: list[Para] = []
     for opinion in found:
         question = asked.get(opinion.question_id)
         if question is None:
             continue
         out.append(Para(f"{word(language, 'question', n=question.number)}: {question.wording}", question.id))
+        if opinion.view and opinion.view in views:  # the view the expert chose, in the pack's words
+            out.append(Para(word(language, "opinion_view", view=views[opinion.view]), question.id))
         out.extend(
             citer.render(
                 opinion.body, opinion.citations, question.id, clip_refs=opinion_clip_refs(opinion), section=OPINION
@@ -556,14 +672,74 @@ async def _opinions(
     return out
 
 
-async def _declarations(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack) -> list[Para]:
+async def _conflicts(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
+    """The report's conflicts section under the pack's heading: the statement the expert was shown and declared
+    (screen 05; R6-02), with what they disclosed. Nothing until it is declared,
+    or once an answer has changed since: the final check then asks for it again."""
+    declared = await profile.conflict_declaration(conn, case_id)
+    if declared is None or declared.out_of_date:
+        return []
+    conflicts, wording = pack.conflicts(), pack.conflicts_wording()
+    opening = conflicts["statement"][declared.outcome]
+    out = [Para(wording["heading"]), Para(" ".join(str(opening).split()))]
+    if declared.outcome == "disclosed":
+        asked = {str(q["key"]): str(q["text"]) for q in conflicts["questions"]}
+        for answer in declared.answers:
+            if answer.answer != "yes":
+                continue
+            if answer.detail is None:
+                said = asked.get(answer.question_key, "")
+            else:
+                raw = await crypto.decrypt(conn, case_id, answer.detail, purpose=CONFLICT_DETAIL_PURPOSE)
+                said = raw.decode()
+            if said.strip():
+                out.append(Para(" ".join(said.split())))
+    return out
+
+
+@dataclass(frozen=True)
+class _Front:
+    """What the build prints from outside the report's own text, read once so that what is printed and the stored
+    hash of it cannot differ."""
+
+    title: list[str]
+    conflicts: list[Para]
+    added: list[Para]  # what the expert added to the declaration
+    asked: list[questions.Question]
+
+    def sha(self) -> str:
+        """The court's wording is not in it (a corrected declaration has its own acknowledgement, F34). The
+        expert's printed name is: signing stamps the name as it is then, so a change asks for the check again. So
+        are the questions: a removed or renumbered one makes the draft out of date."""
+        lines = [
+            self.title,
+            [p.text for p in self.conflicts],
+            [p.text for p in self.added],
+            [(str(q.id), q.number, q.wording) for q in self.asked],
+        ]
+        return hashlib.sha256(json.dumps(lines).encode()).hexdigest()
+
+
+async def _front(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> _Front:
+    return _Front(
+        title=await _title(conn, case_id, pack, crypto),
+        conflicts=await _conflicts(conn, case_id, pack, crypto),
+        added=[Para(" ".join(a.text.split())) for a in await profile.declarations(conn, case_id) if a.text],
+        asked=await questions.confirmed_questions(conn, case_id),
+    )
+
+
+async def front_matter_sha(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> str:
+    """The hash `assemble` would store now, to compare with the one a draft was built with."""
+    return (await _front(conn, case_id, pack, crypto)).sha()
+
+
+def _declarations(pack: MergedPack, front: _Front) -> list[Para]:
+    """The court's wording first, then the conflicts statement, then what the expert added."""
     out: list[Para] = []
     for declaration in pack.declarations():
         out.extend(Para(" ".join(c.split())) for c in re.split(r"\n\s*\n", declaration["text"]) if c.strip())
-    for added in await profile.declarations(conn, case_id):
-        if added.text:
-            out.append(Para(" ".join(added.text.split())))
-    return out
+    return [*out, *front.conflicts, *front.added]
 
 
 def _methodology(found: Methodology, language: str) -> list[Para]:
@@ -577,22 +753,7 @@ def _methodology(found: Methodology, language: str) -> list[Para]:
         out.append(Para(word(language, "incomplete_processing")))
     if gaps.shortfall:
         out.append(Para(word(language, "incomplete_shortfall", n=gaps.shortfall)))
-    for t in found.tasks:
-        out.append(
-            Para(
-                word(
-                    language,
-                    "task",
-                    task=t.task_id,
-                    model=t.model_id,
-                    region=t.region,
-                    prompt=t.prompt_version,
-                    calls=t.calls,
-                    first=t.first_at.date().isoformat(),
-                    last=t.last_at.date().isoformat(),
-                )
-            )
-        )
+    out += [Para(text) for text in method_help.sentences(found, language)]
     if not found.tasks:
         out.append(Para(word(language, "no_tasks")))
     return out
@@ -610,8 +771,10 @@ def _chronology(
     undated = sorted((f for f in usable if f.event_date is None), key=lambda f: (page_nos[f.page_id], f.created_at))
 
     def line(f: Fact, lead: str) -> Para:
+        value = " ".join((f.value or "").split())
+        value = _without_leading_date(value, f.event_date, pack) if f.event_date is not None else value
         page = f"[p.{page_nos[f.page_id]}]" if style == "page" else f"(p.{page_nos[f.page_id]})"
-        text = f"{lead}{' '.join((f.value or '').split())} {page}"
+        text = f"{lead}{value} {page}"
         if f.event_date is not None and f.date_basis not in (None, DATE_BASIS_PRINTED):
             known = word(
                 language, "date_basis_expert_entered" if f.date_basis == "expert_entered" else "date_basis_other"
@@ -626,7 +789,29 @@ def _chronology(
     return out
 
 
-async def _documents(conn: AsyncConnection, case_id: uuid.UUID, language: str) -> list[Para]:
+def _without_leading_date(value: str, on: date, pack: MergedPack) -> str:
+    """The words without the entry's own date at their start: the line already begins with it (A-13). A minus sign
+    stays with its number, and a date that opens a range stays with the range (R4-03)."""
+    found = LEADING_DATE.match(value)
+    if found is None:
+        return value
+    # A two-figure year counts as this entry's own year; the core reader takes four figures only.
+    written = re.sub(rf"(?<=[./\s-]){on.year % 100:02d}$", str(on.year), found[1])
+    if read_whole_date(written, pack) != on:
+        return value
+    rest = value[found.end() :].lstrip(_AFTER_DATE)
+    dash = _DASH.match(rest)
+    if dash is None:
+        return rest
+    after = rest[dash.end() :]
+    if LEADING_DATE.match(after) or (dash[1] and after[:1].isdigit()):
+        return value  # a range, or a number standing apart from its sign: nothing is taken off
+    return after if dash[1] else rest  # a dash with no space after it is a minus sign, and is kept
+
+
+async def _documents(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
+    """The records files with their page numbers, then each instruction (the letter by its file name)."""
+    language = pack.language
     cur = await conn.execute(
         "select d.filename, min(p.bundle_page_no), max(p.bundle_page_no) from app.documents d"
         " join app.pages p on p.document_id = d.id"
@@ -635,4 +820,16 @@ async def _documents(conn: AsyncConnection, case_id: uuid.UUID, language: str) -
         (case_id,),
     )
     rows: list[Any] = await cur.fetchall()
-    return [Para(word(language, "document", name=name, first=first, last=last)) for name, first, last in rows]
+    out = [Para(word(language, "document", name=name, first=first, last=last)) for name, first, last in rows]
+    for request in await instructing_party_requests(conn, case_id, crypto):
+        received = _day(request.received_on, pack) if request.received_on else None
+        name = None
+        if request.document_id is not None:
+            cur = await conn.execute("select filename from app.documents where id = %s", (request.document_id,))
+            found = await cur.fetchone()
+            name = str(found[0]) if found else None
+        kind = "instruction_other" if name is None else "instruction_document"
+        if received is None:
+            kind += "_undated"
+        out.append(Para(word(language, kind, name=name or "", date=received or "")))
+    return out

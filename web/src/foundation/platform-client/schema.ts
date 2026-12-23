@@ -1665,7 +1665,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove Instructing Party
+         * @description Ends the row: the person stays in the history and is no longer sent anything.
+         */
+        delete: operations["remove_instructing_party_v1_cases__case_id__instructing_parties__ip_id__delete"];
         options?: never;
         head?: never;
         /** Update Instructing Party */
@@ -2961,7 +2965,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Question
+         * @description Take out a question the expert added (kept, hidden: migration 0382).
+         */
+        delete: operations["delete_question_v1_cases__case_id__questions__question_id__delete"];
         options?: never;
         head?: never;
         /** Update Question */
@@ -4262,7 +4270,7 @@ export interface paths {
         };
         /**
          * Write Progress
-         * @description Per answerable question: are its points settled, and is there an opinion; plus the answered count.
+         * @description Per answerable question: are its points settled, is there an opinion, is it answered; and the count.
          */
         get: operations["write_progress_v1_cases__case_id__write_progress_get"];
         put?: never;
@@ -4708,7 +4716,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read Custodian */
+        get: operations["read_custodian_v1_me_custodian_get"];
         /** Set Custodian */
         put: operations["set_custodian_v1_me_custodian_put"];
         post?: never;
@@ -6144,6 +6153,15 @@ export interface components {
             gaps: number;
             /** Missing Items */
             missing_items: number;
+            /**
+             * @default {
+             *       "count": 0,
+             *       "empty_pages": [],
+             *       "failed_pages": [],
+             *       "pages": []
+             *     }
+             */
+            no_facts: components["schemas"]["NoFacts"];
             /** Pages */
             pages: number;
             /**
@@ -6258,6 +6276,8 @@ export interface components {
             carry_on?: components["schemas"]["CarryOn"] | null;
             /** Case Type */
             case_type: string;
+            /** Court Number */
+            court_number?: string | null;
             /** Court Track */
             court_track: string | null;
             /**
@@ -6327,6 +6347,8 @@ export interface components {
             case_id: string;
             /** Case Type */
             case_type: string;
+            /** Created At */
+            created_at?: string | null;
             /** Due Date */
             due_date: string | null;
             /** Jurisdiction */
@@ -6638,6 +6660,8 @@ export interface components {
          * @description Only the fields sent are changed. Party and track values must be keys the case's packs offer.
          */
         CaseUpdate: {
+            /** Court Number */
+            court_number?: string | null;
             /** Court Track */
             court_track?: string | null;
             /** Due Date */
@@ -6803,10 +6827,17 @@ export interface components {
         };
         /** ChecklistItem */
         ChecklistItem: {
+            /**
+             * Automatic
+             * @default false
+             */
+            automatic: boolean;
             /** Done */
             done: boolean;
             /** Key */
             key: string;
+            /** Section */
+            section?: string | null;
             /** Text */
             text?: string | null;
             /** Text Key */
@@ -7236,6 +7267,11 @@ export interface components {
             missing_rows: components["schemas"]["RowOut"][];
             /** Rows */
             rows: components["schemas"]["RowOut"][];
+            /**
+             * Served
+             * @default true
+             */
+            served: boolean;
         };
         /** ConfirmationSent */
         ConfirmationSent: {
@@ -7336,6 +7372,16 @@ export interface components {
              */
             on: string;
             /**
+             * Other Guidance
+             * @default []
+             */
+            other_guidance: components["schemas"]["Guidance"][];
+            /**
+             * Own Record
+             * @default true
+             */
+            own_record: boolean;
+            /**
              * Page Marks
              * @default []
              */
@@ -7431,6 +7477,16 @@ export interface components {
             email: string | null;
             /** Name */
             name: string | null;
+        };
+        /**
+         * CustodianStatus
+         * @description Whether the person has named a records custodian, and the name they entered.
+         */
+        CustodianStatus: {
+            /** Name */
+            name: string | null;
+            /** Set */
+            set: boolean;
         };
         /** CustodyTransfer */
         CustodyTransfer: {
@@ -8144,6 +8200,11 @@ export interface components {
             /** Status */
             status: string;
             /**
+             * Unsure Word Ids
+             * @description The cited words it was not sure of.
+             */
+            unsure_word_ids?: string[];
+            /**
              * Unsure Words
              * @description The computer was not sure of a cited word.
              * @default false
@@ -8785,6 +8846,11 @@ export interface components {
             replaces_id: string | null;
             /** Type Key */
             type_key: string;
+            /**
+             * Version
+             * @description Send as If-Match to change this person.
+             */
+            version: number;
         };
         /** InstructingPartyIn */
         InstructingPartyIn: {
@@ -9273,6 +9339,11 @@ export interface components {
             colour?: string | null;
             /** Events */
             events: components["schemas"]["Event"][];
+            /**
+             * Grouped By Day
+             * @default false
+             */
+            grouped_by_day: boolean;
             /** Icon */
             icon?: string | null;
             /** Key */
@@ -10157,6 +10228,32 @@ export interface components {
             /** Term */
             term: string;
         };
+        /**
+         * NoFacts
+         * @description Pages that were read, or could not be, and gave no facts, for the expert to read themselves.
+         */
+        NoFacts: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /**
+             * Empty Pages
+             * @default []
+             */
+            empty_pages: number[];
+            /**
+             * Failed Pages
+             * @default []
+             */
+            failed_pages: number[];
+            /**
+             * Pages
+             * @default []
+             */
+            pages: number[];
+        };
         /** Note */
         Note: {
             /** Key */
@@ -10312,6 +10409,38 @@ export interface components {
             /** Unread Count */
             unread_count: number;
         };
+        /**
+         * OpenedRequest
+         * @description The email the expert opened and has not yet said they sent, as they had it.
+         */
+        OpenedRequest: {
+            /** Body */
+            body: string;
+            /**
+             * Clearer Copy Page Ids
+             * @default []
+             */
+            clearer_copy_page_ids: string[];
+            /**
+             * Extension
+             * @default false
+             */
+            extension: boolean;
+            /**
+             * Missing Item Ids
+             * @default []
+             */
+            missing_item_ids: string[];
+            /**
+             * Quarantined Page Ids
+             * @default []
+             */
+            quarantined_page_ids: string[];
+            /** Subject */
+            subject: string;
+            /** To */
+            to?: string | null;
+        };
         /** OpinionIn */
         OpinionIn: {
             /** Body */
@@ -10340,6 +10469,10 @@ export interface components {
             checks?: components["schemas"]["LintCheck"][];
             /** Citation Refs */
             citation_refs: components["schemas"]["Citation"][];
+            /** Cited Pages */
+            cited_pages?: {
+                [key: string]: number;
+            };
             /** Clip Refs */
             clip_refs?: components["schemas"]["ClipRef"][];
             /**
@@ -10405,6 +10538,10 @@ export interface components {
         };
         /** OpinionVersions */
         OpinionVersions: {
+            /** Cited Pages */
+            cited_pages?: {
+                [key: string]: number;
+            };
             /** Versions */
             versions: components["schemas"]["OpinionVersion"][];
         };
@@ -10977,6 +11114,8 @@ export interface components {
             period_start: string | null;
             /** Read */
             read: boolean;
+            /** Received Day */
+            received_day?: string | null;
             /** Relevance */
             relevance: string | null;
             /** Rotation */
@@ -11692,6 +11831,17 @@ export interface components {
             /** Para Ref */
             para_ref: string | null;
             /**
+             * Removable
+             * @description The expert added it and can still delete it.
+             * @default false
+             */
+            removable: boolean;
+            /**
+             * Same As
+             * @description On a letter question not yet confirmed: the expert's added question it repeats.
+             */
+            same_as?: string | null;
+            /**
              * Short Title
              * @description A label of at most 40 characters for tabs and lists (the model's, else its first clause).
              */
@@ -11718,6 +11868,8 @@ export interface components {
         };
         /** QuestionProgress */
         QuestionProgress: {
+            /** Answered */
+            answered: boolean;
             /** Has Opinion */
             has_opinion: boolean;
             /** Number */
@@ -11743,6 +11895,11 @@ export interface components {
             kind?: string | null;
             /** Outside Expertise */
             outside_expertise?: boolean | null;
+            /**
+             * Para Ref
+             * @description Only for a question the expert added; an empty string takes it off.
+             */
+            para_ref?: string | null;
             /** Text */
             text?: string | null;
         };
@@ -11792,6 +11949,12 @@ export interface components {
              * @description All questions and assumptions in the set, whatever `answerable` says.
              */
             total: number;
+            /**
+             * Unread
+             * @description A letter is not read yet, so the set cannot be confirmed.
+             * @default false
+             */
+            unread: boolean;
             /** Version No */
             version_no: number | null;
             /**
@@ -12103,6 +12266,12 @@ export interface components {
             label: string;
             /** Missing Item Ids */
             missing_item_ids: string[];
+            /**
+             * Nothing To Ask
+             * @default false
+             */
+            nothing_to_ask: boolean;
+            opened?: components["schemas"]["OpenedRequest"] | null;
             /** Subject */
             subject: string;
             /**
@@ -12158,11 +12327,8 @@ export interface components {
         };
         /** RequestLogged */
         RequestLogged: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
+            /** Id */
+            id: string | null;
             /** Mailto */
             mailto: string;
         };
@@ -12172,12 +12338,22 @@ export interface components {
             body: string;
             /** Clearer Copy Page Ids */
             clearer_copy_page_ids?: string[];
+            /**
+             * Extension
+             * @default false
+             */
+            extension: boolean;
             /** Follow Up On */
             follow_up_on?: string | null;
             /** Missing Item Ids */
             missing_item_ids?: string[];
             /** Quarantined Page Ids */
             quarantined_page_ids?: string[];
+            /**
+             * Sent
+             * @default true
+             */
+            sent: boolean;
             /** Subject */
             subject: string;
             /** To */
@@ -12953,6 +13129,8 @@ export interface components {
         };
         /** SourceCount */
         SourceCount: {
+            /** First Page No */
+            first_page_no?: number | null;
             /** Pages */
             pages: number;
             /** Source Type */
@@ -13147,6 +13325,11 @@ export interface components {
         StepProgress: {
             /** Done */
             done: number | null;
+            /**
+             * Finished
+             * @default false
+             */
+            finished: boolean;
             /** Key */
             key: string;
             /** Percent */
@@ -13258,7 +13441,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "instructing_party_name" | "instructing_party_type" | "party_role" | "due_date" | "court_track";
+            field: "instructing_party_name" | "instructing_party_type" | "party_role" | "due_date" | "court_track" | "instructing_party_firm" | "other_side_name";
             /**
              * Id
              * Format: uuid
@@ -14416,6 +14599,11 @@ export interface components {
         UnreadableQueue: {
             /** Done */
             done: number;
+            /**
+             * Hard Pages
+             * @description Pages that were read but hard to read, to be read carefully.
+             */
+            hard_pages?: number[];
             /** Pages */
             pages: components["schemas"]["UnreadablePage"][];
             /** Total */
@@ -14661,6 +14849,11 @@ export interface components {
              */
             not_run: string[];
             opinion: components["schemas"]["OpinionOut"] | null;
+            /**
+             * Other Guidance
+             * @default []
+             */
+            other_guidance: components["schemas"]["WorkspaceGuidance"][];
             points: components["schemas"]["PointsSummary"];
             question: components["schemas"]["QuestionHeader"];
             /**
@@ -19414,6 +19607,45 @@ export interface operations {
             };
         };
     };
+    remove_instructing_party_v1_cases__case_id__instructing_parties__ip_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+                ip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     update_instructing_party_v1_cases__case_id__instructing_parties__ip_id__patch: {
         parameters: {
             query?: never;
@@ -23018,6 +23250,47 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReadAgain"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_question_v1_cases__case_id__questions__question_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
+            path: {
+                case_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -27571,6 +27844,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountClosed"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_custodian_v1_me_custodian_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustodianStatus"];
                 };
             };
             /** @description Error: the `code` says which (architecture 5.1) */

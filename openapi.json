@@ -1217,6 +1217,15 @@
             "title": "Missing Items",
             "type": "integer"
           },
+          "no_facts": {
+            "$ref": "#/components/schemas/NoFacts",
+            "default": {
+              "count": 0,
+              "empty_pages": [],
+              "failed_pages": [],
+              "pages": []
+            }
+          },
           "pages": {
             "title": "Pages",
             "type": "integer"
@@ -1453,6 +1462,17 @@
             "title": "Case Type",
             "type": "string"
           },
+          "court_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Court Number"
+          },
           "court_track": {
             "anyOf": [
               {
@@ -1641,6 +1661,18 @@
           "case_type": {
             "title": "Case Type",
             "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
           },
           "due_date": {
             "anyOf": [
@@ -2444,6 +2476,18 @@
         "additionalProperties": false,
         "description": "Only the fields sent are changed. Party and track values must be keys the case's packs offer.",
         "properties": {
+          "court_number": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Court Number"
+          },
           "court_track": {
             "anyOf": [
               {
@@ -2950,6 +2994,11 @@
       },
       "ChecklistItem": {
         "properties": {
+          "automatic": {
+            "default": false,
+            "title": "Automatic",
+            "type": "boolean"
+          },
           "done": {
             "title": "Done",
             "type": "boolean"
@@ -2957,6 +3006,17 @@
           "key": {
             "title": "Key",
             "type": "string"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
           },
           "text": {
             "anyOf": [
@@ -4023,6 +4083,11 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "served": {
+            "default": true,
+            "title": "Served",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4280,6 +4345,19 @@
             "format": "date",
             "title": "On",
             "type": "string"
+          },
+          "other_guidance": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Guidance"
+            },
+            "title": "Other Guidance",
+            "type": "array"
+          },
+          "own_record": {
+            "default": true,
+            "title": "Own Record",
+            "type": "boolean"
           },
           "page_marks": {
             "default": [],
@@ -4548,6 +4626,32 @@
           "email"
         ],
         "title": "Custodian",
+        "type": "object"
+      },
+      "CustodianStatus": {
+        "description": "Whether the person has named a records custodian, and the name they entered.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "name"
+        ],
+        "title": "CustodianStatus",
         "type": "object"
       },
       "CustodyTransfer": {
@@ -5623,7 +5727,7 @@
           "new_email": {
             "maxLength": 320,
             "minLength": 3,
-            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "pattern": "^[^@\\s,;?&<>\"]+@[^@\\s,;?&<>\".]+(\\.[^@\\s,;?&<>\".]+)*\\.[^@\\s,;?&<>\".]{2,}$",
             "title": "New Email",
             "type": "string"
           }
@@ -6454,6 +6558,14 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "unsure_word_ids": {
+            "description": "The cited words it was not sure of.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unsure Word Ids",
+            "type": "array"
           },
           "unsure_words": {
             "default": false,
@@ -8061,6 +8173,11 @@
           "type_key": {
             "title": "Type Key",
             "type": "string"
+          },
+          "version": {
+            "description": "Send as If-Match to change this person.",
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
@@ -8072,7 +8189,8 @@
           "reference",
           "effective_from",
           "effective_to",
-          "replaces_id"
+          "replaces_id",
+          "version"
         ],
         "title": "InstructingParty",
         "type": "object"
@@ -9478,6 +9596,11 @@
             },
             "title": "Events",
             "type": "array"
+          },
+          "grouped_by_day": {
+            "default": false,
+            "title": "Grouped By Day",
+            "type": "boolean"
           },
           "icon": {
             "anyOf": [
@@ -11737,6 +11860,42 @@
         "title": "NewTerm",
         "type": "object"
       },
+      "NoFacts": {
+        "description": "Pages that were read, or could not be, and gave no facts, for the expert to read themselves.",
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "empty_pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Empty Pages",
+            "type": "array"
+          },
+          "failed_pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Failed Pages",
+            "type": "array"
+          },
+          "pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "title": "NoFacts",
+        "type": "object"
+      },
       "Note": {
         "properties": {
           "key": {
@@ -12168,6 +12327,68 @@
         "title": "Notifications",
         "type": "object"
       },
+      "OpenedRequest": {
+        "description": "The email the expert opened and has not yet said they sent, as they had it.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "clearer_copy_page_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Clearer Copy Page Ids",
+            "type": "array"
+          },
+          "extension": {
+            "default": false,
+            "title": "Extension",
+            "type": "boolean"
+          },
+          "missing_item_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Missing Item Ids",
+            "type": "array"
+          },
+          "quarantined_page_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Quarantined Page Ids",
+            "type": "array"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "subject",
+          "body"
+        ],
+        "title": "OpenedRequest",
+        "type": "object"
+      },
       "OpinionIn": {
         "additionalProperties": false,
         "properties": {
@@ -12254,6 +12475,13 @@
             },
             "title": "Citation Refs",
             "type": "array"
+          },
+          "cited_pages": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Cited Pages",
+            "type": "object"
           },
           "clip_refs": {
             "items": {
@@ -12446,6 +12674,13 @@
       },
       "OpinionVersions": {
         "properties": {
+          "cited_pages": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Cited Pages",
+            "type": "object"
+          },
           "versions": {
             "items": {
               "$ref": "#/components/schemas/OpinionVersion"
@@ -13968,6 +14203,18 @@
           "read": {
             "title": "Read",
             "type": "boolean"
+          },
+          "received_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Day"
           },
           "relevance": {
             "anyOf": [
@@ -16188,6 +16435,25 @@
             ],
             "title": "Para Ref"
           },
+          "removable": {
+            "default": false,
+            "description": "The expert added it and can still delete it.",
+            "title": "Removable",
+            "type": "boolean"
+          },
+          "same_as": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a letter question not yet confirmed: the expert's added question it repeats.",
+            "title": "Same As"
+          },
           "short_title": {
             "description": "A label of at most 40 characters for tabs and lists (the model's, else its first clause).",
             "title": "Short Title",
@@ -16251,6 +16517,10 @@
       },
       "QuestionProgress": {
         "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
           "has_opinion": {
             "title": "Has Opinion",
             "type": "boolean"
@@ -16278,7 +16548,8 @@
           "number",
           "short_title",
           "points_done",
-          "has_opinion"
+          "has_opinion",
+          "answered"
         ],
         "title": "QuestionProgress",
         "type": "object"
@@ -16320,6 +16591,20 @@
               }
             ],
             "title": "Outside Expertise"
+          },
+          "para_ref": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^$|^\\d{1,3}(\\([a-z]{1,4}\\)|\\(\\d{1,2}\\))?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a question the expert added; an empty string takes it off.",
+            "title": "Para Ref"
           },
           "text": {
             "anyOf": [
@@ -16408,6 +16693,12 @@
             "description": "All questions and assumptions in the set, whatever `answerable` says.",
             "title": "Total",
             "type": "integer"
+          },
+          "unread": {
+            "default": false,
+            "description": "A letter is not read yet, so the set cannot be confirmed.",
+            "title": "Unread",
+            "type": "boolean"
           },
           "version_no": {
             "anyOf": [
@@ -17191,6 +17482,21 @@
             "title": "Missing Item Ids",
             "type": "array"
           },
+          "nothing_to_ask": {
+            "default": false,
+            "title": "Nothing To Ask",
+            "type": "boolean"
+          },
+          "opened": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenedRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subject": {
             "title": "Subject",
             "type": "string"
@@ -17282,9 +17588,16 @@
       "RequestLogged": {
         "properties": {
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
           },
           "mailto": {
             "title": "Mailto",
@@ -17314,6 +17627,11 @@
             "maxItems": 5000,
             "title": "Clearer Copy Page Ids",
             "type": "array"
+          },
+          "extension": {
+            "default": false,
+            "title": "Extension",
+            "type": "boolean"
           },
           "follow_up_on": {
             "anyOf": [
@@ -17345,6 +17663,11 @@
             "title": "Quarantined Page Ids",
             "type": "array"
           },
+          "sent": {
+            "default": true,
+            "title": "Sent",
+            "type": "boolean"
+          },
           "subject": {
             "maxLength": 500,
             "minLength": 1,
@@ -17355,7 +17678,7 @@
             "anyOf": [
               {
                 "maxLength": 320,
-                "pattern": "^[^@\\s,;?&]+@[^@\\s,;?&]+\\.[^@\\s,;?&]+$",
+                "pattern": "^[^@\\s,;?&<>\"]+@[^@\\s,;?&<>\".]+(\\.[^@\\s,;?&<>\".]+)*\\.[^@\\s,;?&<>\".]{2,}$",
                 "type": "string"
               },
               {
@@ -18391,8 +18714,8 @@
           "to": {
             "anyOf": [
               {
-                "maxLength": 254,
-                "pattern": "^[^@\\s]+@[^@\\s]+$",
+                "maxLength": 320,
+                "pattern": "^[^@\\s,;?&<>\"]+@[^@\\s,;?&<>\".]+(\\.[^@\\s,;?&<>\".]+)*\\.[^@\\s,;?&<>\".]{2,}$",
                 "type": "string"
               },
               {
@@ -19511,6 +19834,17 @@
       },
       "SourceCount": {
         "properties": {
+          "first_page_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Page No"
+          },
           "pages": {
             "title": "Pages",
             "type": "integer"
@@ -19965,6 +20299,11 @@
             ],
             "title": "Done"
           },
+          "finished": {
+            "default": false,
+            "title": "Finished",
+            "type": "boolean"
+          },
           "key": {
             "title": "Key",
             "type": "string"
@@ -20250,7 +20589,9 @@
               "instructing_party_type",
               "party_role",
               "due_date",
-              "court_track"
+              "court_track",
+              "instructing_party_firm",
+              "other_side_name"
             ],
             "title": "Field",
             "type": "string"
@@ -23269,6 +23610,14 @@
             "title": "Done",
             "type": "integer"
           },
+          "hard_pages": {
+            "description": "Pages that were read but hard to read, to be read carefully.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Hard Pages",
+            "type": "array"
+          },
           "pages": {
             "items": {
               "$ref": "#/components/schemas/UnreadablePage"
@@ -23937,6 +24286,14 @@
                 "type": "null"
               }
             ]
+          },
+          "other_guidance": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceGuidance"
+            },
+            "title": "Other Guidance",
+            "type": "array"
           },
           "points": {
             "$ref": "#/components/schemas/PointsSummary"
@@ -31348,6 +31705,61 @@
       }
     },
     "/v1/cases/{case_id}/instructing-parties/{ip_id}": {
+      "delete": {
+        "description": "Ends the row: the person stays in the history and is no longer sent anything.",
+        "operationId": "remove_instructing_party_v1_cases__case_id__instructing_parties__ip_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "ip_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Ip Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Remove Instructing Party",
+        "tags": [
+          "setup"
+        ]
+      },
       "patch": {
         "operationId": "update_instructing_party_v1_cases__case_id__instructing_parties__ip_id__patch",
         "parameters": [
@@ -36906,6 +37318,77 @@
       }
     },
     "/v1/cases/{case_id}/questions/{question_id}": {
+      "delete": {
+        "description": "Take out a question the expert added (kept, hidden: migration 0382).",
+        "operationId": "delete_question_v1_cases__case_id__questions__question_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Delete Question",
+        "tags": [
+          "setup"
+        ]
+      },
       "patch": {
         "operationId": "update_question_v1_cases__case_id__questions__question_id__patch",
         "parameters": [
@@ -42237,7 +42720,7 @@
     },
     "/v1/cases/{case_id}/write-progress": {
       "get": {
-        "description": "Per answerable question: are its points settled, and is there an opinion; plus the answered count.",
+        "description": "Per answerable question: are its points settled, is there an opinion, is it answered; and the count.",
         "operationId": "write_progress_v1_cases__case_id__write_progress_get",
         "parameters": [
           {
@@ -43698,6 +44181,35 @@
       }
     },
     "/v1/me/custodian": {
+      "get": {
+        "operationId": "read_custodian_v1_me_custodian_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustodianStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Read Custodian",
+        "tags": [
+          "organisations"
+        ]
+      },
       "put": {
         "operationId": "set_custodian_v1_me_custodian_put",
         "requestBody": {

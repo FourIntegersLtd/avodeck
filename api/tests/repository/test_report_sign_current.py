@@ -1,0 +1,250 @@
+"""Slice F, R4-01 and R4-02: what is signed is what was checked. A change of the expert's printed name, or of any
+writing, after the final check asks for the check again. The route functions run here on the app's own database
+role (row-level security applies), so these need no sign-in service."""
+
+from __future__ import annotations
+
+import io
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from typing import Any, cast
+
+import docx
+import psycopg
+import pytest
+
+import app.main  # noqa: F401 - every slice registers its entry points (the answered count is slice E's)
+from app.core.ai.bedrock import ModelRequest, ModelResponse
+from app.core.ai.kit import AiKit
+from app.core.auth.access import CaseAccess, check_case_access
+from app.core.contracts import opinions
+from app.core.db import Database
+from app.core.errors import ApiError
+from app.core.jobs import JobContext
+from app.core.packs import MergedPack, default_library
+from app.core.storage import CaseFileStorage
+from app.features.report.assemble import SECTION_PURPOSE
+from app.features.report.jobs import final_check
+from app.features.report.routes_final_check import latest_final_check, run_final_check
+from app.features.report.routes_sign import SignIn, sign_report
+from app.features.report.services import ReportServices, configure
+from app.features.report.words import word
+from tests.fixtures.report.world import (
+    CRYPTO,
+    Reads,
+    World,
+    body_paragraphs,
+    build,
+    make_ready,
+    store_signature,
+)
+from tests.support.ai import CELL_ENV, cell
+from tests.support.db import scope_for
+from tests.support.files import local_storage
+from tests.support.packs import BOTH, Combo
+from tests.support.seed import Seed
+
+pytestmark = pytest.mark.anyio
+
+
+class Answering:
+    def __init__(self) -> None:
+        self.endpoint = CELL_ENV["BEDROCK_ENDPOINT"]
+
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        return ModelResponse(output={"issues": []}, input_tokens=100, output_tokens=10)
+
+
+@pytest.fixture(params=BOTH, ids=["launch", "fixture"])
+def combo(request: pytest.FixtureRequest) -> Combo:
+    combo: Combo = request.param
+    return combo
+
+
+@pytest.fixture
+def reads() -> Reads:
+    return Reads()
+
+
+@pytest.fixture
+async def storage() -> AsyncIterator[CaseFileStorage]:
+    store = await local_storage()
+    yield store
+    await store.aclose()
+
+
+@pytest.fixture(autouse=True)
+def services(reads: Reads, storage: CaseFileStorage) -> Iterator[None]:
+    configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), Answering())))
+    yield
+    configure(None)
+
+
+@pytest.fixture
+async def aconn(admin_dsn: str) -> AsyncIterator[psycopg.AsyncConnection]:
+    async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as c:
+        yield c
+
+
+@pytest.fixture
+async def worker_db(worker_dsn: str) -> AsyncIterator[Database]:
+    database = Database(worker_dsn, max_size=2)
+    await database.open()
+    yield database
+    await database.close()
+
+
+class Case:
+    """A case whose latest draft passed a current final check, driven through the route functions."""
+
+    def __init__(
+        self,
+        world: World,
+        api_db: Database,
+        worker_db: Database,
+        admin: psycopg.Connection,
+        reads: Reads,
+        storage: CaseFileStorage,
+    ) -> None:
+        self.world, self.api_db, self.worker_db, self.admin = world, api_db, worker_db, admin
+        self.reads, self.storage = reads, storage
+        self.pack: MergedPack = default_library().combine(*world.combo.codes)
+
+    async def check(self) -> None:
+        """ "Check my report": build, then check."""
+        async with self.api_db.request(scope_for(self.world.expert)) as conn:
+            queued = await run_final_check(self.world.case, cast(CaseAccess, None), conn, build=True)
+        await final_check(JobContext(self.worker_db, queued.job_id, self.world.case, "final_check", 1))
+        self.admin.execute("update app.jobs set status = 'running' where id = %s", (queued.job_id,))
+        self.admin.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (queued.job_id,))
+
+    async def latest(self, person: uuid.UUID | None = None) -> Any:
+        async with self.api_db.request(scope_for(person or self.world.expert)) as conn:
+            access = await check_case_access(conn, self.world.case, "case.view_content")
+            return await latest_final_check(self.world.case, access, conn, CRYPTO, self.pack)
+
+    async def sign(self) -> Any:
+        async with self.api_db.request(scope_for(self.world.expert)) as conn:
+            body = SignIn(declaration_confirmed=True)
+            return await sign_report(
+                self.world.case, body, cast(CaseAccess, None), conn, CRYPTO, self.storage, self.reads, self.pack
+            )
+
+    async def refused(self) -> str:
+        with pytest.raises(ApiError) as refused:
+            await self.sign()
+        return refused.value.code
+
+    async def signed_lines(self, aconn: psycopg.AsyncConnection) -> list[str]:
+        version = (await self.sign()).version
+        row = self.admin.execute("select docx_path from app.report_versions where id = %s", (version.id,)).fetchone()
+        assert row is not None
+        data = await CRYPTO.decrypt(aconn, self.world.case, await self.storage.get(row[0]), purpose=row[0])
+        return [p.text for p in docx.Document(io.BytesIO(data)).paragraphs]
+
+
+@pytest.fixture
+async def ready(
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    api_db: Database,
+    worker_db: Database,
+    combo: Combo,
+    reads: Reads,
+    storage: CaseFileStorage,
+) -> Case:
+    world = build(seed, admin, combo, reads)
+    await make_ready(seed, admin, aconn, world, reads)
+    await store_signature(storage, admin, world)
+    case = Case(world, api_db, worker_db, admin, reads, storage)
+    await case.check()
+    run = await case.latest()
+    assert run.ready, [r.key for r in run.failed]
+    return case
+
+
+def rename(case: Case, name: str) -> None:
+    case.admin.execute("update app.people set full_name = %s where id = %s", (name, case.world.expert))
+
+
+# R4-01 (decided 23 Dec): the printed name is part of what is checked -------------------------------------------
+
+
+async def test_a_changed_name_asks_for_the_check_again(ready: Case) -> None:
+    rename(ready, "Zed Quill")
+    assert await ready.refused() == "final_check_needed"
+    run = await ready.latest()
+    assert run.current is False and run.ready is False
+
+
+async def test_the_title_page_and_signature_block_carry_the_same_name(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    rename(ready, "Zed Quill")
+    await ready.check()
+    lines = await ready.signed_lines(aconn)
+    assert word(ready.pack.language, "title_expert", name="Zed Quill") in lines
+    assert "Zed Quill" in lines, "the signature block"
+    assert not [line for line in lines if "Test Person" in line]
+
+
+# R4-02: writing changed after the check is not what was checked ------------------------------------------------
+
+
+@pytest.mark.parametrize("table", ["opinions", "report_section_texts"])
+async def test_writing_changed_after_the_check_refuses_signing_and_is_not_current(ready: Case, table: str) -> None:
+    ready.admin.execute(
+        f"update app.{table} set updated_at = now() + interval '1 second' where case_id = %s",  # noqa: S608
+        (ready.world.case,),
+    )
+    assert await ready.refused() == "final_check_needed"
+    run = await ready.latest()
+    assert run.current is False and run.ready is False
+
+
+@pytest.mark.parametrize(
+    ("table", "purpose"), [("opinions", opinions.BODY_PURPOSE), ("report_section_texts", SECTION_PURPOSE)]
+)
+async def test_other_words_saved_under_an_earlier_time_still_refuse_signing(
+    ready: Case, aconn: psycopg.AsyncConnection, table: str, purpose: str
+) -> None:
+    """R6-04: both times are transaction starts, so a save still in flight as the build starts carries an earlier
+    one than the draft's. The words are compared, not the times."""
+    w = ready.world
+    sealed = await CRYPTO.encrypt(aconn, w.case, b"Other words altogether.", purpose=purpose)
+    ready.admin.execute(f"update app.{table} set body = %s where case_id = %s", (sealed, w.case))  # noqa: S608
+    # the draft is dated after the save (the opinions table stamps its own time, so the draft's is the one moved)
+    ready.admin.execute(
+        "update app.report_versions set created_at = now() + interval '1 minute' where case_id = %s", (w.case,)
+    )
+    assert await ready.refused() == "final_check_needed"
+    run = await ready.latest()
+    assert run.current is False and run.ready is False
+
+
+async def test_an_unchanged_case_reads_as_current_to_everyone_who_may_see_it(ready: Case) -> None:
+    w = ready.world
+    for person in (w.expert, w.co_expert, w.assistant, w.viewer):
+        assert (await ready.latest(person)).current is True, person
+
+
+async def test_the_court_number_and_the_conflicts_section_are_printed_and_checked(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    w = ready.world
+    ready.admin.execute("update app.cases set court_number = 'ZZ-44/7' where id = %s", (w.case,))
+    await ready.check()
+    row = ready.admin.execute(
+        "select docx_path from app.report_versions where case_id = %s order by version_no desc limit 1", (w.case,)
+    ).fetchone()
+    assert row is not None
+    data = await CRYPTO.decrypt(aconn, w.case, await ready.storage.get(row[0]), purpose=row[0])
+    paragraphs = body_paragraphs(data)
+    assert f"{ready.pack.term('court_number')}: ZZ-44/7" in [text for _, text, _ in paragraphs]
+    declared = [text for _, text, tag in paragraphs if tag == "section:declarations"]
+    at = declared.index(ready.pack.conflicts_wording()["heading"])
+    assert declared[at + 1] == ready.pack.conflicts()["statement"]["none"]  # what the screen showed (R6-02)
+    ready.admin.execute("update app.cases set court_number = 'ZZ-45/7' where id = %s", (w.case,))
+    assert await ready.refused() == "final_check_needed"
+    assert (await ready.latest()).current is False

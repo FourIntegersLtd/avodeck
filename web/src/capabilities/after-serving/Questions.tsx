@@ -36,14 +36,26 @@ export function QuestionsScreen() {
   const path = { params: { path: { case_id: caseId } } };
   const rounds = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/written-question-rounds", path)), [caseId], { cache: "after-serving/Questions#QuestionsScreen:rounds" });
   const questions = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/written-questions", path)), [caseId]);
+  const served = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/served", path)), [caseId], { cache: "after-serving/Questions#QuestionsScreen:served" });
   const [selected, setSelected] = useState<string | null>(null);
   const wait = useWaiting(() => { rounds.reload(); questions.reload(); }, questions.data?.questions.length);
 
-  if (rounds.error || questions.error) {
-    return <div className="av-page"><LoadError onRetry={() => { rounds.reload(); questions.reload(); }} /></div>;
+  if (rounds.error || questions.error || served.error) {
+    return <div className="av-page"><LoadError onRetry={() => { rounds.reload(); questions.reload(); served.reload(); }} /></div>;
   }
-  if (!rounds.data || !questions.data) return <div className="av-page"><Loading /></div>;
+  if (!rounds.data || !questions.data || !served.data) return <div className="av-page"><Loading /></div>;
   const vocab = (pack.vocabulary as Record<string, unknown>).written_questions;
+  if (!served.data.version) {
+    return (
+      <div className="av-page av-after-page av-stack">
+        <div>
+          <BackLink to={`/cases/${caseId}/served`}>{w("back")}</BackLink>
+          <h2>{capitalise(String(vocab ?? ""))}</h2>
+        </div>
+        <Notice><p>{w("questions.not_served")}</p></Notice>
+      </div>
+    );
+  }
   const classes = pack.written_question_classifications ?? [];
   const firstOpen = rounds.data.rounds.find((r) => r.open);
   const chip = firstOpen && firstOpen.days_left != null && firstOpen.due_on

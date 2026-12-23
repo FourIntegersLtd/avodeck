@@ -47,7 +47,7 @@ Pages and documents belong to a bundle (`app.bundles`), which a case reaches thr
 | `focus.spot_check` (draw a sample of the records that did not match the issues, mark each relevant or not, add a word it suggests; decision 0039, only while focused review is on for the case: the focus_filter flag and the expert's choice) | ✓ | — | — | — | — | — | — | — |
 | `link.suggest` (ask for suggested links between entries and the questions) | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | `link.decide` (accept or reject a suggested link), `finding.decide` (keep or dismiss a thing to look at; run the checks again), `availability.override` (correct when an entry reached the clinician), `consultation.note` (private notes on one consultation) | ✓ | — | — | — | — | — | — | — |
-| `question.confirm` (confirm, edit, add a question; lock the set) | ✓ | — | — | — | — | — | — | — |
+| `question.confirm` (confirm, edit, add a question and remove one the expert added; lock the set) | ✓ | — | — | — | — | — | — | — |
 | `opinion.write` | ✓ | — | — | — | — | — | — | — |
 | `comment.write` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | `report.build` | ✓ | — | — | ✓ | — | — | — | — |
@@ -139,7 +139,7 @@ Slice O's routes and the action each checks: viewing an organisation, its member
 
 ## Person actions (no case)
 
-Only the person themselves: profile, expert profile, billing profile (changing the tax number 🔒), signature, declarations, sessions, recovery codes, email change 🔒, notification preferences, custodian 🔒, account closure 🔒. Organisation admins cannot reset another person's MFA or password: no route takes another person's id, and recovery needs the person's own password as well as a recovery code. Current Avodeck support staff with no expert record get 404 on the expert profile routes (`/me/profile`), so a support account never reaches or saves the expert profile form; staff who also have an expert record are unaffected.
+Only the person themselves: profile, expert profile, billing profile (changing the tax number 🔒), signature, declarations, sessions, recovery codes, email change 🔒, notification preferences, custodian (reading whether one is set; naming or removing 🔒), account closure 🔒. Organisation admins cannot reset another person's MFA or password: no route takes another person's id, and recovery needs the person's own password as well as a recovery code. Current Avodeck support staff with no expert record get 404 on the expert profile routes (`/me/profile`), so a support account never reaches or saves the expert profile form; staff who also have an expert record are unaffected.
 
 ## Closed accounts
 
