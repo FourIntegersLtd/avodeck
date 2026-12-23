@@ -41,7 +41,7 @@ describe.each([
     const { container } = renderAt(PATH);
     expect(await screen.findByRole("heading", { level: 1, name: "Your bundle is ready" })).toBeVisible();
     expect(screen.getByText("1,231 pages, numbered 1 to 1,231.")).toBeVisible();
-    expect(screen.getByText("Sorted by source and date. Each page keeps its number for good. Anything sent later is numbered after page 1,231.")).toBeVisible();
+    expect(screen.getByText("Grouped into piles by source. Page numbers follow the order you uploaded them. Each page keeps its number for good. Anything sent later is numbered after page 1,231.")).toBeVisible();
     const list = screen.getByRole("list", { name: "Where the pages came from" });
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(sources.length);
