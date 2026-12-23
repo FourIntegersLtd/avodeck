@@ -164,6 +164,7 @@ const WORDS = {
   "availability.software_label_an": "We think this is an {{kind}}. Please check the page.",
   "consultation.arrival_unknown": "We can't tell when this arrived",
   "consultation.guidance": "Guidance in force that day",
+  "consultation.other_guidance": "Other guidance in force that day, not matched to the questions ({{count}})",
   "consultation.guidance_none": "No guidance is recorded for this day.",
   "consultation.note": "Your note",
   "consultation.note_title": "Your notes on this visit",

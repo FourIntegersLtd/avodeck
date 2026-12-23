@@ -285,6 +285,22 @@ function LaterNotes({ caseId, factId }: { caseId: string; factId: string }) {
   );
 }
 
+function GuidanceList({ items }: { items: Schemas["Consultation"]["guidance"] }) {
+  return (
+    <ul className="av-understand-list">
+      {items.map((g) => {
+        const name = `${g.title ?? g.code} (${g.code})`;
+        return (
+          <li key={`${g.code}-${g.version_label}`} className="av-understand-guidance">
+            {g.url ? <a href={g.url} target="_blank" rel="noopener noreferrer">{name}</a> : <strong>{name}</strong>}
+            <span className="av-muted">{g.version_label}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function Consultation() {
   const { caseId = "", factId = "" } = useParams();
   const word = useKindWord();
@@ -322,6 +338,8 @@ export function Consultation() {
   }
   if (!found.data) return <div className="av-page"><Loading /></div>;
   const c = found.data;
+  // `other_guidance` is typed here until the client is regenerated
+  const other = (c as typeof c & { other_guidance?: typeof c.guidance }).other_guidance ?? [];
   const updating = found.loading;
   const day = c.entry.event_date ?? c.entry.available_at;
   const change = can("availability.override") ? setChanging : undefined;
@@ -404,23 +422,19 @@ export function Consultation() {
           )}
           <section aria-labelledby="consult-guidance" className="av-card av-stack av-understand-card">
             <h2 id="consult-guidance">{w("consultation.guidance")}</h2>
-            {c.guidance.length === 0 && <p className="av-muted">{w("consultation.guidance_none")}</p>}
-            <ul className="av-understand-list">
-              {c.guidance.map((g) => {
-                const name = `${g.title ?? g.code} (${g.code})`;
-                return (
-                  <li key={`${g.code}-${g.version_label}`} className="av-understand-guidance">
-                    {g.url ? <a href={g.url} target="_blank" rel="noopener noreferrer">{name}</a> : <strong>{name}</strong>}
-                    <span className="av-muted">{g.version_label}</span>
-                  </li>
-                );
-              })}
-            </ul>
-            {c.guidance.length > 0 && (
+            {c.guidance.length === 0 && other.length === 0 && <p className="av-muted">{w("consultation.guidance_none")}</p>}
+            <GuidanceList items={c.guidance} />
+            {(c.guidance.length > 0 || other.length > 0) && (
               <>
                 <span className="av-understand-count av-understand-inforce">{w("consultation.in_force", { date: longDate(c.on) })}</span>
                 <p className="av-muted">{w("consultation.guidance_hint")}</p>
               </>
+            )}
+            {other.length > 0 && (
+              <details>
+                <summary>{w("consultation.other_guidance", { count: other.length })}</summary>
+                <GuidanceList items={other} />
+              </details>
             )}
           </section>
           <LaterNotes caseId={caseId} factId={factId} />

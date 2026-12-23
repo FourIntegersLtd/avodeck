@@ -94,7 +94,7 @@ test("names the guidance in force with its version and a link, and nothing else 
 
 test("guidance not matched to the questions is folded away, not shown as if it applied", async () => {
   inCase("launch");
-  serve(consultation({ other_guidance: [{ code: "G2", title: "Another subject", version_label: "2019 edition", url: null }] }));
+  serve(consultation({ ...({ other_guidance: [{ code: "G2", title: "Another subject", version_label: "2019 edition", url: null }] } as object) }));
   const { user } = open();
   const guidance = await screen.findByRole("region", { name: "Guidance in force that day" });
   const folded = within(guidance).getByText("Other guidance in force that day, not matched to the questions (1)");
