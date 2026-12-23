@@ -178,6 +178,25 @@ describe.each([
     expect(asked.at(-1)).toEqual({ extension: true });
   });
 
+  test("while the email is being edited the more-time box is off and says why", async () => {
+    signedIn({ pack });
+    const extension = { days: 14, due_date: "2026-11-30", after_date: "2026-11-16" };
+    server.use(
+      http.get(`/v1/cases/${CASE_ID}`, () => json(theCase())),
+      http.post(`/v1/cases/${CASE_ID}/instructing-party-requests/draft`, () => json(draft({ extension }))),
+      http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => json(summary(pack))),
+    );
+    const { user } = renderAt(PATH);
+    const box = await screen.findByRole("checkbox", { name: /^Add a line asking for 14 more days/ });
+    expect(box).toBeEnabled();
+    expect(screen.queryByText("Press Done editing first, then tick this box.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit the email" }));
+    expect(box).toBeDisabled();
+    expect(screen.getByText("Press Done editing first, then tick this box.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done editing" }));
+    expect(box).toBeEnabled();
+  });
+
   test("opens as a read-only email with To, From and Subject rows; the fields come with Edit the email", async () => {
     mock(pack);
     const { user } = renderAt(PATH);
