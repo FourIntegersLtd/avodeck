@@ -298,3 +298,11 @@ test("with nothing at all to place or to list, it says nothing had arrived", asy
   open();
   expect(await screen.findByText("Nothing had arrived in the record by this day.")).toBeInTheDocument();
 });
+
+test("a visit a question names says so, never 'Not linked' (U-075)", async () => {
+  inCase("launch");
+  serve({ ...consultation({ question_numbers: [] }), named_by_numbers: [2] } as ReturnType<typeof consultation>);
+  open();
+  expect(await screen.findByText("Q2 mentions this date")).toBeInTheDocument();
+  expect(screen.queryByText("Not linked to a question")).not.toBeInTheDocument();
+});

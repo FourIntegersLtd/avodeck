@@ -654,3 +654,13 @@ describe("the first screen", () => {
     expect(within(panel).getByRole("button", { name: /^Open .*Hb 2/ })).toBeInTheDocument();
   });
 });
+
+test("an entry a question names says so, never 'Not linked' (U-075)", async () => {
+  inCase("launch");
+  const named = event({ question_ids: [], named_by_question_ids: [Q_2] } as Partial<ReturnType<typeof event>>);
+  serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [named] }], unplaced: [], chronology: [{ fact_id: named.fact_id, lane_key: "lane_0", lane_label: "Lane one words" }] }));
+  renderAt(`/cases/${CASE_A}/timeline?entry=${named.fact_id}`);
+  const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
+  expect(await within(panel).findByText("Q2 mentions this date")).toBeInTheDocument();
+  expect(within(panel).queryByText("Not linked to a question")).not.toBeInTheDocument();
+});
