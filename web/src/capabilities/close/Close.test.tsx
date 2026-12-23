@@ -650,21 +650,16 @@ test("a case still being prepared says this page will show when the records are 
   expect(screen.queryByText(/email/i)).not.toBeInTheDocument();
 });
 
-test("the case bar marks closing, and offers the court screens only once a report was served (N-046)", async () => {
+test.each([
+  { served: false, middle: [] },
+  { served: true, middle: ["questions"] },
+])("the case bar marks closing; report served $served decides the court screens (N-046)", async ({ served, middle }) => {
   registerScreen("after_serving", ({ caseId }) => `/cases/${caseId}/after-serving`);
   registerScreen("written_questions", ({ caseId }) => `/cases/${caseId}/questions`);
   const pack = { ...launchPack, workflow_steps: [{ key: "court", screens: ["after_serving", "written_questions", "close"] }] };
-  const tabs = async (served: boolean) => {
-    serve({ pack, item: theCase({ status: "active", ever_served: served }), close: summary({ status: "active", ever_served: served }) });
-    const { unmount } = renderClose();
-    const row = await screen.findByRole("navigation", { name: t("ui.case_header.screens") });
-    const links = within(row).getAllByRole("link");
-    const found = links.map((a) => [a.getAttribute("href"), a.getAttribute("aria-current")]);
-    unmount();
-    return found;
-  };
-  const landing = [`/cases/${CASE_A}/after-serving`, null];
-  const close = [`/cases/${CASE_A}/close`, "page"];
-  expect(await tabs(false)).toEqual([landing, close]);
-  expect(await tabs(true)).toEqual([landing, [`/cases/${CASE_A}/questions`, null], close]);
+  serve({ pack, item: theCase({ status: "active", ever_served: served }), close: summary({ status: "active", ever_served: served }) });
+  renderClose();
+  const links = within(await screen.findByRole("navigation", { name: t("ui.case_header.screens") })).getAllByRole("link");
+  expect(links.map((a) => a.getAttribute("href"))).toEqual(["after-serving", ...middle, "close"].map((end) => `/cases/${CASE_A}/${end}`));
+  expect(links.at(-1)).toHaveAttribute("aria-current", "page");
 });
