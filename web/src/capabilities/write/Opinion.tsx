@@ -46,11 +46,18 @@ import {
 import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
 import { useWriteClips } from "./useWriteClips";
 import { w } from "./words";
-import { MARKER, readable, toShown, toStored } from "./citeText";
+import { cites, MARKER, readable, toShown, toStored, type Label } from "./citeText";
 
 type Workspace = Schemas["Workspace"];
 type OpinionOut = Schemas["OpinionOut"];
 type Citation = Schemas["Citation"];
+const refTo = (c: Pick<Schemas["Chip"], "fact_id" | "page_id" | "quote_verbatim" | "fact_version">): Citation => ({
+  fact_id: c.fact_id,
+  page_id: c.page_id,
+  quote_verbatim: c.quote_verbatim,
+  fact_version: c.fact_version,
+});
+
 type Fields = {
   body: string;
   refs: Citation[];
@@ -265,9 +272,14 @@ function Editor({
     if (!ref) return undefined;
     // A cited copy the screen was not told about (the fact has since moved) goes by the fact's page now.
     const page = pages.current.get(ref.page_id) ?? pages.current.get(ref.fact_id);
-    return page === undefined ? w("opinion.cited_unknown", { number: n }) : w("opinion.cited_page", { page });
+    // The same fact listed twice is told apart by its turn, so each keeps its own number.
+    const turn = refs.slice(0, n - 1).filter((r) => r.fact_id === ref.fact_id).length;
+    return {
+      words: page === undefined ? w("opinion.cited_unknown", { number: n }) : w("opinion.cited_page", { page }),
+      fact: turn ? `${ref.fact_id}#${turn}` : ref.fact_id,
+    };
   };
-  const citedAs = (n: number, refs: Citation[] = latest.current.refs) => labelOf(refs)(n) ?? `${n}`;
+  const citedAs = (n: number, refs: Citation[] = latest.current.refs) => labelOf(refs)(n)?.words ?? `${n}`;
 
   const latest = useRef(fields);
   latest.current = fields;
@@ -439,6 +451,12 @@ function Editor({
     if (unsaved) await lintAgain();
   };
 
+  /** R2-08: a citation pasted from elsewhere (or brought back by undo) of a fact this question has is cited again. */
+  const withPasted = (box: string, refs: Citation[]) => {
+    const found = space.chips.filter((c) => !refs.some((r) => r.fact_id === c.fact_id) && cites(box, c.fact_id));
+    return found.length ? [...refs, ...found.map(refTo)] : refs;
+  };
+
   const insert = (chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "page_no" | "quote_verbatim" | "fact_version">) => {
     pages.current.set(chip.page_id, chip.page_no);
     const known = latest.current.refs.findIndex(
@@ -447,15 +465,7 @@ function Editor({
     const refs =
       known >= 0
         ? latest.current.refs
-        : [
-            ...latest.current.refs,
-            {
-              fact_id: chip.fact_id,
-              page_id: chip.page_id,
-              quote_verbatim: chip.quote_verbatim,
-              fact_version: chip.fact_version,
-            },
-          ];
+        : [...latest.current.refs, refTo(chip)];
     const marker = `[[cite:${(known >= 0 ? known : refs.length - 1) + 1}]]`;
     if (prose.current) {
       // The text is in several boxes: the marker goes where the caret last was, in whichever box that is.
@@ -790,7 +800,10 @@ function Editor({
                   label={w("opinion.editor")}
                   body={toShown(fields.body, labelOf(fields.refs))}
                   clipRefs={fields.clips}
-                  onChange={(box, clips) => edit({ body: toStored(box, labelOf(latest.current.refs)), clips }, box)}
+                  onChange={(box, clips) => {
+                    const refs = withPasted(box, latest.current.refs);
+                    edit({ body: toStored(box, labelOf(refs)), refs, clips }, box);
+                  }}
                   clips={clipList.all}
                   loadImage={clipList.loadImage}
                   onOpenPage={(page) => void openPage(page)}
@@ -1036,7 +1049,7 @@ const PASSED_WORDS: Record<string, "opinion.check_uncited_ok" | "opinion.check_l
 };
 
 /** The saved text read-only, with each sentence that has a check marked (citation markers shown as pages). */
-function FlaggedCopy({ body, issues, label }: { body: string; issues: Schemas["LintIssueOut"][]; label: (n: number) => string | undefined }) {
+function FlaggedCopy({ body, issues, label }: { body: string; issues: Schemas["LintIssueOut"][]; label: Label }) {
   const spans = issues
     .filter((i) => i.sentence_start != null && i.sentence_end != null && i.sentence_end <= body.length)
     .map((i) => [i.sentence_start as number, i.sentence_end as number] as const)
