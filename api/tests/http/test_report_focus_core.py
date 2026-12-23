@@ -1,0 +1,334 @@
+"""Slice F: the must-read core and the larger spot check at the final check and at signing (decision 0048).
+
+- `core_read_in_full`: every must-read entry is on a page the named expert has read. One unread entry fails the final
+  check and is refused again at signing (409 `final_check_needed`). The result says how many of how many were read and
+  links to at most 50 pages.
+- A version sorted before the core existed, or being sorted now, never passes: the result says which.
+- `spot_check_done`: a finished check of the old size does not satisfy it, and is still reported.
+- A search that failed does not hold signing up; the appendix states it.
+- Who may sign, and the recent second factor, are as they were (rules 9 and 10).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from app.core.contracts import focus
+from app.core.storage import CaseFileStorage
+from app.features.report.checks import MAX_FIXES
+from tests.fixtures.report.focus import add_core, confirm_focus, draw_sample, record_runs, score_none_pile
+from tests.fixtures.report.world import CLEAN, Reads, World, make_ready, store_signature
+from tests.http.test_report_focus_second_pass import (  # noqa: F401
+    SIGN,
+    aconn,
+    app,
+    code,
+    combo,
+    flag,
+    reads,
+    scope_text,
+    services,
+    steps,
+    storage,
+    unsigned,
+    worker_db,
+    world,
+)
+from tests.support.db import ClientFor
+from tests.support.focus import add_focus_version
+from tests.support.seed import Seed
+
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("flag")]
+
+KEY = "core_read_in_full"
+Steps = dict[str, Callable[[], Any]]
+
+
+@pytest.fixture
+async def ready(
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,  # noqa: F811
+    world: World,  # noqa: F811
+    reads: Reads,  # noqa: F811
+    storage: CaseFileStorage,  # noqa: F811
+) -> World:
+    """A report ready to sign except for the focused review: pages 1 and 2 read, page 3 not."""
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
+    await store_signature(storage, admin, world)
+    return world
+
+
+def result(run: dict[str, Any], key: str) -> dict[str, Any]:
+    found: dict[str, Any] = next(r for r in run["results"] if r["key"] == key)
+    return found
+
+
+def failures(run: dict[str, Any]) -> set[str]:
+    return {r["key"] for r in run["results"] if r["outcome"] == "failed"}
+
+
+async def sign(client_for: ClientFor, w: World) -> Any:
+    return await (await client_for(w.expert)).post(w.url("report/sign"), json=SIGN)
+
+
+async def test_one_unread_must_read_entry_fails_the_check_and_signing_until_its_page_is_read(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    add_core(admin, ready.case, version, ready.pages[0])
+    add_core(admin, ready.case, version, ready.pages[2], reason="undated")
+    await steps["build"]()
+    run = await steps["check"]()
+
+    assert failures(run) == {KEY}
+    found = result(run, KEY)
+    assert (found["checked"], found["total"], found["unit"]) == (1, 2, "entry")
+    assert found["fix"] == {"screen": "S09", "item": "3"} and found["fixes"] == [found["fix"]]
+    assert "code" not in found or found["code"] is None
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert unsigned(admin, ready)
+
+    reads.rows.add((ready.case, ready.pages[2], 3, ready.expert))
+    await steps["build"]()
+    run = await steps["check"]()
+    assert run["passed"] is True, failures(run)
+    assert (await sign(client_for, ready)).status_code == 200
+
+
+async def test_signing_looks_at_the_must_read_entries_again(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """The check passed, then a finished sort left a must-read entry the expert has not read."""
+    version = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    add_core(admin, ready.case, version, ready.pages[2])
+
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert unsigned(admin, ready)
+
+
+async def test_someone_elses_reading_does_not_count(
+    admin: psycopg.Connection,
+    ready: World,
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    add_core(admin, ready.case, version, ready.pages[2])
+    for person in (ready.co_expert, ready.assistant):
+        reads.rows.add((ready.case, ready.pages[2], 3, person))
+    await steps["build"]()
+    assert KEY in failures(await steps["check"]())
+
+
+async def test_a_must_read_entry_on_a_page_set_aside_is_not_one_to_read(
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    add_core(admin, ready.case, version, ready.pages[2])
+    admin.execute("update app.pages set quarantined = true where id = %s", (ready.pages[2],))
+    await steps["build"]()
+    found = result(await steps["check"](), KEY)
+    assert found["outcome"] == "passed" and (found["checked"], found["total"]) == (0, 0)
+
+
+async def test_the_result_links_to_at_most_fifty_and_gives_the_true_total(
+    seed: Seed,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    for n in range(4, 4 + MAX_FIXES + 5):
+        page = seed.page(ready.case, ready.document, n)
+        add_core(admin, ready.case, version, page, 1)
+        add_core(admin, ready.case, version, page, 2)  # two entries on one page: one place to go, two entries unread
+    await steps["build"]()
+    found = result(await steps["check"](), KEY)
+    assert len(found["fixes"]) == MAX_FIXES == 50
+    assert (found["checked"], found["total"]) == (0, 2 * (MAX_FIXES + 5))
+
+
+async def test_a_version_sorted_before_the_core_existed_asks_for_the_records_to_be_sorted_again(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert, runs={})
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    await steps["build"]()
+    run = await steps["check"]()
+    found = result(run, KEY)
+    assert found["outcome"] == "failed" and found["code"] == "sort_again_needed"
+    assert found["fix"] == {"screen": "issues", "item": "confirm"}
+    assert (await sign(client_for, ready)).status_code == 409 and unsigned(admin, ready)
+
+
+@pytest.mark.parametrize(
+    ("status", "said", "place"),
+    [
+        ("queued", "sorting", {"screen": "S07", "item": "processing"}),
+        ("running", "sorting", {"screen": "S07", "item": "processing"}),
+        ("failed", "sort_again_needed", {"screen": "issues", "item": "confirm"}),
+    ],
+)
+async def test_a_sort_under_way_or_failed_never_passes_on_what_an_earlier_sort_left(
+    status: str,
+    said: str,
+    place: dict[str, str],
+    seed: Seed,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    confirm_focus(admin, ready.case, ready.expert)
+    await steps["build"]()
+    job = seed.job(ready.case, kind=focus.SCORE_FOCUS)
+    if status != "queued":
+        admin.execute("update app.jobs set status = 'running' where id = %s", (job,))
+    if status == "failed":
+        admin.execute("update app.jobs set status = 'failed' where id = %s", (job,))
+    found = result(await steps["check"](), KEY)
+    assert (found["outcome"], found["code"], found["fix"]) == ("failed", said, place)
+
+
+async def test_a_finished_check_of_the_old_size_does_not_satisfy_the_new_one_and_is_still_reported(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    pile = score_none_pile(admin, ready.case, version, ready.pages[0], 20)
+    marks = ["relevant"] + ["not_relevant"] * 4
+    draw_sample(admin, ready.case, version, ready.expert, marks, entries=pile[:5])
+    await steps["build"]()
+    found = result(await steps["check"](), "spot_check_done")
+    assert found["outcome"] == "failed" and found["code"] == "sort_again_needed"
+    assert found["fix"] == {"screen": "issues", "item": "confirm"}
+    assert "I marked 1 as relevant and 4 as not relevant." in " ".join(await scope_text(client_for, ready))
+
+
+async def test_a_must_read_entry_no_search_raised_is_not_missing_from_the_spot_check(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    pile = score_none_pile(admin, ready.case, version, ready.pages[0], 2)
+    add_core(admin, ready.case, version, ready.pages[1], band="none")
+    draw_sample(admin, ready.case, version, ready.expert, ["not_relevant"] * 2, entries=pile)
+    await steps["build"]()
+    run = await steps["check"]()
+    assert run["passed"] is True, failures(run)
+    assert "smaller than intended" not in " ".join(await scope_text(client_for, ready))
+
+
+async def test_a_search_that_failed_is_stated_and_does_not_block_signing(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert, runs={"words": "ran", "meaning": "failed"})
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    assert any("did not run" in line for line in await scope_text(client_for, ready))
+    assert (await sign(client_for, ready)).status_code == 200
+
+
+async def test_the_appendix_states_the_entries_and_an_earlier_versions_find(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    first = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, first, ready.expert, ["relevant", "not_relevant"])
+    second = add_focus_version(admin, ready.case, 2, ready.expert)
+    record_runs(admin, ready.case, second)
+    draw_sample(admin, ready.case, second, ready.expert, [])
+    add_core(admin, ready.case, second, ready.pages[0], event_date=dt.date(2019, 5, 1))
+    add_core(admin, ready.case, second, ready.pages[2], reason="undated")
+    await steps["build"]()
+
+    text = await scope_text(client_for, ready)
+    joined = "\n".join(text)
+    assert "version 1" in joined and "I marked 1 as relevant and 1 as not relevant." in joined
+    assert "2019: 1 opened, 0 not opened" in joined and "no date: 0 opened, 1 not opened" in joined
+    assert "I read 1 of them" in joined
+
+
+async def test_who_may_sign_and_the_recent_second_factor_are_unchanged(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    add_core(admin, ready.case, version, ready.pages[0])
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    url = ready.url("report/sign")
+    late = await (await client_for(ready.expert, mfa_age=timedelta(minutes=15))).post(url, json=SIGN)
+    assert late.status_code == 403 and code(late) == "step_up_required"
+    for person in (ready.co_expert, ready.assistant, ready.viewer, ready.outsider):
+        resp = await (await client_for(person)).post(url, json=SIGN)
+        assert resp.status_code in (403, 404), resp.text
+    assert unsigned(admin, ready)
+    assert (await sign(client_for, ready)).status_code == 200
+
+
+async def test_a_signed_report_keeps_the_appendix_it_was_sealed_with(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    assert (await sign(client_for, ready)).status_code == 200
+    sealed = await scope_text(client_for, ready)
+    later = add_focus_version(admin, ready.case, 2, ready.expert)
+    record_runs(admin, ready.case, later, {"words": "failed"})
+    add_core(admin, ready.case, later, ready.pages[2])
+    assert await scope_text(client_for, ready) == sealed
+
+
+async def test_without_focused_review_the_check_is_not_there(
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    await steps["build"]()
+    run = await steps["check"]()
+    assert KEY not in {r["key"] for r in run["results"]} and "all_pages_read" in failures(run)
+    assert isinstance(ready.case, uuid.UUID)

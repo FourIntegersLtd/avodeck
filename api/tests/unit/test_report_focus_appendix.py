@@ -1,0 +1,154 @@
+"""Slice F: the facts the "What I reviewed" appendix states for a focused review (decision 0048).
+
+Counts, dates and page-level opening only. It never gives a percentage, says how well the searches work or names AI
+unless a search that uses it ran, under the launch packs and the fixture packs alike.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import replace
+from datetime import UTC, date, datetime
+
+import pytest
+from app.features.report.scope_facts import EntryOpened, ScopeFacts, fact_lines
+
+from app.core.contracts.focus import ROUTES, FocusPeriod, RouteRun, VersionSpotCheck
+from app.core.packs import MergedPack, default_library
+from tests.support.packs import BOTH, Combo
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+CLAIMS = re.compile(r"%|per ?cent|recall|accura|sensitiv|reliab|confiden|probab|complete|\ball relevant|certain", re.I)
+
+
+@pytest.fixture(params=BOTH, ids=["launch", "fixture"])
+def pack(request: pytest.FixtureRequest) -> MergedPack:
+    combo: Combo = request.param
+    return default_library().combine(*combo.codes)
+
+
+def run(route: str, status: str, considered: int = 0, raised: int = 0, missed: int = 0) -> RouteRun:
+    return RouteRun.model_validate(
+        {
+            "route": route,
+            "status": status,
+            "considered": considered,
+            "raised": raised,
+            "not_covered": missed,
+            "started_at": NOW,
+            "finished_at": NOW,
+        }
+    )
+
+
+def check(version: int, drawn: int, relevant: int, not_relevant: int) -> VersionSpotCheck:
+    return VersionSpotCheck(
+        version=version,
+        focus_version_id=uuid.uuid4(),
+        done=relevant + not_relevant == drawn,
+        drawn=drawn,
+        relevant=relevant,
+        not_relevant=not_relevant,
+    )
+
+
+@pytest.fixture
+def facts(pack: MergedPack) -> ScopeFacts:
+    first, second = (str(k["key"]) for k in pack.entry_kinds()[:2])
+    return ScopeFacts(
+        period=FocusPeriod(start=date(2019, 1, 1), end=date(2020, 6, 30), source="expert"),
+        core=("period", "period", "undated", "kind", "source"),
+        core_read=4,
+        entries=(
+            EntryOpened(second, 2020, False),
+            EntryOpened(first, 2019, True),
+            EntryOpened(first, 2019, False),
+            EntryOpened(first, None, True),
+        ),
+        routes=("words", "codes", "meaning", "rules"),
+        runs=(
+            run("words", "ran", 40, 12),
+            run("codes", "failed", 0, 0, 40),
+            run("meaning", "partial", 30, 5, 10),
+            run("ai_read", "off"),
+        ),
+        checks=(check(1, 5, 1, 4), check(2, 8, 2, 1), check(3, 100, 0, 100)),
+        current=3,
+    )
+
+
+def text(facts: ScopeFacts, pack: MergedPack) -> str:
+    return "\n".join(fact_lines(facts, pack))
+
+
+def test_the_core_its_dates_how_it_was_defined_and_how_much_was_read(pack: MergedPack, facts: ScopeFacts) -> None:
+    said = text(facts, pack)
+    assert "2019" in said and "2020" in said and "January" in said and "June" in said
+    assert "5 entries" in said and "I read 4 of them" in said
+    assert "2 dated in that period, 1 with no date, 1 of a kind that is always read, 1 from a source" in said
+
+
+@pytest.mark.parametrize("source", ["expert", "index_date", None])
+def test_who_set_the_period_is_stated(source: str | None, pack: MergedPack, facts: ScopeFacts) -> None:
+    period = None if source is None else FocusPeriod.model_validate({**dict(facts.period or ()), "source": source})
+    said = text(replace(facts, period=period), pack)
+    assert ("I set the must-read period" in said) is (source == "expert")
+    assert ("either side of the date of the event" in said) is (source == "index_date")
+    assert ("No must-read period was set" in said) is (source is None)
+
+
+def test_entries_opened_and_not_opened_by_type_and_by_year(pack: MergedPack, facts: ScopeFacts) -> None:
+    lines = fact_lines(facts, pack)
+    first, second = (str(k["key"]).replace("_", " ") for k in pack.entry_kinds()[:2])
+    assert any(f"{first}: 2 opened, 1 not opened; {second}: 0 opened, 1 not opened" in line.lower() for line in lines)
+    assert any("2019: 1 opened, 1 not opened; 2020: 0 opened, 1 not opened; no date: 1 opened" in s for s in lines)
+    assert "I opened 2 and did not open 2." in "\n".join(lines)
+
+
+def test_each_search_says_whether_it_ran_ran_in_part_failed_or_was_off(pack: MergedPack, facts: ScopeFacts) -> None:
+    lines = [s for s in fact_lines(facts, pack) if s.startswith("Search")]
+    assert len(lines) == len(ROUTES)
+    words, codes, meaning, rules, ai_read = lines
+    assert "ran" in words and "40 entries" in words and "12" in words
+    assert "did not run" in codes and "40 entries" in codes
+    assert "ran in part" in meaning and "30 entries" in meaning and "10 entries" in meaning
+    assert "no record that it ran" in rules  # switched on when the issues were confirmed, with no record of a run
+    assert "switched off" in ai_read
+
+
+def test_a_version_with_no_record_of_its_searches_says_so(pack: MergedPack, facts: ScopeFacts) -> None:
+    said = text(replace(facts, runs=(), core=(), core_read=0), pack)
+    assert "No record was kept of which searches ran" in said
+    assert "must-read" in said and "I read 0 of them" not in said
+
+
+def test_every_earlier_check_is_stated_with_its_size_and_finds(pack: MergedPack, facts: ScopeFacts) -> None:
+    said = text(facts, pack)
+    assert "(version 1)" in said and "5 entries" in said and "I marked 1 as relevant and 4 as not relevant" in said
+    assert "(version 2)" in said and "I marked 3 of 8 entries: 2 as relevant and 1 as not relevant" in said
+    assert "(version 3)" not in said  # the current one has its own line, above these
+
+
+def test_what_a_sample_does_not_show(pack: MergedPack, facts: ScopeFacts) -> None:
+    limit = "It does not show what is in the entries I did not look at."
+    assert limit in text(facts, pack)
+    assert limit not in text(replace(facts, checks=()), pack)
+
+
+@pytest.mark.parametrize(("status", "named"), [("ran", True), ("partial", True), ("failed", False), ("off", False)])
+def test_ai_is_named_only_when_a_search_that_uses_it_ran(
+    status: str, named: bool, pack: MergedPack, facts: ScopeFacts
+) -> None:
+    looked = 5 if status in ("ran", "partial") else 0
+    said = text(replace(facts, runs=(run("ai_read", status, looked, 0, 0 if status in ("ran", "off") else 3),)), pack)
+    assert "A computer sorted the records and set the order they were shown to me in." in said
+    assert bool(re.search(r"\bAI\b", said)) is named
+
+
+@pytest.mark.parametrize("bare", [False, True])
+def test_no_percentage_and_no_claim_about_how_well_it_works(bare: bool, pack: MergedPack, facts: ScopeFacts) -> None:
+    if bare:
+        facts = ScopeFacts(None, (), 0, (), ("words",), (), (), 1)
+    lines = fact_lines(facts, pack)
+    assert lines and not [s for s in lines if CLAIMS.search(s)]
