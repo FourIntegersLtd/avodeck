@@ -70,7 +70,7 @@ const WORDS = {
   "keep.save": "Save this choice",
   "keep.saved": "Saved.",
   "keep.confirm_title": "Delete this case now?",
-  "keep.confirm_body": "Everything on this case is deleted today: the records, your notes and your report drafts. This can't be undone. We'll send you a certificate.",
+  "keep.confirm_body": "Everything on this case is deleted today: the records, your notes and your report drafts. We'll send you a certificate. We may first ask for the 6-digit code from your phone, to make sure it is you, because deleting can't be undone.",
   "keep.confirm_yes": "Yes, delete it now",
   "keep.confirm_no": "No, keep it",
 
