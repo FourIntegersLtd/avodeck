@@ -230,6 +230,12 @@
           "colour": "red",
           "key": "capacity",
           "label_key": "zz.question_type.capacity",
+          "legal_test": "Zz capacity test",
+          "opinion_views": [
+            "zz_view_ok",
+            "zz_view_edge",
+            "zz_view_poor"
+          ],
           "parts": [
             {
               "key": "zz_a",
@@ -245,6 +251,10 @@
           "colour": "green",
           "key": "liability",
           "label_key": "zz.question_type.liability",
+          "opinion_views": [
+            "zz_view_ok",
+            "zz_view_poor"
+          ],
           "parts": [
             {
               "key": "zz_b",
@@ -321,8 +331,8 @@
       ],
       "timezone": "America/Halifax",
       "versions": {
-        "case_type": "zz-case@0.0.4",
-        "jurisdiction": "zz-test@0.0.6",
+        "case_type": "zz-case@0.0.5",
+        "jurisdiction": "zz-test@0.0.7",
         "specialty": "zz-specialty@0.0.2"
       },
       "vocabulary": {
@@ -511,7 +521,7 @@
       "locale": "en-ZZ",
       "name": "Testland",
       "timezone": "America/Halifax",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "vocabulary": {
         "company_registered_office": "1 Fixture Way, Zed City, ZZ1 1ZZ, Zedland",
         "company_registration_place": "Zedland",
@@ -1186,6 +1196,12 @@
           "colour": "blue",
           "key": "breach",
           "label_key": "question_type.breach",
+          "legal_test": "Breach of duty",
+          "opinion_views": [
+            "within_range",
+            "at_limit",
+            "below_standard"
+          ],
           "parts": [
             {
               "key": "standard",
@@ -1201,6 +1217,7 @@
           "colour": "amber",
           "key": "causation",
           "label_key": "question_type.causation",
+          "opinion_views": [],
           "parts": [
             {
               "key": "effect",
@@ -1216,6 +1233,7 @@
           "colour": "green",
           "key": "other",
           "label_key": "question_type.other",
+          "opinion_views": [],
           "parts": [
             {
               "key": "whole",
@@ -1336,8 +1354,8 @@
       ],
       "timezone": "Europe/London",
       "versions": {
-        "case_type": "clin-neg-breach@2026.10.3",
-        "jurisdiction": "gb-eaw@2026.10.6",
+        "case_type": "clin-neg-breach@2026.10.4",
+        "jurisdiction": "gb-eaw@2026.10.7",
         "overlay": "gb-eaw/general-practice@2026.10.1",
         "specialty": "general-practice@2026.10.2"
       },
@@ -1445,7 +1463,7 @@
         "report_rules_name": "Part 35",
         "request_extension": {
           "days": "14",
-          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether the {instructing_party} can agree to this."
+          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether you can agree to this."
         },
         "request_notes": {
           "page_reference": "p. {page}",
@@ -1654,7 +1672,7 @@
       "locale": "en-GB",
       "name": "England and Wales",
       "timezone": "Europe/London",
-      "version": "2026.10.6",
+      "version": "2026.10.7",
       "vocabulary": {
         "company_registered_office": "82a James Carter Road, Mildenhall, IP28 7DE, England, UK",
         "company_registration_place": "England and Wales",
@@ -1714,7 +1732,7 @@
         "report_rules_name": "Part 35",
         "request_extension": {
           "days": "14",
-          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether the {instructing_party} can agree to this."
+          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether you can agree to this."
         },
         "request_notes": {
           "page_reference": "p. {page}",

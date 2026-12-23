@@ -340,6 +340,12 @@ def _validate(pack: Pack, schema_dir: Path) -> None:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise PackError(f"{pack.rel('pack.yaml')}: timezone '{tz}' is not a known timezone") from exc
         _identifier_finder(pack.files["identifiers.py"], pack.rel("identifiers.py"))
+        for body, form in pack.meta.get("registration_number_formats", {}).items():
+            try:
+                re.compile(form)
+            except re.error as exc:
+                where = f"{pack.rel('pack.yaml')}: registration_number_formats/{body}"
+                raise PackError(f"{where} is not a regular expression") from exc
     if pack.layer == "case-type":
         blind_read_duties = pack.meta.get("blind_read_duties", ["named_expert"])
         if "named_expert" not in blind_read_duties:
@@ -638,6 +644,10 @@ class MergedPack:
     def written_question_classifications(self) -> list[str]:
         """How the jurisdiction sorts written questions from the other side (first: within the rules)."""
         return [str(k) for k in self._j.get("written_question_classifications", [])]
+
+    def registration_number_format(self, body: str) -> str | None:
+        """The pattern a registration number of this body matches whole; None takes any number."""
+        return self._j.get("registration_number_formats", {}).get(body)
 
     def registration_bodies(self) -> list[str]:
         return list(self._j["registration_bodies"].get(self.profession, []))

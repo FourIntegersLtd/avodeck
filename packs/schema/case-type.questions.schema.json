@@ -24,6 +24,20 @@
             "pattern": "^[a-z][a-z0-9_-]*$",
             "description": "A design-system colour token name (e.g. blue)."
           },
+          "opinion_views": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Codes of the case type's opinion views offered for this type. Once any type names them, a type without offers none."
+          },
+          "legal_test": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A '## heading' of the jurisdiction's legal tests shown for this type."
+          },
           "parts": {
             "type": "array",
             "minItems": 1,
