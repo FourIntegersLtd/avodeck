@@ -47,6 +47,7 @@ from app.features.report.assemble import pack_file
 from app.features.report.checks import declaration_version
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
+from app.features.report.words import word
 from tests.fixtures.report.world import (
     CRYPTO,
     Reads,
@@ -309,10 +310,15 @@ async def test_signing_locks_the_draft_stores_both_hashes_and_writes_the_audit_l
 
 
 async def test_the_signed_word_file_carries_the_signature_name_and_date(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World
+    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: dict[str, Callable[[], Any]]
 ) -> None:
+    # decided 23 Dec, R4-01: the printed name is part of what is checked, so a change of name asks for the check again
     admin.execute("update app.people set full_name = 'Zed Quill' where id = %s", (ready.expert,))
     client = await client_for(ready.expert)
+    refused = await client.post(ready.url("report/sign"), json=SIGN)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed"
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
     assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
     row = newest(admin, ready.case)
     download = await client.get(ready.url(f"report/versions/{row['id']}/download?format=docx"))
@@ -320,6 +326,11 @@ async def test_the_signed_word_file_carries_the_signature_name_and_date(
     assert len(document.inline_shapes) >= 1, "the signature image is in the signed file"
     text = "\n".join(p.text for p in document.paragraphs)
     assert "Zed Quill" in text
+    lines = [p.text for p in document.paragraphs]
+    pack = default_library().combine(*ready.combo.codes)
+    assert word(pack.language, "title_expert", name="Zed Quill") in lines, "the title page"
+    assert "Zed Quill" in lines, "the signature block"
+    assert "Test Person" not in text
 
 
 async def test_signing_freezes_what_the_report_was_signed_with(
