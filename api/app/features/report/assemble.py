@@ -39,6 +39,7 @@ from app.core.crypto import CaseCrypto
 from app.core.dates import read_whole_date
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
+from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.words import by_number, counted, page_ranges, section_label, word
 
@@ -741,41 +742,6 @@ def _declarations(pack: MergedPack, front: _Front) -> list[Para]:
     return [*out, *front.conflicts, *front.added]
 
 
-# The kinds of help in the order the report says them, each with the AI tasks (architecture 6) it covers.
-_HELP: tuple[tuple[str, frozenset[str]], ...] = (
-    ("help_read", frozenset({"ocr.page_read"})),
-    ("help_second_reading", frozenset({"T-10"})),
-    ("help_instructions", frozenset({"T-04"})),
-    ("help_questions", frozenset({"T-06", "T-06b", "T-06c"})),
-    ("help_facts", frozenset({"T-07b"})),
-    ("help_missing", frozenset({"T-07c"})),
-    ("help_links", frozenset({"T-11", "T-14a", "T-14b", "T-14c"})),
-    ("help_checks", frozenset({"T-13a"})),
-    ("help_wording", frozenset({"T-15a", "T-17"})),
-    ("help_court", frozenset({"T-22a", "T-22b", "T-22c", "T-24"})),
-)
-
-
-def _help(found: Methodology, language: str) -> list[str]:
-    """One plain sentence per kind of help used: no task, model, region, prompt version or date (N-003). A task not
-    listed above is still declared, by the general sentence."""
-    used = {t.task_id for t in found.tasks}
-    said = []
-    for key, tasks in _HELP:
-        if not used & tasks:
-            continue
-        if key == "help_read":
-            # one call a page, but a page read again is still one page, and no more than were read from an image
-            calls = sum(t.calls for t in found.tasks if t.task_id in tasks)
-            n = max(1, min(calls, found.pages_scanned or found.pages_total))
-            said.append(word(language, "help_read_one" if n == 1 else "help_read_other", n=n))
-        else:
-            said.append(word(language, key))
-    if used - frozenset().union(*(tasks for _, tasks in _HELP)):
-        said.append(word(language, "help_other"))
-    return said
-
-
 def _methodology(found: Methodology, language: str) -> list[Para]:
     out = [Para(word(language, "pages_read", read=found.pages_read, total=found.pages_total))]
     if found.pages_set_aside:
@@ -787,7 +753,7 @@ def _methodology(found: Methodology, language: str) -> list[Para]:
         out.append(Para(word(language, "incomplete_processing")))
     if gaps.shortfall:
         out.append(Para(word(language, "incomplete_shortfall", n=gaps.shortfall)))
-    out += [Para(text) for text in _help(found, language)]
+    out += [Para(text) for text in method_help.sentences(found, language)]
     if not found.tasks:
         out.append(Para(word(language, "no_tasks")))
     return out
