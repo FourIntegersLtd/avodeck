@@ -53,7 +53,7 @@ test.each([
 test("each name box says whose name it is", async () => {
   const { user } = details("launch");
   const who = await screen.findByRole("region", { name: "Who instructed you?" });
-  if (!within(who).queryByRole("textbox")) await user.click(within(who).getByRole("button", { name: /Add/ }));
+  if (!within(who).queryAllByRole("textbox").length) await user.click(within(who).getByRole("button", { name: /Add/ }));
   expect(within(who).getByLabelText("Name of the person who instructed you")).toBeInTheDocument();
   expect(screen.getByLabelText("Name of the person this is about")).toBeInTheDocument();
   expect(screen.queryByLabelText("Their name")).toBeNull();
