@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
+from app.core.contracts.guidance import split_by_questions
 from app.core.contracts.questions import confirmed_questions
 from app.core.http import DbConn
 from app.features.understand import guidelines, named, repo
@@ -186,7 +187,7 @@ async def consultation(
             Guidance(code=str(r["code"]), title=r.get("title"), version_label=str(r["version_label"]), url=r.get("url"))
             for r in rows
         ]
-        for rows in guidelines.split_by_questions(shown, pack, [q.wording for q in about])
+        for rows in split_by_questions(shown, pack, [q.wording for q in about])
     )
     await guidelines.record_shown(conn, case_id, shown)
     cur = await conn.execute(

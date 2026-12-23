@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.contracts.guidance import split_by_questions
 from app.core.packs import match_focus_topics
-from app.features.understand import guidelines
 
 TOPICS = [{"key": "alpha", "triggers": ["alpha"]}, {"key": "beta", "triggers": ["beta"]}]
 ALPHA = {"code": "G1", "title": "Alpha: what to do"}
@@ -23,7 +23,7 @@ def codes(rows: list[Any]) -> list[str]:
 
 
 def test_guidance_on_another_subject_is_set_apart() -> None:
-    matched, other = guidelines.split_by_questions(
+    matched, other = split_by_questions(
         [ALPHA, BETA, UNTOPICED], Pack(), ["Was the care for the alpha complaint acceptable?"]
     )
     assert codes(matched) == ["G1", "G3"]
@@ -31,12 +31,12 @@ def test_guidance_on_another_subject_is_set_apart() -> None:
 
 
 def test_with_no_question_wording_nothing_is_set_apart() -> None:
-    matched, other = guidelines.split_by_questions([ALPHA, BETA], Pack(), [])
+    matched, other = split_by_questions([ALPHA, BETA], Pack(), [])
     assert codes(matched) == ["G1", "G2"]
     assert other == []
 
 
 def test_when_no_question_is_in_any_topic_nothing_is_set_apart() -> None:
-    matched, other = guidelines.split_by_questions([ALPHA, BETA], Pack(), ["Was the care acceptable?"])
+    matched, other = split_by_questions([ALPHA, BETA], Pack(), ["Was the care acceptable?"])
     assert codes(matched) == ["G1", "G2"]
     assert other == []
