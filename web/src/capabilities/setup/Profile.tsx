@@ -11,7 +11,7 @@ import {
 } from "react";
 import { humanise, t } from "../../foundation/i18n";
 import { useSession } from "../../foundation/lib/session";
-import { DEFAULT_LOCALE } from "../../foundation/i18n/dates";
+import { DEFAULT_LOCALE, todayIso } from "../../foundation/i18n/dates";
 import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
@@ -454,20 +454,6 @@ function AboutYou({
     const currency = form.currency ?? (rate ? packCurrency : "");
     if (currency && currency !== base.data.currency)
       changes.currency = currency;
-    // A number belongs to a registration body: with none chosen it is not saved.
-    if (
-      (changes.registration_number || "registration_body" in changes) &&
-      form.registration_number?.trim() &&
-      !form.registration_body &&
-      professions.some((p) => p.registration_bodies.length > 0)
-    ) {
-      setRefusal({
-        registration_body: sw("about.need_body"),
-        ...(form.profession ? {} : { profession: sw("about.need_profession") }),
-      });
-      onRefused(true);
-      return;
-    }
     // Nothing typed on a profile that still lacks these is not a save.
     const needed: Record<string, string> = {
       ...(form.full_name?.trim() ? {} : { full_name: sw("about.need_name") }),
@@ -507,8 +493,10 @@ function AboutYou({
       const { fields, summary } = fieldErrors(err, {
         hourly_rate: "setup.about.rate_invalid",
         registration_number: "setup.about.number_invalid",
+        registration_body: "setup.about.need_body",
       });
-      setRefusal(fields);
+      // With no profession chosen there is no body to pick from, so say that too.
+      setRefusal(fields.registration_body && !form.profession ? { ...fields, profession: sw("about.need_profession") } : fields);
       onRefused(true);
       setMessage({ tone: "error", text: summary ?? errorMessage(err) });
     }
@@ -735,7 +723,6 @@ const currencies = (...first: (string | null | undefined)[]) => [
 ];
 
 /** Today on this computer, as a date box writes it. */
-const todayIso = () => new Date().toLocaleDateString("en-CA");
 
 type RoleForm = { role_title: string; started_on: string; ended_on: string };
 
