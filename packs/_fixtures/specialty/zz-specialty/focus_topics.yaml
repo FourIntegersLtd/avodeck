@@ -6,6 +6,24 @@ topics:
     terms: [alphaterm, "alpha term pair", zz_alpha_word]
     abbreviations: [AZ, ZA]
     fact_kinds: [session, measurement]
+    trigger_groups:
+      - [zzalpha, zzreview]
+      - [zzlost, zzkey]
+    exact_abbreviations:
+      - {text: ZED, not_followed_by: [zznote, "and zzwell"], not_preceded_by: [zzkeeps]}
+    sub_queries:
+      - {key: zz_alpha_signs, text: "zz client with an alpha sign", top: 5}
+      - {key: zz_alpha_family, text: "zz client whose family had alpha", top: 2}
+    result_rules:
+      - {key: zz_low_alpha, reason: zz_low_measure, tests: [zzcount], outcomes: [below_range]}
+      - {key: zz_found_alpha, reason: zz_low_measure, tests: [zztrace], words: [zzfound]}
+    drug_rules:
+      - {key: zz_alpha_drug, reason: zz_remedy, names: [zzpill, "zz syrup"]}
+    appointment_rules:
+      - {key: zz_alpha_visit, reason: zz_visit, fact_kinds: [measurement], words: [zzscan]}
+    mention_cues:
+      negated: {before: ["zz clear of"]}
+    clinical_sign_off: given
   - key: zz_beta_topic
     label: zz.focus.beta
     triggers: [zzbeta]
@@ -20,6 +38,24 @@ topics:
 search_words:
   records: "a zz client's session notes"
   kinds: "zz measures, zz sittings and the usual zz short forms for them"
+
+mention_cues:
+  negated: {before: [zznot, "zz no"], after: [zzabsent]}
+  historical: {before: [zzformerly]}
+  family: {before: ["zz parent had"]}
+  stops: [zzbut]
+  within_words: 5
+
+raise_reasons:
+  - {key: zz_low_measure, label: zz.focus.reason.low_measure}
+  - {key: zz_remedy, label: zz.focus.reason.remedy}
+  - {key: zz_visit, label: zz.focus.reason.visit}
+
+rule_facts:
+  results: {fact_kind: measurement, test: name, value: value, unit: unit}
+  drugs: {fact_kind: measurement, name: via}
+  appointments:
+    - {fact_kind: measurement, fields: [name, via]}
 
 always_show:
   entry_kinds: [zz_message]

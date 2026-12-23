@@ -15,7 +15,85 @@
           "triggers": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "Words in an issue that select the topic."},
           "terms": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "Words and phrases to look for on a page."},
           "abbreviations": {"type": "array", "items": {"type": "string", "pattern": "\\S"}},
-          "fact_kinds": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "description": "Fact kinds of the specialty where the topic's words are likely to be recorded."}
+          "fact_kinds": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "description": "Fact kinds of the specialty where the topic's words are likely to be recorded."},
+          "trigger_groups": {"type": "array", "items": {"type": "array", "minItems": 2, "items": {"type": "string", "pattern": "^[^\\W_]+$"}}, "description": "Single words that select the topic when all of a group are in the issue, in any order."},
+          "exact_abbreviations": {
+            "type": "array",
+            "description": "Short forms that look like an ordinary word: matched as printed, unless a guard phrase stands beside them.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {"type": "string", "pattern": "\\S"},
+                "match_case": {"type": "boolean", "description": "Default true: only in the case written here."},
+                "not_followed_by": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}},
+                "not_preceded_by": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}
+              },
+              "additionalProperties": false,
+              "required": ["text"]
+            }
+          },
+          "sub_queries": {
+            "type": "array",
+            "description": "Short questions for the meaning search. The `top` closest entries by rank are raised; there is no score cut-off.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                "text": {"type": "string", "pattern": "\\S"},
+                "top": {"type": "integer", "minimum": 1, "maximum": 200}
+              },
+              "additionalProperties": false,
+              "required": ["key", "text", "top"]
+            }
+          },
+          "result_rules": {
+            "type": "array",
+            "description": "Results to raise: a test, and how it stands against the range printed on the page or a word in its value or flag.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                "reason": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,59}$"},
+                "tests": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}},
+                "outcomes": {"type": "array", "minItems": 1, "items": {"enum": ["below_range", "above_range", "outside_range"]}},
+                "words": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}
+              },
+              "additionalProperties": false,
+              "required": ["key", "reason", "tests"],
+              "anyOf": [{"required": ["outcomes"]}, {"required": ["words"]}]
+            }
+          },
+          "drug_rules": {
+            "type": "array",
+            "description": "Drugs whose prescription raises the entry.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                "reason": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,59}$"},
+                "names": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}
+              },
+              "additionalProperties": false,
+              "required": ["key", "reason", "names"]
+            }
+          },
+          "appointment_rules": {
+            "type": "array",
+            "description": "Referrals and appointments that raise the entry when a word is in the fields rule_facts names.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                "reason": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,59}$"},
+                "fact_kinds": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}},
+                "words": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}
+              },
+              "additionalProperties": false,
+              "required": ["key", "reason", "fact_kinds", "words"]
+            }
+          },
+          "mention_cues": {"$ref": "#/$defs/cues", "description": "Added to the pack's own cues for this topic."},
+          "clinical_sign_off": {"enum": ["awaiting", "given"], "description": "Whether a clinician has approved this topic's content."}
         },
         "additionalProperties": false,
         "required": ["key", "label", "triggers", "terms"]
@@ -29,6 +107,61 @@
       },
       "additionalProperties": false,
       "required": ["records", "kinds"]
+    },
+    "mention_cues": {
+      "type": "object",
+      "description": "Phrases that label a mention as absent, in the past or in the family. A label never lowers an entry.",
+      "properties": {
+        "negated": {"$ref": "#/$defs/cue"},
+        "historical": {"$ref": "#/$defs/cue"},
+        "family": {"$ref": "#/$defs/cue"},
+        "stops": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "description": "Words that end a cue's reach."},
+        "within_words": {"type": "integer", "minimum": 1, "maximum": 30, "description": "How many words away a cue may stand."}
+      },
+      "additionalProperties": false,
+      "required": ["negated", "historical", "family", "stops", "within_words"]
+    },
+    "raise_reasons": {
+      "type": "array",
+      "description": "The closed list of reason keys for the rules and the AI read. A key names a subject, never the care given.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,59}$"},
+          "enabled": {"type": "boolean"},
+          "label": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$", "description": "An i18n key, never display text."}
+        },
+        "additionalProperties": false,
+        "required": ["key", "label"]
+      }
+    },
+    "rule_facts": {
+      "type": "object",
+      "description": "Which fact kinds and fields the rules read.",
+      "properties": {
+        "results": {
+          "type": "object",
+          "properties": {"fact_kind": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "test": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "value": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "unit": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "reference_range": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "flag": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}},
+          "additionalProperties": false,
+          "required": ["fact_kind", "test", "value"]
+        },
+        "drugs": {
+          "type": "object",
+          "properties": {"fact_kind": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}},
+          "additionalProperties": false,
+          "required": ["fact_kind", "name"]
+        },
+        "appointments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"fact_kind": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "fields": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}},
+            "additionalProperties": false,
+            "required": ["fact_kind", "fields"]
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "always_show": {
       "type": "object",
@@ -50,5 +183,13 @@
     }
   },
   "additionalProperties": false,
-  "required": ["topics", "always_show", "unreadable"]
+  "required": ["topics", "always_show", "unreadable"],
+  "$defs": {
+    "cue": {"type": "object", "properties": {"before": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}, "after": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}}}, "additionalProperties": false},
+    "cues": {
+      "type": "object",
+      "properties": {"negated": {"$ref": "#/$defs/cue"}, "historical": {"$ref": "#/$defs/cue"}, "family": {"$ref": "#/$defs/cue"}},
+      "additionalProperties": false
+    }
+  }
 }
