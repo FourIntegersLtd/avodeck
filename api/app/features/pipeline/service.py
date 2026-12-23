@@ -1337,6 +1337,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 when, basis, extra = date_repair.resolve_dated(
                     str(f["kind"]), fields, f["word_ids"], ordered, struck, lines, pack, anchor=anchor
                 )
+                when, basis = dates.checked(when, basis, who.dates_of_birth)
                 facts.append(
                     repo.NewFact(
                         kind=str(f["kind"]),
@@ -1374,7 +1375,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     task=task.task_id,
                     model_id=model_id,
                     prompt_version=task.prompt_version,
-                    printed_dates=dates.printed_dates(found),
+                    printed_dates=dates.printed_dates(found, who.dates_of_birth),
                     availability_evidence=evidence,
                     entries=entries,
                     entries_rejected=entries_rejected,
@@ -2051,6 +2052,8 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
                     cited = date_repair.cited_with(fact.word_ids, extra, ordered) if extra else None
+                    if dates.doubtful(when, who.dates_of_birth):
+                        basis = dates.PLEASE_CHECK
                     if await repo.set_fact_event_date(conn, ctx.case_id, fact.fact_id, when, basis, cited):
                         repaired += 1
             every, _ = extract.page_births(ordered, struck, pack, who.dates_of_birth, anchor)
