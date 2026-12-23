@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from app.core.packs import default_library
+from app.core.packs import MergedPack, default_library
 from app.features.write.answering import is_answered, views_for
 from app.features.write.answering import test_for as legal_test_for
 from tests.support.packs import LAUNCH
@@ -29,7 +29,11 @@ class Pack:
         return TEXT
 
 
-DECLARED = Pack({"key": "a", "opinion_views": ["no"], "legal_test": "Second test"}, {"key": "b"})
+def pack_of(*types: dict[str, Any]) -> MergedPack:
+    return cast(MergedPack, Pack(*types))
+
+
+DECLARED = pack_of({"key": "a", "opinion_views": ["no"], "legal_test": "Second test"}, {"key": "b"})
 
 
 def test_a_kind_is_offered_the_views_and_test_its_entry_names() -> None:
@@ -48,7 +52,7 @@ def test_a_question_outside_the_experts_expertise_is_offered_none() -> None:
 
 
 def test_a_pack_that_names_none_for_any_kind_offers_its_case_type_views_and_text() -> None:
-    plain = Pack({"key": "a"}, {"key": "b"})
+    plain = pack_of({"key": "a"}, {"key": "b"})
     assert views_for(plain, "b", outside=False) == VIEWS
     assert legal_test_for(plain, "b", outside=False) == TEXT
 

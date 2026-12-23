@@ -790,8 +790,9 @@ async def test_the_experts_no_to_outside_expertise_stays_when_the_kind_changes(
 ) -> None:
     client = await client_for(world["expert"])
     got = await read_letter(client, world, worker_db)
-    outside = LAUNCH.outside_expertise_question_types()[0]
-    plain = next(k for k in (q["key"] for q in LAUNCH.question_types()) if k != outside)
+    pack = default_library().combine(*LAUNCH.codes)
+    outside = pack.outside_expertise_question_types()[0]
+    plain = next(k for k in (q["key"] for q in pack.question_types()) if k != outside)
     body = {"text": "Was the referral made in time?", "kind": outside}
     mine = (await client.post(url(world, "questions"), json=body)).json()
     assert got["questions"] and mine["outside_expertise"] is True

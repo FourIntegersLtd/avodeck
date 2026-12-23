@@ -47,7 +47,7 @@ def test_a_result_on_a_hospital_page_stays_with_the_results() -> None:
 
 
 def test_a_pack_lane_naming_the_source_wins() -> None:
-    table = [
+    table: list[dict[str, Any]] = [
         {"key": "mine", "kinds": ["visit"]},
         {"key": "theirs", "kinds": ["visit"], "when": {"source_type": "elsewhere"}},
     ]

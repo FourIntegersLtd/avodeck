@@ -10,10 +10,12 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg import AsyncConnection
 
 from app.core.contracts.pipeline import EntryPoint
 from app.core.contracts.step_meters import answered_count
-from app.core.packs import load_library
+from app.core.crypto import CaseCrypto
+from app.core.packs import MergedPack, load_library
 from app.core.stage import furthest_steps
 from app.core.step_progress import step_counts
 from tests.support.contracts import add_fact, add_question
@@ -127,8 +129,10 @@ async def test_a_step_of_answers_is_finished_by_the_writing_rule_not_by_a_saved_
     crypto = object()
     asked: list[tuple[object, uuid.UUID]] = []
 
-    async def writing_rule(conn: object, keys: object, case_id: uuid.UUID, pack: object) -> tuple[int, int]:
-        asked.append((keys, case_id))
+    async def writing_rule(
+        conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, pack: MergedPack
+    ) -> tuple[int, int]:
+        asked.append((crypto, case_id))
         return answered
 
     row = {"id": case, "status": "active", "jurisdiction": "-", "case_type": "-", "specialty": "-"}

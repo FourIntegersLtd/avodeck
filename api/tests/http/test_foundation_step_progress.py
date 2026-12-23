@@ -11,8 +11,11 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg import AsyncConnection
 
 from app.core.contracts.step_meters import answered_count
+from app.core.crypto import CaseCrypto
+from app.core.packs import MergedPack
 from tests.support.contracts import add_fact, add_question
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
@@ -142,7 +145,9 @@ async def test_the_writing_count_is_the_one_your_opinion_shows(
     client = await client_for(expert)
     write_step = step_with(combo, "questions_with_opinion")
 
-    async def two_answered(*_: object) -> tuple[int, int]:
+    async def two_answered(
+        conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, pack: MergedPack
+    ) -> tuple[int, int]:
         return 2, 2
 
     with answered_count.override(two_answered):

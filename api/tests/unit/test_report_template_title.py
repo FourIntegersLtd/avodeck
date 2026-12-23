@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import docx
 
@@ -17,7 +18,7 @@ TITLE = ["Zz report: case one", "Parties: A and B", "Expert: Dr Ana Writer", "Re
 
 def test_a_template_report_has_the_title_lines_after_the_experts_own_front_and_before_the_first_section() -> None:
     raw = TEMPLATE.read_bytes()
-    theirs = docx.Document(io.BytesIO(raw)).paragraphs
+    theirs: list[Any] = docx.Document(io.BytesIO(raw)).paragraphs
     headings = [n for n, p in enumerate(theirs) if "heading" in p.style.name.lower()]
     template = SimpleNamespace(
         id=uuid.uuid4(),

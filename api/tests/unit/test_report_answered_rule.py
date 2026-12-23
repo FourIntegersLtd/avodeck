@@ -8,8 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from psycopg import AsyncConnection
 
 from app.core.contracts.step_meters import answered_count
+from app.core.crypto import CaseCrypto
+from app.core.packs import MergedPack
 from app.features.report import checks
 
 pytestmark = pytest.mark.anyio
@@ -38,7 +41,7 @@ def inputs(*opinions: tuple[str, str | None]) -> tuple[Any, list[uuid.UUID]]:
 
 
 async def run(i: Any, answered: int) -> checks.Result:
-    async def count(*_: Any) -> tuple[int, int]:
+    async def count(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, pack: MergedPack) -> tuple[int, int]:
         return answered, len(i.questions)
 
     with answered_count.override(count):

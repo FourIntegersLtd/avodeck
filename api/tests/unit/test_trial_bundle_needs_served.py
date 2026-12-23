@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from app.core.errors import ApiError
+from app.features.trial import repo
 from app.features.trial import routes_concordance as routes
 
 pytestmark = pytest.mark.anyio
@@ -47,16 +48,8 @@ async def test_a_court_bundle_cannot_be_reissued_before_the_report_is_served(mon
     async def found(conn: object, query: str, params: object) -> dict[str, Any]:
         return {"status": "matched", "hearing_id": None, "version": 1}
 
-    monkeypatch.setattr(routes.repo, "one", found)
+    monkeypatch.setattr(repo, "one", found)
     conn: Any = _NothingServed()
-    await _refused(
-        routes.supersede_court_bundle(  # type: ignore[call-arg]
-            uuid.uuid4(),
-            uuid.uuid4(),
-            _Unread(),
-            conn,
-            None,
-            _Unread(),
-            _Unread(),  # type: ignore[arg-type]
-        )
-    )
+    unread: Any = _Unread()
+    nothing: Any = None
+    await _refused(routes.supersede_court_bundle(uuid.uuid4(), uuid.uuid4(), unread, conn, nothing, unread, unread))

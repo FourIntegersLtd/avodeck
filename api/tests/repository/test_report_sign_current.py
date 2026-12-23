@@ -7,7 +7,7 @@ from __future__ import annotations
 import io
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from typing import Any
+from typing import Any, cast
 
 import docx
 import psycopg
@@ -16,7 +16,7 @@ import pytest
 import app.main  # noqa: F401 - every slice registers its entry points (the answered count is slice E's)
 from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
-from app.core.auth.access import check_case_access
+from app.core.auth.access import CaseAccess, check_case_access
 from app.core.contracts import opinions
 from app.core.db import Database
 from app.core.errors import ApiError
@@ -113,7 +113,7 @@ class Case:
     async def check(self) -> None:
         """ "Check my report": build, then check."""
         async with self.api_db.request(scope_for(self.world.expert)) as conn:
-            queued = await run_final_check(self.world.case, None, conn, build=True)
+            queued = await run_final_check(self.world.case, cast(CaseAccess, None), conn, build=True)
         await final_check(JobContext(self.worker_db, queued.job_id, self.world.case, "final_check", 1))
         self.admin.execute("update app.jobs set status = 'running' where id = %s", (queued.job_id,))
         self.admin.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (queued.job_id,))
@@ -126,7 +126,9 @@ class Case:
     async def sign(self) -> Any:
         async with self.api_db.request(scope_for(self.world.expert)) as conn:
             body = SignIn(declaration_confirmed=True)
-            return await sign_report(self.world.case, body, None, conn, CRYPTO, self.storage, self.reads, self.pack)
+            return await sign_report(
+                self.world.case, body, cast(CaseAccess, None), conn, CRYPTO, self.storage, self.reads, self.pack
+            )
 
     async def refused(self) -> str:
         with pytest.raises(ApiError) as refused:

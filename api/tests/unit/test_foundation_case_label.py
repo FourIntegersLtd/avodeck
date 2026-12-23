@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from app.core.routes.cases import CaseCreate, CaseUpdate
 
-_CREATE = {"organisation_id": uuid.uuid4(), "jurisdiction": "j", "case_type": "c", "specialty": "s"}
+_CREATE: dict[str, Any] = {"organisation_id": uuid.uuid4(), "jurisdiction": "j", "case_type": "c", "specialty": "s"}
 
 
 @pytest.mark.parametrize("blank", ["   ", "\t\n"])

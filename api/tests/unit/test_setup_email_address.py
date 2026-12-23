@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
 from app.features.setup.routes_case import InstructingPartyIn
 
-FIELDS = {"type_key": "lawyer", "name": "A Person", "firm": "A Firm"}
+FIELDS: dict[str, Any] = {"type_key": "lawyer", "name": "A Person", "firm": "A Firm"}
 
 
 @pytest.mark.parametrize("address", ["b,a@example.test", "a@example.test?subject=x", "a@example.t", "abc"])

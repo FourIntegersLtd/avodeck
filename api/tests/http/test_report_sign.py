@@ -46,6 +46,7 @@ from app.features.report import jobs
 from app.features.report.assemble import pack_file
 from app.features.report.checks import declaration_version
 from app.features.report.jobs import build_report, final_check
+from app.features.report.pdf_out import render_pdf
 from app.features.report.services import ReportServices, configure
 from app.features.report.words import word
 from tests.fixtures.report.world import (
@@ -794,7 +795,7 @@ async def test_details_saved_while_the_report_is_being_built_block_signing(
     change: str,
 ) -> None:
     """The stored fingerprint is of what was printed, not of what the database says when the build ends."""
-    render = jobs.render_pdf
+    render = render_pdf
 
     def save_then_render(*args: Any, **kwargs: Any) -> Any:
         admin.execute(change, {"case": ready.case, "expert": ready.expert})

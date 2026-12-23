@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+import uuid
 
 import pytest
+from psycopg import AsyncConnection
 
 from app.core.contracts.step_meters import answered_count
+from app.core.crypto import CaseCrypto
+from app.core.packs import MergedPack
 from tests.fixtures.report.world import World
 from tests.http.test_report_final_check import (  # noqa: F401 - fixtures
     aconn,
@@ -27,7 +30,7 @@ async def test_the_opinion_section_shows_the_writing_screens_count(
     client_for: ClientFor,
     world: World,  # noqa: F811
 ) -> None:
-    async def count(*_: Any) -> tuple[int, int]:
+    async def count(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, pack: MergedPack) -> tuple[int, int]:
         return 1, 3
 
     with answered_count.override(count):

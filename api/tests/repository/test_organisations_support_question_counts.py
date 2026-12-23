@@ -7,6 +7,7 @@ question (migration 0382) does not apply inside it.
 from __future__ import annotations
 
 import uuid
+from typing import cast
 
 import psycopg
 import pytest
@@ -19,7 +20,7 @@ def state_seen_by_support(api_dsn: str, staff: uuid.UUID, case: uuid.UUID) -> st
         conn.execute("select set_config('app.person_id', %s, false)", (str(staff),))
         row = conn.execute("select app.support_case_diagnostics(%s) -> 'questions' ->> 'state'", (case,)).fetchone()
     assert row is not None
-    return row[0]
+    return cast(str, row[0])
 
 
 @pytest.mark.parametrize(

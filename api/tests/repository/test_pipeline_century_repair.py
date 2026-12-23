@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from pathlib import Path
+from typing import cast
 
 import psycopg
 
@@ -49,7 +50,7 @@ def test_only_unchecked_dates_that_were_read_a_century_early_move(admin: psycopg
     def day(table: str, row: object) -> dt.date:
         found = admin.execute(f"select event_date from app.{table} where id = %s", (row,)).fetchone()
         assert found is not None
-        return found[0]
+        return cast(dt.date, found[0])
 
     assert day("facts", wrong) == dt.date(2024, 3, 4)
     assert day("facts", checked) == early, "the expert's own check is never rewritten"

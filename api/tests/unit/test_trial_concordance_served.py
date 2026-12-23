@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from app.core.errors import ApiError
+from app.features.trial import repo
 from app.features.trial import routes_concordance as routes
 
 pytestmark = pytest.mark.anyio
@@ -23,7 +24,7 @@ async def test_the_answer_says_whether_the_report_is_served(monkeypatch: pytest.
             raise ApiError("not_served", "The report has not been served yet.", 409)
         return uuid.uuid4()
 
-    monkeypatch.setattr(routes.repo, "current_bundle", no_bundle)
+    monkeypatch.setattr(repo, "current_bundle", no_bundle)
     monkeypatch.setattr(routes, "require_served", require)
     nothing: Any = None
     out = await routes.get_concordance(uuid.uuid4(), nothing, nothing, nothing)

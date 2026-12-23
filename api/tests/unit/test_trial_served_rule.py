@@ -9,9 +9,10 @@ from typing import Any
 
 import pytest
 
-from app.core.contracts.served import AFTER_SERVING_TYPES
+from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
-from app.features.trial import routes_concordance, routes_meetings, routes_offline, routes_pack
+from app.core.jobs import registry
+from app.features.trial import repo, routes_concordance, routes_meetings, routes_offline, routes_pack
 
 pytestmark = pytest.mark.anyio
 
@@ -51,14 +52,9 @@ def _upload(conn: Any) -> Any:
 
 
 def _supersede(conn: Any) -> Any:
+    nothing: Any = None
     return routes_concordance.supersede_court_bundle(
-        uuid.uuid4(),
-        uuid.uuid4(),
-        None,
-        conn,
-        None,
-        None,
-        None,  # type: ignore[arg-type]
+        uuid.uuid4(), uuid.uuid4(), nothing, conn, nothing, nothing, nothing
     )
 
 
@@ -89,12 +85,12 @@ def next_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     async def current_row(*args: object) -> dict[str, Any]:
         return {"status": "matched", "hearing_id": None, "version": 1}
 
-    monkeypatch.setattr(routes_concordance.repo, "one", current_row)
+    monkeypatch.setattr(repo, "one", current_row)
     monkeypatch.setattr(routes_concordance, "current", _Ports)
     monkeypatch.setattr(routes_concordance, "pdf_body", _passed)
     monkeypatch.setattr(routes_meetings, "meeting_type", lambda pack, kind: {})
     monkeypatch.setattr(routes_meetings, "current", _Ports)
-    monkeypatch.setattr(routes_pack.registry, "enqueue", _passed)
+    monkeypatch.setattr(registry, "enqueue", _passed)
     monkeypatch.setattr(routes_offline, "latest_served", _passed)
 
 
@@ -115,7 +111,7 @@ async def test_the_trial_page_numbers_answer_counts_any_served_version(monkeypat
     async def no_bundle(*args: object) -> None:
         return None
 
-    monkeypatch.setattr(routes_concordance.repo, "current_bundle", no_bundle)
+    monkeypatch.setattr(repo, "current_bundle", no_bundle)
     nothing: Any = None
     conn: Any = _Served(AFTER_SERVING_TYPES[0])
     out = await routes_concordance.get_concordance(uuid.uuid4(), conn, nothing, nothing)

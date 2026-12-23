@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -47,7 +47,7 @@ async def test_the_report_prints_the_statement_the_expert_was_shown(
             outcome="disclosed" if disclosed else "none",
             declared_at=datetime.now(UTC),
             out_of_date=False,
-            answers=answers,
+            answers=cast("tuple[profile.ConflictAnswer, ...]", answers),
         )
 
     monkeypatch.setattr(profile, "conflict_declaration", declaration)
