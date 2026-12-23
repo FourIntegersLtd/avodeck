@@ -83,6 +83,7 @@ function PointsView({ caseId, chosen, initial }: { caseId: string; chosen: Chose
     setExisting(null);
     try {
       await work();
+      chosen.refresh();
     } catch (err) {
       setError(errorMessage(err, { stale: "write.points.stale", conflict: "write.points.exists" }));
     }

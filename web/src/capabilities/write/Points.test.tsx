@@ -185,12 +185,12 @@ test("a question tab says when its points are done", async () => {
 test("the done line shows only once this question's points are settled", async () => {
   serve("launch");
   const first = renderAt(`${url}?q=${Q1}`);
-  expect(await screen.findByText("Done for question 1. You can now write your opinion.")).toBeInTheDocument();
+  expect(await screen.findByText("Your points for question 1 are sorted. You can write your opinion when you are ready.")).toBeInTheDocument();
   first.unmount();
   serve("launch");
   renderAt(`${url}?q=${Q2}`);
   await screen.findByRole("region", { name: sides("launch")[0]!.label });
-  expect(screen.queryByText(/^Done for question/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Your points for question/)).not.toBeInTheDocument();
 });
 
 test("a relevant fact the draft has not used links to the page as the clinician saw it", async () => {

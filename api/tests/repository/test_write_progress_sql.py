@@ -6,8 +6,8 @@ import uuid
 
 import psycopg
 
-from app.features.write.routes_progress import _SQL
 from app.features.write.common import ANSWERABLE
+from app.features.write.routes_progress import _SQL
 from tests.support.contracts import add_fact, add_question
 from tests.support.seed import Seed
 

@@ -104,6 +104,12 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 ## Out of scope
 Report assembly and whole-report lint T-17 (F), changing opinions after serving (G, screen 21b), condition-and-prognosis writing (slice J).
 
+## Answered, views and done (experience audit, N-015, N-016, N-037, N-041, N-042)
+- Answered: words written and, where views are offered for the question, one chosen (`answering.py`); the screen says so.
+- Views and legal test: per question type from the pack (`opinion_views`, `legal_test`) once a pack names them; none for a question outside the expert's expertise.
+- Points are "sorted" only with a kept point on one of the two sides and none waiting.
+- A cited fact shows as "(page N)"; the stored marker and citation are unchanged. Leaving a question saves first.
+
 ## Definition of done
 Root checklist, plus: on staging the expert can write and cite opinions for all four synthetic questions, and every citation passes the server check.
 

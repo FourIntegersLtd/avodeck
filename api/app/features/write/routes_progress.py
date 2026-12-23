@@ -1,6 +1,6 @@
 """Where the expert has got to on each question (screens 14 and 15).
 
-A question's points are done once it has at least one point kept and none still suggested or stale;
+A question's points are done once a point is kept on one of the two sides and none is still suggested or stale;
 it has an opinion once one is saved, and is answered by the rule in `answering`. Only flags and counts leave the
 server (rule 6).
 """
@@ -36,7 +36,7 @@ class WriteProgress(BaseModel):
 
 _SQL = """
 select q.id, q.number, coalesce(q.confirmed_text, q.text_verbatim),
-  exists (select 1 from app.points p where p.question_id = q.id and p.status in ('accepted'))
+  exists (select 1 from app.points p where p.question_id = q.id and p.status = 'accepted' and p.side <> 'neutral')
     and not exists (select 1 from app.points p where p.question_id = q.id and p.status in ('suggested', 'stale')),
   o.body, o.view, q.kind, q.outside_expertise
 from app.questions q
