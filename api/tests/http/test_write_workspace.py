@@ -21,9 +21,10 @@ from fastapi import FastAPI
 
 from app.core.db import Database
 from app.core.packs import default_library
+from app.features.write.answering import test_for as legal_test_for
 from app.features.write.ports import Guidance
 from app.features.write.services import WriteServices, configure
-from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, build
+from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, build, of_the_packs_kind
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
@@ -77,7 +78,7 @@ def app(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads) 
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    return build(seed, admin, combo, reads)
+    return of_the_packs_kind(admin, build(seed, admin, combo, reads), combo)
 
 
 @pytest.fixture
@@ -174,8 +175,9 @@ async def test_points_summary_counts_each_side_with_the_pack_labels_leaving_out_
         {"code": s["code"], "label": s["label"], "count": 1 if i == 0 else 0} for i, s in enumerate(sides)
     ]
     assert got["points"]["differ"] == 0
-    assert got["views"] == pack.opinion_views()
-    assert got["legal_test"] == pack.legal_tests()
+    first = pack.question_types()[0]  # the question's kind: its entry names what is offered (N-016)
+    assert got["views"] == [v for v in pack.opinion_views() if v["code"] in first["opinion_views"]]
+    assert got["legal_test"] == legal_test_for(pack, str(first["key"]), outside=False)
 
 
 async def test_the_saved_opinion_comes_back_with_its_open_warnings(

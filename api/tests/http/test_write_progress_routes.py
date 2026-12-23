@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from app.core.db import Database
 from app.core.packs import default_library
-from tests.fixtures.write.world import Reads, World, app_for, build
+from tests.fixtures.write.world import Reads, World, app_for, build, of_the_packs_kind
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
@@ -43,7 +43,7 @@ def app(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads) 
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    return build(seed, admin, combo, reads)
+    return of_the_packs_kind(admin, build(seed, admin, combo, reads), combo)
 
 
 def place(admin: psycopg.Connection, w: World, fact: uuid.UUID, side: str, status: str) -> None:

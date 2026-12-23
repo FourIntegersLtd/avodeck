@@ -19,7 +19,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.db import Database
-from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, build
+from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, build, of_the_packs_kind
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
 from tests.support.seed import Seed
@@ -45,7 +45,7 @@ def app(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads) 
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    return build(seed, admin, combo, reads)
+    return of_the_packs_kind(admin, build(seed, admin, combo, reads), combo)
 
 
 def views(combo: Combo) -> list[str]:

@@ -6,8 +6,10 @@ from typing import Any
 
 import pytest
 
+from app.core.packs import default_library
 from app.features.write.answering import is_answered, views_for
 from app.features.write.answering import test_for as legal_test_for
+from tests.support.packs import LAUNCH
 
 VIEWS = [{"code": "yes", "label": "Yes"}, {"code": "no", "label": "No"}]
 TEXT = "## First test\n\nWords of the first.\n\n## Second test\n\nWords of the second.\n"
@@ -66,3 +68,15 @@ def test_answered_means_words_written_and_a_view_where_one_is_offered(
     body: str, view: str | None, views: list[dict[str, str]], answered: bool
 ) -> None:
     assert is_answered(body, view, views) is answered
+
+
+def test_the_shipped_packs_ask_a_causation_question_for_no_breach_view_or_test() -> None:
+    pack = default_library().combine(*LAUNCH.codes)
+    assert views_for(pack, "causation", outside=False) == []
+    assert legal_test_for(pack, "causation", outside=False) == ""
+    assert [v["code"] for v in views_for(pack, "breach", outside=False)] == [
+        "within_range",
+        "at_limit",
+        "below_standard",
+    ]
+    assert legal_test_for(pack, "breach", outside=False).startswith("## Breach of duty")
