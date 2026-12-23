@@ -148,7 +148,7 @@ Fixed: both passes' copy tables (build text, jargon, vague, machine-sounding), b
 - **R-09** · ROUGH · closed (jobs are purged before the case; pinned by a test, `5e063382`) · A letter being read while its case is deleted.
 - **R-10** · ROUGH · fixed `31ec571d` · caused by `aa5515d0` · Points from a fact answered differently for another case's ids than for made-up ones.
 - **R-11** · ROUGH · fixed `64fdce4b`, `cc2f5db9` · Link suggestions ran only from a button; they now run when questions are confirmed and when a fact is checked.
-- **R-12** · ROUGH · open · A case opened with no readable pages sends no email, though Preparing says "we'll email you". Needs new message wording (foundation and pipeline).
+- **R-12** · ROUGH · partly fixed aaf4acfb (decided 23 Dec: no new email; Preparing no longer promises one; the close screen still says "We'll email you when they are", and the S07 board still says "We'll email you") · A case opened with no readable pages sends no email, though Preparing says "we'll email you". Needs new message wording (foundation and pipeline).
 - **R-13** · ROUGH · open · Quality review leftovers: reader and write each hold a copy of the "which question, which side" picker; two "today" helpers; no shared currency-name helper.
 - **R-14** · ROUGH · fixed `e5692130` · The report build lock covers slice F builds only, not the supplementary report's rows (slice G).
 - **R-15** · WRONG · open · already on `main`, not caused by this branch · An organisation owner or admin who is not on the case can get "Something went wrong" downloading a sent invoice: they may record payment but cannot read the case key. The fix widens `case_keys` access, so it needs a decision and a review. `supabase/migrations/0006_foundation_ai_and_keys.sql:52`, `F/report/routes_invoices.py`
@@ -220,13 +220,13 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-030** · ROUGH · fixed `5989fbc7` · Two identical "Your bundle for MA test is ready" messages. Slice A, foundation.
 - **N-031** · ROUGH · open · Today: "Your profile has 4 things missing" under a case against "0 of 5 done"; two unnamed "New case" rows; "Start a new case" looks switched off and gives no sign of the press. Foundation.
 - **N-032** · ROUGH · fixed `5725c5f8` · "We weren't sure of these words" does not show which words. Slice B.
-- **N-033** · ROUGH · partly fixed `921376be`, `7b5fac24`, `bf253f67` (check the more-time line now says "you" on the screen) · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
+- **N-033** · ROUGH · fixed 921376be, 7b5fac24, bf253f67, 891f8929 (the more-time line says "you"; read in code, not seen in a browser) · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
 - **N-034** · ROUGH · open · Currency lists every world currency. Slices F, C.
 - **N-035** · ROUGH · fixed `6a44f552` · "A note to send" has no Copy, Send or Close. Slice C.
 - **N-036** · ROUGH · open · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
 - **N-037** · ROUGH · fixed `84ad58cc` · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
 - **N-045** · ROUGH · open · "Download PDF" replaces Avodeck in the same tab, titled "(anonymous)"; "Download Word" gives no sign. Slice F.
-- **N-046** · ROUGH · partly fixed e5692130, ca9fb90b, 75812eb1 (after-serving, close and trial screens say nothing has been served; left: the tab strip, foundation; the server still accepts a court bundle upload before serving, trial) · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
+- **N-046** · ROUGH · partly fixed e5692130, ca9fb90b, 75812eb1, e2e7f748 (after-serving, close and trial say nothing has been served; the server refuses a court bundle before serving; left: the tab strip, foundation) · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
 - **N-047** · ROUGH · partly fixed `68eb0124`, `515ada0c` (reader and timeline done; the report screen is left) · An empty case: reader "We couldn't load this", timeline "Nothing matches", report with 14 sections to do; each should say "Add the records first". Slices B, D, F.
 - **N-048** · ROUGH · open · At 390 wide the header, step bar and tabs take 430 to 615 px of 699. Foundation.
 - **N-049** · ROUGH · open · Help is one form with no guidance, phone number or links to terms and privacy. Foundation.
@@ -240,7 +240,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-03** · ROUGH · open · "Answer timing only" makes no visible change; "Got a further letter or phone call? Add it" lands at the top of case details. Slice C.
 - **A-04** · ROUGH · fixed 05fb469a · Opinion: no jump between questions and no "previous"; "Earlier versions" opens below the fold with no restore; "Your view" twice. Slice E.
 - **A-05** · ROUGH · open · Your cases: no column headings at 890; dates with no year; the footer names the side two ways. Foundation.
-- **A-06** · ROUGH · partly fixed `b835cc14` (the stack still cannot be clicked; the summary gives page counts and no page to open) · Bundle summary: no example for "How it was obtained"; an empty save closes silently; "Not added" and "Add" run together; the stack cannot be clicked. Slice A.
+- **A-06** · ROUGH · fixed b835cc14, 59b27084 (each source opens its first page; the short source links are about 29 px tall) · Bundle summary: no example for "How it was obtained"; an empty save closes silently; "Not added" and "Add" run together; the stack cannot be clicked. Slice A.
 - **A-07** · ROUGH · open · New case: no length limit on the name; no percentage while sending; lands on case details, not Preparing. Slice C.
 - **A-08** · ROUGH · open · Case details: two boxes labelled "Their name"; three names for one person; Enter submits the form; no date format in the error; one save button at the bottom of 15 boxes. Slice C.
 - **A-09** · ROUGH · partly fixed `fa27f5c7` ("mark unread" is closed by decision, see 13.5; "Whole page" at 32% and More reopening on "?" not changed) · Reader: every word is a tab stop; no delete of a note; no mark unread; link colour; "Whole page" gives 32%; "?" or a click reopened More. Slice B.
