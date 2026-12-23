@@ -102,7 +102,7 @@ area that already has rows; fix the rows.
 - **U-010** · WRONG · fixed `58b3922a`, `069fb4eb` · Header shows "close.status.draft" and "Clin neg breach". `C/close/words.ts:14`, `W/foundation/lib/caseFrame.ts:31`
 - **U-012** · WRONG · fixed `e0f22492` · "Make the trial pack" does nothing and gives no reason. `F/trial/routes_pack.py:213`, `C/trial/TrialPack.tsx`
 - **U-042** · ROUGH · fixed `ba3389d3`, `069fb4eb` · In "Pause deletion" the first choice sits beside "Why?". `W/foundation/ui/styles.css:244`, `C/close/close.css:2`
-- **U-056** · WRONG · partly fixed `d7394663`, `766d1a5e`, `e5692130` (an experts' discussion is still accepted before a report is served, trial) · Before a report is sent: an experts' discussion is accepted, the supplementary report gives a generic error, "Put on hold" acts on one click. `F/trial/routes_meetings.py:295`, `C/after-serving/Addendum.tsx:16`, `C/after-serving/CourtOrders.tsx:167`
+- **U-056** · WRONG · fixed d7394663, 766d1a5e, e5692130 (the discussion was already refused before serving; confirmed 23 Dec) · Before a report is sent: an experts' discussion is accepted, the supplementary report gives a generic error, "Put on hold" acts on one click. `F/trial/routes_meetings.py:295`, `C/after-serving/Addendum.tsx:16`, `C/after-serving/CourtOrders.tsx:167`
 - **U-076** · ROUGH · open, was fixed `d9d11d46`, `766d1a5e` (re-audit 23 Dec: ten Court tabs on the close and court-orders screens of an unsent or empty case, see N-046) · Ten Court tabs before a report exists; "Add the file first" with no link; capitals and a fourth choice style. `W/foundation/ui/CaseHeader.tsx:63`, `C/after-serving/Questions.tsx:334`
 
 ## 9. Shell, Today, account, across screens (foundation, slice O)
@@ -226,7 +226,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-036** · ROUGH · open · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
 - **N-037** · ROUGH · fixed `84ad58cc` · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
 - **N-045** · ROUGH · open · "Download PDF" replaces Avodeck in the same tab, titled "(anonymous)"; "Download Word" gives no sign. Slice F.
-- **N-046** · ROUGH · partly fixed `e5692130` (questions, new records, the other expert's report and changes now say nothing has been served and offer no action; court orders, hearings, hold and withdraw stay open on purpose, as directions come first; left: the tab strip, foundation; unserved states on the close and trial screens) · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
+- **N-046** · ROUGH · partly fixed e5692130, ca9fb90b, 75812eb1 (after-serving, close and trial screens say nothing has been served; left: the tab strip, foundation; the server still accepts a court bundle upload before serving, trial) · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
 - **N-047** · ROUGH · partly fixed `68eb0124`, `515ada0c` (reader and timeline done; the report screen is left) · An empty case: reader "We couldn't load this", timeline "Nothing matches", report with 14 sections to do; each should say "Add the records first". Slices B, D, F.
 - **N-048** · ROUGH · open · At 390 wide the header, step bar and tabs take 430 to 615 px of 699. Foundation.
 - **N-049** · ROUGH · open · Help is one form with no guidance, phone number or links to terms and privacy. Foundation.
@@ -254,7 +254,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-17** · ROUGH · fixed `375b90b6` · Case home: "Where you are" looks like radio buttons; a red "Remove" beside "Open". Slice A.
 - **A-18** · ROUGH · partly fixed (decided 23 Dec: "Start a team" stays for a practice of one, it is their only way in; the gap between "Send the links" and "Cancel" is left, foundation) · Account: no gap between "Send the links" and "Cancel"; "Start a team" for a practice of one. Foundation, slice O.
 - **A-19** · ROUGH · open · Messages: 26 px links; "Mark as read" touches the card edge. Foundation.
-- **A-20** · ROUGH · open · Deleting an empty draft asks for the phone code. Slice H.
+- **A-20** · ROUGH · fixed 3b096e35 (the code stays on every delete, rule 10; the question now says why it is asked) · Deleting an empty draft asks for the phone code. Slice H.
 
 ### 13.5 Needs a check outside the code, and decisions wanted
 
