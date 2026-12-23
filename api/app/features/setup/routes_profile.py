@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
@@ -51,7 +52,7 @@ _STEPS = ("about", "roles", "training", "template", "signature")
 class ProfileUpdate(BaseModel):
     """Only the fields sent are changed."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     full_name: str | None = Field(default=None, min_length=1, max_length=200)
     profession: str | None = Field(default=None, pattern=CODE)
@@ -76,11 +77,25 @@ _EXPERT_FIELDS = (
 )
 
 
-def _professions(request: Request, jurisdiction: str | None) -> list[Profession]:
+def _jurisdictions(request: Request, jurisdiction: str | None) -> list[Any]:
     """The person's jurisdiction, else every jurisdiction of this cell."""
     packs = library(request).jurisdictions_in(cell(request))
+    return [p for p in packs if p.code == jurisdiction] or packs
+
+
+def _number_fits(request: Request, jurisdiction: str | None, body: str | None, number: str) -> bool:
+    """Against the form(s) the pack gives for this body (`registration_number_formats`); no form, any number."""
+    forms = [
+        str(form)
+        for pack in _jurisdictions(request, jurisdiction)
+        if (form := pack.meta.get("registration_number_formats", {}).get(body))
+    ]
+    return not forms or any(re.fullmatch(form, number) for form in forms)
+
+
+def _professions(request: Request, jurisdiction: str | None) -> list[Profession]:
     bodies: dict[str, list[str]] = {}
-    for pack in [p for p in packs if p.code == jurisdiction] or packs:
+    for pack in _jurisdictions(request, jurisdiction):
         for code, names in pack.meta.get("registration_bodies", {}).items():
             known = bodies.setdefault(str(code), [])
             known += [str(n) for n in names if str(n) not in known]
@@ -137,12 +152,20 @@ async def update_profile(
     if if_match != tag:
         raise stale()
     changes = body.model_dump(exclude_unset=True)
+    if not changes and "about" in current.missing_steps:
+        needed = ("full_name", "registration_number", "specialties")
+        raise invalid(*[f for f in needed if not getattr(current, f)])
+    jurisdiction = changes.get("default_jurisdiction") or current.default_jurisdiction
+    if "registration_number" in changes or "registration_body" in changes:
+        number = changes.get("registration_number", current.registration_number)
+        issuer = changes.get("registration_body", current.registration_body)
+        if number and not _number_fits(request, jurisdiction, issuer, number):
+            raise invalid("registration_number")
     known = set(library(request).codes("specialty"))
     if any(s not in known for s in changes.get("specialties") or []):
         raise invalid("specialties")
     profession = changes.get("profession")
     if profession is not None and profession != current.profession:
-        jurisdiction = changes.get("default_jurisdiction") or current.default_jurisdiction
         if profession not in {p.code for p in _professions(request, jurisdiction)}:
             raise invalid("profession")
     if "full_name" in changes:

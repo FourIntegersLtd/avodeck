@@ -440,6 +440,18 @@ function AboutYou({
     const currency = form.currency ?? (rate ? packCurrency : "");
     if (currency && currency !== base.data.currency)
       changes.currency = currency;
+    // Nothing typed on a profile that still lacks these is not a save.
+    const needed: Record<string, string> = {
+      ...(form.full_name?.trim() ? {} : { full_name: sw("about.need_name") }),
+      ...(form.registration_number?.trim() ? {} : { registration_number: sw("about.need_number") }),
+    };
+    const lacking = Object.keys(needed).length > 0 || form.specialties.length === 0;
+    if (lacking && Object.values(changes).every((v) => !String(v ?? "").trim())) {
+      setRefusal(needed);
+      onRefused(true);
+      setMessage({ tone: "error", text: sw("about.nothing_saved") });
+      return;
+    }
     try {
       const next = await withEtag(
         api.PATCH("/v1/me/profile", {
@@ -466,6 +478,7 @@ function AboutYou({
       }
       const { fields, summary } = fieldErrors(err, {
         hourly_rate: "setup.about.rate_invalid",
+        registration_number: "setup.about.number_invalid",
       });
       setRefusal(fields);
       onRefused(true);
