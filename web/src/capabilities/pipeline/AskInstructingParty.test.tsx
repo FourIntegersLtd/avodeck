@@ -102,6 +102,40 @@ describe.each([
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    { nothing_to_ask: false },
+    { nothing_to_ask: true },
+  ])("an email opened earlier and not confirmed comes back with I've sent it (nothing to ask: $nothing_to_ask)", async ({ nothing_to_ask }) => {
+    mock(pack);
+    const kept = {
+      to: "records@example.test",
+      subject: "Records, please",
+      body: "My own wording of the email.",
+      missing_item_ids: draft().missing_item_ids,
+      clearer_copy_page_ids: draft().clearer_copy_page_ids,
+      quarantined_page_ids: [pageId(412)],
+      extension: false,
+    };
+    const posted: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post(`/v1/cases/${CASE_ID}/instructing-party-requests/draft`, () => json({ ...draft({ nothing_to_ask }), opened: kept })),
+      http.post(`/v1/cases/${CASE_ID}/instructing-party-requests`, async ({ request }) => {
+        posted.push((await request.json()) as Record<string, unknown>);
+        return json({ id: "r1", mailto: MAILTO }, 201);
+      }),
+    );
+    const { user } = renderAt(PATH);
+    expect(await screen.findByText("You opened this email but haven't told us you sent it.")).toBeVisible();
+    if (!nothing_to_ask) {
+      expect(screen.getByText("My own wording of the email.")).toBeVisible();
+      expect(screen.getByLabelText("To")).toHaveValue("records@example.test");
+    }
+    await user.click(screen.getByRole("button", { name: "I've sent it" }));
+    expect(await screen.findByText("We've noted in your case record that you sent the request.")).toBeVisible();
+    expect(posted).toEqual([{ ...kept, sent: true }]);
+    expect(screen.queryByRole("button", { name: "I've sent it" })).toBeNull();
+  });
+
   test("with nothing to ask for there is no draft and no send button", async () => {
     mock(pack);
     server.use(
