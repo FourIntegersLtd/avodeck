@@ -202,6 +202,15 @@ def test_a_topics_cues_are_added_to_the_packs(library: packs.PackLibrary) -> Non
     )
 
 
+def test_the_packs_own_cues_can_be_read_without_a_topic(library: packs.PackLibrary) -> None:
+    """For the words the expert typed: they belong to no topic."""
+    pack = library.combine(*FIXTURE.codes)
+    base = FIXTURE.raw("specialty", "focus_topics.yaml")["mention_cues"]
+    cues = pack.focus_mention_cues()
+    assert cues.negated.before == tuple(base["negated"]["before"])
+    assert (cues.stops, cues.within_words) == (tuple(base["stops"]), base["within_words"])
+
+
 def test_a_topic_with_no_rules_gives_empty_ones_and_an_unknown_topic_is_an_error(
     library: packs.PackLibrary,
 ) -> None:

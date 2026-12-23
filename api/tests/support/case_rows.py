@@ -239,6 +239,18 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " where e.page_id = %s and v.case_id = %s",
         (w.case, page, w.case),
     )
+    admin.execute(  # one place the words search found, and the record that the search ran
+        "insert into app.entry_focus_raises (entry_id, case_id, focus_version_id, route, term_id, word_ids)"
+        " select e.id, %s, v.id, 'words', gen_random_uuid(), '{w1}' from app.record_entries e, app.focus_versions v"
+        " where e.page_id = %s and v.case_id = %s",
+        (w.case, page, w.case),
+    )
+    admin.execute(
+        "insert into app.focus_route_runs (case_id, focus_version_id, route, status, pack_versions, rule_set,"
+        " started_at, finished_at) select %s, id, 'words', 'ran', '{}', 2, now(), now() from app.focus_versions"
+        " where case_id = %s",
+        (w.case, w.case),
+    )
     admin.execute(  # a spot check drawn from that pile, answered by nobody yet
         "insert into app.focus_spot_checks (case_id, focus_version_id, seed, entry_ids, created_by)"
         " select %s, v.id, 1, array[e.id], %s from app.record_entries e, app.focus_versions v"
@@ -298,6 +310,8 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "record_gaps": 1,
         "record_entries": 1,
         "entry_focus_scores": 1,
+        "entry_focus_raises": 1,
+        "focus_route_runs": 1,
         "focus_spot_checks": 1,
         "focus_settings": 1,
         "focus_case_choices": 1,
