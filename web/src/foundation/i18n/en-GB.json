@@ -201,6 +201,7 @@
   "step_up.action.export": "you download these files",
   "step_up.action.offline_copy": "you change the offline copy of this case",
   "step_up.action.retention": "you change how long this case is kept",
+  "step_up.action.delete_case": "you delete this case",
   "step_up.action.support_access": "you change who from support can see this case",
   "step_up.action.named_expert": "you change the named expert",
   "step_up.action.case_rules": "you change which court rules apply",

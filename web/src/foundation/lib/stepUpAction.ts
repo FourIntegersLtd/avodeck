@@ -23,7 +23,12 @@ const ACTIONS: Array<[RegExp, string]> = [
   [/\/organisations\//, "step_up.action.organisation"],
 ];
 
-export function stepUpBody(path: string | undefined): string {
+// Deleting a case and changing how long it is kept share one address.
+const DELETES_CASE = /"policy"\s*:\s*"delete_now"/;
+
+export function stepUpBody(path: string | undefined, body?: string): string {
   const found = path === undefined ? undefined : ACTIONS.find(([pattern]) => pattern.test(path));
-  return t("step_up.body", { action: t(found ? found[1] : "step_up.action.other") });
+  let key = found ? found[1] : "step_up.action.other";
+  if (key === "step_up.action.retention" && DELETES_CASE.test(body ?? "")) key = "step_up.action.delete_case";
+  return t("step_up.body", { action: t(key) });
 }

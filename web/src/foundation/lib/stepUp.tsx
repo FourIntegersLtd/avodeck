@@ -27,7 +27,7 @@ const WHOLE_CODE = /^\d{6}$/;
 export function StepUpProvider({ children }: { children: ReactNode }) {
   const [asking, setAsking] = useState<"code" | "setup" | null>(null);
   const [cancelled, setCancelled] = useState(false);
-  const [askedFor, setAskedFor] = useState<string | undefined>(undefined);
+  const [askedFor, setAskedFor] = useState<{ path?: string; body?: string }>({});
   const answer = useRef<((ok: boolean) => void) | null>(null);
 
   useEffect(() => {
@@ -36,10 +36,10 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(gone);
   }, [cancelled]);
 
-  const ask = (setup: boolean, path?: string) =>
+  const ask = (setup: boolean, path?: string, body?: string) =>
     new Promise<boolean>((resolve) => {
       answer.current = resolve;
-      setAskedFor(path);
+      setAskedFor({ path, body });
       setAsking(setup ? "setup" : "code");
     });
 
@@ -53,9 +53,9 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onStepUpRequired({
-        ask: async (setup, path) => {
+        ask: async (setup, path, body) => {
           setCancelled(false);
-          const ok = await ask(setup, path);
+          const ok = await ask(setup, path, body);
           if (!ok) setCancelled(true);
           return ok;
         },
@@ -99,7 +99,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
           </Notice>
         </div>
       )}
-      {asking === "code" && <StepUpDialog path={askedFor} onDone={done} />}
+      {asking === "code" && <StepUpDialog {...askedFor} onDone={done} />}
       {asking === "setup" && <SetupDialog onDone={done} />}
     </StepUpContext.Provider>
   );
@@ -185,7 +185,7 @@ function SetupDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   );
 }
 
-function StepUpDialog({ path, onDone }: { path: string | undefined; onDone: (ok: boolean) => void }) {
+function StepUpDialog({ path, body, onDone }: { path?: string; body?: string; onDone: (ok: boolean) => void }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -205,7 +205,7 @@ function StepUpDialog({ path, onDone }: { path: string | undefined; onDone: (ok:
   return (
     <Dialog title={t("step_up.title")} onClose={() => onDone(false)}>
       <form className="av-stack" onSubmit={(e) => void submit(e)} noValidate>
-        <p>{stepUpBody(path)}</p>
+        <p>{stepUpBody(path, body)}</p>
         {error && (
           <Notice tone="error">
             <p>{error}</p>

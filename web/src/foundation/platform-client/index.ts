@@ -102,7 +102,7 @@ const csrf: Middleware = {
  * the authenticator set up first: `setup` is true when the API says it is not set up yet. */
 export interface StepUpPrompt {
   /** Shows the code prompt (or the set-up); true once a code is accepted, false if cancelled. */
-  ask(setup: boolean, path?: string): Promise<boolean>;
+  ask(setup: boolean, path?: string, body?: string): Promise<boolean>;
   /** The code was given but the call still needs it: tell the person nothing was changed. */
   nothingChanged(): void;
 }
@@ -157,9 +157,13 @@ async function send(request: Request): Promise<Response> {
   const first = await globalThis.fetch(request); // looked up on each call, so test doubles of fetch are honoured
   const needed = prompt && spare ? await codeNeeded(first) : null;
   if (!prompt || !spare || !needed) return first;
-  asking ??= prompt.ask(needed.setup, new URL(request.url).pathname).finally(() => {
-    asking = null;
-  });
+  if (!asking) {
+    // The body too: two actions can share one address (keeping a case and deleting it).
+    const body = await spare.clone().text();
+    asking ??= prompt.ask(needed.setup, new URL(request.url).pathname, body).finally(() => {
+      asking = null;
+    });
+  }
   if (!(await asking)) return markAsked(first);
   // Giving the code made the API issue new cookies, so the saved copy's CSRF token is stale: take the new one.
   const token = readCookie("av_csrf");
