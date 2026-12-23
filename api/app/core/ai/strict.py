@@ -28,12 +28,15 @@ Bedrock's Converse `toolSpec` has no strict flag, so Bedrock requests are not ch
 
 `flat_nulls` (cell setting `AI_STRICT_FLAT_NULLS`, off by default) keeps a schema under the union limit: a
 property that may be left out or null is instead required with one plain type, and the empty string means
-"not given". No real value is taken for absence:
+"not given"; each such property carries a description saying so. No page's value is taken for absence:
 
 - text, dates and other strings: `""`. The page's own words are never empty, and an empty field was never stored;
 - yes/no: a string from `"true"`, `"false"`, `""`;
 - numbers: a string holding the number, or `""`;
 - closed lists of text: `""` is added to the list.
+
+- the text "null" (any case) is read as not given too, except in a closed list: the model can only write text
+  there. "none" is a value, as a page can say it.
 
 A property keeps its null union where `""` could mean something else or could not be written: a list that already
 has `""`, a string with a `format` or `pattern`, an object, a list of items, a union of two types. `from_flat`
@@ -116,8 +119,12 @@ def _children(node: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [child for child in found if isinstance(child, dict)]
 
 
-# Where `flat_nulls` changed a property: how to read it back. Never sent.
+# Where `flat_nulls` changed a property: how to read it back. Never sent. `drop`: it was optional, so "not given"
+# leaves it out (else it is `null`). `type`: what it was before it became text; None when it kept its null union.
+# `open`: it was not a closed list, so "null" written as text can only mean not given.
 _FLAT = "x-flat"
+# Sent with each flattened property: nothing else says what "" means, and prompts say "leave it null".
+_ABSENT = "An empty string means the page does not give it."
 
 
 def strict_schema(schema: Mapping[str, Any], *, flat_nulls: bool = False) -> dict[str, Any]:
@@ -148,7 +155,7 @@ def _restore(value: Any, node: Mapping[str, Any], root: Mapping[str, Any]) -> An
     for name, given in value.items():
         sub = node.get("properties", {}).get(name)
         mark = sub.get(_FLAT) if sub is not None else None
-        if mark is not None and (given is None or (given == "" and mark["type"] is not None)):
+        if mark is not None and (given is None or _written_absent(given, mark)):
             if not mark["drop"]:
                 out[name] = None
         elif sub is None:
@@ -158,6 +165,13 @@ def _restore(value: Any, node: Mapping[str, Any], root: Mapping[str, Any]) -> An
         else:
             out[name] = _restore(given, sub, root)
     return out
+
+
+def _written_absent(given: Any, mark: Mapping[str, Any]) -> bool:
+    """Whether the text written for a flattened property means "not given". "none" is not one: a page can say it."""
+    if mark["type"] is None or not isinstance(given, str):
+        return False
+    return given == "" or (mark["open"] and given.strip().lower() == "null")
 
 
 def _fits(value: Any, branch: Mapping[str, Any]) -> bool:
@@ -249,7 +263,9 @@ def _schema(node: dict[str, Any], root: bool = False, flat: bool = False) -> dic
                 continue
             made = _flat(value) if flat else None
             if made is not None:
-                properties[name] = {**made[0], _FLAT: {"drop": name in optional, "type": made[1]}}
+                said = " ".join(filter(None, [value.get("description"), _ABSENT]))
+                mark = {"drop": name in optional, "type": made[1], "open": "enum" not in value}
+                properties[name] = {**made[0], "description": said, _FLAT: mark}
             elif name in optional:
                 properties[name] = _nullable(value)
                 if flat:
