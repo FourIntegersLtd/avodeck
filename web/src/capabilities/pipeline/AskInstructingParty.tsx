@@ -282,6 +282,7 @@ export function AskInstructingParty() {
                 aria-busy={redraft.busy ? "true" : undefined}
                 onChange={(e) => void redraft.run(() => askMore(e.target.checked))}
               />
+              {editing && <p className="pl-note">{w("ask.more_time_editing")}</p>}
               {redraft.busy && <p role="status">{w("ask.updating")}</p>}
             </section>
           )}
