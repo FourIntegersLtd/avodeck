@@ -3,13 +3,13 @@ import { Link, Navigate, useMatches, useOutlet, useParams } from "react-router-d
 import { t } from "../foundation/i18n";
 import { onCaseProgressChanged } from "../foundation/lib/caseProgress";
 import { caseSubtitle, stepFor, type CaseFrame, type CaseScreenHandle } from "../foundation/lib/caseFrame";
-import { firstScreenInCase } from "../foundation/lib/screens";
+import { firstScreenInCase, screenPath } from "../foundation/lib/screens";
 import { caseActions } from "../foundation/lib/slots";
 import { SessionContext } from "../foundation/lib/session";
 import { useTimeHeartbeat } from "../foundation/lib/timeHeartbeat";
 import { useResource } from "../foundation/lib/useResource";
 import { useFocusOn } from "../foundation/lib/focus";
-import { api, unwrap } from "../foundation/platform-client";
+import { api, ApiError, unwrap } from "../foundation/platform-client";
 import { CaseHeader, LinkButton, LoadError, Loading, Notice } from "../foundation/ui";
 import { WhereYouAre } from "./WhereYouAre";
 
@@ -21,6 +21,20 @@ export function caseHome(frame: Pick<CaseFrame, "item" | "pack">): string | null
   const stage = frame.item.stage;
   const steps = frame.pack.workflow_steps as Array<{ key: string; screens?: string[] }>;
   return firstScreenInCase(["case_home"], frame.item.id) ?? firstScreenInCase(steps.find((s) => s.key === stage)?.screens, frame.item.id);
+}
+
+/** The address names no case this person can see: 404, or 422 for an id that is not one (the only input). */
+const noSuchCase = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 422);
+
+function NoSuchCase() {
+  return (
+    <Notice tone="error">
+      <p>{t("app.case.not_found")}</p>
+      <Link to={screenPath("cases") ?? "/cases"} className="av-text-link">
+        {t("ui.case_header.cases")}
+      </Link>
+    </Notice>
+  );
 }
 
 export function CaseLayout() {
@@ -63,7 +77,7 @@ export function CaseLayout() {
     return (
       <>
         <CaseHeader bar steps={[]} person={person} />
-        <div className="av-page">{found.error ? <LoadError onRetry={found.reload} /> : <Loading />}</div>
+        <div className="av-page">{!found.error ? <Loading /> : noSuchCase(found.error) ? <NoSuchCase /> : <LoadError onRetry={found.reload} />}</div>
       </>
     );
   }
