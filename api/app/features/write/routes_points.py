@@ -232,6 +232,7 @@ async def add_point(
     """The expert adds a citable fact linked to the question as a point of their own."""
     await require_question(conn, case_id, question_id)
     _check_side(adding.side, (await case_pack(request, conn, case_id)).point_sides())
+    await hold_facts(conn, case_id, [adding.fact_id])
     fact = next((f for f in await _linked(request, conn, case_id, question_id) if f.id == adding.fact_id), None)
     if fact is None:
         raise invalid("fact_id")
@@ -288,6 +289,7 @@ async def point_from_fact(
     """
     sides = (await case_pack(request, conn, case_id)).point_sides()
     async with conn.transaction():
+        here = await hold_facts(conn, case_id, [adding.fact_id])
         fact = next((f for f in await citable(request, conn, case_id) if f.id == adding.fact_id), None)
         bad = [] if fact else ["fact_id"]
         try:
@@ -297,10 +299,7 @@ async def point_from_fact(
         if adding.side not in {side["code"] for side in sides}:
             bad.append("side")
         if fact is None or bad:
-            here = await conn.execute(
-                "select 1 from app.facts where case_id = %s and id = %s", (case_id, adding.fact_id)
-            )
-            if fact is None and await here.fetchone():
+            if fact is None and here:
                 raise _not_checked(422, fields=bad)
             raise invalid(*bad)
         await services.current().confirmer.confirm(conn, case_id, fact.id, adding.question_id)

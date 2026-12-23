@@ -29,7 +29,7 @@ from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
-from app.features.write.common import Crypto, View, Write, case_pack, citable, invalid, not_found, require_question
+from app.features.write.common import Crypto, View, Write, case_pack, citable, hold_facts, invalid, not_found, require_question
 from app.features.write.lint_regex import lint, sentences, without_clip_lines
 from app.features.write.lint_store import (
     BODY,
@@ -164,6 +164,7 @@ async def _check(
     pack = await case_pack(request, conn, case_id)
     if saving.view is not None and saving.view not in {v["code"] for v in pack.opinion_views()}:
         raise invalid("view")
+    await hold_facts(conn, case_id, [c.fact_id for c in saving.citation_refs])
     facts = await citable(request, conn, case_id)
     check_citations(saving.body, saving.citation_refs, facts, kept)
     await _check_clips(conn, case_id, saving)
