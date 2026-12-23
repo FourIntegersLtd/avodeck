@@ -104,7 +104,6 @@ CONCURRENCY = 3  # model calls (extraction, references, entries); the AI kit's o
 OCR_CONCURRENCY = 30  # Azure S0 allows 15 submits/s; 30 pages in flight at ~5 s each is ~6 submits/s
 STORAGE_CONCURRENCY = 20  # S3-only work (reading pictures back, writing page files): latency, not bandwidth
 DB_CONCURRENCY = 6  # database-only work: each task holds a pooled connection, and the pool has to keep spare ones
-POOL_RESERVE = 2  # worker connections left free; the sort step's database work stays inside the rest
 CPU_CONCURRENCY = min(  # the cores this process may use (not the host's), at most 8
     8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
 )
@@ -583,7 +582,8 @@ def cap_checkouts(ctx: JobContext, services: PipelineServices) -> None:
 
 def _width(wanted: int) -> int:
     """`wanted` in an ordinary job; at most the checkout cap while the job is capped (the worker clears its limit when
-    the handler ends, so a stale cap on a reused context is ignored)."""
+    the handler ends, so a stale cap on a reused context is ignored). The sort step's gate (`_database_gate`) sets
+    `job_checkouts` too, so inside it a cap left on a reused context would apply."""
     cap = _batch_cap.get()
     return wanted if cap is None or job_checkouts.get() is None else min(wanted, cap)
 
@@ -591,13 +591,16 @@ def _width(wanted: int) -> int:
 @contextlib.contextmanager
 def _database_gate(ctx: JobContext) -> Iterator[None]:
     """Model calls run far more at once than the pool has connections (a call holds none while the model answers),
-    so for this block the job's tasks hold at most the pool less its reserve, and wait their turn rather than time
-    out in the pool (`Database.job()` takes a permit). A page-batch job keeps its own, smaller limit. No task may
-    take a second connection while it holds one."""
+    so for this block the job's tasks hold at most the pool less its reserve and wait their turn for a permit
+    (`Database.job()` takes one). A page-batch job keeps its own, smaller limit. No task may take a second
+    connection while it holds one.
+
+    The limit is this job's own: it holds for one job only. Several jobs sorting at once can together ask for more
+    than the pool has, and the excess then waits in the pool, up to its acquire timeout (`PoolBusy`)."""
     if job_checkouts.get() is not None:
         yield
         return
-    token = job_checkouts.set(asyncio.Semaphore(max(1, ctx.database.max_size - POOL_RESERVE)))
+    token = job_checkouts.set(asyncio.Semaphore(checkout_cap(pool_max=ctx.database.max_size, concurrency=1)))
     try:
         yield
     finally:

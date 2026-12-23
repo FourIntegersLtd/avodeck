@@ -46,6 +46,8 @@ Slice A reads `kit.primary_limits.pages_per_call` and `.concurrency` for batchin
 
 **Database pools.** The founder's Supabase is the free plan (Nano compute): 60 direct connections, 200 pooler clients, shared CPU. The API pool stays at 10 connections. The worker pool is set by `WORKER_DB_POOL_MAX` (default 10 since the session pooler's 15-client limit refused the 16th client with `EMAXCONNSESSION` when it was 20; the job queue library's pool is `WORKER_QUEUE_POOL_MAX`, default 4), and calls to the model in flight follow it, less a reserve of two connections. These are our numbers, not Supabase's. The worker pool must be kept within Supabase's Max DB Connections and the pooler's pool size for the `app_worker` role; raise it only with a bigger compute. The queue library's own pool and the reseal command's pool are unchanged.
 
+Amendment 2026-12-23 (slice A): the sort step's calls in flight are the primary provider's `concurrency`, no longer also held to the worker's pool less a reserve. A call holds no connection while the model answers; only the database work around it is held to the pool. The kit's account-wide slot still enforces the provider's limit.
+
 **Slot counts (fixed).** An earlier version read the slot counts under row-level security, so each case saw only its own rows. Migration 0056 and "Account-wide counts" above made them account-wide; the per-minute ceiling now holds across every case.
 
 **How to turn it off.** Unset `AI_PRIMARY_PROVIDER` (or set it to `bedrock`) and restart. Nothing else changes: the migration is additive and the default provider of every slot row is `bedrock`.
