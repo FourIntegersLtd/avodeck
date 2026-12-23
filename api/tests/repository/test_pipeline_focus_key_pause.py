@@ -32,36 +32,38 @@ KINDS = ["score_focus", "read_focus_entries"]
 
 
 def key_service_down(
-    monkeypatch: pytest.MonkeyPatch, admin: psycopg.Connection, h: Any, kind: str, times: int
+    monkeypatch: pytest.MonkeyPatch, admin: psycopg.Connection, running: Any, kind: str, times: int
 ) -> list[int]:
     """The key service does not answer the first `times` runs of a job of this kind. Returns how many it refused."""
-    answers, refused = h.crypto.decrypt, [0]
+    answers, refused = running.crypto.decrypt, [0]
 
     async def decrypt(*args: Any, **kwargs: Any) -> bytes:
-        running = admin.execute(
-            "select 1 from app.jobs where case_id = %s and kind = %s and status = 'running'", (h.case_id, kind)
+        its_turn = admin.execute(
+            "select 1 from app.jobs where case_id = %s and kind = %s and status = 'running'", (running.case_id, kind)
         ).fetchone()
-        if running is not None and refused[0] < times:
+        if its_turn is not None and refused[0] < times:
             refused[0] += 1
             raise ProcessingPaused("key_service_unreachable")
         return bytes(await answers(*args, **kwargs))
 
-    monkeypatch.setattr(h.crypto, "decrypt", decrypt)
+    monkeypatch.setattr(running.crypto, "decrypt", decrypt)
     return refused
 
 
-async def work_off(admin: psycopg.Connection, h: Any) -> dict[str, tuple[str, str | None]]:
+async def work_off(admin: psycopg.Connection, running: Any) -> dict[str, tuple[str, str | None]]:
     """Runs the case's jobs, and any they queue, to their end with short back-offs: the newest job of each kind."""
-    async with open_worker(h.registry, h.worker_db, h.worker_dsn, pause_delays=(0.05, 0.05)) as worker:
+    async with open_worker(
+        running.registry, running.worker_db, running.worker_dsn, pause_delays=(0.05, 0.05)
+    ) as worker:
         while True:
-            ids = h.job_ids()
+            ids = running.job_ids()
             await run_until_ended(worker, admin, ids)
-            if h.job_ids() == ids:
+            if running.job_ids() == ids:
                 break
     found = admin.execute(
         "select distinct on (kind) kind, status, error_code from app.jobs where case_id = %s"
         " order by kind, created_at desc",
-        (h.case_id,),
+        (running.case_id,),
     )
     return {r[0]: (r[1], r[2]) for r in found.fetchall()}
 
