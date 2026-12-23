@@ -1033,6 +1033,12 @@ class MergedPack:
             return base
         if task == "T-06c":  # related words: the wording, and what the records are and what words they use
             return {**base, "search_words": self.focus_search_words()}
+        if task == "T-07d":  # the AI read of entries: the wording, what the records are and the reasons to choose from
+            return {
+                **base,
+                "search_words": self.focus_search_words(),
+                "reasons": [reason.key for reason in self.focus_raise_reasons()],
+            }
         if task == "T-04":
             return {
                 **base,

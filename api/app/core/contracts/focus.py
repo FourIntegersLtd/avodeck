@@ -36,7 +36,7 @@ the reader and the report read what was confirmed through these functions:
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
   sort under way or failed is never ready, even when an earlier one left scores, and every route the version froze
-  must have a run record).
+  must have a run record; the AI read's own job counts too).
   Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
 - `on_for_case(conn, case_id)`: whether focused review is on for the case: the staff flag `focus_filter` is on for the
@@ -70,6 +70,7 @@ from app.core.http import DbConn
 from app.core.jobs import JobRegistry, registry
 
 SCORE_FOCUS = "score_focus"
+READ_FOCUS = "read_focus_entries"  # the AI read of what no other search raised; follows the sort
 FOCUS_FLAG = "focus_filter"  # the staff kill switch; the user's choice sits beneath it
 
 
@@ -147,14 +148,26 @@ async def queue_focus_scoring(
     count and a new one is queued. The reused job's row is locked (`app.lock_queued_job`, migration 0084) until the
     request commits, so the worker's claim (a plain `update ... where status = 'queued'`, which waits on a row lock)
     starts only after the new version is visible and its handler reads it."""
-    if SCORE_FOCUS not in jobs.kinds:
+    return await _queue_once(conn, case_id, SCORE_FOCUS, jobs)
+
+
+async def queue_focus_reading(
+    conn: AsyncConnection, case_id: uuid.UUID, jobs: JobRegistry = registry
+) -> uuid.UUID | None:
+    """Queue the AI read of the entries no other search raised, one waiting job per case as above. The sort queues it
+    in the transaction that stores its piles, when the version froze `ai_read` and its flag is on."""
+    return await _queue_once(conn, case_id, READ_FOCUS, jobs)
+
+
+async def _queue_once(conn: AsyncConnection, case_id: uuid.UUID, kind: str, jobs: JobRegistry) -> uuid.UUID | None:
+    if kind not in jobs.kinds:
         return None
-    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{SCORE_FOCUS}:{case_id}",))
-    cur = await conn.execute("select app.lock_queued_job(%s, %s)", (case_id, SCORE_FOCUS))
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{kind}:{case_id}",))
+    cur = await conn.execute("select app.lock_queued_job(%s, %s)", (case_id, kind))
     waiting = await cur.fetchone()
     if waiting is not None and waiting[0] is not None:
         return uuid.UUID(str(waiting[0]))
-    return await jobs.enqueue(conn, case_id, SCORE_FOCUS)
+    return await jobs.enqueue(conn, case_id, kind)
 
 
 class FocusVersion(BaseModel):
@@ -766,28 +779,36 @@ async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringSt
     scoring job is waiting, running or paused), `failed` (the newest job failed), `ready` (the current version has
     scores and its sort finished) or `idle` (confirmed, nothing under way, no scores). A sort under way or failed is
     never `ready`, even when an earlier run left scores. A version that froze its routes is `ready` only once each has
-    a run record, whatever its status: a route that failed is stated, it does not lock the piles. The reader shows page
-    order for all but `ready`."""
+    a run record, whatever its status: a route that failed is stated, it does not lock the piles. One that froze the AI
+    read waits for that job in the same way. The reader shows page order for all but `ready`."""
     found = await current_focus_version(conn, case_id)
     if found is None:
         return "none"
+    if (stopped := await _unfinished(conn, case_id, SCORE_FOCUS)) is not None:
+        return stopped
     cur = await conn.execute(
-        "select coalesce(bool_or(status in ('queued', 'running', 'paused')), false),"
-        " (array_agg(status order by created_at desc, id))[1],"
-        " exists (select 1 from app.entry_focus_scores where case_id = %s and focus_version_id = %s)"
-        " from app.jobs where case_id = %s and kind = %s",
-        (case_id, found.id, case_id, SCORE_FOCUS),
+        "select exists (select 1 from app.entry_focus_scores where case_id = %s and focus_version_id = %s)",
+        (case_id, found.id),
     )
     row = await cur.fetchone()
-    assert row is not None
-    under_way, newest, scored = row
-    if under_way:
-        return "scoring"
-    if newest == "failed":
-        return "failed"
-    if not scored:
+    if row is None or not row[0]:
         return "idle"
     settings = await version_settings(conn, case_id, found.version)
     if settings is None or settings.rule_set == 1:  # sorted before routes were recorded: none to wait for
         return "ready"
+    if "ai_read" in settings.routes and (stopped := await _unfinished(conn, case_id, READ_FOCUS)) is not None:
+        return stopped
     return "ready" if routes_settled(settings.routes, await route_runs(conn, case_id, found.version)) else "idle"
+
+
+async def _unfinished(conn: AsyncConnection, case_id: uuid.UUID, kind: str) -> Literal["scoring", "failed"] | None:
+    """`scoring` while a job of this kind waits, runs or is paused, `failed` when the newest one failed, else None."""
+    cur = await conn.execute(
+        "select coalesce(bool_or(status in ('queued', 'running', 'paused')), false),"
+        " (array_agg(status order by created_at desc, id))[1] from app.jobs where case_id = %s and kind = %s",
+        (case_id, kind),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    under_way, newest = row
+    return "scoring" if under_way else "failed" if newest == "failed" else None
