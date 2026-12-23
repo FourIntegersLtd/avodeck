@@ -997,7 +997,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           </span>
           <Button variant="secondary" className="rd-tool" aria-expanded={find.open} aria-controls="rd-find" onClick={find.toggle}>
             <FindIcon />
-            {w("read.find")}
+            <span className="rd-tool__label">{w("read.find")}</span>
           </Button>
           {filter && (
             <Button variant="secondary" className="rd-tool rd-view__chip" aria-expanded={clearer} aria-controls="rd-clearer" onClick={() => setClearer(true)}>

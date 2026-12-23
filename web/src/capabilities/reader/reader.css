@@ -75,7 +75,7 @@
   .rd-work { flex-wrap: wrap; }
   .rd-split { display: none; }
   .rd-pane, .rd-side { flex: 1 1 100%; max-width: none; }
-  .rd-paper { max-height: 55vh; max-height: 55dvh; flex: none; }
+  .rd-paper { max-height: 75vh; max-height: 75dvh; flex: none; }
   .rd-strip-col, .rd-strip-show { display: none; }
   .rd-viewer { display: block; }
 }
@@ -407,7 +407,20 @@
 @media (max-width: 900px) {
   .rd-bar { flex-wrap: wrap; }
   /* On a phone the page tools take as many rows as they need: one row is wider than the screen. */
-  .rd-view { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
+  .rd-view { flex-wrap: wrap; min-width: 0; }
+  /* The page gets the room (U-002): the bars above it close up, and nothing floats over it (N-027). */
+  .rd-banner { padding-block: 0; }
+  .rd-banner__row p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .rd-bar { padding-block: 0; gap: 0 var(--space-2); }
+  .rd-bar .rd-tool__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rd-source { margin: 0; }
+  .rd-pane { padding-block: var(--space-1); }
+}
+@media (max-width: 600px) {
+  .rd-view { flex: 1 1 100%; gap: 0; }
+  .rd-bar .rd-view__full { display: none; }
+  .rd-view__level { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rd-bar .rd-source { flex: 1 1 100%; min-height: 0; line-height: 1.4; }
 }
 @media (min-width: 901px) and (max-height: 900px) {
   main:has(> .rd > .rd-work) > .av-case-bar { min-height: 0; flex-wrap: nowrap; padding-block: 0; }
@@ -428,3 +441,7 @@
 .rd-unsure p { margin: 0; }
 .rd-unsure__words { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .rd-unsure mark { background: var(--amber-tint); color: var(--ink); padding: 0 var(--space-1); border-bottom: 2px dashed var(--amber-border); }
+/* Stacked layout: the whole screen scrolls, so tabs and card buttons stay in their place (N-027). */
+@media (max-width: 900px) {
+  .rd-tabs, .rd-side .rd-card .rd-actions:not(.rd-actions--quiet) { position: static; }
+}
