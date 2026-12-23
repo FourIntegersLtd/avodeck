@@ -2,7 +2,6 @@
 // the saved signature, the declaration wording from the pack, one confirm box, signing (behind the code), who it goes
 // to, then marking it as sent (also behind the code); a served report is shown locked and read-only with where it went.
 import { useState } from "react";
-import { Navigate } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useStepUp } from "../../foundation/lib/stepUp";
@@ -14,7 +13,7 @@ import { w } from "./words";
 
 type Version = Schemas["VersionOut"];
 const VIAS = ["email", "post", "portal", "hand", "other"] as const;
-const SIGN_ERRORS = ["final_check_needed", "final_check_failed", "citation_problems", "declaration_not_acknowledged", "signature_unavailable", "not_built", "already_served", "not_locked", "hash_mismatch"] as const;
+const SIGN_ERRORS = ["final_check_needed", "final_check_failed", "citation_problems", "declaration_not_acknowledged", "signature_unavailable", "not_built", "already_served", "not_locked", "hash_mismatch", "recipient_email_invalid"] as const;
 const ERRORS: Record<string, string> = Object.fromEntries(SIGN_ERRORS.map((code) => [code, `report.sign.error.${code}`]));
 
 function Paper() {
@@ -27,9 +26,70 @@ function Paper() {
   );
 }
 
-/** `/sign` is the final check's screen: the sign section appears there once nothing fails. */
-export function SignSend() {
-  return <Navigate to="../final-check" relative="path" replace />;
+const useMe = () => useResource(() => unwrap(api.GET("/v1/me/profile")), [], { cache: "report/SignSend#SignPanel:me" });
+
+/** The same test as the server's (routes_sign): the server still decides. */
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s.]+$/;
+
+/** Who the report goes to: the newest of the case's current instructing parties (slice C's record). */
+function useRecipient(caseId: string) {
+  const parties = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/instructing-parties", { params: { path: { case_id: caseId } } })), [caseId]);
+  const to = parties.data?.current[parties.data.current.length - 1] ?? null;
+  return { to, bad: !!to && !EMAIL.test(to.email ?? "") };
+}
+
+function BadAddress({ caseId, name, email }: { caseId: string; name: string; email: string | null | undefined }) {
+  return (
+    <>
+      <p>{w(email ? "sign.missing.address" : "sign.missing.no_address", { name })}</p>
+      <LinkButton variant="secondary" to={`/cases/${caseId}/details`}>{w("sign.address_fix")}</LinkButton>
+    </>
+  );
+}
+
+export type Unmet = { key: string; text: string; to: string | null; link: string };
+
+/** The sign address before the report can be signed: every missing thing with its own link, and Sign off. */
+export function SignBlocked({ caseId, unmet }: { caseId: string; unmet: Unmet[] }) {
+  const me = useMe();
+  const { to, bad } = useRecipient(caseId);
+  const profile = me.data;
+  const noDetails = !!profile && !(profile.full_name && profile.registration_body && profile.registration_number);
+  const noSignature = !!profile?.missing_steps?.includes("signature");
+  return (
+    <section ref={(el) => el?.scrollIntoView?.()} className="rp-card av-stack" aria-labelledby="blocked-title">
+      <h2 id="blocked-title" className="rp-card__title">{w("sign.title")}</h2>
+      <p id="blocked-why">{w("sign.missing_intro")}</p>
+      <ul className="av-report-list" aria-labelledby="blocked-why">
+        {noDetails && (
+          <li className="av-report-item">
+            <p>{w("sign.missing.profile")}</p>
+            <LinkButton variant="secondary" to="/profile">{w("sign.missing.profile_link")}</LinkButton>
+          </li>
+        )}
+        {noSignature && (
+          <li className="av-report-item">
+            <p>{w("sign.signature_none")}</p>
+            <LinkButton variant="secondary" to="/profile">{w("sign.signature_add")}</LinkButton>
+          </li>
+        )}
+        {unmet.map((u) => (
+          <li key={u.key} className="av-report-item">
+            <p>{u.text}</p>
+            {u.to && <LinkButton variant="secondary" to={u.to}>{u.link}</LinkButton>}
+          </li>
+        ))}
+        {bad && to && (
+          <li className="av-report-item">
+            <BadAddress caseId={caseId} name={to.name} email={to.email} />
+          </li>
+        )}
+      </ul>
+      <div className="av-row">
+        <Button variant="secondary" disabled aria-describedby="blocked-why">{w("sign.submit_plain")}</Button>
+      </div>
+    </section>
+  );
 }
 
 function Document({ version, ready }: { version: Version; ready: boolean }) {
@@ -100,7 +160,7 @@ function signatureLine(p: Schemas["Profile"]): string {
 }
 
 /** The sign section of a report whose check passed. */
-export function SignPanel({ caseId, version, declarations, onDone }: { caseId: string; version: Version; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void }) {
+export function SignPanel({ caseId, version, declarations, onDone, signing }: { signing?: boolean; caseId: string; version: Version; declarations: Schemas["CasePack"]["declarations"]; onDone: () => void }) {
   const stepUp = useStepUp();
   const { item, pack } = useCaseFrame();
   const [confirmed, setConfirmed] = useState(false);
@@ -109,13 +169,11 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
   const [read, setRead] = useState(false);
   const [signed, setSigned] = useState(false);
   const [picture, setPicture] = useState<"loading" | "shown" | "none">("loading");
-  const me = useResource(() => unwrap(api.GET("/v1/me/profile")), [], { cache: "report/SignSend#SignPanel:me" });
+  const me = useMe();
   const vocabulary = pack.vocabulary as Record<string, unknown>;
   const declarationName = typeof vocabulary.declaration_name === "string" ? vocabulary.declaration_name : null;
   const partyName = (key: string | null | undefined) => (pack.instructing_party_types as Array<{ key: string; label?: string }>).find((p) => p.key === key)?.label ?? null;
-  // Who it goes to is the case's current instructing party (slice C's record).
-  const parties = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/instructing-parties", { params: { path: { case_id: caseId } } })), [caseId]);
-  const to = parties.data?.current[0] ?? null;
+  const { to, bad } = useRecipient(caseId);
   const party = partyName(to?.type_key ?? item.instructing_party_type);
 
   const sign = async () => {
@@ -136,7 +194,7 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
 
   return (
     <>
-      <h2 className="rp-title">{w("sign.title")}</h2>
+      <h2 ref={(el) => signing && el?.scrollIntoView?.()} className="rp-title">{w("sign.title")}</h2>
       <div className="rp-pair">
         <Document version={version} ready />
         <section className="rp-card rp-signature" aria-labelledby="sig-title">
@@ -166,6 +224,7 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
         <Checkbox label={declarationName ? w("sign.confirm", { declaration: declarationName.toLowerCase() }) : w("sign.confirm_plain")} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
       </section>
       {to && party && <p className="rp-note">{to.email ? w("sign.to", { name: to.name, email: to.email, party }) : w("sign.to_no_email", { name: to.name, party })}</p>}
+      {bad && to && <Notice tone="amber"><BadAddress caseId={caseId} name={to.name} email={to.email} /></Notice>}
       <p className="rp-note">{party ? w("sign.note", { party }) : w("sign.note_plain")}</p>
       {error && (
         <Notice tone="error">
@@ -180,7 +239,7 @@ export function SignPanel({ caseId, version, declarations, onDone }: { caseId: s
         <Downloads caseId={caseId} versionId={version.id} />
         <div className="rp-bar__actions">
           {!confirmed && <span className="av-muted" id="sign-why">{w("sign.tick_first")}</span>}
-          <Button arrow disabled={!confirmed || busy} aria-describedby={confirmed ? undefined : "sign-why"} onClick={() => sign()}>{busy ? w("sign.signing") : party ? w("sign.submit", { party }) : w("sign.submit_plain")}</Button>
+          <Button arrow disabled={!confirmed || busy || bad} aria-describedby={confirmed ? undefined : "sign-why"} onClick={() => sign()}>{busy ? w("sign.signing") : party ? w("sign.submit", { party }) : w("sign.submit_plain")}</Button>
         </div>
       </div>
     </>

@@ -9,7 +9,7 @@ import "./words";
 export const reportCaseRoutes: RouteObject[] = [
   { path: "report", ...lazyScreen(() => import("./Report"), ({ ReportScreen }) => <ReportScreen />), handle: { screen: "report" } },
   { path: "final-check", ...lazyScreen(() => import("./FinalCheck"), ({ FinalCheck }) => <FinalCheck />), handle: { screen: "final_check" } },
-  { path: "sign", ...lazyScreen(() => import("./SignSend"), ({ SignSend }) => <SignSend />), handle: { screen: "sign_send" } },
+  { path: "sign", ...lazyScreen(() => import("./FinalCheck"), ({ FinalCheck }) => <FinalCheck signing />), handle: { screen: "sign_send" } },
   { path: "invoice", ...lazyScreen(() => import("./Invoice"), ({ InvoiceScreen }) => <InvoiceScreen />), handle: { screen: "invoice" } },
 ];
 

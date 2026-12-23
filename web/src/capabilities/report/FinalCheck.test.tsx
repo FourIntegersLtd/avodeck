@@ -8,7 +8,7 @@ import { CASE_A } from "../../test/fixtures";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { axeViolations, renderAt } from "../../test/render";
 import { launchWords } from "../setup/testing";
-import { casePack, checklistItems, checkResult, failedCheck, finalCheck, PARA, sectionLabel, serve, settingsOut, spotOut, type PackRun } from "./testing";
+import { casePack, checklistItems, checkResult, failedCheck, finalCheck, PARA, reportOut, sectionLabel, serve, settingsOut, spotOut, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/final-check`;

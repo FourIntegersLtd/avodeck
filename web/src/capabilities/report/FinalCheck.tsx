@@ -13,7 +13,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, ProgressRing, SectionIcon, TextField } from "../../foundation/ui";
 import { longDate, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
-import { Acknowledge, AfterSigning, SignPanel } from "./SignSend";
+import { Acknowledge, AfterSigning, SignBlocked, SignPanel, type Unmet } from "./SignSend";
 import { w } from "./words";
 
 type Check = Schemas["FinalCheckOut"];
@@ -71,7 +71,8 @@ function AlertIcon() {
   );
 }
 
-export function FinalCheck() {
+/** `signing` is the sign address: the same screen, saying what still stops the report being signed. */
+export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const { caseId = "" } = useParams();
   const found = useResource(() => latest(caseId), [caseId]);
   const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/FinalCheck#FinalCheck:report" });
@@ -117,6 +118,16 @@ export function FinalCheck() {
   ].filter(Boolean).join(", ");
   const title = ready ? w("sign.title_ready") : failed.length > 0 ? w("check.title_result", { result: parts }) : w("check.title");
 
+  // The details and signature lines come from the profile, so their two checks are not listed twice.
+  const unmet: Unmet[] = [];
+  const reportLink = { to: `/cases/${caseId}/report`, link: w("sign.missing.report_link") };
+  if (!version) unmet.push({ key: "report", text: w("sign.missing.report"), ...reportLink });
+  else if (!check || !check.current) unmet.push({ key: "check", text: w("sign.missing.check"), ...reportLink });
+  for (const r of failed.filter((f) => f.key !== "expert_details_complete" && f.key !== "signature_ready")) {
+    const fix = r.fixes[0] ?? r.fix;
+    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: w("check.fix") });
+  }
+
   return (
     <div className="av-page rp-page rp-page--narrow">
       <div className="rp-hero">
@@ -139,6 +150,8 @@ export function FinalCheck() {
       {!check && !wait.waiting && <Notice tone="mint"><p>{w("check.none")}</p></Notice>}
       {check && !check.current && <Notice tone="amber"><p>{w("check.out_of_date")}</p></Notice>}
       {check?.declaration_changed && <Notice tone="amber"><p>{w("check.declaration_changed")}</p></Notice>}
+
+      {signing && !ready && <SignBlocked caseId={caseId} unmet={unmet} />}
 
       {(failed.length > 0 || notRun.length > 0) && (
         <ul className="rp-fixes">
@@ -191,7 +204,7 @@ export function FinalCheck() {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel caseId={caseId} version={version} declarations={declarations} onDone={report.reload} />}
+      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 
@@ -234,9 +247,21 @@ function Contents({ caseId, result, items }: { caseId: string; result: Result; i
   return (
     <li aria-label={nameOf(result)}>
       <Callout title={nameOf(result)} icon={<AlertIcon />}>
-        <p>{w("check.contents_intro")}</p>
+        {items.some((entry) => entry.automatic && !entry.done) && (
+          <>
+            <p>{w("check.contents_missing")}</p>
+            <ul className="av-report-list">
+              {items.filter((entry) => entry.automatic && !entry.done).map((entry) => (
+                <li key={entry.key} className="av-report-item">
+                  <LinkButton variant="secondary" to={`/cases/${caseId}/report?item=${entry.section}`}>{w("check.contents_write", { part: entry.text ?? humanise(entry.key) })}</LinkButton>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {items.some((entry) => !entry.automatic) && <p>{w("check.contents_intro")}</p>}
         {error && <Notice tone="error"><p>{error}</p></Notice>}
-        {at && items.map((entry) => (
+        {at && items.filter((entry) => !entry.automatic).map((entry) => (
           <Checkbox key={entry.key} label={entry.text ?? humanise(entry.key)} checked={at.addressed.includes(entry.key)} onChange={(e) => toggle(entry.key, e.target.checked)} />
         ))}
       </Callout>
