@@ -253,7 +253,7 @@ suggested → confirmed / rejected (expert); confirmed ↔ rejected (expert, aud
 
 ## Point (`points.status`)
 
-suggested → accepted / dismissed (reason) by the expert; either can be changed back. If the underlying fact is rejected or changes version, the point becomes `stale` until reviewed.
+suggested → accepted / dismissed (reason) by the expert; either can be changed back. If the underlying fact is rejected or changes version, an accepted point becomes `stale` until reviewed; suggested and dismissed points keep their status, so `stale` always means it was accepted. A point is accepted only while its fact is checked (409 `not_checked`). Sending a checked fact to Points against (`points/from-fact`) accepts an existing suggested, dismissed or stale point.
 
 ## Relevant fact (`relevant_facts.status`)
 

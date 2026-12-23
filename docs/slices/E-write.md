@@ -85,7 +85,7 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - [x] Every autosave makes a version; restoring creates a new version, never edits an old one
 - [x] Two windows: the second save gets 412 and the keep-which prompt (S9)
 - [x] Only the named expert can write opinions (403 for co-experts, supervisors and assistants)
-- [x] Points and witness claims become `stale` when an underlying fact changes
+- [x] Accepted points and witness claims become `stale` when an underlying fact changes (suggested and dismissed points keep their status, migration 0513); a point is accepted only while its fact is checked; facts are locked while a point or citation is written
 - [x] Worker jobs build their services from the cell config without `configure()`: slice B's read log and flags, slice D's confirmed links, the overlay pack's guidance, party names and statement words through `core/contracts` (fix 2026-10-18)
 - [x] Re-running the regex lint replaces only regex warnings; AI warnings stay while their words are still in the sentence
 - [x] A citation whose `[n]` marker is gone gets 422 naming `[n]`; the screen drops orphaned references and stops retrying until the next change
