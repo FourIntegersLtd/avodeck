@@ -27,7 +27,8 @@ cases_router = router(prefix="/v1/cases", tags=["cases"])
 _COLUMNS = (
     "id, organisation_id, named_expert_id, jurisdiction, case_type, specialty, expert_role, label,"
     " party_role, instructing_party_type, court_track, due_date, subject_status, period_start, period_end, status,"
-    " on_hold, stage, version, created_at, updated_at"
+    " on_hold, stage, version, created_at, updated_at,"
+    " app.case_ever_served(id) as ever_served"
 )
 
 class Case(BaseModel):
@@ -50,6 +51,7 @@ class Case(BaseModel):
     on_hold: bool
     stage: str | None = None
     carry_on: CarryOn | None = None
+    ever_served: bool = False  # a report has been served on this case at some time
     created_at: datetime
     updated_at: datetime
     allowed_actions: list[str]

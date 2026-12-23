@@ -8,6 +8,7 @@ import { caseActions } from "../foundation/lib/slots";
 import { SessionContext } from "../foundation/lib/session";
 import { useTimeHeartbeat } from "../foundation/lib/timeHeartbeat";
 import { useResource } from "../foundation/lib/useResource";
+import { useFocusOn } from "../foundation/lib/focus";
 import { api, unwrap } from "../foundation/platform-client";
 import { CaseHeader, LinkButton, LoadError, Loading, Notice } from "../foundation/ui";
 import { WhereYouAre } from "./WhereYouAre";
@@ -50,6 +51,9 @@ export function CaseLayout() {
   useEffect(() => onCaseProgressChanged((id) => id === caseId && recount.current()), [caseId]);
   // Time is kept on every screen a pack step holds; the server decides what counts and which step it is.
   useTimeHeartbeat(caseId, found.data && screenKey && stepFor(found.data.pack, screenKey) ? screenKey : null);
+  // The issues screen has something to show only when focused review is on; asked only where its tab would be.
+  const stepScreenKeys = found.data?.pack.workflow_steps.find((s) => (s as { key: string }).key === stepFor(found.data.pack, screenKey)) as { screens?: string[] } | undefined;
+  const issuesOn = useFocusOn(stepScreenKeys?.screens?.includes("issues") ? caseId : undefined);
   const me = useContext(SessionContext)?.me;
   const person = me && (me.person.full_name || me.person.email);
   // While the case loads (or fails to) the bar still shows the logo and the avatar: it is the only bar.
@@ -86,6 +90,9 @@ export function CaseLayout() {
         steps={pack.workflow_steps as Array<{ key: string; screens?: string[] }>}
         current={stepFor(pack, screenKey)}
         screen={screenKey}
+        // `ever_served` is not in the generated client until regenerated.
+        served={(item as { ever_served?: boolean }).ever_served}
+        hidden={issuesOn || screenKey === "issues" ? [] : ["issues"]}
         title={
           <h1 className="av-case-bar__title">
             {homePath ? (

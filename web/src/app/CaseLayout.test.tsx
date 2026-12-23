@@ -209,7 +209,11 @@ describe.each([
   test("shows the current route's step screens, current one marked, others linked", async () => {
     for (const key of screens) registerScreen(key, ({ caseId }) => `/cases/${caseId}/s-${key}`);
     signedIn({ pack });
-    server.use(http.get(`/v1/cases/${CASE_A}`, () => json(theCase)));
+    server.use(
+      http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
+      // Every screen of the step has a tab only when each has something to show (U-059: Issues needs focused review).
+      http.get(`/v1/cases/${CASE_A}/focus-choice`, () => json({ available: true, case_choice: null, account_default: true, on: true })),
+    );
     const router = createMemoryRouter(
       [{ path: "/cases/:caseId", element: <CaseLayout />, children: screens.map((k) => ({ path: `s-${k}`, handle: { screen: k }, element: <p>{`Screen ${k}`}</p> })) }],
       { initialEntries: [`/cases/${CASE_A}/s-${screens[1]}`] },
