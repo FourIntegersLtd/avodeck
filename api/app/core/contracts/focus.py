@@ -215,6 +215,7 @@ class VersionSpotCheck(SpotCheckOutcome):
     version: int
     focus_version_id: uuid.UUID
     sample_size: int = SPOT_CHECK_OLD_SAMPLE_SIZE  # the rule it was drawn under; the pile itself may have been smaller
+    entry_ids: tuple[uuid.UUID, ...] = ()  # the entries drawn; some may be gone since, when pages are read again
     words_waiting: int = 0  # words added during it and not applied yet; applying them makes a new version
 
 
@@ -547,7 +548,7 @@ async def spot_check_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
     cur = await conn.execute(
         "select v.version, v.id, cardinality(c.entry_ids), count(*) filter (where a.value = 'relevant'),"
         " count(*) filter (where a.value = 'not_relevant'), coalesce(c.sample_size, %s),"
-        " case when c.words_applied_at is null then cardinality(c.words) else 0 end"
+        " case when c.words_applied_at is null then cardinality(c.words) else 0 end, c.entry_ids"
         " from app.focus_spot_checks c join app.focus_versions v on v.id = c.focus_version_id"
         " left join lateral jsonb_each_text(c.answers) a on true"
         " where c.case_id = %s group by c.id, v.id order by v.version",
@@ -563,8 +564,9 @@ async def spot_check_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
             not_relevant=not_relevant,
             sample_size=sample_size,
             words_waiting=waiting,
+            entry_ids=tuple(entry_ids),
         )
-        for version, version_id, drawn, relevant, not_relevant, sample_size, waiting in await cur.fetchall()
+        for version, version_id, drawn, relevant, not_relevant, sample_size, waiting, entry_ids in await cur.fetchall()
     ]
 
 
