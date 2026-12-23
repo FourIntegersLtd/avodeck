@@ -46,6 +46,7 @@ import {
 import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
 import { useWriteClips } from "./useWriteClips";
 import { w } from "./words";
+import { MARKER, readable, toShown, toStored } from "./citeText";
 
 type Workspace = Schemas["Workspace"];
 type OpinionOut = Schemas["OpinionOut"];
@@ -60,7 +61,6 @@ type Fields = {
   test: string;
 };
 type Status = "saved" | "unsaved" | "saving" | "failed" | "stopped";
-const MARKER = /\[\[cite:(\d+)\]\]/g;
 /** The page number in words the expert typed by hand ("page 1", "p. 12"): not a citation (U-062). */
 const typedPage = (words: string) =>
   new RegExp(`\\b(?:${w("opinion.typed_page_words").split(",").join("|")})\\.?\\s*(\\d+)`, "i").exec(words)?.[1];
@@ -126,11 +126,11 @@ function clipRefusal(err: ApiError): string {
 }
 
 /** The plain words for a citation the server refused (rule 2): which one, and what to do. */
-function refusal(err: ApiError): string {
+function refusal(err: ApiError, cited: (n: number) => string): string {
   const number = Number(err.extra.citation ?? err.extra.marker ?? 0);
   const reason = String(err.extra.reason ?? "");
-  if (reason === "unused_citation" || reason === "unknown_marker") return w("opinion.marker_refused", { number });
-  if (number > 0) return w("opinion.cite_refused", { number });
+  if (reason === "unused_citation" || reason === "unknown_marker") return w("opinion.marker_refused", { cited: cited(number) });
+  if (number > 0) return w("opinion.cite_refused", { cited: cited(number) });
   return w("opinion.cite_failed");
 }
 const AUTOSAVE_MS = 5000;
@@ -257,6 +257,18 @@ function Editor({
   const [done, setDone] = useState<string[]>([]);
   const unchecked = flags.data === true ? (space.suggested ?? []).filter((s) => !done.includes(s.fact_id)) : [];
 
+  // The page of each cited fact, from everything this screen has been told; what the box calls a citation.
+  const pages = useRef(new Map<string, number>());
+  for (const f of [...space.chips, ...space.unlinked, ...(space.suggested ?? [])]) pages.current.set(f.page_id, f.page_no).set(f.fact_id, f.page_no);
+  const labelOf = (refs: Citation[]) => (n: number) => {
+    const ref = refs[n - 1];
+    if (!ref) return undefined;
+    // A cited copy the screen was not told about (the fact has since moved) goes by the fact's page now.
+    const page = pages.current.get(ref.page_id) ?? pages.current.get(ref.fact_id);
+    return page === undefined ? w("opinion.cited_unknown", { number: n }) : w("opinion.cited_page", { page });
+  };
+  const citedAs = (n: number, refs: Citation[] = latest.current.refs) => labelOf(refs)(n) ?? `${n}`;
+
   const latest = useRef(fields);
   latest.current = fields;
   const version = useRef(draft?.version ?? space.opinion?.version ?? 0);
@@ -330,7 +342,7 @@ function Editor({
         setStatus("unsaved");
       } else if (err instanceof ApiError && err.status === 422) {
         stoppedAt.current = mark;
-        setMessage(refusal(err));
+        setMessage(refusal(err, (n) => citedAs(n, f.refs)));
         setStatus("stopped");
       } else if (err instanceof ApiError && err.status === 409 && err.code.startsWith("clip_")) {
         stoppedAt.current = mark;
@@ -389,13 +401,20 @@ function Editor({
     return () => clearTimeout(timer);
   }, [tick, save]);
 
-  const edit = (change: Partial<Fields>) => {
+  /** `typed` is what the box holds, when the change was made in the box. */
+  const edit = (change: Partial<Fields>, typed?: string) => {
     const next = { ...latest.current, ...change };
     if (change.body !== undefined || change.refs !== undefined) {
       const caret = change.body !== undefined ? prose.current?.getBodyCaret() ?? null : null;
       const tidy = prune(next.body, next.refs);
       // The words are renumbered under the caret: keep it where the expert was working, not at the end of the box.
-      if (caret !== null && tidy.body !== next.body) prose.current?.placeCaret(tidy.body, pruneOffset(next.body, next.refs, caret));
+      const box = toShown(tidy.body, labelOf(tidy.refs));
+      const was = typed ?? toShown(next.body, labelOf(next.refs));
+      if (caret !== null && box !== was) {
+        const before = toStored(was.slice(0, caret), labelOf(next.refs)).length;
+        const kept = tidy.body.slice(0, pruneOffset(next.body, next.refs, before));
+        prose.current?.placeCaret(box, toShown(kept, labelOf(tidy.refs)).length);
+      }
       next.body = tidy.body;
       next.refs = tidy.refs;
     }
@@ -419,7 +438,8 @@ function Editor({
     if (unsaved) await lintAgain();
   };
 
-  const insert = (chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "quote_verbatim" | "fact_version">) => {
+  const insert = (chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "page_no" | "quote_verbatim" | "fact_version">) => {
+    pages.current.set(chip.page_id, chip.page_no);
     const known = latest.current.refs.findIndex(
       (r) => r.fact_id === chip.fact_id,
     );
@@ -439,7 +459,7 @@ function Editor({
     if (prose.current) {
       // The text is in several boxes: the marker goes where the caret last was, in whichever box that is.
       latest.current = { ...latest.current, refs };
-      prose.current.insertAtCaret(marker);
+      prose.current.insertAtCaret(toShown(marker, labelOf(refs)));
       return;
     }
     edit({ body: latest.current.body + marker, refs }); // the text is not on screen yet: the marker goes at its end
@@ -450,7 +470,7 @@ function Editor({
     setDone((d) => [...d, from.fact_id]);
     setFinding(null);
     reload(); // the checked fact now has a chip, whether or not the save below works
-    insert({ fact_id: fact.id, page_id: from.page_id, quote_verbatim: fact.value ?? from.value, fact_version: fact.version });
+    insert({ fact_id: fact.id, page_id: from.page_id, page_no: from.page_no, quote_verbatim: fact.value ?? from.value, fact_version: fact.version });
     void save();
   };
 
@@ -476,9 +496,10 @@ function Editor({
       return;
     }
     setPageFilter(Number(page));
-    const body = latest.current.body;
+    const { body, refs } = latest.current;
     const end = Math.min(issue.sentence_end ?? body.length, body.length);
-    prose.current?.placeCaret(body, /[.!?]/.test(body[end - 1] ?? "") ? end - 1 : end);
+    const at = /[.!?]/.test(body[end - 1] ?? "") ? end - 1 : end;
+    prose.current?.placeCaret(toShown(body, labelOf(refs)), toShown(body.slice(0, at), labelOf(refs)).length);
     factsTitle.current?.focus();
     factsTitle.current?.scrollIntoView?.({ block: "center" });
   };
@@ -747,10 +768,10 @@ function Editor({
             <Notice tone="warning">
               {changedRefs.map((n) => (
                 <div key={n} className="av-stack">
-                  <p>{w("opinion.changed_since_cited", { number: n })}</p>
+                  <p>{w("opinion.changed_since_cited", { cited: citedAs(n) })}</p>
                   {chipFor(n) && (
                     <Button variant="secondary" onClick={() => recite(n)}>
-                      {w("opinion.recite", { number: n })}
+                      {w("opinion.recite", { cited: citedAs(n) })}
                     </Button>
                   )}
                 </div>
@@ -766,9 +787,9 @@ function Editor({
                   ref={prose}
                   sectionKey="opinion"
                   label={w("opinion.editor")}
-                  body={fields.body}
+                  body={toShown(fields.body, labelOf(fields.refs))}
                   clipRefs={fields.clips}
-                  onChange={(body, clips) => edit({ body, clips })}
+                  onChange={(box, clips) => edit({ body: toStored(box, labelOf(latest.current.refs)), clips }, box)}
                   clips={clipList.all}
                   loadImage={clipList.loadImage}
                   onOpenPage={(page) => void openPage(page)}
@@ -794,10 +815,7 @@ function Editor({
           <FlaggedCopy
             body={savedBody}
             issues={open}
-            page={(n) => {
-              const ref = (space.opinion?.citation_refs ?? latest.current.refs)[n - 1];
-              return space.chips.find((c) => c.fact_id === ref?.fact_id)?.page_no;
-            }}
+            label={labelOf(latest.current.refs)}
           />
 
           <div className="av-write-columns">
@@ -848,7 +866,7 @@ function Editor({
                     ISSUE_TYPES.has(issue.type)
                       ? (`opinion.issue.${issue.type}` as "opinion.issue.uncited_fact")
                       : "opinion.issue.other",
-                    { words: issue.words },
+                    { words: readable(issue.words, labelOf(fields.refs)) },
                   )}
                 </p>
                 {issue.type === "uncited_fact" && typedPage(issue.words) && <p>{w("opinion.typed_page")}</p>}
@@ -947,7 +965,7 @@ function Editor({
                       when: dateOf(v.saved_at, true),
                     })}
                   </p>
-                  <p className="av-write-excerpt">{hideClips(v.body)}</p>
+                  <p className="av-write-excerpt">{readable(hideClips(v.body), labelOf(v.citation_refs))}</p>
                   {v.version_no !== current && (
                     <Button
                       variant="secondary"
@@ -973,8 +991,8 @@ function Editor({
       )}
       {stale && (
         <StaleChoice
-          draft={latest.current.body}
-          saved={stale.saved?.body ?? null}
+          draft={readable(latest.current.body, labelOf(latest.current.refs))}
+          saved={stale.saved ? readable(stale.saved.body, labelOf(stale.saved.citation_refs)) : null}
           savedVersion={stale.saved?.version}
           onKeepMine={keepMine}
           onUseSaved={keepSaved}
@@ -1011,12 +1029,12 @@ const PASSED_WORDS: Record<string, "opinion.check_uncited_ok" | "opinion.check_l
 };
 
 /** The saved text read-only, with each sentence that has a check marked (citation markers shown as pages). */
-function FlaggedCopy({ body, issues, page }: { body: string; issues: Schemas["LintIssueOut"][]; page: (n: number) => number | undefined }) {
+function FlaggedCopy({ body, issues, label }: { body: string; issues: Schemas["LintIssueOut"][]; label: (n: number) => string | undefined }) {
   const spans = issues
     .filter((i) => i.sentence_start != null && i.sentence_end != null && i.sentence_end <= body.length)
     .map((i) => [i.sentence_start as number, i.sentence_end as number] as const)
     .sort((a, b) => a[0] - b[0]);
-  const plain = (text: string) => hideClips(text).replace(MARKER, (_, n: string) => (page(Number(n)) ? w("points.page", { page: page(Number(n))! }) : `[${n}]`));
+  const plain = (text: string) => readable(hideClips(text), label);
   if (spans.length === 0) {
     if (!body.includes("[[cite:")) return null;
     return (
