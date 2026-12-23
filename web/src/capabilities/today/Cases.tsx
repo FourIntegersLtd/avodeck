@@ -170,8 +170,10 @@ function Row({ card, pack, locale, started }: { card: CaseCard; pack: CasePack |
       <span className="av-cases-row__due">
         {card.due_date && (
           <>
-            <span>{formatDue(card.due_date, locale ?? pack?.locale)}</span>
-            <span className="av-muted">{card.due_date.slice(0, 4)}</span>
+            {/* A screen reader hears the date as one; on screen the year is its own line. */}
+            <span className="av-visually-hidden">{`${formatDue(card.due_date, locale ?? pack?.locale)} ${card.due_date.slice(0, 4)}`}</span>
+            <span aria-hidden="true">{formatDue(card.due_date, locale ?? pack?.locale)}</span>
+            <span className="av-muted" aria-hidden="true">{card.due_date.slice(0, 4)}</span>
           </>
         )}
       </span>
