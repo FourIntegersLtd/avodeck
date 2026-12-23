@@ -13,7 +13,7 @@ from fastapi import Depends, Request, Response
 from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
@@ -21,6 +21,9 @@ from app.core.contracts.today import CarryOn
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, router, stale
 from app.core.stage import furthest_steps, stage_and_carry_on
+
+# A label is trimmed first, so one made only of spaces is refused.
+CaseLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 cases_router = router(prefix="/v1/cases", tags=["cases"])
 
@@ -63,7 +66,7 @@ class CaseUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    label: str = Field(default="", min_length=1, max_length=200, validate_default=False)
+    label: CaseLabel = Field(default="", validate_default=False)
     due_date: date | None = None
     party_role: str | None = Field(default=None, max_length=100)
     instructing_party_type: str | None = Field(default=None, max_length=100)
@@ -83,7 +86,7 @@ class CaseCreate(BaseModel):
     case_type: str = Field(max_length=100)
     specialty: str = Field(max_length=100)
     expert_role: str | None = Field(default=None, max_length=100)
-    label: str = Field(min_length=1, max_length=200)
+    label: CaseLabel
     party_role: str | None = Field(default=None, max_length=100)
     instructing_party_type: str | None = Field(default=None, max_length=100)
     court_track: str | None = Field(default=None, max_length=100)
