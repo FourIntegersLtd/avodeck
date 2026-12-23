@@ -26,3 +26,17 @@ test("11 nothing in the chart's entry panel overlaps at 890 wide", async ({ page
   });
   expect(overlaps).toEqual([]);
 });
+
+// U-038: the list shows an entry's words whole; a long entry wraps and is never cut with "…".
+test("11 a long entry in the list is not cut short", async ({ page }) => {
+  await page.setViewportSize({ width: 890, height: 699 });
+  await stubUnderstand(page, PACKS[0]!);
+  await page.goto(`/cases/${CASE_A}/timeline`);
+  const quote = page.getByTestId("timeline-chronology").locator(".av-list-row__quote").first();
+  await expect(quote).toBeVisible();
+  const hidden = await quote.evaluate((el) => {
+    el.textContent = "words ".repeat(80);
+    return el.scrollWidth - el.clientWidth;
+  });
+  expect(hidden).toBeLessThanOrEqual(1);
+});
