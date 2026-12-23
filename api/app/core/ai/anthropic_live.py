@@ -42,7 +42,7 @@ from app.core.ai.bedrock import (
 from app.core.ai.bedrock_live import TOOL_NAME
 from app.core.ai.cell import check_endpoint, check_model
 from app.core.ai.prompt import context_block, document_block, system_text
-from app.core.ai.strict import from_flat, strict_schema
+from app.core.ai.strict import from_flat, strict_limits, strict_schema
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -127,7 +127,12 @@ class LiveAnthropic:
         started = time.monotonic()
         key = _schema_key(request)
         strict = key not in self._not_strict
-        flat = self.settings.strict_flat_nulls
+        # Only where it is needed: a schema already within the limits keeps the API's own nulls.
+        flat = (
+            strict
+            and self.settings.strict_flat_nulls
+            and not strict_limits(strict_schema(request.schema)).within_limits
+        )
         params = _params(request, strict=strict, flat_nulls=flat)
         failure: ModelCallFailure | None = None
         if not strict:

@@ -23,10 +23,11 @@ against it afterwards: that is the backstop for lengths and ranges) in which
   instead, as the root must stay an object; the kit's check afterwards covers them.
 
 Anthropic also limits strict schemas (20 strict tools, 24 optional properties, 16 union-typed properties, grammar
-size). A schema over a limit is refused with a 400; `LiveAnthropic` then sends it once without strict.
+size; only one tool is ever sent here). A schema over a limit is refused with a 400; `LiveAnthropic` then sends it once without strict.
 Bedrock's Converse `toolSpec` has no strict flag, so Bedrock requests are not changed.
 
-`flat_nulls` (cell setting `AI_STRICT_FLAT_NULLS`, off by default) keeps a schema under the union limit: a
+`flat_nulls` (cell setting `AI_STRICT_FLAT_NULLS`, off by default; used only for a schema over the limits) keeps
+it under the union limit: a
 property that may be left out or null is instead required with one plain type, and the empty string means
 "not given"; each such property carries a description saying so. No page's value is taken for absence:
 
@@ -77,7 +78,6 @@ _LISTS = ("anyOf", "allOf", "oneOf", "prefixItems")
 # The published limits on the strict schemas of one request
 # (https://platform.claude.com/docs/en/build-with-claude/structured-outputs, "Schema complexity limits").
 # The grammar's size has a limit too, but no published number, so it cannot be counted here.
-MAX_STRICT_TOOLS = 20
 MAX_OPTIONAL_PARAMETERS = 24
 MAX_UNION_PARAMETERS = 16  # parameters using `anyOf` or a list of types (a nullable type is one)
 
