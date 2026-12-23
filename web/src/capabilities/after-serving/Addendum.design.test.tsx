@@ -23,12 +23,13 @@ test("a saved change shows what the report said struck through, the view now and
   expect(await axeViolations(container)).toEqual([]);
 });
 
-test("the kind of change is a group of two option cards, each with its own hint", async () => {
+test("the kind of change is a group of two choice pills, with the chosen one explained", async () => {
   serve("launch");
-  renderAt(url);
+  const { user } = renderAt(url);
   const group = await screen.findByRole("radiogroup", { name: "What kind of change is it?" });
   expect(within(group).getAllByRole("radio")).toHaveLength(2);
-  expect(within(group).getByText("A fact or detail was wrong")).toBeInTheDocument();
+  await user.click(within(group).getByRole("radio", { name: "A correction" }));
+  expect(screen.getByText("A fact or detail was wrong")).toBeInTheDocument();
 });
 
 test("the served report waits behind a closed disclosure, the checked panel and summary sit in the side column", async () => {

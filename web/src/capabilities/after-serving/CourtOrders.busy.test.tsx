@@ -1,5 +1,5 @@
 // S29: every action shows it is working and ignores a second click while it runs.
-import { screen, within } from "@testing-library/react";
+import { screen, within, waitFor } from "@testing-library/react";
 import { test } from "vitest";
 import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
@@ -17,7 +17,14 @@ test("putting the case on hold goes busy and sends once", async () => {
   server.use(http.post("/v1/cases/:caseId/hold", async () => (await h.enter(), json({} as never))));
   const { user } = renderAt(url);
   try {
-    await expectBusyOnce(user, await byName(M["after_serving.hold.put"]!), h);
+    const button = await byName(M["after_serving.hold.put"]!);
+    await user.click(button);
+    const ask = await screen.findByRole("dialog", { name: M["after_serving.hold.put"]! });
+    await user.click(within(ask).getByRole("button", { name: M["after_serving.hold.put"]! }));
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(h.count()).toBe(1);
   } finally { h.release(); }
 });
 

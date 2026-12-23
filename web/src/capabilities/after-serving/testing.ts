@@ -128,6 +128,7 @@ export function serve(run: PackRun, opts: {
     http.get("/v1/cases/:caseId/new-since-served", () => json(serverNew(opts.pages ?? []) as never)),
     http.get("/v1/cases/:caseId/opposing-reports/:doc", () =>
       opts.opposing ? json(serverReport(opts.opposing) as never) : HttpResponse.json({ error: { code: "not_found", message: "x" } }, { status: 404 })),
+    http.get("/v1/cases/:caseId/bundle/summary", () => json({ documents: [{ id: DOC, filename: "their-questions.pdf" }] } as never)),
     http.get("/v1/cases/:caseId/report-changes", () => json({ changes: opts.changes ?? [], supplementary: opts.supplementary ?? null } as never)),
   );
   return { sent, record };
