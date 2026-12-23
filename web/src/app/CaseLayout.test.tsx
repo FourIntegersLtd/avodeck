@@ -227,3 +227,23 @@ describe.each([
     expect(links[0]).toHaveAttribute("href", `/cases/${CASE_A}/s-${screens[0]}`);
   });
 });
+
+test.each([
+  { on: false, links: 0 },
+  { on: true, links: 1 },
+])("the Issues tab shows only when there are issues to show (on: $on)", async ({ on, links }) => {
+  for (const key of ["new_case", "issues", "conflicts"]) registerScreen(key, ({ caseId }) => `/cases/${caseId}/${key}`);
+  signedIn({ pack: launchPack });
+  let asked = false;
+  server.use(
+    http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
+    http.get(`/v1/cases/${CASE_A}/focus-choice`, () => {
+      asked = true;
+      return json({ available: true, case_choice: null, account_default: on, on });
+    }),
+  );
+  renderCase(`/cases/${CASE_A}/probe`, "new_case");
+  const row = await screen.findByRole("navigation", { name: "Screens in this step" });
+  await waitFor(() => expect(asked).toBe(true));
+  await waitFor(() => expect(within(row).queryAllByRole("link", { name: /Issues/ })).toHaveLength(links));
+});

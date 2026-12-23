@@ -115,3 +115,28 @@ describe.each([
     expect(screen.queryByRole("navigation", { name: "Screens in this step" })).toBeNull();
   });
 });
+
+const COURT = [{ key: "court", screens: ["after_serving", "court_orders", "written_questions", "close"] }];
+const court = (props: { served?: boolean; hidden?: string[] }, steps = COURT) => {
+  for (const key of steps[0]!.screens) registerScreen(key, ({ caseId }) => `/cases/${caseId}/${key}`);
+  renderUi(
+    <MemoryRouter>
+      <CaseHeader bar caseId="c1" steps={steps} current={steps[0]!.key} {...props} />
+    </MemoryRouter>,
+  );
+  const row = screen.queryByRole("navigation", { name: "Screens in this step" });
+  return row ? within(row).getAllByRole("link").map((a) => a.getAttribute("href")) : [];
+};
+
+test("until a report is served the court step shows only its landing screen and close", () => {
+  expect(court({ served: false })).toEqual(["/cases/c1/after_serving", "/cases/c1/close"]);
+});
+
+test("once served the court step shows all its screens", () => {
+  expect(court({ served: true })).toHaveLength(4);
+});
+
+test("a screen with nothing to show has no tab", () => {
+  const steps = [{ key: "prepare", screens: ["new_case", "issues", "conflicts"] }];
+  expect(court({ hidden: ["issues"] }, steps)).toEqual(["/cases/c1/new_case", "/cases/c1/conflicts"]);
+});
