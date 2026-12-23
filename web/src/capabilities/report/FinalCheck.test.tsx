@@ -275,3 +275,36 @@ test("ticking court parts quickly keeps every tick and shows no error (N-043)", 
   await act(() => delay(200));
   expect(card.textContent).not.toMatch(/went wrong/i);
 });
+
+test("Check my report on Your report runs the check, not only opens the screen (N-024)", async () => {
+  serve("launch", { check: null });
+  let asked: string | null = null;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", ({ request }) => ((asked = new URL(request.url).search), json({ job_id: "j" }, 202))));
+  const { user } = renderAt(`/cases/${CASE_A}/report`);
+  await user.click(await screen.findByRole("link", { name: M["report.report.final_check"]! }));
+  await waitFor(() => expect(asked).toBe("?build=true"));
+  expect(await screen.findByText(M["report.check.running"]!)).toBeInTheDocument();
+});
+
+test("an out-of-date result is run again without asking (N-024)", async () => {
+  serve("launch", { check: finalCheck({ current: false }) });
+  let runs = 0;
+  server.use(http.post("/v1/cases/:caseId/report/final-check", () => ((runs += 1), json({ job_id: "j" }, 202))));
+  renderAt(url);
+  expect(await screen.findByText(M["report.check.running"]!)).toBeInTheDocument();
+  expect(runs).toBe(1);
+});
+
+test("a failed or unchecked card does not claim the thing is done (N-024)", async () => {
+  serve("launch", { check: finalCheck({ passed: false, results: [
+    checkResult({ key: "all_pages_read", outcome: "failed", count: 1, text: "Every page read by you" }),
+    checkResult({ key: "age_consistent", outcome: "not_run", code: "no_date_of_birth", text: "Ages agree with the date of birth" }),
+  ] }) });
+  renderAt(url);
+  const failed = await screen.findByRole("listitem", { name: "Every page read by you" });
+  expect(failed.textContent).toContain("Still to fix: Every page read by you");
+  const unchecked = screen.getByRole("listitem", { name: "Ages agree with the date of birth" });
+  expect(unchecked.textContent).toContain("Not checked: Ages agree with the date of birth");
+  // A-14: this one never resolves by itself, so it says what to do.
+  expect(within(unchecked).getByText(/check any age in your report yourself/i)).toBeInTheDocument();
+});

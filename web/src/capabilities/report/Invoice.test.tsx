@@ -327,3 +327,15 @@ test("one figure for the estimate; splitting by step is behind its own link", as
   await user.click(screen.getByRole("button", { name: M["report.invoice.estimate_save"]! }));
   await waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "POST", body: { estimates: [{ stage: "whole_case", hours: "20" }] } }));
 });
+
+test("the currency list is short, with the rest behind Another currency (N-034)", async () => {
+  serve("launch", { profile: null });
+  const { user } = renderAt(url);
+  const select = (await screen.findByLabelText(M["report.invoice.billing_currency"]!)) as HTMLSelectElement;
+  await waitFor(() => expect(select).toHaveValue(casePack("launch").currency));
+  expect(select.options.length).toBeLessThanOrEqual(4);
+  await user.selectOptions(select, "Another currency");
+  expect(select.options.length).toBeGreaterThan(100);
+  await user.selectOptions(select, "EUR");
+  expect(select).toHaveValue("EUR");
+});
