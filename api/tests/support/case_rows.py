@@ -257,6 +257,12 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " where case_id = %s",
         (w.case, w.case),
     )
+    admin.execute(  # the AI read of the entry: no link seen
+        "insert into app.focus_ai_reads (entry_id, case_id, focus_version_id, status, grade, model_id, prompt_version,"
+        " batch_id, job_id) select e.id, %s, v.id, 'read', 'none', 'zz', '1', gen_random_uuid(), gen_random_uuid()"
+        " from app.record_entries e, app.focus_versions v where e.page_id = %s and v.case_id = %s",
+        (w.case, page, w.case),
+    )
     admin.execute(  # a spot check drawn from that pile, answered by nobody yet
         "insert into app.focus_spot_checks (case_id, focus_version_id, seed, entry_ids, created_by)"
         " select %s, v.id, 1, array[e.id], %s from app.record_entries e, app.focus_versions v"
@@ -317,6 +323,7 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "record_entries": 1,
         "entry_embeddings": 1,
         "entry_focus_scores": 1,
+        "focus_ai_reads": 1,
         "entry_focus_raises": 1,
         "focus_route_runs": 1,
         "focus_spot_checks": 1,

@@ -20,7 +20,7 @@ import pytest
 from app.core.packs import PackLibrary
 from app.evals import focus_routes, focus_vectors
 from app.evals.focus_routes import Bundle, NotRun
-from app.features.pipeline import focus
+from app.features.pipeline import focus, focus_read
 from tests.support.packs import FIXTURE_ROOT, REPO
 
 TWIN = REPO / "api" / "tests" / "fixtures" / "focus" / "zz_alpha_topic.json"
@@ -216,3 +216,40 @@ def test_vectors_survive_storage_and_a_changed_text_has_none(tmp_path: Path) -> 
     assert kept is not None and asked is not None
     assert focus.cosine(kept, unit) > 0.999 and focus.cosine(asked, unit) > 0.999
     assert stored.passage("zz two") is None and stored.passage("zz ask") is None
+
+
+# Recorded answers of the AI read ---------------------------------------------------------------------------
+
+
+def recorded_answers(folder: Path, prompt_version: str, *word_ids: str) -> None:
+    """Made by hand for this test: the answer about two rows of the twin."""
+    (folder / "ai_read").mkdir()
+    entries = [
+        {"entry": "e1", "grade": "clear", "reason": "zz_visit", "word_ids": list(word_ids)},
+        {"entry": "e2", "grade": "none", "reason": None, "word_ids": []},
+    ]
+    batches = [{"rows": ["zza-p07", "zza-p09"], "answer": {"entries": entries}}]
+    (folder / "ai_read" / "zz_alpha_topic.json").write_text(
+        json.dumps({"model_id": "zz", "prompt_version": prompt_version, "batches": batches})
+    )
+
+
+def test_the_ai_read_runs_only_from_recorded_answers(twin: Bundle, tmp_path: Path) -> None:
+    waiting = focus_routes.report(twin).routes["ai_read"]
+    assert (waiting.state, waiting.reason) == ("not run", "no recorded answers")
+    recorded_answers(tmp_path, focus_read.PROMPT_VERSION, "w1")
+    sort = focus_routes.sort(replace(twin, folder=tmp_path))
+    assert sort.raised("ai_read") == {"zza-p07"}
+    assert set(sort.outcomes["ai_read"].inputs or {}) == {"zza-p07", "zza-p09"}, "the other rows are not covered"
+
+
+def test_a_recorded_answer_goes_through_the_products_own_checks(twin: Bundle, tmp_path: Path) -> None:
+    recorded_answers(tmp_path, focus_read.PROMPT_VERSION, "w999")
+    sort = focus_routes.sort(replace(twin, folder=tmp_path))
+    assert set(sort.outcomes["ai_read"].inputs or {}) == {"zza-p09"}
+
+
+def test_answers_recorded_with_another_prompt_are_not_used(twin: Bundle, tmp_path: Path) -> None:
+    recorded_answers(tmp_path, "an older prompt", "w1")
+    outcome = focus_routes.sort(replace(twin, folder=tmp_path)).outcomes["ai_read"]
+    assert (outcome.state, outcome.reason) == ("not run", "the recorded answers are for another prompt")
