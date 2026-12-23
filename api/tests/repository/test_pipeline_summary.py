@@ -17,6 +17,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.features.pipeline import repo
 from tests.support.db import ClientFor
 from tests.support.seed import Seed
 
@@ -102,6 +103,13 @@ def world(seed: Seed, admin: psycopg.Connection) -> dict[str, Any]:
     }
 
 
+async def test_each_source_names_its_first_page(world: dict[str, Any], admin_dsn: str) -> None:
+    """A-06: each source's stack opens the reader at its first page that is not set aside."""
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        got = await repo.source_counts(conn, world["case"])
+    assert got == [("alpha", 3, 1), ("beta", 2, 4), (None, 1, 3)]
+
+
 async def test_the_summary_counts_pages_by_source_copies_unreadable_gaps_and_missing(
     world: dict[str, Any], client_for: ClientFor
 ) -> None:
@@ -112,10 +120,10 @@ async def test_the_summary_counts_pages_by_source_copies_unreadable_gaps_and_mis
     body = got.json()
     assert body["pages"] == 6
     assert body["by_source"] == [
-        {"source_type": "alpha", "pages": 3},
-        {"source_type": "beta", "pages": 2},
-        {"source_type": None, "pages": 1},
-    ]
+        {"source_type": "alpha", "pages": 3, "first_page_no": 1},
+        {"source_type": "beta", "pages": 2, "first_page_no": 4},
+        {"source_type": None, "pages": 1, "first_page_no": 3},
+    ]  # first_page_no: the page each source's stack opens the reader at (A-06)
     assert body["duplicates"] == 1
     assert body["unreadable"] == 1
     assert body["gaps"] == 2

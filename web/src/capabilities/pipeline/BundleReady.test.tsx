@@ -344,6 +344,24 @@ describe.each([
     expect(stack).toHaveTextContent("1 page");
   });
 
+  test("each stack opens the reader at its first page", async () => {
+    const key = (sources[0] as { key: string }).key;
+    const by_source = [
+      { source_type: key, pages: 1200, first_page_no: 4 },
+      { source_type: null, pages: 1, first_page_no: 1 },
+    ] as Schemas["BundleSummary"]["by_source"];
+    mock(pack, { summary: { by_source } });
+    const { container, user } = renderAt(PATH);
+    const stack = await screen.findByRole("group", { name: "Where the pages came from" });
+    expect(screen.getByText("Choose a source to open its first page.")).toBeVisible();
+    expect(within(stack).getByRole("link", { name: /1 page.*Open at page 1$/ })).toHaveAttribute("href", `/cases/${CASE_ID}/read/1`);
+    const first = within(stack).getByRole("link", { name: /1,200 pages.*Open at page 4$/ });
+    expect(first).toHaveAttribute("href", `/cases/${CASE_ID}/read/4`);
+    expect(await axeViolations(container)).toEqual([]);
+    await user.click(first);
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Where the pages came from" })).toBeNull());
+  });
+
   test("Start reading is the one main action", async () => {
     mock(pack);
     renderAt(PATH);
