@@ -346,7 +346,7 @@
   .rd-section__switch { display: none; }
 }
 
-/* Screen 9c, Reading by what matters (decision 0039) */
+/* Screen 9c, the reading order (decisions 0039 and 0048) */
 .rd-piles { max-width: 860px; margin: 0 auto; padding: 24px 16px; font-size: 17px; }
 .rd-piles__bar { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .rd-piles__bar h1 { margin: 0; flex: 1 1 260px; }
@@ -363,7 +363,19 @@
 .rd-pile-entry__read { display: inline-flex; align-items: center; min-height: 52px; color: var(--green); font-weight: 700; }
 .rd-chips { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .rd-chip { background: var(--mint); color: var(--forest); border-radius: 14px; padding: 4px 12px; font-weight: 700; }
-.rd-spot { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); }
+.rd-pile-entry__core { margin: 8px 0 0; font-weight: 700; color: var(--forest); }
+.rd-pile-entry__why { margin-top: 8px; }
+.rd-pile-entry__why ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rd-pile-entry__why p { margin: 4px 0 0; color: var(--slate); }
+.rd-part { margin-bottom: 32px; }
+.rd-part h2 { margin: 0 0 8px; }
+.rd-part > p { margin: 0 0 12px; }
+.rd-part--full .rd-pile-entry { border-left: 6px solid var(--green); }
+.rd-spot { margin-bottom: 32px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.rd-spot__progress { font-weight: 700; }
+.rd-spot__words { margin: 16px 0; display: grid; gap: 12px; justify-items: start; }
+.rd-spot__words h3, .rd-spot__words p, .rd-spot__words ul { margin: 0; }
+.rd-spot__parts { display: flex; flex-wrap: wrap; gap: 12px; }
 .rd-spot__add { margin: 16px 0; display: grid; gap: 8px; justify-items: start; }
 .rd-spot__label { display: grid; gap: 4px; font-weight: 700; }
 .rd-spot__input { min-height: 52px; font-size: 17px; padding: 0 12px; min-width: min(100%, 320px); }

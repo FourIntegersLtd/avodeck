@@ -1,18 +1,19 @@
-// Screen 9c, Reading by what matters (decision 0039, when focused review is on for the case): the entries in groups by how well they match
-// the words the expert chose, a way into each entry's page (where "I've read this" is, after the page was opened), and
-// the spot check of the "not matched" group. The server sorts and records everything (which group, what was read, the
-// draw and its answers); nothing is hidden and page order is one tap away. The answers carry ids and page numbers,
-// never the words of a page, and the address carries term ids, never the expert's own words (rule 6).
+// Screen 9c, the reading order (decisions 0039 and 0048, when focused review is on for the case): the entries in groups,
+// in each one first those to read in full, then those a search raised, then the rest; a way into each entry's page
+// (where "I've read this" is, after the page was opened); and the spot check of the entries with no link found. The
+// server sorts and records everything (which group, why, what was read, the draw and its answers); nothing is hidden and
+// page order is one tap away. Until a page is read only the names of the searches are shown (rule 3). The answers carry
+// ids and page numbers, never the words of a page, and the address carries term ids, never the expert's words (rule 6).
 import { useEffect, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
-import { humanise } from "../../foundation/i18n";
+import { humanise, t } from "../../foundation/i18n";
 import { formatDay } from "../../foundation/i18n/dates";
 import { useResource } from "../../foundation/lib/useResource";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useFocusChoice } from "../../foundation/lib/focus";
-import { api, unwrap, type Schemas } from "../../foundation/platform-client";
+import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { count } from "./data";
 import { w, type WordKey } from "./words";
@@ -26,16 +27,56 @@ type PileKey = (typeof PILES)[number];
 
 const isPile = (v: string | null): v is PileKey => PILES.includes(v as PileKey);
 
+const LIST_LIMIT = 500; // the most the server gives at once, so the entries to read in full are together
+const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
+
 /** The address of an entry's page: the entry (so the page reads it), the matched word ids and the ids of the terms that
- * found them. The page names the terms itself from the expert's list: no word of theirs goes in the address. */
-export function pageLink(caseId: string, entry: { id: string; first_page: number; matched?: Entry["matched"] }): string {
+ * found them. The page names the terms itself from the expert's list: no word of theirs goes in the address. An entry
+ * none of their words found carries the words another search pointed at (sent only once the page was read). */
+export function pageLink(caseId: string, entry: { id: string; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] }): string {
   const query = new URLSearchParams({ entry: entry.id });
   const matched = entry.matched ?? [];
-  const ids = matched.flatMap((m) => m.word_ids);
-  if (ids.length) query.set("match", ids.join(","));
+  const ids = (matched.length ? matched : (entry.raises ?? [])).flatMap((m) => m.word_ids);
+  if (ids.length) query.set("match", [...new Set(ids)].join(","));
   const termIds = [...new Set(matched.map((m) => m.term_id))];
   if (termIds.length) query.set("term_id", termIds.join(","));
   return `/cases/${caseId}/read/${entry.first_page}?${query.toString()}`;
+}
+
+const reasonLabel = (key: string) => t(`focus.reason.${key}`, {}, humanise(key));
+
+/** One reason in plain words: the search, then the expert's word or the reason's name, then how it was mentioned. */
+function raiseText(raise: Entry["raises"][number], terms: Pile["terms"]): string {
+  const search = w(`piles.route_${raise.route}`);
+  const term = terms.find((x) => x.id === raise.term_id)?.term;
+  const detail = term ? w("piles.why_term", { term }) : raise.reason_key ? reasonLabel(raise.reason_key) : null;
+  const why = detail ? w("piles.why_detail", { search, detail }) : search;
+  return raise.mention ? w("piles.why_mention", { why, mention: w(`piles.mention_${raise.mention}`) }) : why;
+}
+
+/** Why the entry is here. Until its page is read (`locked`) only the searches are named, whatever else was sent. */
+function Why({ entry, terms }: { entry: Entry; terms: Pile["terms"] }) {
+  const lines = !entry.locked && entry.raises.length > 0 ? entry.raises.map((r) => raiseText(r, terms)) : entry.routes.map((r) => w(`piles.route_${r}`));
+  if (lines.length === 0) return null;
+  return (
+    <div className="rd-pile-entry__why">
+      <ul aria-label={w("piles.why")}>
+        {[...new Set(lines)].map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      {entry.locked && <p>{w("piles.why_locked")}</p>}
+    </div>
+  );
+}
+
+function EntryHead({ kind, date, locale }: { kind: string; date: string | null; locale: string | null | undefined }) {
+  return (
+    <div className="rd-pile-entry__head">
+      <span className="rd-pile-entry__kind">{humanise(kind)}</span>
+      {date && <span className="rd-pile-entry__date">{formatDay(date, locale)}</span>}
+    </div>
+  );
 }
 
 function EntryRow({
@@ -49,14 +90,12 @@ function EntryRow({
   terms: Pile["terms"];
   locale: string | null | undefined;
 }) {
-  const names = [...new Set(entry.matched.map((m) => terms.find((t) => t.id === m.term_id)?.term).filter((n): n is string => !!n))];
+  const names = [...new Set(entry.matched.map((m) => terms.find((x) => x.id === m.term_id)?.term).filter((n): n is string => !!n))];
   return (
     <li>
       <article className="rd-pile-entry" aria-label={w("piles.entry_label", { page: entry.first_page })}>
-        <div className="rd-pile-entry__head">
-          <span className="rd-pile-entry__kind">{humanise(entry.kind)}</span>
-          {entry.event_date && <span className="rd-pile-entry__date">{formatDay(entry.event_date, locale)}</span>}
-        </div>
+        <EntryHead kind={entry.kind} date={entry.event_date} locale={locale} />
+        {entry.core && entry.core_reason && <p className="rd-pile-entry__core">{w(`piles.core_${entry.core_reason}`)}</p>}
         {names.length > 0 && (
           <ul className="rd-chips">
             {names.map((n) => (
@@ -66,6 +105,7 @@ function EntryRow({
             ))}
           </ul>
         )}
+        <Why entry={entry} terms={terms} />
         <div className="rd-pile-entry__actions">
           <LinkButton variant="secondary" to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
@@ -77,77 +117,178 @@ function EntryRow({
   );
 }
 
-function SpotCheck({ caseId, locale, onChanged, canAnswer }: { caseId: string; locale: string | null | undefined; onChanged: number; canAnswer: boolean }) {
-  const path = { params: { path: { case_id: caseId } } };
-  const spot = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/spot-check", path)), [caseId, onChanged]);
+/** The entries as the server marked them: to read in full, raised by a search, and the rest, each in the order sent. */
+function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined }) {
+  const parts = [
+    { key: "full", entries: entries.filter((e) => e.core) },
+    { key: "raised", entries: entries.filter((e) => !e.core && e.routes.length > 0) },
+    { key: "rest", entries: entries.filter((e) => !e.core && e.routes.length === 0) },
+  ] as const;
+  return parts
+    .filter((p) => p.entries.length > 0)
+    .map((p) => (
+      <section key={p.key} className={`rd-part rd-part--${p.key}`} aria-labelledby={`rd-part-${p.key}`}>
+        <h2 id={`rd-part-${p.key}`}>{w(`piles.part_${p.key}`)}</h2>
+        {p.key === "full" && <p>{w("piles.part_full_lead")}</p>}
+        <ul className="rd-pile-list">
+          {p.entries.map((e) => (
+            <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
+          ))}
+        </ul>
+      </section>
+    ));
+}
+
+type Message = { tone: "error" | "success"; text: string };
+
+function SpotCheck({
+  caseId,
+  locale,
+  changed,
+  canAnswer,
+  onApplied,
+}: {
+  caseId: string;
+  locale: string | null | undefined;
+  changed: number;
+  canAnswer: boolean;
+  onApplied: () => void;
+}) {
+  const [params] = useSearchParams();
+  const asked = params.get("from") ?? "";
+  const cursor = /^\d{1,6}$/.test(asked) ? Number(asked) : 0;
+  const path = { case_id: caseId };
+  const query = { cursor, limit: SPOT_LIMIT };
+  const spot = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/spot-check", { params: { path, query } })), [caseId, changed, cursor]);
   const [mine, setMine] = useState<Spot | null>(null);
   const [offer, setOffer] = useState(false);
   const [word, setWord] = useState("");
-  const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [pending, setPending] = useState(false); // one answer at a time: a second tap while one is saving does nothing
-  useEffect(() => setMine(null), [onChanged]);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [pending, setPending] = useState(false); // one step at a time: a second tap while one is saving does nothing
+  useEffect(() => setMine(null), [changed, cursor]);
   const view = mine ?? spot.data;
   if (!view) return spot.error ? <LoadError onRetry={spot.reload} /> : <Loading inline />;
 
-  async function draw() {
-    setProblem(null);
-    try {
-      setMine(await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check", path)));
-    } catch (error) {
-      setProblem(errorMessage(error));
-    }
-  }
-  async function answer(entry: Schemas["SpotEntry"], value: "relevant" | "not_relevant") {
+  /** Runs one step. A refusal is said in plain words; when something changed meanwhile the latest is loaded. */
+  async function run(step: () => Promise<void>, own: Record<string, string>) {
     if (pending) return;
     setPending(true);
-    setProblem(null);
+    setMessage(null);
     try {
-      const out = await unwrap(
-        api.PUT("/v1/cases/{case_id}/focus/spot-check/answers/{entry_id}", { params: { path: { case_id: caseId, entry_id: entry.id } }, body: { answer: value } }),
-      );
-      setMine(out);
-      if (out.offer_add_word) setOffer(true);
+      await step();
     } catch (error) {
-      setProblem(errorMessage(error, { not_read: "reader.piles.spot_read_first" }));
+      setMessage({ tone: "error", text: errorMessage(error, { conflict: "reader.piles.changed", ...own }) });
+      if (error instanceof ApiError && error.code === "conflict") {
+        setMine(null);
+        spot.reload();
+      }
     } finally {
       setPending(false);
     }
   }
-  async function add() {
-    const term = word.trim();
-    if (!term) return;
-    setMessage(null);
-    try {
-      await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/add-word", { params: { path: { case_id: caseId } }, body: { term } }));
-      setMessage({ tone: "success", text: w("piles.add_done") });
-      setWord("");
-      setOffer(false);
-    } catch (error) {
-      setMessage({ tone: "error", text: errorMessage(error, { not_available: "reader.piles.add_unavailable" }) });
-    }
-  }
+  const draw = () =>
+    run(async () => setMine(await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check", { params: { path, query } }))), {
+      not_ready: "reader.piles.spot_not_ready",
+    });
+  const answer = (entry: Schemas["SpotEntry"], value: "relevant" | "not_relevant") =>
+    run(
+      async () => {
+        const out = await unwrap(
+          api.PUT("/v1/cases/{case_id}/focus/spot-check/answers/{entry_id}", { params: { path: { ...path, entry_id: entry.id }, query }, body: { answer: value } }),
+        );
+        setMine(out);
+        if (out.offer_add_word) setOffer(true);
+      },
+      { not_read: "reader.piles.spot_read_first" },
+    );
+  const add = (current: Spot) =>
+    run(
+      async () => {
+        const out = await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/add-word", { params: { path }, body: { term: word.trim() } }));
+        setMine({ ...current, waiting_words: out.waiting_words });
+        setMessage({ tone: "success", text: w("piles.add_done") });
+        setWord("");
+      },
+      { not_available: "reader.piles.add_unavailable", invalid: "reader.piles.add_invalid" },
+    );
+  const applyWords = () =>
+    run(
+      async () => {
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/apply-words", { params: { path } }));
+        setOffer(false);
+        setMessage({ tone: "success", text: w("piles.use_done") });
+        onApplied();
+      },
+      { not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", not_available: "reader.piles.use_unavailable" },
+    );
 
+  const words = view.waiting_words;
+  const part = (from: number) => `/cases/${caseId}/read/piles?pile=none${from > 0 ? `&from=${from}` : ""}`;
   return (
     <section className="rd-spot" aria-labelledby="rd-spot-heading">
       <h2 id="rd-spot-heading">{w("piles.spot_heading")}</h2>
       <p>{w("piles.spot_lead")}</p>
-      {problem && <Notice tone="error">{problem}</Notice>}
-      {!view.drawn ? (
-        canAnswer && (
-          <Button variant="secondary" onClick={draw}>
-            {w("piles.spot_show")}
+      {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      {!view.drawn && canAnswer && (
+        <Button disabled={pending} onClick={draw}>
+          {w("piles.spot_show")}
+        </Button>
+      )}
+      {view.drawn && (
+        <>
+          <p className="rd-spot__progress">
+            {view.drawn_size > 0
+              ? w("piles.spot_progress", { answered: count(view.answered_count, locale), total: count(view.drawn_size, locale) })
+              : w("piles.spot_none")}
+          </p>
+          {view.answered && view.drawn_size > 0 && <Notice tone="success">{w("piles.spot_done")}</Notice>}
+        </>
+      )}
+      {words.length > 0 && (
+        <div className="rd-spot__words">
+          <h3 id="rd-spot-words">{w("piles.found_words")}</h3>
+          <ul className="rd-chips" aria-labelledby="rd-spot-words">
+            {words.map((x) => (
+              <li key={x} className="rd-chip">
+                {x}
+              </li>
+            ))}
+          </ul>
+          {!view.answered ? (
+            <p>{w("piles.found_wait")}</p>
+          ) : (
+            canAnswer && (
+              <Button disabled={pending} onClick={applyWords}>
+                {w("piles.use_words")}
+              </Button>
+            )
+          )}
+        </div>
+      )}
+      {canAnswer && (offer || words.length > 0) && (
+        <form
+          className="rd-spot__add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (word.trim()) void add(view);
+          }}
+        >
+          <p>{w("piles.add_lead")}</p>
+          <label className="rd-spot__label">
+            {w("piles.add_label")}
+            <input className="rd-spot__input" value={word} maxLength={100} onChange={(e) => setWord(e.target.value)} />
+          </label>
+          <Button variant="secondary" type="submit" disabled={pending || !word.trim()}>
+            {w("piles.add_button")}
           </Button>
-        )
-      ) : (
+        </form>
+      )}
+      {view.entries.length > 0 && (
         <ul className="rd-pile-list">
           {view.entries.map((e) => (
             <li key={e.id}>
               <article className="rd-pile-entry" aria-label={w("piles.entry_label", { page: e.first_page })}>
-                <div className="rd-pile-entry__head">
-                  <span className="rd-pile-entry__kind">{humanise(e.kind)}</span>
-                  {e.event_date && <span className="rd-pile-entry__date">{formatDay(e.event_date, locale)}</span>}
-                </div>
+                <EntryHead kind={e.kind} date={e.event_date} locale={locale} />
                 <div className="rd-pile-entry__actions">
                   <LinkButton variant="secondary" to={pageLink(caseId, e)}>
                     {w("piles.read_page", { page: e.first_page })}
@@ -158,7 +299,7 @@ function SpotCheck({ caseId, locale, onChanged, canAnswer }: { caseId: string; l
                     <span className="rd-pile-entry__read">{w("piles.spot_read_first")}</span>
                   ) : (
                     <>
-                      <Button disabled={pending} onClick={() => answer(e, "relevant")}>
+                      <Button variant="secondary" disabled={pending} onClick={() => answer(e, "relevant")}>
                         {w("piles.spot_matters")}
                       </Button>
                       <Button variant="secondary" disabled={pending} onClick={() => answer(e, "not_relevant")}>
@@ -172,26 +313,20 @@ function SpotCheck({ caseId, locale, onChanged, canAnswer }: { caseId: string; l
           ))}
         </ul>
       )}
-      {view.answered && <Notice tone="success">{w("piles.spot_done")}</Notice>}
-      {offer && (
-        <form
-          className="rd-spot__add"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void add();
-          }}
-        >
-          <p>{w("piles.add_lead")}</p>
-          <label className="rd-spot__label">
-            {w("piles.add_label")}
-            <input className="rd-spot__input" value={word} maxLength={100} onChange={(e) => setWord(e.target.value)} />
-          </label>
-          <Button type="submit" disabled={!word.trim()}>
-            {w("piles.add_button")}
-          </Button>
-        </form>
+      {view.drawn && (cursor > 0 || typeof view.next_cursor === "number") && (
+        <nav className="rd-spot__parts" aria-label={w("piles.spot_parts")}>
+          {cursor > 0 && (
+            <LinkButton variant="secondary" to={part(Math.max(0, cursor - SPOT_LIMIT))}>
+              {w("piles.spot_previous")}
+            </LinkButton>
+          )}
+          {typeof view.next_cursor === "number" && (
+            <LinkButton variant="secondary" to={part(view.next_cursor)}>
+              {w("piles.spot_next")}
+            </LinkButton>
+          )}
+        </nav>
       )}
-      {message && <Notice tone={message.tone}>{message.text}</Notice>}
     </section>
   );
 }
@@ -205,7 +340,7 @@ export function Piles() {
   const choice = useFocusChoice(caseId); // the staff flag and the expert's choice for the case, resolved by the server
   const on = choice.data?.on === true;
   const list = useResource(
-    () => unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile } } })),
+    () => unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile, limit: LIST_LIMIT } } })),
     [caseId, pile],
   );
   const [more, setMore] = useState<{ entries: Entry[]; next: number | null } | null>(null);
@@ -235,7 +370,7 @@ export function Piles() {
     if (next === null) return;
     setMoreProblem(null);
     try {
-      const page = await unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile, cursor: next } } }));
+      const page = await unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile, cursor: next, limit: LIST_LIMIT } } }));
       setMore({ entries: [...(more?.entries ?? []), ...page.entries], next: page.next_cursor });
     } catch (error) {
       setMoreProblem(errorMessage(error));
@@ -270,27 +405,37 @@ export function Piles() {
             ))}
           </nav>
           {data.status === "partial" && <Notice tone="amber">{w("piles.partial")}</Notice>}
+          {pile === "none" && (
+            <SpotCheck
+              caseId={caseId}
+              locale={locale}
+              changed={changed}
+              canAnswer={canSpotCheck}
+              onApplied={() => {
+                list.reload();
+                setChanged((n) => n + 1);
+              }}
+            />
+          )}
           {entries.length === 0 ? (
             <p className="rd-note">{w("piles.empty")}</p>
           ) : (
-            <ul className="rd-pile-list">
-              {entries.map((e) => (
-                <EntryRow key={e.id} caseId={caseId} entry={e} terms={data.terms} locale={locale} />
-              ))}
-            </ul>
+            <Parts caseId={caseId} entries={entries} terms={data.terms} locale={locale} />
           )}
           {moreProblem && <Notice tone="error">{moreProblem}</Notice>}
           {next !== null && (
-            <Button variant="secondary" onClick={showMore}>
-              {w("piles.more")}
-            </Button>
+            <>
+              <p>{w("piles.more_waiting")}</p>
+              <Button variant="secondary" onClick={showMore}>
+                {w("piles.more")}
+              </Button>
+            </>
           )}
           {pile === "unreadable" && (
             <LinkButton variant="secondary" to={`/cases/${caseId}/read/couldnt-read`}>
               {w("piles.couldnt_read_flow")}
             </LinkButton>
           )}
-          {pile === "none" && <SpotCheck caseId={caseId} locale={locale} onChanged={changed} canAnswer={canSpotCheck} />}
         </>
       )}
     </div>
