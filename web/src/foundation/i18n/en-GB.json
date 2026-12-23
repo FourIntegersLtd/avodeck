@@ -436,6 +436,8 @@
   "account.backup.intro": "For when you lose your phone.",
   "account.backup.make": "Make new codes",
   "account.backup.made": "Your old backup codes no longer work. Keep these somewhere safe, away from your phone.",
+  "picker.which_question": "Which question?",
+  "picker.which_side": "Which side?",
   "account.devices.title": "Where you're signed in",
   "account.devices.this_device": "This device · now",
   "account.devices.signed_in": "Signed in {{when}}",

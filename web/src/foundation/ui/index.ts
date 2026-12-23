@@ -20,6 +20,8 @@ export { Checkbox } from "./Checkbox";
 export { BottomBar } from "./BottomBar";
 export { ChoiceCards, ChoicePills, Segmented } from "./Choices";
 export type { ChoiceOption } from "./Choices";
+export { QuestionSidePicker } from "./QuestionSidePicker";
+export type { QuestionSidePickerProps } from "./QuestionSidePicker";
 export { PageRef, QChip } from "./Chips";
 export { Dialog } from "./Dialog";
 export { FocusedHeader } from "./FocusedHeader";
