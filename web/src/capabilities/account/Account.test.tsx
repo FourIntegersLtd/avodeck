@@ -186,3 +186,16 @@ test("two sessions with the same name are told apart by when each signed in (N-0
   expect(await within(devices).findByText("Signed in 2 Nov 2026, 09:15")).toBeInTheDocument();
   expect(within(devices).getByText("Signed in 30 Nov 2026, 17:40")).toBeInTheDocument();
 });
+
+test("each other session says the time shown is when it was last used (N-050)", async () => {
+  account();
+  server.use(
+    http.get("/v1/me/sessions", () =>
+      json([device({ id: OTHER, current: false, last_seen_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })]),
+    ),
+  );
+  renderAt("/account");
+  const devices = await screen.findByRole("region", { name: "Where you're signed in" });
+  await within(devices).findByText("2 days ago");
+  expect(devices).toHaveTextContent("Last used 2 days ago");
+});
