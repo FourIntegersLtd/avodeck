@@ -2,9 +2,10 @@
 // the case and its pack once; a trial screen reads them from it and draws its own title under the bar.
 import type { ReactNode } from "react";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
+import { screenPath } from "../../foundation/lib/screens";
 import { useSession } from "../../foundation/lib/session";
 import type { Schemas } from "../../foundation/platform-client";
-import { Spinner, useBusy } from "../../foundation/ui";
+import { LinkButton, Spinner, useBusy } from "../../foundation/ui";
 import { w } from "./words";
 import "./trial.css";
 
@@ -62,5 +63,17 @@ export function PdfPicker({ label, onFile, disabled, link }: { label: string; on
         }}
       />
     </label>
+  );
+}
+
+/** Before the report is served: what has to happen first, and the way there. */
+export function ServeFirst({ frame, text }: { frame: Frame; text: string }) {
+  return (
+    <div className="av-card av-stack">
+      <p>{text}</p>
+      <div className="av-trial-actions">
+        <LinkButton to={screenPath("report", { caseId: frame.caseId }) ?? `/cases/${frame.caseId}/report`}>{w("go_to_report")}</LinkButton>
+      </div>
+    </div>
   );
 }
