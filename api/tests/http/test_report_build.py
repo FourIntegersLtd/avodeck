@@ -237,7 +237,7 @@ async def test_changing_the_citation_style_rebuilds_as_a_new_draft_and_keeps_the
 
 
 @pytest.mark.usefixtures("services")
-async def test_the_methodology_appendix_lists_ai_tasks_and_pages_read_and_no_content(
+async def test_the_methodology_appendix_says_each_kind_of_help_in_a_sentence_and_no_audit_lines(
     client_for: ClientFor,
     worker_db: Database,
     admin: psycopg.Connection,
@@ -245,21 +245,39 @@ async def test_the_methodology_appendix_lists_ai_tasks_and_pages_read_and_no_con
     aconn: psycopg.AsyncConnection,
     world: World,
 ) -> None:
+    """N-003: the court report says what the software did in plain sentences; the task, model, region and prompt
+    version of each call stay in the audit record (the methodology endpoint)."""
+    for task, model in (
+        ("ocr.page_read", "layout"), ("ocr.page_read", "layout"), ("T-04", "claude-sonnet-4-6"),
+        ("T-06", MODEL), ("T-06b", MODEL), ("T-99", MODEL),
+    ):  # fmt: skip
+        admin.execute(
+            "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens,"
+            " output_tokens, outcome) values (%s, %s, %s, 'anthropic-direct', '2026-10-17.1', 1, 1, 'ok')",
+            (world.case, task, model),
+        )
     method = await (await client_for(world.expert)).get(world.url("report/methodology"))
     assert method.status_code == 200, method.text
     body = method.json()
     assert body["pages_read"] == 2 and body["pages_total"] == 3
-    [task] = body["tasks"]
-    assert (task["task_id"], task["model_id"], task["region"], task["prompt_version"]) == (
-        "T-07b", MODEL, "zz", "2026-10-16.1",
-    )  # fmt: skip
-    assert task["calls"] == 1 and task["first_at"] and task["last_at"]
+    [facts] = [t for t in body["tasks"] if t["task_id"] == "T-07b" and t["region"] == "zz"]
+    assert (facts["model_id"], facts["prompt_version"], facts["calls"]) == (MODEL, "2026-10-16.1", 1)
+    assert facts["first_at"] and facts["last_at"], "the audit record keeps the technical list"
 
     await build_now(client_for, worker_db, world)
     paragraphs = body_paragraphs(await latest_docx(admin, storage, aconn, world))
+    said = [t for _, t, tag in paragraphs if tag == "section:methodology" and t.startswith("The software")]
+    assert said == [
+        "The software read the text on 2 scanned pages.",
+        "The software read the instructions to suggest the case details.",
+        "The software suggested the questions and issues in the case.",
+        "The software picked out facts from the pages, each linked to the words on the page.",
+        "The software also helped to sort and check the records.",
+    ]
     appendix = " ".join(t for _, t, tag in paragraphs if tag == "section:methodology")
-    for value in ("T-07b", MODEL, "zz", "2026-10-16.1", "2 / 3"):
-        assert value in appendix
+    assert "2 / 3" in appendix
+    for value in ("T-0", "ocr.page_read", "claude", MODEL, "anthropic", "2026-10-1", "prompt version", "calls"):
+        assert value not in appendix
     assert "review 3/52" not in appendix and RESULT not in appendix, "no record or opinion text"
 
 
