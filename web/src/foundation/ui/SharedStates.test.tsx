@@ -3,10 +3,13 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { mail, mailtoLink } from "../lib/mail";
-import { screenPath } from "../lib/screens";
+import { registerScreen, screenPath } from "../lib/screens";
 import { NoRecordsYet, PageLinks, SendOrCopy } from ".";
 
 const show = (ui: React.ReactNode) => render(<MemoryRouter>{ui}</MemoryRouter>);
+
+// A slice registers the screen in the app.
+registerScreen("add_papers", ({ caseId }) => `/cases/${caseId}/papers/add`);
 
 afterEach(() => {
   vi.restoreAllMocks();
