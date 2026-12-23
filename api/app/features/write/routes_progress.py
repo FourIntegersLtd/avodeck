@@ -10,9 +10,13 @@ from __future__ import annotations
 import uuid
 
 from fastapi import Request
+from psycopg import AsyncConnection
 from pydantic import BaseModel
 
+from app.core.contracts.step_meters import answered_count
+from app.core.crypto import CaseCrypto
 from app.core.http import DbConn
+from app.core.packs import MergedPack
 from app.features.write.answering import is_answered, views_for
 from app.features.write.common import ANSWERABLE, Crypto, View, case_pack, short_title
 from app.features.write.router import router
@@ -46,16 +50,12 @@ order by q.number
 """
 
 
-@router.get("/cases/{case_id}/write-progress", response_model=WriteProgress)
-async def write_progress(
-    case_id: uuid.UUID, request: Request, access: View, conn: DbConn, crypto: Crypto
-) -> WriteProgress:
-    """Per answerable question: are its points settled, is there an opinion, is it answered; and the count."""
+async def _rows(
+    conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, pack: MergedPack
+) -> list[QuestionProgress]:
     cur = await conn.execute(_SQL, (case_id, list(ANSWERABLE)))
-    found = await cur.fetchall()
-    pack = await case_pack(request, conn, case_id)
     rows = []
-    for question_id, number, text, points_done, body, view, kind, outside in found:
+    for question_id, number, text, points_done, body, view, kind, outside in await cur.fetchall():
         words = "" if body is None else await decrypt_body(conn, crypto, case_id, body)
         rows.append(
             QuestionProgress(
@@ -67,4 +67,22 @@ async def write_progress(
                 answered=is_answered(words, view, views_for(pack, kind, outside=outside)),
             )
         )
+    return rows
+
+
+@answered_count.register
+async def count_answered(
+    conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, pack: MergedPack
+) -> tuple[int, int]:
+    """(answered, to answer): the step bar's count, the same as the write screen's."""
+    rows = await _rows(conn, crypto, case_id, pack)
+    return sum(r.answered for r in rows), len(rows)
+
+
+@router.get("/cases/{case_id}/write-progress", response_model=WriteProgress)
+async def write_progress(
+    case_id: uuid.UUID, request: Request, access: View, conn: DbConn, crypto: Crypto
+) -> WriteProgress:
+    """Per answerable question: are its points settled, is there an opinion, is it answered; and the count."""
+    rows = await _rows(conn, crypto, case_id, await case_pack(request, conn, case_id))
     return WriteProgress(answered=sum(r.answered for r in rows), total=len(rows), questions=rows)
