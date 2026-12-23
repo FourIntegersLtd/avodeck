@@ -1,9 +1,10 @@
-"""Slice B routes: focused review (decision 0039), on only when the staff flag `focus_filter` is on and
+"""Slice B routes: focused review (decisions 0039 and 0048), on only when the staff flag `focus_filter` is on and
 the expert's choice for the case is on (`core/contracts/focus.on_for_case`); 404 otherwise.
 
 The piles only order and name what is to be read: nothing is hidden, and reading an entry goes through the same read
-log as "Mark as read", so the blind-read gate on facts (rule 3) is exactly as it was. The responses carry ids, page
-numbers and word ids, never page text (rule 6). Added to the reader router.
+log as "Mark as read", so the blind-read gate on facts (rule 3) is exactly as it was. Why an entry was raised is behind
+the same read: until then its row names the searches and the expert's own words, nothing more. The responses carry ids,
+page numbers and word ids, never page text (rule 6). Added to the reader router.
 """
 
 from __future__ import annotations
@@ -15,7 +16,16 @@ from fastapi import Depends, Query
 from psycopg.errors import CheckViolation
 
 from app.core.auth.access import CaseAccess, require_case_access
-from app.core.contracts.focus import EntryBands, accepted_terms, entry_bands, require_focus_on, scoring_status
+from app.core.contracts.focus import (
+    EntryBands,
+    EntryRaise,
+    accepted_terms,
+    core_entries,
+    entry_bands,
+    entry_raises,
+    require_focus_on,
+    scoring_status,
+)
 from app.core.contracts.pipeline import EntryPointMissing
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn
@@ -31,6 +41,7 @@ from app.features.reader.focus_schemas import (
     Pile,
     PileEntry,
     PileList,
+    RaiseOut,
     SpotAnswerIn,
     SpotAnswerOut,
     SpotEntry,
@@ -79,6 +90,10 @@ async def list_piles(
     more = cursor + limit < len(listed)
     meta = await _entry_rows(conn, case_id, scope.person_id, [entry_id for entry_id, _, _ in shown])
     page_nos = await _page_numbers(conn, case_id, {m.page_id for _, _, matched in shown for m in matched})
+    core = {c.entry_id: c.reason for c in await core_entries(conn, case_id, bands.version)} if shown else {}
+    raised: dict[uuid.UUID, list[EntryRaise]] = {}
+    for found in await entry_raises(conn, case_id, bands.version) if shown else []:
+        raised.setdefault(found.entry_id, []).append(found)
     entries = [
         PileEntry(
             id=entry_id,
@@ -89,10 +104,19 @@ async def list_piles(
             last_page=meta[entry_id]["page"],
             read=meta[entry_id]["read"],
             matched=[
-                MatchedOut(term_id=m.term_id, page_no=page_nos[m.page_id], word_ids=list(m.word_ids))
+                MatchedOut(
+                    term_id=m.term_id,
+                    page_no=page_nos[m.page_id],
+                    word_ids=list(m.word_ids) if meta[entry_id]["read"] else [],
+                )
                 for m in matched
                 if m.page_id in page_nos
             ],
+            core=entry_id in core,
+            core_reason=core.get(entry_id),
+            routes=list(dict.fromkeys(r.route for r in raised.get(entry_id, []))),
+            locked=not meta[entry_id]["read"],
+            raises=_reasons(raised.get(entry_id, []), read=meta[entry_id]["read"]),
         )
         for entry_id, band, matched in shown
         if entry_id in meta
@@ -105,6 +129,18 @@ async def list_piles(
         entries=entries,
         next_cursor=cursor + limit if more else None,
     )
+
+
+def _reasons(raised: list[EntryRaise], *, read: bool) -> list[RaiseOut]:
+    """Why the searches raised the entry: nothing until the person asking has read its page (rule 3)."""
+    if not read:
+        return []
+    return [
+        RaiseOut(
+            route=r.route, reason_key=r.reason_key, mention=r.mention, term_id=r.term_id, word_ids=list(r.word_ids)
+        )
+        for r in raised
+    ]
 
 
 async def _entry_rows(
@@ -159,16 +195,24 @@ async def read_entry(
 
 # The spot check ------------------------------------------------------------------------------------------------
 
+Cursor = Annotated[int, Query(ge=0)]
+Limit = Annotated[int, Query(ge=1, le=500)]
+
 
 async def _spot_view(
-    conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, version: int | None, draw: dict[str, Any] | None
+    conn: DbConn,
+    case_id: uuid.UUID,
+    person_id: uuid.UUID,
+    version: int | None,
+    draw: dict[str, Any] | None,
+    cursor: int,
+    limit: int,
 ) -> FocusSpotCheckOut:
+    """One part of the draw, in page order; what is said of the check (answered, the counts) is about all of it."""
     if draw is None:
         return FocusSpotCheckOut(drawn=False, answered=False, focus_version=version, entries=[])
     answers: dict[str, str] = draw["answers"]
     rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"], person_id)
-    listed = {r["id"] for r in rows}
-    waiting_for_a_replacement = any(i not in listed and str(i) not in answers for i in draw["entry_ids"])
     entries = [
         SpotEntry(
             id=r["id"],
@@ -179,54 +223,84 @@ async def _spot_view(
             answer=answers.get(str(r["id"])),  # type: ignore[arg-type]
             read=r["read"],
         )
-        for r in rows
+        for r in rows[cursor : cursor + limit]
     ]
     return FocusSpotCheckOut(
         drawn=True,
-        answered=not waiting_for_a_replacement and all(e.answer is not None for e in entries),
+        answered=_finished(draw),
         focus_version=version,
         entries=entries,
-        intended_size=await focus_spot_check.intended_size(conn, case_id, version),
+        intended_size=await focus_spot_check.intended_size(conn, case_id, version, draw),
         drawn_size=len(draw["entry_ids"]),
+        answered_count=len(answers),
+        waiting_words=_waiting(draw),
+        next_cursor=cursor + limit if cursor + limit < len(rows) else None,
     )
 
 
+def _finished(draw: dict[str, Any]) -> bool:
+    """Every drawn entry has an answer. One that is gone and still to be replaced has none, so it is not finished."""
+    return all(str(i) in draw["answers"] for i in draw["entry_ids"])
+
+
+def _waiting(draw: dict[str, Any]) -> list[str]:
+    return [] if draw["words_applied"] else draw["words"]
+
+
+async def _pile_to_draw_from(conn: DbConn, case_id: uuid.UUID, bands: EntryBands) -> list[uuid.UUID]:
+    """The entries no search raised, without the must-read core: those are read in full, not sampled."""
+    core = {c.entry_id for c in await core_entries(conn, case_id, bands.version)}
+    return [r.entry_id for r in bands.rows if r.band == "none" and r.entry_id not in core]
+
+
 async def _current_draw(conn: DbConn, case_id: uuid.UUID, bands: EntryBands) -> dict[str, Any] | None:
-    """The version's draw with any entry that is gone or set aside replaced (so the screen and the report agree)."""
+    """The version's draw with any entry that is gone or set aside replaced (so the screen and the report agree).
+    While the records are sorted again, or that failed, the draw is left as it is: the pile is not settled."""
     if bands.focus_version_id is None:
         return None
     draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)
-    if draw is None:
-        return None
-    none_pile = [r.entry_id for r in bands.rows if r.band == "none"]
-    return await focus_spot_check.keep_drawable(conn, case_id, draw, none_pile)
+    if draw is None or await scoring_status(conn, case_id) != "ready":
+        return draw
+    pile = await _pile_to_draw_from(conn, case_id, bands)
+    return await focus_spot_check.keep_drawable(conn, case_id, draw, pile)
 
 
 @router.get("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
 async def read_spot_check(
-    case_id: uuid.UUID, access: View, _on: On, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID,
+    access: View,
+    _on: On,
+    conn: DbConn,
+    scope: CurrentScope,
+    cursor: Cursor = 0,
+    limit: Limit = 100,
 ) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
-    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
+    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
 
 
 @router.post("/focus/spot-check", response_model=FocusSpotCheckOut, response_model_exclude_unset=True)
 async def draw_spot_check(
-    case_id: uuid.UUID, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID,
+    access: SpotCheck,
+    _on: On,
+    conn: DbConn,
+    scope: CurrentScope,
+    cursor: Cursor = 0,
+    limit: Limit = 100,
 ) -> FocusSpotCheckOut:
     bands = await entry_bands(conn, case_id)
-    if bands.focus_version_id is None or not bands.rows:
+    # `ready` means the newest sort finished and every search the version froze has a run record (decision 0048).
+    if bands.focus_version_id is None or not bands.rows or await scoring_status(conn, case_id) != "ready":
         raise ApiError("not_ready", "The records have not been sorted yet.", 409)
     if await repo.unsorted_entries(conn, case_id, bands.focus_version_id):  # the draw waits, so it can include them
         raise ApiError("not_ready", "The records have not all been sorted yet.", 409)
-    draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)
-    if draw is None:
-        none_pile = [r.entry_id for r in bands.rows if r.band == "none"]
-        await focus_spot_check.create(conn, case_id, bands.focus_version_id, scope.person_id, none_pile)
-        draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)
+    if await focus_spot_check.find(conn, case_id, bands.focus_version_id) is None:
+        pile = await _pile_to_draw_from(conn, case_id, bands)
+        await focus_spot_check.create(conn, case_id, bands.focus_version_id, scope.person_id, pile)
     draw = await _current_draw(conn, case_id, bands)
-    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
+    return await _spot_view(conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
 
 
 @router.put(
@@ -242,6 +316,8 @@ async def answer_spot_check(
     _on: On,
     conn: DbConn,
     scope: CurrentScope,
+    cursor: Cursor = 0,
+    limit: Limit = 100,
 ) -> SpotAnswerOut:
     bands = await entry_bands(conn, case_id)
     draw = await _current_draw(conn, case_id, bands)
@@ -259,20 +335,57 @@ async def answer_spot_check(
         draw = await focus_spot_check.find(conn, case_id, bands.focus_version_id)  # type: ignore[arg-type]
     elif given != body.answer:
         raise ApiError("conflict", "That answer has been given and is kept as it was.", 409)
-    view = await _spot_view(conn, case_id, scope.person_id, bands.version, draw)
+    view = await _spot_view(conn, case_id, scope.person_id, bands.version, draw, cursor, limit)
     offer = body.answer == "relevant" and focus_words.can_add_focus_word()
     return SpotAnswerOut(**view.model_dump(), offer_add_word=offer)
 
 
+def _setup_adds_words() -> focus_words.AddFocusWord:
+    try:
+        return focus_words.add_focus_word_entry.get()
+    except EntryPointMissing:
+        raise ApiError("not_available", "Adding a word is not available yet.", 503) from None
+
+
+async def _draw_to_change(conn: DbConn, case_id: uuid.UUID) -> tuple[int, dict[str, Any]]:
+    """The current version and its draw, held for this request; 404 with no draw, 409 once its words were applied."""
+    bands = await entry_bands(conn, case_id)
+    draw = await _current_draw(conn, case_id, bands)
+    if bands.version is None or draw is None:
+        raise _not_found()
+    draw = await focus_spot_check.lock(conn, draw["id"])
+    if draw["words_applied"]:
+        raise ApiError("conflict", "The words from this check have already been added.", 409)
+    return bands.version, draw
+
+
 @router.post("/focus/spot-check/add-word", response_model=AddWordOut)
-async def add_word(
-    case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope
-) -> AddWordOut:
+async def add_word(case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, _on: On, conn: DbConn) -> AddWordOut:
+    """Keep a word until the check is finished; nothing is sorted again yet (`apply_words`)."""
     term = body.term.strip()
     if not term:
         raise ApiError("invalid", "Please type a word.", 422)
-    try:
-        add = focus_words.add_focus_word_entry.get()
-    except EntryPointMissing:
-        raise ApiError("not_available", "Adding a word is not available yet.", 503) from None
-    return AddWordOut(focus_version=await add(conn, case_id, scope.person_id, term))
+    _setup_adds_words()  # no use collecting a word nobody can add
+    version, draw = await _draw_to_change(conn, case_id)
+    words: list[str] = draw["words"]
+    if term.casefold() not in {w.casefold() for w in words}:
+        if len(words) >= focus_spot_check.MAX_WORDS:
+            raise ApiError("invalid", "That is as many words as one check can add.", 422)
+        await focus_spot_check.add_word(conn, draw["id"], term)
+        words = [*words, term]
+    return AddWordOut(focus_version=version, waiting_words=words)
+
+
+@router.post("/focus/spot-check/apply-words", response_model=AddWordOut)
+async def apply_words(case_id: uuid.UUID, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope) -> AddWordOut:
+    """Hand every collected word to setup at once, when the check is finished: one new version, one sort, one fresh
+    draw. The finished check and its answers stay on record."""
+    _, draw = await _draw_to_change(conn, case_id)
+    if not _finished(draw):
+        raise ApiError("not_finished", "Please answer every record in this check first.", 409)
+    if not draw["words"]:
+        raise ApiError("no_words", "There are no words to add.", 409)
+    add = _setup_adds_words()
+    version = await add(conn, case_id, scope.person_id, tuple(draw["words"]))
+    await focus_spot_check.words_applied(conn, draw["id"])
+    return AddWordOut(focus_version=version, waiting_words=[])

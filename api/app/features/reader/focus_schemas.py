@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.contracts.focus import CoreReason, MentionLabel, RouteKey
+
 Pile = Literal["match", "possible", "always", "unreadable", "none", "unsorted"]
 ScoringState = Literal["none", "idle", "scoring", "failed", "partial", "ready"]
 Answer = Literal["relevant", "not_relevant"]
@@ -20,8 +22,20 @@ class FocusTermOut(BaseModel):
 
 
 class MatchedOut(BaseModel):
+    """One of the expert's own words that matched. `word_ids` is empty while the entry is locked."""
+
     term_id: uuid.UUID
     page_no: int
+    word_ids: list[str]
+
+
+class RaiseOut(BaseModel):
+    """Why one search raised the entry: sent only once the person asking has read its page (rule 3)."""
+
+    route: RouteKey
+    reason_key: str | None
+    mention: MentionLabel | None
+    term_id: uuid.UUID | None
     word_ids: list[str]
 
 
@@ -34,6 +48,11 @@ class PileEntry(BaseModel):
     last_page: int
     read: bool
     matched: list[MatchedOut]
+    core: bool  # in the must-read core, whatever its pile
+    core_reason: CoreReason | None
+    routes: list[RouteKey]  # the searches that raised it, by name
+    locked: bool  # until this person has read the page, `raises` and every `word_ids` are empty
+    raises: list[RaiseOut]
 
 
 class PileList(BaseModel):
@@ -74,6 +93,9 @@ class FocusSpotCheckOut(BaseModel):
     # `drawn_size` below `intended_size` means the check is smaller than intended (pages set aside).
     intended_size: int = 0
     drawn_size: int = 0
+    answered_count: int = 0  # how many of the whole draw have an answer, whatever part of it is shown
+    waiting_words: list[str] = []  # the expert's own words added during the check and not applied yet
+    next_cursor: int | None = None
 
 
 class SpotAnswerIn(BaseModel):
@@ -90,3 +112,4 @@ class AddWordIn(BaseModel):
 
 class AddWordOut(BaseModel):
     focus_version: int
+    waiting_words: list[str]
