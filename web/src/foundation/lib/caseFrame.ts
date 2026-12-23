@@ -1,7 +1,8 @@
 // What the case frame (app/CaseLayout) gives the screens inside it: the case and its merged pack,
 // loaded once, so a slice's case screen does not fetch them again.
 import { useOutletContext } from "react-router-dom";
-import { formatDue, t } from "../i18n";
+import { t } from "../i18n";
+import { formatDay } from "../i18n/dates";
 import type { Schemas } from "../platform-client";
 
 export interface CaseFrame {
@@ -26,8 +27,8 @@ export function stepFor(pack: Schemas["CasePack"], screen: string | undefined): 
   return steps.find((s) => s.screens?.includes(screen))?.key ?? null;
 }
 
-/** Under the case name: "case type · due 30 Nov" (just the type when there is no due date). */
+/** Under the case name: "case type · due 30 Nov 2026" (just the type when there is no due date). */
 export function caseSubtitle(item: Schemas["Case"], pack: Schemas["CasePack"], name?: string): string {
   const type = name ?? pack.case_type_name ?? "";
-  return item.due_date && type ? t("ui.case_bar.sub", { type, date: formatDue(item.due_date, pack.locale) }) : type;
+  return item.due_date && type ? t("ui.case_bar.sub", { type, date: formatDay(item.due_date, pack.locale, "medium") }) : type;
 }

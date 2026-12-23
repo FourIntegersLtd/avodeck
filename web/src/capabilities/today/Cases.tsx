@@ -166,7 +166,15 @@ function Row({ card, pack, locale, started }: { card: CaseCard; pack: CasePack |
           </>
         )}
       </span>
-      <span>{card.due_date ? formatDue(card.due_date, locale ?? pack?.locale) : ""}</span>
+      {/* The year sits under the day, so two dues a year apart never read the same. */}
+      <span className="av-cases-row__due">
+        {card.due_date && (
+          <>
+            <span>{formatDue(card.due_date, locale ?? pack?.locale)}</span>
+            <span className="av-muted">{card.due_date.slice(0, 4)}</span>
+          </>
+        )}
+      </span>
     </Link>
   );
 }
