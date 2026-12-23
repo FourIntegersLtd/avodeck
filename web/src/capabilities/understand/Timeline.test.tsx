@@ -573,7 +573,7 @@ describe("the calm layout", () => {
     const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
-    expect(within(panel).getByText("Placed by the kind of page we took it for, not confirmed. Please check the page.")).toBeInTheDocument();
+    expect(await within(panel).findByText("We think this is a consultation. Please check the page.")).toBeInTheDocument();
   });
 });
 

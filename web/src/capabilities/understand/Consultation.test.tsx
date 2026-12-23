@@ -254,9 +254,9 @@ describe("the page and the later notes", () => {
     serve(consultation({ unknown }));
     const { user } = open();
     const region = await screen.findByRole("region", { name: "Not known when this arrived" });
-    const fold = within(region).getByText("4 entries — arrival not known for this visit").closest("details")!;
+    const fold = within(region).getByText("We can't tell when 4 entries reached the GP surgery.").closest("details")!;
     expect(fold).not.toHaveAttribute("open");
-    await user.click(within(fold).getByText("4 entries — arrival not known for this visit"));
+    await user.click(within(fold).getByText("We can't tell when 4 entries reached the GP surgery."));
     expect(fold).toHaveAttribute("open");
     expect(within(fold).getByText("p.150")).toBeInTheDocument();
   });
@@ -278,9 +278,9 @@ test("says when an entry was placed only by the kind of page the software took i
   serve(consultation({ visible: [entry({ availability_basis: "software_label" })], unknown: [entry({ fact_id: "f5555555-5555-4555-8555-555555555555", page_no: 160, available_at: null, availability_basis: "not_known" })] }));
   open();
   const seen = await screen.findByRole("region", { name: "What was in the record that day" });
-  expect(within(seen).getByText("Placed by the kind of page we took it for, not confirmed. Please check the page.")).toBeInTheDocument();
+  expect(await within(seen).findByText("We think this is a consultation. Please check the page.")).toBeInTheDocument();
   const unknown = screen.getByRole("region", { name: "Not known when this arrived" });
-  expect(within(unknown).queryByText(/Placed by the kind of page/)).toBeNull();
+  expect(within(unknown).queryByText(/We think this is/)).toBeNull();
 });
 
 test("when nothing is known to have arrived, it says what is not known and never that nothing had arrived (U-007)", async () => {
