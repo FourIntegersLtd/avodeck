@@ -17,8 +17,8 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Any
+from datetime import date
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
@@ -187,8 +187,6 @@ class Inputs:
     crypto: CaseCrypto
     reads: PageReadLog | None
     version_id: uuid.UUID
-    version_at: datetime
-    printed_sha: str | None  # `report_builds.front_matter_sha`
     page_count: int | None
     paragraphs: list[Paragraph]
     citations: list[DraftCitation]
@@ -250,13 +248,13 @@ async def gather(
     storage: CaseFileStorage | None = None,
 ) -> Inputs:
     cur = await conn.execute(
-        "select v.created_at, b.page_count, b.clips, b.front_matter_sha from app.report_versions v"
+        "select b.page_count, b.clips from app.report_versions v"
         " left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
         (version_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    version_at, page_count, built_clips, printed_sha = row
+    page_count, built_clips = row
     cur = await conn.execute(
         "select id, para_no, section, question_id, text from app.report_paragraphs"
         " where report_version_id = %s order by para_no",
@@ -302,8 +300,6 @@ async def gather(
         crypto=crypto,
         reads=reads,
         version_id=version_id,
-        version_at=version_at,
-        printed_sha=printed_sha,
         page_count=page_count,
         paragraphs=paragraphs,
         citations=citations,
@@ -323,18 +319,6 @@ async def gather(
         clips=dict(built_clips or {}),
         storage=storage,
     )
-
-
-async def printed_details_changed(
-    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto, version_id: uuid.UUID
-) -> bool:
-    """Whether the case or profile details printed in this draft (the expert's name among them) have changed since
-    it was built."""
-    cur = await conn.execute(
-        "select front_matter_sha from app.report_builds where report_version_id = %s", (version_id,)
-    )
-    row = await cur.fetchone()
-    return bool(row and row[0] is not None and row[0] != await front_matter_sha(conn, case_id, pack, crypto))
 
 
 async def scope_problems(
@@ -382,22 +366,37 @@ async def _report_built(i: Inputs, r: Result) -> Result:
     return r.failing([] if i.paragraphs and i.page_count is not None else [fix("S16", "build")])
 
 
-async def writing_changed_since(conn: AsyncConnection, case_id: uuid.UUID, built_at: datetime) -> bool:
-    """Whether an opinion or a report section was saved after the draft was built (R4-02)."""
+async def draft_out_of_date(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    version_id: uuid.UUID,
+    *,
+    details: bool = True,
+) -> Literal["writing", "details"] | None:
+    """What has moved on since this draft was built: `writing` when an opinion or a report section was saved after it
+    (R4-02), `details` when the case or profile details printed in it (the expert's name among them) have changed.
+    `details=False` leaves the second out, for a reader who cannot read the added declaration wording."""
     cur = await conn.execute(
-        "select greatest((select max(updated_at) from app.opinions where case_id = %s),"
-        " (select max(updated_at) from app.report_section_texts where case_id = %s))",
-        (case_id, case_id),
+        "select v.created_at, b.front_matter_sha, greatest("
+        " (select max(updated_at) from app.opinions where case_id = v.case_id),"
+        " (select max(updated_at) from app.report_section_texts where case_id = v.case_id))"
+        " from app.report_versions v left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
+        (version_id,),
     )
     row = await cur.fetchone()
-    changed = row[0] if row else None
-    return changed is not None and changed > built_at
+    assert row is not None
+    built_at, printed_sha, written_at = row
+    if written_at is not None and written_at > built_at:
+        return "writing"
+    if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
+        return "details"
+    return None
 
 
 async def _draft_current(i: Inputs, r: Result) -> Result:
-    stale = await writing_changed_since(i.conn, i.case_id, i.version_at)
-    if not stale and i.printed_sha is not None:
-        stale = i.printed_sha != await front_matter_sha(i.conn, i.case_id, i.pack, i.crypto)
+    stale = await draft_out_of_date(i.conn, i.case_id, i.pack, i.crypto, i.version_id)
     return r.failing([fix("S16", "build")] if stale else [])
 
 
