@@ -46,10 +46,6 @@ export function money(amount: string | number, currency: string, locale: string)
   }
 }
 
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 export function downloadPath(caseId: string, versionId: string, format: "docx" | "pdf"): string {
   return `/v1/cases/${caseId}/report/versions/${versionId}/download?format=${format}`;
 }

@@ -8,7 +8,8 @@ import { useAskingForCode, useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, apiOrigin, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Checkbox, Dialog, LinkButton, Notice, TextField } from "../../foundation/ui";
-import { reportFile, longDate, today, useLocale } from "./shared";
+import { reportFile, longDate, useLocale } from "./shared";
+import { todayIso } from "../../foundation/i18n/dates";
 import { DownloadLink } from "./download";
 import { w } from "./words";
 
@@ -277,7 +278,7 @@ export function Acknowledge({ caseId, declarations, onDone }: { caseId: string; 
 
 function Serve({ caseId, versionId, onDone }: { caseId: string; versionId: string; onDone: () => void }) {
   const stepUp = useStepUp();
-  const [servedOn, setServedOn] = useState(today());
+  const [servedOn, setServedOn] = useState(todayIso());
   const [via, setVia] = useState<(typeof VIAS)[number]>("email");
   const [error, setError] = useState<string | null>(null);
   const serve = async () => {

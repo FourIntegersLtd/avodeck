@@ -143,9 +143,8 @@ test("the date sent starts as today on this device, not the day in Greenwich", a
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-01-01T13:00:00Z"));
   try {
-    const { sent, record } = serve("launch", { report: withStatus("launch", "locked"), check: finalCheck() });
-    server.use(http.post("/v1/cases/:caseId/report/versions/:v/serve", async ({ request }) => (await record(request), json({ id: V1, status: "served" }))));
-    const { user } = renderAt(url);
+    serve("launch", { report: withStatus("launch", "locked"), check: finalCheck() });
+    renderAt(url);
     expect(await screen.findByLabelText<HTMLInputElement>(M["report.sign.served_on"]!)).toHaveValue("2026-01-02");
   } finally {
     vi.useRealTimers();
