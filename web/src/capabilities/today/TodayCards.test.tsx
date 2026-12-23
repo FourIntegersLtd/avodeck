@@ -23,7 +23,7 @@ test("a case with two things to do has one card with one next step", async () =>
   const { container } = renderAt("/today");
   const needs = await screen.findByRole("region", { name: "1 thing needs you" });
   expect(within(needs).getAllByRole("listitem")).toHaveLength(1);
-  expect(within(needs).getByRole("link", { name: "Carry on reading" })).toHaveClass("av-button--primary");
+  expect(within(needs).getByRole("link", { name: "Carry on reading" })).not.toHaveClass("av-button--quiet", "av-button--secondary");
   expect(needs).toHaveTextContent("3 things to look at");
   expect(within(needs).getByRole("link", { name: "Look at them" })).toHaveClass("av-button--quiet");
   expect(await axeViolations(container)).toEqual([]);

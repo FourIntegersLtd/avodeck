@@ -6,7 +6,7 @@ import { registerMessages } from "../../foundation/i18n";
 import { registerNeedsYouIcon } from "../../foundation/lib/needsYouIcons";
 import { registerScreen } from "../../foundation/lib/screens";
 import { signedIn } from "../../test/api";
-import { CASE_A, caseCard, me, today } from "../../test/fixtures";
+import { CASE_A, CASE_B, caseCard, me, today } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 
 beforeAll(() => {
@@ -35,7 +35,7 @@ test("without a short name the greeting falls back to the full name", async () =
 });
 
 test("a row's icon is the glyph and tone its kind registered, not just whether it has a deadline", async () => {
-  signedIn({ today: today({ cases: [caseCard({ case_id: CASE_A, label: "Mrs A" })], needs_you: [row("data_read", 1, { due_at: "2026-11-04T09:00:00Z" }), row("data_sign", 2)] }) });
+  signedIn({ today: today({ cases: [caseCard({ case_id: CASE_A, label: "Mrs A" }), caseCard({ case_id: CASE_B, label: "Ms C" })], needs_you: [row("data_read", 1, { due_at: "2026-11-04T09:00:00Z" }), row("data_sign", 2, { case_id: CASE_B })] }) });
   renderAt("/today");
   const items = within(await screen.findByRole("region", { name: "2 things need you" })).getAllByRole("listitem");
   expect(items[0]!.querySelector(".av-icon-tile--mint svg[data-glyph='book']")).not.toBeNull();
@@ -43,7 +43,7 @@ test("a row's icon is the glyph and tone its kind registered, not just whether i
 });
 
 test("a kind nobody registered keeps the clock for a deadline and the book without one", async () => {
-  signedIn({ today: today({ cases: [caseCard({ case_id: CASE_A, label: "Mrs A" })], needs_you: [row("data_other", 1, { due_at: "2026-11-04T09:00:00Z" }), row("data_unknown", 2)] }) });
+  signedIn({ today: today({ cases: [caseCard({ case_id: CASE_A, label: "Mrs A" }), caseCard({ case_id: CASE_B, label: "Ms C" })], needs_you: [row("data_other", 1, { due_at: "2026-11-04T09:00:00Z" }), row("data_unknown", 2, { case_id: CASE_B })] }) });
   renderAt("/today");
   const items = within(await screen.findByRole("region", { name: "2 things need you" })).getAllByRole("listitem");
   expect(items[0]!.querySelector(".av-icon-tile--amber svg[data-glyph='clock']")).not.toBeNull();
