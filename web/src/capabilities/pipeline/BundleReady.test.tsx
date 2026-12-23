@@ -213,6 +213,29 @@ describe.each([
       await waitFor(() => expect(body).toEqual({ obtained_how: "By post" }));
     });
 
+    test("How it was obtained gives an example", async () => {
+      mock(pack, { summary: { documents: docs() } });
+      const { user } = renderAt(PATH);
+      await user.click(await screen.findByRole("button", { name: "Add details for mrs-a-letter-of-instruction.pdf" }));
+      expect(screen.getByLabelText("How it was obtained")).toHaveAccessibleDescription(/^For example:/);
+    });
+
+    test("saving with both boxes empty says what to do and keeps the form", async () => {
+      mock(pack, { summary: { documents: docs() } });
+      const { user } = renderAt(PATH);
+      await user.click(await screen.findByRole("button", { name: "Add details for mrs-a-letter-of-instruction.pdf" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Type the date you received them or how you got them, then save. Or choose Cancel.");
+      expect(screen.getByLabelText("How it was obtained")).toBeVisible();
+    });
+
+    test("Not added and Add are read as two things", async () => {
+      mock(pack, { summary: { documents: docs() } });
+      renderAt(PATH);
+      const add = await screen.findByRole("button", { name: "Add details for mrs-a-letter-of-instruction.pdf" });
+      expect(add.closest("td")!.textContent).toBe("Not added Add");
+    });
+
     test("a refused save shows plain words and keeps the form", async () => {
       mock(pack, { summary: { documents: docs() } });
       server.use(http.patch(`/v1/cases/${CASE_ID}/documents/${LETTER}`, () => apiError(403, "forbidden")));
