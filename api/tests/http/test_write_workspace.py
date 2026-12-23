@@ -132,7 +132,7 @@ async def test_only_facts_the_links_port_returns_become_chips(
     assert [c["fact_id"] for c in got["chips"]] == [str(world.verified)]
 
 
-async def test_guidance_is_asked_for_the_latest_event_date_or_the_date_given(
+async def test_guidance_is_asked_for_the_consultations_date_or_the_date_given(
     client_for: ClientFor, world: World, admin: psycopg.Connection, guidebook: Guidebook
 ) -> None:
     expert = await client_for(world.expert)
@@ -142,9 +142,9 @@ async def test_guidance_is_asked_for_the_latest_event_date_or_the_date_given(
     admin.execute("update app.facts set event_date = %s where id = %s", (date(2024, 5, 15), world.verified))
     admin.execute("update app.facts set event_date = %s where id = %s", (date(2024, 2, 10), world.result))
     got = (await workspace(expert, world)).json()
-    assert got["guidance_on"] == "2024-05-15"
-    assert got["guidance"] == [GUIDE.model_dump(mode="json")]
-    assert guidebook.asked == [(world.case, date(2024, 5, 15))]
+    assert got["guidance_on"] == "2024-02-10"  # the first linked entry, not the latest (N-036)
+    assert (got["guidance"], got["other_guidance"]) == ([GUIDE.model_dump(mode="json")], [])
+    assert guidebook.asked == [(world.case, date(2024, 2, 10))]
 
     got = (await workspace(expert, world, "?on=2024-03-01")).json()
     assert got["guidance_on"] == "2024-03-01"
