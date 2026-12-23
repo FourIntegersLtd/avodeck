@@ -258,7 +258,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 
 ### 13.5 Needs a check outside the code, and decisions wanted
 
-- **Region (rule 5):** the report appendix shows a call logged as model `claude-sonnet-4-6`, region `anthropic-direct`. Founder to confirm which model route the deployed UK cell uses; if it is not the London in-region one, that is a data-residency fault, not a wording fault.
+- **Region (rule 5):** the report appendix shows a call logged as model `claude-sonnet-4-6`, region `anthropic-direct`. Founder confirmed on 23 Dec 2026 that the live cell calls the model provider directly, not the London in-region route. This is outside rule 5 and ADR 0021 as written: open until the live cell is moved to the in-region route or a decision record accepts the direct route. No real patient records should be uploaded while it stands, and nothing shown to experts may say records are processed only in the UK.
 - N-042: repeat by hand.
 - Not tested at all (needs the phone code or a sign-out): sign and send, the recipient's email, the locked sent report, every Court tab after sending, supplementary report, trial pack, witness box offline, close, retention, certificate, delete, invoice, the Word file, sign-in tests, transcript, "not this patient", clips, dictation, keyboard-only, 200% zoom, 967 wide.
 - Proposals needing a product decision (not built until decided): ask for name, number and signature at first sign-in; letter and details on one full-width screen; collapse the case header in the reader; "None of these apply" on conflicts; timeline opens on the whole record; rename "Points against" to "Points for and against"; "served" to "sent" (the glossary decision of 22 Dec keeps "served").
