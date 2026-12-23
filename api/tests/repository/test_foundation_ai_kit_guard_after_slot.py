@@ -104,7 +104,7 @@ async def test_no_call_waiting_for_a_slot_is_sent_once_the_guard_has_tripped(
 
     settings = cell(BEDROCK_CONCURRENCY="2", BEDROCK_RPM_LIMIT="1000")
     model = Model(settings.bedrock_endpoint, answer)
-    kit = AiKit(settings, model, slot_poll_seconds=0.02)  # type: ignore[arg-type]
+    kit = AiKit(settings, model, slot_poll_seconds=0.02)
     held_when_recorded: list[int] = []
 
     def recorded(_event: UsageEvent) -> None:
@@ -141,7 +141,7 @@ async def test_a_second_ask_is_not_sent_once_the_first_answer_has_used_the_allow
 
     settings = cell()
     model = Model(settings.bedrock_endpoint, answer)
-    kit = AiKit(settings, model)  # type: ignore[arg-type]
+    kit = AiKit(settings, model)
     with pytest.raises(ProcessingPaused) as paused:
         if detached:
             await ask(kit, worker_db, case, job)
@@ -175,7 +175,7 @@ async def test_no_resend_or_fallback_once_the_guard_has_tripped(
 
     direct = Model(settings.anthropic_endpoint, fail)
     bedrock = Model(settings.bedrock_endpoint, good)
-    kit = AiKit(settings, bedrock, direct=direct, sleep=no_wait)  # type: ignore[arg-type]
+    kit = AiKit(settings, bedrock, direct=direct, sleep=no_wait)
     with pytest.raises(ProcessingPaused) as paused:
         await ask(kit, worker_db, case, job)
     assert paused.value.reason == "cost_guard"
