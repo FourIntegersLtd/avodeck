@@ -147,3 +147,15 @@ test("a refused date of birth shows how to write it", async () => {
   await user.click(screen.getByRole("button", { name: "Save case details" }));
   await waitFor(() => expect(box("subject_born_day")).toHaveAccessibleDescription(/Write the date like this: \d\d\/\d\d\/1961/));
 });
+
+test("a two-figure year is refused before anything is saved (R4-10)", async () => {
+  const sent: string[] = [];
+  const { user } = details(sent);
+  await screen.findByRole("button", { name: "Save case details" });
+  await waitFor(() => expect(box("subject_name")).not.toBeNull());
+  await user.type(box("subject_name"), "Zelda Quuxmore");
+  await typeBorn(user, "04", "03", "61");
+  await user.click(screen.getByRole("button", { name: "Save case details" }));
+  await waitFor(() => expect(box("subject_born_day")).toHaveAccessibleDescription(/Write the date like this: \d\d\/\d\d\/1961/));
+  expect(sent).toEqual([]);
+});
