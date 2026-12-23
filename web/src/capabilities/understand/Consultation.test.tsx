@@ -92,6 +92,17 @@ test("names the guidance in force with its version and a link, and nothing else 
   expect(within(guidance).getByText("2023 edition")).toBeInTheDocument();
 });
 
+test("guidance not matched to the questions is folded away, not shown as if it applied", async () => {
+  inCase("launch");
+  serve(consultation({ other_guidance: [{ code: "G2", title: "Another subject", version_label: "2019 edition", url: null }] }));
+  const { user } = open();
+  const guidance = await screen.findByRole("region", { name: "Guidance in force that day" });
+  const folded = within(guidance).getByText("Other guidance in force that day, not matched to the questions (1)");
+  expect(folded.closest("details")).not.toHaveAttribute("open");
+  await user.click(folded);
+  expect(within(guidance).getByText("Another subject (G2)")).toBeVisible();
+});
+
 test("saves your note", async () => {
   inCase("launch");
   const calls = serve(consultation({ note: "Earlier note" }));
