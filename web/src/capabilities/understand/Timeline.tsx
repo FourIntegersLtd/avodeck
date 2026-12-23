@@ -1,16 +1,16 @@
 // S11 The timeline. Lanes, their order and their words come from the API (the case's pack); this screen only
 // draws them. Filters (window, status, question, day) are sent to the server, which does the filtering.
 // The ribbon shows the whole record; the board or the list shows the window; the side panel shows one entry.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
 import { screenPath } from "../../foundation/lib/screens";
+import { useRecordsAdded } from "../../foundation/lib/useRecordsAdded";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
+import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, NoRecordsYet, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
 import { chronologyEntries } from "./chronologyEntries";
 import { DoubtfulDates } from "./DoubtfulDates";
-import { NoRecords } from "./NoRecords";
 import { casePath, GuidanceChanged } from "./shared";
 import { splitForTrack, TimelineBoard } from "./TimelineBoard";
 import { TimelineChronology } from "./TimelineChronology";
@@ -30,6 +30,13 @@ const SPLIT_DEFAULT = 72;
 const SPLIT_MIN = 40;
 const SPLIT_MAX = 85;
 
+
+/** Nothing on the timeline at all: says to add the records when none are there (N-047), else draws it as usual. */
+function EmptyRecord({ caseId, actions, children }: { caseId: string; actions?: string[] | null; children: ReactNode }) {
+  const records = useRecordsAdded(caseId);
+  if (records.loading && records.added === undefined) return <Loading />;
+  return records.added === false ? <NoRecordsYet caseId={caseId} actions={actions} level={3} /> : children;
+}
 
 type Event = Schemas["Event"];
 type ViewMode = "board" | "list";
@@ -332,7 +339,7 @@ export function Timeline() {
       {found.error ? (
         <LoadError onRetry={found.reload} />
       ) : data?.counts?.total === 0 ? (
-        <NoRecords caseId={caseId} actions={caseRow.data?.allowed_actions}>{stage}</NoRecords>
+        <EmptyRecord caseId={caseId} actions={caseRow.data?.allowed_actions}>{stage}</EmptyRecord>
       ) : (
         stage
       )}
