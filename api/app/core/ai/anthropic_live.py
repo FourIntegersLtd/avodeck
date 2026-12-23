@@ -143,7 +143,7 @@ class LiveAnthropic:
                 # too slow for one request. Only the final message is used.
                 async with self.client.messages.stream(**params) as stream:
                     reply = await stream.get_final_message()
-            except anthropic.BadRequestError:
+            except anthropic.BadRequestError as exc:
                 if not strict:
                     raise
                 # A schema over strict mode's limits is a 400 naming no content. Remember it at once (a retry after
@@ -151,7 +151,7 @@ class LiveAnthropic:
                 # stays the guard); a second 400 is raised as it is.
                 self._not_strict.add(key)
                 strict = False
-                _log_fallback(request, "schema_refused")
+                _log_fallback(request, "schema_refused", _safe_id(exc.request_id))
                 async with self.client.messages.stream(**_params(request, strict=False)) as stream:
                     reply = await stream.get_final_message()
         except anthropic.APIStatusError as exc:
@@ -247,10 +247,15 @@ class LiveAnthropic:
         )
 
 
-def _log_fallback(request: ModelRequest, reason: str) -> None:
-    """This call goes without the strict schema. The task and a reason code, nothing else (rule 6); `ai_calls`
-    has no column for it, so the log is where it is counted."""
-    logger.warning("strict schema fallback: task=%s reason=%s", request.task_id or "-", reason)
+def _log_fallback(request: ModelRequest, reason: str, request_id: str | None = None) -> None:
+    """This call goes without the strict schema. The task, a reason code and the refused call's ID, nothing else
+    (rule 6); `ai_calls` has no column for it, so the log is where it is counted. A refusal warns; the calls that
+    then go plain (every one of them, for a schema over the limits) do not flood the warnings."""
+    task = request.task_id or "-"
+    if reason == "refused_earlier":
+        logger.info("strict schema fallback: task=%s reason=%s", task, reason)
+    else:
+        logger.warning("strict schema fallback: task=%s reason=%s request_id=%s", task, reason, request_id or "-")
 
 
 _OUTCOMES: dict[type[ModelCallFailure], str] = {
