@@ -64,3 +64,14 @@ test("a number that is not in the body's form is said beside the box", async () 
   expect(box).toHaveValue("abc");
   expect(screen.queryByText("Saved")).toBeNull();
 });
+
+test("a refused save moves to the first box that is wrong, and its error goes when it is typed in", async () => {
+  const { user } = open();
+  const part = await about();
+  await user.click(part.getByRole("button", { name: "Save your details" }));
+  const name = part.getByLabelText("Full name");
+  await waitFor(() => expect(name).toHaveFocus());
+  await user.type(name, "Alex");
+  expect(name).not.toHaveAttribute("aria-invalid");
+  expect(name).toHaveFocus();
+});
