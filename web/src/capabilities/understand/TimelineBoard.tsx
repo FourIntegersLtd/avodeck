@@ -32,7 +32,15 @@ export const entryLabel = (e: Event, word: (kind: string) => string = kindWord) 
 const DATE_MARKS: Record<string, WordKey> = { printed_century: "timeline.date_assumed_century", line_above: "timeline.date_from_line_above" };
 export const dateMark = (events: Event[]) => events.map((e) => (e.date_basis ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
 
-export const entryName = (e: Event, word: (kind: string) => string = kindWord) => (e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word));
+/** A date or time the reader could not make sense of, such as "1/7/9% 02:10". */
+const MISREAD_DATE = /^\d{1,2}[/.-]\d{1,2}[/.-][\d%?]{1,4}(\s+\d{1,2}[:.]\d{2})?$/;
+/** The words to name an entry by: the page's words, unless all an undated entry has is a misread date. */
+export const entryWords = (e: Event) => (!axisIso(e) && MISREAD_DATE.test(e.summary ?? "") ? null : e.summary);
+
+export const entryName = (e: Event, word: (kind: string) => string = kindWord) => {
+  const words = entryWords(e);
+  return words ? w("timeline.card_name", { label: entryLabel(e, word), words }) : entryLabel(e, word);
+};
 
 /** Splits lane entries without a date for the axis out to the "not on a line yet" list. */
 export function splitForTrack(data: { lanes: Lane[]; unplaced: Event[] }) {
@@ -325,7 +333,7 @@ export function TimelineBoard({
               .map((e) => (
                 <li key={e.fact_id} className="av-story-unplaced__row">
                   <button type="button" className="av-story-unplaced__open" data-facts={e.fact_id} aria-label={entryName(e, word)} onClick={() => onOpen([e], e.fact_id)}>
-                    {e.summary || word(e.kind)}
+                    {entryWords(e) || entryLabel(e, word)}
                   </button>
                   <PageRef page={e.page_no} />
                 </li>

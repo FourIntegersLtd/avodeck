@@ -5,7 +5,7 @@ import { ListRow, StatusMark } from "../../foundation/ui";
 import { useHighlightAttrs } from "./highlight";
 import type { ChronologyEntry } from "./chronologyEntries";
 import { axisIso, longDate, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
-import { entryLabel } from "./TimelineBoard";
+import { entryLabel, entryWords } from "./TimelineBoard";
 import { w } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
 
@@ -58,7 +58,7 @@ function Row({ event, selected, onOpen }: { event: ChronologyEntry; selected: bo
               {notChecked && <> <NotCheckedTag /></>}
             </>
           }
-          quote={event.summary || undefined}
+          quote={entryWords(event) || undefined}
           expanded={selected}
           onToggle={() => onOpen([event], event.fact_id)}
         />

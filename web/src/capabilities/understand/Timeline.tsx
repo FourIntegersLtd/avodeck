@@ -49,7 +49,7 @@ export function Timeline() {
   const [questionId, setQuestionId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [windowPreset, setWindowPreset] = useState<WindowPreset>("period");
+  const [windowPreset, setWindowPreset] = useState<WindowPreset>("whole");
   const [periodSeeded, setPeriodSeeded] = useState(false);
   const [seenOn, setSeenOn] = useState("");
   const [dayOn, setDayOn] = useState(false);
@@ -70,8 +70,8 @@ export function Timeline() {
   // The ribbon always shows the whole record (as it stood on the chosen day), whatever the window and filters.
   const whole = useRibbonData(caseId, day);
   const recordRange = whole.data?.range ?? null;
-  // Until the instruction period (or, without one, the last two years) is applied, the board neither asks for
-  // nor draws anything: it would show the record's own span and then jump.
+  // The first view is the whole record. Choosing the instruction period (or, without one, the last two years)
+  // asks for and draws nothing until it is applied: it would show the record's own span and then jump.
   const windowReady =
     windowPreset !== "period" ||
     periodSeeded ||
