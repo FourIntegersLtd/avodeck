@@ -48,7 +48,6 @@ SUGGESTED = [
     ("instructing_party_name", "Harland & Price LLP"),
     ("instructing_party_type", IP_TYPE),
     ("party_role", PARTY_ROLE),
-    ("subject_date_of_birth", "1969-03-14"),  # N-018: found by the identifier strip, not by the model
 ]
 
 

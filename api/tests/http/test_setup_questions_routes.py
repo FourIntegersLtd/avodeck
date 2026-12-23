@@ -149,7 +149,16 @@ def url(world: dict[str, uuid.UUID], tail: str) -> str:
     return f"/v1/cases/{world['case']}/{tail}"
 
 
+async def name_the_subject(client: Any, case: uuid.UUID) -> None:
+    """R4-11: a letter is read only once the person it is about is named. Only the named expert can name them;
+    a name a test already recorded is left alone."""
+    got = await client.get(f"/v1/cases/{case}/subject")
+    if got.status_code == 200 and not got.json()["identity_recorded"]:
+        await client.put(f"/v1/cases/{case}/subject/identity", json={"name": "Quentin Marlowe"})
+
+
 async def upload(client: Any, case: uuid.UUID, data: bytes, filename: str, *, scanned: bool = True) -> str:
+    await name_the_subject(client, case)
     body = {"kind": "instructions", "filename": filename, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     started = await client.post(f"/v1/cases/{case}/uploads", json=body)
     assert started.status_code == 201, started.status_code

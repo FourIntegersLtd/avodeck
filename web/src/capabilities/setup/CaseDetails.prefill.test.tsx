@@ -1,11 +1,12 @@
-// N-018: what the letter says lands in the right boxes: the firm as the firm, the other side, and who it is about.
-import { bornValues } from "./Born.testing";
+// N-018: what the letter says lands in the right boxes: the firm as the firm and the other side.
+// R4-11: who it is about is never read from the letter; the expert writes it, and the letter is read once it is saved.
+import { bornValues, typeBorn } from "./Born.testing";
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { caseItem, inCase } from "./testing";
+import { caseItem, inCase, questions } from "./testing";
 
 const IV = "b1111111-1111-4111-8111-111111111111";
 
@@ -61,19 +62,19 @@ const LETTER = [
   { field: "instructing_party_firm", value: "Harland & Price LLP" },
   { field: "other_side_name", value: "Brookvale Surgery" },
   { field: "other_side_name", value: "Dr R Patel" },
-  { field: "subject_name", value: "Jane Sample" },
-  { field: "subject_date_of_birth", value: "1961-03-04" },
 ];
 
-test("the firm, the other side and who it is about are filled in their own boxes, and saved", async () => {
+test("the firm and the other side are filled in their own boxes, and saved; who it is about is the expert's to write", async () => {
   const { user, sent } = open(LETTER);
   const region = await who();
   await waitFor(() => expect(within(region).getByLabelText("Firm or organisation")).toHaveValue("Harland & Price LLP"));
   expect(within(region).getByLabelText("Name of the person who instructed you")).toHaveValue("R. Tennant");
   const boxes = within(otherSide()).getAllByRole("textbox");
   expect(boxes.map((b) => (b as HTMLInputElement).value)).toEqual(["Brookvale Surgery", "Dr R Patel"]);
-  expect(nameBox()).toHaveValue("Jane Sample");
-  expect(bornValues()).toEqual(["04", "03", "1961"]);
+  expect(nameBox()).toHaveValue("");
+  expect(bornValues()).toEqual(["", "", ""]);
+  await user.type(nameBox(), "Jane Sample");
+  await typeBorn(user, "04", "03", "1961");
   await save(user);
   await waitFor(() => expect(sent.identity).toEqual([{ name: "Jane Sample", other_names: [], date_of_birth: "04/03/1961" }]));
   expect(sent.party).toEqual([
@@ -85,18 +86,34 @@ test("the firm, the other side and who it is about are filled in their own boxes
   expect((sent.decision as { decision: string }[]).map((d) => d.decision)).toEqual(LETTER.map(() => "accepted"));
 });
 
-test("someone already on the other side, and details already recorded, are not filled again", async () => {
+test("someone already on the other side is not filled again", async () => {
   open(LETTER, { identityRecorded: true, parties: [{ name: "Brookvale Surgery" }] });
   await waitFor(() => expect(within(otherSide()).getByRole("textbox")).toHaveValue("Dr R Patel"));
-  expect(nameBox()).toHaveValue("");
-  expect(bornValues()).toEqual(["", "", ""]);
 });
 
-test("a date of birth from the letter with no name does not stop the case details saving", async () => {
-  const { user, sent } = open([{ field: "subject_date_of_birth", value: "1961-03-04" }]);
-  await waitFor(() => expect(bornValues()).toEqual(["04", "03", "1961"]));
+const AFTER_NAME = "We'll read the letter once the name of the person it is about is saved.";
+
+test("a letter waiting for the name says so, until the name is saved (R4-11)", async () => {
+  const { user } = open([]);
+  server.use(
+    http.get("/v1/cases/:caseId/instructions", () => json([{ id: IV, kind: "letter", version_no: 1 }])),
+  );
+  const letter = await screen.findByRole("region", { name: "Letter of instruction" });
+  expect(await within(letter).findByText(AFTER_NAME)).toBeInTheDocument();
+  await user.type(nameBox(), "Jane Sample");
   await save(user);
-  expect(await screen.findByText("Saved")).toBeInTheDocument();
-  expect(sent.identity).toBeUndefined();
-  expect(sent.decision).toBeUndefined();
+  await waitFor(() => expect(within(letter).queryByText(AFTER_NAME)).toBeNull());
+});
+
+test("the questions screen says the letter waits for the name, not that it is being read (R4-11)", async () => {
+  inCase("launch");
+  server.use(
+    http.get("/v1/cases/:caseId/questions", () =>
+      json(questions({ questions: [], assumptions: [], unread: true, reading: false, warnings: ["setup.questions.warning.needs_name"] })),
+    ),
+  );
+  renderAt(`/cases/${CASE_A}/questions`);
+  expect(await screen.findByText(AFTER_NAME)).toBeInTheDocument();
+  expect(screen.queryByText("setup.questions.warning.needs_name")).toBeNull();
+  expect(screen.queryByText("We couldn't read the letter. Please try again.")).toBeNull();
 });
