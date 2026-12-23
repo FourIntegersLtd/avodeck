@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from app.core.contracts.step_meters import answered_questions
-from tests.support.contracts import add_question
+from tests.support.contracts import add_fact, add_question
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
 from tests.support.seed import Seed
@@ -37,6 +37,13 @@ def case_for(seed: Seed, combo: Combo, status: str = "active") -> tuple[uuid.UUI
     org = seed.org(kind="personal", members={expert: "owner"})
     case = seed.case(org, expert, status=status, packs=combo.case_row())
     return expert, case
+
+
+def decide_any_facts(admin: psycopg.Connection, combo: Combo, step: str, case: uuid.UUID, page: uuid.UUID) -> None:
+    """A pack may decide facts in its reading step (the fixture packs do): that step is finished only then."""
+    meters = next(s.get("meters", []) for s in combo.raw("case-type", "workflow.yaml")["steps"] if s["key"] == step)
+    if "facts_decided" in meters:
+        add_fact(admin, case, page, status="verified")
 
 
 @pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.case_type)
@@ -182,7 +189,8 @@ async def test_the_case_is_at_the_furthest_step_with_work_outstanding(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
         (case, page, expert),
     )
-    # every page read: the next step
+    decide_any_facts(admin, combo, reading, case, page)
+    # every page read (and, where the same step decides facts, each one decided): the next step
     assert await stage_of(client_for, expert, case) == keys[keys.index(reading) + 1]
 
     admin.execute(

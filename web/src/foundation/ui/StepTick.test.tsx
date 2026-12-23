@@ -5,7 +5,7 @@ import { renderUi } from "../../test/render";
 import { CaseHeader } from "./CaseHeader";
 
 const steps = [{ key: "prepare" }, { key: "read" }, { key: "write" }, { key: "court" }];
-const ticked = (progress?: Record<string, { done: number; total: number; percent: number }>) => {
+const ticked = (progress?: Record<string, { done: number; total: number; percent: number; finished?: boolean }>) => {
   const { container } = renderUi(
     <MemoryRouter>
       <CaseHeader bar caseId="c1" steps={steps} current="write" progress={progress} title="Mrs A" />

@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 
 from app.core import logs, metrics, sandbox
+from app.core.auth.access import CaseAccess
 from app.core.auth.supabase import SupabaseAuth
 from app.core.config import (
     ConfigError,
@@ -24,6 +26,7 @@ from app.core.config import (
     sse_settings,
 )
 from app.core.contracts.reading import PageReadLog
+from app.core.contracts.step_meters import answered_questions
 from app.core.contracts.today import NeedsYouRegistry
 from app.core.contracts.today import needs_you as default_needs_you
 from app.core.cors import Cors
@@ -34,6 +37,7 @@ from app.core.email_live import mailer_from_env
 from app.core.errors import install_error_handlers
 from app.core.features import DEFAULT_PACKAGE as DEFAULT_FEATURES
 from app.core.features import feature_routers, start_features
+from app.core.http import DbConn
 from app.core.notify import CaseNotifier
 from app.core.packs import PackLibrary, default_library
 from app.core.rate_limits import StreamCap
@@ -61,6 +65,17 @@ from app.features.pipeline import pipeline_router
 from app.features.reader.log import ReaderPageReadLog
 from app.features.report.routes_colleague import colleague_router
 from app.features.trial.routes_webhook import webhook_router as esign_webhook_router
+from app.features.write.routes_progress import write_progress
+
+
+@answered_questions.register
+async def _answered_questions(
+    case_id: uuid.UUID, request: Request, access: CaseAccess, conn: DbConn
+) -> tuple[int, int]:
+    """The step bar's writing count is the one the writing screens show (N-010, N-041): slice E's own rule."""
+    progress = await write_progress(case_id, request, access, conn, request.app.state.crypto)
+    return progress.answered, progress.total
+
 
 # Slice B's read log is the app's own; a test passing `page_reads=None` gets a gate that stays shut.
 READER_LOG = ReaderPageReadLog()

@@ -1,0 +1,104 @@
+"""The step bar's counts and the case's current step, as the restricted role (rule 9, N-010).
+
+The same behaviour the HTTP tests check, at the database: no sign-in service needed.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import psycopg
+import pytest
+
+from app.core.packs import load_library
+from app.core.stage import furthest_steps
+from app.core.step_progress import step_counts
+from tests.support.contracts import add_fact, add_question
+from tests.support.packs import BOTH, FIXTURE_ROOT, LAUNCH_ROOT, Combo
+from tests.support.seed import Seed
+
+pytestmark = pytest.mark.anyio
+
+
+def steps_of(combo: Combo) -> list[dict[str, Any]]:
+    return list(combo.raw("case-type", "workflow.yaml")["steps"])
+
+
+def step_with(combo: Combo, meter: str) -> str:
+    return str(next(s["key"] for s in steps_of(combo) if meter in s.get("meters", [])))
+
+
+def case_for(seed: Seed, combo: Combo) -> tuple[uuid.UUID, uuid.UUID]:
+    expert = seed.person()
+    org = seed.org(kind="personal", members={expert: "owner"})
+    return expert, seed.case(org, expert, status="active", packs=combo.case_row())
+
+
+async def as_person(api_dsn: str, person: uuid.UUID) -> psycopg.AsyncConnection:
+    conn = await psycopg.AsyncConnection.connect(api_dsn)
+    await conn.execute("select set_config('app.person_id', %s, true)", (str(person),))
+    return conn
+
+
+async def counted(
+    api_dsn: str, person: uuid.UUID, case: uuid.UUID, combo: Combo, *, prepared: bool = True
+) -> dict[str, dict[str, Any]]:
+    async with await as_person(api_dsn, person) as conn:
+        got = await step_counts(conn, case, steps_of(combo), prepared=prepared, answered=(2, 2))
+    return {s["key"]: s for s in got}
+
+
+def decide_any_facts(admin: psycopg.Connection, combo: Combo, step: str, case: uuid.UUID, page: uuid.UUID) -> None:
+    """A pack may decide facts in its reading step (the fixture packs do): that step is finished only then."""
+    meters = next(s.get("meters", []) for s in combo.raw("case-type", "workflow.yaml")["steps"] if s["key"] == step)
+    if "facts_decided" in meters:
+        add_fact(admin, case, page, status="verified")
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.case_type)
+async def test_counts_only_what_is_known(api_dsn: str, seed: Seed, admin: psycopg.Connection, combo: Combo) -> None:
+    expert, case = case_for(seed, combo)
+    empty = await counted(api_dsn, expert, case, combo)
+    prepare = empty[step_with(combo, "questions_confirmed")]
+    assert (prepare["total"], prepare["percent"], prepare["finished"]) == (0, None, False)
+
+    add_question(admin, case, number=1, status="confirmed")
+    got = await counted(api_dsn, expert, case, combo)
+    assert got[step_with(combo, "questions_confirmed")]["finished"] is True
+    write = got[step_with(combo, "report_stages")]
+    assert (write["done"], write["total"], write["finished"]) == (2, 2, False)
+
+    unprepared = await counted(api_dsn, expert, case, combo, prepared=False)
+    assert {(s["done"], s["total"], s["finished"]) for s in unprepared.values()} == {(None, None, False)}
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.case_type)
+async def test_the_furthest_step_with_work(api_dsn: str, seed: Seed, admin: psycopg.Connection, combo: Combo) -> None:
+    expert, case = case_for(seed, combo)
+    keys = [str(s["key"]) for s in steps_of(combo)]
+    jurisdiction, case_type, specialty = admin.execute(
+        "select jurisdiction, case_type, specialty from app.cases where id = %s", (case,)
+    ).fetchone()  # type: ignore[misc]
+    row = {"id": case, "status": "active", "jurisdiction": jurisdiction, "case_type": case_type, "specialty": specialty}
+    packs = load_library(LAUNCH_ROOT, FIXTURE_ROOT)
+
+    async def furthest() -> str | None:
+        async with await as_person(api_dsn, expert) as conn:
+            return (await furthest_steps(conn, packs, [row])).get(case)
+
+    assert await furthest() is None  # no work yet
+
+    page = seed.page(case, seed.document(case), 1)
+    admin.execute(
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
+        (case, page, expert),
+    )
+    decide_any_facts(admin, combo, step_with(combo, "pages_read"), case, page)
+    assert await furthest() == keys[keys.index(step_with(combo, "pages_read")) + 1]
+
+    admin.execute(
+        "insert into app.report_versions (case_id, version_no, type, display_name) values (%s, 1, 'initial', 'r')",
+        (case,),
+    )
+    assert await furthest() == step_with(combo, "report_stages")

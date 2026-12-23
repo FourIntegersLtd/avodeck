@@ -72,7 +72,7 @@ export function CaseLayout() {
   if (home) return <Navigate to={home} replace />;
   const homePath = firstScreenInCase(["case_home"], caseId);
   const pills = Object.fromEntries(
-    (stepProgress.data?.steps ?? []).flatMap((s) => (s.percent === null || s.done === null || s.total === null ? [] : [[s.key, { done: s.done, total: s.total, percent: s.percent }]])),
+    (stepProgress.data?.steps ?? []).flatMap((s) => (s.percent === null || s.done === null || s.total === null ? [] : [[s.key, { done: s.done, total: s.total, percent: s.percent, finished: s.finished }]])),
   );
   const counts = progress.data;
   const actions = caseActions({

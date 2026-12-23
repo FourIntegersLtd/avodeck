@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from app.core.contracts.today import CaseCard, NeedsYouItem, NeedsYouRegistry
 from app.core.http import DbConn, router
-from app.core.stage import stage_and_carry_on
+from app.core.stage import furthest_steps, stage_and_carry_on
 
 logger = logging.getLogger("app.today")
 today_router = router(prefix="/v1", tags=["today"])
@@ -104,8 +104,12 @@ async def today(
             {"open": list(OPEN), "org": organisation_id, "q": _like_escape(q) if q else None, "zone": zone},
         )
         cards = []
-        for row in await cur.fetchall():
-            row["stage"], row["carry_on"] = stage_and_carry_on(request.app.state.packs, row)
+        rows = await cur.fetchall()
+        reached = await furthest_steps(conn, request.app.state.packs, rows, id_field="case_id")
+        for row in rows:
+            row["stage"], row["carry_on"] = stage_and_carry_on(
+                request.app.state.packs, row, reached.get(row["case_id"])
+            )
             cards.append(CaseCard(**row))
         await cur.execute(
             "select count(*) as n from app.cases where status = any(%s) and (%s::uuid is null or organisation_id = %s)",

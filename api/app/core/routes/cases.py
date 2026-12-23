@@ -20,7 +20,7 @@ from app.core.auth.access import CaseAccess, check_case_access, require_case_acc
 from app.core.contracts.today import CarryOn
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, router, stale
-from app.core.stage import stage_and_carry_on
+from app.core.stage import furthest_steps, stage_and_carry_on
 
 cases_router = router(prefix="/v1/cases", tags=["cases"])
 
@@ -184,7 +184,7 @@ async def create_case(body: CaseCreate, request: Request, conn: DbConn, response
         await cur2.execute(sql.SQL("select {} from app.cases where id = %s").format(sql.SQL(_COLUMNS)), (case_id,))
         created = await cur2.fetchone()
     assert created is not None
-    return _case(request, created, access, response)
+    return await _case(request, created, access, conn, response)
 
 
 async def _today(conn: DbConn) -> date:
@@ -205,9 +205,12 @@ async def _is_nameable(conn: DbConn, organisation_id: uuid.UUID, person_id: uuid
     return bool(found and found[0])
 
 
-def _case(request: Request, row: dict[str, object], access: CaseAccess, response: Response) -> Case:
+async def _case(request: Request, row: dict[str, object], access: CaseAccess, conn: DbConn, response: Response) -> Case:
+    reached = await furthest_steps(conn, request.app.state.packs, [row])
     response.headers["etag"] = etag(int(row.pop("version")))  # type: ignore[call-overload]
-    row["stage"], row["carry_on"] = stage_and_carry_on(request.app.state.packs, row)
+    row["stage"], row["carry_on"] = stage_and_carry_on(
+        request.app.state.packs, row, reached.get(cast(uuid.UUID, row["id"]))
+    )
     return Case(**row, allowed_actions=list(access.allowed_actions))  # type: ignore[arg-type]
 
 
@@ -223,7 +226,7 @@ async def get_case(
         await cur.execute(sql.SQL("select {} from app.cases where id = %s").format(sql.SQL(_COLUMNS)), (case_id,))
         row = await cur.fetchone()
     assert row is not None  # require_case_access has already answered 404
-    return _case(request, row, access, response)
+    return await _case(request, row, access, conn, response)
 
 
 @cases_router.patch("/{case_id}", response_model=Case)
@@ -265,4 +268,4 @@ async def update_case(
     await audit.record(
         conn, action="case.updated", target=f"case:{case_id}", case_id=case_id, organisation_id=row["organisation_id"]
     )
-    return _case(request, row, access, response)
+    return await _case(request, row, access, conn, response)

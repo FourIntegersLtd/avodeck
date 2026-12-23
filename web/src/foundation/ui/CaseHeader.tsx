@@ -19,7 +19,7 @@ export interface CaseHeaderProps {
   /** Under the case name: "case type · due 30 Nov". */
   subtitle?: ReactNode;
   /** Whole-number percent done for the steps that can say (by step key), shown on the step's pill. */
-  progress?: Record<string, { done: number; total: number; percent: number }>;
+  progress?: Record<string, { done: number; total: number; percent: number; finished?: boolean }>;
   /** False until a report has been served: the court step then offers only its landing screen (and closing). */
   served?: boolean;
   /** Screen keys with nothing to show for this case: no tab, and no step pill leads to them. */
@@ -46,8 +46,14 @@ function stepPath(
   return firstScreenInCase(step.screens, caseId);
 }
 
-/** A step is ticked only when its own count is complete; a step with nothing to count is never done. */
-export function stepFinished(counted: { done: number | null; total: number | null } | undefined): boolean {
+/**
+ * A step is ticked only when the server says it is finished; without that word, when its own count is
+ * complete. A step with nothing to count is never done.
+ */
+export function stepFinished(
+  counted: { done: number | null; total: number | null; finished?: boolean } | undefined,
+): boolean {
+  if (counted?.finished !== undefined) return counted.finished;
   return !!counted && counted.total !== null && counted.total > 0 && (counted.done ?? 0) >= counted.total;
 }
 
