@@ -32,6 +32,7 @@ from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures an
 )
 from tests.support.db import ClientFor, scope_for
 from tests.support.focus import add_focus_version
+from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
@@ -189,6 +190,27 @@ async def test_confirming_freezes_the_period_the_packs_the_rule_set_and_the_rout
     )
     assert frozen.pack_versions  # every layer of the case's packs, with its version
     assert (frozen.rule_set, frozen.routes) == (FOCUS_RULE_SET, FIRST_ROUTES)
+
+
+async def test_confirming_freezes_a_new_search_only_when_its_flag_is_on(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection, api_db: Any
+) -> None:
+    """Switching a search on waits for the expert's next confirm; the version made before keeps the searches it had."""
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    await client.put(url(world, PATH), json=PERIOD)
+    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 1
+    seed = Seed(admin)
+    seed.flag("focus_rules", "person", world["expert"])
+    seed.flag("focus_meaning", "person", world["expert"])
+    assert (await client.get(url(world, "focus"))).json()["pending_changes"] is True
+    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 2
+    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        first, second = [await version_settings(conn, world["case"], n) for n in (1, 2)]
+    assert first is not None and second is not None
+    assert (first.routes, first.meaning_by_entry) == (FIRST_ROUTES, False)
+    assert (second.routes, second.meaning_by_entry) == (("words", "meaning", "rules"), True)
 
 
 async def test_a_changed_period_is_pending_until_confirmed_and_the_earlier_version_keeps_its_own(
