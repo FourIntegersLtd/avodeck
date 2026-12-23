@@ -75,11 +75,11 @@ class Case:
             self.admin.execute("update app.facts set status = %s where id = %s", (status, row[0]))
         return uuid.UUID(str(row[0]))
 
-    def question(self, number: int = 1) -> uuid.UUID:
+    def question(self, number: int = 1, text: str = "zz?") -> uuid.UUID:
         row = self.admin.execute(
-            "insert into app.questions (case_id, number, text_verbatim, kind) values (%s, %s, 'zz?', 'zz')"
+            "insert into app.questions (case_id, number, text_verbatim, kind) values (%s, %s, %s, 'zz')"
             " returning id",
-            (self.id, number),
+            (self.id, number, text),
         ).fetchone()
         assert row is not None
         self.admin.execute("update app.questions set status = 'confirmed' where id = %s", (row[0],))
@@ -502,3 +502,18 @@ async def test_a_date_before_birth_or_after_today_is_not_placed_and_is_listed_to
     assert body["range"] == span
     assert ribbon["range"] == span
     assert sum(sum(lane["counts"]) for lane in ribbon["lanes"]) == 2
+
+
+async def test_a_visit_whose_date_a_question_names_says_so(client_for: ClientFor, seed: Seed) -> None:
+    case = Case(seed, LAUNCH)
+    visit = case.fact("consultation", date(2024, 5, 1))
+    other = case.fact("consultation", date(2024, 5, 2), page=2)
+    result = case.fact("result", date(2024, 5, 1), page=3)
+    question = case.question(1, "zz on 1st May 2024 zz?")
+    client = await client_for(case.expert)
+    body = (await client.get(f"/v1/cases/{case.id}/timeline")).json()
+    got = {e["fact_id"]: e["named_by_question_ids"] for lane in body["lanes"] for e in lane["events"]}
+    assert got == {str(visit): [str(question)], str(other): [], str(result): []}
+    seen = (await client.get(f"/v1/cases/{case.id}/consultations/{visit}")).json()
+    assert seen["named_by_numbers"] == [1]
+    assert seen["question_numbers"] == [], "a mention is not a link the expert confirmed"
