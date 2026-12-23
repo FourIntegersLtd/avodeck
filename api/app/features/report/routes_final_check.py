@@ -91,19 +91,20 @@ class Acknowledged(BaseModel):
 
 @router.post("/cases/{case_id}/report/final-check", status_code=202, response_model=Queued)
 async def run_final_check(case_id: uuid.UUID, access: Build, conn: DbConn, build: bool = False) -> Queued:
-    """`?build=true` ("Check my report"): the same job first builds the report when the draft is missing or
-    out of date."""
+    """`?build=true` ("Check my report"): the same job builds the report first, then checks it."""
     if build:
         await refuse_if_served(conn, case_id)
     elif await latest_draft(conn, case_id) is None:
         raise ApiError("not_built", "Build the report first.", 409)
-    # One waiting check per case: every click while one is queued gets that job back, so a loop of requests
-    # cannot queue a model call each (one may run and one may wait at most).
+    # One waiting check of each sort per case: every click while one is queued gets that job back, so a loop of
+    # requests cannot queue a model call each. A build only reuses the job already marked to build: marking
+    # another here would not be committed before a worker could start it.
     await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"final_check:{case_id}",))
     cur = await conn.execute(
-        "select id from app.jobs where case_id = %s and kind = 'final_check' and status = 'queued'"
+        "select id from app.jobs where case_id = %(case)s and kind = 'final_check' and status = 'queued'"
+        " and (not %(build)s or id = (select build_for_job from app.report_settings where case_id = %(case)s))"
         " order by created_at limit 1",
-        (case_id,),
+        {"case": case_id, "build": build},
     )
     waiting = await cur.fetchone()
     job_id = waiting[0] if waiting is not None else await registry.enqueue(conn, case_id, "final_check")

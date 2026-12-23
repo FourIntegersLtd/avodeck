@@ -142,6 +142,8 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     """Build a new draft of the case's report on the job's connection; returns its version id."""
     services = current()
     crypto, storage = services.case_crypto(), services.files()
+    # Builds of one case take turns (held to the end of the transaction), so each gets its own version number.
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report_build:{case_id}",))
     pack = await pack_for(conn, services.packs, case_id)
     cur = await conn.execute("select citation_style from app.report_settings where case_id = %s", (case_id,))
     row = await cur.fetchone()
@@ -239,32 +241,14 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     return row[0] if row else None
 
 
-async def _stale(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
-    """Whether "Check my report" has to build first: no draft; something written or set since it was built; or
-    it has been checked already, so whatever the expert fixed since (their details, a signature) is printed."""
-    version_id = await latest_draft(conn, case_id)
-    if version_id is None:
-        return True
-    cur = await conn.execute(
-        "select v.created_at < greatest("
-        " (select max(updated_at) from app.opinions where case_id = v.case_id),"
-        " (select max(updated_at) from app.report_section_texts where case_id = v.case_id),"
-        " (select max(updated_at) from app.report_settings where case_id = v.case_id))"
-        " or exists (select 1 from app.final_check_runs r where r.report_version_id = v.id)"
-        " from app.report_versions v where v.id = %s",
-        (version_id,),
-    )
-    row = await cur.fetchone()
-    return row is not None and bool(row[0])
-
-
 @registry.kind("final_check", interactive=True, changes_case=False)
 async def final_check(ctx: JobContext) -> None:
     async def build_first(conn: AsyncConnection) -> None:
         cur = await conn.execute(
             "select 1 from app.report_settings where case_id = %s and build_for_job = %s", (ctx.case_id, ctx.job_id)
         )
-        if await cur.fetchone() is not None and await _stale(conn, ctx.case_id):
+        # Whatever the draft prints may have changed since it was built, so "Check my report" always builds.
+        if await cur.fetchone() is not None:
             await build(conn, ctx.case_id, ctx.job_id)
 
     async def work(conn: AsyncConnection) -> None:
