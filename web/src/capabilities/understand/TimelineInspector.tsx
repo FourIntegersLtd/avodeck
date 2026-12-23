@@ -72,6 +72,8 @@ export function TimelineInspector({
   const chips = current.question_ids.flatMap((id) => (numbers?.[id] === undefined ? [] : [{ id, n: numbers[id]! }]));
   const { show } = useHighlight();
   const linked = current.question_ids.length;
+  // until regenerated
+  const namedBy = ((current as Event & { named_by_question_ids?: string[] }).named_by_question_ids ?? []).flatMap((id) => (numbers?.[id] === undefined ? [] : [numbers[id]!]));
   const dated = !!axisIso(current);
   const mark = dateMark([current]);
 
@@ -125,7 +127,13 @@ export function TimelineInspector({
           <div>
             <dt>{w("timeline.inspector.question")}</dt>
             <dd className="av-story-panel__linked">
-              <span>{linked ? w("timeline.linked", { count: linked }) : w("timeline.not_linked")}</span>
+              <span>
+                {linked
+                  ? w("timeline.linked", { count: linked })
+                  : namedBy.length
+                    ? w("timeline.named_by", { count: namedBy.length, questions: namedBy.map((n) => t("ui.qchip", { n })).join(", ") })
+                    : w("timeline.not_linked")}
+              </span>
               {chips.map((c) => (
                 <QuestionToggle key={c.id} questionId={c.id} n={c.n} />
               ))}

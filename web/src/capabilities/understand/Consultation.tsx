@@ -323,6 +323,7 @@ export function Consultation() {
   const updating = found.loading;
   const day = c.entry.event_date ?? c.entry.available_at;
   const change = can("availability.override") ? setChanging : undefined;
+  const namedBy = (c as typeof c & { named_by_numbers?: number[] }).named_by_numbers ?? []; // until regenerated
   const pick = (value: string) => {
     setTyped(value);
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) setOn(value);
@@ -343,7 +344,9 @@ export function Consultation() {
               ))}
             </div>
           ) : (
-            <p className="av-muted">{w("timeline.not_linked")}</p>
+            <p className="av-muted">
+              {namedBy.length ? w("timeline.named_by", { count: namedBy.length, questions: namedBy.map((n) => t("ui.qchip", { n })).join(", ") }) : w("timeline.not_linked")}
+            </p>
           )}
         </div>
         <div className="av-understand-asseen">
