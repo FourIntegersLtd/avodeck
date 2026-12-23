@@ -226,6 +226,9 @@ export function CaseHeader({
           <Logo />
         </span>
         <span className="av-case-bar__divider" aria-hidden="true" />
+        <Link to={screenPath("cases") ?? "/today"} className="av-text-link av-case-bar__back">
+          {t("ui.case_header.cases")}
+        </Link>
         <div className="av-case-bar__name">
           {title}
           {subtitle && <span className="av-case-bar__sub">{subtitle}</span>}

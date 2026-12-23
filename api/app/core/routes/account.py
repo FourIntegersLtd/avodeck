@@ -62,7 +62,13 @@ async def list_sessions(session: CurrentSession, conn: DbConn) -> list[Device]:
         " where person_id = app.current_person_id() and revoked_at is null order by created_at, id"
     )
     return [
-        Device(id=r[0], device_label=r[1], created_at=r[2], last_seen_at=r[3], current=r[0] == session.id)
+        Device(
+            id=r[0],
+            device_label=sessions.readable_device(r[1]),
+            created_at=r[2],
+            last_seen_at=r[3],
+            current=r[0] == session.id,
+        )
         for r in await cur.fetchall()
     ]
 

@@ -118,6 +118,7 @@ a.av-step__hit:hover .av-step--current .av-step__pill { background: var(--surfac
 .av-shell__bar { min-height: 76px; padding: var(--space-3) var(--gutter); display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .av-shell__nav ul { list-style: none; display: flex; gap: var(--space-1); margin: 0; padding: 0; }
 .av-shell__nav a { display: inline-flex; align-items: center; min-height: var(--button-min-height); padding: 0 var(--space-4); border-radius: var(--radius); font-weight: 700; text-decoration: none; color: var(--ink-soft); }
+.av-shell__help[aria-current="page"],
 .av-shell__nav a[aria-current="page"] { background: var(--green-tint); color: var(--green-dark); }
 /* The hamburger and its drawer: mobile-only (see the breakpoint below). On a wide screen the
    header's own nav (above) shows the main places directly, and these stay hidden. */

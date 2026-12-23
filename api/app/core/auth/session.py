@@ -154,8 +154,35 @@ def current_session(request: Request) -> Session:
     return session
 
 
+_BROWSERS = (
+    ("Edge", ("Edg/", "EdgA/", "EdgiOS/")),
+    ("Opera", ("OPR/",)),
+    ("Firefox", ("Firefox/", "FxiOS/")),
+    ("Chrome", ("Chrome/", "CriOS/")),
+    ("Safari", ("Safari/",)),
+)  # order matters: most browsers also claim to be the ones below them
+_MACHINES = (
+    ("iPad", "iPad"),
+    ("iPhone", "iPhone"),
+    ("Android", "Android"),
+    ("Windows", "Windows"),
+    ("Mac OS X", "Mac"),
+    ("CrOS", "Chromebook"),
+    ("Linux", "Linux"),
+)
+
+
+def readable_device(agent: str) -> str:
+    """ "Chrome on Mac" for a browser's own long string; anything else is kept, cut to fit."""
+    if not agent.startswith("Mozilla/"):
+        return agent[:DEVICE_LABEL_MAX]
+    browser = next((name for name, marks in _BROWSERS if any(m in agent for m in marks)), None)
+    machine = next((name for mark, name in _MACHINES if mark in agent), None)
+    return " on ".join(part for part in (browser, machine) if part)
+
+
 def device_label(request: Request) -> str:
-    return (request.headers.get("user-agent") or "")[:DEVICE_LABEL_MAX]
+    return readable_device(request.headers.get("user-agent") or "")
 
 
 @dataclass(frozen=True)

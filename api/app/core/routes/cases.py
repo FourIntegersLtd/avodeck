@@ -31,6 +31,7 @@ _COLUMNS = (
     " app.case_ever_served(id) as ever_served"
 )
 
+
 class Case(BaseModel):
     id: uuid.UUID
     organisation_id: uuid.UUID

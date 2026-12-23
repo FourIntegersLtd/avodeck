@@ -110,7 +110,9 @@ export function AppShell({ children, name, support }: AppShellProps) {
   const nav: Array<readonly [string, string]> = support
     ? consolePath ? [["support", consolePath] as const] : []
     : [["today", "/today"], ...places];
-  const current = currentPlace(nav, useLocation());
+  const location = useLocation();
+  const { pathname } = location;
+  const current = currentPlace(nav, location);
   // A case screen has its own single bar (logo, case, steps, avatar) from the case frame.
   const inCase = useMatch("/cases/:caseId/*") !== null;
   // Always on for support staff, case screens too, so nobody mistakes this for an expert's account.
@@ -169,7 +171,7 @@ export function AppShell({ children, name, support }: AppShellProps) {
             </Link>
             )}
             {help && (
-              <Link to={help} className="av-shell__help">
+              <Link to={help} className="av-shell__help" aria-current={pathname.startsWith(help) ? "page" : undefined}>
                 {t("app.nav.help")}
               </Link>
             )}

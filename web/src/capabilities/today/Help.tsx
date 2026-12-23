@@ -13,11 +13,15 @@ function HelpForm() {
   const { pathname } = useLocation();
   const [topic, setTopic] = useState<Topic>("case");
   const [message, setMessage] = useState("");
-  const [state, setState] = useState<"idle" | "sent" | "too_many" | "failed">("idle");
+  const [state, setState] = useState<"idle" | "empty" | "sent" | "too_many" | "failed">("idle");
   const { busy, run } = useBusy();
 
   const send = () =>
     run(async () => {
+      if (!message.trim()) {
+        setState("empty");
+        return;
+      }
       try {
         await unwrap(api.POST("/v1/help-requests", { body: { topic, message, page: pathname.replace(/[^A-Za-z0-9/_-]/g, "").slice(0, 201) || "/" } }));
         setMessage("");
@@ -43,7 +47,8 @@ function HelpForm() {
       {state === "sent" && <Notice tone="success">{t("help.form.sent")}</Notice>}
       {state === "too_many" && <Notice tone="error">{t("help.form.too_many")}</Notice>}
       {state === "failed" && <Notice tone="error">{t("help.form.failed")}</Notice>}
-      <Button type="submit" busy={busy} disabled={!message.trim()}>{t("help.form.send")}</Button>
+      {state === "empty" && <Notice tone="error">{t("help.form.empty")}</Notice>}
+      <Button type="submit" busy={busy}>{t("help.form.send")}</Button>
     </form>
   );
 }

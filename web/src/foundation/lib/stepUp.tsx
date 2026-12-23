@@ -12,6 +12,9 @@ import { BackupCodeList, SetupSteps } from "./authenticator";
 import { DevSkipCode } from "./DevSkipCode";
 import { errorMessage } from "./errors";
 
+/** How long "Nothing was changed" stays before it goes by itself. */
+const NOTICE_MS = 8_000;
+
 type Run = <T>(action: () => Promise<T>) => Promise<T | undefined>;
 
 const StepUpContext = createContext<Run | null>(null);
@@ -20,6 +23,12 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
   const [asking, setAsking] = useState<"code" | "setup" | null>(null);
   const [cancelled, setCancelled] = useState(false);
   const answer = useRef<((ok: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    if (!cancelled) return;
+    const gone = window.setTimeout(() => setCancelled(false), NOTICE_MS); // clock, not data: a delay before the notice goes
+    return () => window.clearTimeout(gone);
+  }, [cancelled]);
 
   const ask = (setup: boolean) =>
     new Promise<boolean>((resolve) => {
