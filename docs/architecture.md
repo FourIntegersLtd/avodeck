@@ -1161,6 +1161,7 @@ Later, once confirmed as London in-region: Claude Haiku 5.5 can replace M3 for s
 **AI testing:**
 - **Normal tests:** Bedrock, Azure OCR and Azure Speech are replaced with recorded responses from the synthetic bundle, so tests are fast, free and identical on every run.
 - **Nightly evaluation:** the real models run against a hand-labelled synthetic bundle. It fails if extraction precision falls below threshold or the share of pages sent for manual reading rises.
+- **Focused review searches:** `make eval-focus` runs each search over bundles of planted hard cases, offline and free, and prints which planted rows it raised and missed as counts and row ids. It shows how planted cases are handled and says nothing about real records. A search merges when it raises every planted row assigned to it and switching it off lowers no other raise.
 
 ### 8.3 Foundation
 

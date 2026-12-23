@@ -45,6 +45,12 @@ By the kind of hard case, before looking at what any search does:
 
 Six main topics (`colorectal_cancer`, `sepsis`, `opiate_dependence`, `ischaemic_heart_disease`, `cauda_equina`, `pulmonary_embolism`) have 36 planted rows, three of each kind, and 154 irrelevant rows: 40 lookalikes written for the topic and 114 ordinary entries. The other topics have 12 planted rows, one of each kind, and 20 irrelevant rows: 8 lookalikes and 12 ordinary entries. The ordinary entries come from one shared list of 114, so the same text appears in several files with different ids and dates. Do not add them up across topics as if they were separate evidence.
 
+## Running it
+
+`make eval-focus` (`api/app/evals/focus_routes.py`) runs each search over every bundle through the product's own scoring: no network, no paid model, no database. A search that is not built, or has nothing to run on, is listed as not run. `BASELINE.md` is the position before Stage 3.
+
+`vectors.npz` holds the vectors of every row and of each issue's question, made once by the pinned local model. A row or pack word changed since has no vector, so run `make -C api eval-focus-vectors` and commit the file.
+
 ## Rules
 
 1. **Independence.** Whoever writes these rows does not write the pack's words, questions, rules or codes, and does not read them to shape the wording. Whoever writes the pack does not copy wording from here to make a row pass.
