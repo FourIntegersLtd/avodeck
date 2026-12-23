@@ -45,6 +45,10 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
   const stepping = useBusy();
   const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", path)), [caseId]);
   const subject = pack.data?.vocabulary.subject;
+  // Without the pack's word the line is still shown, in words that name no party.
+  const word = typeof subject === "string" ? subject : "";
+  const matchKey = word ? "conflicts.checked_match" : "conflicts.checked_match_unnamed";
+  const noneKey = word ? "conflicts.checked_none" : "conflicts.checked_none_unnamed";
   const preparing = useResource(async () => (await unwrap(api.GET("/v1/cases/{case_id}/process", path))).job, [caseId]);
   const job = preparing.data && ["queued", "running"].includes(preparing.data.status) ? preparing.data : null;
 
@@ -130,12 +134,12 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
         {job && <span className="av-setup-eyebrow">{t("setup.conflicts.eyebrow")}</span>}
         <h1>{t("setup.conflicts.title")}</h1>
         <p className="av-muted av-setup-lead">{t("setup.conflicts.intro", { count: state.questions.length })}</p>
-        {state.other_cases.checked > 0 && typeof subject === "string" && (
+        {state.other_cases.checked > 0 && (
           <p className="av-muted av-setup-lead">
             {state.other_cases.matches > 0
-              ? sw("conflicts.checked_match", { count: state.other_cases.matches, subject })
-              : sw("conflicts.checked_none", {
-                  subject,
+              ? sw(matchKey, { count: state.other_cases.matches, subject: word })
+              : sw(noneKey, {
+                  subject: word,
                   count: state.other_cases.checked,
                   places: formatList(state.other_cases.organisations, null),
                 })}

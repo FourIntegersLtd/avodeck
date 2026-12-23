@@ -722,8 +722,6 @@ const currencies = (...first: (string | null | undefined)[]) => [
   ]),
 ];
 
-/** Today on this computer, as a date box writes it. */
-
 type RoleForm = { role_title: string; started_on: string; ended_on: string };
 
 /** What is wrong with a role form, box by box, before it is sent. */
