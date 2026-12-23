@@ -97,3 +97,27 @@ def description(described: str, words: Sequence[str]) -> str:
     cited = " ".join(" ".join(w.split()) for w in words)
     wanted = atoms(described)
     return described.strip() if wanted and set(wanted) <= set(atoms(cited)) else cited
+
+
+_NOTHING = "\x00"  # marks an empty list's place in the pack's template, to drop its paragraph
+
+
+def request_wording(
+    pack: MergedPack,
+    *,
+    case_reference: str,
+    missing_lines: Sequence[str],
+    copy_lines: Sequence[str],
+    expert_name: str,
+    **greeting: str,
+) -> dict[str, str]:
+    """The pack's request email. A list with nothing in it is left out with its heading (N-014)."""
+    wording = pack.instructing_party_request(
+        case_reference=case_reference,
+        missing_items="\n".join(missing_lines) or _NOTHING,
+        clearer_copies="\n".join(copy_lines) or _NOTHING,
+        expert_name=expert_name,
+        **greeting,
+    )
+    wording["body"] = "\n\n".join(p for p in wording["body"].split("\n\n") if _NOTHING not in p)
+    return wording

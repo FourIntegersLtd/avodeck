@@ -11,6 +11,7 @@ import {
   ApiError,
   idempotencyKey,
   unwrap,
+  type Schemas,
 } from "../../foundation/platform-client";
 import {
   BackLink,
@@ -59,6 +60,7 @@ export function AskInstructingParty() {
   const [busy, setBusy] = useState(false);
   const redraft = useBusy();
   const [more, setMore] = useState(false);
+  const [opened, setOpened] = useState<Schemas["RequestSent"] | null>(null);
   const [notice, setNotice] = useState<{
     tone: "success" | "error";
     text: string;
@@ -90,27 +92,37 @@ export function AskInstructingParty() {
   );
   const setAside = (summary.quarantine_confirmed ?? []).map((q) => q.page_id);
 
-  async function send() {
+  if (draft.nothing_to_ask)
+    return (
+      <div className="av-page pl-ask-page">
+        <header className="pl-ask-head">
+          <BackLink to={`/cases/${caseId}/bundle`}>{w("back")}</BackLink>
+          <h1>{w("ask.title", { label: draft.label })}</h1>
+          <p className="pl-lead">{w("ask.nothing")}</p>
+        </header>
+      </div>
+    );
+
+  // Opening the email records only that a draft was opened; the expert then says if it was sent.
+  async function record(content: Schemas["RequestSent"], sent: boolean) {
     setBusy(true);
     setNotice(null);
     try {
-      const address = to.trim();
       const logged = await unwrap(
         api.POST("/v1/cases/{case_id}/instructing-party-requests", {
           ...casePath(caseId),
           headers: idempotencyKey(),
-          body: {
-            ...(address ? { to: address } : {}),
-            subject,
-            body,
-            missing_item_ids: draft.missing_item_ids,
-            clearer_copy_page_ids: draft.clearer_copy_page_ids,
-            quarantined_page_ids: setAside,
-          },
+          body: { ...content, sent },
         }),
       );
-      mail.open(logged.mailto);
-      setNotice({ tone: "success", text: w("ask.sent") });
+      if (sent) {
+        setOpened(null);
+        setNotice({ tone: "success", text: w("ask.sent") });
+      } else {
+        mail.open(logged.mailto);
+        setOpened(content);
+        setNotice({ tone: "success", text: w("ask.opened") });
+      }
     } catch (error) {
       const text =
         error instanceof ApiError && error.status === 422
@@ -120,6 +132,21 @@ export function AskInstructingParty() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function send() {
+    const address = to.trim();
+    void record(
+      {
+        ...(address ? { to: address } : {}),
+        subject,
+        body,
+        missing_item_ids: draft.missing_item_ids,
+        clearer_copy_page_ids: draft.clearer_copy_page_ids,
+        quarantined_page_ids: setAside,
+      } as Schemas["RequestSent"],
+      false,
+    );
   }
 
   async function askMore(on: boolean) {
@@ -263,6 +290,11 @@ export function AskInstructingParty() {
       {notice && (
         <Notice tone={notice.tone}>
           <p>{notice.text}</p>
+          {opened && (
+            <Button variant="secondary" disabled={busy} onClick={() => void record(opened, true)}>
+              {w("ask.confirm_sent")}
+            </Button>
+          )}
           {notice.tone === "error" && <TextLink to={`/cases/${caseId}/bundle`}>{w("back")}</TextLink>}
         </Notice>
       )}

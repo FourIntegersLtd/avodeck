@@ -12,7 +12,8 @@
 - `POST /v1/cases/{id}/instructing-party-requests/draft`: the pack's request wording listing the open
   missing items and the unreadable pages needing a clearer copy, with names, dates of birth and
   identifiers stripped. Plain code, no model.
-- `POST /v1/cases/{id}/instructing-party-requests`: logs the text as sent (sealed, append-only) and
+- `POST /v1/cases/{id}/instructing-party-requests`: with `sent=false` only returns the link and notes that a
+  draft was opened; with `sent=true` (the expert says it was sent) logs the text (sealed, append-only) and
   returns a `mailto:` link; the open items it lists become `requested`. Listing quarantined pages
   (`quarantined_page_ids`) lets their images and text be deleted on the next daily run.
 - `POST /v1/cases/{id}/pages/{page_id}/quarantine` `{reason}`: "not this person's record". An
@@ -591,13 +592,14 @@ async def draft_request(
     parties = await instructing_party_contacts(conn, case_id)
     reference = next((p.reference.strip() for p in parties if p.reference and p.reference.strip()), "")
     greeting = {"greeting": await clean(parties[0].name)} if len(parties) == 1 else {}
-    wording = pack.instructing_party_request(
+    wording = missing.request_wording(
+        pack,
         case_reference=await clean(reference) if reference else "",
-        missing_items="\n".join(lines) or "-",
-        clearer_copies="\n".join(
-            [*(f"- {pack.page_reference(n)}" for _, n in unreadable), *[f"- {await clean(f)}" for _, f in unopened]]
-        )
-        or "-",
+        missing_lines=lines,
+        copy_lines=[
+            *(f"- {pack.page_reference(n)}" for _, n in unreadable),
+            *[f"- {await clean(f)}" for _, f in unopened],
+        ],
         expert_name=await repo.named_expert_name(conn, case_id),
         **greeting,
     )
@@ -613,6 +615,7 @@ async def draft_request(
     due = await repo.case_due_date(conn, case_id)
     extension = None
     today = dt.datetime.now(ZoneInfo(pack.timezone)).date()
+    nothing_to_ask = not (lines or unreadable or unopened or foreign or set_aside)
     if days is not None and due is not None and due >= today:  # an overdue report has no date left to protect
         after = max(due - dt.timedelta(days=days), today)
         extension = RequestExtension(days=days, due_date=due, after_date=after)
@@ -634,6 +637,7 @@ async def draft_request(
         translation_page_ids=[p for p, _, _ in foreign],
         translation_page_nos=[n for _, n, _ in foreign],
         extension=extension,
+        nothing_to_ask=nothing_to_ask,
     )
 
 
@@ -670,6 +674,12 @@ async def log_request(
     told = list(dict.fromkeys(body.quarantined_page_ids))
     if await repo.count_quarantined(conn, case_id, told) != len(told):
         raise _not_found()
+    response.headers["cache-control"] = "private, no-store"
+    if not body.sent:  # the expert's email was only opened: nothing is recorded as sent (N-014)
+        await audit.record(
+            conn, action="instructing_party_request.draft_opened", target=f"case:{case_id}", case_id=case_id
+        )
+        return RequestLogged(id=None, mailto=_mailto(body.to, body.subject, body.body))
     request_id = uuid.uuid4()
     subject = await crypto.encrypt(
         conn, case_id, body.subject.encode(), purpose=paths.request_subject_purpose(request_id)
@@ -694,7 +704,6 @@ async def log_request(
         target=f"instructing_party_request:{request_id}",
         case_id=case_id,
     )
-    response.headers["cache-control"] = "private, no-store"
     return RequestLogged(id=request_id, mailto=_mailto(body.to, body.subject, body.body))
 
 

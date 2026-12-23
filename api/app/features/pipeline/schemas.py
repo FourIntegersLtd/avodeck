@@ -246,6 +246,7 @@ class RequestDraft(BaseModel):
     unreadable_document_ids: list[uuid.UUID] = []  # files that could not be opened; a readable copy is asked (F2)
     unreadable_document_names: list[str] = []
     extension: RequestExtension | None = None  # None when the pack sets no day count or the case has no due date
+    nothing_to_ask: bool = False  # no missing records, unreadable pages or files, or pages to tell them about
 
 
 _ADDRESS = r"^[^@\s,;?&]+@[^@\s,;?&]+\.[^@\s,;?&]+$"
@@ -259,10 +260,11 @@ class RequestSent(BaseModel):
     clearer_copy_page_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
     quarantined_page_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)  # pages it tells them about
     follow_up_on: dt.date | None = None
+    sent: bool = True  # False: the expert's email is being opened and nothing has been sent yet
 
 
 class RequestLogged(BaseModel):
-    id: uuid.UUID
+    id: uuid.UUID | None  # None when nothing was recorded as sent
     mailto: str
 
 
