@@ -184,22 +184,26 @@ export function CouldntRead() {
   return (
     <div className="rd rd--narrow">
       <BackLink to={`/cases/${caseId}/read`}>{w("unreadable.back")}</BackLink>
-      <div className="rd-head">
-        <div>
-          <h1>{w("unreadable.title")}</h1>
-          <p className="rd-lead">{w("unreadable.lead")}</p>
+      {queue.total === 0 ? (
+        <h1>{w("unreadable.title")}</h1>
+      ) : (
+        <div className="rd-head">
+          <div>
+            <h1>{w("unreadable.title")}</h1>
+            <p className="rd-lead">{w("unreadable.lead")}</p>
+          </div>
+          <div className="rd-progress">
+            <p>
+              <strong>{w("unreadable.done", { done: count(queue.done, pack.locale), total: count(queue.total, pack.locale) })}</strong>
+            </p>
+            <ProgressBar max={queue.total || 1} value={queue.done} label={w("unreadable.done", { done: count(queue.done, pack.locale), total: count(queue.total, pack.locale) })} />
+          </div>
         </div>
-        <div className="rd-progress">
-          <p>
-            <strong>{w("unreadable.done", { done: count(queue.done, pack.locale), total: count(queue.total, pack.locale) })}</strong>
-          </p>
-          <ProgressBar max={queue.total || 1} value={queue.done} label={w("unreadable.done", { done: count(queue.done, pack.locale), total: count(queue.total, pack.locale) })} />
-        </div>
-      </div>
+      )}
 
       {!current ? (
         <Notice tone="success">
-          <p>{w("unreadable.all_done")}</p>
+          <p>{w(queue.total === 0 ? "unreadable.none" : "unreadable.all_done")}</p>
         </Notice>
       ) : (
         <div className="rd-work">
@@ -214,6 +218,11 @@ export function CouldntRead() {
           <section className="rd-side">
             <div className="av-card rd-form">
               <DictationBar caseId={caseId} context="page_transcription" label={w("unreadable.text_label")} value={text} onChange={setText} />
+              {why && (
+                <p id={whyId} role="alert" className="rd-form-error__text">
+                  {why}
+                </p>
+              )}
               <ChoicePills
                 label={w("unreadable.relevance")}
                 name="relevance"
@@ -267,16 +276,11 @@ export function CouldntRead() {
             <Button wide arrow disabled={busy} aria-describedby={why ? whyId : undefined} onClick={() => void saveAndNext()}>
               {w("unreadable.save_next")}
             </Button>
-            {why && (
-              <p id={whyId} role="alert" className="rd-form-error__text">
-                {why}
-              </p>
-            )}
           </section>
         </div>
       )}
 
-      <details className="rd-pages">
+      {queue.total > 0 && <details className="rd-pages">
         <summary>{w("unreadable.all_pages")}</summary>
       <nav aria-label={w("unreadable.queue")}>
         <ul className="rd-queue">
@@ -291,7 +295,7 @@ export function CouldntRead() {
           ))}
         </ul>
       </nav>
-      </details>
+      </details>}
     </div>
   );
 }

@@ -78,6 +78,7 @@ class FactOut(BaseModel):
     cites_correction: bool = Field(
         default=False, description="Cites words the expert read differently from the computer ('Read by you')."
     )
+    unsure_words: bool = Field(default=False, description="The computer was not sure of a cited word.")
     verified_by: uuid.UUID | None = Field(
         default=None, description="Who last checked it (right, changed or not right); none while it is only suggested."
     )

@@ -227,6 +227,7 @@
 .rd-done p { margin: 0; font-weight: 700; }
 .rd-side .rd-fact .rd-actions:not(.rd-actions--quiet) { position: sticky; bottom: 0; z-index: 1; background: inherit; }
 .rd-side .rd-cliptray__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
+.rd-unsure { margin: 0; padding: var(--space-2) var(--space-3); border-radius: 12px; background: var(--amber-tint); color: var(--amber); font-weight: 600; }
 .rd-set { list-style: none; display: grid; gap: var(--space-1); justify-items: start; padding: var(--space-2); }
 .rd-group__head { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink-soft); }
 .rd-actions--quiet .av-button--quiet { color: var(--ink-soft); }
