@@ -501,6 +501,7 @@ async def confirm_all(case_id: uuid.UUID, access: Confirm, request: Request, con
     )
     await audit.record(conn, action="questions.locked", target=f"instruction_version:{latest['id']}", case_id=case_id)
     await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))  # none still waiting
+    await registry.enqueue(conn, case_id, "suggest_links")  # links are ready before the expert writes (slice D)
     return Confirmed(instruction_version_id=latest["id"], locked=True, questions=counts[0], assumptions=counts[1])
 
 
