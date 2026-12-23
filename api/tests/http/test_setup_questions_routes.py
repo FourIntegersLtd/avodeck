@@ -439,6 +439,32 @@ async def test_confirm_all_locks_the_set_and_opens_the_gate(
     assert change.status_code == 409
 
 
+async def test_confirming_the_set_asks_for_suggested_links_once(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    admin: psycopg.Connection,
+) -> None:
+    """Links are suggested as soon as the questions are confirmed, so they exist before the expert writes."""
+
+    def queued() -> int:
+        row = admin.execute(
+            "select count(*) from app.jobs where case_id = %s and kind = 'suggest_links'", (world["case"],)
+        ).fetchone()
+        assert row is not None
+        return int(row[0])
+
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    assert (await client.post(url(world, "questions/confirm-all"))).status_code == 409
+    assert queued() == 0, "a refused confirmation queues nothing"
+    await confirm_each(client, world, got)
+    assert (await client.post(url(world, "questions/confirm-all"))).status_code == 200
+    assert queued() == 1
+
+
+
 async def test_a_supplementary_letter_reopens_the_set_and_keeps_the_questions(
     client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
 ) -> None:
