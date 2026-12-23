@@ -436,7 +436,8 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
         " of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
         "I looked at 3 entries chosen at random from the records that did not match my issues. "
-        "I marked 1 as relevant and 2 as not relevant.",
+        "I marked 1 as relevant and 2 as not relevant. "
+        "No longer in the records: 3 entries.",  # the drawn ids belong to no entry here
         SAMPLE_LIMIT,
         *FACTS,
         AI_STATEMENT,

@@ -180,3 +180,38 @@ def test_no_percentage_and_no_claim_about_how_well_it_works(bare: bool, pack: Me
         facts = ScopeFacts(None, (), 0, (), ("words",), (), (), 1)
     lines = fact_lines(facts, pack)
     assert lines and not [s for s in lines if CLAIMS.search(s)]
+
+
+ORDER_ONLY = "The AI model only suggested the order in which to read the entries."
+
+
+@pytest.mark.parametrize("status", ["ran", "partial", "failed", "off", "missing"])
+def test_the_ai_read_states_its_run_what_it_missed_and_that_it_only_suggested_an_order(
+    status: str, pack: MergedPack, facts: ScopeFacts
+) -> None:
+    """The search by an AI model is stated as the others are; that it only suggested a reading order is said only when
+    it read something."""
+    runs = {"ran": ("ran", 9, 2, 0), "partial": ("partial", 5, 1, 4), "failed": ("failed", 0, 0, 9), "off": ("off",)}
+    found = (run("ai_read", *runs[status]),) if status in runs else (run("words", "ran", 9),)
+    lines = fact_lines(replace(facts, runs=found, routes=("words", "ai_read")), pack)
+    said = next(s for s in lines if s.startswith(("Search by an AI", "Search by reading")))
+    expected = {
+        "ran": "ran. It looked at 9 entries and put forward 2.",
+        "partial": "ran in part. It looked at 5 entries and put forward 1. It could not look at 4 entries.",
+        "failed": "did not run. It could not look at 9 entries.",
+        "off": "did not run. It had nothing to look for.",
+        "missing": "there is no record that it ran.",
+    }
+    assert said.endswith(expected[status])
+    assert (ORDER_ONLY in lines) is (status in ("ran", "partial"))
+    assert not [s for s in lines if CLAIMS.search(s)]
+
+
+def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_counted(
+    pack: MergedPack, facts: ScopeFacts
+) -> None:
+    lines = fact_lines(replace(facts, gone={1: 2, 2: 1, 3: 7}), pack)
+    first, second = (next(s for s in lines if f"(version {n})" in s) for n in (1, 2))
+    assert first.endswith("1 as relevant and 4 as not relevant. No longer in the records: 2 entries.")
+    assert second.endswith("2 as relevant and 1 as not relevant. No longer in the records: 1 entry.")
+    assert "No longer in the records" not in text(facts, pack)

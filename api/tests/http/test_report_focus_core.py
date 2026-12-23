@@ -396,3 +396,48 @@ async def test_without_focused_review_the_check_is_not_there(
     run = await steps["check"]()
     assert KEY not in {r["key"] for r in run["results"]} and "all_pages_read" in failures(run)
     assert isinstance(ready.case, uuid.UUID)
+
+
+@pytest.mark.parametrize(("live", "gone"), [(2, 1), (40, 60)], ids=["whole_pile", "a_hundred"])
+async def test_entries_looked_at_that_are_no_longer_in_the_records_are_stated_and_do_not_block_signing(
+    live: int,
+    gone: int,
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """The reader keeps the answer for an entry whose page was read again or removed: the expert did look at it. The
+    check counts it, and the appendix says how many of them are no longer there."""
+    version = confirm_focus(admin, ready.case, ready.expert)
+    pile = score_none_pile(admin, ready.case, version, ready.pages[0], live)
+    lost = [uuid.uuid4() for _ in range(gone)]
+    draw_sample(admin, ready.case, version, ready.expert, ["not_relevant"] * (live + gone), entries=[*pile, *lost])
+    await steps["build"]()
+    run = await steps["check"]()
+    assert run["passed"] is True, failures(run)
+    found = result(run, "spot_check_done")
+    assert (found["checked"], found["total"], found["unit"]) == (live + gone, live + gone, "entry")
+    assert (await scope_text(client_for, ready))[2] == (
+        f"I looked at {live + gone} entries from the records that did not match my issues. "
+        f"I marked 0 as relevant and {live + gone} as not relevant. "
+        f"No longer in the records: {gone} {'entry' if gone == 1 else 'entries'}."
+    )
+    assert (await sign(client_for, ready)).status_code == 200
+
+
+async def test_an_earlier_check_says_how_many_of_its_entries_are_no_longer_in_the_records(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    first = confirm_focus(admin, ready.case, ready.expert)
+    pile = score_none_pile(admin, ready.case, first, ready.pages[0], 1)
+    draw_sample(admin, ready.case, first, ready.expert, ["not_relevant"] * 2, entries=[*pile, uuid.uuid4()])
+    second = add_focus_version(admin, ready.case, 2, ready.expert)
+    record_runs(admin, ready.case, second)
+    draw_sample(admin, ready.case, second, ready.expert, [])
+    await steps["build"]()
+    line = next(s for s in await scope_text(client_for, ready) if "(version 1)" in s)
+    assert line.endswith("0 as relevant and 2 as not relevant. No longer in the records: 1 entry.")

@@ -330,6 +330,9 @@ describe("after the report is served (rule 8)", () => {
   });
 });
 
+/** Never a percentage, a score, a claim about how well the searches work, or the word the screens avoid (0048). */
+const CLAIMS = /%|per ?cent|\brecall|accura|sensitiv|reliab|probab|\bscor(e|ing)|relevant/i;
+
 describe("the review-scope appendix (decision 0039)", () => {
   const scope = { key: "review_scope", written: false, generated: true };
 
@@ -345,6 +348,35 @@ describe("the review-scope appendix (decision 0039)", () => {
     expect(await screen.findByText("I received 7 pages and read all of them in full.")).toBeInTheDocument();
     expect(screen.getByText(M["report.report.section.generated"]!)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: new RegExp(`^(${M["report.report.section.write"]}|${M["report.report.section.edit"]}) `) })).toBeNull();
+  });
+
+  test("each fact is a line of its own, word for word as the server wrote it, with no claim about how well it worked", async () => {
+    const lines = [
+      "Search for the words above: ran. It looked at 40 entries and put forward 12.",
+      "Search for codes in the records: did not run. It could not look at 40 entries.",
+      "Search for entries close in meaning to the issues above and to set questions: ran. It looked at 40 entries and put forward 5.",
+      "Search by set rules: switched off.",
+      "Search by an AI model reading each entry: ran in part. It looked at 20 entries and put forward 2. It could not look at 3 entries.",
+      "A computer sorted the records and set the order they were shown to me in.",
+      "The AI model only suggested the order in which to read the entries.",
+    ];
+    const base = reportOut("launch");
+    serve("launch", {
+      report: reportOut("launch", { sections: [...base.sections, scope] }),
+      paragraphs: lines.map((text, i) => ({ para_no: i + 1, section: "review_scope", text, question_id: null })),
+    });
+    const { user } = renderAt(url);
+    await user.click(await screen.findByRole("button", { name: M["report.report.section.review_scope"]! }));
+    for (const line of lines) expect(await screen.findByText(line)).toBeInTheDocument();
+    const shown = lines.map((line) => document.body.textContent!.indexOf(line));
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    expect(document.body.textContent).not.toMatch(CLAIMS);
+  });
+
+  test("none of this slice's words claims how well the sorting works", () => {
+    const money = ["report.invoice.over_estimate", "report.invoice.billing_tax_rate"]; // a percentage of a fee or a tax
+    const bad = Object.entries(M).filter(([key, text]) => !money.includes(key) && CLAIMS.test(text));
+    expect(bad).toEqual([]);
   });
 
   test("a report without it shows no such section", async () => {
