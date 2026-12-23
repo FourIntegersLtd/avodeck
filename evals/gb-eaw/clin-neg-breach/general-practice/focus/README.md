@@ -47,9 +47,9 @@ Six main topics (`colorectal_cancer`, `sepsis`, `opiate_dependence`, `ischaemic_
 
 ## Running it
 
-`make eval-focus` (`api/app/evals/focus_routes.py`) runs each search over every bundle through the product's own scoring: no network, no paid model, no database. A search that is not built, or has nothing to run on, is listed as not run. `BASELINE.md` is the position before Stage 3.
+`make eval-focus` (`api/app/evals/focus_routes.py`) runs each search over every bundle through the product's own scoring: no network, no paid model, no database. A search that is not built, or has nothing to run on, is listed as not run. `BASELINE.md` is the position before Stage 3, and again with the codes, meaning and rules searches.
 
-`vectors.npz` holds the vectors of every row and of each issue's question, made once by the pinned local model. A row or pack word changed since has no vector, so run `make -C api eval-focus-vectors` and commit the file.
+`vectors.npz` holds the vectors of every row and of each question the meaning search asks, made once by the pinned local model. A row or pack word changed since has no vector, so run `make -C api eval-focus-vectors` and commit the file.
 
 ## Rules
 

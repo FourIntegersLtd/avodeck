@@ -7,7 +7,7 @@ What `make eval-focus` printed on 2026-12-23, before any Stage 3 search was buil
 - Counts and row ids only. A row assigned to a search that has not run is waiting for that search; it is not a miss.
 - **Words.** Every missed row of the topics that ran was checked: none contains a word or short form accepted for its issue. The gap is in the pack's words, not in the search.
 - **Every topic is now picked by its own issue wording.** At first two were not: the `child_fever_illness` wording picked no topic, and the `opiate_dependence` wording picked only `cauda_equina`, through "back pain". Their triggers were corrected to match the issue wording. No term was added to suit a row. Before that, 237 planted rows were raised by no search. No other topic's lines changed.
-- **Meaning** is today's whole-page search. Here each row is a page of its own, which is kinder to it than a real page with several entries.
+- **Meaning** is the whole-page search, as it was then. Here each row is a page of its own, which is kinder to it than a real page with several entries.
 - Every word setup offers is taken as accepted by the expert. The rows have no extracted facts, so a topic's fact kinds play no part.
 - The ordinary entries repeat across topics, so irrelevant rows raised in several topics may be the same text.
 
@@ -467,4 +467,92 @@ thyroid_disease: 12 planted rows, 20 irrelevant rows
   rules: not run (not built yet); 3 planted rows are assigned to it
   ai_read: not run (not built yet); 10 planted rows are assigned to it
   planted rows no search raised (core and unreadable left out) 3: thy-p09 thy-p10 thy-p11
+```
+
+## With codes, meaning and rules
+
+What `make eval-focus` printed on 2026-12-23 with the codes search, the meaning search per entry and the rules search built. The AI read was not built. No pack word, question or rule was changed to suit a row. Planted rows no search raises: 135, against 216 above and 237 before the two triggers were corrected.
+
+- **Meaning** is now the search per entry, not the whole-page search of the first section. It raises a fixed number of the closest entries to each question, so in a bundle this small it also raises many ordinary rows: 309 against 35. A real case has thousands of entries and the same fixed number.
+- **Only `colorectal_cancer` has short questions and rules in the pack.** For every other topic the meaning search asks only the issue's own words, and the rules search has nothing to look for.
+- **Codes** ran nowhere: the launch pack has no licensed code list. Its 41 rows wait for one.
+- **Rules** worked from the words alone, because the rows have no extracted facts. This says nothing about comparing a result with its printed range; the unit tests do. With no fact to compare, any row that names a rule's test is raised, which is most of the ordinary rows it raised.
+- The rules search missed `crc-p05`, `crc-p06` and `crc-p09`: none contains a word of the pack's rules. No other search raised `crc-p05` or `crc-p06`.
+
+```
+all 29 bundles
+  words, relevant_negative: raised 31, missed 10
+  words, abbreviation: raised 34, missed 7
+  words, old_outside_period: raised 14, missed 27
+  words, family_or_past_history: raised 15, missed 26
+  words, irrelevant rows raised: 30
+  codes: not run: the pack has no code list for the topic in 29 bundles; 41 planted rows are assigned to it there
+  meaning, mixed_page: raised 22, missed 19
+  meaning, different_wording: raised 13, missed 28
+  meaning, irrelevant rows raised: 309
+  rules: not run: the pack has no rules for the topic in 28 bundles; 114 planted rows are assigned to it there
+  rules, abnormal_result_no_comment: raised 3, missed 0
+  rules, drug_implies_issue: raised 1, missed 2
+  rules, missed_appointment: raised 2, missed 1
+  rules, irrelevant rows raised: 10
+  ai_read: not run: not built yet in 29 bundles; 426 planted rows are assigned to it there
+  planted rows no search raised: 135
+```
+
+### colorectal_cancer, the one topic with all its data
+
+```
+colorectal_cancer: 36 planted rows, 154 irrelevant rows
+  words: ran; planted rows assigned 12, missed 3
+    relevant_negative: raised 2: crc-p10 crc-p11; missed 1: crc-p12
+    abbreviation: raised 3: crc-p16 crc-p17 crc-p18; missed 0
+    old_outside_period: raised 3: crc-p22 crc-p23 crc-p24; missed 0
+    family_or_past_history: raised 1: crc-p34; missed 2: crc-p35 crc-p36
+    irrelevant rows raised 3: crc-n019 crc-n034 crc-n040
+  codes: not run (the pack has no code list for the topic); 3 planted rows are assigned to it
+  meaning: ran; planted rows assigned 6, missed 2
+    mixed_page: raised 3: crc-p25 crc-p26 crc-p27; missed 0
+    different_wording: raised 1: crc-p31; missed 2: crc-p32 crc-p33
+    irrelevant rows raised 36: crc-n008 crc-n009 crc-n010 crc-n011 crc-n012 crc-n018 crc-n019 crc-n020 crc-n021 crc-n022 crc-n023 crc-n024 crc-n025 crc-n026 crc-n028 crc-n029 crc-n033 crc-n034 crc-n035 crc-n036 crc-n038 crc-n048 crc-n052 crc-n059 crc-n063 crc-n069 crc-n070 crc-n082 crc-n095 crc-n100 crc-n101 crc-n107 crc-n128 crc-n137 crc-n143 crc-n152
+  rules: ran; planted rows assigned 9, missed 3
+    abnormal_result_no_comment: raised 3: crc-p01 crc-p02 crc-p03; missed 0
+    drug_implies_issue: raised 1: crc-p04; missed 2: crc-p05 crc-p06
+    missed_appointment: raised 2: crc-p07 crc-p08; missed 1: crc-p09
+    irrelevant rows raised 10: crc-n001 crc-n002 crc-n003 crc-n004 crc-n005 crc-n006 crc-n007 crc-n026 crc-n027 crc-n128
+  ai_read: not run (not built yet); 30 planted rows are assigned to it
+  planted rows no search raised (core and unreadable left out) 9: crc-p05 crc-p06 crc-p19 crc-p28 crc-p29 crc-p30 crc-p32 crc-p33 crc-p36
+```
+
+### Planted rows no search raised, by topic
+
+```
+anticoagulation_monitoring 2: ant-p10 ant-p11
+aortic_aneurysm_dissection 2: aor-p10 aor-p11
+appendicitis 1: app-p11
+asthma_copd 2: ast-p09 ast-p10
+cancer_referral 1: can-p10
+cauda_equina 18: cau-p02 cau-p03 cau-p04 cau-p05 cau-p06 cau-p14 cau-p15 cau-p18 cau-p19 cau-p22 cau-p24 cau-p27 cau-p28 cau-p29 cau-p30 cau-p31 cau-p33 cau-p36
+cervical_screening 2: cer-p06 cer-p10
+child_fever_illness 2: chi-p10 chi-p11
+colorectal_cancer 9: crc-p05 crc-p06 crc-p19 crc-p28 crc-p29 crc-p30 crc-p32 crc-p33 crc-p36
+deep_vein_thrombosis 2: dvt-p07 dvt-p11
+depression_anxiety 2: dep-p04 dep-p11
+diabetes 3: dia-p07 dia-p10 dia-p11
+ectopic_pregnancy 2: ect-p07 ect-p10
+endometriosis 4: end-p01 end-p02 end-p07 end-p10
+epilepsy_seizure 2: epi-p09 epi-p10
+heart_failure 3: hea-p05 hea-p09 hea-p11
+hypertension 3: hyp-p01 hyp-p10 hyp-p11
+ischaemic_heart_disease 10: ihd-p04 ihd-p05 ihd-p14 ihd-p25 ihd-p26 ihd-p27 ihd-p28 ihd-p30 ihd-p31 ihd-p32
+meningitis 3: men-p07 men-p09 men-p11
+opiate_dependence 12: opi-p02 opi-p04 opi-p18 opi-p19 opi-p24 opi-p25 opi-p27 opi-p28 opi-p29 opi-p30 opi-p31 opi-p33
+osteoporosis_fracture 2: ost-p09 ost-p10
+pre_eclampsia 1: pre-p10
+pulmonary_embolism 16: pul-p03 pul-p04 pul-p05 pul-p06 pul-p13 pul-p18 pul-p19 pul-p24 pul-p25 pul-p27 pul-p28 pul-p29 pul-p30 pul-p31 pul-p32 pul-p33
+safeguarding 4: saf-p04 saf-p09 saf-p10 saf-p11
+sepsis 16: sep-p05 sep-p06 sep-p13 sep-p14 sep-p18 sep-p19 sep-p25 sep-p26 sep-p27 sep-p28 sep-p29 sep-p30 sep-p31 sep-p32 sep-p33 sep-p34
+stroke_tia 2: str-p10 str-p11
+suicide_risk 3: sui-p03 sui-p09 sui-p10
+testicular_torsion 3: tor-p08 tor-p10 tor-p11
+thyroid_disease 3: thy-p09 thy-p10 thy-p11
 ```

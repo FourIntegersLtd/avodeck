@@ -469,6 +469,15 @@ A joint expert is one with two or more current instructing parties; no separate 
 | embedding | The search vector, made from the page's words with names and identifiers taken out |
 | created_at / updated_at | When it was first made and last remade |
 
+### entry_embeddings
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry the vector describes (one per entry) |
+| bundle_id | The bundle the entry is in |
+| model | Which embedder made it; an entry made by an older one is made again |
+| embedding | The search vector, made from the entry's words with names and identifiers taken out |
+| created_at / updated_at | When it was first made and last remade |
+
 ### pipeline_runs
 | Field | In plain words |
 |---|---|
