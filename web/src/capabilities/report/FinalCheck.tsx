@@ -2,8 +2,8 @@
 // the report when it is out of date and checks it; the score ring and what failed, each with a way to the exact
 // place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
 // spot-check behind one link; and, once nothing fails, signing.
-import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
@@ -97,6 +97,18 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
     }
   };
 
+  // "Check my report" on Your report arrives asking for a run, and a result older than the report is run again (N-024).
+  const asked = (useLocation().state as { run?: boolean } | null)?.run === true;
+  const ran = useRef(false);
+  const draft = report.data !== undefined && (report.data?.version?.status ?? "draft") === "draft";
+  const due = draft && found.data !== undefined && !!pack.data && (asked || (!!found.data && !found.data.current));
+  useEffect(() => {
+    if (!due || ran.current) return;
+    ran.current = true;
+    void run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [due]);
+
   const problem = found.error || report.error || pack.error;
   if (problem) return <div className="av-page"><LoadError onRetry={() => { found.reload(); report.reload(); pack.reload(); }} /></div>;
   if (found.data === undefined || report.data === undefined || !pack.data) return <div className="av-page"><Loading /></div>;
@@ -164,8 +176,9 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
           )}
           {notRun.map((r) => (
             <li key={r.key} aria-label={nameOf(r)}>
-              <Callout title={nameOf(r)} icon={<AlertIcon />}>
+              <Callout title={<Titled lead={w("check.unchecked_title")} name={nameOf(r)} />} icon={<AlertIcon />}>
                 <p>{w("check.not_run")}</p>
+                {explanation(r) && <p>{explanation(r)}</p>}
               </Callout>
             </li>
           ))}
@@ -195,7 +208,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
           <p className="av-muted">{w("check.warned_intro")}</p>
           <ul className="rp-fixes">
             {warned.map((r) => (
-              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
+              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} lead={w("check.warned_title")} />
             ))}
           </ul>
         </section>
@@ -231,22 +244,38 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
 function Contents({ caseId, result, items }: { caseId: string; result: Result; items: Schemas["ReportOut"]["checklist"]["items"] }) {
   const nameOf = useResultName();
   const settings = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } } })), [caseId]);
-  const [saved, setSaved] = useState<{ addressed: string[]; version: number } | null>(null);
+  // Ticks show at once and save one at a time, each from the version the last save answered with (N-043).
+  const [wanted, setWanted] = useState<string[] | null>(null);
+  const next = useRef<string[] | null>(null);
+  const saved = useRef<Schemas["SettingsOut"] | null>(null);
+  const queue = useRef(Promise.resolve());
   const [error, setError] = useState<string | null>(null);
-  const at = saved ?? settings.data ?? null;
-  const toggle = async (key: string, on: boolean) => {
-    if (!at) return;
-    setError(null);
+  const addressed = wanted ?? settings.data?.addressed ?? null;
+  const save = async () => {
+    const at = saved.current ?? settings.data;
+    const body = next.current;
+    if (!at || !body) return;
     try {
-      const addressed = on ? [...at.addressed, key] : at.addressed.filter((k) => k !== key);
-      setSaved(await unwrap(api.PATCH("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } }, body: { addressed }, headers: ifMatch(versionTag(at.version)) })));
+      saved.current = await unwrap(api.PATCH("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } }, body: { addressed: body }, headers: ifMatch(versionTag(at.version)) }));
     } catch (err) {
+      next.current = null;
+      saved.current = null;
+      setWanted(null);
+      settings.reload();
       setError(errorMessage(err, ERRORS));
     }
   };
+  const toggle = (key: string, on: boolean) => {
+    if (!addressed) return;
+    setError(null);
+    const from = next.current ?? addressed;
+    next.current = on ? [...from, key] : from.filter((k) => k !== key);
+    setWanted(next.current);
+    queue.current = queue.current.then(save);
+  };
   return (
     <li aria-label={nameOf(result)}>
-      <Callout title={nameOf(result)} icon={<AlertIcon />}>
+      <Callout title={<Titled lead={w("check.failed_title")} name={nameOf(result)} />} icon={<AlertIcon />}>
         {items.some((entry) => entry.automatic && !entry.done) && (
           <>
             <p>{w("check.contents_missing")}</p>
@@ -261,21 +290,30 @@ function Contents({ caseId, result, items }: { caseId: string; result: Result; i
         )}
         {items.some((entry) => !entry.automatic) && <p>{w("check.contents_intro")}</p>}
         {error && <Notice tone="error"><p>{error}</p></Notice>}
-        {at && items.filter((entry) => !entry.automatic).map((entry) => (
-          <Checkbox key={entry.key} label={entry.text ?? humanise(entry.key)} checked={at.addressed.includes(entry.key)} onChange={(e) => toggle(entry.key, e.target.checked)} />
+        {addressed && items.filter((entry) => !entry.automatic).map((entry) => (
+          <Checkbox key={entry.key} label={entry.text ?? humanise(entry.key)} checked={addressed.includes(entry.key)} onChange={(e) => toggle(entry.key, e.target.checked)} />
         ))}
       </Callout>
     </li>
   );
 }
 
-function Failed({ caseId, result, declarations }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"] }) {
+/** A check's name is what should be true, so its card says first that it is not (N-024). */
+function Titled({ lead, name }: { lead: string; name: string }) {
+  return (
+    <>
+      <span>{lead}</span> <span>{name}</span>
+    </>
+  );
+}
+
+function Failed({ caseId, result, declarations, lead = w("check.failed_title") }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"]; lead?: string }) {
   const nameOf = useResultName();
   const fix = result.fixes[0] ?? result.fix;
   const to = fix ? fixPath(fix, caseId) : null;
   return (
     <li aria-label={nameOf(result)}>
-      <Callout title={nameOf(result)} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
+      <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
         {explanation(result) && <p>{explanation(result)}</p>}
         {result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
         {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} declarations={declarations} />}

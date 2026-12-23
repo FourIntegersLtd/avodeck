@@ -8,7 +8,8 @@ import { useAskingForCode, useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, apiOrigin, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Checkbox, Dialog, LinkButton, Notice, TextField } from "../../foundation/ui";
-import { downloadPath, longDate, today, useLocale } from "./shared";
+import { reportFile, longDate, today, useLocale } from "./shared";
+import { DownloadLink } from "./download";
 import { w } from "./words";
 
 type Version = Schemas["VersionOut"];
@@ -120,8 +121,8 @@ function Document({ version, ready }: { version: Version; ready: boolean }) {
 function Downloads({ caseId, versionId }: { caseId: string; versionId: string }) {
   return (
     <div className="av-row">
-      <a className="av-button av-button--secondary" href={`${apiOrigin()}${downloadPath(caseId, versionId, "docx")}`}>{w("sign.download_word")}</a>
-      <a className="av-button av-button--secondary" href={`${apiOrigin()}${downloadPath(caseId, versionId, "pdf")}`}>{w("sign.download_pdf")}</a>
+      <DownloadLink className="av-button av-button--secondary" {...reportFile(caseId, versionId, "docx")}>{w("sign.download_word")}</DownloadLink>
+      <DownloadLink className="av-button av-button--secondary" {...reportFile(caseId, versionId, "pdf")}>{w("sign.download_pdf")}</DownloadLink>
     </div>
   );
 }

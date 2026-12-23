@@ -53,7 +53,7 @@ def render_pdf(assembly: Assembly, headings: dict[str, str]) -> tuple[bytes, int
                 story.append(Paragraph(escape(para.text), styles["BodyText"]))
         story.append(Spacer(1, 8))
     out = io.BytesIO()
-    SimpleDocTemplate(out, pagesize=A4).build(story)
+    SimpleDocTemplate(out, pagesize=A4, title=assembly.title[0] if assembly.title else "Report").build(story)
     data = out.getvalue()
     return data, page_count(data)
 
