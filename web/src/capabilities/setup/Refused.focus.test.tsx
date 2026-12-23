@@ -32,7 +32,7 @@ test("a refused save moves to the box, and its error and the bottom line go when
   await user.type(await screen.findByLabelText("Their email address (optional)"), "rees@example.test");
   await user.click(screen.getByRole("button", { name: "Save case details" }));
   const who = within(screen.getByRole("region", { name: "Who instructed you?" }));
-  const name = who.getByLabelText("Their name", { selector: "input" });
+  const name = who.getByLabelText("Name of the person who instructed you", { selector: "input" });
   await waitFor(() => expect(name).toHaveFocus());
   await user.type(name, "Ms Rees");
   expect(name).not.toHaveAttribute("aria-invalid");

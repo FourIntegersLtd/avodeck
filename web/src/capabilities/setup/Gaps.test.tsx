@@ -1,4 +1,5 @@
 // Rough edges a browser pass found on slice C's screens (A-02, A-03, A-07, A-08, U-073, U-074).
+import { typeBorn } from "./Born.testing";
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { apiError, http, HttpResponse, json, server, signedIn } from "../../test/api";
@@ -142,7 +143,7 @@ test("a refused date of birth shows how to write it", async () => {
   await screen.findByRole("button", { name: "Save case details" });
   await waitFor(() => expect(box("subject_name")).not.toBeNull());
   await user.type(box("subject_name"), "Zelda Quuxmore");
-  await user.type(box("subject_date_of_birth"), "not a date");
+  await typeBorn(user, "31", "02", "1961");
   await user.click(screen.getByRole("button", { name: "Save case details" }));
-  await waitFor(() => expect(box("subject_date_of_birth")).toHaveAccessibleDescription(/Write the date like this: \d\d\/\d\d\/1961/));
+  await waitFor(() => expect(box("subject_born_day")).toHaveAccessibleDescription(/Write the date like this: \d\d\/\d\d\/1961/));
 });

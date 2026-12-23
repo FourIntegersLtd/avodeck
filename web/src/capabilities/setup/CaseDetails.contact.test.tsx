@@ -57,7 +57,7 @@ test("an address the server refuses is said beside the box, and the page does no
   const { user } = open([]);
   server.use(http.post("/v1/cases/:caseId/instructing-parties", () => apiError(422, "invalid", { fields: ["body.email"] })));
   const box = await emailBox();
-  await user.type(within(await who()).getByLabelText("Their name"), "Ms Rees");
+  await user.type(within(await who()).getByLabelText("Name of the person who instructed you"), "Ms Rees");
   await user.type(within(await who()).getByLabelText("Firm or organisation"), "Rees & Co");
   await user.type(box, "abc");
   await save(user);
@@ -80,7 +80,7 @@ test("a saved person is changed and saved with the one save button", async () =>
   await user.click(await within(await who()).findByRole("button", { name: "Change R. Tennant" }));
   const box = await emailBox();
   expect(box).toHaveValue("rt@example.test");
-  expect(within(await who()).getByLabelText("Their name")).toHaveValue("R. Tennant");
+  expect(within(await who()).getByLabelText("Name of the person who instructed you")).toHaveValue("R. Tennant");
   await user.clear(box);
   await user.type(box, "new@example.test");
   await save(user);
