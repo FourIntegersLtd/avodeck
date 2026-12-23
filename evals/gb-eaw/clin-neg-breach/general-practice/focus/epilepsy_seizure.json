@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "epilepsy_seizure",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "It is alleged that during 2018 the Defendant failed to refer the Claimant to a first fit clinic after two blackouts, told him he could continue to drive, and missed epilepsy.",
+ "period": {
+  "start": "2018-01-01",
+  "end": "2018-12-31"
+ },
+ "entries": [
+  {"id": "epi-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-02-12", "text": "Splinter out. Fax in tray: EEG: generalised spike and wave, abnormal. Finger clean.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["EEG: generalised spike and wave", "abnormal"]},
+  {"id": "epi-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2019-03-12", "text": "Levetiracetam 500mg twice daily, 56. Buccal midazolam 10mg, 2 syringes.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Levetiracetam 500mg", "Buccal midazolam 10mg"]},
+  {"id": "epi-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2017-10-17", "text": "First fit clinic. Did not attend. Discharged.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["First fit clinic", "Did not attend"]},
+  {"id": "epi-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-05-16", "text": "Fainted in heat. No jerking, no tongue biting, not incontinent. Quick recovery.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No jerking", "no tongue biting", "not incontinent"]},
+  {"id": "epi-p05", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2017-11-14", "text": "Girlfriend says he had a seisure in sleep, ?epilipsy. Keep diary.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["seisure", "epilipsy"]},
+  {"id": "epi-p06", "kind": "note", "source_type": "hospital", "event_date": "2019-03-05", "text": "GTCS x2, LOC 3 min. AED started. DVLA told.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["GTCS", "LOC", "AED", "DVLA"]},
+  {"id": "epi-p07", "kind": "consultation", "source_type": "out_of_hours", "event_date": "2017-11-28", "text": "b|ack0ut + shak1ng w1tncssed, b1t t0ngue. dr0wsy l h. h0me", "ocr_confidence": 0.63, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["b|ack0ut + shak1ng", "b1t t0ngue"]},
+  {"id": "epi-p08", "kind": "note", "source_type": "hospital", "event_date": "1994-07-12", "text": "Children's ward. Convulsion lasting twenty minutes, no fever. Brain wave test booked.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Convulsion lasting twenty minutes"]},
+  {"id": "epi-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-12-05", "text": "Athlete's foot. Tax on van. New boots. Came round on the garage floor with wet trousers and no idea how he got there. Wart gel.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Came round on the garage floor with wet trousers and no idea how he got there"]},
+  {"id": "epi-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2019-03-19", "text": "ZZE201 added.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZE201"]},
+  {"id": "epi-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2017-12-12", "text": "Mother: goes blank mid sentence, plucks at his sleeve, then asks what day it is. Bitten cheek on Sunday morning. Aches all over.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["goes blank mid sentence, plucks at his sleeve", "asks what day it is"]},
+  {"id": "epi-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-08-09", "text": "Epileptic as a child, off tablets since 12. HGV licence form.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "historical", "relevant_words": ["Epileptic as a child, off tablets since 12"]},
+  {"id": "epi-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-12-16", "text": "Fit for work after cold.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-03-02", "text": "Seized up shoulder, stiff, improving.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-06-04", "text": "Fitted kitchen dust, sneezing.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-12-17", "text": "Blackout blinds help sleep, shift worker.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-01-03", "text": "Tongue burnt on soup.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-06-26", "text": "Shaky hand after coffee, stops at weekends.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-11-07", "text": "Absence from school letter, tummy bug.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-10-09", "text": "Jerk chicken gave heartburn.", "planted": false, "core": false, "lookalike": true},
+  {"id": "epi-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-06-19", "text": "Athlete's foot between toes. Powder and dry well.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n010", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-04-11", "text": "Mouth ulcer, one, from sharp tooth. Dentist.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-12-30", "text": "Chilblains on toes. Keep warm, do not scratch.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-02-24", "text": "Splinter in palm removed whole.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n013", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-09-20", "text": "Fish hook in finger, removed under local, plaster.", "planted": false, "core": true, "lookalike": false},
+  {"id": "epi-n014", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-01-21", "text": "Wasp sting on hand, local redness only.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-07-06", "text": "Seborrhoeic wart on back, reassured.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n016", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-07-15", "text": "Skin tag under arm, catches on bra. Private removal explained.", "planted": false, "core": true, "lookalike": false},
+  {"id": "epi-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-06-12", "text": "Dry skin on shins. Thick moisturiser.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-08-02", "text": "Plantar fasciitis. Heel pads and stretches.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n019", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-12-23", "text": "Cataract query, optician letter awaited.", "planted": false, "core": false, "lookalike": false},
+  {"id": "epi-n020", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-10-05", "text": "Hoarse after choir festival, rest voice.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

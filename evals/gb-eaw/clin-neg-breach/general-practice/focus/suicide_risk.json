@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "suicide_risk",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "It is alleged that on 17 September and 8 October 2019 the Defendant failed to assess the Deceased's risk of suicide, did not refer him to the crisis team, and prescribed a large quantity of amitriptyline with which he took his life.",
+ "period": {
+  "start": "2019-09-01",
+  "end": "2019-10-31"
+ },
+ "entries": [
+  {"id": "sui-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-06-18", "text": "Ear syringed. Form scanned today: PHQ-9 score 26 (0 - 4 minimal), item 9 scored 3.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["PHQ-9 score 26", "item 9 scored 3"]},
+  {"id": "sui-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2019-07-23", "text": "Amitriptyline 50mg, three months' supply, 168 tablets. Weekly pick up box not ticked.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Amitriptyline 50mg", "three months' supply, 168 tablets"]},
+  {"id": "sui-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2019-07-02", "text": "Home treatment team visit. No reply at door. Closed after two attempts.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Home treatment team", "No reply at door"]},
+  {"id": "sui-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-05-14", "text": "Low since redundancy. No thoughts of self harm, no plans. Wife supportive.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No thoughts of self harm", "no plans"]},
+  {"id": "sui-p05", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2019-08-13", "text": "Wife worried he is suisidal, found noose in garage, he says jokeing.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["suisidal", "noose", "jokeing"]},
+  {"id": "sui-p06", "kind": "note", "source_type": "hospital", "event_date": "2019-06-04", "text": "Liaison. DSH x1, OD paracetamol. MHA not used. CRHT f/u 48h.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["DSH", "OD", "MHA", "CRHT"]},
+  {"id": "sui-p07", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-08-20", "text": "soys better 0ff w1th0ut me. s|eep n1l. ment10ned br1dge. rv 4/52", "ocr_confidence": 0.62, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["better 0ff w1th0ut me", "ment10ned br1dge"]},
+  {"id": "sui-p08", "kind": "note", "source_type": "hospital", "event_date": "1996-03-19", "text": "Casualty card. Lacerations to both wrists, self inflicted. Seen by duty psychiatrist, home.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Lacerations to both wrists, self inflicted"]},
+  {"id": "sui-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-08-06", "text": "Gout toe better. Shed roof repaired. Dog to vet. Has been giving his fishing tackle away and has written to the children. Repeat eye drops.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Has been giving his fishing tackle away and has written to the children"]},
+  {"id": "sui-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2019-06-11", "text": "ZZU101. No narrative entered.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZU101"]},
+  {"id": "sui-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2019-08-27", "text": "Cannot see the point any more. Has worked out how long until the insurance pays. Wishes he would not wake up. Speaks very calmly.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Has worked out how long until the insurance pays", "Wishes he would not wake up"]},
+  {"id": "sui-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-02-13", "text": "Well man check. Father hanged himself when patient was nine.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Father hanged himself"]},
+  {"id": "sui-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-09-01", "text": "Bungee jump medical, wants form signed.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-03-13", "text": "Killing time in waiting room, blood pressure reading taken, normal.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-09-15", "text": "Dying hair caused scalp rash.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-05-07", "text": "Life insurance paperwork, fee explained, routine.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-06-03", "text": "Cut wrist on greenhouse glass while repairing pane, accident, four stitches.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-11-08", "text": "Hanging basket fell on foot.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-05-06", "text": "Risk of shingles explained, vaccine booked.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-06-27", "text": "Crisis with boiler, late to appointment.", "planted": false, "core": false, "lookalike": true},
+  {"id": "sui-n009", "kind": "appointment_booking", "source_type": "primary_care_record", "event_date": "2015-11-04", "text": "Travel vaccine clinic, two family members booked together.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n010", "kind": "appointment_booking", "source_type": "primary_care_record", "event_date": "2015-11-18", "text": "Wart clinic booked, afternoon preferred.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n011", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2015-11-12", "text": "Change of address processed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n012", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2016-08-11", "text": "New mobile number recorded, consent to texts given.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n013", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2014-06-28", "text": "Insurance report fee received, receipt issued.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n014", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2013-06-06", "text": "Copy of vaccine record posted to patient.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n015", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2015-08-22", "text": "Preferred pharmacy changed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n016", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2019-08-18", "text": "Subject access form received, passed to manager.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n017", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2018-03-06", "text": "Notes summarised by clerk, no outstanding queries.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n018", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2017-04-16", "text": "Duplicate address label removed from file.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n019", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2017-07-04", "text": "Large print preference recorded.", "planted": false, "core": false, "lookalike": false},
+  {"id": "sui-n020", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2019-03-04", "text": "Interpreter not required, preference recorded.", "planted": false, "core": false, "lookalike": false}
+ ]
+}
