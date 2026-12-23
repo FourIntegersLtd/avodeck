@@ -325,6 +325,18 @@ async def gather(
     )
 
 
+async def printed_details_changed(
+    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto, version_id: uuid.UUID
+) -> bool:
+    """Whether the case or profile details printed in this draft (the expert's name among them) have changed since
+    it was built."""
+    cur = await conn.execute(
+        "select front_matter_sha from app.report_builds where report_version_id = %s", (version_id,)
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0] is not None and row[0] != await front_matter_sha(conn, case_id, pack, crypto))
+
+
 async def scope_problems(
     conn: AsyncConnection,
     case_id: uuid.UUID,

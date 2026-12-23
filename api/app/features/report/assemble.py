@@ -432,19 +432,16 @@ async def assemble(
         blocks=blocks,
         pictures=pictures,
         unresolved=citer.unresolved,
-        title=[text for text, _ in front.title],
+        title=front.title,
         front_matter_sha=front.sha(),
         labels={str(s["key"]): str(s["label"]) for s in [*pack.report_sections(), *pack.report_appendices()]},
     )
 
 
-async def _title(
-    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto
-) -> list[tuple[str, bool]]:
+async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[str]:
     """The title page, from the case and the expert's profile: what is not recorded is left out."""
     language = pack.language
     out: list[str] = []
-    expert_line: int | None = None
     cur = await conn.execute("select label from app.cases where id = %s", (case_id,))
     row = await cur.fetchone()
     name = pack_file(pack, "report_sections.yaml").get("report_name")
@@ -461,13 +458,12 @@ async def _title(
             out.append(word(language, "title_reference", reference=to.reference))
     expert = await profile.named_expert(conn, case_id)
     if expert is not None:
-        expert_line = len(out)
         out.append(word(language, "title_expert", name=expert.full_name))
         if expert.registration_body and expert.registration_number:
             out.append(
                 word(language, "title_registration", body=expert.registration_body, number=expert.registration_number)
             )
-    return [(text, i != expert_line) for i, text in enumerate(out)]
+    return out
 
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
@@ -661,17 +657,17 @@ class _Front:
     """What the build prints from outside the report's own text, read once so that what is printed and the stored
     hash of it cannot differ."""
 
-    title: list[tuple[str, bool]]  # each title line, and whether the hash covers it (not the expert's name)
+    title: list[str]
     conflicts: list[Para]
     added: list[Para]  # what the expert added to the declaration
     asked: list[questions.Question]
 
     def sha(self) -> str:
-        """The court's wording is not in it (a corrected declaration has its own acknowledgement, F34), nor the
-        expert's name, which signing stamps as it is on the day. The questions are: a removed or renumbered one
-        makes the draft out of date."""
+        """The court's wording is not in it (a corrected declaration has its own acknowledgement, F34). The
+        expert's printed name is: signing stamps the name as it is then, so a change asks for the check again. So
+        are the questions: a removed or renumbered one makes the draft out of date."""
         lines = [
-            [text for text, hashed in self.title if hashed],
+            self.title,
             [p.text for p in self.conflicts],
             [p.text for p in self.added],
             [(str(q.id), q.number, q.wording) for q in self.asked],
