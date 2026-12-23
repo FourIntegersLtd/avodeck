@@ -68,7 +68,7 @@ for (const { name, pack } of PACKS) {
       await expectAligned(page, 270);
       await page.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
-      await page.getByRole("menuitemcheckbox", { name: "Use single keys to mark and turn pages" }).click();
+      await page.getByRole("checkbox", { name: "Use single keys to mark and turn pages" }).click();
       await page.keyboard.press("Escape");
       await page.keyboard.press("t");
       await expectAligned(page, 0);

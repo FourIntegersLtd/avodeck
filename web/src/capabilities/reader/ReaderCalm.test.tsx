@@ -1,6 +1,6 @@
 // Screen 09, a calmer right side: the findings come first, notes and shortcuts are tucked away,
 // each card has one main button, and Couldn't read sits at the foot of the side.
-import { screen, within } from "@testing-library/react";
+import { screen, within, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { launchPack } from "../../test/fixtures";
@@ -66,30 +66,33 @@ describe("the right side", () => {
     expect(await within(aside).findByRole("button", { name: "Your note on this page" })).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("there is no keyboard block on the side; the ? key opens Keyboard shortcuts in More tools", async () => {
+  test("there is no keyboard block on the side; the ? key opens Keyboard shortcuts", async () => {
     mockReader(launchPack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     const aside = await side();
     expect(within(aside).queryByText("Keyboard, if you like it")).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
     await user.keyboard("?");
-    const panel = screen.getByRole("menu", { name: "More" });
+    const panel = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     const keys = within(panel).getByRole("group", { name: "Keyboard shortcuts" });
     expect(within(keys).getByText("C")).toBeVisible();
     expect(within(keys).getByText(/not right/)).toBeVisible();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  test("Keyboard shortcuts is also an item in the More tools panel", async () => {
+  test("Keyboard shortcuts in More shows the shortcuts and closes the menu (N-021)", async () => {
     mockReader(launchPack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     await side();
     await user.click(screen.getByRole("button", { name: "More" }));
     const item = within(screen.getByRole("menu", { name: "More" })).getByRole("menuitem", { name: "Keyboard shortcuts" });
-    expect(item).toHaveAttribute("aria-expanded", "false");
     await user.click(item);
-    expect(screen.getByRole("group", { name: "Keyboard shortcuts" })).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    expect(screen.queryByRole("menu", { name: "More" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "More" })).toHaveFocus());
   });
 
   test("Couldn't read sits at the foot of the side, not in the bottom bar", async () => {
