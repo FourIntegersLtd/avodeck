@@ -15,6 +15,13 @@ from app.features.report import checks
 pytestmark = pytest.mark.anyio
 
 
+# "asked" offers views; "narrative" names none, so once any type names one it is offered none
+PACK = SimpleNamespace(
+    opinion_views=lambda: [{"code": "met", "label": "Met"}],
+    question_types=lambda: [{"key": "asked", "opinion_views": ["met"]}, {"key": "narrative"}],
+)
+
+
 def inputs(*opinions: tuple[str, str | None]) -> tuple[Any, list[uuid.UUID]]:
     ids = [uuid.uuid4() for _ in opinions]
     return (
@@ -22,8 +29,8 @@ def inputs(*opinions: tuple[str, str | None]) -> tuple[Any, list[uuid.UUID]]:
             conn=None,
             crypto=None,
             case_id=uuid.uuid4(),
-            pack=None,
-            questions=[SimpleNamespace(id=i) for i in ids],
+            pack=PACK,
+            questions=[SimpleNamespace(id=i, kind="asked", outside_expertise=False) for i in ids],
             opinions=[SimpleNamespace(question_id=i, body=b, view=v) for i, (b, v) in zip(ids, opinions, strict=True)],
         ),
         ids,
@@ -55,3 +62,12 @@ async def test_words_with_no_view_chosen_are_not_an_answer() -> None:
 async def test_it_passes_when_the_writing_screens_count_every_question() -> None:
     i, _ = inputs(("It was reasonable.", None))
     assert (await run(i, 1)).outcome == "passed"
+
+
+async def test_fix_it_opens_the_question_still_waiting_for_a_view_not_one_that_takes_none() -> None:
+    """R4-04: a question whose type (or expertise) offers no views is answered by its words alone."""
+    i, ids = inputs(("A narrative.", None), ("Outside my field.", None), ("It was not.", None))
+    i.questions[0].kind = "narrative"
+    i.questions[1].outside_expertise = True
+    out = await run(i, 2)
+    assert out.fixes == [{"screen": "S15", "item": str(ids[2])}]
