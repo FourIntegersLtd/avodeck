@@ -16,6 +16,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -250,7 +251,8 @@ async def test_the_offer_of_more_time_never_names_a_date_in_the_past(
         "update app.cases set due_date = %s where id = %s", (dt.date.today() + dt.timedelta(days=due_in), h.case_id)
     )
     extension = (await h.client.post(draft_path(h), json={})).json()["extension"]
-    assert extension is None or dt.date.fromisoformat(extension["after_date"]) >= dt.date.today()
+    today = dt.datetime.now(ZoneInfo(world["pack"].timezone)).date()  # the case's calendar, not this machine's
+    assert extension is None or dt.date.fromisoformat(extension["after_date"]) >= today
     assert (extension is None) == (due_in < 0), "a report already late has no date left to protect"
 
 
