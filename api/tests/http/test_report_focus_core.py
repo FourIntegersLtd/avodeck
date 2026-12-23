@@ -232,6 +232,24 @@ async def test_a_finished_check_of_the_old_size_does_not_satisfy_the_new_one_and
     assert "I marked 1 as relevant and 4 as not relevant." in " ".join(await scope_text(client_for, ready))
 
 
+async def test_words_found_during_the_check_have_to_be_applied_before_it_is_finished(
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """Applying them makes a new version and a fresh draw, so a check with words waiting is not the last word."""
+    version = confirm_focus(admin, ready.case, ready.expert)
+    pile = score_none_pile(admin, ready.case, version, ready.pages[0], 2)
+    draw_sample(admin, ready.case, version, ready.expert, ["relevant", "not_relevant"], entries=pile)
+    admin.execute("update app.focus_spot_checks set words = '{linctus}' where focus_version_id = %s", (version,))
+    await steps["build"]()
+    found = result(await steps["check"](), "spot_check_done")
+    assert (found["outcome"], found["code"]) == ("failed", "words_waiting")
+    assert found["fix"] == {"screen": "S09", "item": "spot_check"}
+    admin.execute("update app.focus_spot_checks set words_applied_at = now() where focus_version_id = %s", (version,))
+    assert result(await steps["check"](), "spot_check_done")["outcome"] == "passed"
+
+
 async def test_a_must_read_entry_no_search_raised_is_not_missing_from_the_spot_check(
     client_for: ClientFor,
     admin: psycopg.Connection,
