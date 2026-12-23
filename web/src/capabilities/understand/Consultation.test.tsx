@@ -171,6 +171,36 @@ describe("as the design shows it", () => {
     expect(within(seen).getAllByText("Hb 98, ferritin 9").length).toBeGreaterThan(0);
   });
 
+  // The words fold to two lines; where that hides some, a button shows them all.
+  test("folded words can be opened and folded again", async () => {
+    inCase("launch");
+    const tall = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: () => 80 });
+    try {
+      serve();
+      const { user } = open();
+      const seen = await screen.findByRole("region", { name: "What was in the record that day" });
+      const show = within(seen).getAllByRole("button", { name: "Show all the words" })[0]!;
+      expect(show).toHaveAttribute("aria-expanded", "false");
+      await user.click(show);
+      expect(show).toHaveAccessibleName("Show fewer words");
+      expect(show).toHaveAttribute("aria-expanded", "true");
+      expect(document.getElementById(show.getAttribute("aria-controls")!)).toHaveClass("av-understand-entry__summary--open");
+      await user.click(show);
+      expect(show).toHaveAccessibleName("Show all the words");
+    } finally {
+      Object.defineProperty(Element.prototype, "scrollHeight", tall);
+    }
+  });
+
+  test("words that fit in two lines have no button", async () => {
+    inCase("launch");
+    serve();
+    open();
+    await screen.findByRole("region", { name: "What was in the record that day" });
+    expect(screen.queryByRole("button", { name: "Show all the words" })).not.toBeInTheDocument();
+  });
+
   test("an entry with a thing to look at says so", async () => {
     inCase("launch");
     serve(consultation({ visible: [{ ...consultation().visible[0]!, has_finding: true }] }));

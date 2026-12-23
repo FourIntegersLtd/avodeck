@@ -142,4 +142,13 @@ describe("A-11 the timeline opens on the whole record", () => {
     expect(within(list).getByText(/Consultation · No date/)).toBeInTheDocument();
     expect(list).not.toHaveTextContent(junk);
   });
+
+  // R4-08: words that are a well-formed date are the page's words, in either day and month order.
+  test.each(["03/04/2021", "12/31/21 02:10"])("an entry with no date keeps its words %s", async (words) => {
+    inCase("launch");
+    serve(timeline({ unplaced: [event({ fact_id: "f9999999-9999-4999-8999-999999999999", event_date: null, available_at: null, page_no: 301, summary: words })] }));
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+    const apart = await screen.findByRole("region", { name: "Not on a line yet" });
+    expect(within(apart).getByRole("button")).toHaveTextContent(words);
+  });
 });

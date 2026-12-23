@@ -34,3 +34,9 @@ def test_with_no_question_wording_nothing_is_set_apart() -> None:
     matched, other = guidelines.split_by_questions([ALPHA, BETA], Pack(), [])
     assert codes(matched) == ["G1", "G2"]
     assert other == []
+
+
+def test_when_no_question_is_in_any_topic_nothing_is_set_apart() -> None:
+    matched, other = guidelines.split_by_questions([ALPHA, BETA], Pack(), ["Was the care acceptable?"])
+    assert codes(matched) == ["G1", "G2"]
+    assert other == []

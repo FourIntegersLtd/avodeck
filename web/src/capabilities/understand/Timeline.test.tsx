@@ -353,15 +353,17 @@ describe("the ribbon and the window", () => {
     inCase("launch");
     const seen = serve();
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
-    await choosePeriod();
+    await openMore();
+    await screen.findByTestId("timeline-ribbon");
+    const before = seen.length;
+    fireEvent.click(screen.getByRole("button", { name: "Instruction period" }));
     await waitFor(() => expect(seenOverviews.some((u) => u.searchParams.has("from"))).toBe(true));
     expect(seenOverviews.some((u) => !u.searchParams.has("from") && !u.searchParams.has("to"))).toBe(true);
     // the board's own counts ask for the window, the ribbon for everything
     expect(seenOverviews.filter((u) => u.searchParams.has("from")).every((u) => u.searchParams.get("from") === "2024-02-01" && u.searchParams.get("to") === "2024-08-31")).toBe(true);
-    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
-    // Once the period is chosen the board asks for that window.
-    await waitFor(() => expect(seen.at(-1)!.searchParams.get("from")).toBe("2024-02-01"));
-    expect(seen.at(-1)!.searchParams.get("to")).toBe("2024-08-31");
+    // Once the period is chosen, every ask the board makes is for that window.
+    await waitFor(() => expect(seen.length).toBeGreaterThan(before));
+    expect(seen.slice(before).map((u) => `${u.searchParams.get("from")} ${u.searchParams.get("to")}`)).toEqual(seen.slice(before).map(() => "2024-02-01 2024-08-31"));
   });
 
   test("the window's two ends are sliders that read their dates and move a month with the arrow keys", async () => {
