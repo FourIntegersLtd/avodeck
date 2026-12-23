@@ -123,7 +123,7 @@ async def test_no_call_waiting_for_a_slot_is_sent_once_the_guard_has_tripped(
     assert model.sent == 2
     assert [r for r in results if isinstance(r, dict)] == [GOOD, GOOD]
     refused = [r for r in results if not isinstance(r, dict)]
-    assert [(type(r), str(r)) for r in refused] == [(ProcessingPaused, "cost_guard")] * 4
+    assert [(type(r), getattr(r, "reason", r)) for r in refused] == [(ProcessingPaused, "cost_guard")] * 4
     assert outcomes(admin, case) == ["ok", "ok"]  # a refused call records nothing
     assert held_when_recorded[0] == 2  # the slot is still held while the answer is recorded
     assert slots_in_flight(admin, job) == 0
@@ -142,12 +142,13 @@ async def test_a_second_ask_is_not_sent_once_the_first_answer_has_used_the_allow
     settings = cell()
     model = Model(settings.bedrock_endpoint, answer)
     kit = AiKit(settings, model)  # type: ignore[arg-type]
-    with pytest.raises(ProcessingPaused, match="cost_guard"):
+    with pytest.raises(ProcessingPaused) as paused:
         if detached:
             await ask(kit, worker_db, case, job)
         else:
             async with worker_db.job(case) as conn:
                 await kit.run(conn, TASK, pack=PACK, text="t", case_id=case)
+    assert paused.value.reason == "cost_guard"
     assert model.sent == 1
     assert slots_in_flight(admin, job) == 0
     if detached:  # `run` rolls back with its caller's transaction
@@ -175,7 +176,8 @@ async def test_no_resend_or_fallback_once_the_guard_has_tripped(
     direct = Model(settings.anthropic_endpoint, fail)
     bedrock = Model(settings.bedrock_endpoint, good)
     kit = AiKit(settings, bedrock, direct=direct, sleep=no_wait)  # type: ignore[arg-type]
-    with pytest.raises(ProcessingPaused, match="cost_guard"):
+    with pytest.raises(ProcessingPaused) as paused:
         await ask(kit, worker_db, case, job)
+    assert paused.value.reason == "cost_guard"
     assert (direct.sent, bedrock.sent) == (1, 0)
     assert slots_in_flight(admin, job) == 0
