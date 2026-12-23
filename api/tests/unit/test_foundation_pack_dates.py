@@ -41,3 +41,16 @@ def test_a_year_first_date_with_spaces_is_still_year_month_day(combo: Combo) -> 
 @pytest.mark.parametrize("written", ["0020-03-04", "04/03/0020", "4 March 0020"])
 def test_a_year_below_a_thousand_is_not_a_date(written: str) -> None:
     assert read_whole_date(written, pack_of(LAUNCH)) is None
+
+
+@pytest.mark.parametrize("combo", [LAUNCH, FIXTURE])
+@pytest.mark.parametrize("written", ["1961.13.12.", "1961/25/12.", "5/1961/3"])
+def test_what_cannot_be_read_is_refused_and_never_guessed(combo: Combo, written: str) -> None:
+    """R6-03: a text the shared reader cannot read is not handed to a guessing parser."""
+    assert read_whole_date(written, pack_of(combo)) is None
+
+
+def test_trailing_punctuation_is_trimmed_before_reading() -> None:
+    pack = pack_of(LAUNCH)
+    for written in ("12.03.1961.", "12 March 1961,", "March 12, 1961.", "1961-03-12;"):
+        assert read_whole_date(written, pack) == date(1961, 3, 12)
