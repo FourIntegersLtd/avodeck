@@ -7,7 +7,7 @@ import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
-import { comment, consultation, entry, FACT_1, FACT_2, FACT_3, inCase, launchWords, type PackRun } from "./testing";
+import { FACT_1, FACT_2, FACT_3, casePack, comment, consultation, entry, inCase, launchWords, type PackRun } from "./testing";
 
 function serve(body = consultation()) {
   const calls: Array<{ method: string; url: URL; body: unknown }> = [];
@@ -254,9 +254,9 @@ describe("the page and the later notes", () => {
     serve(consultation({ unknown }));
     const { user } = open();
     const region = await screen.findByRole("region", { name: "Not known when this arrived" });
-    const fold = within(region).getByText("We can't tell when 4 entries reached the GP surgery.").closest("details")!;
+    const fold = within(region).getByText(`We can't tell when 4 entries reached the ${String(casePack("launch").vocabulary.practice)}.`).closest("details")!;
     expect(fold).not.toHaveAttribute("open");
-    await user.click(within(fold).getByText("We can't tell when 4 entries reached the GP surgery."));
+    await user.click(within(fold).getByText(`We can't tell when 4 entries reached the ${String(casePack("launch").vocabulary.practice)}.`));
     expect(fold).toHaveAttribute("open");
     expect(within(fold).getByText("p.150")).toBeInTheDocument();
   });
@@ -278,7 +278,7 @@ test("says when an entry was placed only by the kind of page the software took i
   serve(consultation({ visible: [entry({ availability_basis: "software_label" })], unknown: [entry({ fact_id: "f5555555-5555-4555-8555-555555555555", page_no: 160, available_at: null, availability_basis: "not_known" })] }));
   open();
   const seen = await screen.findByRole("region", { name: "What was in the record that day" });
-  expect(await within(seen).findByText("We think this is a consultation. Please check the page.")).toBeInTheDocument();
+  expect(await within(seen).findByText("We think this is a result. Please check the page.")).toBeInTheDocument();
   const unknown = screen.getByRole("region", { name: "Not known when this arrived" });
   expect(within(unknown).queryByText(/We think this is/)).toBeNull();
 });
