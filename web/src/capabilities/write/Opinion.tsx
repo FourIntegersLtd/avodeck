@@ -464,16 +464,16 @@ function Editor({
     return found.length ? [...refs, ...found.map(refTo)] : refs;
   };
 
-  const insert = (chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "page_no" | "quote_verbatim" | "fact_version">) => {
+  /** The fact added to this question's citations, once, and the marker that stands for it. */
+  const cite = (refs: Citation[], chip: Pick<Schemas["Chip"], "fact_id" | "page_id" | "page_no" | "quote_verbatim" | "fact_version">) => {
     pages.current.set(chip.page_id, chip.page_no);
-    const known = latest.current.refs.findIndex(
-      (r) => r.fact_id === chip.fact_id,
-    );
-    const refs =
-      known >= 0
-        ? latest.current.refs
-        : [...latest.current.refs, refTo(chip)];
-    const marker = `[[cite:${(known >= 0 ? known : refs.length - 1) + 1}]]`;
+    const known = refs.findIndex((r) => r.fact_id === chip.fact_id);
+    const next = known >= 0 ? refs : [...refs, refTo(chip)];
+    return { refs: next, marker: `[[cite:${(known >= 0 ? known : next.length - 1) + 1}]]` };
+  };
+
+  const insert = (chip: Parameters<typeof cite>[1]) => {
+    const { refs, marker } = cite(latest.current.refs, chip);
     const { body } = latest.current;
     if (adding?.body === body) {
       setAdding(null);
@@ -516,12 +516,23 @@ function Editor({
   // the words change.
   const [adding, setAdding] = useState<{ at: number; body: string } | null>(null);
   const [added, setAdded] = useState<{ page: number; fact: string } | null>(null);
+  const [moved, setMoved] = useState(false);
   const addPage = (issue: Schemas["LintIssueOut"]) => {
     const { body, refs } = latest.current;
-    const end = Math.min(issue.sentence_end ?? body.length, body.length);
+    // The warning's place is in the saved words (R3-01): find that sentence in the words as they are now.
+    const from = issue.sentence_start ?? 0;
+    const sentence = savedBody.slice(from, issue.sentence_end ?? savedBody.length);
+    const found = body === savedBody ? from : body.indexOf(sentence);
+    const lost = found < 0 || (body !== savedBody && found !== body.lastIndexOf(sentence));
+    setAdded(null);
+    setMoved(lost);
+    if (lost) {
+      setAdding(null);
+      return;
+    }
+    const end = found + sentence.length;
     const at = /[.!?]/.test(body[end - 1] ?? "") ? end - 1 : end;
     const page = typedPage(issue.words);
-    setAdded(null);
     setAdding({ at, body });
     if (!page) {
       // No page to look up: land on the sentence in the marked copy, and say what to click.
@@ -530,14 +541,12 @@ function Editor({
     }
     setPageFilter(Number(page));
     const [only, more] = space.chips.filter((c) => c.page_no === Number(page));
-    // One checked fact on that page: that is the page to add. (The warning is about the saved words.)
-    if (only && !more && body === savedBody) {
+    // One checked fact on that page: that is the page to add.
+    if (only && !more) {
       setAdding(null);
-      const known = refs.findIndex((r) => r.fact_id === only.fact_id);
-      const next = known >= 0 ? refs : [...refs, refTo(only)];
-      const marker = `[[cite:${(known >= 0 ? known : next.length - 1) + 1}]]`;
+      const { refs: next, marker } = cite(refs, only);
       // "(page 214)" typed by hand becomes the citation itself; otherwise it goes at the end of the sentence.
-      const typed = body.indexOf(`(${issue.words})`, issue.sentence_start ?? 0);
+      const typed = body.indexOf(`(${issue.words})`, found);
       edit({
         refs: next,
         body:
@@ -940,6 +949,7 @@ function Editor({
             ))}
             <div role="status">
               {adding && adding.body === fields.body && <p>{w("opinion.choose_fact")}</p>}
+              {moved && <p>{w("opinion.sentence_changed")}</p>}
               {added && <p>{w("opinion.added_page", added)}</p>}
             </div>
             {notRun.length > 0 && (

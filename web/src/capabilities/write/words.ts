@@ -77,6 +77,7 @@ const WORDS = {
   "opinion.checks_waiting": "The checks run once you have written something.",
   "opinion.typed_page": "A page number you type is only words. Click the fact in the list to add its page.",
   "opinion.choose_fact": "Now click the fact this comes from in the list of facts. Its page goes at the end of that sentence.",
+  "opinion.sentence_changed": "That sentence has changed. Press “Add the page” again once the note has caught up.",
   "opinion.added_page": "Added (page {{page}}) for: {{fact}}. Take it out if that is not the one.",
   "opinion.page_facts": "Showing the facts on page {{page}}.",
   "opinion.page_none": "No checked fact on page {{page}} is linked to this question.",
