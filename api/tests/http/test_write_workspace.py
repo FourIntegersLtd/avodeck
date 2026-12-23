@@ -21,13 +21,12 @@ from fastapi import FastAPI
 
 from app.core.db import Database
 from app.core.packs import default_library
-from app.features.write.answering import test_for as legal_test_for
 from app.features.write.ports import Guidance
 from app.features.write.services import WriteServices, configure
 from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, build, of_the_packs_kind
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
-from tests.support.packs import BOTH, Combo
+from tests.support.packs import BOTH, FIXTURE, Combo
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -177,7 +176,11 @@ async def test_points_summary_counts_each_side_with_the_pack_labels_leaving_out_
     assert got["points"]["differ"] == 0
     first = pack.question_types()[0]  # the question's kind: its entry names what is offered (N-016)
     assert got["views"] == [v for v in pack.opinion_views() if v["code"] in first["opinion_views"]]
-    assert got["legal_test"] == legal_test_for(pack, str(first["key"]), outside=False)
+    if combo == FIXTURE:  # its jurisdiction has no legal tests to show
+        assert got["legal_test"] == ""
+    else:
+        assert got["legal_test"].startswith("## Breach of duty\nWould a responsible body of ")
+        assert got["legal_test"].endswith("(Bolam, as qualified by Bolitho.)")
 
 
 async def test_the_saved_opinion_comes_back_with_its_open_warnings(

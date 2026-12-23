@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -61,3 +62,35 @@ async def test_today_counts_what_the_write_screen_calls_unanswered(
 
     assert (answered, total) == (3, 7)
     assert item.count == total - answered
+
+
+# R3-04: opinions saved before the column existed are filled in from the sealed body's length.
+BACKFILL = Path(__file__).parents[3] / "supabase/migrations/0515_write_opinion_has_words_backfill.sql"
+
+
+async def test_the_backfill_says_an_empty_box_has_no_words_and_touches_nothing_else(
+    seed: Seed, admin: psycopg.Connection, admin_dsn: str
+) -> None:
+    expert: uuid.UUID = seed.person()
+    org = seed.org(kind="team", members={expert: "expert"})
+    case = seed.case(org, expert, status="active", packs=LAUNCH.case_row())
+    empty, written = (add_question(admin, case, number=n, status="confirmed") for n in (1, 2))
+    crypto = CaseCrypto(LocalKeyProvider.generate())
+    state = (
+        "select question_id, has_words, version, updated_at,"
+        " (select count(*) from app.opinion_versions v where v.opinion_id = o.id)"
+        " from app.opinions o where case_id = %s"
+    )
+
+    async with await AsyncConnection.connect(admin_dsn, autocommit=True) as conn:
+        await conn.execute("select set_config('app.person_id', %s, false)", (str(expert),))
+        async with conn.transaction(force_rollback=True):
+            await _write(conn, crypto, case, empty, None, OpinionIn(body="", view="at_limit"))
+            await _write(conn, crypto, case, written, None, OpinionIn(body="My view.", view="at_limit"))
+            await conn.execute("update app.opinions set has_words = null where case_id = %s", (case,))
+            before = {r[0]: r[2:] for r in await (await conn.execute(state, (case,))).fetchall()}
+            await conn.execute(BACKFILL.read_text())
+            after = {r[0]: r[1:] for r in await (await conn.execute(state, (case,))).fetchall()}
+
+    assert {q: r[0] for q, r in after.items()} == {empty: False, written: True}
+    assert {q: r[1:] for q, r in after.items()} == before
