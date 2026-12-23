@@ -124,26 +124,6 @@ const typing = (t: EventTarget | null) => {
   return !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
 };
 
-/** More opens on the press, and on a narrow screen its sheet lands under the pointer, where letting go would
- * choose the row there (N-006). The release of the opening press is kept from the menu; a later press is not. */
-function ignoreOpeningRelease() {
-  const release = (e: Event) => {
-    e.stopPropagation();
-    disarm();
-  };
-  const disarm = () => {
-    for (const type of ["pointerup", "pointercancel"]) window.removeEventListener(type, release, true);
-    window.removeEventListener("pointerdown", disarm, true);
-    window.removeEventListener("keydown", disarm, true);
-  };
-  // Deferred, so the press that is opening the menu (still being dispatched) does not disarm it.
-  for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, true);
-  queueMicrotask(() => {
-    window.addEventListener("pointerdown", disarm, true);
-    window.addEventListener("keydown", disarm, true);
-  });
-}
-
 type PanelTab = "page" | "notes" | "clips";
 type KeyPress = { key: string; shift: boolean };
 /** Single keys that save something: off until the expert switches them on (U-054). */
@@ -867,7 +847,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       label={w("read.more_tools")}
       open={more}
       onOpenChange={(o) => {
-        if (o) ignoreOpeningRelease();
         setMore(o);
       }}
       onCloseFocus={(e) => (clearer || keys) && e.preventDefault()}

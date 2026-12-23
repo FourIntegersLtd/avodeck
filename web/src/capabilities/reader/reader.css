@@ -75,7 +75,7 @@
   .rd-work { flex-wrap: wrap; }
   .rd-split { display: none; }
   .rd-pane, .rd-side { flex: 1 1 100%; max-width: none; }
-  .rd-paper { max-height: 75vh; max-height: 75dvh; flex: none; }
+  .rd-paper { max-height: 55vh; max-height: 55dvh; flex: none; }
   .rd-strip-col, .rd-strip-show { display: none; }
   .rd-viewer { display: block; }
 }
@@ -435,8 +435,6 @@
   .rd-foot { padding-block: 0; }
   .rd-foot p { margin: 0; }
 }
-.rd-page-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; }
-.rd-page-links a { display: inline-flex; align-items: center; min-height: var(--button-min-height); }
 .rd-mark-unsure { position: absolute; border: 2px dashed var(--amber-border); pointer-events: none; }
 .rd-unsure p { margin: 0; }
 .rd-unsure__words { display: flex; flex-wrap: wrap; gap: var(--space-2); }
