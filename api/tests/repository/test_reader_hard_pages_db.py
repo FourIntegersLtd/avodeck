@@ -38,7 +38,7 @@ async def test_only_the_hard_pages_still_to_look_at_are_named(
     pages = {n: seed.page(case, doc, n) for n in (1, 2, 3, 4, 5, 6)}
     for n in (2, 3, 4, 5, 6):
         admin.execute(
-            "insert into app.page_analysis (page_id, needs_human) values (%s, true)"
+            "insert into app.page_analysis (page_id, bundle_id, needs_human) select id, bundle_id, true from app.pages where id = %s"
             " on conflict (page_id) do update set needs_human = true",
             (pages[n],),
         )
