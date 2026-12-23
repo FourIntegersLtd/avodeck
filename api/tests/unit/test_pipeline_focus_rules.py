@@ -12,7 +12,6 @@ import uuid
 from typing import Any
 
 import pytest
-from app.features.pipeline.focus_rule_route import RuleSearch
 
 from app.core.contracts.focus import EntryRaise
 from app.core.focus_rules import (
@@ -27,6 +26,7 @@ from app.core.focus_rules import (
 from app.core.packs import PackLibrary, default_library
 from app.evals import focus_routes
 from app.features.pipeline import focus
+from app.features.pipeline.focus_rule_route import RuleSearch
 from tests.support.packs import FIXTURE, FIXTURE_ROOT, REPO
 
 PACK = default_library().combine(*FIXTURE.codes)
