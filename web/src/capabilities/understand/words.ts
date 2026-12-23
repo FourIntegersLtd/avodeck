@@ -125,6 +125,9 @@ const WORDS = {
   "timeline.look_other": "Look at the {{count}} things we found",
   "timeline.as_seen_toggle": "{{title}} on…",
   "timeline.nothing": "Nothing matches. Try clearing a filter.",
+  "timeline.no_records.title": "Add the records first",
+  "timeline.no_records.lead": "You haven't added the patient's records yet.",
+  "timeline.no_records.add": "Add the patient's records",
 
   "consultation.marks_note": "Later entries are blurred",
   "consultation.page_title": "This visit's page",

@@ -10,6 +10,7 @@ import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
 import { chronologyEntries } from "./chronologyEntries";
 import { DoubtfulDates } from "./DoubtfulDates";
+import { NoRecords } from "./NoRecords";
 import { casePath, GuidanceChanged } from "./shared";
 import { splitForTrack, TimelineBoard } from "./TimelineBoard";
 import { TimelineChronology } from "./TimelineChronology";
@@ -173,6 +174,43 @@ export function Timeline() {
   const undated = data?.counts?.undated ?? 0;
   const showUndatedBanner = !!split && undated > 0 && !split.lanes.some((l) => l.events.length > 0) && split.unplaced.length > 0;
 
+  const stage = data && split ? (
+        <div className="av-story-stage">
+        {updating && <div className="av-story-updating"><Updating label={w("timeline.updating")} /></div>}
+        <div
+          className="av-story-layout av-story-layout--open av-story-layout--split av-busy-dim"
+          aria-busy={updating}
+          ref={surfaceRef}
+          style={{ "--tl-split": `${splitPct}%` } as CSSProperties}
+        >
+          <div className="av-stack av-story-layout__main">
+            <GuidanceChanged codes={data.guidance_changed} />
+            {showUndatedBanner && (
+              <div className="av-card av-understand-undated-banner" data-testid="timeline-undated-banner">
+                <p>{w("timeline.undated_banner", { count: undated })}</p>
+                <LinkButton to={screenPath("reader", { caseId }) ?? `/cases/${caseId}`} arrow>
+                  {w("timeline.undated_banner_link")}
+                </LinkButton>
+              </div>
+            )}
+            {view === "board" ? (
+              <TimelineBoard caseId={caseId} data={data} from={from} to={to} numbers={numbers} selectedId={current?.fact_id} windowed={from || to ? windowed.data : whole.data} onOpen={open} />
+            ) : (
+              <>
+                <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
+                <TimelineFooter listed caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
+              </>
+            )}
+            <DoubtfulDates entries={doubtful} onOpen={open} />
+          </div>
+          <SplitDivider areaRef={surfaceRef} value={splitPct} min={SPLIT_MIN} max={SPLIT_MAX} label={w("timeline.resize_split")} onChange={setSplitPct} />
+          {current ? <TimelineInspector caseId={caseId} current={current} here={panelHere} order={order} numbers={numbers} onSelect={select} onClose={close} /> : <TimelineInspectorEmpty />}
+        </div>
+        </div>
+  ) : (
+    <Loading />
+  );
+
   return (
     <HighlightProvider>
     <div className="av-page av-page--wide av-page--full av-stack">
@@ -293,41 +331,10 @@ export function Timeline() {
 
       {found.error ? (
         <LoadError onRetry={found.reload} />
-      ) : data && split ? (
-        <div className="av-story-stage">
-        {updating && <div className="av-story-updating"><Updating label={w("timeline.updating")} /></div>}
-        <div
-          className="av-story-layout av-story-layout--open av-story-layout--split av-busy-dim"
-          aria-busy={updating}
-          ref={surfaceRef}
-          style={{ "--tl-split": `${splitPct}%` } as CSSProperties}
-        >
-          <div className="av-stack av-story-layout__main">
-            <GuidanceChanged codes={data.guidance_changed} />
-            {showUndatedBanner && (
-              <div className="av-card av-understand-undated-banner" data-testid="timeline-undated-banner">
-                <p>{w("timeline.undated_banner", { count: undated })}</p>
-                <LinkButton to={screenPath("reader", { caseId }) ?? `/cases/${caseId}`} arrow>
-                  {w("timeline.undated_banner_link")}
-                </LinkButton>
-              </div>
-            )}
-            {view === "board" ? (
-              <TimelineBoard caseId={caseId} data={data} from={from} to={to} numbers={numbers} selectedId={current?.fact_id} windowed={from || to ? windowed.data : whole.data} onOpen={open} />
-            ) : (
-              <>
-                <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
-                <TimelineFooter listed caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
-              </>
-            )}
-            <DoubtfulDates entries={doubtful} onOpen={open} />
-          </div>
-          <SplitDivider areaRef={surfaceRef} value={splitPct} min={SPLIT_MIN} max={SPLIT_MAX} label={w("timeline.resize_split")} onChange={setSplitPct} />
-          {current ? <TimelineInspector caseId={caseId} current={current} here={panelHere} order={order} numbers={numbers} onSelect={select} onClose={close} /> : <TimelineInspectorEmpty />}
-        </div>
-        </div>
+      ) : data?.counts?.total === 0 ? (
+        <NoRecords caseId={caseId} actions={caseRow.data?.allowed_actions}>{stage}</NoRecords>
       ) : (
-        <Loading />
+        stage
       )}
     </div>
     </HighlightProvider>
