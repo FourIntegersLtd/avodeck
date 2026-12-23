@@ -26,11 +26,13 @@ from app.core.contracts.document_words import box as word_box
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.focus import on_for_case
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
+from app.core.contracts.questions import confirmed_questions
 from app.core.contracts.reading import blind_read, require_page_read
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, release_connection, stale
 from app.core.http import router as make_router
+from app.core.jobs import registry
 from app.core.packs import PackLibrary
 from app.core.storage import CaseFileStorage, StorageError
 from app.features.reader import fields as fact_fields
@@ -469,6 +471,20 @@ async def _results_kinds(request: Request, conn: DbConn, case_id: uuid.UUID) -> 
     return {k["key"] for k in library.for_case(codes).fact_kinds() if {"value", "unit"} <= set(k.get("fields", {}))}
 
 
+async def _queue_link_suggestions(conn: DbConn, case_id: uuid.UUID) -> None:
+    """A checked fact gets suggested question links without a button (T-11, slice D's `suggest_links` job).
+
+    A job still waiting reads this fact too, so only one waits at a time; with no confirmed question there is
+    nothing to link to."""
+    if not await confirmed_questions(conn, case_id):
+        return
+    waiting = await conn.execute(
+        "select 1 from app.jobs where case_id = %s and kind = 'suggest_links' and status = 'queued'", (case_id,)
+    )
+    if await waiting.fetchone() is None:
+        await registry.enqueue(conn, case_id, "suggest_links")
+
+
 @router.post("/pages/{page_no}/facts/check", response_model=CheckSetOut)
 async def check_set(
     case_id: uuid.UUID,
@@ -534,6 +550,7 @@ async def check_set(
         out.append(
             FactOut(**{**after, "needs_recheck": False, "verified_by": scope.person_id, "verified_at": logged_at})
         )
+    await _queue_link_suggestions(conn, case_id)
     return CheckSetOut(facts=out)
 
 
@@ -652,6 +669,8 @@ async def verify_fact(
         reason=body.reason if body.action == "not_right" else None,
         correction_id=correction_id,
     )
+    if after["status"] in _CHECKED:
+        await _queue_link_suggestions(conn, case_id)
     return out.model_copy(update={"verified_by": scope.person_id, "verified_at": logged_at})
 
 

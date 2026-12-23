@@ -626,9 +626,7 @@ async def _checked(world: dict[str, Any], action: str = "correct", **body: Any) 
     return response.json()  # type: ignore[no-any-return]
 
 
-async def test_undo_takes_a_check_back_and_keeps_the_history(
-    admin: psycopg.Connection, world: dict[str, Any]
-) -> None:
+async def test_undo_takes_a_check_back_and_keeps_the_history(admin: psycopg.Connection, world: dict[str, Any]) -> None:
     client = world["client"]
     checked = await _checked(world)
 
@@ -764,9 +762,7 @@ async def test_a_fact_that_something_rests_on_keeps_its_check(
     assert [r[0] for r in log(admin, checked["id"])] == ["correct"]
 
 
-async def test_a_dismissed_point_does_not_hold_the_check(
-    admin: psycopg.Connection, world: dict[str, Any]
-) -> None:
+async def test_a_dismissed_point_does_not_hold_the_check(admin: psycopg.Connection, world: dict[str, Any]) -> None:
     checked = await _checked(world)
     _make_point(admin, world, checked["id"], status="dismissed")
     assert (await act(world["client"], world, checked, "undo")).status_code == 200

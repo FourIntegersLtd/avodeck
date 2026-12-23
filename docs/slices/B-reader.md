@@ -154,7 +154,8 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 
 ## UX audit fixes (2026-12-22, decisions 0041 to 0046)
 
-- Undo a check: `POST /cases/{id}/facts/{fact_id}/undo` (named expert, action `undo_check`). Refused once an opinion, citation, point or Points against flag rests on the fact. The log takes the action `undo` (migration 0237).
+- Undo a check: `POST /cases/{id}/facts/{fact_id}/undo` (named expert, action `undo_check`). Refused once an opinion, report section, written answer, report change, citation, point or Points against flag rests on the fact (migrations 0237, 0238). The log takes the action `undo` (migration 0237).
+- Checking a fact (verify or check a set) queues slice D's `suggest_links` job when the case has a confirmed question and none is already waiting.
 - Bulk check: `POST /cases/{id}/pages/{n}/facts/check` (named expert, action `bulk_check`), only after the page is read.
 - Keys that save something are off until switched on under "Keyboard shortcuts"; the setting lasts for the visit.
 - The side panel is three tabs: On this page, My notes, My clips. A card says when the computer was not sure of the cited words (`unsure_words`, confidence below 0.6).
