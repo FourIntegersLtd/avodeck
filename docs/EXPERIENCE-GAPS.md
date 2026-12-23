@@ -35,7 +35,7 @@ area that already has rows; fix the rows.
 - **U-018** · WRONG · fixed `9b108870` · A role may start in the future. `F/setup/routes_profile.py`, `C/setup/Profile.tsx:758`
 - **U-022** · WRONG · fixed `bc4a9d07` · Saving a new case name leaves the old name in the header. `C/setup/NewCase.tsx:884`
 - **U-028** · WRONG · fixed `9b108870`, `499cb05a` · "Everything saves as you type." beside a save button; the summary drops profession and number. `W/foundation/i18n/en-GB.json`, `C/setup/Profile.tsx`
-- **U-033** · ROUGH · partly fixed `bc4a9d07` (re-audit 23 Dec: the identifier "Check" still shows the browser's bubble, see N-026) · Empty required fields show the browser's own bubble. `C/setup/NewCase.tsx:923`
+- **U-033** · ROUGH · fixed bc4a9d07, 222398d8 · Empty required fields show the browser's own bubble. `C/setup/NewCase.tsx:923`
 - **U-034** · ROUGH · fixed `bc4a9d07` · Case details is five forms with separate save buttons. `C/setup/NewCase.tsx:923`, `C/setup/SubjectIdentity.tsx:72`
 - **U-047** · ROUGH · fixed `bc4a9d07` · The letter's due date shows as "2025-12-04" and differs from the saved date with no note. `C/setup/NewCase.tsx:1107`
 - **U-050** · WRONG · fixed `30c7771e`; earlier `4a563d5d`, `dde00ccc`, `cc2f5db9` (re-audit 23 Dec: "couldn't pick out your questions" twice while case details was filled from the same letter, see N-004) · "We couldn't read the letter" while case details lists what was found in it; the letter waits behind the bundle. `F/setup/jobs.py:150`, `F/setup/routes_questions.py:165`, `A/core/jobs.py:147`
@@ -43,8 +43,8 @@ area that already has rows; fix the rows.
 - **U-060** · WRONG · fixed `42dd38d6`; earlier `dde00ccc` (re-audit 23 Dec: the banner appears after only choosing the kind "Causation"; "Confirm the last one"; the main button changes sides; "Write it in your own words" under "the letter's own words", see N-017) · "You've marked a question as maybe outside your expertise" before the expert touched anything; "Confirm the last 5"; the main button changes sides; "Your wording" under "the letter's own words". `F/setup/routes_questions.py:237`, `C/setup/Questions.tsx:203`
 - **U-070** · WRONG · partly fixed `9b108870` (re-audit 23 Dec: "Saved" still follows an empty save, see N-040; removing a role not tried) · Profile: "All changes saved" after a failed save; two green buttons; labels differ between add and edit; a role is removed on one click; the balance card overflows; signature instruction twice; no declaration shown. `C/setup/Profile.tsx:137`, `C/setup/setup.css:56`
 - **U-072** · ROUGH · partly fixed `bc4a9d07` (re-audit 23 Dec: an added instructing party cannot be removed or edited, see N-038) · New case: upload status sits below all boxes with no file name; no way to remove a file or an added party; lone star; dark "Dictate". `C/setup/NewCase.tsx:500`, `W/foundation/ui/DropZone.tsx`
-- **U-073** · ROUGH · partly fixed `dde00ccc` (re-audit 23 Dec: no progress line; "5 questions" above six rows, the sixth not pressable) · Conflicts: no progress line; "6 questions" where the sixth cannot be pressed; balance text between questions and button; "Step back" is bare text. `C/setup/Conflicts.tsx:117`
-- **U-074** · ROUGH · partly fixed `bc4a9d07` (re-audit 23 Dec: date of birth is still free text) · Case details: date of birth is free text; boxes empty after saving; "Use this / Not this" vanish with no message. `C/setup/SubjectIdentity.tsx:45`, `C/setup/NewCase.tsx:1150`
+- **U-073** · ROUGH · fixed dde00ccc, 0b2a07f4 · Conflicts: no progress line; "6 questions" where the sixth cannot be pressed; balance text between questions and button; "Step back" is bare text. `C/setup/Conflicts.tsx:117`
+- **U-074** · ROUGH · partly fixed bc4a9d07, 0b2a07f4 (the refusal shows the format; date of birth is still one text box) · Case details: date of birth is free text; boxes empty after saving; "Use this / Not this" vanish with no message. `C/setup/SubjectIdentity.tsx:45`, `C/setup/NewCase.tsx:1150`
 
 ## 3. Bundle and preparing (slice A)
 
@@ -197,12 +197,12 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-015** · WRONG · fixed `e4f35352` · Clicking a fact puts "[[cite:1]]" into the opinion box. Slice E.
 - **N-016** · WRONG · fixed d9282ab1 (test; code was right since bd4dcf8a) · A causation question offers the breach views and the breach test. Slice E.
 - **N-017** · WRONG · fixed `42dd38d6` · Choosing the kind "Causation" makes the card say "You marked this question as outside your expertise". Slice C.
-- **N-018** · WRONG · open · The firm is put in "Their name"; defendants, patient name and date of birth are in the letter and none is filled. Slice C.
+- **N-018** · WRONG · fixed 422c3b5a (migration 0341; T-04 prompt 2026-12-23.1, recorded offline; not yet run against a live model) · The firm is put in "Their name"; defendants, patient name and date of birth are in the letter and none is filled. Slice C.
 - **N-019** · WRONG · fixed `698d74a6`, `907a7fda` · "abc" is accepted as an email address; "Date received" accepts 1 January 2030 with no warning and no "Saved". Slices C, A.
 - **N-020** · WRONG · fixed `795ea33b` · Preparing: "31 pages from 2 files" (one file's pages); "Last change just now" for 20 s; "About 1 minute left" for over a minute; no estimate for the first two minutes. Slice A.
 - **N-021** · WRONG · fixed `e685c6fb` · Reader "Keyboard shortcuts" does nothing. Slice B.
 - **N-022** · WRONG · fixed `2bcb2ea3` · Timeline header "38 entries", footer "Showing 1 of 37"; the question filter offers Q1 to Q5 when two exist. Slice D.
-- **N-040** · WRONG · partly fixed `ed75b774` (an empty save saves nothing; "abc" is still accepted until the jurisdiction pack gains `registration_number_formats`: foundation) · Profile: "Save your details" on an empty form answers "Saved"; "abc" is accepted as a registration number. Slice C.
+- **N-040** · WRONG · fixed ed75b774, 891f8929, f456c985 (letters are refused where the body has a form; with no body chosen any number is accepted) · Profile: "Save your details" on an empty form answers "Saved"; "abc" is accepted as a registration number. Slice C.
 - **N-041** · WRONG · partly fixed 425c594b, 735f92d5 (one rule on the opinion screen, Today, the final check and the build; opinions saved before the change need a backfill: write) · A question counts as answered on a chosen view with an empty box and not on text with no view; an out-of-expertise causation question needs a breach verdict; the count changes only after a reload. Slice E.
 - **N-042** · WRONG · fixed `5e730b49` (it was real: a pending save was dropped on leaving the question) · Opinion text typed then "Next question" about 4 s later was gone on return (box focused by script; repeat by hand). Slice E.
 - **N-043** · WRONG · fixed 204c7f16 · Ticking the nine court-part boxes quickly gives "Something went wrong" and keeps one tick. Slice F.
@@ -210,10 +210,10 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 
 ### 13.3 ROUGH
 
-- **N-023** · ROUGH · open · The letter viewer on Questions has lost its styling, is 385 px wide, and its toolbar slides off on zoom. Foundation, slice C.
+- **N-023** · ROUGH · partly fixed ae710a31 (toolbar and type kept; the pane width is unchanged: check in a browser) · The letter viewer on Questions has lost its styling, is 385 px wide, and its toolbar slides off on zoom. Foundation, slice C.
 - **N-024** · ROUGH · fixed 204c7f16 · "Check my report" on Your report only opens Final check; stale results stay until re-run; each card's heading states the opposite of its problem. Slice F.
 - **N-025** · ROUGH · fixed `19dac2a9` · With all confirmed, question 2 still shows "Confirm"; "Save the wording" confirms without saying so. Slice C.
-- **N-026** · ROUGH · open · "Nothing was saved. Please check the boxes marked above." at the bottom with no move to the box; old errors stay after the fix; a browser bubble on the identifier "Check"; conflicts shows a red error before typing. Slice C, foundation.
+- **N-026** · ROUGH · fixed 222398d8 · "Nothing was saved. Please check the boxes marked above." at the bottom with no move to the box; old errors stay after the fix; a browser bubble on the identifier "Check"; conflicts shows a red error before typing. Slice C, foundation.
 - **N-027** · ROUGH · partly fixed e696946c, 07262b08, 371e8058, 348aebe9 (menus, reader, chart panel and header done; not yet seen in a browser) · At 890 wide: 210 px header, about 300 px of page in the reader, the wheel scrolls the page box, sticky footers cover 150 px, menus open as full-width sheets, missing margins, cut-off Find list, overlapping buttons on the chart panel. Foundation, slices B, D.
 - **N-028** · ROUGH · fixed `03138175` · A mistyped case address says "We couldn't load this. Please try again." Foundation.
 - **N-029** · ROUGH · open · Six "pick one" styles. Foundation.
@@ -230,19 +230,19 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-047** · ROUGH · fixed 68eb0124, 515ada0c, 204c7f16 · An empty case: reader "We couldn't load this", timeline "Nothing matches", report with 14 sections to do; each should say "Add the records first". Slices B, D, F.
 - **N-048** · ROUGH · open · At 390 wide the header, step bar and tabs take 430 to 615 px of 699. Foundation.
 - **N-049** · ROUGH · open · Help is one form with no guidance, phone number or links to terms and privacy. Foundation.
-- **N-050** · ROUGH · open · Profile shows saved answers inside what look like empty boxes; "3 of 5 done" counts optional parts; eight sessions that cannot be told apart; "Remove my custodian" with none set; Escape does not close change-email. Slice C, foundation.
+- **N-050** · ROUGH · partly fixed ae710a31 (saved answers read as answers; "3 of 5" counts all five parts: none is marked optional, decided 23 Dec to leave; sessions, custodian and Escape are account screens: foundation) · Profile shows saved answers inside what look like empty boxes; "3 of 5 done" counts optional parts; eight sessions that cannot be told apart; "Remove my custodian" with none set; Escape does not close change-email. Slice C, foundation.
 - **N-051** · ROUGH · fixed `375b90b6` · Case home: "Instructions · 1 file · 0 pages", "Carry on reading from page 31" with every page read; three looks for a destructive action. Slice A, foundation.
 
 ### 13.4 Smaller items (all ROUGH)
 
 - **A-01** · ROUGH · open · Dialogs do not close on a click outside; two inline forms do not close on Escape. Foundation.
-- **A-02** · ROUGH · open · Conflicts: "Not known yet" looks like a button; "5 questions" above six rows. Slice C.
-- **A-03** · ROUGH · open · "Answer timing only" makes no visible change; "Got a further letter or phone call? Add it" lands at the top of case details. Slice C.
+- **A-02** · ROUGH · fixed 0b2a07f4 · Conflicts: "Not known yet" looks like a button; "5 questions" above six rows. Slice C.
+- **A-03** · ROUGH · fixed 0b2a07f4 · "Answer timing only" makes no visible change; "Got a further letter or phone call? Add it" lands at the top of case details. Slice C.
 - **A-04** · ROUGH · fixed 05fb469a · Opinion: no jump between questions and no "previous"; "Earlier versions" opens below the fold with no restore; "Your view" twice. Slice E.
 - **A-05** · ROUGH · open · Your cases: no column headings at 890; dates with no year; the footer names the side two ways. Foundation.
 - **A-06** · ROUGH · fixed b835cc14, 59b27084 (each source opens its first page; the short source links are about 29 px tall) · Bundle summary: no example for "How it was obtained"; an empty save closes silently; "Not added" and "Add" run together; the stack cannot be clicked. Slice A.
-- **A-07** · ROUGH · open · New case: no length limit on the name; no percentage while sending; lands on case details, not Preparing. Slice C.
-- **A-08** · ROUGH · open · Case details: two boxes labelled "Their name"; three names for one person; Enter submits the form; no date format in the error; one save button at the bottom of 15 boxes. Slice C.
+- **A-07** · ROUGH · fixed 0b2a07f4 (name limit and percentage; landing on case details stays, as the 22 Dec redesign asks only for files and a name first) · New case: no length limit on the name; no percentage while sending; lands on case details, not Preparing. Slice C.
+- **A-08** · ROUGH · partly fixed 0b2a07f4 (Enter and the date format done; two boxes still read "Their name"; one save button) · Case details: two boxes labelled "Their name"; three names for one person; Enter submits the form; no date format in the error; one save button at the bottom of 15 boxes. Slice C.
 - **A-09** · ROUGH · partly fixed `fa27f5c7` ("mark unread" is closed by decision, see 13.5; "Whole page" at 32% and More reopening on "?" not changed) · Reader: every word is a tab stop; no delete of a note; no mark unread; link colour; "Whole page" gives 32%; "?" or a click reopened More. Slice B.
 - **A-10** · ROUGH · fixed `fa27f5c7` · Fact cards file text under "History", "Examination" by the system's judgement; mixed typefaces. Slices A, B.
 - **A-11** · ROUGH · fixed c734fb0f, 371e8058 · Timeline opens on a window hiding 17 of 38 entries; an undated entry shows "1/7/9% 02:10"; chart columns cut off. Slice D.
@@ -280,7 +280,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **R2-09** · ROUGH · fixed `ecf0511b`, `7f814254`, `77c3aba7` · caused by `089f4e44` · The reader and the bundle step can read a two-digit year differently (latest printed date against the day received). api/app/features/reader/timeline_date.py:55, api/app/core/contracts/fact_dates.py:52. Foundation, slices A and B.
 - **R2-10** · ROUGH · fixed 03dab544, 7f814254, 4c8a0aa5, 1d3a7348 · caused by `8af7344b` · Three email-address checks that disagree, plus a browser copy. api/app/features/setup/routes_case.py:316, api/app/features/report/routes_sign.py:97, api/app/features/pipeline/schemas.py:252. Foundation, slices C, F, A.
 - **R2-11** · ROUGH · partly fixed 1d3a7348 (packs need a `section` key per required-content item: foundation) · caused by `d774472d` · Report section keys are written in slice code (rule 11); a one-word section counts as present. api/app/features/report/checks.py:602. Slice F and foundation.
-- **R2-12** · ROUGH · partly fixed `bddb48cf`, `7f814254`, `09fafc50` (timeline and setup still use their own copies; two unused pieces in the bundle step are kept by old tests) · caused by `68eb0124`, `515ada0c`, `6a44f552`, `c4fb3b2f` · The same "no records", page-list and note-to-send pieces are written two or three times; the setup copy fails silently. web/src/capabilities/reader/NoPages.tsx:10, web/src/capabilities/understand/NoRecords.tsx:10, web/src/capabilities/setup/shared.tsx:204. Foundation, slices A, B, C, D.
+- **R2-12** · ROUGH · partly fixed bddb48cf, 7f814254, 09fafc50, 7254b912, 4c8a0aa5 (every screen uses the shared pieces; two unused pieces in the bundle step are being removed) · caused by `68eb0124`, `515ada0c`, `6a44f552`, `c4fb3b2f` · The same "no records", page-list and note-to-send pieces are written two or three times; the setup copy fails silently. web/src/capabilities/reader/NoPages.tsx:10, web/src/capabilities/understand/NoRecords.tsx:10, web/src/capabilities/setup/shared.tsx:204. Foundation, slices A, B, C, D.
 - **R2-13** · ROUGH · fixed `c1b7074d` · caused by `2af45083` · Migration 0616 has no down file. supabase/migrations/0616_report_front_matter.sql. Slice F.
 - **R2-14** · ROUGH · fixed `bb5ba876`, `c1b7074d` · caused by `30c7771e` · Soft removal of questions and the remove-instructing-party route are missing from the behaviour index, data dictionary and architecture. docs/spec/behaviour-index.md:44. Slice C.
 
