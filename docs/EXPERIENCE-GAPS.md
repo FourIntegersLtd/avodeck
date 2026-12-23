@@ -310,6 +310,18 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **R4-12** · WRONG · fixed 4f9b67f6 · caused by `422c3b5a` · Case details: a firm from the letter with no person's name blocks the whole save, due date included; and when a date of birth is refused the instructing person is already saved, their suggestions are never settled and come back after a reload. `web/src/capabilities/setup/CaseDetails.tsx`
 - **R4-13** · ROUGH · open · older than this branch · A registration body the pack does not list accepts any number through the API. Decided 23 Dec: where the pack lists bodies, one not listed is refused. `api/app/features/setup/routes_profile.py`
 
+### 13.9 Fourth review, shared screens and core (23 Dec, code read only)
+
+Checked with no defect: a fresh migration run ends with the right case purge (0089 only adds the column, 9018 is the last definition); the purge guard was not weakened; the court number is covered by the access checks, row-level security and the purge.
+
+- **R5-01** · BLOCKS · open · caused by `e4cb07a9` · The house-name rule also removes up to three capitalised words before the house name, so "Penicillin Allergy Rose Cottage, Mill Lane" loses the allergy before the AI reads the page. Decided 23 Dec: the rule removes the house name and what follows it, never the words before. `packs/jurisdiction/gb-eaw/identifiers.py:60`
+- **R5-02** · WRONG · open · caused by `e4cb07a9` · The address rules still lose clinical text ("2 wounds healing close, no infection", "Tube 2 fingers part way, resited") and still miss addresses in capitals or lower case, "The Old Rectory, Church Road", and a house name before a town or a numbered street. `packs/jurisdiction/gb-eaw/identifiers.py:54,59`
+- **R5-03** · WRONG · open · caused by `ad6f8cc8`, `f89ea009` · Two tests were made weaker inside fix commits: the first-load test no longer checks the banner role, and the cases-list test no longer needs the year beside the date. `web/src/app/FirstLoad.test.tsx:11`, `web/src/capabilities/today/CasesColumns.test.tsx:13`
+- **R5-04** · ROUGH · open · caused by `7341f6c5` · The shared date reader misreads a year-first date written with spaces ("2020 03 04" gives 3 April under day-first) and accepts the year 0020. `api/app/core/dates.py:31`
+- **R5-05** · ROUGH · open · gap left by `647f7967` · A replacement case copies the court track but not the court number. `supabase/migrations/0034_foundation_replacement_once.sql:51`
+- **R5-06** · WRONG · open · caused by `2f975434` · Trial screens now need a served main report where any served version was enough before, and the trial-specific refusal wording is lost. Decided 23 Dec: trial keeps the earlier rule (any served version) and its own wording. `api/app/core/contracts/served.py:73`
+- **R5-07** · ROUGH · open · Leftovers: two copies of the report build lock remain (`api/app/features/after_serving/common.py:148`, `api/app/features/report/jobs.py:146`); no route test for reading or changing the court number or for a refused role; the client types do not yet carry `court_number` (goes with the single regeneration).
+
 ## Sessions log
 
 | Date | Session | Rows | Commit |
@@ -331,3 +343,5 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 | 23 Dec 2026 | Reader batch: narrow windows, shared date rule and shared pieces, fact cards. `PageDetail` gained `received_day`, so the client types need regenerating | A-10, U-068, R2-09 fixed; U-002, N-027, A-09, R2-12 partly | `fa27f5c7` |
 | 23 Dec 2026 | Opinion, team settings, close, trial, bundle leftovers, timeline and report batches back. Decisions recorded on the rows. Route tests still not run locally | N-015, A-04, A-12, A-20, A-06, A-11, N-024, N-033, N-034, N-043, N-045, N-047, R-12, R2-07, R2-08, R2-10, U-026, U-038, U-056, U-062, U-064, U-075, U-077 fixed; N-036, N-041, N-046, A-13 to A-15, R2-11 partly | `cebfc5ee`..`0a3f9d28` |
 | 23 Dec 2026 | Correctness (strongest model) and quality review of the finished lanes: 2 important, 3 small, 13 quality notes; sent back to owners | R3-01 to R3-05 | read at `43b258c2` |
+| 23 Dec 2026 | Third review (report, timeline, set-up) and its first fixes; write, bundle, reader, close, trial, after-serving and shared-screen follow-ups. A usage limit paused five lanes for about two hours. Route tests still not run locally | R3-01 to R3-05, R4-01, R4-05, R4-07, R4-08, R4-10, R4-12 fixed; R4-11 partly | `5832db14`..`835a1da5` |
+| 23 Dec 2026 | Correctness review (strongest model) of the shared-screens and core range: 1 blocking, 3 wrong, 3 small; sent to the foundation owner | R5-01 to R5-07 | read at `b965c155` |
