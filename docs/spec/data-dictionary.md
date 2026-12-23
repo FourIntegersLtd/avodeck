@@ -972,7 +972,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style | Page references or paragraph references |
 | acknowledged_declaration_version | The pack declaration version the expert has read |
-| build_for_job | The final check run that must first build the report, when the draft is out of date |
+| build_for_job | The final check run that must first build the report ("Check my report") |
 
 ### report_section_texts
 | Field | In plain words |
