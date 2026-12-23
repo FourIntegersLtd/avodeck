@@ -10,7 +10,6 @@ export function LoadingPage() {
         <Logo to="none" />
       </div>
       <main className="av-page">
-        <h1 className="av-visually-hidden">{t("app.name")}</h1>
         <Loading />
       </main>
     </>
