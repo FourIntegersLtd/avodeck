@@ -205,16 +205,16 @@ def test_fixture_pack_a_row_id_before_a_word_shaped_like_an_address_code_keeps_i
     ("written", "gone"),
     [
         ("12 High Street, ZZ9 9ZZ", ["12 High Street"]),
-        ("Flat 2, 14 Elm Grove, Exampleton, ZZ9 9ZZ", ["Flat 2", "14 Elm Grove", "Exampleton"]),
+        ("Flat 2, 14 Elm Grove, Exampleton, ZZ9 9ZZ", ["Flat 2", "14 Elm Grove"]),
         ("7a St Mary's Road", ["7a St Mary's Road"]),
         ("3, Orchard Close", ["Orchard Close"]),
         ("221 QUEENS AVENUE", ["QUEENS AVENUE"]),
-        ("48 Mill Lane\nLittle Exampleton\nZZ9 9ZZ", ["48 Mill Lane", "Little Exampleton"]),
+        ("48 Mill Lane\nLittle Exampleton\nZZ9 9ZZ", ["48 Mill Lane"]),
     ],
 )
 def test_street_addresses_are_removed(library: PackLibrary, written: str, gone: list[str]) -> None:
     """Architecture 6.2.1: addresses are replaced before every model call, not only their postcode."""
-    out = pii.strip(f"Dear Doctor, I saw the patient of {written}. She has a cough.", pack=merged(library, LAUNCH))
+    out = pii.strip(f"Dear Doctor, the patient's address: {written}. She has a cough.", pack=merged(library, LAUNCH))
     assert_gone(out.text, *gone)
     assert "[ADDRESS_1]" in out.text
     assert "She has a cough." in out.text
@@ -306,18 +306,16 @@ def test_small_letter_close_and_way_and_house_words_in_clinical_text_survive(
 
 
 @pytest.mark.parametrize(
-    ("written", "expected"),
+    "written",
     [
-        ("Penicillin Allergy Rose Cottage, Mill Lane.", "Penicillin Allergy [ADDRESS_1]."),
-        ("Warfarin Stopped. Rose Cottage, Mill Lane.", "Warfarin Stopped. [ADDRESS_1]."),
-        ("penicillin allergy rose cottage, mill lane.", "penicillin allergy [ADDRESS_1]."),
+        "Penicillin Allergy Rose Cottage, Mill Lane.",
+        "Warfarin Stopped. Rose Cottage, Mill Lane.",
+        "penicillin allergy rose cottage, mill lane.",
     ],
 )
-def test_the_house_name_rule_never_takes_the_words_before_it(
-    library: PackLibrary, written: str, expected: str
-) -> None:
-    """R5-01: what stands before the house name may be an allergy or a drug."""
-    assert pii.strip(written, pack=merged(library, LAUNCH)).text == expected
+def test_a_house_name_with_no_anchor_is_left(library: PackLibrary, written: str) -> None:
+    """R5-01, R6-01: what stands before the house name may be an allergy or a drug."""
+    assert pii.strip(written, pack=merged(library, LAUNCH)).text == written
 
 
 @pytest.mark.parametrize(
@@ -348,9 +346,57 @@ def test_named_houses_are_removed_in_any_case(library: PackLibrary, address: str
     out = pii.strip(f"Lives at {address}. She has a cough.", pack=merged(library, LAUNCH))
     assert out.text.startswith("Lives at [ADDRESS_1]"), out.text
     assert out.text.endswith("She has a cough.")
-    words = address.replace(",", "").split()
+    words = address.replace(",", "").replace("Oxted", "").split()  # a town is not part of the shape (R6-01)
     assert_gone(out.text, *[w for w in words if len(w) > 3])
 
 
-def test_a_small_letter_drive_before_a_town_is_removed(library: PackLibrary) -> None:
-    assert_gone(pii.strip("12 meadow drive, oxted", pack=merged(library, LAUNCH)).text, "meadow drive")
+def test_a_small_letter_drive_is_removed_only_when_anchored(library: PackLibrary) -> None:
+    pack = merged(library, LAUNCH)
+    assert_gone(pii.strip("12 meadow drive, oxted RH8 0AA", pack=pack).text, "meadow drive")
+    assert pii.strip("12 meadow drive, oxted", pack=pack).text == "12 meadow drive, oxted"
+
+
+@pytest.mark.parametrize(
+    "clinical",
+    [
+        "Epworth score 18 should not drive, informed.",
+        "COPD stage 3 reduced respiratory drive, drowsy.",
+        "2 low sex drive, fatigue.",
+        "Manor House\nLeft Hip Row",
+        "penicillin cottage, mill lane",
+        "Nursing home 3 ulcers nearly close",
+        "At home 2 wounds healing close, no infection",
+        "Home: 2 falls on the way",
+        "Penicillin Allergy Rose Cottage, Mill Lane",
+        "Tube 2 fingers part way, resited",
+        "2 WEEKS CLOSE",
+        "Amoxicillin 500\nHIGH STREET",
+        "Will address 3 ulcers nearly close",
+        "Lives at\n12 High Street",
+        "Lives at 12\nHigh Street",
+    ],
+)
+def test_text_with_no_anchored_address_comes_through_unchanged(library: PackLibrary, clinical: str) -> None:
+    """R6-01: an address needs a postcode or an address label before it on the same line; clinical words win."""
+    assert pii.strip(clinical, pack=merged(library, LAUNCH)).text == clinical
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("Rose Cottage, asthma, RH8 0AA", "[ADDRESS_1], asthma, [POSTCODE_1]"),
+        ("Manor House, Diabetic, Smoker, RH8 0AA", "[ADDRESS_1], Diabetic, Smoker, [POSTCODE_1]"),
+        (
+            "2 low sex drive, fatigue. Sleeping poorly. Seen again, RH8 0AA",
+            "2 low sex drive, fatigue. Sleeping poorly. Seen again, [POSTCODE_1]",
+        ),
+        ("lives at 12 Mill Lane, Oxted", "lives at [ADDRESS_1], Oxted"),
+        ("Address: The Old Rectory, Church Road, Oxted RH8 0AA", "Address: [ADDRESS_1], Oxted [POSTCODE_1]"),
+        ("12 Mill Lane, Oxted RH8 0AA", "[ADDRESS_1], Oxted [POSTCODE_1]"),
+        ("Home address: Sunny Side Cottage, asthma", "Home address: [ADDRESS_1], asthma"),
+    ],
+)
+def test_an_anchored_address_loses_only_its_house_and_street(
+    library: PackLibrary, written: str, expected: str
+) -> None:
+    assert pii.strip(written, pack=merged(library, LAUNCH)).text == expected
