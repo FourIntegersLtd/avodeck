@@ -60,7 +60,14 @@ type Fields = {
 type Status = "saved" | "unsaved" | "saving" | "failed" | "stopped";
 const MARKER = /\[\[cite:(\d+)\]\]/g;
 /** The page number in words the expert typed by hand ("page 1", "p. 12"): not a citation (U-062). */
-const typedPage = (words: string) => /\b(?:pages?|pp?\.?)\s*(\d+)/i.exec(words)?.[1];
+const typedPage = (words: string) =>
+  new RegExp(`\\b(?:${w("opinion.typed_page_words").split(",").join("|")})\\.?\\s*(\\d+)`, "i").exec(words)?.[1];
+/** Focus the flagged sentence in the marked copy and bring it into view. */
+function goToSentence(issue: Schemas["LintIssueOut"]) {
+  const mark = document.getElementById(`flagged-${issue.sentence_start}`);
+  mark?.focus();
+  mark?.scrollIntoView?.({ block: "center" });
+}
 const CLIP_LINE = /^[ \t]*\[\[clip:\d+\]\][ \t]*$/gm;
 /** The words only: a clip's marker line is a picture, not something to read. */
 const hideClips = (text: string) => text.replace(CLIP_LINE, "");
@@ -430,9 +437,7 @@ function Editor({
     const page = typedPage(issue.words);
     if (!page) {
       // No page to look up: land on the sentence in the marked copy.
-      const mark = document.getElementById(`flagged-${issue.sentence_start}`);
-      mark?.focus();
-      mark?.scrollIntoView?.({ block: "center" });
+      goToSentence(issue);
       return;
     }
     setPageFilter(Number(page));
@@ -448,9 +453,7 @@ function Editor({
     const wanted = params.get("sentence");
     const issue = wanted === null ? undefined : (space.opinion?.lint ?? []).find((i) => i.sentence_index === Number(wanted));
     if (issue?.sentence_start == null) return;
-    const mark = document.getElementById(`flagged-${issue.sentence_start}`);
-    mark?.focus();
-    mark?.scrollIntoView?.({ block: "center" });
+    goToSentence(issue);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -964,7 +967,6 @@ function PackText({ text }: { text: string }) {
   );
 }
 
-/** The saved text read-only, with each sentence that has a check marked (citation markers shown as pages). */
 /** The words for a check that passed, by the check's type (the server says which passed). */
 const PASSED_WORDS: Record<string, "opinion.check_uncited_ok" | "opinion.check_loaded_ok" | "opinion.check_expertise_ok"> = {
   uncited_fact: "opinion.check_uncited_ok",
@@ -972,6 +974,7 @@ const PASSED_WORDS: Record<string, "opinion.check_uncited_ok" | "opinion.check_l
   outside_expertise: "opinion.check_expertise_ok",
 };
 
+/** The saved text read-only, with each sentence that has a check marked (citation markers shown as pages). */
 function FlaggedCopy({ body, issues, page }: { body: string; issues: Schemas["LintIssueOut"][]; page: (n: number) => number | undefined }) {
   const spans = issues
     .filter((i) => i.sentence_start != null && i.sentence_end != null && i.sentence_end <= body.length)

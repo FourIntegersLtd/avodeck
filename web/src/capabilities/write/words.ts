@@ -118,6 +118,7 @@ const WORDS = {
   "opinion.test_own": "Use my own wording of the test",
   "opinion.flagged_copy": "Your text with the sentences to check marked",
   "opinion.add_page": "Add the page",
+  "opinion.typed_page_words": "page,pages,pp,p",
   "opinion.checks": "Checks on what you've written",
   "opinion.checks_clear": "Nothing to check.",
   "opinion.issue.uncited_fact": "A sentence states a fact without a page number: {{words}}",
