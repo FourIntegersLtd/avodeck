@@ -138,6 +138,10 @@ async def _linked(request: Request, conn: DbConn, case_id: uuid.UUID, question_i
     return await services.current().links.linked(conn, case_id, question_id, await citable(request, conn, case_id))
 
 
+def _not_checked(status: int, **extras: Any) -> ApiError:
+    return ApiError("not_checked", "Check this first, then try again.", status, **extras)
+
+
 def _check_side(side: str, sides: list[dict[str, str]]) -> None:
     if side not in {s["code"] for s in sides}:
         raise invalid("side")
@@ -261,16 +265,29 @@ FromFact = Annotated[CaseAccess, Depends(require_case_access("points_from_fact")
 async def point_from_fact(
     case_id: uuid.UUID, adding: PointFromFact, request: Request, response: Response, access: FromFact, conn: DbConn
 ) -> PointOut:
-    """U-049: link a checked fact to a question and place it on a side, in one transaction."""
-    try:
-        await require_question(conn, case_id, adding.question_id)
-    except ApiError:
-        raise invalid("question_id") from None
-    _check_side(adding.side, (await case_pack(request, conn, case_id)).point_sides())
-    fact = next((f for f in await citable(request, conn, case_id) if f.id == adding.fact_id), None)
-    if fact is None:
-        raise invalid("fact_id")
+    """U-049: link a checked fact to a question and place it on a side, in one transaction.
+
+    Both ids are looked up in this case (under the person's row-level security) before anything is written, and
+    every one that is not there is named, so another case's id answers like a made-up one. A fact of this case
+    that is not checked answers `not_checked`.
+    """
+    sides = (await case_pack(request, conn, case_id)).point_sides()
     async with conn.transaction():
+        fact = next((f for f in await citable(request, conn, case_id) if f.id == adding.fact_id), None)
+        bad = [] if fact else ["fact_id"]
+        try:
+            await require_question(conn, case_id, adding.question_id)
+        except ApiError:
+            bad.append("question_id")
+        if adding.side not in {side["code"] for side in sides}:
+            bad.append("side")
+        if fact is None or bad:
+            here = await conn.execute(
+                "select 1 from app.facts where case_id = %s and id = %s", (case_id, adding.fact_id)
+            )
+            if fact is None and await here.fetchone():
+                raise _not_checked(422, fields=bad)
+            raise invalid(*bad)
         await services.current().confirmer.confirm(conn, case_id, fact.id, adding.question_id)
         return await _place(conn, response, case_id, adding.question_id, fact, adding.side)
 
