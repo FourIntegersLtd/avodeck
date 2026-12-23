@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
 from app.core.auth.step_up import require_step_up
-from app.core.contracts.served import latest_served
+from app.core.contracts.served import latest_served, require_served
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -152,12 +152,6 @@ def _row(row: dict[str, Any], cited: dict[uuid.UUID, list[int]]) -> RowOut:
     )
 
 
-async def _require_served(conn: Any, crypto: Any, case_id: uuid.UUID) -> None:
-    """409 before serving: a court bundle is matched to the pages the served report relies on (N-046)."""
-    if await latest_served(conn, crypto, case_id) is None:
-        raise conflict("not_served", "The report has not been served yet.")
-
-
 async def _queue(conn: Any, storage: Any, crypto: Any, case_id: uuid.UUID, data: bytes, **values: Any) -> BundleQueued:
     bundle_id = uuid.uuid4()
     path = trial_path(case_id, "bundles", f"{bundle_id}.pdf")
@@ -191,7 +185,7 @@ async def upload_court_bundle(
     received_on: date | None = None,
     hearing_id: uuid.UUID | None = None,
 ) -> BundleQueued:
-    await _require_served(conn, crypto, case_id)
+    await require_served(conn, case_id)
     if not await current().hearings.belongs(conn, case_id, hearing_id):
         raise invalid("hearing_id")
     data = await pdf_body(request)
@@ -226,7 +220,7 @@ async def supersede_court_bundle(
         raise not_found()
     if old["status"] == "superseded":
         raise conflict("superseded", "This court bundle has already been replaced.")
-    await _require_served(conn, crypto, case_id)
+    await require_served(conn, case_id)
     data = await pdf_body(request)
     await conn.execute("update app.court_bundles set status = 'superseded' where id = %s", (bundle_id,))
     queued = await _queue(
