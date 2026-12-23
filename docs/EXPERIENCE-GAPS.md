@@ -252,7 +252,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-15** · ROUGH · open · Time shown "0 h 17 m" after about 25 minutes. Slice F.
 - **A-16** · ROUGH · closed (decided 23 Dec: court orders and hearings stay open before a report because directions come first; the rest is refused, `e5692130`) · Court actions open on a case with no report. See N-046.
 - **A-17** · ROUGH · fixed `375b90b6` · Case home: "Where you are" looks like radio buttons; a red "Remove" beside "Open". Slice A.
-- **A-18** · ROUGH · open · Account: no gap between "Send the links" and "Cancel"; "Start a team" for a practice of one. Foundation, slice O.
+- **A-18** · ROUGH · partly fixed (decided 23 Dec: "Start a team" stays for a practice of one, it is their only way in; the gap between "Send the links" and "Cancel" is left, foundation) · Account: no gap between "Send the links" and "Cancel"; "Start a team" for a practice of one. Foundation, slice O.
 - **A-19** · ROUGH · open · Messages: 26 px links; "Mark as read" touches the card edge. Foundation.
 - **A-20** · ROUGH · open · Deleting an empty draft asks for the phone code. Slice H.
 
@@ -275,7 +275,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **R2-04** · WRONG · fixed `c1b7074d` · caused by `8af7344b`, `2af45083` · Signing is refused when the instructing party has no email even if the report is not going by email; with no instructing party at all, an email serving is recorded with no address. api/app/features/report/routes_sign.py:103. Slice F.
 - **R2-05** · ROUGH · fixed `bb5ba876` · caused by `42dd38d6` · The expert's "No" to outside expertise is overwritten by the pack's view when the kind changes on a suggested question. api/app/features/setup/routes_questions.py:411. Slice C.
 - **R2-06** · WRONG · fixed `8fa1d820` · caused by `9219fcb3` · "I've sent it" is kept only on the screen; leaving loses it and the request is never recorded as sent. web/src/capabilities/pipeline/AskInstructingParty.tsx:294. Slice A.
-- **R2-07** · ROUGH · open · caused by `30c7771e` · Support counts include removed questions. supabase/migrations/1011_organisations_support_diagnostics.sql:113, supabase/migrations/1021_organisations_bundle_rls.sql:87. Slice O.
+- **R2-07** · ROUGH · fixed 3f416107 (migration 1024) · caused by `30c7771e` · Support counts include removed questions. supabase/migrations/1011_organisations_support_diagnostics.sql:113, supabase/migrations/1021_organisations_bundle_rls.sql:87. Slice O.
 - **R2-08** · ROUGH · fixed dbaac041 · caused by `e4f35352` (the raw markers had the same weakness) · A citation pasted into another question can attach to that question's fact with the same number and page label. web/src/capabilities/write/citeText.ts. Slice E.
 - **R2-09** · ROUGH · fixed `ecf0511b`, `7f814254`, `77c3aba7` · caused by `089f4e44` · The reader and the bundle step can read a two-digit year differently (latest printed date against the day received). api/app/features/reader/timeline_date.py:55, api/app/core/contracts/fact_dates.py:52. Foundation, slices A and B.
 - **R2-10** · ROUGH · partly fixed `03dab544`, `7f814254` (setup and report still use their own checks) · caused by `8af7344b` · Three email-address checks that disagree, plus a browser copy. api/app/features/setup/routes_case.py:316, api/app/features/report/routes_sign.py:97, api/app/features/pipeline/schemas.py:252. Foundation, slices C, F, A.
