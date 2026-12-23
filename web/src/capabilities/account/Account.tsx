@@ -295,13 +295,7 @@ function Devices({ act, locale, signOut }: { act: Act; locale: string | null | u
               <div className="av-row-item__text">
                 <p className="av-field__label">{d.device_label || t("account.devices.unknown")}</p>
                 <p className="av-muted">
-                  {d.current ? (
-                    t("account.devices.this_device")
-                  ) : (
-                    <>
-                      {t("account.devices.last_used")} <span>{formatRelative(new Date(d.last_seen_at), locale)}</span>
-                    </>
-                  )}
+                  {d.current ? t("account.devices.this_device") : t("account.devices.last_used", { when: formatRelative(new Date(d.last_seen_at), locale) })}
                 </p>
                 <p className="av-muted">{t("account.devices.signed_in", { when: formatMoment(d.created_at, locale) })}</p>
               </div>
