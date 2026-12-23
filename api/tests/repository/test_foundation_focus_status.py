@@ -146,6 +146,46 @@ async def test_a_find_in_an_earlier_version_is_not_replaced_by_a_clean_sample(
     assert (current.done, current.drawn, current.relevant) == (True, 2, 0)
 
 
+async def test_each_check_says_the_size_it_was_drawn_under_and_the_words_still_waiting(
+    api_db: Database, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    """Decision 0048: a draw with no size is one of the old five, and words found during a check wait to be applied."""
+    versions = [add_focus_version(admin, world["case"], n, world["expert"]) for n in (1, 2, 3)]
+    for version in versions:
+        spot_check(admin, world, version, ["relevant"], 1)
+    admin.execute(
+        "alter table app.focus_spot_checks disable trigger user;"
+        "update app.focus_spot_checks set sample_size = 100, words = '{linctus,rash}';"
+    )
+    admin.execute("update app.focus_spot_checks set sample_size = null where focus_version_id = %s", (versions[0],))
+    admin.execute(
+        "update app.focus_spot_checks set words_applied_at = now() where focus_version_id = %s", (versions[1],)
+    )
+    admin.execute("alter table app.focus_spot_checks enable trigger user")
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        history = await focus.spot_check_history(conn, world["case"])
+    assert [(h.version, h.sample_size, h.words_waiting) for h in history] == [
+        (1, focus.SPOT_CHECK_OLD_SAMPLE_SIZE, 2),
+        (2, focus.SPOT_CHECK_SAMPLE_SIZE, 0),
+        (3, focus.SPOT_CHECK_SAMPLE_SIZE, 2),
+    ]
+
+
+async def test_the_must_read_core_is_not_in_the_pile_to_sample(
+    api_db: Database, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    version = add_focus_version(admin, world["case"], 1, world["expert"])
+    for entry, core in zip(world["entries"], (False, True, False), strict=True):
+        admin.execute(
+            "insert into app.entry_focus_scores"
+            " (entry_id, case_id, focus_version_id, band, score, matched, core, core_reason)"
+            " values (%s, %s, %s, 'none', 0, '[]', %s, case when %s then 'period' end)",
+            (entry, world["case"], version, core, core),
+        )
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        assert await focus.spot_check_intended(conn, world["case"]) == 2
+
+
 async def test_no_checks_or_no_access_gives_an_empty_history(
     api_db: Database, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
