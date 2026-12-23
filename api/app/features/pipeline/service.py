@@ -1035,7 +1035,6 @@ async def _ask(
 class _LoadedPage:
     stored: list[Any]
     size: tuple[float, float] | None
-    latest: Any
     texts: dict[str, str]
     ordered: list[tuple[str, str]]
     struck: set[str]
@@ -1044,27 +1043,18 @@ class _LoadedPage:
     read_failure: str | None = None  # why the page has no words: `ocr_failed`, or `altered` (PV-07, PV-10)
 
 
-_ASK_THE_BUNDLE: Any = object()  # `_load_page`'s default: ask the bundle for its latest printed date
-
-
 async def _load_page(
     ctx: JobContext,
     services: PipelineServices,
     pack: Any,
     who: Any,
     page_id: uuid.UUID,
-    *,
-    anchor: date | None = _ASK_THE_BUNDLE,
 ) -> _LoadedPage:
-    """A page's words opened, and the identifier-stripped one-word-per-line text T-07b is asked about.
-
-    A page-batch child passes `anchor`, the latest printed date fixed when the run was planned (`None` when the
-    bundle had none): the page is read against that, never against a query across the whole case."""
+    """A page's words opened, and the identifier-stripped one-word-per-line text T-07b is asked about."""
     async with ctx.transaction() as conn:
         stored = await repo.words_of(conn, page_id)
         size = await repo.page_size(conn, page_id)
         failure = await repo.read_failure(conn, page_id)
-        latest = await latest_printed_date(conn, ctx.case_id) if anchor is _ASK_THE_BUNDLE else anchor
         texts = {
             w.word_id: (
                 await services.crypto.decrypt(
@@ -1094,7 +1084,7 @@ async def _load_page(
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
-    return _LoadedPage(stored, size, latest, texts, ordered, struck, text, page_subject(ordered), failure)
+    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), failure)
 
 
 def _entries_of(
@@ -1143,9 +1133,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     `low_coverage`) is asked once more, on its own; the second answer replaces the first only when
     it keeps strictly more facts and is not itself refused.
 
-    A page-batch child passes its `scope`: only its page range is extracted, the bundle's latest date is the one
-    fixed at planning (`scope.date_anchor`), pages brought back from quarantine were reset by the parent, every
-    page write goes through the write guard, and no progress is reported on the child's own row.
+    A page-batch child passes its `scope`: only its page range is extracted, pages brought back from quarantine
+    were reset by the parent, every page write goes through the write guard, and no progress is reported on the
+    child's own row.
     """
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
@@ -1178,10 +1168,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         loaded: dict[uuid.UUID, _LoadedPage] = {}
 
         async def load(item: tuple[uuid.UUID, int]) -> None:
-            if scope is None:
-                loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
-            else:
-                loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0], anchor=scope.date_anchor)
+            loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
 
         await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope))
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
