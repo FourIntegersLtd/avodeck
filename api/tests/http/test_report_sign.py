@@ -635,3 +635,48 @@ async def test_a_serve_that_does_not_commit_takes_the_subscribers_writes_with_it
     assert heard == (0,)
     status = admin.execute("select status from app.report_versions where id = %s", (version,)).fetchone()
     assert status == ("locked",)
+
+
+def instruct(admin: psycopg.Connection, case: uuid.UUID, name: str, email: str | None) -> uuid.UUID:
+    row = admin.execute(
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%s, 'zz_type', %s, 'abc', %s) returning id",
+        (case, name, email),
+    ).fetchone()
+    assert row is not None
+    return row[0]  # type: ignore[no-any-return]
+
+
+@pytest.mark.parametrize("email", [None, "abc", "r.tennant@abc", "r tennant@abc.example"])
+async def test_signing_is_refused_while_the_report_has_no_real_address_to_go_to(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World, email: str | None
+) -> None:
+    instruct(admin, ready.case, "R. Tennant", email)
+    client = await client_for(ready.expert)
+    resp = await client.post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+    version = newest(admin, ready.case)
+    assert version["status"] == "draft" and version["locked_at"] is None
+
+
+async def test_the_address_of_the_newest_instructing_party_is_the_one_checked(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World
+) -> None:
+    instruct(admin, ready.case, "R. Tennant", "abc")
+    instruct(admin, ready.case, "S. Okafor", "s.okafor@abc.example")
+    resp = await (await client_for(ready.expert)).post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_sending_by_email_is_refused_without_a_real_address_but_post_is_recorded(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World
+) -> None:
+    client = await client_for(ready.expert)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
+    instruct(admin, ready.case, "R. Tennant", "abc")
+    url = ready.url(f"report/versions/{newest(admin, ready.case)['id']}/serve")
+    resp = await client.post(url, json=served_body())
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+    assert newest(admin, ready.case)["status"] == "locked"
+    by_post = await client.post(url, json=served_body(sent_via="post"))
+    assert by_post.status_code == 200, by_post.text
