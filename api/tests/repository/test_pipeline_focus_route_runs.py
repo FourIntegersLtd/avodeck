@@ -284,7 +284,7 @@ async def test_the_core_is_stored_with_its_reason_whatever_the_pile(
         days = {"period": "2021-03-01", "undated": None, "kind": "2019-01-01", "none": "2019-01-01"}
         for key, day in days.items():
             admin.execute("update app.record_entries set event_date = %s where id = %s", (day, made[key][0]))
-        period = {"period_start": "2021-01-01", "period_end": "2021-12-31"}
+        period: dict[str, Any] = {"period_start": "2021-01-01", "period_end": "2021-12-31"}
         add_focus_version(admin, h.case_id, 1, h.expert, frozen("chest pain", **period))
         await run(h)
         async with api_db.request(scope_for(h.expert)) as conn:
@@ -305,4 +305,4 @@ async def test_someone_without_access_reads_nothing(
         stranger: uuid.UUID = seed.person()
         async with api_db.request(scope_for(stranger)) as conn:
             for read in (contract.core_entries, contract.entry_raises, contract.route_runs):
-                assert await read(conn, h.case_id) == []  # type: ignore[operator]
+                assert await read(conn, h.case_id) == []

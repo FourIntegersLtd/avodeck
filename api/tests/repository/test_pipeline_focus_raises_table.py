@@ -45,7 +45,7 @@ def route_run(w: dict[str, uuid.UUID], **extra: Any) -> dict[str, Any]:
 
 
 def count(conn: psycopg.Connection, table: str, case: uuid.UUID) -> int:
-    row = conn.execute(f"select count(*) from app.{table} where case_id = %s", (case,)).fetchone()  # type: ignore[arg-type]
+    row = conn.execute(f"select count(*) from app.{table} where case_id = %s", (case,)).fetchone()
     assert row is not None
     return int(row[0])
 
@@ -123,7 +123,7 @@ def test_a_raise_the_contract_refuses_is_refused(admin: psycopg.Connection, seed
 
 def test_an_entry_has_one_row_per_route_and_place(admin: psycopg.Connection, seed: Seed) -> None:
     w = world(admin, seed)
-    meaning = {"route": "meaning", "term_id": None, "reason_key": "zz_close", "word_ids": []}
+    meaning: dict[str, Any] = {"route": "meaning", "term_id": None, "reason_key": "zz_close", "word_ids": []}
     for extra in ({}, {"word_ids": ["w2"]}, {"term_id": uuid.uuid4()}, meaning):
         admin.execute(RAISE, raised(w, **extra))
     for again in ({}, meaning):
@@ -211,7 +211,7 @@ def test_people_with_access_read_and_nobody_writes_as_a_person(
                 ("delete from app.focus_route_runs where case_id = %(case)s", w),
             ):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                    conn.execute(statement, row)  # type: ignore[arg-type]
+                    conn.execute(statement, row)
 
 
 def test_the_worker_writes_only_inside_a_job_on_the_same_case(
@@ -243,7 +243,7 @@ def test_deleting_the_case_leaves_none_and_another_case_keeps_its_own(
     for each in (w, kept):
         admin.execute(RAISE, raised(each))
         admin.execute(RUN, route_run(each))
-    for status in ("active", "served"):
+    for status in ("processing", "active", "served"):
         admin.execute("update app.cases set status = %s where id = %s", (status, w["case"]))
     admin.execute(
         "insert into app.case_keys (case_id, wrapped_key, key_ref) values (%s, %s, 'zz-key')"
