@@ -244,8 +244,8 @@ def test_each_flattened_property_says_what_the_empty_string_means() -> None:
 @pytest.mark.parametrize("written", ["null", "NULL", " Null "])
 def test_null_written_as_text_is_absent_except_in_a_closed_list_or_a_field_not_flattened(written: str) -> None:
     answer = {name: written for name in ("kept", "nullable", "text", "count", "score", "label")}
-    assert from_flat(answer, MIXED) == {"kept": written, "nullable": None, "score": None, "label": written}
-    # `score` could be null or left out: the same thing, so it is left out.
+    # `score` could be null or left out (the same thing), so it is left out, as the other optional ones are.
+    assert from_flat(answer, MIXED) == {"kept": written, "nullable": None, "label": written}
 
 
 WORDS = [("w1", "Received"), ("w2", "3"), ("w3", "March"), ("w4", "2001"), ("w5", "None")]
