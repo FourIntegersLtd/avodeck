@@ -151,6 +151,8 @@ Fixed: both passes' copy tables (build text, jargon, vague, machine-sounding), b
 - **R-12** · ROUGH · open · A case opened with no readable pages sends no email, though Preparing says "we'll email you". Needs new message wording (foundation and pipeline).
 - **R-13** · ROUGH · open · Quality review leftovers: reader and write each hold a copy of the "which question, which side" picker; two "today" helpers; no shared currency-name helper.
 - **R-14** · ROUGH · open · The report build lock covers slice F builds only, not the supplementary report's rows (slice G).
+- **R-15** · WRONG · open · already on `main`, not caused by this branch · An organisation owner or admin who is not on the case can get "Something went wrong" downloading a sent invoice: they may record payment but cannot read the case key. The fix widens `case_keys` access, so it needs a decision and a review. `supabase/migrations/0006_foundation_ai_and_keys.sql:52`, `F/report/routes_invoices.py`
+- **R-16** · ROUGH · fixed `4e067602` · caused by `ae41c27d` · A new pack vocabulary word changed every recorded letter request in setup's tests; re-recorded.
 
 ## 11. Needs a check outside the code
 
@@ -173,4 +175,5 @@ Fixed: both passes' copy tables (build text, jargon, vague, machine-sounding), b
 | 22 Dec 2026 | Batch 1: profile, new case, case details, reader, opinion, points against | U-001 to U-006, U-018 to U-022, U-028, U-033 to U-037, U-047 to U-051, U-054, U-059, U-060, U-062, U-067, U-068, U-070, U-072 to U-074 | `afa44038`..`53233303` |
 | 22 Dec 2026 | Batch 2: report, bundle, timeline, court, trial, close, organisations | U-007 to U-015, U-023 to U-026, U-031, U-052, U-053, U-055 to U-057, U-063 to U-066, U-069, U-075 to U-077, U-080 | `184c8cd1`..`35b193b3` |
 | 23 Dec 2026 | Batch 3: Today, account, shared patterns, copy | U-016, U-017, U-027, U-030, U-032, U-039 to U-046, U-058, U-061, U-071, U-078, U-079, U-081, copy | `693de332`..`5316887b` |
+| 23 Dec 2026 | Full API run (14,541 passed): two foundation tests brought in line with decisions 0042 and U-003, setup answers re-recorded | R-15, R-16 | `4e067602`, `d6a9e295` |
 | 23 Dec 2026 | Correctness review (strongest model) and quality review of the whole range, fixes by each owner | R-01 to R-14 | `31ec571d`..`babbb810` |
