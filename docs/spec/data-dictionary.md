@@ -748,8 +748,11 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | focus_version_id | Which confirmed list of issues the check was made for |
 | seed | The number that chose the entries, kept so the same ones show again |
+| sample_size | How many entries the check was meant to cover when it was made (a hundred since decision 0048). Empty means it was made under the old rule of five. Never changed |
 | entry_ids | The entries drawn from the "not matched" group (ids only). It changes only to repair the draw: an entry still to answer that can be read is never dropped, and an entry added is one of this case's, not sorted into another group (the database refuses anything else) |
 | answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
+| words | The expert's own words added during the check, kept until it is finished. At most 100; a word is never taken away |
+| words_applied_at | When those words were added to the issues, all together (empty until then); no word can be added to the check after that |
 | created_by | Who asked for the draw |
 | answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw; emptied again if the draw grows back and has entries to answer) |
 

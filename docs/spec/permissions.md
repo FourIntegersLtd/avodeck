@@ -44,7 +44,7 @@ Pages and documents belong to a bundle (`app.bundles`), which a case reaches thr
 | `undo_check` (take back a check: verified back to suggested; refused when the fact is cited or is a point; decision 0042) | ✓ | — | — | — | — | — | — | — |
 | `bulk_check` (check a set of facts at once; decision 0041) | ✓ | — | — | — | — | — | — | — |
 | `points_from_fact` (put a checked fact into Points against in one step; same people as the opinion workspace) | ✓ | — | — | — | — | — | — | — |
-| `focus.spot_check` (draw a sample of the records that did not match the issues, mark each relevant or not, add a word it suggests; decision 0039, only while focused review is on for the case: the focus_filter flag and the expert's choice) | ✓ | — | — | — | — | — | — | — |
+| `focus.spot_check` (draw a sample of the records that did not match the issues, mark each relevant or not, add words and apply them together at the end; decisions 0039 and 0048, only while focused review is on for the case: the focus_filter flag and the expert's choice) | ✓ | — | — | — | — | — | — | — |
 | `link.suggest` (ask for suggested links between entries and the questions) | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | `link.decide` (accept or reject a suggested link), `finding.decide` (keep or dismiss a thing to look at; run the checks again), `availability.override` (correct when an entry reached the clinician), `consultation.note` (private notes on one consultation) | ✓ | — | — | — | — | — | — | — |
 | `question.confirm` (confirm, edit, add a question and remove one the expert added; lock the set) | ✓ | — | — | — | — | — | — | — |

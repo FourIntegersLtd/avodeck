@@ -116,12 +116,11 @@ Every issue and word change is audited with ids only (`focus.issue_changed`, `fo
 
 Sorting status shown by the reader: scoring -> ready, or partial while some entries have no score for the current version (they sit in the group "Not sorted yet" until the next scoring pass), or failed.
 
-## Spot check item (`focus_spot_checks.marked`; planned, decision 0039, flag `focus_filter`)
+## Spot check item (`focus_spot_checks.answers`; decisions 0039 and 0048, flag `focus_filter`)
 
 | From → to | Trigger | Guard |
 |---|---|---|
-| unmarked → relevant / not_relevant | Named expert, reader (screen 09c) | `focus.spot_check`; the draw is seeded and made once per focus version |
-| relevant ↔ not_relevant | Named expert changes their mind | Until the report built from this version is served |
+| unmarked → relevant / not_relevant | Named expert, reader (screen 09c) | `focus.spot_check`; the draw is seeded and made once per focus version; the entry's page must be read first; an answer is never changed |
 
 A "relevant" mark may add a word (focus term, origin `expert`), which makes a new focus version, re-scores the entries, and starts a new sample for that version. The final check `spot_check_done` passes when a sample was drawn for the current version and every item of it is marked (built; reads the real `focus_spot_checks` row: an empty not-matched pile is a draw of no entries and passes, F134; no row yet does not, F132).
 
@@ -288,7 +287,9 @@ Written once at the end of a sort, for each search of the focus version: `ran` (
 
 ## Focus spot check (`focus_spot_checks.answered_at`)
 
-open (`answered_at` empty) -> answered (every drawn entry has an answer; `answered_at` set). One draw for each case and focus version, made by the named expert (`focus.spot_check`); asking again shows the same draw. An answer (relevant or not relevant) is never changed or removed, and a draw is never changed; the database refuses both (migration 0231). A draw with no entries to look at is answered at once. A new focus version has a new draw.
+open (`answered_at` empty) -> answered (every drawn entry has an answer; `answered_at` set). One draw for each case and focus version, made by the named expert (`focus.spot_check`); asking again shows the same draw. An answer (relevant or not relevant) is never changed or removed, and a draw is never changed; the database refuses both (migration 0231). A draw with no entries to look at is answered at once. A new focus version has a new draw. The draw is refused (409 `not_ready`) while the sort is running, has failed or has a search with no run record (decision 0048).
+
+Its words (`words_applied_at`, migration 0239): collecting (empty) -> applied (set once, when every entry is answered and there is at least one word). While collecting, words are only added. Applying hands them all to the issues at once and makes one new focus version; after that the check takes no more words and cannot be applied again.
 
 ## Deferred work (`deferred_work.status`)
 Pending → done (delivered), failed (the 8th failed try) or expired (past `expires_at`, never sent). Every move is made by a database function and drops the sealed contents; done, failed and expired are final and the row is deleted a week later. A failed try keeps it pending with the next try after 30 seconds doubling to an hour.
