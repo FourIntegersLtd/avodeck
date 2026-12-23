@@ -905,6 +905,17 @@ async def pages_to_hash(conn: AsyncConnection, case_id: uuid.UUID) -> list[uuid.
     return [r[0] for r in await cur.fetchall()]
 
 
+NO_HASH_STEP = "nohash_"  # a `job_steps` row per page this job could not hash
+
+
+async def unhashable_pages(conn: AsyncConnection, job_id: uuid.UUID) -> set[uuid.UUID]:
+    """The pages this job has already failed to hash."""
+    cur = await conn.execute(
+        "select step from app.job_steps where job_id = %s and starts_with(step, %s)", (job_id, NO_HASH_STEP)
+    )
+    return {uuid.UUID(r[0].removeprefix(NO_HASH_STEP)) for r in await cur.fetchall()}
+
+
 async def store_hashes(
     conn: AsyncConnection, page_id: uuid.UUID, picture: int, words: list[int], typed_words: int
 ) -> None:
