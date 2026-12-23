@@ -996,7 +996,7 @@ The rules in section 10 need these routes. Owner = the slice that builds them. A
 | **M6** | Azure Speech real-time, language from the jurisdiction pack (en-GB at launch) + Custom Speech phrase list from the overlay pack (local drug names, abbreviations) | Azure UK South (API) | All dictation | Real-time streaming |
 | **M7** | `bge-small-en-v1.5` embeddings (33M params, CPU) + pgvector | FastAPI worker, Railway Amsterdam | Finding candidate links: events to questions, facts to drafts, notes to served documents | Batch + real-time |
 | **M8** | `bge-reranker-base` cross-encoder (CPU) | FastAPI worker, Railway Amsterdam | Re-ordering M7 candidates before M3 sees them | Real-time |
-| **M9** | Microsoft Presidio + spaCy model for the pack's language + recognisers from the jurisdiction pack (at launch: NHS number mod-11, UK postcode) + DOB and per-case name list | FastAPI worker, Railway Amsterdam | Stripping identifiers before every M3/M4/M5 call | Inline |
+| **M9** | Microsoft Presidio + spaCy model for the pack's language + recognisers from the jurisdiction pack (at launch: NHS number mod-11, UK postcode, numbered street addresses) + DOB and per-case name list | FastAPI worker, Railway Amsterdam | Stripping identifiers before every M3/M4/M5 call | Inline |
 
 Later, once confirmed as London in-region: Claude Haiku 5.5 can replace M3 for simple classification (T-13a, T-15a regex fallbacks) to cut cost.
 
