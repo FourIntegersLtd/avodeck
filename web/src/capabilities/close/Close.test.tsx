@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { expect, test, vi } from "vitest";
 import { t } from "../../foundation/i18n";
+import { registerScreen } from "../../foundation/lib/screens";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, json, server, signedIn } from "../../test/api";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
@@ -647,4 +648,23 @@ test("a case still being prepared says this page will show when the records are 
   renderClose();
   expect(await screen.findByText("You can close this case once the records are ready. This page will show when they are.")).toBeInTheDocument();
   expect(screen.queryByText(/email/i)).not.toBeInTheDocument();
+});
+
+test("the case bar marks closing, and offers the court screens only once a report was served (N-046)", async () => {
+  registerScreen("after_serving", ({ caseId }) => `/cases/${caseId}/after-serving`);
+  registerScreen("written_questions", ({ caseId }) => `/cases/${caseId}/questions`);
+  const pack = { ...launchPack, workflow_steps: [{ key: "court", screens: ["after_serving", "written_questions", "close"] }] };
+  const tabs = async (served: boolean) => {
+    serve({ pack, item: theCase({ status: "active", ever_served: served }), close: summary({ status: "active", ever_served: served }) });
+    const { unmount } = renderClose();
+    const row = await screen.findByRole("navigation", { name: t("ui.case_header.screens") });
+    const links = within(row).getAllByRole("link");
+    const found = links.map((a) => [a.getAttribute("href"), a.getAttribute("aria-current")]);
+    unmount();
+    return found;
+  };
+  const landing = [`/cases/${CASE_A}/after-serving`, null];
+  const close = [`/cases/${CASE_A}/close`, "page"];
+  expect(await tabs(false)).toEqual([landing, close]);
+  expect(await tabs(true)).toEqual([landing, [`/cases/${CASE_A}/questions`, null], close]);
 });
