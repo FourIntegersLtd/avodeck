@@ -36,13 +36,7 @@ import {
   type ClipRef,
   type ProseWithFiguresHandle,
 } from "../../foundation/ui";
-import {
-  ReasonDialog,
-  versionTag,
-  WithQuestion,
-  KindBadge,
-  type Chosen,
-} from "./shared";
+import { QuestionTabs, ReasonDialog, versionTag, WithQuestion, KindBadge, type Chosen } from "./shared";
 import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
 import { useWriteClips } from "./useWriteClips";
 import { w } from "./words";
@@ -63,6 +57,8 @@ function learnPages(pages: Map<string, number>, from: object | null | undefined)
   const cited = (from as { cited_pages?: Record<string, number> } | null | undefined)?.cited_pages; // not yet in the generated types
   for (const [page, n] of Object.entries(cited ?? {})) pages.set(page, n);
 }
+
+const focusOnOpen = (title: HTMLElement | null) => title?.focus(); // one function, so it runs once, on mount
 
 type Fields = {
   body: string;
@@ -224,6 +220,7 @@ function Editor({
   reload: () => void;
 }) {
   const questionId = chosen.current.id;
+  const previous = chosen.all[chosen.all.findIndex((q) => q.id === questionId) - 1];
   const question = chosen.current;
   const navigate = useNavigate();
   // Clips (decision 0040): saved clips sit beside the text and can be placed between its paragraphs.
@@ -647,6 +644,7 @@ function Editor({
     <ClipPlacingProvider>
     <div className="av-page av-page--wide av-stack">
       <h2 className="av-visually-hidden">{w("opinion.title")}</h2>
+      <QuestionTabs caseId={caseId} chosen={chosen} screen="opinion" />
       <div className="av-write-split">
         <aside className="av-stack" data-chips>
           <section className="av-card" aria-labelledby="chips-title" data-chips>
@@ -843,7 +841,7 @@ function Editor({
           <div className="av-write-columns">
             {space.views.length > 0 && (
               <section className="av-card av-stack">
-                <h3>{w("opinion.view")}</h3>
+                <h3 className="av-visually-hidden">{w("opinion.view")}</h3>
                 <ChoicePills
                   label={w("opinion.view")}
                   value={fields.view}
@@ -960,6 +958,11 @@ function Editor({
                 {w("opinion.versions")}
               </button>
             </p>
+            {previous && (
+              <LinkButton variant="secondary" to={`/cases/${caseId}/opinion?q=${previous.id}`}>
+                {w("opinion.previous")}
+              </LinkButton>
+            )}
             {chosen.next ? (
               <LinkButton arrow to={`/cases/${caseId}/opinion?q=${chosen.next.id}`}>
                 {w("opinion.next")}
@@ -981,7 +984,8 @@ function Editor({
               className="av-card av-stack"
               aria-labelledby="versions-title"
             >
-              <h3 id="versions-title">{w("opinion.versions")}</h3>
+              {/* It opens below the fold: focus brings it into view. */}
+              <h3 id="versions-title" tabIndex={-1} ref={focusOnOpen}>{w("opinion.versions")}</h3>
               {versions && versions.length === 0 && (
                 <p className="av-muted">{w("opinion.versions_empty")}</p>
               )}
@@ -994,7 +998,9 @@ function Editor({
                     })}
                   </p>
                   <p className="av-write-excerpt">{readable(hideClips(v.body), labelOf(v.citation_refs))}</p>
-                  {v.version_no !== current && (
+                  {v.version_no === current ? (
+                    <p className="av-muted">{w("opinion.version_current")}</p>
+                  ) : (
                     <Button
                       variant="secondary"
                       onClick={() => restore(v.version_no)}

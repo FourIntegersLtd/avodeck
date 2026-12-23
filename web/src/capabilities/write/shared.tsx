@@ -49,7 +49,7 @@ export function WithQuestion({ caseId, children }: { caseId: string; children: (
 
 export function QuestionTabs({ caseId, chosen, screen }: { caseId: string; chosen: Chosen; screen: "points" | "opinion" }) {
   return (
-    <nav className="av-write-tabs" aria-label={w("points.title")}>
+    <nav className="av-write-tabs" aria-label={w(screen === "points" ? "points.title" : "opinion.questions")}>
       {chosen.all.map((q) => (
         <Link key={q.id} className="av-write-tab" to={`/cases/${caseId}/${screen}?q=${q.id}`} aria-current={q.id === chosen.current.id ? "page" : undefined}>
           {chosen.progress?.questions.find((p) => p.question_id === q.id)?.points_done && (
