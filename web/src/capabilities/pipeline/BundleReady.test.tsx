@@ -349,7 +349,7 @@ describe.each([
     const by_source = [
       { source_type: key, pages: 1200, first_page_no: 4 },
       { source_type: null, pages: 1, first_page_no: 1 },
-    ] as Schemas["BundleSummary"]["by_source"];
+    ];
     mock(pack, { summary: { by_source } });
     const { container, user } = renderAt(PATH);
     const stack = await screen.findByRole("group", { name: "Where the pages came from" });
