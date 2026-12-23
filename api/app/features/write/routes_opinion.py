@@ -73,6 +73,7 @@ class OpinionOut(BaseModel):
     question_id: uuid.UUID
     body: str
     citation_refs: list[Citation]
+    cited_pages: dict[str, int] = Field(default_factory=dict)  # page id -> page number (N-015)
     clip_refs: list[ClipRef] = Field(default_factory=list)
     view: str | None
     provisional: bool
@@ -102,6 +103,7 @@ class OpinionVersion(BaseModel):
 
 class OpinionVersions(BaseModel):
     versions: list[OpinionVersion]
+    cited_pages: dict[str, int] = Field(default_factory=dict)  # page id -> page number (N-015)
 
 
 async def decrypt_body(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, blob: Any) -> str:
@@ -112,6 +114,15 @@ async def _test_text(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, blob: Any
     if blob is None:
         return None
     return (await crypto.decrypt(conn, case_id, bytes(blob), purpose=TEST_TEXT)).decode()
+
+
+async def _cited_pages(conn: DbConn, refs: Sequence[Citation]) -> dict[str, int]:
+    """The page number of every cited page, so the screen can name a citation whose fact it no longer lists."""
+    cur = await conn.execute(
+        "select id, bundle_page_no from app.pages where id = any(%s) and bundle_page_no is not null",
+        (list({r.page_id for r in refs}),),
+    )
+    return {str(page_id): page_no for page_id, page_no in await cur.fetchall()}
 
 
 async def opinion_out(
@@ -126,6 +137,7 @@ async def opinion_out(
             "test_text": await _test_text(conn, crypto, case_id, row["test_text"]),
         }
     )
+    out.cited_pages = await _cited_pages(conn, out.citation_refs)
     if citable_now is not None:
         out.changed_citations = changed_citations(out.citation_refs, citable_now)
         out.stale = bool(out.changed_citations)
@@ -328,7 +340,9 @@ async def opinion_versions(
         rows = await cur.fetchall()
     if not rows:
         raise not_found()
+    cited = [Citation.model_validate(c) for r in rows for c in r["citation_refs"]]
     return OpinionVersions(
+        cited_pages=await _cited_pages(conn, cited),
         versions=[
             OpinionVersion(
                 **{
@@ -348,7 +362,7 @@ async def opinion_versions(
                 saved_at=r["created_at"],
             )
             for r in rows
-        ]
+        ],
     )
 
 

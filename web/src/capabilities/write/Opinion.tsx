@@ -58,6 +58,12 @@ const refTo = (c: Pick<Schemas["Chip"], "fact_id" | "page_id" | "quote_verbatim"
   fact_version: c.fact_version,
 });
 
+/** The server's page numbers for cited pages (N-015): a fact no longer listed still shows its page. */
+function learnPages(pages: Map<string, number>, from: object | null | undefined) {
+  const cited = (from as { cited_pages?: Record<string, number> } | null | undefined)?.cited_pages; // not yet in the generated types
+  for (const [page, n] of Object.entries(cited ?? {})) pages.set(page, n);
+}
+
 type Fields = {
   body: string;
   refs: Citation[];
@@ -267,6 +273,7 @@ function Editor({
   // The page of each cited fact, from everything this screen has been told; what the box calls a citation.
   const pages = useRef(new Map<string, number>());
   for (const f of [...space.chips, ...space.unlinked, ...(space.suggested ?? [])]) pages.current.set(f.page_id, f.page_no).set(f.fact_id, f.page_no);
+  learnPages(pages.current, space.opinion);
   const labelOf = (refs: Citation[]) => (n: number) => {
     const ref = refs[n - 1];
     if (!ref) return undefined;
@@ -293,6 +300,7 @@ function Editor({
   const path = { case_id: caseId, question_id: questionId };
 
   const adopt = (o: OpinionOut) => {
+    learnPages(pages.current, o);
     version.current = o.version;
     setCurrent(o.version);
     setOpinionId(o.id);
@@ -351,7 +359,9 @@ function Editor({
       setStatus(changed.current === mark ? "saved" : "unsaved");
     } catch (err) {
       if (err instanceof ApiError && err.code === "stale") {
-        setStale({ saved: (err.extra.saved as OpinionOut | null) ?? null });
+        const theirs = (err.extra.saved as OpinionOut | null) ?? null;
+        learnPages(pages.current, theirs);
+        setStale({ saved: theirs });
         setStatus("unsaved");
       } else if (err instanceof ApiError && err.status === 422) {
         stoppedAt.current = mark;
@@ -563,15 +573,13 @@ function Editor({
   const loadVersions = useCallback(async () => {
     if (!opinionId) return setVersions([]);
     try {
-      setVersions(
-        (
-          await unwrap(
-            api.GET("/v1/cases/{case_id}/opinions/{opinion_id}/versions", {
-              params: { path: { case_id: caseId, opinion_id: opinionId } },
-            }),
-          )
-        ).versions,
+      const out = await unwrap(
+        api.GET("/v1/cases/{case_id}/opinions/{opinion_id}/versions", {
+          params: { path: { case_id: caseId, opinion_id: opinionId } },
+        }),
       );
+      learnPages(pages.current, out);
+      setVersions(out.versions);
     } catch (err) {
       setMessage(errorMessage(err));
     }
