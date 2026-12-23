@@ -137,6 +137,7 @@ const WORDS = {
   "consultation.later_notes_mine": "You have a note on it",
   "consultation.title": "One consultation",
   "consultation.on": "{{title}} on {{date}}",
+  "consultation.on_neutral": "As it stood on {{date}}",
   "consultation.with_later": "With what came later",
   "consultation.view": "What to show",
   "consultation.hint": "Anything that arrived later is kept out of sight.",

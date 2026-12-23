@@ -23,7 +23,7 @@ from app.core.http import DbConn
 from app.core.packs import MergedPack
 from app.features.understand import availability, gaps, guidelines, named, overview, repo, series, services
 from app.features.understand.common import case_pack
-from app.features.understand.lanes import arrange, subtitle
+from app.features.understand.lanes import arrange_for, subtitle
 from app.features.understand.router import router
 from app.features.understand.timeline_models import (
     ChronologyRef,
@@ -168,7 +168,7 @@ async def timeline(
         )
 
     lanes = pack.lanes()
-    placed, unplaced = arrange(facts, lanes, kind=lambda f: f.kind, fields=lambda f: f.fields)
+    placed, unplaced = arrange_for(pack, facts)
     labels = pack.vocabulary.get("lanes", {})
     source_words = pack.vocabulary.get("source_types", {})
     counts = TimelineCounts(

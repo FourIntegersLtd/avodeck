@@ -357,7 +357,7 @@ export function Consultation() {
             value={asSeen ? "seen" : "later"}
             onChange={(v) => setAsSeen(v === "seen")}
             options={[
-              { value: "seen", label: w("consultation.on", { title: c.title, date: longDate(c.on) }) },
+              { value: "seen", label: c.own_record === false ? w("consultation.on_neutral", { date: longDate(c.on) }) : w("consultation.on", { title: c.title, date: longDate(c.on) }) },
               { value: "later", label: w("consultation.with_later") },
             ]}
           />

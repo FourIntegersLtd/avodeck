@@ -43,6 +43,6 @@ test("N-009 an entry from someone else's records is not called what the clinicia
   );
   renderAt(`/cases/${CASE_A}/consultation/${FACT_1}`);
   expect(await screen.findByRole("heading", { name: "What was in the record that day" })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: /^As it stood on / })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^As it stood on / })).toBeInTheDocument();
   expect(screen.queryByText(/Seen on the day/)).not.toBeInTheDocument();
 });

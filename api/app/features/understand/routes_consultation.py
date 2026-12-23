@@ -28,6 +28,7 @@ from app.features.understand.as_seen import as_seen as seen_on
 from app.features.understand.availability import AvailabilityBasis, basis_of
 from app.features.understand.common import case_pack, not_found, undated_entry
 from app.features.understand.guidelines import in_force
+from app.features.understand.lanes import is_own_record
 from app.features.understand.router import router
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -90,6 +91,8 @@ class Consultation(BaseModel):
     seen_title: str | None = None
     unseen_title: str | None = None
     page_marks: list[PageMark] = []
+    own_record: bool = True
+    """False for an entry from someone else's records: the pack's "as the clinician saw it" words do not fit."""
 
 
 def _author_line(pack: Any, fact: repo.SeenFact) -> str | None:
@@ -183,7 +186,9 @@ async def consultation(
         (case_id, fact_id),
     )
     note = await cur.fetchone()
+    own = is_own_record(pack, visit.source)
     return Consultation(
+        own_record=own,
         title=pack.term("as_seen_title"),
         entry=_entry(visit, flagged, pack),
         visible=pick(view.visible),
@@ -203,8 +208,8 @@ async def consultation(
                 pack.date_order,
             )
         ],
-        seen_title=_word(pack, "seen_title"),
-        unseen_title=_word(pack, "unseen_title"),
+        seen_title=_word(pack, "seen_title") if own else None,
+        unseen_title=_word(pack, "unseen_title") if own else None,
         page_marks=[
             m
             for m in [
