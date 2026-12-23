@@ -1,5 +1,4 @@
 // The first screen of a full load: the brand header stays put while the app works out who you are.
-import { t } from "../foundation/i18n";
 import { Loading, Logo } from "../foundation/ui";
 
 export function LoadingPage() {
