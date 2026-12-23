@@ -202,6 +202,7 @@ a.av-step__hit:hover .av-step--current .av-step__pill { background: var(--surfac
 /* Account */
 .av-page--narrow { max-width: var(--page-width-narrow); }
 .av-rows { display: grid; margin: 0; padding: 0; list-style: none; }
+.av-card.av-rows { padding: 0 var(--space-6); }
 .av-row-item { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); flex-wrap: wrap; padding: var(--space-5) 0; border-top: 1px solid var(--surface-muted); }
 .av-row-item p { margin: 0; }
 .av-row-item__text { flex: 1 1 320px; }
