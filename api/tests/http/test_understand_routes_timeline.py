@@ -77,8 +77,7 @@ class Case:
 
     def question(self, number: int = 1, text: str = "zz?") -> uuid.UUID:
         row = self.admin.execute(
-            "insert into app.questions (case_id, number, text_verbatim, kind) values (%s, %s, %s, 'zz')"
-            " returning id",
+            "insert into app.questions (case_id, number, text_verbatim, kind) values (%s, %s, %s, 'zz') returning id",
             (self.id, number, text),
         ).fetchone()
         assert row is not None
@@ -480,9 +479,7 @@ async def test_a_date_before_birth_or_after_today_is_not_placed_and_is_listed_to
     on_birthday = case.fact(kind, date(1960, 2, 1), page=4)
     client = await client_for(case.expert)
     services.configure(
-        services.UnderstandServices(
-            kit=None, crypto=None, embedder=None, packs=default_library(), dates_of_birth=born
-        )
+        services.UnderstandServices(kit=None, crypto=None, embedder=None, packs=default_library(), dates_of_birth=born)
     )
     try:
         body = (await client.get(f"/v1/cases/{case.id}/timeline")).json()
