@@ -14,3 +14,12 @@ test("a full load shows the brand header above the loading words", async () => {
   expect(within(head).getByText("Avodeck")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
 });
+
+test("the loading page has no heading: anything waiting for the screen's heading waits for the screen", async () => {
+  signedIn();
+  server.use(http.get("/v1/me", () => new Promise<never>(() => {})));
+  renderAt("/today");
+  await screen.findByTestId("loading-head");
+  expect(screen.queryByRole("heading")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+});
