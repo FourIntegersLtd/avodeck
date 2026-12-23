@@ -15,7 +15,7 @@ import { useJobOutcome } from "../../foundation/lib/sse";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, CaseHeader, Dialog, LinkButton, LoadError, Loading, Notice, SectionIcon, TextField, useBusy } from "../../foundation/ui";
+import { Button, CaseHeader, ChoiceCards, Dialog, LinkButton, LoadError, Loading, Notice, SectionIcon, TextField, useBusy } from "../../foundation/ui";
 import "./close.css";
 import { w, type CloseKey } from "./words";
 
@@ -264,32 +264,6 @@ function CopyKind(props: { label: string; count: number; checked: boolean; disab
   );
 }
 
-function Option(props: { name: string; value: string; checked: boolean; disabled?: boolean; label: string; hint?: string | null; onChange: (v: string) => void }) {
-  const id = useId();
-  return (
-    <label className={`av-close-option${props.checked ? " av-close-option--on" : ""}${props.disabled ? " av-close-option--disabled" : ""}`}>
-      <input
-        type="radio"
-        name={props.name}
-        value={props.value}
-        checked={props.checked}
-        disabled={props.disabled}
-        aria-labelledby={`${id}-label`}
-        aria-describedby={props.hint ? `${id}-hint` : undefined}
-        onChange={() => props.onChange(props.value)}
-      />
-      <span>
-        <span id={`${id}-label`}>{props.label}</span>
-        {props.hint && (
-          <span id={`${id}-hint`} className="av-muted av-close-option__hint">
-            {props.hint}
-          </span>
-        )}
-      </span>
-    </label>
-  );
-}
-
 function useConfirmDelete() {
   const confirm = useConfirm();
   return () => confirm({ title: w("keep.confirm_title"), message: w("keep.confirm_body"), confirmLabel: w("keep.confirm_yes"), cancelLabel: w("keep.confirm_no"), danger: true });
@@ -377,21 +351,18 @@ function Keep(props: { caseId: string; summary: Summary; canDeleteNow: boolean; 
   return (
     <Section title={w("keep.heading")} step={2}>
       <p>{w("keep.lead")}</p>
-      <fieldset className="av-choices">
-        <legend className="av-visually-hidden">{w("keep.legend")}</legend>
-        {props.canDeleteNow && (
-          <Option name="policy" value="delete_now" checked={choice === "delete_now"} disabled={deleteNowBlocked || busy.busy} label={w("keep.delete_now")} hint={deleteNowHint} onChange={pick} />
-        )}
-        <Option name="policy" value="keep_default" checked={choice === "keep_default"} disabled={tooLong || busy.busy} label={w("keep.keep_default", { years: summary.retention_years })} hint={tooLong ? w("keep.limited", { years: limit }) : w("keep.usual")} onChange={pick} />
-        <Option
-          name="policy"
-          value="return_then_delete"
-          checked={choice === "return_then_delete"}
-          disabled={busy.busy}
-          label={props.party ? w("keep.return_then_delete", { party: props.party }) : w("keep.return_then_delete_plain")}
-          onChange={pick}
-        />
-      </fieldset>
+      <ChoiceCards
+        label={w("keep.legend")}
+        hideLabel
+        name="policy"
+        value={choice}
+        onChange={pick}
+        options={[
+          ...(props.canDeleteNow ? [{ value: "delete_now", label: w("keep.delete_now"), hint: deleteNowHint, disabled: deleteNowBlocked || busy.busy }] : []),
+          { value: "keep_default", label: w("keep.keep_default", { years: summary.retention_years }), hint: tooLong ? w("keep.limited", { years: limit }) : w("keep.usual"), disabled: tooLong || busy.busy },
+          { value: "return_then_delete", label: props.party ? w("keep.return_then_delete", { party: props.party }) : w("keep.return_then_delete_plain"), disabled: busy.busy },
+        ]}
+      />
       {message && (
         <Notice tone={message.tone}>
           <p>{message.text}</p>
@@ -508,12 +479,7 @@ function PauseDialog({ caseId, onClose, onDone }: { caseId: string; onClose: () 
   return (
     <Dialog title={w("hold.dialog_title")} onClose={onClose}>
       <div className="av-stack">
-        <fieldset className="av-choices">
-          <legend>{w("hold.reason")}</legend>
-          {HOLD_REASONS.map((r) => (
-            <Option key={r} name="hold-reason" value={r} checked={reason === r} label={w(`hold.reason.${r}`)} onChange={setReason} />
-          ))}
-        </fieldset>
+        <ChoiceCards label={w("hold.reason")} name="hold-reason" value={reason} onChange={setReason} options={HOLD_REASONS.map((r) => ({ value: r, label: w(`hold.reason.${r}`) }))} />
         <TextField label={w("hold.until")} hint={w("hold.until_hint")} name="until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} />
         {error && (
           <Notice tone="error">

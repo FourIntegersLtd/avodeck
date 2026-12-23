@@ -572,3 +572,11 @@ a.av-cases-row:hover { background: var(--surface-soft); }
 .av-figures__gap { min-height: 12px; display: flex; align-items: center; border-radius: var(--radius); }
 .av-figures__gap[data-active="true"] { min-height: 52px; background: var(--green-tint); border: 2px dashed var(--green-line); }
 .av-figures__gap-label { padding: 0 var(--space-4); font-weight: 700; font-size: 17px; }
+
+.av-choice-cards { display: flex; flex-direction: column; gap: var(--space-3); }
+.av-choice-card { display: flex; gap: var(--space-3); align-items: flex-start; min-height: var(--button-min-height); padding: var(--space-3) var(--space-4); border: 2px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: var(--text-body); cursor: pointer; }
+.av-choice-card svg { flex: none; color: var(--green); }
+.av-choice-card:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.av-choice-card:has(input:disabled) { cursor: not-allowed; opacity: 0.75; }
+.av-choice-card--selected { border-color: var(--green); background: var(--green-tint); font-weight: 700; }
+.av-choice-card__hint { display: block; font-weight: 400; }

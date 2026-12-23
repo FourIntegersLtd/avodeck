@@ -320,7 +320,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         <p className="av-muted av-setup-lead">{t("setup.details.intro")}</p>
       </div>
       <Letter caseId={caseId} />
-      <SamePerson caseId={caseId} jurisdiction={saved.data.jurisdiction} />
+      <SamePerson caseId={caseId} jurisdiction={saved.data.jurisdiction} identifierName={typeof vocabulary.subject_identifier === "string" ? vocabulary.subject_identifier : undefined} />
       <form className="av-stack" noValidate onSubmit={save}>
         <Section id="setup-read" title={sw("details.read_title")} intro={sw("details.read_intro")}>
           {reading && (
@@ -611,9 +611,11 @@ function Letter({ caseId }: { caseId: string }) {
 function SamePerson({
   caseId,
   jurisdiction,
+  identifierName,
 }: {
   caseId: string;
   jurisdiction: string;
+  identifierName?: string;
 }) {
   const [identifier, setIdentifier] = useState("");
   const [result, setResult] = useState<Schemas["DuplicateCheck"] | null>(null);
@@ -649,7 +651,7 @@ function SamePerson({
     >
       <form className="av-stack" onSubmit={(e) => void checking.run(() => check(e))}>
         <TextField
-          label={t("setup.same_person.identifier")}
+          label={identifierName ? t("setup.same_person.identifier_named", { identifier: identifierName }) : t("setup.same_person.identifier")}
           name="identifier"
           autoComplete="off"
           required

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { errorMessage } from "../../foundation/lib/errors";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, Notice, TextField, useBusy } from "../../foundation/ui";
+import { Button, ChoicePills, Notice, TextField, useBusy } from "../../foundation/ui";
 import { w } from "./words";
 
 type Item = Schemas["ColleagueItem"];
@@ -72,14 +72,16 @@ export function SpotCheckScreen() {
           <p>{w("colleague.ask")}</p>
           {items.map((item) => (
             <fieldset key={item.fact_id} className="av-card av-stack av-report-fieldset">
-              <legend className="av-report-words">{item.value}</legend>
+              <legend id={`fact-${item.fact_id}`} className="av-report-words">{item.value}</legend>
               {item.crop && <img src={`data:image/png;base64,${item.crop}`} alt={w("colleague.crop")} className="av-report-crop" />}
-              {([true, false] as const).map((agrees) => (
-                <label key={String(agrees)} className="av-report-radio">
-                  <input type="radio" name={item.fact_id} checked={answers[item.fact_id] === agrees} onChange={() => setAnswers({ ...answers, [item.fact_id]: agrees })} />
-                  <span>{w(agrees ? "colleague.agree" : "colleague.differ")}</span>
-                </label>
-              ))}
+              <ChoicePills
+                label={item.value}
+                labelledBy={`fact-${item.fact_id}`}
+                name={item.fact_id}
+                value={answers[item.fact_id] === undefined ? null : answers[item.fact_id] ? "yes" : "no"}
+                onChange={(v) => setAnswers({ ...answers, [item.fact_id]: v === "yes" })}
+                options={[{ value: "yes", label: w("colleague.agree") }, { value: "no", label: w("colleague.differ") }]}
+              />
             </fieldset>
           ))}
           <Button onClick={() => send()} disabled={items.some((i) => answers[i.fact_id] === undefined)}>{w("colleague.send")}</Button>

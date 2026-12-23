@@ -18,7 +18,7 @@ export { CaseHeader, stepLabel } from "./CaseHeader";
 export type { CaseHeaderProps } from "./CaseHeader";
 export { Checkbox } from "./Checkbox";
 export { BottomBar } from "./BottomBar";
-export { ChoicePills, Segmented } from "./Choices";
+export { ChoiceCards, ChoicePills, Segmented } from "./Choices";
 export type { ChoiceOption } from "./Choices";
 export { PageRef, QChip } from "./Chips";
 export { Dialog } from "./Dialog";

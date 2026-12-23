@@ -3,6 +3,7 @@ company_registered_office: 1 Fixture Way, Zed City, ZZ1 1ZZ, Zedland
 party_roles: {instructing_side: petitioner, other_side: respondent, joint: neutral}
 instructing_party_types: {lawyer: counsel, insurer: carrier}
 subject: petitioner
+subject_identifier: zz-number
 court_bundle: hearing binder
 written_questions: interrogatories
 written_questions_one: interrogatory

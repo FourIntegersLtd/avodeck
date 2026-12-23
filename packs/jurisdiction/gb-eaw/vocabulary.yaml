@@ -13,6 +13,7 @@ instructing_party_types:
   insurer: insurer
   coroner: coroner
 subject: claimant
+subject_identifier: NHS number
 court_bundle: trial bundle
 court_tracks:
   small_claims: small claims track

@@ -209,9 +209,12 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
       <div className="av-row av-row--spread av-setup-actions">
         <span />
         {!withdrawn && state.declared_at && (
-          <Button variant="secondary" onClick={() => declare(false)}>
-            {t("setup.conflicts.declare_change")}
-          </Button>
+          <div>
+            <Button variant="secondary" onClick={() => declare(false)}>
+              {t("setup.conflicts.declare_change")}
+            </Button>
+            <p className="av-muted">{t("setup.conflicts.declare_change_help")}</p>
+          </div>
         )}
         {!withdrawn && !state.declared_at && (
           <Button arrow onClick={() => declare(true)}>
@@ -224,6 +227,7 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
           <Button variant="outline" className="av-setup-stepback" busy={stepping.busy} onClick={() => setLeaving(true)}>
             {t("setup.withdraw.open")}
           </Button>
+          <p className="av-muted">{t("setup.withdraw.open_help")}</p>
         </div>
       )}
       {leaving && (

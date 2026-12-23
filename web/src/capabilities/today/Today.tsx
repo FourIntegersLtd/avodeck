@@ -157,7 +157,7 @@ function Week({ cases, needs, timezone, locale }: { cases: CaseCard[]; needs: Sc
               <li key={day.toISOString()}>
                 <strong>{fmt({ weekday: "long", day: "numeric", month: "long" }, day)}</strong>
                 {due.map(({ id, name }) => (
-                  <Link key={id} to={caseHref(id)}>{name} · {t("today.week.due")}</Link>
+                  <Link key={id} to={caseHref(id)}>{t("today.needs_you.title", { case: name, words: t("today.week.due") })}</Link>
                 ))}
               </li>
             ))}

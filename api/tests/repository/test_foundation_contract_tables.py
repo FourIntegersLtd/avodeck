@@ -35,6 +35,7 @@ FACT_EDGES = {
     ("edited", "rejected"),
     ("rejected", "verified"),
     ("verified", "edited"),  # 0210: change a checked fact (state-machines.md, Fact)
+    ("verified", "suggested"),  # 0237: undo a check (decision 0042; state-machines.md, Fact)
 }
 QUESTION_STATUSES = ("suggested", "confirmed", "edited")
 QUESTION_EDGES = {("suggested", "confirmed"), ("suggested", "edited")}

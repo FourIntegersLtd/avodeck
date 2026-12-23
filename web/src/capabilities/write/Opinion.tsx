@@ -739,6 +739,7 @@ function Editor({
                   onOpenPage={(page) => void openPage(page)}
                   renderText={(part) => (
                     <DictationBar
+                      hideOwnWords
                       caseId={caseId}
                       context="opinion"
                       label={part.ordinal === 0 ? w("opinion.editor") : w("opinion.editor_part", { number: part.ordinal + 1 })}

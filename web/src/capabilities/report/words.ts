@@ -166,6 +166,7 @@ const WORDS = {
   "check.unit.guideline_other": "guidelines",
   "check.unit.figure_one": "picture",
   "check.unit.figure_other": "pictures",
+  "check.explain.age_consistent": "We could not check this: there is no date of birth to compare ages with.",
   "check.name.clips_resolve": "Pictures in your report",
   "check.explain.clips_resolve":"A picture in your report cannot be opened, or is not the one that was printed. Put it in again.",
   "check.name.clips_read": "Pictures from pages you have read",
