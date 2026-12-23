@@ -214,6 +214,10 @@ class VersionSpotCheck(SpotCheckOutcome):
 
     version: int
     focus_version_id: uuid.UUID
+    sample_size: int = SPOT_CHECK_OLD_SAMPLE_SIZE  # the rule it was drawn under; the pile itself may have been smaller
+    words_waiting: int = (
+        0  # words the expert added during it and has not applied yet; applying them makes a new version
+    )
 
 
 RouteKey = Literal["words", "codes", "meaning", "rules", "ai_read"]
@@ -544,11 +548,12 @@ async def spot_check_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
     record when a later version draws a clean one. [] when there is none or the caller cannot see the case."""
     cur = await conn.execute(
         "select v.version, v.id, cardinality(c.entry_ids), count(*) filter (where a.value = 'relevant'),"
-        " count(*) filter (where a.value = 'not_relevant')"
+        " count(*) filter (where a.value = 'not_relevant'), coalesce(c.sample_size, %s),"
+        " case when c.words_applied_at is null then cardinality(c.words) else 0 end"
         " from app.focus_spot_checks c join app.focus_versions v on v.id = c.focus_version_id"
         " left join lateral jsonb_each_text(c.answers) a on true"
         " where c.case_id = %s group by c.id, v.id order by v.version",
-        (case_id,),
+        (SPOT_CHECK_OLD_SAMPLE_SIZE, case_id),
     )
     return [
         VersionSpotCheck(
@@ -558,21 +563,24 @@ async def spot_check_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
             drawn=drawn,
             relevant=relevant,
             not_relevant=not_relevant,
+            sample_size=sample_size,
+            words_waiting=waiting,
         )
-        for version, version_id, drawn, relevant, not_relevant in await cur.fetchall()
+        for version, version_id, drawn, relevant, not_relevant, sample_size, waiting in await cur.fetchall()
     ]
 
 
 async def spot_check_intended(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     """How many entries the current version's spot check is meant to cover: the sample size, or the whole not-matched
-    pile when it is smaller. The pile here counts entries on pages set aside (the piles a reader sees leave those
-    out), so an outcome whose `drawn` is below this number is a check smaller than intended. 0 with no version."""
+    pile when it is smaller. The must-read core is read in full, so it is not in the pile to sample. The pile here
+    counts entries on pages set aside (the piles a reader sees leave those out), so an outcome whose `drawn` is below
+    this number is a check smaller than intended. 0 with no version."""
     current = await current_focus_version(conn, case_id)
     if current is None:
         return 0
     cur = await conn.execute(
         "select count(*) from app.entry_focus_scores s join app.record_entries e on e.id = s.entry_id"
-        " where s.case_id = %s and s.focus_version_id = %s and s.band = 'none'",
+        " where s.case_id = %s and s.focus_version_id = %s and s.band = 'none' and not s.core",
         (case_id, current.id),
     )
     row = await cur.fetchone()
