@@ -18,7 +18,7 @@ from app.core.crypto import CaseCrypto
 from app.core.http import DbConn
 from app.core.packs import MergedPack
 from app.features.write.answering import is_answered, views_for
-from app.features.write.common import ANSWERABLE, Crypto, View, case_pack, short_title
+from app.features.write.common import ANSWERABLE, Crypto, View, case_pack, short_titles
 from app.features.write.router import router
 from app.features.write.routes_opinion import decrypt_body
 
@@ -54,14 +54,17 @@ async def _rows(
     conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, pack: MergedPack
 ) -> list[QuestionProgress]:
     cur = await conn.execute(_SQL, (case_id, list(ANSWERABLE)))
+    found = await cur.fetchall()
     rows = []
-    for question_id, number, text, points_done, body, view, kind, outside in await cur.fetchall():
+    for (question_id, number, _, points_done, body, view, kind, outside), title in zip(
+        found, short_titles([r[2] for r in found]), strict=True
+    ):
         words = "" if body is None else await decrypt_body(conn, crypto, case_id, body)
         rows.append(
             QuestionProgress(
                 question_id=question_id,
                 number=number,
-                short_title=short_title(text),
+                short_title=title,
                 points_done=points_done,
                 has_opinion=body is not None,
                 answered=is_answered(words, view, views_for(pack, kind, outside=outside)),

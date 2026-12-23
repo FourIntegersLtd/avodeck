@@ -73,6 +73,22 @@ def short_title(text: str) -> str:
     return first[: SHORT_TITLE_MAX - 1].rsplit(" ", 1)[0].rstrip() + "\u2026"
 
 
+def short_titles(texts: list[str]) -> list[str]:
+    """`short_title` of each. Where two come out alike, those are named from where their words part (A-12);
+    "" where they do not part, so the screen says the question's number."""
+    titles = [short_title(t) for t in texts]
+    for shared in {t for t in titles if titles.count(t) > 1}:
+        group = [i for i, t in enumerate(titles) if t == shared]
+        words = [texts[i].split() for i in group]
+        same = 0
+        while all(len(w) > same for w in words) and len({w[same].casefold() for w in words}) == 1:
+            same += 1
+        for i, w in zip(group, words, strict=True):
+            rest = short_title(" ".join(w[same:]))
+            titles[i] = rest[:1].upper() + rest[1:]
+    return titles
+
+
 async def question_header(conn: DbConn, pack: MergedPack, case_id: uuid.UUID, question_id: uuid.UUID) -> QuestionHeader:
     cur = await conn.execute(
         "select number, kind, coalesce(confirmed_text, text_verbatim), para_ref from app.questions"
