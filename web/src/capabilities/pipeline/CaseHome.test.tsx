@@ -6,7 +6,7 @@ import { registerScreen } from "../../foundation/lib/screens";
 import type { Schemas } from "../../foundation/platform-client";
 import { http, json, server, signedIn } from "../../test/api";
 import { fixturePack, launchPack } from "../../test/fixtures";
-import { formatDate } from "./format";
+import { formatDay } from "../../foundation/i18n/dates";
 import { axeViolations, renderAt } from "../../test/render";
 import { CASE_ID, summary, theCase, VIEWER_ACTIONS } from "./testData";
 
@@ -67,7 +67,7 @@ describe.each([
     expect(within(records).getByText("practice.pdf")).toBeVisible();
     expect(within(records).getByText("Sent by the instructing party")).toBeVisible();
     expect(within(records).getByText("1,204 pages")).toBeVisible();
-    expect(records).toHaveTextContent(formatDate("2026-10-02", pack.locale));
+    expect(records).toHaveTextContent(formatDay("2026-10-02", pack.locale));
     expect(screen.getByRole("region", { name: "Letter of instruction" })).toHaveTextContent("1 file · 6 pages");
     expect(screen.getByText("Pages keep the numbers they were given, even when you add more papers later.")).toBeVisible();
     expect(await axeViolations(container)).toEqual([]);
@@ -144,7 +144,7 @@ describe.each([
     const card = await screen.findByRole("region", { name: "About the case" });
     expect(await within(card).findByText("4")).toBeVisible();
     expect(card).toHaveTextContent("Report due");
-    expect(card).toHaveTextContent(formatDate("2026-11-30", pack.locale));
+    expect(card).toHaveTextContent(formatDay("2026-11-30", pack.locale));
     expect(card).toHaveTextContent("Questions you were asked");
     expect(card).toHaveTextContent("Copies set aside38 pages");
     expect(card).toHaveTextContent("Pages we couldn't read6");

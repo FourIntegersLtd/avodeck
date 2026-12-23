@@ -4,6 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { humanise } from "../../foundation/i18n";
 import type { Schemas } from "../../foundation/platform-client";
+import { formatDay } from "../../foundation/i18n/dates";
 import { apiError, http, json, server, signedIn } from "../../test/api";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
@@ -53,7 +54,7 @@ describe.each([
   test("copies, pages that may belong to someone else, and pages we couldn't read each get a card", async () => {
     mock(pack);
     renderAt(PATH);
-    const copies = card(await screen.findByText("37 copies set aside. Nothing deleted."));
+    const copies = card(await screen.findByText("We set aside 37 pages that are copies of other pages. They are still there if you want them."));
     expect(within(copies).getByRole("link", { name: "See them" })).toHaveAttribute("href", `/cases/${CASE_ID}/bundle/copies`);
     const other = card("4 pages may belong to someone else.");
     expect(other).toHaveTextContent("pages 412 to 415");
@@ -307,11 +308,31 @@ describe.each([
     server.use(http.get(`/v1/cases/${CASE_ID}/missing-items`, () => json(missingList([]))));
     renderAt(PATH);
     await screen.findByText("1,231 pages, numbered 1 to 1,231.");
-    expect(screen.queryByText(/copies set aside/)).toBeNull();
+    expect(screen.queryByText(/are copies of other pages/)).toBeNull();
     expect(screen.queryByText(/may belong to someone else/)).toBeNull();
     expect(screen.queryByText(/look missing/)).toBeNull();
     expect(screen.queryByText(/couldn't read/)).toBeNull();
     expect(screen.queryByText(/couldn't open/)).toBeNull();
+  });
+
+  test("one copy is said as one, with no second line about it", async () => {
+    mock(pack, { summary: { duplicates: 1 } });
+    renderAt(PATH);
+    expect(await screen.findByText("We set aside 1 page that is a copy of another page. It is still there if you want it.")).toBeVisible();
+    expect(screen.queryByText("The same letter in two sets of records, for example.")).toBeNull();
+  });
+
+  test("a thing that looks missing is a sentence: the page that mentions it, its words and the date", async () => {
+    mock(pack);
+    server.use(
+      http.get(`/v1/cases/${CASE_ID}/missing-items`, () =>
+        json(missingList([missingItem(), missingItem({ id: "m1000000-0000-4000-8000-000000000009", description: "Practice task list", reference_date: null, citing_page_no: 7 })])),
+      ),
+    );
+    renderAt(PATH);
+    const day = formatDay("2024-09-24", pack.locale);
+    expect(await screen.findByText(`Page 1,118 mentions “Colonoscopy report from September”, dated ${day}, but we couldn't find it in the records.`)).toBeVisible();
+    expect(screen.getByText("Page 7 mentions “Practice task list”, but we couldn't find it in the records.")).toBeVisible();
   });
 
   test("someone who cannot write to the instructing party is not offered it", async () => {
@@ -340,7 +361,7 @@ describe.each([
     const other = card(await screen.findByText("4 pages may belong to someone else."));
     expect(other.querySelector(".av-icon-tile--amber")).not.toBeNull();
     expect(other).toHaveClass("av-notice--amber");
-    expect(card("37 copies set aside. Nothing deleted.").querySelector(".av-icon-tile--mint")).not.toBeNull();
+    expect(card("We set aside 37 pages that are copies of other pages. They are still there if you want them.").querySelector(".av-icon-tile--mint")).not.toBeNull();
     expect(card("1,231 pages, numbered 1 to 1,231.").querySelector(".av-icon-tile")).not.toBeNull();
   });
 
