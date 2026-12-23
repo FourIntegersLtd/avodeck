@@ -9,7 +9,7 @@ import dateparser
 
 from app.core.packs import MergedPack
 
-_NUMBERS = re.compile(r"(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})")
+_NUMBERS = re.compile(r"(\d{1,4})(?:\s*[./-]\s*|\s+)(\d{1,2})(?:\s*[./-]\s*|\s+)(\d{1,4})")
 _FOUR_FIGURES = re.compile(r"(?<!\d)\d{4}(?!\d)")
 
 
@@ -20,7 +20,7 @@ def read_whole_date(text: str, pack: MergedPack) -> date | None:
     if numbers := _NUMBERS.fullmatch(written):
         parts = numbers.groups()
         named = dict(zip("YMD" if len(parts[0]) == 4 else pack.date_order, parts, strict=True))
-        if len(named["Y"]) != 4:
+        if len(named["Y"]) != 4 or int(named["Y"]) < 1000:
             return None
         try:
             return date(int(named["Y"]), int(named["M"]), int(named["D"]))
@@ -33,4 +33,4 @@ def read_whole_date(text: str, pack: MergedPack) -> date | None:
         languages=[pack.language.split("-")[0]],
         settings={"DATE_ORDER": pack.date_order, "REQUIRE_PARTS": ["day", "month", "year"], "STRICT_PARSING": True},
     )
-    return got.date() if got else None
+    return got.date() if got and got.year >= 1000 else None
