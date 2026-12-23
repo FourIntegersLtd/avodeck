@@ -340,9 +340,9 @@ test("the currency list is short, with the rest behind Another currency (N-034)"
   expect(select).toHaveValue("EUR");
 });
 
-test("under an hour is said in minutes, never as nought hours (A-15)", async () => {
+test("a total under an hour is said in minutes, never as nought hours (A-15)", async () => {
   serve("launch", { time: { adjusted: false, total_seconds: 1500, stages: [{ stage: stepKeys("launch")[0]!, seconds: 1500 }] } });
   renderAt(url);
-  expect((await screen.findAllByText("25 minutes")).length).toBeGreaterThan(0);
-  expect(screen.queryByText(/^0 h/)).toBeNull();
+  // The rows keep "0 h 25 m": the table test above fixes that form.
+  expect(await screen.findByText("25 minutes")).toBeInTheDocument();
 });

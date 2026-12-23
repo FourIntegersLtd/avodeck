@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
+import dateparser
 from psycopg import AsyncConnection
 
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
@@ -44,6 +45,9 @@ OPINION = "opinion"
 DECLARATIONS = "declarations"
 METHODOLOGY = "methodology"
 CHRONOLOGY = "chronology"
+LEADING_DATE = re.compile(
+    r"^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}(?:st|nd|rd|th)?\s+[^\W\d]{3,9}\s+\d{2,4})(?![\w/.-])[\s:,;-]*"
+)
 DOCUMENTS_LIST = "documents_list"
 REFERENCES = "references"
 REVIEW_SCOPE = "review_scope"
@@ -761,8 +765,10 @@ def _chronology(
     undated = sorted((f for f in usable if f.event_date is None), key=lambda f: (page_nos[f.page_id], f.created_at))
 
     def line(f: Fact, lead: str) -> Para:
+        value = " ".join((f.value or "").split())
+        value = _without_leading_date(value, f.event_date, pack) if f.event_date is not None else value
         page = f"[p.{page_nos[f.page_id]}]" if style == "page" else f"(p.{page_nos[f.page_id]})"
-        text = f"{lead}{' '.join((f.value or '').split())} {page}"
+        text = f"{lead}{value} {page}"
         if f.event_date is not None and f.date_basis not in (None, DATE_BASIS_PRINTED):
             known = word(
                 language, "date_basis_expert_entered" if f.date_basis == "expert_entered" else "date_basis_other"
@@ -775,6 +781,19 @@ def _chronology(
         out.append(Para(word(language, "undated_entries", n=len(undated))))
         out.extend(line(f, "") for f in undated)
     return out
+
+
+def _without_leading_date(value: str, on: date, pack: MergedPack) -> str:
+    """The words without the entry's own date at their start: the line already begins with it (A-13)."""
+    found = LEADING_DATE.match(value)
+    if found is None:
+        return value
+    read = dateparser.parse(
+        found[1],
+        languages=[pack.language.split("-")[0]],
+        settings={"DATE_ORDER": pack.date_order, "STRICT_PARSING": True},
+    )
+    return value[found.end() :] if read is not None and read.date() == on else value
 
 
 async def _documents(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:

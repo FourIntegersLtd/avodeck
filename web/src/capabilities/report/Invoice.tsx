@@ -54,9 +54,11 @@ export function InvoiceScreen() {
   );
 }
 
-function duration(seconds: number): string {
+function duration(seconds: number, short = false): string {
   const total = Math.max(0, Math.round(seconds));
-  return w("invoice.hours", { hours: Math.floor(total / 3600), minutes: Math.floor((total % 3600) / 60) });
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours || !short ? w("invoice.hours", { hours, minutes }) : w("invoice.minutes", { count: minutes });
 }
 
 type Billing = { profile: Schemas["BillingProfile"] | null; etag: string; known: Schemas["Profile"] | null };
@@ -190,7 +192,7 @@ function TimeCard({ caseId }: { caseId: string }) {
           ))}
           <li className="rp-time__row rp-time__total">
             <strong>{w("invoice.total")}</strong>
-            <strong className="av-mono rp-time__value">{duration(time.total_seconds)}</strong>
+            <strong className="av-mono rp-time__value">{duration(time.total_seconds, true)}</strong>
           </li>
         </ul>
         {time.adjusted && <p className="av-muted rp-small">{w("invoice.adjusted")}</p>}

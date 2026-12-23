@@ -213,7 +213,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
           </ul>
         </section>
       )}
-      {check && check.warnings.length > 0 && <Warnings warnings={check.warnings} />}
+      {check && check.warnings.length > 0 && <Warnings caseId={caseId} warnings={check.warnings} />}
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
@@ -322,8 +322,15 @@ function Failed({ caseId, result, declarations, lead = w("check.failed_title") }
   );
 }
 
-function Warnings({ warnings }: { warnings: Schemas["Warning"][] }) {
+function Warnings({ caseId, warnings }: { caseId: string; warnings: Schemas["Warning"][] }) {
   const nameOf = useSectionName();
+  // Your report numbers paragraphs within each section, so a warning does too (A-13).
+  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/paragraphs", { params: { path: { case_id: caseId } } })), [caseId]);
+  const placed = (warning: Schemas["Warning"]) => {
+    const inSection = (found.data?.paragraphs ?? []).filter((p) => p.section === warning.section);
+    const at = inSection.findIndex((p) => p.para_no === warning.para_no);
+    return at < 0 ? warning.para_no : at + 1;
+  };
   const { pack } = useCaseFrame();
   return (
     <section className="av-card av-stack" aria-labelledby="warn-title">
@@ -336,7 +343,7 @@ function Warnings({ warnings }: { warnings: Schemas["Warning"][] }) {
           return (
             <li key={`${warning.paragraph_id}-${warning.type}-${warning.words}`} className="av-report-item">
               <p><strong>{known ? w(`check.warning.${warning.type as (typeof WARNING_TYPES)[number]}`) : kindWord(pack, warning.type)}</strong></p>
-              <p className="av-muted">{w("check.warning.where", { section: nameOf(warning.section), para: warning.para_no })}</p>
+              <p className="av-muted">{w("check.warning.where", { section: nameOf(warning.section), para: placed(warning) })}</p>
               <p className="av-report-words">{warning.words}</p>
             </li>
           );

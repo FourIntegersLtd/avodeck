@@ -213,6 +213,8 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
   // No built report yet answers 404: that is the empty section, not a failure.
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/paragraphs", { params: { path: { case_id: caseId }, query: { section: section.key } } })).catch((err: unknown) => { if (err instanceof ApiError && err.status === 404) return { paragraphs: [] as Schemas["ParagraphOut"][] }; throw err; }), [caseId, section.key, data.version?.id], { cache: "report/Report#Paper:found" });
   const updating = found.loading && !!found.data;
+  // What goes in this section, in the pack's words, when the pack says (A-13).
+  const hint = (useCaseFrame().pack.report_sections as Array<{ key: string; hint?: string }>).find((s) => s.key === section.key)?.hint;
   const writable = section.key !== REVIEW_SCOPE && !data.locked;
   return (
     <div className="rp-centre">
@@ -220,6 +222,7 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
         {updating && <Updating label={w("report.updating")} />}
         <h2 className="rp-paper__heading">{`${number}. ${name}`}</h2>
         {section.key === REVIEW_SCOPE && <p className="rp-paper__note">{w("report.scope.intro")}</p>}
+        {hint && <p className="rp-paper__note">{hint}</p>}
         {editing ? (
           <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} clips={clips} />
         ) : found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : (
@@ -228,9 +231,9 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
             {found.data.paragraphs.length === 0 ? (
               <p className="rp-paper__empty">{w("report.section.empty")}</p>
             ) : (
-              found.data.paragraphs.map((p) => (
+              found.data.paragraphs.map((p, i) => (
                 <div key={p.para_no} className="rp-para">
-                  <span className="rp-para__no">{`${number}.${p.para_no}`}</span>
+                  <span className="rp-para__no">{`${number}.${i + 1}`}</span>
                   <span>{p.text}</span>
                 </div>
               ))

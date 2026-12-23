@@ -307,6 +307,8 @@ const WORDS = {
   "invoice.total": "Total",
   "invoice.time_note": "Counted only while you were actively working in the case. Breaks of more than 5 minutes aren't counted.",
   "invoice.hours": "{{hours}} h {{minutes}} m",
+  "invoice.minutes_one": "{{count}} minute",
+  "invoice.minutes_other": "{{count}} minutes",
   "invoice.adjusted": "You have changed some of this time.",
   "invoice.adjust": "Adjust",
   "invoice.adjust_title": "Adjust your time",
