@@ -176,6 +176,7 @@ export function consultation(over: Partial<Schemas["Consultation"]> = {}): Schem
     named_by_numbers: [],
     page_marks: [],
     note: null,
+    own_record: true,
     ...over,
   };
 }
