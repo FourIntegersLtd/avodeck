@@ -3,7 +3,8 @@
 `POST .../report/sign` (named expert, step-up) signs the case's latest draft: its latest final check must
 be for that draft and have passed (409 `final_check_needed` / `final_check_failed`), every citation must
 still stand (409 `citation_problems`), any corrected declaration must be acknowledged (409
-`declaration_not_acknowledged`, F34) and the expert must confirm the declaration (422). Signing adds the
+`declaration_not_acknowledged`, F34), the instructing party's email address must be a real one (409
+`recipient_email_invalid`) and the expert must confirm the declaration (422). Signing adds the
 signature, name and date to both files, stores each file's SHA-256 and the frozen snapshots, locks the
 version under the pack's document name ("Report 1"), records the acknowledged declaration and writes to
 the audit log. Downloads stream with `no-store`, are audited, and a locked version's file must match its
@@ -13,6 +14,7 @@ stored hash (409 `hash_mismatch`).
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -27,6 +29,7 @@ from app.core.auth.step_up import check_step_up
 from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
+from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.features.report.checks import declaration_version, named_expert, scope_problems, standing_problems
@@ -90,6 +93,19 @@ def conflict(code: str, message: str) -> ApiError:
     return ApiError(code, message, 409)
 
 
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]+")
+
+
+async def require_recipient_address(conn: Any, case_id: uuid.UUID) -> None:
+    """The report goes to the newest current instructing party: refuse while their email address is not one (N-038)."""
+    current = await instructing_party_contacts(conn, case_id)
+    if current and not EMAIL.fullmatch(current[-1].email or ""):
+        raise conflict(
+            "recipient_email_invalid",
+            "The email address for the person this report goes to is not a real address. Correct it in case details.",
+        )
+
+
 async def _final_check_gate(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
     cur = await conn.execute(
         "select report_version_id, passed from app.final_check_runs where case_id = %s"
@@ -144,6 +160,7 @@ async def sign_report(
     row = await cur.fetchone()
     if row is None:
         raise conflict("not_built", "Build the report first.")
+    await require_recipient_address(conn, case_id)
     await _final_check_gate(conn, case_id, version_id)
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the

@@ -24,6 +24,7 @@ from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.features.report.common import Pack, Serve, View, Withdraw, invalid, not_found
 from app.features.report.router import router
+from app.features.report.routes_sign import require_recipient_address
 
 SentVia = Literal["email", "post", "portal", "hand", "other"]
 
@@ -130,6 +131,8 @@ async def serve_version(
     if status != "locked":
         raise ApiError("already_served", "This version has already been served.", 409)
     _not_future(body.served_on, pack.timezone)
+    if body.sent_via == "email" and body.recipient_party_id is None:  # by hand or post needs no address
+        await require_recipient_address(conn, case_id)
     await conn.execute("update app.report_versions set status = 'served' where id = %s", (version_id,))
     await _add_serving(conn, case_id, version_id, body)
     await conn.execute("update app.cases set status = 'served' where id = %s and status <> 'served'", (case_id,))
