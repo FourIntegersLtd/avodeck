@@ -38,7 +38,7 @@ def reranker_from_env(env: Mapping[str, str] | None = None) -> OnnxReranker | No
     kind = source.get("RERANKER", "").strip()
     models_dir = source.get("MODELS_DIR", DEFAULT_MODELS_DIR)
     if not kind:
-        kind = "onnx" if Path(models_dir).joinpath("bge-reranker-base-int8").is_dir() else ""
+        kind = "onnx" if Path(models_dir).joinpath(FOLDER).is_dir() else ""
     if not kind:
         return None
     if kind != "onnx":
