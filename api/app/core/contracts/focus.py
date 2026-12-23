@@ -215,9 +215,7 @@ class VersionSpotCheck(SpotCheckOutcome):
     version: int
     focus_version_id: uuid.UUID
     sample_size: int = SPOT_CHECK_OLD_SAMPLE_SIZE  # the rule it was drawn under; the pile itself may have been smaller
-    words_waiting: int = (
-        0  # words the expert added during it and has not applied yet; applying them makes a new version
-    )
+    words_waiting: int = 0  # words added during it and not applied yet; applying them makes a new version
 
 
 RouteKey = Literal["words", "codes", "meaning", "rules", "ai_read"]
