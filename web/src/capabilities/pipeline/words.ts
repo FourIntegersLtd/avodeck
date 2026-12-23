@@ -95,7 +95,7 @@ const WORDS = {
   "bundle.tile_unit_one": "page",
   "bundle.tile_unit_other": "pages",
   "bundle.numbered": "{{pages}} pages, numbered 1 to {{last}}.",
-  "bundle.numbered_note": "Sorted by source and date. Each page keeps its number for good. Anything sent later is numbered after page {{last}}.",
+  "bundle.numbered_note": "Grouped into piles by source. Page numbers follow the order you uploaded them. Each page keeps its number for good. Anything sent later is numbered after page {{last}}.",
   "bundle.copies_one": "We set aside 1 page that is a copy of another page. It is still there if you want it.",
   "bundle.copies_other": "We set aside {{n}} pages that are copies of other pages. They are still there if you want them.",
   "bundle.see_copies": "See them",
