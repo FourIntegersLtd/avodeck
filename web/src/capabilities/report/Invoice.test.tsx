@@ -339,3 +339,10 @@ test("the currency list is short, with the rest behind Another currency (N-034)"
   await user.selectOptions(select, "EUR");
   expect(select).toHaveValue("EUR");
 });
+
+test("under an hour is said in minutes, never as nought hours (A-15)", async () => {
+  serve("launch", { time: { adjusted: false, total_seconds: 1500, stages: [{ stage: stepKeys("launch")[0]!, seconds: 1500 }] } });
+  renderAt(url);
+  expect((await screen.findAllByText("25 minutes")).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/^0 h/)).toBeNull();
+});

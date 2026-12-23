@@ -308,3 +308,12 @@ test("a failed or unchecked card does not claim the thing is done (N-024)", asyn
   // A-14: this one never resolves by itself, so it says what to do.
   expect(within(unchecked).getByText(/check any age in your report yourself/i)).toBeInTheDocument();
 });
+
+test("a warning names the paragraph by its number within the section (A-13)", async () => {
+  serve("launch", {
+    check: finalCheck({ warnings: [{ paragraph_id: PARA, para_no: 14, section: "opinion", type: "uncited_fact", words: "BP was high", start: 0, end: 11 } as never] }),
+    paragraphs: [{ para_no: 13, section: "opinion", text: "a", question_id: null }, { para_no: 14, section: "opinion", text: "b", question_id: null }],
+  });
+  renderAt(url);
+  expect(await screen.findByText(`Section ${sectionLabel("launch", "opinion")}, paragraph 2`)).toBeInTheDocument();
+});

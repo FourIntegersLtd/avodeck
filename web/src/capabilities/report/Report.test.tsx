@@ -1,5 +1,6 @@
 // S16 Your report: sections from the pack, what the court requires (from the pack), citation style, build and
 // rebuild, the expert's own sections, and the methodology note.
+import { readFileSync } from "node:fs";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { humanise } from "../../foundation/i18n";
@@ -389,4 +390,28 @@ test("Open in Word saves the file, says so, and stays on this screen (N-045)", a
   await user.click(await screen.findByRole("link", { name: M["report.report.open_word"]! }));
   expect(await screen.findByText("Saved to your downloads.")).toBeInTheDocument();
   expect(fetched).toBe(1);
+});
+
+test("paragraph numbers start at 1 in each section (A-13)", async () => {
+  const second = sectionKeys("launch")[1]!;
+  serve("launch", { paragraphs: [{ para_no: 14, section: second, text: "Fourteenth.", question_id: null }, { para_no: 15, section: second, text: "Fifteenth.", question_id: null }] });
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: sectionLabel("launch", second) }));
+  const paper = await screen.findByRole("region", { name: M["report.report.paper"]! });
+  expect(await within(paper).findByText("2.1")).toBeInTheDocument();
+  expect(within(paper).getByText("2.2")).toBeInTheDocument();
+});
+
+test("a section shows the pack's hint for it, when the pack gives one (A-13)", async () => {
+  serve("launch");
+  const pack = casePack("launch");
+  const sections = pack.report_sections.map((s, i) => (i === 0 ? { ...s, hint: "Say who you are." } : s));
+  server.use(http.get("/v1/cases/:caseId/pack", () => json({ ...pack, report_sections: sections } as never)));
+  renderAt(url);
+  expect(await screen.findByText("Say who you are.")).toBeInTheDocument();
+});
+
+test("buttons on the paper are in the interface's type, not the paper's serif (A-13)", () => {
+  const css = readFileSync("src/capabilities/report/report.css", "utf8");
+  expect(css).toMatch(/\.rp-paper :is\(button, \.av-button, label, input, textarea, select\) \{ font-family: var\(--font-body\); \}/);
 });
