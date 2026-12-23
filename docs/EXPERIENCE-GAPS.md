@@ -103,7 +103,7 @@ area that already has rows; fix the rows.
 - **U-012** · WRONG · fixed `e0f22492` · "Make the trial pack" does nothing and gives no reason. `F/trial/routes_pack.py:213`, `C/trial/TrialPack.tsx`
 - **U-042** · ROUGH · fixed `ba3389d3`, `069fb4eb` · In "Pause deletion" the first choice sits beside "Why?". `W/foundation/ui/styles.css:244`, `C/close/close.css:2`
 - **U-056** · WRONG · fixed d7394663, 766d1a5e, e5692130 (the discussion was already refused before serving; confirmed 23 Dec) · Before a report is sent: an experts' discussion is accepted, the supplementary report gives a generic error, "Put on hold" acts on one click. `F/trial/routes_meetings.py:295`, `C/after-serving/Addendum.tsx:16`, `C/after-serving/CourtOrders.tsx:167`
-- **U-076** · ROUGH · partly fixed `d9d11d46`, `766d1a5e` (left: the close screen passes "served" to the header: close) · Ten Court tabs before a report exists; "Add the file first" with no link; capitals and a fourth choice style. `W/foundation/ui/CaseHeader.tsx:63`, `C/after-serving/Questions.tsx:334`
+- **U-076** · ROUGH · fixed `d9d11d46`, `766d1a5e`, 8225dc20 · Ten Court tabs before a report exists; "Add the file first" with no link; capitals and a fourth choice style. `W/foundation/ui/CaseHeader.tsx:63`, `C/after-serving/Questions.tsx:334`
 
 ## 9. Shell, Today, account, across screens (foundation, slice O)
 
@@ -223,10 +223,10 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-033** · ROUGH · fixed 921376be, 7b5fac24, bf253f67, 891f8929 (the more-time line says "you"; read in code, not seen in a browser) · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
 - **N-034** · ROUGH · fixed 204c7f16 · Currency lists every world currency. Slices F, C.
 - **N-035** · ROUGH · fixed `6a44f552` · "A note to send" has no Copy, Send or Close. Slice C.
-- **N-036** · ROUGH · partly fixed c53d2c5f (the consultation screen sets unmatched guidance apart; the opinion screen still takes the day from the latest linked fact and lists everything in force: write, after the split helper moves to core) · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
+- **N-036** · ROUGH · fixed c53d2c5f, 2cfbfe53, cbc48e69 (a date named in the question's own wording is not yet used for the day) · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
 - **N-037** · ROUGH · fixed `84ad58cc` · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
 - **N-045** · ROUGH · fixed 204c7f16 · "Download PDF" replaces Avodeck in the same tab, titled "(anonymous)"; "Download Word" gives no sign. Slice F.
-- **N-046** · ROUGH · partly fixed e5692130, ca9fb90b, 75812eb1, e2e7f748 (the screens say nothing has been served and the server refuses; left: the close screen passes "served" to the header so the Court tabs go: close) · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
+- **N-046** · ROUGH · fixed e5692130, ca9fb90b, 75812eb1, e2e7f748, 8225dc20, 2f975434, c4953a3e · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
 - **N-047** · ROUGH · fixed 68eb0124, 515ada0c, 204c7f16 · An empty case: reader "We couldn't load this", timeline "Nothing matches", report with 14 sections to do; each should say "Add the records first". Slices B, D, F.
 - **N-048** · ROUGH · fixed 348aebe9 · At 390 wide the header, step bar and tabs take 430 to 615 px of 699. Foundation.
 - **N-049** · ROUGH · fixed d906642d (help still says "Please call us instead." with no number: wording for the founder) · Help is one form with no guidance, phone number or links to terms and privacy. Foundation.
