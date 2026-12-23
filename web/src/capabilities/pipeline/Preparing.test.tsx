@@ -85,7 +85,7 @@ describe.each([
     expect(within(stepRow("Setting aside copies of the same page")).getByText("Not started yet")).toBeInTheDocument();
     expect(within(stepRow("Checking what looks missing")).getByText("Not started yet")).toBeInTheDocument();
     expect(screen.getByText("Your original files are kept exactly as you sent them.")).toBeVisible();
-    expect(screen.getByText("You can close this window. We'll email you when it's ready.")).toBeVisible();
+    expect(screen.getByText("You can close this window. When you come back, this page will show when your bundle is ready.")).toBeVisible();
     expect(await axeViolations(container)).toEqual([]);
   });
 
@@ -208,7 +208,7 @@ describe.each([
     server.use(http.post(`/v1/cases/${CASE_ID}/process/retry`, () => json({ requeued: 0, blocked: true })));
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Your bundle is still being worked on, so there was nothing to restart. You can leave this page; we'll email you when it's ready.")).toBeVisible();
+    expect(await screen.findByText("Your bundle is still being worked on, so there was nothing to restart. You can leave this page and come back later. It will show when your bundle is ready.")).toBeVisible();
   });
 
   test("Try again past the retry limit says plainly to contact support, never the API's own text", async () => {
