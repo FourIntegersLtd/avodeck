@@ -36,7 +36,7 @@ import tempfile
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -104,7 +104,7 @@ CONCURRENCY = 3  # model calls (extraction, references, entries); the AI kit's o
 OCR_CONCURRENCY = 30  # Azure S0 allows 15 submits/s; 30 pages in flight at ~5 s each is ~6 submits/s
 STORAGE_CONCURRENCY = 20  # S3-only work (reading pictures back, writing page files): latency, not bandwidth
 DB_CONCURRENCY = 6  # database-only work: each task holds a pooled connection, and the pool has to keep spare ones
-POOL_RESERVE = 2  # worker connections left free (heartbeat, progress, the job's own); model calls stay under the rest
+POOL_RESERVE = 2  # worker connections left free; the sort step's database work stays inside the rest
 CPU_CONCURRENCY = min(  # the cores this process may use (not the host's), at most 8
     8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
 )
@@ -586,6 +586,22 @@ def _width(wanted: int) -> int:
     the handler ends, so a stale cap on a reused context is ignored)."""
     cap = _batch_cap.get()
     return wanted if cap is None or job_checkouts.get() is None else min(wanted, cap)
+
+
+@contextlib.contextmanager
+def _database_gate(ctx: JobContext) -> Iterator[None]:
+    """Model calls run far more at once than the pool has connections (a call holds none while the model answers),
+    so for this block the job's tasks hold at most the pool less its reserve, and wait their turn rather than time
+    out in the pool (`Database.job()` takes a permit). A page-batch job keeps its own, smaller limit. No task may
+    take a second connection while it holds one."""
+    if job_checkouts.get() is not None:
+        yield
+        return
+    token = job_checkouts.set(asyncio.Semaphore(max(1, ctx.database.max_size - POOL_RESERVE)))
+    try:
+        yield
+    finally:
+        job_checkouts.reset(token)
 
 
 async def bounded[T](
@@ -1260,6 +1276,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         if askable:
             asked = True
             answers = await ask_pages(askable)
+
         async def finish_page(item: tuple[uuid.UUID, int]) -> None:
             nonlocal done
             page_id, page_no = item
@@ -1393,7 +1410,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     if scope is None:
         _start_sort_clock(ctx)
     try:
-        await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
+        with _database_gate(ctx):
+            await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
     if scope is None:
@@ -1712,10 +1730,9 @@ def _ocr_slot(ctx: JobContext, services: PipelineServices) -> contextlib.Abstrac
 
 
 def _extract_concurrency(ctx: JobContext, services: PipelineServices) -> int:
-    """Calls to the model in flight at once: the provider's own limit, never more than the worker's pool
-    less a small reserve (and always at least one)."""
-    room = max(1, ctx.database.max_size - POOL_RESERVE)
-    return min(services.kit.primary_limits.concurrency, room) if services.kit is not None else min(CONCURRENCY, room)
+    """Calls to the model in flight at once: the provider's own limit. The pool does not bound it
+    (`_database_gate` holds the database work around the calls)."""
+    return services.kit.primary_limits.concurrency if services.kit is not None else CONCURRENCY
 
 
 def _pending(services: PipelineServices, step: str) -> steplog.Pending:
