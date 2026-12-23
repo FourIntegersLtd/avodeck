@@ -780,3 +780,38 @@ async def test_the_database_refuses_to_uncheck_a_relied_on_fact_too(
     with pytest.raises(psycopg.DatabaseError, match="relied on"):
         async with api_db.request(scope_for(world["expert"])) as conn:
             await conn.execute("update app.facts set status = 'suggested' where id = %s", (checked["id"],))
+
+
+def _queued_link_jobs(admin: psycopg.Connection, world: dict[str, Any]) -> int:
+    row = admin.execute(
+        "select count(*) from app.jobs where case_id = %s and kind = 'suggest_links'", (world["case"],)
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_checking_facts_queues_one_set_of_link_suggestions(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    add_question(admin, world["case"], status="confirmed")
+    client = world["client"]
+    await read(client, world)
+    first, second = (await facts(client, world))[:2]
+
+    assert (await act(client, world, first, action="correct")).status_code == 200
+    assert _queued_link_jobs(admin, world) == 1
+    assert (await act(client, world, second, action="correct")).status_code == 200
+    assert _queued_link_jobs(admin, world) == 1, "the job still waiting reads this fact too"
+
+
+async def test_no_link_suggestions_without_a_checked_fact_and_a_confirmed_question(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    client = world["client"]
+    await read(client, world)
+    first, second = (await facts(client, world))[:2]
+
+    assert (await act(client, world, first, action="correct")).status_code == 200
+    add_question(admin, world["case"], status="confirmed")
+    assert (await act(client, world, second, action="not_right")).status_code == 200
+    assert _queued_link_jobs(admin, world) == 0

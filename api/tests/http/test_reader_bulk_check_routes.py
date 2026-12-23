@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 from tests.http.test_reader_verify_routes import CRYPTO, aconn, act, app, base, facts, log, read, world  # noqa: F401
+from tests.support.contracts import add_question
 from tests.support.facts_seed import insert_fact
 
 pytestmark = pytest.mark.anyio
@@ -142,3 +143,16 @@ async def test_only_the_named_expert_checks_a_set(
     await read(world["client"], world)
     assistant = await client_for(world["assistant"])
     assert (await check(assistant, world, _rows(admin, results))).status_code == 403
+
+
+async def test_checking_a_set_queues_link_suggestions(
+    admin: psycopg.Connection, world: dict[str, Any], results: list[uuid.UUID]
+) -> None:
+    add_question(admin, world["case"], status="confirmed")
+    await read(world["client"], world)
+
+    assert (await check(world["client"], world, _rows(admin, results))).status_code == 200
+    row = admin.execute(
+        "select count(*) from app.jobs where case_id = %s and kind = 'suggest_links'", (world["case"],)
+    ).fetchone()
+    assert row == (1,)
