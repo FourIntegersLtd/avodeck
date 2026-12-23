@@ -184,7 +184,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 ### 13.2 WRONG
 
 - **N-004** · WRONG · fixed `30c7771e` (live proof of the slow third read still wanted, see 13.5) · Questions: "couldn't pick out your questions" twice for a letter with a numbered "Questions" paragraph; the third read took over 2 minutes; "Confirm questions" says the letter is still being read while the footer says "Everything is confirmed"; the letter's questions then duplicate hand-typed ones, with no delete. Slice C.
-- **N-005** · WRONG · partly fixed `089f4e44` (new reads are right; `core/contracts/fact_dates.py` `case_anchor` still anchors on the latest printed date when a fact is checked, and stored 1924 dates are not rewritten: foundation) · A handwritten "21/10/24" is read as 21 October 1924. Slice A.
+- **N-005** · WRONG · fixed `089f4e44`, `ecf0511b`, `7f814254`, `bdd61c4d` (facts the expert has checked or edited are left as they are) · A handwritten "21/10/24" is read as 21 October 1924. Slice A.
 - **N-006** · WRONG · fixed `36cedc31`, `e696946c` · Reader: a mouse click on "More" lands on "Upside down" and turns the page. Slice B.
 - **N-007** · WRONG · fixed `1327af91` · Timeline "As the GP saw it on" 15/05/2024 shows 0 of 0 entries; no button clears the date. Slice D.
 - **N-008** · WRONG · fixed `e0093fd6` · "Add a question we missed" keeps the last question's text, so the next one is typed inside it; the garbled text is kept as "The letter says:"; an added question cannot be deleted. Slice C.
@@ -217,10 +217,10 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-027** · ROUGH · partly fixed `e696946c` (menus only; header height, reader space and sticky footers at 890 wide are left) · At 890 wide: 210 px header, about 300 px of page in the reader, the wheel scrolls the page box, sticky footers cover 150 px, menus open as full-width sheets, missing margins, cut-off Find list, overlapping buttons on the chart panel. Foundation, slices B, D.
 - **N-028** · ROUGH · fixed `03138175` · A mistyped case address says "We couldn't load this. Please try again." Foundation.
 - **N-029** · ROUGH · open · Six "pick one" styles. Foundation.
-- **N-030** · ROUGH · open · Two identical "Your bundle for MA test is ready" messages. Slice A, foundation.
+- **N-030** · ROUGH · fixed `5989fbc7` · Two identical "Your bundle for MA test is ready" messages. Slice A, foundation.
 - **N-031** · ROUGH · open · Today: "Your profile has 4 things missing" under a case against "0 of 5 done"; two unnamed "New case" rows; "Start a new case" looks switched off and gives no sign of the press. Foundation.
 - **N-032** · ROUGH · fixed `5725c5f8` · "We weren't sure of these words" does not show which words. Slice B.
-- **N-033** · ROUGH · partly fixed `921376be` (the box says why it is off; the line still names the reader in the third person, `packs/jurisdiction/gb-eaw/vocabulary.yaml` `request_extension.text`: foundation; ticking the box after editing re-drafts and discards the edits) · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
+- **N-033** · ROUGH · partly fixed `921376be`, `7b5fac24`, `bf253f67` (check the more-time line now says "you" on the screen) · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
 - **N-034** · ROUGH · open · Currency lists every world currency. Slices F, C.
 - **N-035** · ROUGH · fixed `6a44f552` · "A note to send" has no Copy, Send or Close. Slice C.
 - **N-036** · ROUGH · open · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
@@ -231,7 +231,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-048** · ROUGH · open · At 390 wide the header, step bar and tabs take 430 to 615 px of 699. Foundation.
 - **N-049** · ROUGH · open · Help is one form with no guidance, phone number or links to terms and privacy. Foundation.
 - **N-050** · ROUGH · open · Profile shows saved answers inside what look like empty boxes; "3 of 5 done" counts optional parts; eight sessions that cannot be told apart; "Remove my custodian" with none set; Escape does not close change-email. Slice C, foundation.
-- **N-051** · ROUGH · open · Case home: "Instructions · 1 file · 0 pages", "Carry on reading from page 31" with every page read; three looks for a destructive action. Slice A, foundation.
+- **N-051** · ROUGH · fixed `375b90b6` · Case home: "Instructions · 1 file · 0 pages", "Carry on reading from page 31" with every page read; three looks for a destructive action. Slice A, foundation.
 
 ### 13.4 Smaller items (all ROUGH)
 
@@ -240,7 +240,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-03** · ROUGH · open · "Answer timing only" makes no visible change; "Got a further letter or phone call? Add it" lands at the top of case details. Slice C.
 - **A-04** · ROUGH · open · Opinion: no jump between questions and no "previous"; "Earlier versions" opens below the fold with no restore; "Your view" twice. Slice E.
 - **A-05** · ROUGH · open · Your cases: no column headings at 890; dates with no year; the footer names the side two ways. Foundation.
-- **A-06** · ROUGH · open · Bundle summary: no example for "How it was obtained"; an empty save closes silently; "Not added" and "Add" run together; the stack cannot be clicked. Slice A.
+- **A-06** · ROUGH · partly fixed `b835cc14` (the stack still cannot be clicked; the summary gives page counts and no page to open) · Bundle summary: no example for "How it was obtained"; an empty save closes silently; "Not added" and "Add" run together; the stack cannot be clicked. Slice A.
 - **A-07** · ROUGH · open · New case: no length limit on the name; no percentage while sending; lands on case details, not Preparing. Slice C.
 - **A-08** · ROUGH · open · Case details: two boxes labelled "Their name"; three names for one person; Enter submits the form; no date format in the error; one save button at the bottom of 15 boxes. Slice C.
 - **A-09** · ROUGH · open · Reader: every word is a tab stop; no delete of a note; no mark unread; link colour; "Whole page" gives 32%; "?" or a click reopened More. Slice B.
@@ -251,7 +251,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **A-14** · ROUGH · open · "Ages agree with the date of birth: We couldn't check this yet" never resolves; buttons behind the code box turn into links. Slice F.
 - **A-15** · ROUGH · open · Time shown "0 h 17 m" after about 25 minutes. Slice F.
 - **A-16** · ROUGH · open · Court actions open on a case with no report. See N-046.
-- **A-17** · ROUGH · open · Case home: "Where you are" looks like radio buttons; a red "Remove" beside "Open". Slice A.
+- **A-17** · ROUGH · fixed `375b90b6` · Case home: "Where you are" looks like radio buttons; a red "Remove" beside "Open". Slice A.
 - **A-18** · ROUGH · open · Account: no gap between "Send the links" and "Cancel"; "Start a team" for a practice of one. Foundation, slice O.
 - **A-19** · ROUGH · open · Messages: 26 px links; "Mark as read" touches the card edge. Foundation.
 - **A-20** · ROUGH · open · Deleting an empty draft asks for the phone code. Slice H.
@@ -272,13 +272,13 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **R2-03** · WRONG · partly fixed `9542fb03` (unnumbered named houses and all-lowercase street names ending close or way are not yet told apart) · caused by `6e8c8a38` · The address rule removes clinical text before the AI reads it ("2 WEEKS CLOSE", "48 HOURS CLOSE", a dose followed by "HIGH STREET" on the next line) and misses lower-case and ranged addresses. packs/jurisdiction/gb-eaw/identifiers.py:19. Foundation.
 - **R2-04** · WRONG · fixed `c1b7074d` · caused by `8af7344b`, `2af45083` · Signing is refused when the instructing party has no email even if the report is not going by email; with no instructing party at all, an email serving is recorded with no address. api/app/features/report/routes_sign.py:103. Slice F.
 - **R2-05** · ROUGH · fixed `bb5ba876` · caused by `42dd38d6` · The expert's "No" to outside expertise is overwritten by the pack's view when the kind changes on a suggested question. api/app/features/setup/routes_questions.py:411. Slice C.
-- **R2-06** · WRONG · open · caused by `9219fcb3` · "I've sent it" is kept only on the screen; leaving loses it and the request is never recorded as sent. web/src/capabilities/pipeline/AskInstructingParty.tsx:294. Slice A.
+- **R2-06** · WRONG · fixed `8fa1d820` · caused by `9219fcb3` · "I've sent it" is kept only on the screen; leaving loses it and the request is never recorded as sent. web/src/capabilities/pipeline/AskInstructingParty.tsx:294. Slice A.
 - **R2-07** · ROUGH · open · caused by `30c7771e` · Support counts include removed questions. supabase/migrations/1011_organisations_support_diagnostics.sql:113, supabase/migrations/1021_organisations_bundle_rls.sql:87. Slice O.
 - **R2-08** · ROUGH · open · caused by `e4f35352` (the raw markers had the same weakness) · A citation pasted into another question can attach to that question's fact with the same number and page label. web/src/capabilities/write/citeText.ts. Slice E.
-- **R2-09** · ROUGH · open · caused by `089f4e44` · The reader and the bundle step can read a two-digit year differently (latest printed date against the day received). api/app/features/reader/timeline_date.py:55, api/app/core/contracts/fact_dates.py:52. Foundation, slices A and B.
-- **R2-10** · ROUGH · open · caused by `8af7344b` · Three email-address checks that disagree, plus a browser copy. api/app/features/setup/routes_case.py:316, api/app/features/report/routes_sign.py:97, api/app/features/pipeline/schemas.py:252. Foundation, slices C, F, A.
+- **R2-09** · ROUGH · partly fixed `ecf0511b`, `7f814254` (the reader still uses its own anchor) · caused by `089f4e44` · The reader and the bundle step can read a two-digit year differently (latest printed date against the day received). api/app/features/reader/timeline_date.py:55, api/app/core/contracts/fact_dates.py:52. Foundation, slices A and B.
+- **R2-10** · ROUGH · partly fixed `03dab544`, `7f814254` (setup and report still use their own checks) · caused by `8af7344b` · Three email-address checks that disagree, plus a browser copy. api/app/features/setup/routes_case.py:316, api/app/features/report/routes_sign.py:97, api/app/features/pipeline/schemas.py:252. Foundation, slices C, F, A.
 - **R2-11** · ROUGH · open · caused by `d774472d` · Report section keys are written in slice code (rule 11); a one-word section counts as present. api/app/features/report/checks.py:602. Slice F and foundation.
-- **R2-12** · ROUGH · open · caused by `68eb0124`, `515ada0c`, `6a44f552`, `c4fb3b2f` · The same "no records", page-list and note-to-send pieces are written two or three times; the setup copy fails silently. web/src/capabilities/reader/NoPages.tsx:10, web/src/capabilities/understand/NoRecords.tsx:10, web/src/capabilities/setup/shared.tsx:204. Foundation, slices A, B, C, D.
+- **R2-12** · ROUGH · partly fixed `bddb48cf`, `7f814254` (reader, timeline and setup still use their own copies; two unused pieces in the bundle step are kept by old tests) · caused by `68eb0124`, `515ada0c`, `6a44f552`, `c4fb3b2f` · The same "no records", page-list and note-to-send pieces are written two or three times; the setup copy fails silently. web/src/capabilities/reader/NoPages.tsx:10, web/src/capabilities/understand/NoRecords.tsx:10, web/src/capabilities/setup/shared.tsx:204. Foundation, slices A, B, C, D.
 - **R2-13** · ROUGH · fixed `c1b7074d` · caused by `2af45083` · Migration 0616 has no down file. supabase/migrations/0616_report_front_matter.sql. Slice F.
 - **R2-14** · ROUGH · fixed `bb5ba876`, `c1b7074d` · caused by `30c7771e` · Soft removal of questions and the remove-instructing-party route are missing from the behaviour index, data dictionary and architecture. docs/spec/behaviour-index.md:44. Slice C.
 
@@ -298,3 +298,4 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 | 23 Dec 2026 | Correctness review (strongest model) and quality review of the re-audit range: 4 important, the rest small; each sent back to its owner | R2-01 to R2-14 | read at `83848b89` |
 | 23 Dec 2026 | Review fixes from report, setup and foundation; shared pieces for dates, email, page links and notes. The server tests for the review fixes have not had a full green run (shared test database, no local sign-in service) | N-002, N-003, N-038, N-044, R2-01, R2-04, R2-05, R2-13, R2-14 fixed; N-039, R2-02, R2-03 partly | `bb5ba876` |
 | 23 Dec 2026 | Caused by `c1b7074d`: after-serving tests that serve by email with no instructing party now fail; sent to the after-serving owner as a test-setup repair | R2-04 follow-up | open |
+| 23 Dec 2026 | Bundle step batch: sent note kept, old dates put right (migration 0152), one ready notice (0153), case home. The client types need regenerating for the opened request | R2-06, N-005, N-030, N-051, A-17 fixed; A-06, N-033, R2-09, R2-10, R2-12 partly | `b835cc14` |
