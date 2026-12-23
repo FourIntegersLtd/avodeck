@@ -186,7 +186,7 @@ async def upload_court_bundle(
     received_on: date | None = None,
     hearing_id: uuid.UUID | None = None,
 ) -> BundleQueued:
-    await require_served(conn, case_id)
+    await require_served(conn, case_id, any_type=True)
     if not await current().hearings.belongs(conn, case_id, hearing_id):
         raise invalid("hearing_id")
     data = await pdf_body(request)
@@ -221,7 +221,7 @@ async def supersede_court_bundle(
         raise not_found()
     if old["status"] == "superseded":
         raise conflict("superseded", "This court bundle has already been replaced.")
-    await require_served(conn, case_id)
+    await require_served(conn, case_id, any_type=True)
     data = await pdf_body(request)
     await conn.execute("update app.court_bundles set status = 'superseded' where id = %s", (bundle_id,))
     queued = await _queue(
@@ -292,7 +292,7 @@ async def get_concordance(
     limit: Literal["all"] | None = None,
 ) -> ConcordanceOut:
     try:
-        await require_served(conn, case_id)
+        await require_served(conn, case_id, any_type=True)
         served = True
     except ApiError:  # `not_served`: the screen says so rather than refusing to open
         served = False

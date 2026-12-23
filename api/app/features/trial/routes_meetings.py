@@ -308,7 +308,7 @@ async def create_meeting(
     kind = meeting_type(pack, body.type)
     if kind is None:
         raise invalid("type")
-    await require_served(conn, case_id)
+    await require_served(conn, case_id, any_type=True, message="Serve the report before setting this up.")
     if not await current().hearings.belongs(conn, case_id, body.hearing_id):
         raise invalid("hearing_id")
     sign = pack.deadline(str(kind.get("sign_deadline", "expert_meeting_signed")), body.discussion_on)

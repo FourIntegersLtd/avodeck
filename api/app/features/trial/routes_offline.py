@@ -136,7 +136,9 @@ async def content(conn: Any, request: Request, crypto: Any, pack: Any, case_id: 
     """Format version 1 of the offline copy (what S25 searches on the device). `sources` is an addition a reader may
     ignore: the court bundle (id, hash, version), the served report (id, number, hash) and the pack versions it was
     built from."""
-    await require_served(conn, case_id)
+    await require_served(
+        conn, case_id, any_type=True, message="The offline copy is made from the served report. Serve it first."
+    )
     served = await latest_served(conn, crypto, case_id)
     assert served is not None  # require_served refused otherwise
     refs = await repo.page_refs(conn, case_id)

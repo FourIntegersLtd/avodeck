@@ -211,7 +211,9 @@ async def put_settings(
 
 @router.post("/cases/{case_id}/trial-pack", status_code=202, response_model=BuildQueued)
 async def build_pack(case_id: uuid.UUID, conn: DbConn, access: Build) -> BuildQueued:
-    await require_served(conn, case_id)
+    await require_served(
+        conn, case_id, any_type=True, message="A trial pack is built from the served report. Serve it first."
+    )
     job_id = await registry.enqueue(conn, case_id, "build_trial_pack")
     await conn.execute("update app.trial_pack_settings set requested_job_id = %s where case_id = %s", (job_id, case_id))
     return BuildQueued(job_id=job_id)
