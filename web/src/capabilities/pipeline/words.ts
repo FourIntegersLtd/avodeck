@@ -153,6 +153,8 @@ const WORDS = {
   "bundle.how_obtained": "How it was obtained",
   "bundle.save": "Save",
   "bundle.saving": "Saving…",
+  "bundle.saved": "Saved",
+  "bundle.date_future": "That date is in the future. Enter the day you received these records.",
   "bundle.cancel": "Cancel",
   "bundle.deliveries": "Deliveries",
   "bundle.delivery": "Delivery {{n}}: pages {{first}} to {{last}}",

@@ -414,6 +414,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
   const [how, setHow] = useState(d.obtained_how ?? "");
   const [when, setWhen] = useState(d.received_on ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const save = useBusy();
   const form = useRef<HTMLFormElement>(null);
   // Opened from a button that may be far up the table: bring the form into view, ready to type in.
@@ -426,7 +427,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
   const empty = !d.obtained_how && !d.received_on;
   const button = (label: string, aria: "bundle.add_aria" | "bundle.change_aria") =>
     canEdit && !open ? (
-      <Button variant="secondary" aria-label={w(aria, { name: d.filename })} onClick={() => { setError(null); setHow(d.obtained_how ?? ""); setWhen(d.received_on ?? ""); setOpen(true); }}>{label}</Button>
+      <Button variant="secondary" aria-label={w(aria, { name: d.filename })} onClick={() => { setError(null); setSaved(false); setHow(d.obtained_how ?? ""); setWhen(d.received_on ?? ""); setOpen(true); }}>{label}</Button>
     ) : null;
 
   async function submit() {
@@ -439,9 +440,10 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
       try {
         await unwrap(api.PATCH("/v1/cases/{case_id}/documents/{document_id}", { params: { path: { case_id: caseId, document_id: d.id } }, body }));
         setOpen(false);
+        setSaved(true);
         onSaved();
       } catch (e) {
-        setError(errorMessage(e));
+        setError(e instanceof ApiError && e.extra.field === "received_on" ? w("bundle.date_future") : errorMessage(e));
       }
     });
   }
@@ -459,6 +461,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
         <td>
           {d.received_on ? formatDay(d.received_on, locale) : w("bundle.not_added")}
           {change}
+          {saved && <span role="status" className="pl-note">{w("bundle.saved")}</span>}
         </td>
       </tr>
       {open && (

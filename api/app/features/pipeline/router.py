@@ -66,7 +66,7 @@ from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, router, stale
 from app.core.jobs import BATCH_PRIORITY, INTERACTIVE_PRIORITY, RESUMABLE_PAUSES
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import missing, parser_calls, parsing, paths, repo, wiring
+from app.features.pipeline import missing, parser_calls, parsing, paths, received_date, repo, wiring
 from app.features.pipeline.schemas import (
     Appended,
     AppendRecords,
@@ -501,6 +501,10 @@ async def change_provenance(
     if await repo.document(conn, case_id, document_id) is None:
         raise _not_found()
     changes = body.model_dump(exclude_unset=True)
+    if body.received_on is not None:
+        zone = wiring.current().packs.for_case(await repo.case_codes(conn, case_id)).timezone
+        if received_date.in_future(body.received_on, zone, dt.datetime.now(dt.UTC)):
+            raise ApiError("invalid", "The date received is in the future.", 422, field="received_on")
     if changes:
         await repo.change_provenance(conn, document_id, changes)
         await audit.record(
