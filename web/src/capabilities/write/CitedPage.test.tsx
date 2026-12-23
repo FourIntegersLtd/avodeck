@@ -80,3 +80,12 @@ test("earlier versions show pages, not markers", async () => {
   await user.click(await screen.findByRole("button", { name: M["write.opinion.versions"]! }));
   expect(await screen.findByText("Before (page 118).")).toBeInTheDocument();
 });
+
+test("a citation of a fact no longer in the lists still shows its page, not a fact number", async () => {
+  const gone = { fact_id: "f9999999-9999-4999-8999-999999999999", page_id: "99999999-9999-4999-8999-999999999999", quote_verbatim: "no longer listed", fact_version: 1 };
+  const opinion = { ...opinionOut({ body: "Old view [[cite:1]].", citation_refs: [gone] }), cited_pages: { [gone.page_id]: 77 } };
+  serve("launch", { workspace: workspace("launch", { opinion }) });
+  renderAt(url);
+  const box = (await screen.findByLabelText(M["write.opinion.editor"]!)) as HTMLTextAreaElement;
+  expect(seen(box.value)).toBe("Old view (page 77).");
+});
