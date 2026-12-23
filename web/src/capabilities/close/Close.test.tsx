@@ -594,3 +594,49 @@ test("deleting an empty draft says what goes and why the phone code is asked, be
   expect(screen.queryByRole("dialog", { name: t("step_up.title") })).not.toBeInTheDocument();
   expect(sent).toEqual([]);
 });
+
+// N-046: an unserved case says so, and offers only what makes sense there.
+const unsent = (over: Partial<Schemas["Case"]> = {}) => ({
+  item: theCase({ status: "active", ...over }),
+  close: summary({ status: "active", settled_at: null, ever_served: false, retention_policy: null, delete_after: null }),
+});
+const noReports = () =>
+  server.use(http.get(`/v1/cases/${CASE_A}/export/files`, () =>
+    json({ files: [
+      { kind: "reports", count: 0, selected: true }, { kind: "method", count: 5, selected: true },
+      { kind: "reads", count: 40, selected: true }, { kind: "invoice", count: 1, selected: false },
+    ] })));
+
+test("a case with no served report says so, and offers no report copies", async () => {
+  serve(unsent());
+  noReports();
+  const { container } = renderClose();
+  expect(await screen.findByText("No report has been served on this case. If the case has ended without one, you can still close it here.")).toBeInTheDocument();
+  const copies = screen.getByRole("heading", { name: CLOSE_MESSAGES["close.copies.heading"] }).closest("section")!;
+  await within(copies).findByRole("checkbox", { name: /Pages you read/ });
+  expect(within(copies).queryByRole("checkbox", { name: /Every version of your report/ })).not.toBeInTheDocument();
+  expect(within(copies).getByRole("button", { name: "Download 2 files" })).toBeInTheDocument();
+  expect(screen.getByText("Kept by you: only the copies you download")).toBeInTheDocument();
+  expect(screen.queryByText(/report and logs/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: CLOSE_MESSAGES["close.close.settle"] })).toBeInTheDocument();
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+test("an administrator on an unserved case is told no report was served, with no talk of closing", async () => {
+  serve(unsent({ allowed_actions: ADMIN_ACTIONS }));
+  renderClose();
+  expect(await screen.findByText("No report has been served on this case.")).toBeInTheDocument();
+});
+
+test("an unserved case with drafts keeps the report copies on offer", async () => {
+  serve(unsent());
+  renderClose();
+  expect(await screen.findByRole("checkbox", { name: /Every version of your report/ })).toBeInTheDocument();
+});
+
+test("a served case says nothing about a missing report", async () => {
+  serve();
+  renderClose();
+  await screen.findByRole("checkbox", { name: /Every version of your report/ });
+  expect(screen.queryByText(/No report has been served/)).not.toBeInTheDocument();
+});
