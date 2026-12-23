@@ -1,6 +1,5 @@
 // S16 Your report: sections from the pack, what the court requires (from the pack), citation style, build and
 // rebuild, the expert's own sections, and the methodology note.
-import { readFileSync } from "node:fs";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { humanise } from "../../foundation/i18n";
@@ -409,9 +408,4 @@ test("a section shows the pack's hint for it, when the pack gives one (A-13)", a
   server.use(http.get("/v1/cases/:caseId/pack", () => json({ ...pack, report_sections: sections } as never)));
   renderAt(url);
   expect(await screen.findByText("Say who you are.")).toBeInTheDocument();
-});
-
-test("buttons on the paper are in the interface's type, not the paper's serif (A-13)", () => {
-  const css = readFileSync("src/capabilities/report/report.css", "utf8");
-  expect(css).toMatch(/\.rp-paper :is\(button, \.av-button, label, input, textarea, select\) \{ font-family: var\(--font-body\); \}/);
 });

@@ -14,6 +14,19 @@ for (const { name, pack } of PACKS) {
       await checkScreen(page);
     });
 
+    test("16 buttons on the paper are in the interface's type, not the paper's serif (A-13)", async ({ page }) => {
+      await stubReport(page, pack);
+      await page.goto(`/cases/${CASE_A}/report`);
+      const paper = page.getByRole("region", { name: "The report page" });
+      const font = (el: Element) => getComputedStyle(el).fontFamily;
+      const interfaceFont = await page.locator("body").evaluate(font);
+      expect(await paper.evaluate(font)).not.toBe(interfaceFont);
+      await page.getByRole("button", { name: /^(Edit|Write) / }).click(); // the editor's buttons sit on the paper
+      const buttons = paper.getByRole("button");
+      await expect(buttons.first()).toBeVisible();
+      for (const button of await buttons.all()) expect(await button.evaluate(font)).toBe(interfaceFont);
+    });
+
     test("17 Final check with two things to fix", async ({ page }) => {
       await stubReport(page, pack, { check: "failed" });
       await page.goto(`/cases/${CASE_A}/final-check`);
