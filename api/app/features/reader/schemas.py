@@ -39,6 +39,8 @@ class PageDetail(PageSummary):
     handwriting: bool | None
     has_transcription: bool
     first_read_at: datetime | None
+    # The day the papers were received: a two-digit year is read back from it (R2-09). Given by GET one page.
+    received_day: date | None = None
 
 
 class ReadIn(BaseModel):

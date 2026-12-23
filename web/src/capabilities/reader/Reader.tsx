@@ -151,6 +151,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), []);
   const cite = flags.data === true;
   const [read, setRead] = useState(false);
+  // The API client is not regenerated for this field yet (R2-09).
+  const receivedDay = (detail.data as { received_day?: string | null } | undefined)?.received_day;
   const focused = useFocusOn(caseId); // the staff flag and the expert's choice for the case
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
   const [clipping, setClipping] = useState(false);
@@ -305,7 +307,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   // chosen again (the server refuses its change without them). The page's words load once.
   async function startEdit(fact: Fact) {
     setFormError(null);
-    setEditing({ id: fact.id, text: fact.value ?? "", words: fact.needs_recheck ? [] : fact.word_ids, fields: fieldDraft(fact, pack), eventDate: hasDate(fact) ? suggestTimelineDate(fact, pack) : null, misread: false });
+    setEditing({ id: fact.id, text: fact.value ?? "", words: fact.needs_recheck ? [] : fact.word_ids, fields: fieldDraft(fact, pack), eventDate: hasDate(fact) ? suggestTimelineDate(fact, pack, receivedDay) : null, misread: false });
     if (pageWords !== null) return;
     try {
       const { words } = await unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/words", { params: { path: { case_id: caseId, page_no: String(pageNo) } } }));
@@ -811,7 +813,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       onStartTimelineDate={() => {
         setEditing(null);
         setFormError(null);
-        setTimelineDraft({ id: f.id, value: suggestTimelineDate(f, pack) });
+        setTimelineDraft({ id: f.id, value: suggestTimelineDate(f, pack, receivedDay) });
       }}
       onTimelineDateChange={(value) => setTimelineDraft((d) => d && d.id === f.id ? { ...d, value } : d)}
       onSaveTimelineDate={() => {
