@@ -72,7 +72,7 @@ area that already has rows; fix the rows.
 
 ## 5. Timeline and things to look at (slice D)
 
-- **U-007** · WRONG · open, was fixed `f7e35425` (re-audit 23 Dec: "We don't know when 20 entries arrived, so they are not placed here" for records from 1995; the as-seen date gives 0 entries, see N-007, N-009) · "Nothing had arrived in the record by this day" for a patient with records from 1986. `F/understand/as_seen.py:36`, `C/understand/Consultation.tsx:376`
+- **U-007** · WRONG · fixed `f7e35425`, `1327af91` · "Nothing had arrived in the record by this day" for a patient with records from 1986. `F/understand/as_seen.py:36`, `C/understand/Consultation.tsx:376`
 - **U-038** · ROUGH · partly fixed `2077aa79`, `53dde601` (re-audit 23 Dec: entries are still cut short with "…") · Fourteen controls above the first timeline entry; entries cut short. `C/understand/Timeline.tsx:173`
 - **U-052** · WRONG · fixed `cb054cf6`, `99a177db` · One misread date stretches the ruler from 1186 to 1921. `F/understand/repo.py:203`, `F/understand/overview.py:47`, `C/understand/TimelineRibbon.tsx:46`
 - **U-075** · ROUGH · partly fixed `2077aa79`, `53dde601`, `90cbef9a`, `ed7a798b`, `87532731`, `d82c7dbf`, `bb588487` (re-audit 23 Dec: one row per prescription; every entry "Not linked to a question") · Timeline: 20 s "Loading…" (cause not proven); "on on…"; board first; one row per blood result; "Not linked to a question" on a consultation a question names. `F/understand/routes_timeline.py:81`, `C/understand/Timeline.tsx:47`, `C/understand/storyLayout.ts:40`
@@ -175,7 +175,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 
 ### 13.1 BLOCKS, in fix order
 
-- **N-001** · BLOCKS · open · Typed letters and referrals give no facts ("We couldn't pick anything out of this page") on at least 11 of 31 pages, though Find locates their words; the timeline is empty for the period the claim is about and nothing says so. Slice A.
+- **N-001** · BLOCKS · partly fixed `c4fb3b2f` (the bundle summary and the couldn't-read screen now name pages with no facts; the cause is not proven: needs per-page analysis rows, T-07b call rows and worker lines from the deployed case; ruled out: source routing, page-class gate, provenance normalising, text layer) · Typed letters and referrals give no facts ("We couldn't pick anything out of this page") on at least 11 of 31 pages, though Find locates their words; the timeline is empty for the period the claim is about and nothing says so. Slice A.
 - **N-038** · BLOCKS · open · The report would go to the address "abc": case details accepts it (N-019), then shows the instructing party as plain text with no edit, no remove and no email; a second party with a real address does not change the sign panel's line. Slices C, F.
 - **N-039** · BLOCKS · open · The draft PDF has no title page, court or claim number, expert name or registration, or conflicts section (a declaration was entered); the chosen view is nowhere; "Documents list" omits the letter; headings read "Cv"; the "every part the court asks for" check passes on nine hand-ticked boxes. Slice F.
 - **N-003** · BLOCKS · open · "How I carried out this review" prints raw lines in the court report: "T-04 - model claude-sonnet-4-6 - region anthropic-direct - prompt version 2026-10-17.1 - 1 calls". Slice F. See also the region check in 13.5.
@@ -184,27 +184,27 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 ### 13.2 WRONG
 
 - **N-004** · WRONG · open · Questions: "couldn't pick out your questions" twice for a letter with a numbered "Questions" paragraph; the third read took over 2 minutes; "Confirm questions" says the letter is still being read while the footer says "Everything is confirmed"; the letter's questions then duplicate hand-typed ones, with no delete. Slice C.
-- **N-005** · WRONG · open · A handwritten "21/10/24" is read as 21 October 1924. Slice A.
-- **N-006** · WRONG · open · Reader: a mouse click on "More" lands on "Upside down" and turns the page. Slice B.
-- **N-007** · WRONG · open · Timeline "As the GP saw it on" 15/05/2024 shows 0 of 0 entries; no button clears the date. Slice D.
+- **N-005** · WRONG · partly fixed `089f4e44` (new reads are right; `core/contracts/fact_dates.py` `case_anchor` still anchors on the latest printed date when a fact is checked, and stored 1924 dates are not rewritten: foundation) · A handwritten "21/10/24" is read as 21 October 1924. Slice A.
+- **N-006** · WRONG · fixed `36cedc31`, `e696946c` · Reader: a mouse click on "More" lands on "Upside down" and turns the page. Slice B.
+- **N-007** · WRONG · fixed `1327af91` · Timeline "As the GP saw it on" 15/05/2024 shows 0 of 0 entries; no button clears the date. Slice D.
 - **N-008** · WRONG · open · "Add a question we missed" keeps the last question's text, so the next one is typed inside it; the garbled text is kept as "The letter says:"; an added question cannot be deleted. Slice C.
-- **N-009** · WRONG · open · Hospital entries are labelled "GP visits"; "As the GP saw it" and "What the GP had in front of them" on a day-unit entry. Slice D.
+- **N-009** · WRONG · fixed `cf92d6ae` · Hospital entries are labelled "GP visits"; "As the GP saw it" and "What the GP had in front of them" on a day-unit entry. Slice D.
 - **N-010** · WRONG · open · Step counts change without the work changing ("Write 0 of 4" on an empty case, "0 of 6", "3 of 9"; "Prepare 2 of 2" ticked, then "2 of 5"); Your cases and Today say "Read" for a case at Final check. Foundation.
-- **N-011** · WRONG · open · "There were no pages we couldn't read" while two pages say "hard for us to read" and 11 gave nothing. Slice B.
-- **N-012** · WRONG · open · "Save and finish later" on an empty form creates an empty "New case" with no message. Slice C.
-- **N-013** · WRONG · open · Bundle summary says "Sorted by source and date"; the reader runs in upload order. Slice A.
-- **N-014** · WRONG · open · Ask for what's missing drafts an email with two empty lists, and "Send from my email" records a request that was never sent. Slice A.
-- **N-015** · WRONG · open · Clicking a fact puts "[[cite:1]]" into the opinion box. Slice E.
-- **N-016** · WRONG · open · A causation question offers the breach views and the breach test. Slice E.
+- **N-011** · WRONG · fixed `ec586913` · "There were no pages we couldn't read" while two pages say "hard for us to read" and 11 gave nothing. Slice B.
+- **N-012** · WRONG · fixed `3db711ab` · "Save and finish later" on an empty form creates an empty "New case" with no message. Slice C.
+- **N-013** · WRONG · fixed `193d70ab` · Bundle summary says "Sorted by source and date"; the reader runs in upload order. Slice A.
+- **N-014** · WRONG · fixed `9219fcb3`, `5090ee89` · Ask for what's missing drafts an email with two empty lists, and "Send from my email" records a request that was never sent. Slice A.
+- **N-015** · WRONG · fixed `e4f35352` · Clicking a fact puts "[[cite:1]]" into the opinion box. Slice E.
+- **N-016** · WRONG · partly fixed `bd4dcf8a` (outside-expertise questions show no views; an in-expertise causation question still shows breach views until `packs/case-type/clin-neg-breach/questions.yaml` gains `opinion_views` and `legal_test` per question type: foundation) · A causation question offers the breach views and the breach test. Slice E.
 - **N-017** · WRONG · open · Choosing the kind "Causation" makes the card say "You marked this question as outside your expertise". Slice C.
 - **N-018** · WRONG · open · The firm is put in "Their name"; defendants, patient name and date of birth are in the letter and none is filled. Slice C.
-- **N-019** · WRONG · open · "abc" is accepted as an email address; "Date received" accepts 1 January 2030 with no warning and no "Saved". Slices C, A.
-- **N-020** · WRONG · open · Preparing: "31 pages from 2 files" (one file's pages); "Last change just now" for 20 s; "About 1 minute left" for over a minute; no estimate for the first two minutes. Slice A.
-- **N-021** · WRONG · open · Reader "Keyboard shortcuts" does nothing. Slice B.
-- **N-022** · WRONG · open · Timeline header "38 entries", footer "Showing 1 of 37"; the question filter offers Q1 to Q5 when two exist. Slice D.
-- **N-040** · WRONG · open · Profile: "Save your details" on an empty form answers "Saved"; "abc" is accepted as a registration number. Slice C.
-- **N-041** · WRONG · open · A question counts as answered on a chosen view with an empty box and not on text with no view; an out-of-expertise causation question needs a breach verdict; the count changes only after a reload. Slice E.
-- **N-042** · WRONG · needs-check · Opinion text typed then "Next question" about 4 s later was gone on return (box focused by script; repeat by hand). Slice E.
+- **N-019** · WRONG · fixed `698d74a6`, `907a7fda` · "abc" is accepted as an email address; "Date received" accepts 1 January 2030 with no warning and no "Saved". Slices C, A.
+- **N-020** · WRONG · fixed `795ea33b` · Preparing: "31 pages from 2 files" (one file's pages); "Last change just now" for 20 s; "About 1 minute left" for over a minute; no estimate for the first two minutes. Slice A.
+- **N-021** · WRONG · fixed `e685c6fb` · Reader "Keyboard shortcuts" does nothing. Slice B.
+- **N-022** · WRONG · fixed `2bcb2ea3` · Timeline header "38 entries", footer "Showing 1 of 37"; the question filter offers Q1 to Q5 when two exist. Slice D.
+- **N-040** · WRONG · partly fixed `ed75b774` (an empty save saves nothing; "abc" is still accepted until the jurisdiction pack gains `registration_number_formats`: foundation) · Profile: "Save your details" on an empty form answers "Saved"; "abc" is accepted as a registration number. Slice C.
+- **N-041** · WRONG · partly fixed `e0391a6e` (the opinion screen and its count follow one rule; Today and the final check still count "an opinion exists") · A question counts as answered on a chosen view with an empty box and not on text with no view; an out-of-expertise causation question needs a breach verdict; the count changes only after a reload. Slice E.
+- **N-042** · WRONG · fixed `5e730b49` (it was real: a pending save was dropped on leaving the question) · Opinion text typed then "Next question" about 4 s later was gone on return (box focused by script; repeat by hand). Slice E.
 - **N-043** · WRONG · open · Ticking the nine court-part boxes quickly gives "Something went wrong" and keeps one tick. Slice F.
 - **N-044** · WRONG · open · Code box: "Carry on" when empty answers "Something went wrong"; "before this" names nothing; the button behind already reads "Signing…". Foundation, slice F.
 
@@ -219,12 +219,12 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-029** · ROUGH · open · Six "pick one" styles. Foundation.
 - **N-030** · ROUGH · open · Two identical "Your bundle for MA test is ready" messages. Slice A, foundation.
 - **N-031** · ROUGH · open · Today: "Your profile has 4 things missing" under a case against "0 of 5 done"; two unnamed "New case" rows; "Start a new case" looks switched off and gives no sign of the press. Foundation.
-- **N-032** · ROUGH · open · "We weren't sure of these words" does not show which words. Slice B.
-- **N-033** · ROUGH · open · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
+- **N-032** · ROUGH · fixed `5725c5f8` · "We weren't sure of these words" does not show which words. Slice B.
+- **N-033** · ROUGH · partly fixed `921376be` (the box says why it is off; the line still names the reader in the third person, `packs/jurisdiction/gb-eaw/vocabulary.yaml` `request_extension.text`: foundation; ticking the box after editing re-drafts and discards the edits) · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
 - **N-034** · ROUGH · open · Currency lists every world currency. Slices F, C.
 - **N-035** · ROUGH · open · "A note to send" has no Copy, Send or Close. Slice C.
 - **N-036** · ROUGH · open · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
-- **N-037** · ROUGH · open · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
+- **N-037** · ROUGH · fixed `84ad58cc` · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
 - **N-045** · ROUGH · open · "Download PDF" replaces Avodeck in the same tab, titled "(anonymous)"; "Download Word" gives no sign. Slice F.
 - **N-046** · ROUGH · open · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.
 - **N-047** · ROUGH · open · An empty case: reader "We couldn't load this", timeline "Nothing matches", report with 14 sections to do; each should say "Add the records first". Slices B, D, F.
@@ -276,3 +276,4 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 | 23 Dec 2026 | Full API run (14,541 passed): two foundation tests brought in line with decisions 0042 and U-003, setup answers re-recorded | R-15, R-16 | `4e067602`, `d6a9e295` |
 | 23 Dec 2026 | Correctness review (strongest model) and quality review of the whole range, fixes by each owner | R-01 to R-14 | `31ec571d`..`babbb810` |
 | 23 Dec 2026 | Re-audit of the deployed cell, two browser sessions: rows recorded, old rows re-marked | N-001 to N-051, A-01 to A-20, 33 U rows | this commit |
+| 23 Dec 2026 | Re-audit batch 1, lanes back so far: pipeline, setup, reader, timeline, opinion. Route tests not run locally (no local sign-in service); not yet reviewed | N-001 (part), N-005 to N-007, N-009, N-011 to N-016, N-019 to N-022, N-032, N-033, N-037, N-040 to N-042, U-007 | `4711dce4`..`795ea33b` |
