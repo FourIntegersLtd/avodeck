@@ -42,6 +42,7 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
     worker_db,
     world,
 )
+from tests.http.test_report_invoices import add_recipient
 from tests.support.db import ClientFor
 
 pytestmark = pytest.mark.anyio
@@ -87,6 +88,7 @@ async def test_serving_the_report_creates_the_deadline_at_once(
     client_for: ClientFor, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, world: World
 ) -> None:
     version = await make_version(admin, aconn, world, status="locked")
+    add_recipient(admin, world.case)  # an email serving needs someone to send to
     resp = await (await client_for(world.expert)).post(
         world.url(f"report/versions/{version}/serve"), json={"served_on": SERVED_ON.isoformat(), "sent_via": "email"}
     )
