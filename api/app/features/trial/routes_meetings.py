@@ -63,6 +63,7 @@ from app.features.trial.router import router
 from app.features.trial.services import current
 from app.features.trial.statement import statement_pdf
 from app.features.trial.storage import Sealer, get_sealed, put_sealed
+from app.features.trial.words import word
 
 MeetingStatus = Literal["draft", "out_for_signature", "signed", "signed_external"]
 Deviation = Literal["consistent", "changed", "unclear"]
@@ -141,6 +142,7 @@ class MeetingSummary(BaseModel):
     send_by: date
     send_rule_ref: str
     send_rule_phrase: str | None = None
+    send_caption: str = ""  # both periods, which together give send_by
     declarations: list[str]
     prepared_sha256: str | None
     prepared_pages: int | None
@@ -194,8 +196,14 @@ def _phrase(pack: Any, key: str) -> str | None:
     return str(rule["phrase"]).replace("<days>", str(rule["days"]))
 
 
+def _send_caption(pack: Any, first: str | None, second: str | None) -> str:
+    return word(pack.language, "send_caption", first=first, second=second) if first and second else ""
+
+
 def _summary(pack: Any, row: dict[str, Any]) -> MeetingSummary:
     kind = meeting_type(pack, row["type"]) or {}
+    sign_phrase = _phrase(pack, str(kind.get("sign_deadline", "expert_meeting_signed")))
+    send_phrase = _phrase(pack, str(kind.get("send_deadline", "expert_meeting_sent")))
     return MeetingSummary(
         id=row["id"],
         type=row["type"],
@@ -205,10 +213,11 @@ def _summary(pack: Any, row: dict[str, Any]) -> MeetingSummary:
         discussion_on=row["discussion_on"],
         sign_by=row["sign_by"],
         sign_rule_ref=row["sign_rule_ref"],
-        sign_rule_phrase=_phrase(pack, str(kind.get("sign_deadline", "expert_meeting_signed"))),
+        sign_rule_phrase=sign_phrase,
         send_by=row["send_by"],
         send_rule_ref=row["send_rule_ref"],
-        send_rule_phrase=_phrase(pack, str(kind.get("send_deadline", "expert_meeting_sent"))),
+        send_rule_phrase=send_phrase,
+        send_caption=_send_caption(pack, sign_phrase, send_phrase),
         declarations=[str(d) for d in row["declarations"]],
         prepared_sha256=row["prepared_sha256"],
         prepared_pages=row["prepared_pages"],

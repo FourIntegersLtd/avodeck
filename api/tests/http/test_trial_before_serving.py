@@ -33,7 +33,9 @@ async def test_the_trial_pack_screen_is_told_the_report_is_served(client_for: Cl
     assert resp.json()["served"] is True
 
 
-async def test_a_discussion_cannot_be_set_up_before_the_report_is_served(client_for: ClientFor, unserved: World) -> None:
+async def test_a_discussion_cannot_be_set_up_before_the_report_is_served(
+    client_for: ClientFor, unserved: World
+) -> None:
     client = await client_for(unserved.expert)
     body = {"type": meeting_type(unserved.combo)["key"], "discussion_on": DISCUSSION.isoformat()}
     resp = await client.post(unserved.url("expert-meetings"), json=body)

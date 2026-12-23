@@ -215,7 +215,7 @@ function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }
         </div>
         <ul className="av-trial-chips">
           {meeting.sign_by && <Deadline label={w("meeting.sign_by")} date={shortDate(meeting.sign_by, locale)} rule={meeting.sign_rule_phrase || meeting.sign_rule_ref} />}
-          {meeting.send_by && <Deadline label={w("meeting.send_by")} date={shortDate(meeting.send_by, locale)} rule={meeting.send_rule_phrase || meeting.send_rule_ref} />}
+          {meeting.send_by && <Deadline label={w("meeting.send_by")} date={shortDate(meeting.send_by, locale)} rule={(meeting as { send_caption?: string }).send_caption /* until regenerated */ || meeting.send_rule_phrase || meeting.send_rule_ref} />}
         </ul>
       </div>
       {adding && <AddExpert path={path} onDone={() => { setAdding(false); people.reload(); }} onCancel={() => setAdding(false)} />}

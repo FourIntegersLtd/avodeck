@@ -39,6 +39,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "missing": "not in the {court_bundle}",
         "fact": "{date} page {page}: {text}",
         "undated": "No date",
+        "send_caption": "{first}, then {second}",
     },
 }
 
