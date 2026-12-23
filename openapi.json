@@ -1221,6 +1221,11 @@
             "title": "Pages",
             "type": "integer"
           },
+          "processing": {
+            "default": false,
+            "title": "Processing",
+            "type": "boolean"
+          },
           "quarantine_confirmed": {
             "default": [],
             "items": {
@@ -1299,6 +1304,14 @@
               "$ref": "#/components/schemas/Document"
             },
             "title": "Unopened Documents",
+            "type": "array"
+          },
+          "unread_pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unread Pages",
             "type": "array"
           },
           "unreadable": {
@@ -1395,6 +1408,28 @@
         "title": "BundleVersions",
         "type": "object"
       },
+      "CarryOn": {
+        "description": "Where to carry on with a case: its pack step and that step's screen keys, in order. The web app opens\nthe first one registered inside the case.",
+        "properties": {
+          "screens": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Screens",
+            "type": "array"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "screens"
+        ],
+        "title": "CarryOn",
+        "type": "object"
+      },
       "Case": {
         "properties": {
           "allowed_actions": {
@@ -1403,6 +1438,16 @@
             },
             "title": "Allowed Actions",
             "type": "array"
+          },
+          "carry_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CarryOn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "case_type": {
             "title": "Case Type",
@@ -1435,6 +1480,11 @@
               }
             ],
             "title": "Due Date"
+          },
+          "ever_served": {
+            "default": false,
+            "title": "Ever Served",
+            "type": "boolean"
           },
           "expert_role": {
             "title": "Expert Role",
@@ -1573,6 +1623,16 @@
       },
       "CaseCard": {
         "properties": {
+          "carry_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CarryOn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "case_id": {
             "format": "uuid",
             "title": "Case Id",
@@ -1601,6 +1661,11 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "late": {
+            "default": false,
+            "title": "Late",
+            "type": "boolean"
           },
           "on_hold": {
             "title": "On Hold",
@@ -2065,6 +2130,10 @@
       },
       "CasePack": {
         "properties": {
+          "case_type_name": {
+            "title": "Case Type Name",
+            "type": "string"
+          },
           "checks": {
             "items": {
               "additionalProperties": true,
@@ -2325,6 +2394,7 @@
         },
         "required": [
           "versions",
+          "case_type_name",
           "timezone",
           "date_order",
           "locale",
@@ -2791,6 +2861,60 @@
           "fixes"
         ],
         "title": "CheckResult",
+        "type": "object"
+      },
+      "CheckSetIn": {
+        "description": "One set of results, each fact named with the version the expert saw (decision 0041).",
+        "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/CheckSetItem"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Facts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "facts"
+        ],
+        "title": "CheckSetIn",
+        "type": "object"
+      },
+      "CheckSetItem": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "title": "CheckSetItem",
+        "type": "object"
+      },
+      "CheckSetOut": {
+        "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/FactOut"
+            },
+            "title": "Facts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "facts"
+        ],
+        "title": "CheckSetOut",
         "type": "object"
       },
       "Checklist": {
@@ -4132,6 +4256,14 @@
           "later_count": {
             "title": "Later Count",
             "type": "integer"
+          },
+          "named_by_numbers": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Named By Numbers",
+            "type": "array"
           },
           "note": {
             "anyOf": [
@@ -5882,6 +6014,15 @@
             "title": "Kind",
             "type": "string"
           },
+          "named_by_question_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Named By Question Ids",
+            "type": "array"
+          },
           "page_no": {
             "title": "Page No",
             "type": "integer"
@@ -6314,6 +6455,12 @@
             "title": "Status",
             "type": "string"
           },
+          "unsure_words": {
+            "default": false,
+            "description": "The computer was not sure of a cited word.",
+            "title": "Unsure Words",
+            "type": "boolean"
+          },
           "value": {
             "anyOf": [
               {
@@ -6712,6 +6859,17 @@
           "screen": {
             "title": "Screen",
             "type": "string"
+          },
+          "sentence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentence"
           }
         },
         "required": [
@@ -9457,13 +9615,18 @@
               }
             ]
           },
+          "served": {
+            "title": "Served",
+            "type": "boolean"
+          },
           "settings": {
             "$ref": "#/components/schemas/TrialPackSettingsOut"
           }
         },
         "required": [
           "settings",
-          "pack"
+          "pack",
+          "served"
         ],
         "title": "LatestOut",
         "type": "object"
@@ -10099,6 +10262,11 @@
             "title": "Send By",
             "type": "string"
           },
+          "send_caption": {
+            "default": "",
+            "title": "Send Caption",
+            "type": "string"
+          },
           "send_rule_phrase": {
             "anyOf": [
               {
@@ -10302,6 +10470,11 @@
             "title": "Send By",
             "type": "string"
           },
+          "send_caption": {
+            "default": "",
+            "title": "Send Caption",
+            "type": "string"
+          },
           "send_rule_phrase": {
             "anyOf": [
               {
@@ -10450,10 +10623,15 @@
             },
             "title": "Meetings",
             "type": "array"
+          },
+          "served": {
+            "title": "Served",
+            "type": "boolean"
           }
         },
         "required": [
-          "meetings"
+          "meetings",
+          "served"
         ],
         "title": "MeetingsOut",
         "type": "object"
@@ -14849,6 +15027,33 @@
         "title": "PointFact",
         "type": "object"
       },
+      "PointFromFact": {
+        "additionalProperties": false,
+        "properties": {
+          "fact_id": {
+            "format": "uuid",
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "question_id": {
+            "format": "uuid",
+            "title": "Question Id",
+            "type": "string"
+          },
+          "side": {
+            "maxLength": 40,
+            "title": "Side",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fact_id",
+          "side",
+          "question_id"
+        ],
+        "title": "PointFromFact",
+        "type": "object"
+      },
       "PointOut": {
         "properties": {
           "dismissed_reason": {
@@ -14964,6 +15169,14 @@
               "$ref": "#/components/schemas/Side"
             },
             "title": "Sides",
+            "type": "array"
+          },
+          "unlinked": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PointFact"
+            },
+            "title": "Unlinked",
             "type": "array"
           },
           "unused": {
@@ -15375,6 +15588,27 @@
         "title": "ProcessingRetried",
         "type": "object"
       },
+      "Profession": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "registration_bodies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Registration Bodies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "registration_bodies"
+        ],
+        "title": "Profession",
+        "type": "object"
+      },
       "Profile": {
         "properties": {
           "currency": {
@@ -15450,6 +15684,14 @@
               }
             ],
             "title": "Profession"
+          },
+          "professions": {
+            "description": "The professions to choose from, and who registers each (from the pack).",
+            "items": {
+              "$ref": "#/components/schemas/Profession"
+            },
+            "title": "Professions",
+            "type": "array"
           },
           "registration_body": {
             "anyOf": [
@@ -22052,6 +22294,28 @@
           "total_seconds": {
             "title": "Total Seconds",
             "type": "integer"
+          },
+          "whole_case_fee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whole Case Fee"
+          },
+          "whole_case_hours": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whole Case Hours"
           }
         },
         "required": [
@@ -22104,6 +22368,14 @@
                 "type": "null"
               }
             ]
+          },
+          "doubtful": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            },
+            "title": "Doubtful",
+            "type": "array"
           },
           "gaps": {
             "anyOf": [
@@ -22271,6 +22543,18 @@
           "due_this_month": {
             "title": "Due This Month",
             "type": "integer"
+          },
+          "last_case_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Case Id"
           },
           "needs_you": {
             "items": {
@@ -22667,6 +22951,14 @@
               }
             ],
             "title": "Waiting For"
+          },
+          "waiting_pages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Waiting Pages",
+            "type": "array"
           }
         },
         "required": [
@@ -23663,6 +23955,14 @@
               "$ref": "#/components/schemas/SuggestedFact"
             },
             "title": "Suggested",
+            "type": "array"
+          },
+          "unlinked": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Chip"
+            },
+            "title": "Unlinked",
             "type": "array"
           },
           "views": {
@@ -29368,6 +29668,86 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/facts/{fact_id}/undo": {
+      "post": {
+        "description": "Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact.",
+        "operationId": "undo_check_v1_cases__case_id__facts__fact_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fact_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Undo Check",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/facts/{fact_id}/verify": {
       "post": {
         "operationId": "verify_fact_v1_cases__case_id__facts__fact_id__verify_post",
@@ -34737,6 +35117,79 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/pages/{page_no}/facts/check": {
+      "post": {
+        "description": "\"These are all right\" (decision 0041): every named suggestion, each checked as if pressed one by one.\n\nAnything wrong with any one of them raises, so the request's transaction keeps none of it.",
+        "operationId": "check_set_v1_cases__case_id__pages__page_no__facts_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_no",
+            "required": true,
+            "schema": {
+              "title": "Page No",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckSetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckSetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Check Set",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/pages/{page_no}/image": {
       "get": {
         "operationId": "page_image_v1_cases__case_id__pages__page_no__image_get",
@@ -35608,9 +36061,73 @@
         ]
       }
     },
+    "/v1/cases/{case_id}/points/from-fact": {
+      "post": {
+        "description": "U-049: link a checked fact to a question and place it on a side, in one transaction.\n\nBoth ids are looked up in this case (under the person's row-level security) before anything is written, and\nevery one that is not there is named, so another case's id answers like a made-up one. A fact of this case\nthat is not checked answers `not_checked`.",
+        "operationId": "point_from_fact_v1_cases__case_id__points_from_fact_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PointFromFact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Point From Fact",
+        "tags": [
+          "write"
+        ]
+      }
+    },
     "/v1/cases/{case_id}/points/{point_id}": {
       "patch": {
-        "description": "Move a point to another side, accept it, or remove it with a reason.",
+        "description": "Move a point to another side, accept it (its fact must be checked), or remove it with a reason.",
         "operationId": "change_point_v1_cases__case_id__points__point_id__patch",
         "parameters": [
           {
@@ -35941,7 +36458,7 @@
         ]
       },
       "post": {
-        "description": "Processes whatever is not done yet: finished pages are never read again. A bundle job already queued,\nrunning or paused to resume is returned instead of queueing another (BG-08).",
+        "description": "Processes whatever is not done yet: finished pages are never read again. A bundle job already queued,\nrunning or paused to resume is returned instead of queueing another (BG-08). A case with no records file is\nrefused, and a draft moves to `processing` (state-machines.md, Case).",
         "operationId": "start_processing_v1_cases__case_id__process_post",
         "parameters": [
           {
@@ -37885,6 +38402,7 @@
     },
     "/v1/cases/{case_id}/report/final-check": {
       "post": {
+        "description": "`?build=true` (\"Check my report\"): the same job builds the report first, then checks it.",
         "operationId": "run_final_check_v1_cases__case_id__report_final_check_post",
         "parameters": [
           {
@@ -37895,6 +38413,16 @@
               "format": "uuid",
               "title": "Case Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "build",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Build",
+              "type": "boolean"
             }
           }
         ],

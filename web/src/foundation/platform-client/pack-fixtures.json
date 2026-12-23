@@ -398,6 +398,7 @@
           "translation": "Translate for the file, pages {pages}."
         },
         "subject": "petitioner",
+        "subject_identifier": "zz-number",
         "subject_representatives": {
           "dependent": "guardian ad item"
         },
@@ -555,6 +556,7 @@
           "translation": "Translate for the file, pages {pages}."
         },
         "subject": "petitioner",
+        "subject_identifier": "zz-number",
         "subject_representatives": {
           "dependent": "guardian ad item"
         },
@@ -1455,6 +1457,7 @@
           "primary_care_record": "GP record"
         },
         "subject": "claimant",
+        "subject_identifier": "NHS number",
         "subject_representatives": {
           "deceased": "personal representative",
           "minor": "litigation friend"
@@ -1719,6 +1722,7 @@
           "translation": "These pages are not in English and need a certified translation before I can rely on them: {pages}. Please arrange this and send me the translated copies."
         },
         "subject": "claimant",
+        "subject_identifier": "NHS number",
         "subject_representatives": {
           "deceased": "personal representative",
           "minor": "litigation friend"
