@@ -98,7 +98,7 @@ def sample(node: dict[str, Any], root: dict[str, Any], rng: random.Random) -> An
         return rng.choice([0, -3, 2.5, 1000000.25])
     if node.get("format") == "date":
         return "2001-02-03"
-    return rng.choice(["a", "false", "0", "null", "none", " x ", "12 mg"])[: node.get("maxLength", 40)]
+    return rng.choice(["a", "false", "0", "nil", "none", " x ", "12 mg"])[: node.get("maxLength", 40)]
 
 
 def sample_object(node: dict[str, Any], root: dict[str, Any], rng: random.Random) -> dict[str, Any]:
@@ -153,29 +153,37 @@ def to_flat(value: Any, node: dict[str, Any], root: dict[str, Any]) -> Any:
     return value
 
 
-def schemas() -> list[tuple[str, dict[str, Any]]]:
-    found = [("mixed", MIXED), ("fixture", extract.output_schema(fixture_pack()))]
-    return found + [(f"launch{i}", extract.output_schema(p)) for i, p in enumerate(launch_packs())]
+def schemas() -> list[tuple[str, dict[str, Any], set[str]]]:
+    """(name, the task's schema, every fact kind its `anyOf` has a branch for)."""
+    packs = [("fixture", fixture_pack()), *((f"launch{i}", p) for i, p in enumerate(launch_packs()))]
+    found = [(name, extract.output_schema(p), {k["key"] for k in p.fact_kinds()}) for name, p in packs]
+    return [("mixed", MIXED, set()), *found]
 
 
-@pytest.mark.parametrize(("_name", "schema"), schemas(), ids=[n for n, _ in schemas()])
-def test_any_valid_answer_survives_the_trip_through_the_flat_form(_name: str, schema: dict[str, Any]) -> None:
+@pytest.mark.parametrize(("_name", "schema", "kinds"), schemas(), ids=[n for n, _, _ in schemas()])
+def test_any_valid_answer_survives_the_trip_through_the_flat_form(
+    _name: str, schema: dict[str, Any], kinds: set[str]
+) -> None:
     before = copy.deepcopy(schema)
     sent = strict_schema(schema, flat_nulls=True)
     original = jsonschema_rs.validator_for(schema)
     flat = jsonschema_rs.validator_for(sent)
     rng = random.Random(20261223)
+    seen: set[str] = set()
     for _ in range(60):
         answer = sample(schema, schema, rng)
         assert original.is_valid(answer), list(original.iter_errors(answer))[:1]
         written = to_flat(answer, sent, sent)
         assert flat.is_valid(written), list(flat.iter_errors(written))[:1]
         assert from_flat(written, schema) == answer
+        seen.update(f["kind"] for page in answer.get("pages", []) for f in page.get("facts", []))
+    assert seen == kinds
     assert schema == before
 
 
 def test_the_launch_extraction_schema_fits_the_published_limits_when_flat() -> None:
     for pack in launch_packs():
+        assert not strict_limits(strict_schema(extract.output_schema(pack))).within_limits  # why flat exists
         counts = strict_limits(strict_schema(extract.output_schema(pack), flat_nulls=True))
         assert counts.within_limits, counts
 
@@ -209,15 +217,79 @@ def test_no_real_value_collides_with_the_absent_marker() -> None:
     assert props["blank_label"] == {"anyOf": [{"enum": ["", "y"]}, {"type": "null"}]}
     assert props["dated"]["type"] == ["string", "null"]
     assert props["list"]["type"] == ["array", "null"]
-    assert props["maybe"] == {"type": "string", "enum": ["true", "false", ""]}
-    assert props["count"] == {"type": "string"}
+    assert (props["maybe"]["type"], props["maybe"]["enum"]) == ("string", ["true", "false", ""])
+    assert props["count"]["type"] == "string"
     assert from_flat({"blank_label": "", "dated": None, "text": ""}, MIXED) == {"blank_label": ""}
-    # The words "false", "0" and "null" are values, never absence.
-    assert from_flat({"text": "null", "count": "0", "flag": "false"}, MIXED) == {
-        "text": "null",
+    # The words "false", "0" and "none" are values, never absence.
+    assert from_flat({"text": "none", "count": "0", "flag": "false"}, MIXED) == {
+        "text": "none",
         "count": 0,
         "flag": False,
     }
+
+
+def test_each_flattened_property_says_what_the_empty_string_means() -> None:
+    """Nothing else sent says it, and the prompt says "leave it null" (the setting off sends no description)."""
+    props = strict_schema(MIXED, flat_nulls=True)["properties"]
+    for name in ("nullable", "text", "count", "score", "flag", "maybe", "label", "bare"):
+        assert "empty string means the page does not give it" in props[name]["description"].lower(), name
+    for name in ("kept", "blank_label", "dated", "list", "linked"):  # not flattened
+        assert "description" not in props[name], name
+    assert "description" not in json.dumps(strict_schema(MIXED))
+    own = {"type": "object", "properties": {"a": {"type": "string", "description": "A short code."}}}
+    said = strict_schema(own, flat_nulls=True)["properties"]["a"]["description"]
+    assert said.startswith("A short code. ") and "empty string" in said.lower()
+
+
+@pytest.mark.parametrize("written", ["null", "NULL", " Null "])
+def test_null_written_as_text_is_absent_except_in_a_closed_list_or_a_field_not_flattened(written: str) -> None:
+    answer = {name: written for name in ("kept", "nullable", "text", "count", "score", "label")}
+    assert from_flat(answer, MIXED) == {"kept": written, "nullable": None, "score": None, "label": written}
+    # `score` could be null or left out: the same thing, so it is left out.
+
+
+WORDS = [("w1", "Received"), ("w2", "3"), ("w3", "March"), ("w4", "2001"), ("w5", "None")]
+
+
+def launch_page(written: str) -> dict[str, Any]:
+    """One page of a flat answer with `written` in a date, a text and a number-like field, mapped back."""
+    fact = {
+        "kind": "prescription",
+        "clinician_role": written,
+        "fields": {"date": written, "dose": written, "quantity": written},
+        "value": "Received",
+        "word_ids": ["w1"],
+    }
+    evidence = {"kind": "received", "date": written, "word_ids": ["w1", "w2", "w3", "w4"]}
+    answer = {"pages": [{"page_no": 1, "facts": [fact], "availability_evidence": [evidence]}]}
+    page: dict[str, Any] = from_flat(answer, extract.output_schema(launch_packs()[0]))["pages"][0]
+    return page
+
+
+def stored_fields(page: dict[str, Any], words: list[tuple[str, str]] = WORDS) -> dict[str, Any]:
+    fact = page["facts"][0]
+    return extract.checked_fields(
+        fact["kind"], fact["fields"], fact["word_ids"], words, set(), None, launch_packs()[0]
+    )
+
+
+@pytest.mark.parametrize("written", ["null", "Null"])
+def test_the_pipeline_reads_a_written_null_as_not_given(written: str) -> None:
+    page = launch_page(written)
+    assert page["facts"][0]["clinician_role"] is None
+    assert page["facts"][0]["fields"] == {}
+    assert stored_fields(page) == {}
+    [kept] = extract.sort_evidence(page, WORDS, set(), launch_packs()[0])
+    assert kept["date"] == "2001-03-03"  # still dated from its own words
+
+
+def test_none_stays_the_page_s_own_word_and_is_held_to_the_page_like_any_other() -> None:
+    """ "none" is not mapped: a page can print it. What is not on the page is still dropped by the pipeline."""
+    page = launch_page("none")
+    assert page["facts"][0]["fields"] == {"date": "none", "dose": "none", "quantity": "none"}
+    assert stored_fields(page) == {"date": "none", "dose": "none", "quantity": "none"}  # "None" is printed
+    assert stored_fields(page, WORDS[:4]) == {}  # and is dropped from a page that does not print it
+    assert extract.sort_evidence(page, WORDS, set(), launch_packs()[0]) == []  # no words print that date
 
 
 @pytest.mark.parametrize("written", ["twelve", "NaN", "1e999", "true", "1.5"])
