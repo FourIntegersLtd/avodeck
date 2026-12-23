@@ -47,6 +47,25 @@ export function useKindWord(): (kind: string) => string {
   return (kind) => packKindWord(pack, kind);
 }
 
+/** "We think this is a ..." in the pack's word for the kind; without the pack's word, no kind is named. */
+export function usePageGuessWords(): (kind: string) => string {
+  const pack = useContext(PackContext);
+  return (kind) => {
+    if (!pack) return w("availability.software_label");
+    const word = packKindWord(pack, kind).toLowerCase();
+    return w(/^[aeiou]/.test(word) ? "availability.software_label_an" : "availability.software_label_a", { kind: word });
+  };
+}
+
+/** How many entries have no known arrival, naming the place they would reach in the pack's word for it. */
+export function useArrivalUnknownWords(): (count: number) => string {
+  const pack = useContext(PackContext);
+  return (count) => {
+    const practice = pack?.vocabulary.practice;
+    return typeof practice === "string" && practice ? w("consultation.unknown_fold", { count, practice }) : w("consultation.unknown_fold_plain", { count });
+  };
+}
+
 /** Whether to mark an entry "Not checked yet": the flag is on and the server says the entry is not checked (never worked out here). */
 export function useNotChecked(): (entry: { checked?: boolean }) => boolean {
   const on = useContext(MarkUncheckedContext);
