@@ -1,5 +1,5 @@
 // Rows from the 23 Dec 2026 re-audit of the timeline (docs/EXPERIENCE-GAPS.md), asserted as the expert sees them.
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
@@ -106,5 +106,40 @@ describe("N-047 the timeline on a case with no records", () => {
     renderAt(`/cases/${CASE_A}/timeline`);
     expect(await screen.findByText(/Nothing matches/)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Add the records first" })).not.toBeInTheDocument();
+  });
+});
+
+describe("A-11 the timeline opens on the whole record", () => {
+  test("the first answer asked for has no window, and More says Whole record", async () => {
+    inCase("launch");
+    const seen = serve();
+    renderAt(`/cases/${CASE_A}/timeline`);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
+    await screen.findByTestId("timeline-chronology");
+    expect(screen.getByRole("button", { name: "Whole record" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    expect(seen.every((u) => !u.searchParams.has("from") && !u.searchParams.has("to"))).toBe(true);
+  });
+
+  // A misread date the reader could not make sense of is kept as the entry's words.
+  const junk = "1/7/9% 02:10";
+  const misread = () => timeline({ unplaced: [event({ fact_id: "f9999999-9999-4999-8999-999999999999", event_date: null, available_at: null, page_no: 301, summary: junk })] });
+
+  test("an entry with no date reads 'No date' on the chart, not the misread date", async () => {
+    inCase("launch");
+    serve(misread());
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+    const apart = await screen.findByRole("region", { name: "Not on a line yet" });
+    expect(within(apart).getByRole("button")).toHaveTextContent("Consultation · No date");
+    expect(apart).not.toHaveTextContent(junk);
+  });
+
+  test("nor does its row in the list quote the misread date", async () => {
+    inCase("launch");
+    serve(misread());
+    renderAt(`/cases/${CASE_A}/timeline`);
+    const list = await screen.findByTestId("timeline-chronology");
+    expect(within(list).getByText(/Consultation · No date/)).toBeInTheDocument();
+    expect(list).not.toHaveTextContent(junk);
   });
 });

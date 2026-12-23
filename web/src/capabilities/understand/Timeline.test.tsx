@@ -326,12 +326,14 @@ describe("the side panel", () => {
 });
 
 describe("the ribbon and the window", () => {
-  test("the instruction period is the first window, sent as from and to", async () => {
+  // Decided 23 Dec (A-11): the timeline opens on the whole record; the instruction period is one press away.
+  test("choosing the instruction period sends it as from and to", async () => {
     inCase("launch");
     const seen = serve();
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await openMore();
     await screen.findByTestId("timeline-ribbon");
+    fireEvent.click(screen.getByRole("button", { name: "Instruction period" }));
     await waitFor(() => {
       const last = boardCalls(seen).at(-1)!;
       expect(last.searchParams.get("from")).toBe("2024-02-01");
