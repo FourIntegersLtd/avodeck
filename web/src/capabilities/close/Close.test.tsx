@@ -582,3 +582,15 @@ test("the header names the case type as its pack does", async () => {
   renderClose();
   expect(await screen.findByText(new RegExp("a pack name"))).toBeInTheDocument();
 });
+
+// A-20: before the code is asked, the screen says what will be deleted and why the code is needed.
+test("deleting an empty draft says what goes and why the phone code is asked, before asking it", async () => {
+  const { sent } = serve({ item: theCase({ status: "draft" }), close: summary({ status: "draft", settled_at: null, ever_served: false }) });
+  const { user } = renderClose();
+  await user.click(await screen.findByRole("button", { name: CLOSE_MESSAGES["close.drop.button"] }));
+  const dialog = await screen.findByRole("dialog", { name: CLOSE_MESSAGES["close.keep.confirm_title"] });
+  expect(within(dialog).getByText(/Everything on this case is deleted/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/code from your phone.*because deleting can't be undone/)).toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: t("step_up.title") })).not.toBeInTheDocument();
+  expect(sent).toEqual([]);
+});
