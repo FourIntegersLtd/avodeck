@@ -1,7 +1,8 @@
 // Screen 08b, ask the instructing party for what's missing. The API drafts the email from the pack's
 // wording (patient details left out); the expert may edit it, the API notes the request in the case
 // record, and the expert's own email opens with it.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { useSession } from "../../foundation/lib/session";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -62,6 +63,8 @@ export function AskInstructingParty() {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const redraft = useBusy();
+  const confirm = useConfirm();
+  const written = useRef(""); // the message as the API last wrote it; anything else is the expert's
   const [more, setMore] = useState(false);
   const [opened, setOpened] = useState<Content | null>(null);
   const [notice, setNotice] = useState<{
@@ -77,6 +80,7 @@ export function AskInstructingParty() {
     setTo(kept?.to ?? "");
     setSubject(kept?.subject ?? drafted.subject);
     setBody(kept?.body ?? drafted.body);
+    written.current = drafted.body;
     setMore(Boolean(kept?.extension));
     setOpened(kept ?? null);
     setNotice(kept ? { tone: "success", text: w("ask.opened_before") } : null);
@@ -150,6 +154,15 @@ export function AskInstructingParty() {
 
   async function askMore(on: boolean) {
     setNotice(null);
+    if (
+      body !== written.current &&
+      !(await confirm({
+        message: w("ask.rewrite"),
+        confirmLabel: w("ask.rewrite_yes"),
+        cancelLabel: w("ask.rewrite_no"),
+      }))
+    )
+      return;
     try {
       const again = await unwrap(
         api.POST("/v1/cases/{case_id}/instructing-party-requests/draft", {
@@ -158,6 +171,7 @@ export function AskInstructingParty() {
         }),
       );
       setBody(again.body);
+      written.current = again.body;
       setMore(on);
     } catch (error) {
       setNotice({ tone: "error", text: errorMessage(error, OWN) });
