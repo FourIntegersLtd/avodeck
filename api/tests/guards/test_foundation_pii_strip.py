@@ -272,3 +272,34 @@ def test_doses_intervals_and_dates_survive_the_address_rule(library: PackLibrary
 def test_these_address_shapes_are_removed(library: PackLibrary, address: str) -> None:
     out = pii.strip(f"Lives at {address}. She has a cough.", pack=merged(library, LAUNCH))
     assert out.text == "Lives at [ADDRESS_1]. She has a cough."
+
+
+@pytest.mark.parametrize(
+    ("written", "gone"),
+    [
+        ("Lives at 12 meadow close, ZZ9 9ZZ.", "meadow close"),
+        ("Lives at 4 old mill way, exampleton.", "old mill way"),
+        ("Lives at Rose Cottage, Mill Lane.", "Rose Cottage"),
+        ("Home: Hill Farm, ZZ9 9ZZ.", "Hill Farm"),
+    ],
+)
+def test_unnumbered_houses_and_small_letter_close_or_way_are_removed(
+    library: PackLibrary, written: str, gone: str
+) -> None:
+    assert_gone(pii.strip(written, pack=merged(library, LAUNCH)).text, gone)
+
+
+@pytest.mark.parametrize(
+    "clinical",
+    [
+        "keep 2 eyes close to the screen",
+        "took 1 step either way",
+        "review in 2 weeks close monitoring, then stop",
+        "Stayed at the Nursing Home, then discharged.",
+        "Dressing changed at Health House, then home.",
+    ],
+)
+def test_small_letter_close_and_way_and_house_words_in_clinical_text_survive(
+    library: PackLibrary, clinical: str
+) -> None:
+    assert pii.strip(clinical, pack=merged(library, LAUNCH)).text == clinical
