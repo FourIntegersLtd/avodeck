@@ -170,3 +170,19 @@ test("the email form can be cancelled", async () => {
   expect(screen.queryByLabelText("New email address")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Change email" })).toBeInTheDocument();
 });
+
+test("two sessions with the same name are told apart by when each signed in (N-050)", async () => {
+  account();
+  server.use(
+    http.get("/v1/me/sessions", () =>
+      json([
+        device({ created_at: "2026-11-02T09:15:00" }),
+        device({ id: OTHER, current: false, created_at: "2026-11-30T17:40:00" }),
+      ]),
+    ),
+  );
+  renderAt("/account");
+  const devices = await screen.findByRole("region", { name: "Where you're signed in" });
+  expect(await within(devices).findByText("Signed in 2 Nov 2026, 09:15")).toBeInTheDocument();
+  expect(within(devices).getByText("Signed in 30 Nov 2026, 17:40")).toBeInTheDocument();
+});
