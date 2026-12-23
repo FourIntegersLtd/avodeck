@@ -31,6 +31,7 @@ from app.core.config import ConfigError
 from app.core.contracts.case_identity import Identity, identity_for
 from app.core.contracts.facts import CITABLE_STATUSES
 from app.core.contracts.questions import confirmed_questions
+from app.core.contracts.served import take_report_turn
 from app.core.jobs import JobContext, registry
 from app.core.notifications import notify
 from app.core.packs import MergedPack
@@ -48,7 +49,6 @@ from app.features.after_serving.common import (
     report_file,
     seal,
     served_version,
-    take_report_turn,
     unseal,
 )
 from app.features.after_serving.services import current

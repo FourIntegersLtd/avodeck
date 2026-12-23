@@ -1,4 +1,4 @@
-"""R5-07: the supplementary report and a main report build take the one core lock, so each gets its own version number."""
+"""R5-07: supplementary and main report builds take the one core lock, so each gets its own version number."""
 
 from app.core.contracts import served
 from app.features.after_serving import jobs as after_jobs
