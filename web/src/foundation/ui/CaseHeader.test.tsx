@@ -140,3 +140,16 @@ test("a screen with nothing to show has no tab", () => {
   const steps = [{ key: "prepare", screens: ["new_case", "issues", "conflicts"] }];
   expect(court({ hidden: ["issues"] }, steps)).toEqual(["/cases/c1/new_case", "/cases/c1/conflicts"]);
 });
+
+test("the experts' discussion screen is named in the pack's own word, never a second name", () => {
+  registerScreen("expert_meeting", ({ caseId }) => `/cases/${caseId}/joint-statement`);
+  registerScreen("close", ({ caseId }) => `/cases/${caseId}/close`);
+  const word = String((fixturePack.vocabulary as Record<string, unknown>).expert_meeting);
+  renderUi(
+    <MemoryRouter>
+      <CaseHeader bar caseId="c1" steps={[{ key: "court", screens: ["expert_meeting", "close"] }]} current="court" screenWords={{ expert_meeting: word }} />
+    </MemoryRouter>,
+  );
+  const name = word.charAt(0).toUpperCase() + word.slice(1);
+  expect(screen.getByRole("link", { name: `Go to ${name}` })).toBeInTheDocument();
+});

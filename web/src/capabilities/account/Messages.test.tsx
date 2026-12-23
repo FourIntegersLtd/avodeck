@@ -72,3 +72,11 @@ test.each([
   expect(within(list).getByRole("listitem")).toHaveTextContent(words);
   expect(list).not.toHaveTextContent("Something changed");
 });
+
+test("a message about a case the person can no longer see never leaves a gap for its name", async () => {
+  registerMessages({ "notifications.kind.zz.moved": "{{case}} has a new owner.", "notifications.kind.zz.moved.no_case": "One of your cases has a new owner." });
+  signedIn({ messages: messages({ items: [message({ id: FIRST, kind: "zz.moved", case_label: null })], unread_count: 1 }) });
+  renderAt("/messages");
+  const list = await screen.findByRole("list", { name: "Messages" });
+  expect(within(list).getByRole("listitem")).toHaveTextContent("One of your cases has a new owner.");
+});
