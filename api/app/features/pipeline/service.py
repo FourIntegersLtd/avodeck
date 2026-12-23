@@ -1920,6 +1920,7 @@ async def retry_unread_pages(ctx: JobContext) -> None:
     await ctx.progress(40, step="sort")
     await _sort(ctx, services)
     await ctx.progress(100, step="sort")
+    await focus_job.queue_scoring(ctx)  # the entries it added have no pile yet
 
 
 async def extract_entries(ctx: JobContext) -> None:
