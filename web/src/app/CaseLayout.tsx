@@ -108,6 +108,7 @@ export function CaseLayout() {
         }
         subtitle={caseSubtitle(item, pack)}
         progress={pills}
+        screenWords={{ expert_meeting: String((pack.vocabulary as Record<string, unknown>).expert_meeting ?? "") }}
         person={person}
         actions={actions}
       />

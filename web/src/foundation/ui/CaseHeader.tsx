@@ -24,6 +24,8 @@ export interface CaseHeaderProps {
   served?: boolean;
   /** Screen keys with nothing to show for this case: no tab, and no step pill leads to them. */
   hidden?: string[];
+  /** Screen names the case's pack words itself (`vocabulary`), by screen key. */
+  screenWords?: Record<string, string>;
   /** The signed-in person's name, for the initials. */
   person?: string | null;
   /** Actions capabilities registered for this case (foundation/lib/slots), already filtered. */
@@ -101,9 +103,10 @@ export function stepScreens(
   return found;
 }
 
-/** A screen's name in the row: a slice or the language file may name it, otherwise the key in plain form. */
-export function screenLabel(key: string): string {
-  return t(`screens.${key}`, {}, humanise(key));
+/** A screen's name in the row: the pack's word, else a slice's or the language file's, else the key in plain form. */
+export function screenLabel(key: string, words: Record<string, string> = {}): string {
+  const word = words[key];
+  return word ? word.charAt(0).toUpperCase() + word.slice(1) : t(`screens.${key}`, {}, humanise(key));
 }
 
 export function CaseHeader({
@@ -120,6 +123,7 @@ export function CaseHeader({
   actions,
   served,
   hidden = [],
+  screenWords,
 }: CaseHeaderProps) {
   const currentIndex = steps.findIndex((s) => s.key === current);
   const pills =
@@ -197,9 +201,9 @@ export function CaseHeader({
               <Link
                 to={x.to}
                 aria-current={x.key === screen ? "page" : undefined}
-                aria-label={t("ui.case_header.screen_link", { screen: screenLabel(x.key) })}
+                aria-label={t("ui.case_header.screen_link", { screen: screenLabel(x.key, screenWords) })}
               >
-                {screenLabel(x.key)}
+                {screenLabel(x.key, screenWords)}
               </Link>
             </li>
           ))}
