@@ -45,6 +45,7 @@ from app.features.after_serving.common import (
     not_found,
     paragraphs,
     report_file,
+    require_served,
     seal,
     served_version,
     unseal,
@@ -183,9 +184,7 @@ async def change_out(conn: Any, crypto: Any, case_id: uuid.UUID, row: dict[str, 
 
 
 async def _served_or_conflict(conn: Any, case_id: uuid.UUID) -> uuid.UUID:
-    served = await served_version(conn, case_id)
-    if served is None:
-        raise conflict("not_served", "The report has not been served yet.")
+    served = await require_served(conn, case_id)
     return served
 
 

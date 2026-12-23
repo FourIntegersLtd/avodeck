@@ -145,6 +145,20 @@ def report_file(case_id: uuid.UUID, version_id: uuid.UUID, name: str) -> str:
 # --- the served report ----------------------------------------------------------------------------------
 
 
+async def require_served(conn: Any, case_id: uuid.UUID) -> uuid.UUID:
+    """The served report, or 409: what comes after serving is not open before it (N-046)."""
+    served = await served_version(conn, case_id)
+    if served is None:
+        raise conflict("not_served", "The report has not been served yet.")
+    return served
+
+
+async def take_report_turn(conn: Any, case_id: uuid.UUID) -> None:
+    """Hold this case's report build turn to the end of the transaction, so that the report rows written here and
+    slice F's builds each get their own version number. The key must stay the one in slice F's `build`."""
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report_build:{case_id}",))
+
+
 async def served_version(conn: Any, case_id: uuid.UUID) -> uuid.UUID | None:
     """The served report itself (not answers or a supplementary report), latest first."""
     cur = await conn.execute(

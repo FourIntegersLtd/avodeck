@@ -48,6 +48,7 @@ from app.features.after_serving.common import (
     report_file,
     seal,
     served_version,
+    take_report_turn,
     unseal,
 )
 from app.features.after_serving.services import current
@@ -557,6 +558,7 @@ async def build_supplementary(ctx: JobContext) -> None:
     pack = await _pack(ctx)
     storage, crypto = current().files()
     async with ctx.transaction() as conn:
+        await take_report_turn(conn, ctx.case_id)
         served = await served_version(conn, ctx.case_id)
         if served is None:
             return

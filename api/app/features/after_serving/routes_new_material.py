@@ -36,6 +36,7 @@ from app.features.after_serving.common import (
     page_words,
     paragraphs,
     person_id,
+    require_served,
     served_version,
     unseal,
 )
@@ -114,6 +115,7 @@ async def new_since_served(case_id: uuid.UUID, access: View, conn: DbConn, reads
 
 @router.post("/cases/{case_id}/new-since-served/check", status_code=202, response_model=Queued)
 async def check_new_pages(case_id: uuid.UUID, access: Upload, conn: DbConn) -> Queued:
+    await require_served(conn, case_id)
     return Queued(job_id=await registry.enqueue(conn, case_id, "find_may_matter"))
 
 
@@ -195,6 +197,7 @@ class OpposingClaimChange(BaseModel):
 async def register_opposing_report(
     case_id: uuid.UUID, body: NewOpposingReport, access: Upload, conn: DbConn
 ) -> OpposingQueued:
+    await require_served(conn, case_id)
     if (
         await fetch_one(
             conn,

@@ -46,8 +46,10 @@ from app.features.after_serving.common import (
     invalid,
     not_found,
     report_file,
+    require_served,
     seal,
     served_version,
+    take_report_turn,
     unseal,
 )
 from app.features.after_serving.router import router
@@ -179,6 +181,7 @@ async def _round(conn: Any, case_id: uuid.UUID, round_id: uuid.UUID) -> dict[str
 async def open_round(
     case_id: uuid.UUID, body: NewRound, access: Upload, conn: DbConn, pack: Pack, response: Response
 ) -> RoundOut:
+    await require_served(conn, case_id)
     if (
         await fetch_one(
             conn,
@@ -416,6 +419,7 @@ def _with_references(text: str, refs: list[dict[str, Any]], pages: dict[uuid.UUI
 
 
 async def next_version_no(conn: Any, case_id: uuid.UUID) -> int:
+    await take_report_turn(conn, case_id)
     cur = await conn.execute(
         "select coalesce(max(version_no), 0) + 1 from app.report_versions where case_id = %s", (case_id,)
     )
@@ -502,9 +506,7 @@ async def sign_answers(
     )
     if not rows or any(r["answer_text"] is None for r in rows):
         raise conflict("answers_missing", "Answer every question before signing.")
-    served = await served_version(conn, case_id)
-    if served is None:
-        raise conflict("not_served", "The report has not been served yet.")
+    served = await require_served(conn, case_id)
     if not await signing.citations_stand(conn, case_id, reads, [r["citation_refs"] for r in rows]):
         raise conflict("citation_problems", "A cited fact has changed since you wrote the answer.")
     lang = pack.language
