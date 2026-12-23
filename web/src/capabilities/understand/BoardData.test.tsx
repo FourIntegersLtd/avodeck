@@ -31,7 +31,7 @@ describe("S11 lanes", () => {
         ],
       }),
     );
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const first = await screen.findByRole("region", { name: "Lane one words" });
     expect(within(first).getByText("2 zz tests")).toBeInTheDocument();
     expect(within(first).queryByText("2 entries in this period")).not.toBeInTheDocument();
@@ -44,7 +44,7 @@ describe("S11 lanes", () => {
   test("an icon name this screen has no drawing for falls back to the first letter", async () => {
     inCase("fixture");
     serveTimeline(timeline({ lanes: [{ key: "lane_one", label: "Zed words", events: [event()], icon: "no_such_drawing", subtitle: "1 zz" }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Zed words" });
     expect(within(lane).getByTestId("lane-icon")).toHaveTextContent("Z");
   });
@@ -52,7 +52,7 @@ describe("S11 lanes", () => {
   test("choosing a question shows a 'Question N only' chip, and clearing it asks for every question", async () => {
     inCase("launch");
     const seen = serveTimeline();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /^Question:/ }));
     const pills = screen.getByRole("menu", { name: "Linked to" });
     expect(screen.queryByText("Question 2 only")).not.toBeInTheDocument();

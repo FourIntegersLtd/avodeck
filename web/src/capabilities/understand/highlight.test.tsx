@@ -25,7 +25,7 @@ describe("question highlight", () => {
   test("hovering a card's Q2 chip lights Q2's cards, fades the others, and moving away clears it", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const { result, consult } = await cards();
     const chip = within(result).getByText("Q2");
     fireEvent.mouseEnter(chip);
@@ -40,7 +40,7 @@ describe("question highlight", () => {
   test("a chip on a card is not a tab stop of its own", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const { result } = await cards();
     expect(within(result).queryByRole("button", { name: /Q2/ })).toBeNull();
   });
@@ -48,7 +48,7 @@ describe("question highlight", () => {
   test("in the side panel the question chip is a toggle that lights and clears, and says so aloud", async () => {
     inCase("launch");
     serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const { result, consult } = await cards();
     await user.click(result);
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
@@ -68,7 +68,7 @@ describe("question highlight", () => {
   test("closing the panel clears the highlight", async () => {
     inCase("launch");
     serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const { result, consult } = await cards();
     await user.click(result);
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
@@ -82,7 +82,7 @@ describe("question highlight", () => {
   test("Escape with no panel open clears the highlight", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const { result } = await cards();
     fireEvent.mouseEnter(within(result).getByText("Q2"));
     expect(result).toHaveAttribute("data-highlight", "on");
@@ -93,7 +93,7 @@ describe("question highlight", () => {
   test("passes axe with a highlight on", async () => {
     inCase("launch");
     serve();
-    const { container } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const { result } = await cards();
     fireEvent.mouseEnter(within(result).getByText("Q2"));
     expect(await axeViolations(container)).toEqual([]);

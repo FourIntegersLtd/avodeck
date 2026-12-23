@@ -31,7 +31,7 @@ describe("timeline board on a phone", () => {
       http.get("/v1/cases/:caseId/timeline", () => json(timeline())),
       http.get("/v1/cases/:caseId/timeline/overview", () => json({ months: [], lanes: [] })),
     );
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const board = await screen.findByTestId("timeline-board");
     const scroller = within(board).getByTestId("timeline-scroll");
     expect(board.contains(scroller)).toBe(true);

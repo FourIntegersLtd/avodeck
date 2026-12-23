@@ -33,15 +33,16 @@ function serve(body = timeline()) {
 }
 
 /** The board's own requests carry the window; the ribbon's ask for the whole record. */
+const openMore = async () => fireEvent.click(await screen.findByRole("button", { name: "More" }));
 const boardCalls = (seen: URL[]) => seen.filter((u) => u.searchParams.has("from") || u.searchParams.has("status") || u.searchParams.has("only") || u.searchParams.has("question_id"));
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
-  test("the board is the first view, shows the lanes in the API's order and words, and passes axe", async () => {
+  test("the chart shows the lanes in the API's order and words, and passes axe", async () => {
     inCase(run);
     serve();
-    const { container } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     expect(await screen.findByRole("heading", { level: 2, name: "The timeline" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Board" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "See it as a list" })).toBeInTheDocument();
     await screen.findByTestId("timeline-board");
     const lanes = await screen.findAllByRole("region", { name: /^Lane / });
     expect(lanes.map((l) => within(l).getByRole("heading").textContent)).toEqual(["Lane one words", "Lane two words"]);
@@ -52,7 +53,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("the side panel passes axe", async () => {
     inCase(run);
     serve();
-    const { container, user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { container, user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     await screen.findByRole("complementary", { name: "The entry you opened" });
     expect(await axeViolations(container)).toEqual([]);
@@ -63,7 +64,7 @@ describe("the board", () => {
   test("each entry is a card with its date, words, status and question chips", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const second = await screen.findByRole("region", { name: "Lane two words" });
     const card = within(second).getByRole("button", { name: /Result · 19 February 2024/ });
     expect(card).toHaveAttribute("data-state", "look");
@@ -79,7 +80,7 @@ describe("the board", () => {
     inCase("launch");
     const sameDay = Array.from({ length: 5 }, (_, i) => event({ fact_id: `a1111111-1111-4111-8111-11111111110${i}`, kind: "result", event_date: "2024-05-10", summary: `Result ${i}` }));
     serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", events: sameDay, colour: "#2a6f97" }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     const cards = within(lane).getAllByRole("button", { name: /10 May 2024/ });
     expect(cards).toHaveLength(1);
@@ -91,7 +92,7 @@ describe("the board", () => {
     inCase("launch");
     const busy = Array.from({ length: 40 }, (_, i) => event({ fact_id: `a1111111-1111-4111-8111-1111111111${String(i).padStart(2, "0")}`, event_date: `2024-05-${String((i % 28) + 1).padStart(2, "0")}`, available_at: null, summary: `Entry ${i}` }));
     serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", events: busy, colour: "#2a6f97" }] }));
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     const more = within(lane).getAllByRole("button", { name: /^\d+ more entries/ });
     expect(more.length).toBeGreaterThan(0);
@@ -104,7 +105,7 @@ describe("the board", () => {
   test("lanes with nothing in the dates collapse into one line that names them", async () => {
     inCase("launch");
     serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", events: [event()], colour: "#2a6f97" }, { key: "lane_two", label: "Lane two words", events: [] }, { key: "lane_three", label: "Lane three words", events: [] }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByRole("region", { name: "Lane one words" });
     expect(screen.queryByRole("region", { name: "Lane two words" })).not.toBeInTheDocument();
     expect(screen.getByText("Nothing in these dates: Lane two words · Lane three words")).toBeInTheDocument();
@@ -113,14 +114,14 @@ describe("the board", () => {
   test("a thing to look at shows how long until the next entry", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     expect(await screen.findByText("86 days. Nothing in the record shows what followed.")).toBeInTheDocument();
   });
 
   test("names the stretch shown and how detailed the view is", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const board = await screen.findByTestId("timeline-board");
     expect(board).toHaveAttribute("data-level", "months");
     const axis = within(board).getByRole("list", { name: "Months" });
@@ -131,7 +132,7 @@ describe("the board", () => {
   test("each line has an icon in its colour, and the legends use the pack's names", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const first = await screen.findByRole("region", { name: "Lane one words" });
     expect(within(first).getByTestId("lane-icon")).toHaveStyle({ background: "#2a6f97" });
     expect(within(first).getByTestId("lane-icon")).toHaveTextContent("L");
@@ -149,7 +150,7 @@ describe("the board", () => {
       { key: "lane_one", label: "Zed words", events: [event({ fact_id: "r1", event_date: "2024-02-01" })], colour: "#2a6f97", icon: "flask" },
       { key: "lane_two", label: "Yak words", events: [event({ fact_id: "y1", event_date: "2024-03-01" })], colour: "#2a6f97", icon: null },
     ] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const icons = await screen.findAllByTestId("lane-icon");
     expect(icons[0]!.querySelector("svg")).not.toBeNull();
     expect(icons[1]!.querySelector("svg")).toBeNull();
@@ -159,7 +160,7 @@ describe("the board", () => {
   test("entries with no place on any line are listed apart", async () => {
     inCase("launch");
     serve(timeline({ unplaced: [event({ kind: "letter", event_date: null, available_at: null, page_no: 301 })] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const apart = await screen.findByRole("region", { name: "Not on a line yet" });
     expect(within(apart).getByText("p.301")).toBeInTheDocument();
   });
@@ -170,7 +171,7 @@ describe("the board", () => {
       event({ fact_id: FACT_1, date_basis: "printed_century" }),
       event({ fact_id: FACT_2, date_basis: "line_above", event_date: "2024-06-15", available_at: "2024-06-15" }),
     ] }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByRole("region", { name: "Lane one words" });
     expect(screen.getAllByText("Year worked out from the two-digit year on the page, please check").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Date taken from the line above, please check").length).toBeGreaterThan(0);
@@ -179,7 +180,7 @@ describe("the board", () => {
   test("the date mark is an icon with the full sentence as its name, not words on the card", async () => {
     inCase("launch");
     serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [event({ fact_id: FACT_1, date_basis: "printed_century" })] }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     const card = lane.querySelector<HTMLElement>(".av-story-card")!;
     const mark = card.querySelector(".av-story-card__check")!;
@@ -192,7 +193,7 @@ describe("the board", () => {
   test("every card has a fixed height inside its row, and the legend explains the date mark", async () => {
     inCase("launch");
     serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [event({ fact_id: FACT_1, date_basis: "line_above" })] }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     expect(lane.querySelector<HTMLElement>(".av-story-card")!.style.height).toBe(`${ROW - 6}px`);
     const dots = screen.getByRole("list", { name: "What the dots mean" });
@@ -202,7 +203,7 @@ describe("the board", () => {
   test("entries with a printed date show no mark", async () => {
     inCase("launch");
     serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [event({ date_basis: "printed" })] }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByRole("region", { name: "Lane one words" });
     expect(screen.queryByText(/please check$/)).toBeNull();
   });
@@ -216,7 +217,7 @@ describe("the board", () => {
       event({ fact_id: ids[2]!, event_date: null, available_at: null, page_no: 5, first_word_n: 2, summary: "S-two" }),
       event({ fact_id: ids[3]!, event_date: null, available_at: null, page_no: 3, first_word_n: 50, summary: "S-early" }),
     ] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const apart = await screen.findByRole("region", { name: "Not on a line yet" });
     const order = within(apart).getAllByRole("button").map((b) => b.textContent);
     expect(order).toEqual(["S-early", "S-two", "S-nine", "S-null"]);
@@ -225,11 +226,11 @@ describe("the board", () => {
   test("ends with the way on to the things we found, and not when there are none", async () => {
     inCase("launch");
     serve();
-    const first = renderAt(`/cases/${CASE_A}/timeline`);
+    const first = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     expect(await screen.findByRole("link", { name: "Look at the 1 thing we found" })).toHaveAttribute("href", `/cases/${CASE_A}/things-to-look-at`);
     first.unmount();
     serve(timeline({ counts: { checked: 2, please_check: 1, things_to_look: 0, not_linked: 1, undated: 0, total: 3 } }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByRole("region", { name: "Lane one words" });
     expect(screen.queryByRole("link", { name: /we found/ })).not.toBeInTheDocument();
   });
@@ -241,7 +242,7 @@ describe("the board", () => {
       unplaced: [],
       counts: { checked: 1, please_check: 0, things_to_look: 0, not_linked: 1, undated: 1, total: 1 },
     }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const banner = await screen.findByTestId("timeline-undated-banner");
     expect(banner).toHaveTextContent(/no confirmed date yet/);
     expect(within(banner).getByRole("link", { name: "Go to Read" }).getAttribute("href")).toContain(`/cases/${CASE_A}`);
@@ -252,7 +253,7 @@ describe("the side panel", () => {
   test("opening a card shows the entry, its page and the ways on, and puts it in the address", async () => {
     inCase("launch");
     serve();
-    const { user, router } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user, router } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Result · 19 February 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
     expect(within(panel).getByRole("heading", { name: "Result · 19 February 2024" })).toBeInTheDocument();
@@ -267,7 +268,7 @@ describe("the side panel", () => {
   test("steps to the later and earlier entry across lanes", async () => {
     inCase("launch");
     serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Result · 19 February 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
     await user.click(within(panel).getByRole("button", { name: "Later entry" }));
@@ -280,7 +281,7 @@ describe("the side panel", () => {
   test("Escape closes it and puts focus back on the card", async () => {
     inCase("launch");
     serve();
-    const { user, router } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user, router } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const card = await screen.findByRole("button", { name: /Consultation · 15 May 2024/ });
     await user.click(card);
     await screen.findByRole("complementary", { name: "The entry you opened" });
@@ -293,7 +294,7 @@ describe("the side panel", () => {
   test("Escape that a dialog or menu already handled does not close the panel", async () => {
     inCase("launch");
     serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     await screen.findByRole("complementary", { name: "The entry you opened" });
     const handled = (e: KeyboardEvent) => e.preventDefault();
@@ -306,7 +307,7 @@ describe("the side panel", () => {
   test("an address with an entry opens it straight away", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline?entry=${FACT_1}`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart&entry=${FACT_1}`);
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
     expect(within(panel).getByRole("heading", { name: "Consultation · 15 May 2024" })).toBeInTheDocument();
   });
@@ -315,7 +316,7 @@ describe("the side panel", () => {
     inCase("launch");
     const undatedId = "00000000-0000-4000-8000-000000000099";
     serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", events: [] }], unplaced: [event({ fact_id: undatedId, event_date: null, available_at: null, page_no: 301 })] }));
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const apart = await screen.findByRole("region", { name: "Not on a line yet" });
     await user.click(within(apart).getByRole("button", { name: /Consultation · No date/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
@@ -328,7 +329,8 @@ describe("the ribbon and the window", () => {
   test("the instruction period is the first window, sent as from and to", async () => {
     inCase("launch");
     const seen = serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+    await openMore();
     await screen.findByTestId("timeline-ribbon");
     await waitFor(() => {
       const last = boardCalls(seen).at(-1)!;
@@ -341,7 +343,8 @@ describe("the ribbon and the window", () => {
   test("the ribbon asks for the whole record, whatever the window", async () => {
     inCase("launch");
     const seen = serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+    await openMore();
     await screen.findByTestId("timeline-ribbon");
     await waitFor(() => expect(seenOverviews.length).toBeGreaterThan(0));
     expect(seenOverviews.some((u) => !u.searchParams.has("from") && !u.searchParams.has("to"))).toBe(true);
@@ -355,7 +358,8 @@ describe("the ribbon and the window", () => {
   test("the window's two ends are sliders that read their dates and move a month with the arrow keys", async () => {
     inCase("launch");
     const seen = serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+    await openMore();
     const start = await screen.findByRole("slider", { name: "Start of the window" });
     const end = screen.getByRole("slider", { name: "End of the window" });
     await waitFor(() => expect(start).toHaveAttribute("aria-valuetext", "1 February 2024"));
@@ -370,7 +374,8 @@ describe("the ribbon and the window", () => {
   test("Whole record clears the window, and Choose dates offers the two date fields", async () => {
     inCase("launch");
     const seen = serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+    await openMore();
     await screen.findByTestId("timeline-ribbon");
     await user.click(screen.getByRole("button", { name: "Whole record" }));
     await waitFor(() => {
@@ -390,7 +395,7 @@ describe("filters", () => {
   test("the Show menu carries the counts for the dates in view and sends the choice", async () => {
     inCase("launch");
     const seen = serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /^Show:/ }));
     const menu = screen.getByRole("menu", { name: "Show" });
     expect(within(menu).getByRole("menuitemcheckbox", { name: "Everything" })).toHaveAttribute("aria-checked", "true");
@@ -409,7 +414,7 @@ describe("filters", () => {
   test("a status with nothing in the dates is left out of the Show menu", async () => {
     inCase("launch");
     serve(timeline({ status_options: ["verified", "not_linked"], counts: { checked: 2, please_check: 0, things_to_look: 0, not_linked: 1, undated: 0, total: 2 } }));
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /^Show:/ }));
     const menu = screen.getByRole("menu", { name: "Show" });
     expect(within(menu).getByRole("menuitemcheckbox", { name: "Checked by you 2" })).toBeInTheDocument();
@@ -420,7 +425,7 @@ describe("filters", () => {
   test("the Question menu sends the question", async () => {
     inCase("launch");
     const seen = serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /^Question:/ }));
     const menu = screen.getByRole("menu", { name: "Linked to" });
     expect(within(menu).getByRole("menuitemcheckbox", { name: "Any question" })).toHaveAttribute("aria-checked", "true");
@@ -431,7 +436,8 @@ describe("filters", () => {
   test.each<PackRun>(["launch", "fixture"])("the day switch is named in the %s pack's words and opens the day field", async (run) => {
     inCase(run);
     const seen = serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+    await openMore();
     const toggle = await screen.findByRole("button", { name: "Seen on the day on…" });
     expect(screen.queryByLabelText("Seen on the day on")).not.toBeInTheDocument();
     await user.click(toggle);
@@ -448,7 +454,6 @@ describe("the list", () => {
     inCase("launch");
     serve();
     const { user } = renderAt(`/cases/${CASE_A}/timeline`);
-    await user.click(await screen.findByRole("button", { name: "List" }));
     const list = await screen.findByTestId("timeline-chronology");
     expect(within(list).getAllByRole("heading").map((h) => h.textContent)).toEqual(["February 2024", "May 2024"]);
     const rows = within(list).getAllByRole("button");
@@ -461,8 +466,7 @@ describe("the list", () => {
   test("the list passes axe", async () => {
     inCase("fixture");
     serve();
-    const { container, user } = renderAt(`/cases/${CASE_A}/timeline`);
-    await user.click(await screen.findByRole("button", { name: "List" }));
+    const { container } = renderAt(`/cases/${CASE_A}/timeline`);
     await screen.findByTestId("timeline-chronology");
     expect(await axeViolations(container)).toEqual([]);
   });
@@ -501,12 +505,12 @@ test("1,500 events draw in under one second, with a bounded number of cards and 
 });
 
 describe("the calm layout", () => {
-  test("the day button and the empty panel are on the screen from the start", async () => {
+  test("the More button and the empty panel are on the screen from the start", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByTestId("timeline-board");
-    expect(screen.getByRole("button", { name: "Seen on the day on…" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
     const empty = screen.getByRole("complementary", { name: "Selected entry" });
     expect(within(empty).getByRole("heading", { name: "Choose an entry" })).toBeInTheDocument();
   });
@@ -521,8 +525,7 @@ describe("the calm layout", () => {
   test("the key and the count stay under the list view too", async () => {
     inCase("launch");
     serve();
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
-    await user.click(await screen.findByRole("button", { name: "List" }));
+    renderAt(`/cases/${CASE_A}/timeline`);
     await screen.findByTestId("timeline-chronology");
     expect(screen.getByText(/^Showing 2 of 2 entries in these dates/)).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "What the dots mean" })).toBeInTheDocument();
@@ -531,7 +534,7 @@ describe("the calm layout", () => {
   test("the key to the colours and marks starts folded away", async () => {
     inCase("launch");
     serve();
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const dots = await screen.findByRole("list", { name: "What the dots mean" });
     const fold = dots.closest("details")!;
     expect(fold).not.toHaveAttribute("open");
@@ -542,7 +545,7 @@ describe("the calm layout", () => {
   test("kinds of record show the pack's words, never a raw key", async () => {
     inCase("launch");
     serve(timeline({ sources: [{ key: "out_of_hours", label: "out_of_hours", colour: "#2a6f97" }, { key: "witness_statement", label: "witness_statement", colour: "#b5651d" }, { key: "hospital", label: "Hospital notes", colour: null }] }));
-    renderAt(`/cases/${CASE_A}/timeline`);
+    renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const kinds = await screen.findByRole("list", { name: "Kinds of record" });
     expect(within(kinds).getByText("Out of hours")).toBeInTheDocument();
     expect(within(kinds).getByText("Witness statement")).toBeInTheDocument();
@@ -553,7 +556,7 @@ describe("the calm layout", () => {
   test("the panel shows the words from the page in a quote, a date warning, the page, and one main button", async () => {
     inCase("launch");
     serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", colour: "#2a6f97", events: [event({ date_basis: "printed_century", summary: "tired, TFT requested" })] }] }));
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
     expect(panel.querySelector("blockquote")).toHaveTextContent("tired, TFT requested");
@@ -567,7 +570,7 @@ describe("the calm layout", () => {
   test("the panel says when the day it arrived rests only on the software's page label", async () => {
     inCase("launch");
     serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", colour: "#2a6f97", events: [event({ availability_basis: "software_label" })] }] }));
-    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
     expect(within(panel).getByText("Placed by the kind of page we took it for, not confirmed. Please check the page.")).toBeInTheDocument();
@@ -578,9 +581,76 @@ test("a date before birth or after today is listed under Dates we weren't sure o
   inCase("launch");
   const misread = event({ fact_id: "f5555555-5555-4555-8555-555555555555", kind: "letter", page_no: 7, event_date: "1186-03-04", available_at: null, summary: "misread entry" });
   serve({ ...timeline(), doubtful: [misread] } as ReturnType<typeof timeline>);
-  const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+  const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
   const section = await screen.findByRole("region", { name: "Dates we weren't sure of" });
   expect(within(section).getByText("p.7")).toBeInTheDocument();
   await user.click(within(section).getByRole("button", { name: /Letter · 4 March 1186/ }));
   expect(await screen.findByRole("complementary", { name: "The entry you opened" })).toBeInTheDocument();
+});
+
+describe("the first screen", () => {
+  test("the list is shown first, with one control to see it as a chart and back (U-075)", async () => {
+    inCase("launch");
+    serve();
+    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    await screen.findByTestId("timeline-chronology");
+    expect(screen.queryByTestId("timeline-board")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "See it as a chart" }));
+    await screen.findByTestId("timeline-board");
+    await user.click(screen.getByRole("button", { name: "See it as a list" }));
+    await screen.findByTestId("timeline-chronology");
+  });
+
+  test("the time window, the ribbon and the day wait behind one More control (U-038)", async () => {
+    inCase("launch");
+    serve();
+    const { user, container } = renderAt(`/cases/${CASE_A}/timeline`);
+    await screen.findByTestId("timeline-chronology");
+    expect(screen.getByRole("button", { name: /^Show:/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Question:/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Whole record" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("timeline-ribbon")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Seen on the day/ })).not.toBeInTheDocument();
+    const more = screen.getByRole("button", { name: "More" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Whole record" })).toBeInTheDocument();
+    expect(await screen.findByTestId("timeline-ribbon")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Seen on the day on…" })).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("the day control never reads 'on on' while the words are still loading (U-075)", async () => {
+    inCase("launch");
+    serve();
+    server.use(http.get("/v1/cases/:caseId/timeline", () => new Promise<never>(() => undefined)));
+    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    expect(screen.getByRole("button", { name: "The record on a chosen day…" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bon on\b/);
+  });
+
+  test("the same test repeated on one day is one row in the list, and opens every one (U-075)", async () => {
+    inCase("launch");
+    const twice = [1, 2].map((n) =>
+      event({ fact_id: `e${n}111111-1111-4111-8111-111111111111`, kind: "result", page_no: 40 + n, event_date: "2024-03-02", series_key: "results:1", summary: `Hb ${n}` }),
+    );
+    const bar = { key: "results:1", label: "Haemoglobin", first: "2024-03-02", last: "2024-03-02", count: 2, fact_ids: twice.map((e) => e.fact_id) };
+    serve(
+      timeline({
+        lanes: [{ key: "lane_0", label: "Lane one words", events: twice, series: [bar] }],
+        unplaced: [],
+        chronology: twice.map((e) => ({ fact_id: e.fact_id, lane_key: "lane_0", lane_label: "Lane one words" })),
+      }),
+    );
+    const { user } = renderAt(`/cases/${CASE_A}/timeline`);
+    const list = await screen.findByTestId("timeline-chronology");
+    const rows = within(list).getAllByRole("button");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveAccessibleName(/Haemoglobin · 2 entries · 2 March 2024/);
+    await user.click(rows[0]!);
+    const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
+    expect(within(panel).getByRole("button", { name: /^Open .*Hb 2/ })).toBeInTheDocument();
+  });
 });
