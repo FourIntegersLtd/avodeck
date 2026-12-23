@@ -289,6 +289,7 @@ function Editor({
     setChecks(o.checks ?? []);
     setNotRun(o.not_run ?? []);
     setChangedRefs(o.changed_citations ?? []);
+    chosen.refresh();
   };
 
   const lintAgain = async () => {
@@ -825,7 +826,10 @@ function Editor({
                 <ChoicePills
                   label={w("opinion.view")}
                   value={fields.view}
-                  onChange={(view) => edit({ view })}
+                  onChange={(view) => {
+                    edit({ view });
+                    void save();
+                  }}
                   options={space.views.map((v) => ({ value: v.code, label: v.label }))}
                 />
               </section>
@@ -908,6 +912,7 @@ function Editor({
           </section>
 
           <div className="av-write-footer av-write-footer--between">
+            <p className="av-muted">{w(space.views.length > 0 ? "opinion.rule_view" : "opinion.rule_words")}</p>
             <p role="status" className="av-muted">
               <span>{status === "saving"
                 ? w("opinion.saving")
@@ -923,7 +928,7 @@ function Editor({
                   {" · "}
                   <span>
                     {w("opinion.answered", {
-                      answered: chosen.progress.answered + (opinionId && !space.opinion ? 1 : 0),
+                      answered: chosen.progress.answered,
                       total: chosen.progress.total,
                     })}
                   </span>

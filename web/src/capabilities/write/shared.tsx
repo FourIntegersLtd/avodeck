@@ -18,6 +18,8 @@ export interface Chosen {
   next: Answerable | undefined;
   /** Where the expert has got to; null while loading or if it could not be read (the screens work without it). */
   progress: Schemas["WriteProgress"] | null;
+  /** Asks the server again, after a change that can move it. */
+  refresh: () => void;
 }
 
 /** Loads the answerable questions and hands the chosen one to `children`; shows why when there is none. */
@@ -42,7 +44,7 @@ export function WithQuestion({ caseId, children }: { caseId: string; children: (
       </div>
     );
   }
-  return <>{children({ all, current, next: all[index + 1], progress: progress.data ?? null })}</>;
+  return <>{children({ all, current, next: all[index + 1], progress: progress.data ?? null, refresh: progress.reload })}</>;
 }
 
 export function QuestionTabs({ caseId, chosen, screen }: { caseId: string; chosen: Chosen; screen: "points" | "opinion" }) {

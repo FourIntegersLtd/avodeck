@@ -6,9 +6,8 @@ from typing import Any
 
 import pytest
 
+from app.features.write.answering import is_answered, views_for
 from app.features.write.answering import test_for as legal_test_for
-from app.features.write.answering import views_for
-from app.features.write.answering import is_answered
 
 VIEWS = [{"code": "yes", "label": "Yes"}, {"code": "no", "label": "No"}]
 TEXT = "## First test\n\nWords of the first.\n\n## Second test\n\nWords of the second.\n"

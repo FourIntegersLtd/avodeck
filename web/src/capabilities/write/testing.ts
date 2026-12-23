@@ -112,8 +112,8 @@ export function progress(over: Partial<Schemas["WriteProgress"]> = {}): Schemas[
     answered: 1,
     total: 2,
     questions: [
-      { question_id: Q1, number: 1, short_title: "February bloods", points_done: true, has_opinion: true },
-      { question_id: Q2, number: 2, short_title: "15 May visit", points_done: false, has_opinion: false },
+      { question_id: Q1, number: 1, short_title: "February bloods", points_done: true, has_opinion: true, answered: true },
+      { question_id: Q2, number: 2, short_title: "15 May visit", points_done: false, has_opinion: false, answered: false },
     ],
     ...over,
   };

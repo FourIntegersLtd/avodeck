@@ -4266,7 +4266,7 @@ export interface paths {
         };
         /**
          * Write Progress
-         * @description Per answerable question: are its points settled, and is there an opinion; plus the answered count.
+         * @description Per answerable question: are its points settled, is there an opinion, is it answered; and the count.
          */
         get: operations["write_progress_v1_cases__case_id__write_progress_get"];
         put?: never;
@@ -11772,6 +11772,8 @@ export interface components {
         };
         /** QuestionProgress */
         QuestionProgress: {
+            /** Answered */
+            answered: boolean;
             /** Has Opinion */
             has_opinion: boolean;
             /** Number */

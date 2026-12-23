@@ -104,7 +104,7 @@ class OpinionVersions(BaseModel):
     versions: list[OpinionVersion]
 
 
-async def _decrypt(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, blob: Any) -> str:
+async def decrypt_body(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, blob: Any) -> str:
     return (await crypto.decrypt(conn, case_id, bytes(blob), purpose=BODY)).decode()
 
 
@@ -122,7 +122,7 @@ async def opinion_out(
     out = OpinionOut(
         **{
             **row,
-            "body": await _decrypt(conn, crypto, case_id, row["body"]),
+            "body": await decrypt_body(conn, crypto, case_id, row["body"]),
             "test_text": await _test_text(conn, crypto, case_id, row["test_text"]),
         }
     )
@@ -341,7 +341,7 @@ async def opinion_versions(
                         "saved_by",
                     )
                 },
-                body=await _decrypt(conn, crypto, case_id, r["body"]),
+                body=await decrypt_body(conn, crypto, case_id, r["body"]),
                 test_text=await _test_text(conn, crypto, case_id, r["test_text"]),
                 saved_at=r["created_at"],
             )
@@ -374,7 +374,7 @@ async def restore_version(
     if old is None:
         raise not_found()
     restoring = OpinionIn(
-        body=await _decrypt(conn, crypto, case_id, old["body"]),
+        body=await decrypt_body(conn, crypto, case_id, old["body"]),
         citation_refs=old["citation_refs"],
         clip_refs=old["clip_refs"],
         view=old["view"],

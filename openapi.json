@@ -16315,6 +16315,10 @@
       },
       "QuestionProgress": {
         "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
           "has_opinion": {
             "title": "Has Opinion",
             "type": "boolean"
@@ -16342,7 +16346,8 @@
           "number",
           "short_title",
           "points_done",
-          "has_opinion"
+          "has_opinion",
+          "answered"
         ],
         "title": "QuestionProgress",
         "type": "object"
@@ -42364,7 +42369,7 @@
     },
     "/v1/cases/{case_id}/write-progress": {
       "get": {
-        "description": "Per answerable question: are its points settled, and is there an opinion; plus the answered count.",
+        "description": "Per answerable question: are its points settled, is there an opinion, is it answered; and the count.",
         "operationId": "write_progress_v1_cases__case_id__write_progress_get",
         "parameters": [
           {

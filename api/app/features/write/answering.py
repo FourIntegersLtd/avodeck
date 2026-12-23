@@ -13,6 +13,7 @@ from typing import Any
 
 from app.core.http import DbConn
 from app.core.packs import MergedPack
+from app.features.write.lint_regex import without_clip_lines
 
 
 def views_for(pack: MergedPack, kind: str, *, outside: bool) -> list[dict[str, str]]:
@@ -37,6 +38,11 @@ def test_for(pack: MergedPack, kind: str, *, outside: bool) -> str:
         if section.removeprefix("## ").split("\n", 1)[0].strip() == heading:
             return "## " + section.removeprefix("## ").strip()
     return ""
+
+
+def is_answered(body: str, view: str | None, views: list[dict[str, str]]) -> bool:
+    """The one rule for "answered": words written and, where views are offered for the question, one chosen."""
+    return bool(without_clip_lines(body).strip()) and (not views or view in {v["code"] for v in views})
 
 
 def _entry(types: list[dict[str, Any]], kind: str) -> dict[str, Any]:

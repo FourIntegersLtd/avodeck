@@ -151,6 +151,8 @@ const WORDS = {
   "opinion.stale_saved": "Keep the saved version",
   "opinion.next": "Next question",
   "opinion.answered": "{{answered}} of {{total}} questions answered",
+  "opinion.rule_view": "A question is answered once you have written your words and chosen your view.",
+  "opinion.rule_words": "A question is answered once you have written your words.",
   "opinion.from_paragraph": "from paragraph {{ref}} of your instructions",
   "opinion.check_uncited_ok": "Every fact you state has a page number.",
   "opinion.check_loaded_ok": "No loaded words.",
