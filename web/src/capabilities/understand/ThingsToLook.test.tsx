@@ -211,3 +211,11 @@ test("with nothing open, says which checks were run and where entries were count
   expect(await screen.findByText("Nothing to look at just now. These checks were run:", { exact: false })).toBeInTheDocument();
   expect(screen.getByText("2 of the entries we looked at were counted as already followed up", { exact: false })).toBeInTheDocument();
 });
+
+test("the checks say in plain words which are worded softly (U-038)", async () => {
+  inCase("launch");
+  serve();
+  open();
+  expect(await screen.findByText('Checks marked "worded softly" allow for records that only note what was found.')).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/gentle/i);
+});
