@@ -12,6 +12,7 @@ const WORDS = {
   "org.switch": "Practice or team",
   "org.mine": "My practice",
   "org.back": "Your account",
+  "org.just_you": "It is just you here. To work with a colleague, start a team, then invite them by email.",
 
   "role.owner": "Owner",
   "role.admin": "Admin",
@@ -102,7 +103,6 @@ const WORDS = {
   "rules.retention_cancel": "Cancel",
   "rules.retention_clear": "No limit",
   "rules.retention_invalid": "Type a whole number of years, from 1 to 100.",
-  "rules.not_for_personal": "Your own practice has no team rules. Your own settings in your profile apply.",
 
   "billing.title": "Invoices come from",
   "billing.line": "{{name}} · invoice numbers start with {{prefix}}",
@@ -459,3 +459,9 @@ export function casesText(count: number): string {
 }
 
 registerOrganisationMessages();
+
+// The bell's lines for the one message kind this slice sends, under the keys the account screens look up.
+registerMessages({
+  "notifications.kind.case.reassigned": "{{case}} has a new named expert.",
+  "notifications.kind.case.reassigned.no_case": "One of your cases has a new named expert.",
+});

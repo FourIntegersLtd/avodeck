@@ -6,7 +6,7 @@ import { screenPath } from "../../foundation/lib/screens";
 import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { BackLink, Button, Dialog, LoadError, Loading, TextField, SectionIcon, TextLink, ToggleSwitch } from "../../foundation/ui";
+import { BackLink, Button, Dialog, LinkButton, LoadError, Loading, TextField, SectionIcon, TextLink, ToggleSwitch } from "../../foundation/ui";
 import { MessageNotice, NotFoundPage, useAct } from "./common";
 import { People } from "./People";
 import { w, yearsText, type OrgKey } from "./words";
@@ -21,6 +21,18 @@ export function OrganisationSettings() {
   const [policy, setPolicy] = useState<Org["policy"] | null>(null);
 
   if (org.error?.status === 404) return <NotFoundPage />;
+  // A practice of one has no team: one plain line and the way to invite someone, which is a team.
+  if (org.data?.kind === "personal") {
+    return (
+      <div className="av-page av-org av-stack">
+        <Head org={org.data} memberships={me.memberships} />
+        <p>{w("org.just_you")}</p>
+        <div>
+          <LinkButton to={screenPath("organisation_new") ?? "/organisations/new"}>{w("start_team.link")}</LinkButton>
+        </div>
+      </div>
+    );
+  }
   if (org.error || members.error) {
     return (
       <div className="av-page">
@@ -38,18 +50,9 @@ export function OrganisationSettings() {
   const item = org.data;
   const can = (action: string) => item.allowed_actions.includes(action);
   const manage = can("org.manage_members");
-  const personal = item.kind === "personal";
   return (
     <div className="av-page av-org av-stack">
-      <BackLink to="/account">{w("org.back")}</BackLink>
-      <div className="av-org-head">
-        <div>
-          <p className="av-field__label av-org-eyebrow">{w("org.eyebrow")}</p>
-          <h1>{item.name}</h1>
-          <p className="av-muted">{personal ? w("org.intro.personal") : w("org.intro.team", { role: w(`role_a.${item.role}` as OrgKey) })}</p>
-        </div>
-        <Switcher current={item.id} memberships={me.memberships} />
-      </div>
+      <Head org={item} memberships={me.memberships} />
       <People orgId={item.id} members={members.data.current_members} manage={manage} assignable={item.assignable_roles} me={{ personId: me.person.id, locale: me.person.locale }} reload={members.reload} />
       <div className="av-org-panels">
         <section aria-labelledby="roles-panel" className="av-card av-org-card">
@@ -77,9 +80,25 @@ export function OrganisationSettings() {
         </section>
       </div>
       <Rules org={{ ...item, policy: policy ?? item.policy }} manage={can("org.set_policy")} onPolicy={setPolicy} />
-      {can("org.billing") && !personal && <Billing orgId={item.id} />}
-      {can("org.close") && !personal && <CloseOrganisation org={item} />}
+      {can("org.billing") && <Billing orgId={item.id} />}
+      {can("org.close") && <CloseOrganisation org={item} />}
     </div>
+  );
+}
+
+function Head({ org, memberships }: { org: Org; memberships: Schemas["Membership"][] }) {
+  return (
+    <>
+      <BackLink to="/account">{w("org.back")}</BackLink>
+      <div className="av-org-head">
+        <div>
+          <p className="av-field__label av-org-eyebrow">{w("org.eyebrow")}</p>
+          <h1>{org.name}</h1>
+          <p className="av-muted">{org.kind === "personal" ? w("org.intro.personal") : w("org.intro.team", { role: w(`role_a.${org.role}` as OrgKey) })}</p>
+        </div>
+        <Switcher current={org.id} memberships={memberships} />
+      </div>
+    </>
   );
 }
 
@@ -112,15 +131,6 @@ function Rules({ org, manage, onPolicy }: { org: Org; manage: boolean; onPolicy:
   }, [org.id]);
   const { policy } = org;
 
-  if (org.kind === "personal") {
-    return (
-      <section aria-labelledby="rules-title" className="av-card av-org-card">
-        <SectionIcon glyph="shield" />
-        <h2 id="rules-title">{w("rules.title", { name: org.name })}</h2>
-        <p className="av-muted">{w("rules.not_for_personal")}</p>
-      </section>
-    );
-  }
   const save = async (next: Org["policy"], done?: () => void) => {
     const saved = await act(() => unwrap(api.PUT("/v1/organisations/{org_id}/policy", { params: { path: { org_id: org.id } }, body: next })));
     if (saved) {
