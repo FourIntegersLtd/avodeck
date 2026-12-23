@@ -105,7 +105,9 @@ async def today(
         )
         cards = []
         rows = await cur.fetchall()
-        reached = await furthest_steps(conn, request.app.state.packs, rows, id_field="case_id")
+        reached = await furthest_steps(
+            conn, request.app.state.packs, rows, id_field="case_id", crypto=request.app.state.crypto
+        )
         for row in rows:
             row["stage"], row["carry_on"] = stage_and_carry_on(
                 request.app.state.packs, row, reached.get(row["case_id"])

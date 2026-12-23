@@ -17,6 +17,7 @@ database however many steps and meters the pack has.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -64,17 +65,31 @@ METERS: dict[str, tuple[str, str]] = {
 }
 
 
+def _columns(meters: list[str], case: str = "%(case)s") -> str:
+    """Each meter's (done, total) as columns, about the case `case` names."""
+    return ", ".join(sql.replace("%(case)s", case) for m in meters for sql in METERS[m])
+
+
+def _pairs(meters: list[str], values: Sequence[Any]) -> dict[str, Count]:
+    return {m: (int(values[2 * i]), int(values[2 * i + 1])) for i, m in enumerate(meters)}
+
+
+def finished(counts: Mapping[str, Count], meters: list[str]) -> bool:
+    """Whether every meter has something to count and all of it is done."""
+    return all(0 < counts[m][1] <= counts[m][0] for m in meters)
+
+
 async def meter_counts(conn: AsyncConnection, case_id: uuid.UUID, meters: list[str]) -> dict[str, Count]:
     """(done, total) for each known meter named, all counted in one statement."""
     known = sorted({m for m in meters if m in METERS})
     if not known:
         return {}
-    columns = ", ".join(f"{METERS[m][0]}, {METERS[m][1]}" for m in known)
+    columns = _columns(known)
     cur = conn.cursor(row_factory=tuple_row)
     await cur.execute(f"select {columns}", {"case": case_id})  # noqa: S608 (fixed SQL above)
     row = await cur.fetchone()
     assert row is not None
-    return {m: (int(row[2 * i]), int(row[2 * i + 1])) for i, m in enumerate(known)}
+    return _pairs(known, row)
 
 
 async def step_counts(
@@ -102,14 +117,14 @@ def _step(step: dict[str, Any], counts: dict[str, Count]) -> dict[str, Any]:
     empty = {"key": step["key"], "done": None, "total": None, "percent": None, "finished": False}
     if not meters or any(m not in counts for m in meters):
         return empty
-    finished = all(0 < counts[m][1] <= counts[m][0] for m in meters)
+    done_all = finished(counts, meters)
     shown = [counts[m] for m in meters if m not in _TICK_ONLY]
     if not shown:
-        return {**empty, "finished": finished}
+        return {**empty, "finished": done_all}
     if any(total == 0 for _, total in shown):
         return {**empty, "done": 0, "total": 0}
     done, total = sum(d for d, _ in shown), sum(t for _, t in shown)
-    return {**empty, "done": done, "total": total, "percent": round(100 * done / total), "finished": finished}
+    return {**empty, "done": done, "total": total, "percent": round(100 * done / total), "finished": done_all}
 
 
 async def reached_steps(conn: AsyncConnection, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Count]]:
@@ -117,10 +132,7 @@ async def reached_steps(conn: AsyncConnection, case_ids: list[uuid.UUID]) -> dic
     if not case_ids:
         return {}
     names = sorted(METERS)
-    columns = ", ".join(sql.replace("%(case)s", "c.id") for name in names for sql in METERS[name])
+    columns = _columns(names, "c.id")
     cur = conn.cursor(row_factory=tuple_row)
     await cur.execute(f"select c.id, {columns} from app.cases c where c.id = any(%s)", (case_ids,))  # noqa: S608
-    return {
-        row[0]: {m: (int(row[2 * i + 1]), int(row[2 * i + 2])) for i, m in enumerate(names)}
-        for row in await cur.fetchall()
-    }
+    return {row[0]: _pairs(names, row[1:]) for row in await cur.fetchall()}

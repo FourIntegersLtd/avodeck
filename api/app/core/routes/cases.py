@@ -206,7 +206,7 @@ async def _is_nameable(conn: DbConn, organisation_id: uuid.UUID, person_id: uuid
 
 
 async def _case(request: Request, row: dict[str, object], access: CaseAccess, conn: DbConn, response: Response) -> Case:
-    reached = await furthest_steps(conn, request.app.state.packs, [row])
+    reached = await furthest_steps(conn, request.app.state.packs, [row], crypto=request.app.state.crypto)
     response.headers["etag"] = etag(int(row.pop("version")))  # type: ignore[call-overload]
     row["stage"], row["carry_on"] = stage_and_carry_on(
         request.app.state.packs, row, reached.get(cast(uuid.UUID, row["id"]))

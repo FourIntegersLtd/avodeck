@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.config import cell_settings
-from app.core.contracts.step_meters import answered_questions
+from app.core.contracts.step_meters import answered_count, answered_questions
 from app.core.errors import ApiError
 from app.core.http import DbConn, router
 from app.core.packs import MergedPack, Pack, PackLibrary
@@ -209,9 +209,14 @@ async def get_case_step_progress(
         await cur.execute("select jurisdiction, case_type, specialty, status from app.cases where id = %s", (case_id,))
         row = await cur.fetchone()
     assert row is not None
-    steps = _library(request).combine(*row[:3]).workflow_steps()
+    pack = _library(request).combine(*row[:3])
+    steps = pack.workflow_steps()
     answered = None
-    if "case.view_content" in access.allowed_actions and request.app.state.crypto is not None:
-        answered = await answered_questions.get()(case_id, request, access, conn)
+    crypto = request.app.state.crypto
+    if "case.view_content" in access.allowed_actions and crypto is not None:
+        if answered_count.registered:
+            answered = await answered_count.get()(conn, crypto, case_id, pack)
+        else:
+            answered = await answered_questions.get()(case_id, request, access, conn)
     counted = await step_counts(conn, case_id, steps, prepared=row[3] not in NOT_YET_PREPARED, answered=answered)
     return CaseStepProgress.model_validate({"steps": counted})
