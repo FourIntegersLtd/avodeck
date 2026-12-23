@@ -143,6 +143,7 @@ async def test_a_find_in_an_earlier_version_is_not_replaced_by_a_clean_sample(
         (4, True, 2, 0, 2),
     ]
     assert [h.focus_version_id for h in history] == [versions[0], versions[2], versions[3]]
+    assert [h.entry_ids for h in history] == [tuple(world["entries"][:n]) for n in (2, 3, 2)]
     assert (current.done, current.drawn, current.relevant) == (True, 2, 0)
 
 
