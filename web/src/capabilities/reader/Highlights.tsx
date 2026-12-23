@@ -26,7 +26,7 @@ export function Highlights({ highlights, focus }: { highlights: Schemas["Highlig
 }
 
 /** A box round each word the computer was not sure of, so it can be checked against the picture (N-032). */
-export function UnsureMarks({ words }: { words: Array<{ word_id: string; box?: Box | null }> }) {
+export function UnsureMarks({ words }: { words: Array<{ word_id: string; box?: { [key: string]: number } | null }> }) {
   return (
     <>
       {words.map(({ word_id, box }) =>

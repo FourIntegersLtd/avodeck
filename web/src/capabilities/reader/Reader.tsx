@@ -21,6 +21,7 @@ import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusOn } from "../../foundation/lib/focus";
 import { MyNotes } from "./MyNotes";
+import { NoPages } from "./NoPages";
 import { AgainstDialog } from "./AgainstDialog";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
@@ -771,7 +772,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     return () => document.removeEventListener("click", clear);
   }, [gotoError]);
 
-  if (detail.error) return <LoadError onRetry={detail.reload} />;
+  if (detail.error) {
+    // No page to show because the case has none (N-047): that is not a failure to load.
+    if (progress.data?.total === 0) return <NoPages caseId={caseId} />;
+    if (!progress.data && !progress.error) return <Loading />;
+    return <LoadError onRetry={detail.reload} />;
+  }
   if (!detail.data || flags.data === undefined) return <Loading />;
   const page = detail.data;
   const left = progress.data ? Math.max(0, progress.data.total - progress.data.read) : 0;
