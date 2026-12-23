@@ -76,6 +76,9 @@
   .rd-split { display: none; }
   .rd-pane, .rd-side { flex: 1 1 100%; max-width: none; }
   .rd-paper { max-height: 55vh; max-height: 55dvh; flex: none; }
+  /* Whole page: the space is set by the window, never by the page drawn in it (it would shrink with a zoom
+     and stay small). The screen scrolls, so the space may take all of the window but its top bars. */
+  .rd-paper[data-fit="page"] { height: 55vh; height: max(55dvh, 100dvh - 12rem); max-height: none; }
   .rd-strip-col, .rd-strip-show { display: none; }
   .rd-viewer { display: block; }
 }
