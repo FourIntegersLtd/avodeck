@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useLocation, useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
-import { formatDay } from "../../foundation/i18n/dates";
+import { formatDay, todayIso } from "../../foundation/i18n/dates";
 import { caseProgressChanged } from "../../foundation/lib/caseProgress";
 import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
@@ -49,6 +49,7 @@ type Form = {
   court_track: string | null;
   instructing_party_type: string | null;
   subject_status: string | null;
+  court_number: string;
 };
 
 const formOf = (c: Schemas["Case"]): Form => ({
@@ -58,17 +59,17 @@ const formOf = (c: Schemas["Case"]): Form => ({
   court_track: c.court_track,
   instructing_party_type: c.instructing_party_type,
   subject_status: c.subject_status ?? null,
+  // The client types do not list this field yet.
+  court_number: (c as { court_number?: string | null }).court_number ?? "",
 });
 
-const bodyOf = (f: Form): Schemas["CaseUpdate"] => ({
+const bodyOf = (f: Form): Schemas["CaseUpdate"] & { court_number: string | null } => ({
   ...f,
   label: f.label.trim(),
   due_date: f.due_date || null,
   court_track: trackSent(f.court_track),
+  court_number: f.court_number.trim() || null,
 });
-
-/** Today in this browser, as the date box writes it. */
-const today = () => new Date().toLocaleDateString("en-CA");
 
 export function CaseDetails() {
   const { caseId = "" } = useParams();
@@ -213,7 +214,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     return s === value ? sw("details.from_letter") : sw("details.letter_says", { value: shown(s) });
   };
   const dueHint = [
-    form.due_date && form.due_date < today() ? sw("details.date_passed") : undefined,
+    form.due_date && form.due_date < todayIso() ? sw("details.date_passed") : undefined,
     fromLetter("due_date", form.due_date, (v) => formatDay(v, locale)),
   ]
     .filter(Boolean)
@@ -471,6 +472,15 @@ function DetailsView({ caseId, item, pack, place }: Props) {
                 value={form.court_track}
                 onChange={(v) => set("court_track", v)}
                 options={trackOptions(place.court_tracks)}
+              />
+            )}
+            {typeof vocabulary.court_number === "string" && (
+              <TextField
+                label={sw("details.optional", { label: vocabulary.court_number })}
+                name="court_number"
+                maxLength={100}
+                value={form.court_number}
+                onChange={(e) => set("court_number", e.target.value)}
               />
             )}
             <TextField

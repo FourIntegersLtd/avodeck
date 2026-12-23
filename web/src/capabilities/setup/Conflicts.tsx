@@ -43,6 +43,8 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
   const [reason, setReason] = useState("");
   const [withdrawn, setWithdrawn] = useState(false);
   const stepping = useBusy();
+  const pack = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pack", path)), [caseId]);
+  const subject = pack.data?.vocabulary.subject;
   const preparing = useResource(async () => (await unwrap(api.GET("/v1/cases/{case_id}/process", path))).job, [caseId]);
   const job = preparing.data && ["queued", "running"].includes(preparing.data.status) ? preparing.data : null;
 
@@ -128,11 +130,12 @@ function ConflictsView({ caseId, initial }: { caseId: string; initial: Schemas["
         {job && <span className="av-setup-eyebrow">{t("setup.conflicts.eyebrow")}</span>}
         <h1>{t("setup.conflicts.title")}</h1>
         <p className="av-muted av-setup-lead">{t("setup.conflicts.intro", { count: state.questions.length })}</p>
-        {state.other_cases.checked > 0 && (
+        {state.other_cases.checked > 0 && typeof subject === "string" && (
           <p className="av-muted av-setup-lead">
             {state.other_cases.matches > 0
-              ? t("setup.conflicts.other_cases_match", { count: state.other_cases.matches })
-              : t("setup.conflicts.other_cases_none", {
+              ? sw("conflicts.checked_match", { count: state.other_cases.matches, subject })
+              : sw("conflicts.checked_none", {
+                  subject,
                   count: state.other_cases.checked,
                   places: formatList(state.other_cases.organisations, null),
                 })}
