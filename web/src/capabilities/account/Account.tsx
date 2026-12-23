@@ -1,5 +1,6 @@
 // S28 Account and security (foundation part): email, password, the code, backup codes and devices.
 // "How we tell you things" is the foundation's too; organisations and closing the account belong to slice O.
+import { formatMoment } from "../../foundation/i18n/dates";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatRelative, humanise, t } from "../../foundation/i18n";
@@ -294,6 +295,7 @@ function Devices({ act, locale, signOut }: { act: Act; locale: string | null | u
               <div className="av-row-item__text">
                 <p className="av-field__label">{d.device_label || t("account.devices.unknown")}</p>
                 <p className="av-muted">{d.current ? t("account.devices.this_device") : formatRelative(new Date(d.last_seen_at), locale)}</p>
+                <p className="av-muted">{t("account.devices.signed_in", { when: formatMoment(d.created_at, locale) })}</p>
               </div>
               {d.current ? (
                 signOutHere

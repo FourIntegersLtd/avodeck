@@ -438,6 +438,7 @@
   "account.backup.made": "Your old backup codes no longer work. Keep these somewhere safe, away from your phone.",
   "account.devices.title": "Where you're signed in",
   "account.devices.this_device": "This device · now",
+  "account.devices.signed_in": "Signed in {{when}}",
   "account.devices.sign_out_one": "Sign out of {{device}}",
   "account.devices.sign_out_others": "Sign out everywhere else",
   "account.devices.signed_out_others": "You're now signed out everywhere else.",
