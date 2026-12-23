@@ -31,11 +31,12 @@ REPLY: dict[str, Any] = {
 }
 
 
-def client(refuse_strict: bool) -> LiveAnthropic:
+def client(refuse_strict: bool, request_id: str = "req_abc123") -> LiveAnthropic:
     def handle(req: httpx2.Request) -> httpx2.Response:
         if refuse_strict and b'"strict":true' in req.content.replace(b" ", b""):
             error = {"type": "invalid_request_error", "message": SECRET}
-            return httpx2.Response(400, json={"type": "error", "error": error})
+            headers = {"request-id": request_id}
+            return httpx2.Response(400, json={"type": "error", "error": error}, headers=headers)
         return httpx2.Response(200, content=sse_events(REPLY), headers={"content-type": "text/event-stream"})
 
     settings = ai_settings(cell_env(AI_PRIMARY_PROVIDER="anthropic", ANTHROPIC_API_KEY="sk-ant-test-not-real"))
@@ -48,24 +49,36 @@ def request() -> ModelRequest:
     )
 
 
-def fallbacks(caplog: pytest.LogCaptureFixture) -> list[str]:
+def fallbacks(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
     return [
-        r.getMessage()
+        (r.levelno, r.getMessage())
         for r in caplog.records
         if r.name == "app.ai.anthropic" and r.getMessage().startswith("strict schema fallback:")
     ]
 
 
-async def test_each_call_sent_without_strict_logs_one_line_with_task_and_reason_only(
+async def test_each_call_sent_without_strict_logs_one_line_and_only_the_refusal_warns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="app")
     live = client(refuse_strict=True)
     await live.invoke(request())
     await live.invoke(request())
+    await live.invoke(request())
+    earlier = (logging.INFO, "strict schema fallback: task=T-x reason=refused_earlier")
     assert fallbacks(caplog) == [
-        "strict schema fallback: task=T-x reason=schema_refused",
-        "strict schema fallback: task=T-x reason=refused_earlier",
+        (logging.WARNING, "strict schema fallback: task=T-x reason=schema_refused request_id=req_abc123"),
+        earlier,
+        earlier,
+    ]
+    assert SECRET not in caplog.text
+
+
+async def test_a_request_id_that_is_not_an_id_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="app")
+    await client(refuse_strict=True, request_id=f"{SECRET} and more").invoke(request())
+    assert fallbacks(caplog) == [
+        (logging.WARNING, "strict schema fallback: task=T-x reason=schema_refused request_id=-")
     ]
     assert SECRET not in caplog.text
 
