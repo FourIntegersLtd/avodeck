@@ -31,7 +31,7 @@ from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures an
     world,
 )
 from tests.support.db import ClientFor, scope_for
-from tests.support.focus import add_focus_version
+from tests.support.focus import add_focus_issue, add_focus_version
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -290,3 +290,42 @@ async def test_a_case_confirmed_with_only_the_date_of_the_event_keeps_working(
     async with api_db.request(scope_for(world["expert"])) as conn:
         after = await version_settings(conn, world["case"])
     assert after is not None and after.period is not None and after.period.source == "expert"
+
+
+# --- a new confirm needs a period -------------------------------------------------------------------------------
+
+
+async def test_a_confirm_without_a_period_is_refused_and_records_nothing(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """The date of the event does not stand in for the period: the expert says which days they will read in full."""
+    client = await client_for(world["expert"])
+    nothing = await client.post(url(world, "focus/confirm"))  # no issue and no period: the issue is asked for first
+    assert nothing.status_code == 409 and nothing.json()["error"]["code"] == "no_issues"
+    issue = add_focus_issue(admin, world["case"])
+    for date_too in (False, True):
+        if date_too:
+            await client.put(url(world, "focus/index-date"), json={"index_date": ago(60)})
+        refused = await client.post(url(world, "focus/confirm"))
+        assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid"
+    assert snapshots(admin, world) == []
+    assert admin.execute("select status from app.focus_issues where id = %s", (issue,)).fetchone() == ("suggested",)
+    assert admin.execute("select 1 from app.jobs where case_id = %s", (world["case"],)).fetchone() is None
+
+    await client.put(url(world, PATH), json=PERIOD)
+    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 1
+
+
+async def test_a_version_confirmed_with_only_the_date_is_still_read_but_not_confirmed_again_without_a_period(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection, api_db: Any
+) -> None:
+    add_focus_issue(admin, world["case"])
+    old: dict[str, object] = {"issues": [], "terms": [], "index_date": ago(60)}
+    add_focus_version(admin, world["case"], 1, world["expert"], old)
+    client = await client_for(world["expert"])
+    refused = await client.post(url(world, "focus/confirm"))
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid"
+    assert snapshots(admin, world) == [old]
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        read = await version_settings(conn, world["case"])
+    assert read is not None and read.period is not None and read.period.source == "index_date"
