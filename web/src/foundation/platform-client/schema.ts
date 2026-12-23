@@ -8157,6 +8157,11 @@ export interface components {
             /** Status */
             status: string;
             /**
+             * Unsure Word Ids
+             * @description The cited words it was not sure of.
+             */
+            unsure_word_ids?: string[];
+            /**
              * Unsure Words
              * @description The computer was not sure of a cited word.
              * @default false
@@ -14460,6 +14465,11 @@ export interface components {
         UnreadableQueue: {
             /** Done */
             done: number;
+            /**
+             * Hard Pages
+             * @description Pages that were read but hard to read, to be read carefully.
+             */
+            hard_pages?: number[];
             /** Pages */
             pages: components["schemas"]["UnreadablePage"][];
             /** Total */

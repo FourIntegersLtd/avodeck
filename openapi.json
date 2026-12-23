@@ -6464,6 +6464,14 @@
             "title": "Status",
             "type": "string"
           },
+          "unsure_word_ids": {
+            "description": "The cited words it was not sure of.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unsure Word Ids",
+            "type": "array"
+          },
           "unsure_words": {
             "default": false,
             "description": "The computer was not sure of a cited word.",
@@ -23319,6 +23327,14 @@
           "done": {
             "title": "Done",
             "type": "integer"
+          },
+          "hard_pages": {
+            "description": "Pages that were read but hard to read, to be read carefully.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Hard Pages",
+            "type": "array"
           },
           "pages": {
             "items": {

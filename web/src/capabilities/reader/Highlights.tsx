@@ -31,7 +31,7 @@ export function UnsureMarks({ words }: { words: Array<{ word_id: string; box?: {
     <>
       {words.map(({ word_id, box }) =>
         box ? (
-          <span key={word_id} data-testid={`unsure-${word_id}`} className="rd-mark-unsure" style={{ left: pct(box.x0), top: pct(box.y0), width: pct(box.x1 - box.x0), height: pct(box.y1 - box.y0) }} aria-hidden="true" />
+          <span key={word_id} data-testid={`unsure-${word_id}`} className="rd-mark-unsure" style={{ left: pct(box.x0!), top: pct(box.y0!), width: pct(box.x1! - box.x0!), height: pct(box.y1! - box.y0!) }} aria-hidden="true" />
         ) : null,
       )}
     </>
