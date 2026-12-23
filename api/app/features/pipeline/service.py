@@ -1678,6 +1678,8 @@ async def _ready(ctx: JobContext, services: PipelineServices) -> None:
         opened = await repo.activate_case(conn, ctx.case_id)
         if not opened and not await repo.split_in_job(conn, ctx.case_id, ctx.job_id):
             return
+        if not await repo.claim_ready_notice(conn, ctx.case_id):
+            return  # another job already told them about these pages
         expert, organisation = await repo.case_people(conn, ctx.case_id)
         await notifications.notify(
             conn, services.mailer, person_id=expert, organisation_id=organisation, kind=READY, case_id=ctx.case_id

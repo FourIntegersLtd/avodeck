@@ -1270,6 +1270,19 @@ async def change_missing(
 # --- bundle ready ----------------------------------------------------------------------------------
 
 
+async def claim_ready_notice(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """True once for the pages split so far: whoever claims it tells the expert the bundle is ready."""
+    cur = await conn.execute(
+        "insert into app.case_processing (case_id, ready_told_at) values (%s, now())"
+        " on conflict (case_id) do update set ready_told_at = now(), updated_at = now()"
+        " where app.case_processing.ready_told_at is null or app.case_processing.ready_told_at <"
+        " (select max(s.split_at) from app.document_scans s"
+        "  where s.bundle_id = (select bundle_id from app.cases where id = excluded.case_id))",
+        (case_id,),
+    )
+    return cur.rowcount > 0
+
+
 async def split_in_job(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> bool:
     """Whether a document of the case was cut into pages since this job was queued."""
     cur = await conn.execute(
