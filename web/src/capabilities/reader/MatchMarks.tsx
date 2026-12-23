@@ -13,11 +13,11 @@ export interface Matched {
   boxes: Box[];
 }
 
-/** The boxes of the words named in `?match=`, once the page is read; the terms named by the ids in `?term_id=`. */
-export function useMatchMarks(caseId: string, pageNo: number, read: boolean): Matched {
+/** The boxes of the words named in `?match=` and of those `found` since the page was read, once the page is read; the terms named by the ids in `?term_id=`. */
+export function useMatchMarks(caseId: string, pageNo: number, read: boolean, found: string[] = []): Matched {
   const [params] = useSearchParams();
   const on = useFocusOn(caseId);
-  const ids = (params.get("match") ?? "").split(",").filter(Boolean).join(",");
+  const ids = [...new Set([...(params.get("match") ?? "").split(","), ...found])].filter(Boolean).join(",");
   const termIds = (params.get("term_id") ?? "").split(",").filter(Boolean).join(",");
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [term, setTerm] = useState<string | null>(null);

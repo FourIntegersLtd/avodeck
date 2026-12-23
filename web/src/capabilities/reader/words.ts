@@ -309,8 +309,10 @@ export const WORDS = {
   "transcript.undated_heading": "No date",
   "piles.link": "Your reading order",
   "piles.heading": "Your reading order",
-  "piles.lead": "Your records, in the order we suggest you read them. Nothing is hidden: every entry is in one of these groups. The entries to read in full are at the top of each group, so please open every group. You can always read in page order.",
+  "piles.lead": "Your records, in the order we suggest you read them. Nothing is hidden: every entry is in one of these groups. The entries to read in full are in the first group, and at the top of each other group. You can always read in page order.",
   "piles.groups": "Groups of entries",
+  "piles.group_core": "Must read in full",
+  "piles.core_progress": "{{read}} of {{total}} read",
   "piles.group_match": "Read first",
   "piles.group_possible": "Read next",
   "piles.group_always": "Always worth reading",
@@ -336,6 +338,15 @@ export const WORDS = {
   "piles.part_raised": "Found by a search",
   "piles.part_rest": "Other entries in this group",
   "piles.more_waiting": "There are more entries in this group, and some may need reading in full. Choose \"Show more\" to see them.",
+  "piles.more_core": "There are more entries to read in full. Choose \"Show more\" to see them.",
+  "piles.searches": "How the searches went",
+  "piles.searches_problem": "We couldn't load how each search went. Reload this page to try again.",
+  "piles.search_ran": "This search ran",
+  "piles.search_partial": "This search ran on part of the records",
+  "piles.search_failed": "This search did not run",
+  "piles.search_off": "This search is switched off",
+  "piles.search_running": "Still running",
+  "piles.search_not_finished": "This search did not finish",
   "piles.core_period": "In the dates you set",
   "piles.core_undated": "It has no date",
   "piles.core_kind": "This kind of record is always read in full",
@@ -413,7 +424,8 @@ export const WORDS = {
 registerMessages(Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [`reader.${k}`, v])));
 
 // Why a search raised an entry: the pack's closed list of reasons (`raise_reasons` in its focus topics) names these keys,
-// and the searches add the last two. A reason with no words here is shown by its own name (`reasonLabel` in Piles).
+// the search by meaning names the pack's question it answered (`sub_queries`), and the searches add the last three. A
+// reason with no words here is shown by its own name (`reasonLabel` in Why).
 registerMessages({
   "focus.reason.symptom": "Symptom",
   "focus.reason.examination_finding": "Examination finding",
@@ -426,8 +438,15 @@ registerMessages({
   "focus.reason.referral": "Referral",
   "focus.reason.appointment": "Appointment",
   "focus.reason.advice": "Advice given",
+  "focus.reason.bleeding": "Bleeding",
+  "focus.reason.bowel_habit": "A change in bowel habit",
+  "focus.reason.anaemia": "Tiredness or a low blood count",
+  "focus.reason.weight_or_mass": "Weight loss or a lump",
+  "focus.reason.bowel_tests": "Bowel tests",
+  "focus.reason.piles": "Haemorrhoids (piles)",
   "focus.reason.listed_code": "A code on the list for this issue",
   "focus.reason.page_meaning": "The page as a whole",
+  "focus.reason.issue_text": "Your own words for the issue",
 });
 
 type Raw = keyof typeof WORDS;

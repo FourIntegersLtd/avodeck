@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
-import { humanise, t } from "../../foundation/i18n";
+import { humanise } from "../../foundation/i18n";
 import { formatDay } from "../../foundation/i18n/dates";
 import { useResource } from "../../foundation/lib/useResource";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -16,58 +16,35 @@ import { useFocusChoice } from "../../foundation/lib/focus";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { count } from "./data";
+import { foundWords, GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
 import { w, type WordKey } from "./words";
 
 type Entry = Schemas["PileEntry"];
 type Spot = Schemas["FocusSpotCheckOut"];
 type Pile = Schemas["PileList"];
 
-const PILES = ["match", "possible", "always", "unreadable", "none", "unsorted"] as const;
-type PileKey = (typeof PILES)[number];
-
-const isPile = (v: string | null): v is PileKey => PILES.includes(v as PileKey);
-
 const LIST_LIMIT = 500; // the most the server gives at once, so the entries to read in full are together
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
 
 /** The address of an entry's page: the entry (so the page reads it), the matched word ids and the ids of the terms that
  * found them. The page names the terms itself from the expert's list: no word of theirs goes in the address. An entry
- * none of their words found carries the words another search pointed at (sent only once the page was read). */
-export function pageLink(caseId: string, entry: { id: string; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] }): string {
+ * none of their words found carries the words another search pointed at (sent only once the page was read). `from` is
+ * the entry's list and its place there, so its page can ask for its reasons once it is read. */
+export function pageLink(
+  caseId: string,
+  entry: { id: string; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] },
+  from?: { list: ListKey; at: number },
+): string {
   const query = new URLSearchParams({ entry: entry.id });
-  const matched = entry.matched ?? [];
-  const ids = (matched.length ? matched : (entry.raises ?? [])).flatMap((m) => m.word_ids);
-  if (ids.length) query.set("match", [...new Set(ids)].join(","));
-  const termIds = [...new Set(matched.map((m) => m.term_id))];
+  if (from) {
+    query.set("list", from.list);
+    query.set("at", String(from.at));
+  }
+  const ids = foundWords(entry);
+  if (ids.length) query.set("match", ids.join(","));
+  const termIds = [...new Set((entry.matched ?? []).map((m) => m.term_id))];
   if (termIds.length) query.set("term_id", termIds.join(","));
   return `/cases/${caseId}/read/${entry.first_page}?${query.toString()}`;
-}
-
-const reasonLabel = (key: string) => t(`focus.reason.${key}`, {}, humanise(key));
-
-/** One reason in plain words: the search, then the expert's word or the reason's name, then how it was mentioned. */
-function raiseText(raise: Entry["raises"][number], terms: Pile["terms"]): string {
-  const search = w(`piles.route_${raise.route}`);
-  const term = terms.find((x) => x.id === raise.term_id)?.term;
-  const detail = term ? w("piles.why_term", { term }) : raise.reason_key ? reasonLabel(raise.reason_key) : null;
-  const why = detail ? w("piles.why_detail", { search, detail }) : search;
-  return raise.mention ? w("piles.why_mention", { why, mention: w(`piles.mention_${raise.mention}`) }) : why;
-}
-
-/** Why the entry is here. Until its page is read (`locked`) only the searches are named, whatever else was sent. */
-function Why({ entry, terms }: { entry: Entry; terms: Pile["terms"] }) {
-  const lines = !entry.locked && entry.raises.length > 0 ? entry.raises.map((r) => raiseText(r, terms)) : entry.routes.map((r) => w(`piles.route_${r}`));
-  if (lines.length === 0) return null;
-  return (
-    <div className="rd-pile-entry__why">
-      <ul aria-label={w("piles.why")}>
-        {[...new Set(lines)].map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
-      {entry.locked && <p>{w("piles.why_locked")}</p>}
-    </div>
-  );
 }
 
 function EntryHead({ kind, date, locale }: { kind: string; date: string | null; locale: string | null | undefined }) {
@@ -82,11 +59,13 @@ function EntryHead({ kind, date, locale }: { kind: string; date: string | null; 
 function EntryRow({
   caseId,
   entry,
+  from,
   terms,
   locale,
 }: {
   caseId: string;
   entry: Entry;
+  from: { list: ListKey; at: number };
   terms: Pile["terms"];
   locale: string | null | undefined;
 }) {
@@ -107,7 +86,7 @@ function EntryRow({
         )}
         <Why entry={entry} terms={terms} />
         <div className="rd-pile-entry__actions">
-          <LinkButton variant="secondary" to={pageLink(caseId, entry)}>
+          <LinkButton variant="secondary" to={pageLink(caseId, entry, from)}>
             {w("piles.read_page", { page: entry.first_page })}
           </LinkButton>
           <span className="rd-pile-entry__read">{w(entry.read ? "piles.is_read" : "piles.not_read")}</span>
@@ -118,7 +97,8 @@ function EntryRow({
 }
 
 /** The entries as the server marked them: to read in full, raised by a search, and the rest, each in the order sent. */
-function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined }) {
+function Parts({ caseId, list, entries, terms, locale }: { caseId: string; list: ListKey; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined }) {
+  const place = new Map(entries.map((e, at) => [e.id, at]));
   const parts = [
     { key: "full", entries: entries.filter((e) => e.core) },
     { key: "raised", entries: entries.filter((e) => !e.core && e.routes.length > 0) },
@@ -132,11 +112,29 @@ function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: En
         {p.key === "full" && <p>{w("piles.part_full_lead")}</p>}
         <ul className="rd-pile-list">
           {p.entries.map((e) => (
-            <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
+            <EntryRow key={e.id} caseId={caseId} entry={e} from={{ list, at: place.get(e.id)! }} terms={terms} locale={locale} />
           ))}
         </ul>
       </section>
     ));
+}
+
+/** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped. */
+function Searches({ caseId, changed, stopped }: { caseId: string; changed: number; stopped: boolean }) {
+  const { data, error } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })), [caseId, changed]);
+  if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
+  if (!data || data.searches.length === 0) return null;
+  const outcome = (s: Schemas["FocusSearchOut"]) => w(`piles.search_${s.status === "not_finished" && !stopped ? "running" : s.status}`);
+  return (
+    <section className="rd-searches" aria-labelledby="rd-searches">
+      <h2 id="rd-searches">{w("piles.searches")}</h2>
+      <ul aria-labelledby="rd-searches">
+        {data.searches.map((s) => (
+          <li key={s.route}>{w("piles.why_detail", { search: w(`piles.route_${s.route}`), detail: outcome(s) })}</li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 type Message = { tone: "error" | "success"; text: string };
@@ -335,14 +333,18 @@ export function Piles() {
   const { item, pack } = useCaseFrame();
   const caseId = item.id;
   const [params] = useSearchParams();
-  const asked = params.get("pile");
-  const pile: PileKey = isPile(asked) ? asked : "match";
+  const address = params.get("pile");
+  const asked = isList(address) ? address : null;
   const choice = useFocusChoice(caseId); // the staff flag and the expert's choice for the case, resolved by the server
   const on = choice.data?.on === true;
-  const list = useResource(
-    () => unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile, limit: LIST_LIMIT } } })),
-    [caseId, pile],
-  );
+  const entriesOf = (list: ListKey, cursor?: number) =>
+    unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { ...listQuery(list), ...(cursor === undefined ? {} : { cursor }), limit: LIST_LIMIT } } }));
+  // What must be read in full opens first, when there is any. Every group says how much of it is read.
+  const core = useResource(() => entriesOf("core"), [caseId]);
+  const coreTotal = core.data?.core_total ?? 0;
+  const pile: ListKey | null = asked ?? (core.data ? (coreTotal > 0 ? "core" : "match") : null);
+  const group = useResource(() => (pile && pile !== "core" ? entriesOf(pile) : Promise.resolve(null)), [caseId, pile]);
+  const list = pile === null || pile === "core" ? core : group;
   const [more, setMore] = useState<{ entries: Entry[]; next: number | null } | null>(null);
   const [changed, setChanged] = useState(0);
   const [moreProblem, setMoreProblem] = useState<string | null>(null);
@@ -350,27 +352,29 @@ export function Piles() {
     setMore(null);
     setMoreProblem(null);
   }, [list.data]);
-  useOnCaseChange(on ? caseId : null, () => {
-    list.reload();
+  const reload = () => {
+    core.reload();
+    if (pile !== "core") group.reload();
     setChanged((n) => n + 1);
-  });
+  };
+  useOnCaseChange(on ? caseId : null, reload);
 
   if (!choice.data) return choice.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;
   const data = list.data;
-  if (!data) return list.error ? <LoadError onRetry={list.reload} /> : <Loading />;
+  if (!data || !pile) return list.error ? <LoadError onRetry={list.reload} /> : <Loading />;
 
   const entries = [...data.entries, ...(more?.entries ?? [])];
   const next = more ? more.next : data.next_cursor;
   const locale = pack.locale;
   const canSpotCheck = item.allowed_actions.includes("focus.spot_check");
-  const visible = PILES.filter((p) => p !== "unsorted" || (data.counts.unsorted ?? 0) > 0 || p === pile);
+  const visible = GROUPS.filter((p) => p !== "unsorted" || (data.counts.unsorted ?? 0) > 0 || p === pile);
 
   async function showMore() {
-    if (next === null) return;
+    if (next === null || !pile) return;
     setMoreProblem(null);
     try {
-      const page = await unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { pile, cursor: next, limit: LIST_LIMIT } } }));
+      const page = await entriesOf(pile, next);
       setMore({ entries: [...(more?.entries ?? []), ...page.entries], next: page.next_cursor });
     } catch (error) {
       setMoreProblem(errorMessage(error));
@@ -388,11 +392,16 @@ export function Piles() {
         </LinkButton>
       </div>
       <p className="rd-piles__lead">{w("piles.lead")}</p>
+      <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} />
       {notice ? (
         <Notice tone={data.status === "failed" ? "amber" : "info"}>{w(notice)}</Notice>
       ) : (
         <>
           <nav aria-label={w("piles.groups")} className="rd-piles__groups">
+            <Link className="rd-pile-tab" to={`/cases/${caseId}/read/piles?pile=core`} aria-current={pile === "core" ? "page" : undefined}>
+              <span>{w("piles.group_core")}</span>{" "}
+              {core.data && <span className="rd-pile-tab__count">{w("piles.core_progress", { read: count(core.data.core_read, locale), total: count(coreTotal, locale) })}</span>}
+            </Link>
             {visible.map((p) => (
               <Link
                 key={p}
@@ -411,21 +420,18 @@ export function Piles() {
               locale={locale}
               changed={changed}
               canAnswer={canSpotCheck}
-              onApplied={() => {
-                list.reload();
-                setChanged((n) => n + 1);
-              }}
+              onApplied={reload}
             />
           )}
           {entries.length === 0 ? (
             <p className="rd-note">{w("piles.empty")}</p>
           ) : (
-            <Parts caseId={caseId} entries={entries} terms={data.terms} locale={locale} />
+            <Parts caseId={caseId} list={pile} entries={entries} terms={data.terms} locale={locale} />
           )}
           {moreProblem && <Notice tone="error">{moreProblem}</Notice>}
           {next !== null && (
             <>
-              <p>{w("piles.more_waiting")}</p>
+              <p>{w(pile === "core" ? "piles.more_core" : "piles.more_waiting")}</p>
               <Button variant="secondary" onClick={showMore}>
                 {w("piles.more")}
               </Button>
