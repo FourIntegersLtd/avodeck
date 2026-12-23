@@ -41,9 +41,20 @@ def focus_on(seed: Any, world: dict[str, uuid.UUID]) -> Iterator[None]:
     yield
 
 
+def give_period(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> None:
+    """The days the expert reads in full, already set: a confirm needs them (decision 0048)."""
+    admin.execute(
+        "insert into app.focus_settings (case_id, period_start, period_end)"
+        " values (%s, current_date - 730, current_date - 30)",
+        (world["case"],),
+    )
+
+
 def arrange(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> dict[str, uuid.UUID]:
-    """A letter issue left suggested, an issue of the expert's own, one removed issue, and words of each kind."""
+    """The period, a letter issue left suggested, an issue of the expert's own, one removed issue, and words of
+    each kind."""
     case = world["case"]
+    give_period(admin, world)
     letter = add_focus_issue(admin, case, number=1, text="She alleges that the diagnosis was delayed.")
     own = add_focus_issue(admin, case, number=2, origin="expert", text="Whether the follow-up was arranged")
     gone = add_focus_issue(admin, case, number=3, status="removed", text="Whether the notes were complete")
@@ -192,6 +203,7 @@ async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(
 ) -> None:
     """Two confirms (a double tap, or two tabs) both read 'no version yet'; the second must not fail with a server
     error when the first wins. It is told nothing changed."""
+    give_period(admin, world)
     add_focus_issue(admin, world["case"], origin="expert", text="Whether the follow-up was arranged")
     real = focus.add_pack_terms
 

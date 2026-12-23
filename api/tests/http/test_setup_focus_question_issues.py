@@ -26,6 +26,7 @@ from app.core.db import Database
 from app.core.packs import load_library
 from app.features.setup.focus import pack_terms, seed_issues_from_questions
 from tests.http.test_setup_focus_choice_routes import choice, finish_jobs, jobs
+from tests.http.test_setup_focus_confirm import give_period
 from tests.http.test_setup_focus_issues import ISSUES
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     PARTY,
@@ -206,6 +207,7 @@ async def test_the_packs_words_of_a_seeded_expert_issue_are_accepted_and_sorted_
         ).fetchall()
     }
     assert words
+    give_period(admin, world)
     done = await client.post(url(world, "focus/confirm"))
     assert done.status_code == 200 and done.json()["version"] == 1
     after = admin.execute(

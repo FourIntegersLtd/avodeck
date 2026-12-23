@@ -29,6 +29,7 @@ from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.setup.services import SetupServices, configure
+from tests.http.test_setup_focus_confirm import give_period
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     FIXTURES,
     IDENTIFIERS,
@@ -367,6 +368,7 @@ async def test_rewording_an_issue_swaps_the_pack_words_for_the_new_wording(
     assert all(by_word[w.lower()]["ticked"] is False and by_word[w.lower()]["status"] == "removed" for w in only_a)
     assert all(by_word[w.lower()]["ticked"] is True for w in _words(TOPIC_B))
     assert by_word["my own word"]["ticked"] is True and by_word["model word"]["ticked"] is True
+    give_period(admin, world)
     done = await client.post(url(world, "focus/confirm"))
     assert done.status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
@@ -416,6 +418,7 @@ async def test_rewording_back_to_an_earlier_wording_brings_its_pack_words_back(
     by_word = {t["term"].lower(): t for t in back.json()["terms"]}
     assert all(by_word[w.lower()]["ticked"] is True for w in retired)  # taken away and given back
     assert by_word[unticked.lower()]["ticked"] is False  # the expert's own choice is kept
+    give_period(admin, world)
     done = await client.post(url(world, "focus/confirm"))
     assert done.status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
@@ -467,6 +470,7 @@ async def test_a_word_two_topics_share_is_filed_under_the_topic_of_the_current_w
         url(world, f"focus/issues/{made['id']}"), json={"text": only_second}, headers={"if-match": f'"{version}"'}
     )
     assert patched.status_code == 200
+    give_period(admin, world)
     assert (await client.post(url(world, "focus/confirm"))).status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snapshot is not None
