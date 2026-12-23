@@ -260,6 +260,11 @@ export function Timeline() {
           <div className="av-field">
             <label className="av-field__label" htmlFor="tl-seen">{w("timeline.as_seen_on", { title: seenTitle })}</label>
             <input id="tl-seen" className="av-input" type="date" value={seenOn} onChange={(e) => setSeenOn(e.target.value)} />
+            {seenOn && (
+              <Button variant="quiet" onClick={() => setSeenOn("")}>
+                {w("timeline.as_seen_clear")}
+              </Button>
+            )}
           </div>
         )}
           </>
