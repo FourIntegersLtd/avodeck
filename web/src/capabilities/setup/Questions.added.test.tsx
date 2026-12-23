@@ -1,6 +1,7 @@
 // S06, seen on the live site: one true message while a letter is being read, a question the expert had typed
 // is not silently doubled, and a question the expert added can be deleted and corrected.
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
@@ -167,5 +168,11 @@ test("a letter question confirmed in its own words offers no rewording; the expe
   renderAt(`/cases/${CASE_A}/questions`);
   const letter = await screen.findByRole("article", { name: "Question 1" });
   expect(within(letter).queryByRole("button", { name: "Edit wording" })).not.toBeInTheDocument();
+  // its kind can still be changed
+  await userEvent.setup().click(within(letter).getByRole("button", { name: "Change kind of question" }));
+  expect(within(letter).getByRole("combobox")).toBeInTheDocument();
+  expect(within(letter).queryByRole("button", { name: "Save the wording" })).not.toBeInTheDocument();
+  await userEvent.setup().click(within(letter).getByRole("button", { name: "Done" }));
+  expect(within(letter).queryByRole("combobox")).not.toBeInTheDocument();
   expect(within(screen.getByRole("article", { name: "Question 2" })).getByRole("button", { name: "Edit wording" })).toBeInTheDocument();
 });
