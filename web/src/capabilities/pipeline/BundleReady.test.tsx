@@ -81,8 +81,8 @@ describe.each([
     mock(pack);
     renderAt(PATH);
     const missing = card(await screen.findByText("2 things look missing"));
-    expect(within(missing).getByText("Colonoscopy report from September")).toBeVisible();
-    expect(within(missing).getByText("Practice task list after January")).toBeVisible();
+    expect(within(missing).getByText(/Colonoscopy report from September/)).toBeVisible();
+    expect(within(missing).getByText(/Practice task list after January/)).toBeVisible();
     expect(within(missing).queryByText("An item already received")).toBeNull();
     expect(missing).toHaveTextContent("There is also 1 stretch of time with no records.");
     expect(within(missing).getByRole("link", { name: words.askLabel })).toHaveAttribute("href", `/cases/${CASE_ID}/bundle/ask`);
@@ -275,7 +275,7 @@ describe.each([
     renderAt(PATH);
     const missing = card(await screen.findByText("2 things look missing"));
     const ask = within(missing).getByRole("link", { name: words.askLabel });
-    const last = within(missing).getByText("Practice task list after January");
+    const last = within(missing).getByText(/Practice task list after January/);
     expect(last.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
