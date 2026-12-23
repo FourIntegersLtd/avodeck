@@ -199,3 +199,54 @@ def test_fixture_pack_a_row_id_before_a_word_shaped_like_an_address_code_keeps_i
     out = pii.strip(text, pack=merged(library, FIXTURE))
     assert [line.split("\t")[0] for line in out.text.split("\n")] == ["z4", "z5", "z6"]
     assert out.text == text
+
+
+@pytest.mark.parametrize(
+    ("written", "gone"),
+    [
+        ("12 High Street, ZZ9 9ZZ", ["12 High Street"]),
+        ("Flat 2, 14 Elm Grove, Exampleton, ZZ9 9ZZ", ["Flat 2", "14 Elm Grove", "Exampleton"]),
+        ("7a St Mary's Road", ["7a St Mary's Road"]),
+        ("3, Orchard Close", ["Orchard Close"]),
+        ("221 QUEENS AVENUE", ["QUEENS AVENUE"]),
+        ("48 Mill Lane\nLittle Exampleton\nZZ9 9ZZ", ["48 Mill Lane", "Little Exampleton"]),
+    ],
+)
+def test_street_addresses_are_removed(library: PackLibrary, written: str, gone: list[str]) -> None:
+    """Architecture 6.2.1: addresses are replaced before every model call, not only their postcode."""
+    out = pii.strip(f"Dear Doctor, I saw the patient of {written}. She has a cough.", pack=merged(library, LAUNCH))
+    assert_gone(out.text, *gone)
+    assert "[ADDRESS_1]" in out.text
+    assert "She has a cough." in out.text
+
+
+def test_a_street_address_sent_one_word_per_line_is_removed(library: PackLibrary) -> None:
+    words = ["Lives", "at", "12", "High", "Street,", "alone."]
+    text = "\n".join(f"w{i}\t{word}" for i, word in enumerate(words, start=1))
+    out = pii.strip(text, pack=merged(library, LAUNCH))
+    assert_gone(out.text, "\t12\n", "High", "Street")
+    assert "w1\tLives" in out.text and "w6\talone." in out.text
+
+
+@pytest.mark.parametrize(
+    "clinical",
+    [
+        "Listed for 3 March Court hearing.",
+        "Pain for 2 weeks, worse on the drive to work.",
+        "Took 2 Paracetamol tablets the same way.",
+        "Reviewed on 14/03/2020 Lane clinic.",
+        "In 2019 road traffic collision.",
+        "Grade 2 St John ambulance attended.",
+    ],
+)
+def test_clinical_wording_is_not_taken_for_an_address(library: PackLibrary, clinical: str) -> None:
+    out = pii.strip(clinical, pack=merged(library, LAUNCH))
+    assert out.text == clinical
+
+
+def test_the_fixture_pack_decides_what_an_address_looks_like(library: PackLibrary) -> None:
+    """Rule 11: street words belong to the jurisdiction."""
+    text = "Lives at 12 Nowhere Zway. Seen at 12 High Street."
+    out = pii.strip(text, pack=merged(library, FIXTURE))
+    assert "Nowhere" not in out.text
+    assert "12 High Street" in out.text
