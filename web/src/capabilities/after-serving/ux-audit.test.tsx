@@ -115,8 +115,8 @@ test.each([
 ])("N-046: %s on an unserved case says what is needed and offers no action", async (segment, key) => {
   serve("launch", { served: served({ version: null, paragraphs: [] }), pages: [] });
   renderAt(at(segment));
-  expect(await screen.findByText(AFTER_MESSAGES[key]!)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: AFTER_MESSAGES["after_serving.questions.add_submit"] })).not.toBeInTheDocument();
-  expect(screen.queryByText(AFTER_MESSAGES["after_serving.files.add"]!)).not.toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: AFTER_MESSAGES["after_serving.new.title"] })).not.toBeInTheDocument();
+  expect(await screen.findByText(M[key]!)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: M["after_serving.questions.add_submit"] })).not.toBeInTheDocument();
+  expect(screen.queryByText(M["after_serving.files.add"]!)).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: M["after_serving.new.title"] })).not.toBeInTheDocument();
 });
