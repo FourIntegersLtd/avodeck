@@ -10,7 +10,7 @@ import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-cl
 import { screenPath } from "../../foundation/lib/screens";
 import { Button, IconTile, Spinner, useBusy, LinkButton, LoadError, Loading, Notice, TextField } from "../../foundation/ui";
 import { joined, longDate, mediumDate, num, partyWord, pdfBody, printBlob, saveBlob, sourceLabel, tag, trialRef, vocab } from "./data";
-import { PdfPicker, TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
+import { PdfPicker, ServeFirst, TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
 import { w, wn } from "./words";
 
 type Row = Schemas["RowOut"];
@@ -29,6 +29,8 @@ function Pages({ frame }: { frame: Frame }) {
   const path = { case_id: frame.caseId };
   const stepUp = useStepUp();
   const data = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/concordance", { params: { path } })), [frame.caseId]);
+  // Only the trial pack's answer says whether the report is served; when it can't be had, the screen carries on.
+  const report = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/trial-pack/latest", { params: { path } })).then((out) => ({ served: out.served }), () => ({ served: true })), [frame.caseId]);
   const [received, setReceived] = useState("");
   const [message, setMessage] = useState<Message>(null);
   const [toldNow, setTold] = useState(false);
@@ -47,7 +49,10 @@ function Pages({ frame }: { frame: Frame }) {
     </TrialTitle>
   );
   if (data.error) return <TrialPage width="s23">{header}<LoadError onRetry={data.reload} /></TrialPage>;
-  if (!data.data) return <TrialPage width="s23">{header}<Loading /></TrialPage>;
+  if (!data.data || !report.data) return <TrialPage width="s23">{header}<Loading /></TrialPage>;
+  if (report.data.served === false) {
+    return <TrialPage width="s23">{header}<ServeFirst frame={frame} text={w("pages.error.not_served")} /></TrialPage>;
+  }
 
   const { bundle, rows, counts } = data.data;
   const fail = (error: unknown) => setMessage({ tone: "error", text: errorMessage(error, ERRORS) });

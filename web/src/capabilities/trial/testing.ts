@@ -169,7 +169,10 @@ export function serveMeeting(run: PackRun, opts: { meeting?: Schemas["MeetingOut
 export function serveConcordance(run: PackRun, body: Schemas["ConcordanceOut"] = concordanceOut()) {
   expertCase(run);
   const { sent, record } = recorder();
-  server.use(http.get("/v1/cases/:caseId/concordance", () => json(body)));
+  server.use(
+    http.get("/v1/cases/:caseId/concordance", () => json(body)),
+    http.get("/v1/cases/:caseId/trial-pack/latest", () => json({ pack: null, settings: settingsOut(), served: true })),
+  );
   return { sent, record };
 }
 
