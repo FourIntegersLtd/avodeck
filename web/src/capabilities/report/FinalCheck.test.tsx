@@ -339,3 +339,15 @@ test("nobody without report.build has the check run for them (R4-05)", async () 
   await act(() => delay(50));
   expect(runs).toBe(0);
 });
+
+test.each([
+  ["no_date_of_birth", /no date of birth in the case details/i],
+  ["fact_undated", /states an age has no date/i],
+])("the age card says which date is missing: %s (A-14)", async (code, said) => {
+  serve("launch", { check: finalCheck({ passed: true, results: [
+    checkResult({ key: "age_consistent", outcome: "not_run", code, text: "Ages agree with the date of birth" }),
+  ] }) });
+  renderAt(url);
+  const card = await screen.findByRole("listitem", { name: "Ages agree with the date of birth" });
+  expect(within(card).getByText(said)).toBeInTheDocument();
+});
