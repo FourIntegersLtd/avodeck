@@ -69,7 +69,8 @@ test("a question the expert added can be deleted, and a letter question cannot",
   expect(within(screen.getByRole("article", { name: "Question 1" })).queryByRole("button", { name: "Delete question" })).not.toBeInTheDocument();
   await user.click(within(card).getByRole("button", { name: "Delete question" }));
   expect(deleted).toBeNull();
-  await user.click(within(card).getByRole("button", { name: "Yes, delete it" }));
+  const box = await screen.findByRole("dialog", { name: "Delete question 2?" });
+  await user.click(within(box).getByRole("button", { name: "Yes, delete it" }));
   await waitFor(() => expect(deleted).toEqual({ id: MINE, version: '"1"' }));
 });
 
@@ -149,4 +150,22 @@ test.each([
   await user.click(within(card).getByRole("button", { name: "Edit wording" }));
   await user.click(within(card).getByRole("button", { name: "Save the wording" }));
   expect(await within(card).findByText(said)).toBeInTheDocument();
+});
+
+test("a question with the expert's writing on it says why it can't be deleted", async () => {
+  asked({ questions: [mine()], assumptions: [] });
+  server.use(http.delete("/v1/cases/:caseId/questions/:id", () => HttpResponse.json({ error: { code: "question_has_writing", message: "x" } }, { status: 409 })));
+  const { user } = renderAt(`/cases/${CASE_A}/questions`);
+  const card = await screen.findByRole("article", { name: "Question 2" });
+  await user.click(within(card).getByRole("button", { name: "Delete question" }));
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Yes, delete it" }));
+  expect(await screen.findByText("You've already written on this question, so it can't be deleted.")).toBeInTheDocument();
+});
+
+test("a letter question confirmed in its own words offers no rewording; the expert's own still does", async () => {
+  asked({ questions: [question({ status: "confirmed" }), mine({ status: "confirmed" })], assumptions: [] });
+  renderAt(`/cases/${CASE_A}/questions`);
+  const letter = await screen.findByRole("article", { name: "Question 1" });
+  expect(within(letter).queryByRole("button", { name: "Edit wording" })).not.toBeInTheDocument();
+  expect(within(screen.getByRole("article", { name: "Question 2" })).getByRole("button", { name: "Edit wording" })).toBeInTheDocument();
 });

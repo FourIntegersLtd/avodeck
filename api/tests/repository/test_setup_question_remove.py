@@ -64,3 +64,24 @@ def test_only_the_experts_own_question_can_change_its_words(admin_dsn: str, seed
         conn.execute("update app.questions set text_verbatim = 'Better words' where id = %s", (added,))
         with pytest.raises(psycopg.DatabaseError, match="keeps its exact words"):
             conn.execute("update app.questions set text_verbatim = 'Other words' where id = %s", (letter,))
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "insert into app.opinions (case_id, question_id, body) values (%s, %s, '\\x00')",
+        "insert into app.range_notes (case_id, question_id, text) values (%s, %s, '\\x00')",
+    ],
+    ids=["opinion", "range note"],
+)
+def test_a_question_the_expert_has_written_on_is_not_removed(
+    admin_dsn: str, api_dsn: str, seed: Seed, written: str
+) -> None:
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        person, case, (added, _, later) = make(seed, conn)
+        conn.execute(written, (case, added))
+        with as_person(api_dsn, person) as expert:
+            with pytest.raises(psycopg.DatabaseError, match="question_has_writing"):
+                expert.execute("select app.question_remove(%s)", (added,))
+            seen = expert.execute("select number from app.questions where id in (%s, %s)", (added, later))
+            assert sorted(seen.fetchall()) == [(1,), (3,)]

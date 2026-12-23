@@ -752,3 +752,44 @@ async def test_the_packs_view_of_a_kind_is_never_recorded_as_the_experts_mark(
     assert "setup.questions.warning.outside_expertise" not in warnings
     back = await client.patch(path, json={"kind": plain["kind"]}, headers={"if-match": changed.headers["etag"]})
     assert back.json()["outside_expertise"] is False and back.json()["outside_expertise_source"] is None
+
+
+async def test_a_question_with_the_experts_opinion_on_it_is_not_deleted(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    admin: psycopg.Connection,
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    body = {"text": "Was the referral made in time?", "kind": got["questions"][0]["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    admin.execute(
+        "insert into app.opinions (case_id, question_id, body) values (%s, %s, '\\x00')", (world["case"], mine["id"])
+    )
+    path = url(world, f"questions/{mine['id']}")
+    refused = await client.delete(path, headers={"if-match": f'"{mine["version"]}"'})
+    assert refused.status_code == 409, refused.status_code
+    assert refused.json()["error"]["code"] == "question_has_writing"
+    listed = (await client.get(url(world, "questions"))).json()["questions"]
+    assert mine["id"] in {q["id"] for q in listed}
+
+
+async def test_the_experts_no_to_outside_expertise_stays_when_the_kind_changes(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    outside = LAUNCH.outside_expertise_question_types()[0]
+    plain = next(k for k in (q["key"] for q in LAUNCH.question_types()) if k != outside)
+    body = {"text": "Was the referral made in time?", "kind": outside}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    assert got["questions"] and mine["outside_expertise"] is True
+    path = url(world, f"questions/{mine['id']}")
+    for change in ({"outside_expertise": False}, {"kind": plain}, {"kind": outside}):
+        done = await client.patch(path, json=change, headers={"if-match": f'"{mine["version"]}"'})
+        assert done.status_code == 200, done.status_code
+        mine = done.json()
+        assert mine["outside_expertise"] is False
+        assert mine["answer_parts"] is None
