@@ -57,7 +57,7 @@ test("words typed while a save is on its way are saved after it, when the questi
 
 test("if saving on the way out fails, the words are still there on return", async () => {
   serve("launch");
-  saves(() => apiError("server_error", 500));
+  saves(() => apiError(500, "server_error"));
   const { router } = renderAt(url);
   fireEvent.change(await editor(), { target: { value: "Words that must not be lost." } });
   fireEvent.click(next());

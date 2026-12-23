@@ -8,6 +8,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
+import { cacheGeneration } from "../../foundation/lib/resourceCache";
 import { formatDay, formatMoment } from "../../foundation/i18n/dates";
 import {
   api,
@@ -133,6 +134,16 @@ function refusal(err: ApiError): string {
   return w("opinion.cite_failed");
 }
 const AUTOSAVE_MS = 5000;
+/** Saves still on their way from a question that has been left: coming back waits for them. */
+const leaving = new Map<string, Promise<void>>();
+/** Words that could not be saved on the way out, kept (in memory only) for the return to their question. Forgotten
+ * with the screen's other memory when the person changes (`generation`). */
+const drafts = new Map<string, { fields: Fields; version: number; generation: number }>();
+const draftOf = (key: string) => (drafts.get(key)?.generation === cacheGeneration() ? drafts.get(key) : undefined);
+// Closing the tab while such words are held asks first.
+window.addEventListener("beforeunload", (e) => {
+  if ([...drafts.keys()].some(draftOf)) e.preventDefault();
+});
 const ISSUE_TYPES = new Set([
   "uncited_fact",
   "loaded_language",
@@ -162,12 +173,14 @@ export function Opinion() {
 
 function Loader({ caseId, chosen }: { caseId: string; chosen: Chosen }) {
   const found = useResource(
-    () =>
-      unwrap(
+    async () => {
+      await leaving.get(`${caseId}/${chosen.current.id}`);
+      return unwrap(
         api.GET("/v1/cases/{case_id}/questions/{question_id}/workspace", {
           params: { path: { case_id: caseId, question_id: chosen.current.id } },
         }),
-      ),
+      );
+    },
     [caseId, chosen.current.id],
   );
   if (found.error)
@@ -205,7 +218,9 @@ function Editor({
   const [clipsShown, setClipsShown] = useState(true);
   const prose = useRef<ProseWithFiguresHandle>(null);
   const paraRef = space.question.para_ref ?? question.para_ref;
-  const [fields, setFields] = useState(() => fieldsOf(space.opinion));
+  const key = `${caseId}/${questionId}`;
+  const [draft] = useState(() => draftOf(key));
+  const [fields, setFields] = useState(() => draft?.fields ?? fieldsOf(space.opinion));
   const [issues, setIssues] = useState<Schemas["LintIssueOut"][]>(
     space.opinion?.lint ?? [],
   );
@@ -213,7 +228,7 @@ function Editor({
   // Checks the model was asked to make and could not: said plainly, never shown as passed.
   const [notRun, setNotRun] = useState<string[]>(space.not_run ?? []);
   const [asking, setAsking] = useState(false); // the model is being asked about the saved words (U-048)
-  const [status, setStatus] = useState<Status>("saved");
+  const [status, setStatus] = useState<Status>(draft ? "unsaved" : "saved");
   const [message, setMessage] = useState<string | null>(null);
   const [stale, setStale] = useState<{ saved: OpinionOut | null } | null>(null);
   const [dismissing, setDismissing] = useState<Schemas["LintIssueOut"] | null>(
@@ -244,11 +259,13 @@ function Editor({
 
   const latest = useRef(fields);
   latest.current = fields;
-  const version = useRef(space.opinion?.version ?? 0);
-  const changed = useRef(0);
+  const version = useRef(draft?.version ?? space.opinion?.version ?? 0);
+  const changed = useRef(draft ? 1 : 0);
   const saved = useRef(0);
-  const busy = useRef(false);
+  const running = useRef<Promise<void> | null>(null); // the save on its way, if any
   const stoppedAt = useRef<number | null>(null);
+  const failedAt = useRef<number | null>(null); // the change whose save last failed
+  const gone = useRef(false);
   const path = { case_id: caseId, question_id: questionId };
 
   const adopt = (o: OpinionOut) => {
@@ -284,14 +301,7 @@ function Editor({
 
   const retry = useRef<number | undefined>(undefined);
 
-  const save = useCallback(async (): Promise<void> => {
-    if (
-      busy.current ||
-      saved.current === changed.current ||
-      stoppedAt.current === changed.current
-    )
-      return;
-    busy.current = true;
+  const put = async (): Promise<void> => {
     const mark = changed.current;
     const f = latest.current;
     setStatus("saving");
@@ -329,15 +339,45 @@ function Editor({
       } else {
         setMessage(errorMessage(err, { invalid: "write.opinion.cite_failed" }));
         setStatus("failed");
+        failedAt.current = mark;
         window.clearTimeout(retry.current);
-        retry.current = window.setTimeout(() => setTick((n) => n + 1), AUTOSAVE_MS); // clock, not data: tries the save again, reads nothing
+        if (!gone.current) retry.current = window.setTimeout(() => setTick((n) => n + 1), AUTOSAVE_MS); // clock, not data: tries the save again, reads nothing
       }
-    } finally {
-      busy.current = false;
     }
     if (changed.current !== saved.current && !stale) setTick((n) => n + 1);
+  };
+
+  /** Saves what has not been saved; asked while a save is on its way, it saves the rest after it. */
+  const save = useCallback(async (): Promise<void> => {
+    if (running.current) return running.current.then(() => save());
+    if (saved.current === changed.current || stoppedAt.current === changed.current) return;
+    running.current = put().finally(() => (running.current = null));
+    return running.current;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caseId, questionId]);
+
+  // Leaving the question, however it is left, saves first (N-042); what cannot be saved is kept for the return.
+  useEffect(() => {
+    drafts.delete(key);
+    gone.current = false;
+    const unload = (e: BeforeUnloadEvent) => {
+      if (saved.current !== changed.current) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", unload);
+    return () => {
+      window.removeEventListener("beforeunload", unload);
+      gone.current = true;
+      const generation = cacheGeneration();
+      // A save that has just failed is not sent again at once: the words are held for the return.
+      const attempt = failedAt.current === changed.current ? Promise.resolve() : save();
+      leaving.set(
+        key,
+        attempt.then(() => {
+          if (saved.current !== changed.current) drafts.set(key, { fields: latest.current, version: version.current, generation });
+        }),
+      );
+    };
+  }, [key, save]);
 
   // The retry after a failed save must not outlive the screen or the question it was for.
   useEffect(() => () => window.clearTimeout(retry.current), [caseId, questionId]);
