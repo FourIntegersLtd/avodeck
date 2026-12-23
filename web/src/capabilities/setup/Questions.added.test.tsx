@@ -116,7 +116,8 @@ test("the pack's suggestion about expertise is a question with Yes and No, not a
   server.use(
     http.patch("/v1/cases/:caseId/questions/:id", async ({ request }) => {
       sent.push(await request.json());
-      return HttpResponse.json(question({ version: 2 }), { headers: { etag: '"2"' } });
+      // still unanswered as far as the screen is told, so the second answer can be given in the same test
+      return HttpResponse.json(question({ kind: "causation", outside_expertise: true, outside_expertise_source: "pack" }), { headers: { etag: '"1"' } });
     }),
   );
   const { user } = renderAt(`/cases/${CASE_A}/questions`);

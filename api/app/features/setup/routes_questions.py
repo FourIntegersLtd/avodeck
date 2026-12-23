@@ -407,6 +407,12 @@ async def update_question(
         if body.kind not in {q["key"] for q in pack.question_types()}:
             raise invalid("kind")
         changes["kind"] = body.kind
+        # the pack's view of the new kind is a suggestion; what the expert said themselves stays
+        if row["status"] == "suggested" and row["outside_expertise_source"] != "expert":
+            suggested = body.kind in set(pack.outside_expertise_question_types())
+            changes["outside_expertise"] = suggested
+            changes["answer_parts"] = (pack.outside_expertise_parts() or None) if suggested else None
+            changes["outside_expertise_source"] = "pack" if suggested else None
     if body.outside_expertise is not None:
         changes["outside_expertise"] = body.outside_expertise
         if row["status"] == "suggested":  # a confirmed question keeps its parts and source (database guard)
@@ -487,7 +493,7 @@ async def add_question(
             body.kind,
             outside,
             parts if outside else None,
-            "expert" if outside else None,
+            "pack" if outside else None,
             short_title(body.text),
         ),
     )

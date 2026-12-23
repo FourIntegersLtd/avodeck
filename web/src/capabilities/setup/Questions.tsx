@@ -384,7 +384,7 @@ function ItemCard({
           </Button>
         </Notice>
       )}
-      {outside && <OutsideExpertise question={item as QuestionItem} pack={pack} locked={locked} party={party} onAnswer={() => save({ confirm: true })} onDraft={onDraft} />}
+      {outside && <OutsideExpertise question={item as QuestionItem} pack={pack} locked={locked} party={party} onAnswer={() => save({ confirm: true })} onSay={(yes) => save({ outside_expertise: yes })} onDraft={onDraft} />}
       {editing && (
         <form
           className="av-stack"
@@ -470,8 +470,10 @@ function OutsideExpertise({
   locked,
   party,
   onAnswer,
+  onSay,
   onDraft,
 }: {
+  onSay: (yes: boolean) => void | Promise<unknown>;
   question: QuestionItem;
   pack?: Schemas["CasePack"];
   locked: boolean;
@@ -498,6 +500,17 @@ function OutsideExpertise({
           {parts && <> {t("setup.questions.expertise_parts", { parts })}</>}
         </p>
       </div>
+      {!locked && question.outside_expertise_source === "pack" && question.status === "suggested" && (
+        <div className="av-row">
+          <p>{sw("questions.expertise_ask", { profession: pack?.profession ?? "" })}</p>
+          <Button variant="secondary" onClick={() => void onSay(true)}>
+            {sw("questions.yes")}
+          </Button>
+          <Button variant="secondary" onClick={() => void onSay(false)}>
+            {sw("questions.no")}
+          </Button>
+        </div>
+      )}
       {!locked && (
         <div className="av-row">
           {parts && question.status !== "confirmed" && (
