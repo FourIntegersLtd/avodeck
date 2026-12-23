@@ -29,6 +29,7 @@ from app.core.contracts.citations import Citation, CitationProblem, citation_pro
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog
+from app.core.contracts.step_meters import answered_count
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
@@ -104,6 +105,9 @@ def declaration_paragraphs(pack: MergedPack) -> list[str]:
 
 def fix(screen: str, item: object, sentence: int | None = None) -> dict[str, Any]:
     return {"screen": screen, "item": str(item)} | ({} if sentence is None else {"sentence": sentence})
+
+
+_CLIP_LINE = re.compile(r"^[ \t]*\[\[clip:\d+\]\][ \t]*$", re.M)
 
 
 @dataclass
@@ -644,10 +648,16 @@ async def _page_limit(i: Inputs, r: Result) -> Result:
 
 
 async def _questions_answered(i: Inputs, r: Result) -> Result:
-    answered = {o.question_id for o in i.opinions if o.body.strip()}
-    return r.counted(len(i.questions), "question").failing(
-        [fix("S15", q.id) for q in i.questions if q.id not in answered]
-    )
+    """Counted by the writing screens' rule (`answered_count`); the places to fix are worked out from the text."""
+    answered, total = await answered_count.get()(i.conn, i.crypto, i.case_id, i.pack)
+    r.counted(len(i.questions), "question")
+    if answered >= total:
+        return r
+    opinion = {o.question_id: o for o in i.opinions}
+    # a clip marker alone is not words
+    wordless = [q for q in i.questions if q.id not in opinion or not _CLIP_LINE.sub("", opinion[q.id].body).strip()]
+    no_view = [q for q in i.questions if q.id in opinion and opinion[q.id].view is None]
+    return r.failing([fix("S15", q.id) for q in wordless or no_view or i.questions])
 
 
 async def _points_considered(i: Inputs, r: Result) -> Result:

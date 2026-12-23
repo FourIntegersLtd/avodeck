@@ -19,7 +19,8 @@ from typing import Annotated, Literal
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts import opinions, profile, questions
+from app.core.contracts import profile
+from app.core.contracts.step_meters import answered_count
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -201,8 +202,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
         # generated from the read log; the expert cannot write in it
         order.append(REVIEW_SCOPE)
     _, addressed, _, _ = await _settings(conn, case_id)
-    asked = {q.id for q in await questions.confirmed_questions(conn, case_id)}
-    answered = len(asked & {o.question_id for o in await opinions.latest_opinions(conn, case_id, crypto)})
+    answered, total = await answered_count.get()(conn, crypto, case_id, pack)
     checklist = pack.compliance_checklist()
     cur = await conn.execute("select label, court_track from app.cases where id = %s", (case_id,))
     label, track = await cur.fetchone() or ("", None)
@@ -244,7 +244,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
                 generated=k in GENERATED,
                 written=k in written,
                 done=answered if k == OPINION else None,
-                total=len(asked) if k == OPINION else None,
+                total=total if k == OPINION else None,
             )
             for k in order
         ],
