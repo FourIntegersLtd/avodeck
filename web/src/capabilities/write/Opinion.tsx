@@ -474,6 +474,12 @@ function Editor({
         ? latest.current.refs
         : [...latest.current.refs, refTo(chip)];
     const marker = `[[cite:${(known >= 0 ? known : refs.length - 1) + 1}]]`;
+    const { body } = latest.current;
+    if (adding?.body === body) {
+      setAdding(null);
+      edit({ body: `${body.slice(0, adding.at)} ${marker}${body.slice(adding.at)}`, refs });
+      return;
+    }
     if (prose.current) {
       // The text is in several boxes: the marker goes where the caret last was, in whichever box that is.
       latest.current = { ...latest.current, refs };
@@ -506,18 +512,42 @@ function Editor({
   const [pageFilter, setPageFilter] = useState<number | null>(null);
   const factsTitle = useRef<HTMLHeadingElement>(null);
   const onPage = <T extends { page_no: number }>(list: T[]) => (pageFilter === null ? list : list.filter((f) => f.page_no === pageFilter));
+  // Where the next fact clicked is to go: the end of the sentence "Add the page" was pressed on. It lapses once
+  // the words change.
+  const [adding, setAdding] = useState<{ at: number; body: string } | null>(null);
+  const [added, setAdded] = useState<{ page: number; fact: string } | null>(null);
   const addPage = (issue: Schemas["LintIssueOut"]) => {
+    const { body, refs } = latest.current;
+    const end = Math.min(issue.sentence_end ?? body.length, body.length);
+    const at = /[.!?]/.test(body[end - 1] ?? "") ? end - 1 : end;
     const page = typedPage(issue.words);
+    setAdded(null);
+    setAdding({ at, body });
     if (!page) {
-      // No page to look up: land on the sentence in the marked copy.
+      // No page to look up: land on the sentence in the marked copy, and say what to click.
       goToSentence(issue);
       return;
     }
     setPageFilter(Number(page));
-    const { body, refs } = latest.current;
-    const end = Math.min(issue.sentence_end ?? body.length, body.length);
-    const at = /[.!?]/.test(body[end - 1] ?? "") ? end - 1 : end;
-    prose.current?.placeCaret(toShown(body, labelOf(refs)), toShown(body.slice(0, at), labelOf(refs)).length);
+    const [only, more] = space.chips.filter((c) => c.page_no === Number(page));
+    // One checked fact on that page: that is the page to add. (The warning is about the saved words.)
+    if (only && !more && body === savedBody) {
+      setAdding(null);
+      const known = refs.findIndex((r) => r.fact_id === only.fact_id);
+      const next = known >= 0 ? refs : [...refs, refTo(only)];
+      const marker = `[[cite:${(known >= 0 ? known : next.length - 1) + 1}]]`;
+      // "(page 214)" typed by hand becomes the citation itself; otherwise it goes at the end of the sentence.
+      const typed = body.indexOf(`(${issue.words})`, issue.sentence_start ?? 0);
+      edit({
+        refs: next,
+        body:
+          typed >= 0 && typed < end
+            ? body.slice(0, typed) + marker + body.slice(typed + issue.words.length + 2)
+            : `${body.slice(0, at)} ${marker}${body.slice(at)}`,
+      });
+      setAdded({ page: only.page_no, fact: only.value });
+      return;
+    }
     factsTitle.current?.focus();
     factsTitle.current?.scrollIntoView?.({ block: "center" });
   };
@@ -908,6 +938,10 @@ function Editor({
                 </Button>
               </div>
             ))}
+            <div role="status">
+              {adding && adding.body === fields.body && <p>{w("opinion.choose_fact")}</p>}
+              {added && <p>{w("opinion.added_page", added)}</p>}
+            </div>
             {notRun.length > 0 && (
               <Notice tone="warning">
                 <p>{w("opinion.check_not_run")}</p>
