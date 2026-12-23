@@ -517,3 +517,30 @@ async def test_a_visit_whose_date_a_question_names_says_so(client_for: ClientFor
     seen = (await client.get(f"/v1/cases/{case.id}/consultations/{visit}")).json()
     assert seen["named_by_numbers"] == [1]
     assert seen["question_numbers"] == [], "a mention is not a link the expert confirmed"
+
+
+async def test_a_visit_a_question_names_is_not_counted_or_listed_as_not_linked(
+    client_for: ClientFor, seed: Seed
+) -> None:
+    case = Case(seed, LAUNCH)
+    case.fact("consultation", date(2024, 5, 1))
+    other = case.fact("consultation", date(2024, 5, 2), page=2)
+    result = case.fact("result", date(2024, 5, 1), page=3)
+    case.question(1, "zz on 1st May 2024 zz?")
+    client = await client_for(case.expert)
+    body = (await client.get(f"/v1/cases/{case.id}/timeline")).json()
+    assert body["counts"]["not_linked"] == 2, "the named visit is not counted"
+    only = (await client.get(f"/v1/cases/{case.id}/timeline", params={"only": "not_linked"})).json()
+    assert {r["fact_id"] for r in only["chronology"]} == {str(other), str(result)}
+
+
+async def test_the_not_linked_filter_is_not_offered_when_every_visit_is_named(
+    client_for: ClientFor, seed: Seed
+) -> None:
+    case = Case(seed, LAUNCH)
+    case.fact("consultation", date(2024, 5, 1))
+    case.question(1, "zz on 1st May 2024 zz?")
+    client = await client_for(case.expert)
+    body = (await client.get(f"/v1/cases/{case.id}/timeline")).json()
+    assert body["counts"]["not_linked"] == 0
+    assert "not_linked" not in body["status_options"]
