@@ -1,9 +1,15 @@
 // Small helpers the five after-serving screens share: waiting for a queued job, dates, labels for pack keys, and a
 // labelled select.
-import { useEffect, useId, useState, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type SelectHTMLAttributes } from "react";
+import { useSearchParams } from "react-router-dom";
 import { hasMessage, humanise, t } from "../../foundation/i18n";
 import { DEFAULT_LOCALE, formatDay, parseDay } from "../../foundation/i18n/dates";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
+import { screenPath } from "../../foundation/lib/screens";
+import { useResource } from "../../foundation/lib/useResource";
+import { api, unwrap } from "../../foundation/platform-client";
+import { LinkButton } from "../../foundation/ui";
+import { w } from "./words";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useSession } from "../../foundation/lib/session";
 
@@ -81,6 +87,42 @@ export function Select({ label, children, ...rest }: { label: string } & SelectH
     <div className="av-field">
       <label className="av-field__label" htmlFor={id}>{label}</label>
       <select id={id} className="av-input" {...rest}>{children}</select>
+    </div>
+  );
+}
+
+/** For a form opened by a button: scrolls it into view with the cursor in its first box, and Escape closes it.
+ * Without `onClose` (a form that is always there) it does neither. */
+export function useOpenedForm<T extends HTMLElement>(onClose?: () => void) {
+  const ref = useRef<T>(null);
+  const opened = useRef(!!onClose);
+  useEffect(() => {
+    if (!opened.current) return;
+    ref.current?.scrollIntoView?.({ block: "nearest" });
+    ref.current?.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
+  }, []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") onClose?.();
+  };
+  return { ref, onKeyDown };
+}
+
+/** Where a set of questions or the other expert's report comes from: add the file to the case, or pick one
+ * already added (kept in the address as `?document=`). */
+export function ChooseFile({ caseId }: { caseId: string }) {
+  const [params, setParams] = useSearchParams();
+  const summary = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/bundle/summary", { params: { path: { case_id: caseId } } })), [caseId]);
+  const add = screenPath("add_papers", { caseId });
+  const documents = summary.data?.documents ?? [];
+  return (
+    <div className="av-stack">
+      {add && <div><LinkButton to={add} variant="secondary">{w("files.add")}</LinkButton></div>}
+      {documents.length > 0 && (
+        <Select label={w("files.which")} value={params.get("document") ?? ""} onChange={(e) => setParams({ document: e.target.value }, { replace: true })}>
+          <option value="" />
+          {documents.map((d) => <option key={d.id} value={d.id}>{d.filename}</option>)}
+        </Select>
+      )}
     </div>
   );
 }

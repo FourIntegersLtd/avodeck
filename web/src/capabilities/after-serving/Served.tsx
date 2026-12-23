@@ -37,7 +37,7 @@ export function ServedScreen() {
   if (!version) {
     return (
       <div className="av-page av-stack">
-        <h2>{w("served.title")}</h2>
+        <h2>{w("served.before_title")}</h2>
         <Notice><p>{w("served.not_served")}</p></Notice>
       </div>
     );

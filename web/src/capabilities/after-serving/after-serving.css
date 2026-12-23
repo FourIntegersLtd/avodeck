@@ -119,16 +119,10 @@
 .av-after-side { flex: 1 1 340px; }
 .av-after-disclosure summary { cursor: pointer; font-weight: 700; color: var(--green); min-height: 52px; display: flex; align-items: center; }
 .av-after-form { gap: 18px; }
-.av-after-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
-.av-after-kind { background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--radius-large); padding: 18px 20px; display: flex; gap: 14px; align-items: flex-start; cursor: pointer; }
-.av-after-kind:has(input:checked) { background: var(--surface-faint); border: 2px solid var(--green); padding: 17.5px 19.5px; }
-.av-after-kind input { width: 22px; height: 22px; accent-color: var(--green); margin: 2px 0 0; flex: none; }
-.av-after-kind > span { display: flex; flex-direction: column; }
-.av-after-kind .av-muted { font-size: 15px; }
 .av-after-pcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-large); padding: 24px 26px; gap: 16px; }
 .av-after-pcard h4 { margin: 0; font-size: 19px; }
 .av-after-pcard .av-stack > * { margin: 0; }
-.av-after-label, .av-after-pcard .av-field__label { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink-soft); text-transform: uppercase; }
+.av-after-label, .av-after-pcard .av-field__label { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink-soft); }
 .av-after-label--green { color: var(--green); }
 .av-after-struck { color: var(--ink-muted); font-size: 18px; line-height: 1.6; }
 .av-after-struck del { text-decoration-color: var(--red); }
