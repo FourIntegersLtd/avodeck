@@ -40,7 +40,7 @@ from app.core.ai import pii
 from app.core.contracts.focus import ROUTES, AcceptedTerm, FocusPeriod, RouteKey
 from app.core.packs import REPO, MergedPack, PackLibrary, default_library
 from app.evals import focus_vectors
-from app.features.pipeline import focus, focus_codes, focus_meaning, focus_rule_route
+from app.features.pipeline import focus, focus_codes, focus_meaning, focus_read, focus_rule_route
 from app.features.setup.focus import pack_terms
 
 Row = dict[str, Any]
@@ -200,6 +200,28 @@ def _meaning(bundle: Bundle) -> Inputs:
     vectors = {row["id"]: v for row in bundle.rows if (v := stored.passage(row["text"])) is not None}
     found = focus_meaning.raises(ready, vectors)
     return {i: {"raised": found.get(i, ())} for i in vectors}
+
+
+@route("ai_read")
+def _ai_read(bundle: Bundle) -> Inputs:
+    """The AI read, from answers recorded beside the bundles; no model is called. A recorded answer goes through the
+    product's own checks, and a row without one that passes is not covered."""
+    path = bundle.folder / "ai_read" / f"{bundle.topic}.json"
+    if not path.exists():
+        raise NotRun("no recorded answers")
+    recorded = json.loads(path.read_text())
+    if recorded["prompt_version"] != focus_read.PROMPT_VERSION:
+        raise NotRun("the recorded answers are for another prompt")
+    rows = {row["id"]: row for row in bundle.rows}
+    reasons = [reason.key for reason in bundle.pack.focus_raise_reasons()]
+    found: dict[str, Mapping[str, Any]] = {}
+    for batch in recorded["batches"]:
+        ids = {uuid.uuid5(uuid.NAMESPACE_URL, i): i for i in batch["rows"]}
+        items = [focus_read.Item(key, key, _entry(rows[i]).words) for key, i in ids.items()]
+        for key, read in focus_read.checked(items, batch["answer"], reasons).items():
+            link = focus_read.raised(read)
+            found[ids[key]] = {"raised": (link,) if link is not None else ()}
+    return found
 
 
 @cache

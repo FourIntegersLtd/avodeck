@@ -1,6 +1,6 @@
 """SQL for what each search of a focused review raised and how it went (`entry_focus_raises` and `focus_route_runs`,
-migration 0154, decision 0048). Written by the `score_focus` job; read by the other slices through
-`core/contracts/focus.py`. Ids, keys and counts only (rule 6).
+migration 0154, decision 0048). Written by the `score_focus` and `read_focus_entries` jobs; read by the other slices
+through `core/contracts/focus.py`. Ids, keys and counts only (rule 6).
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ async def replace_raises(
     covered: Collection[uuid.UUID],
     *,
     model_id: str | None = None,
+    prompt_version: str | None = None,
 ) -> None:
     """Stores what `route` raised for the entries it looked at (`covered`), in place of what an earlier run of the
     same route raised for them. Another route's raises, and those of an entry this run could not look at, stay. An
@@ -50,14 +51,24 @@ async def replace_raises(
     ]
     await conn.execute(
         "insert into app.entry_focus_raises"
-        " (entry_id, case_id, focus_version_id, route, reason_key, mention, term_id, word_ids, model_id)"
-        " select r.entry_id, %s, %s, %s, r.reason_key, r.mention, r.term_id, r.word_ids, %s"
+        " (entry_id, case_id, focus_version_id, route, reason_key, mention, term_id, word_ids, model_id,"
+        " prompt_version)"
+        " select r.entry_id, %s, %s, %s, r.reason_key, r.mention, r.term_id, r.word_ids, %s, %s"
         " from jsonb_to_recordset(%s::jsonb)"
         " as r(entry_id uuid, reason_key text, mention text, term_id uuid, word_ids text[])"
         " join app.record_entries e on e.id = r.entry_id"
         " on conflict do nothing",
-        (case_id, focus_version_id, route, model_id, json.dumps(rows)),
+        (case_id, focus_version_id, route, model_id, prompt_version, json.dumps(rows)),
     )
+
+
+async def raised_by(conn: AsyncConnection, focus_version_id: uuid.UUID, route: RouteKey) -> set[uuid.UUID]:
+    """The entries `route` raised in this version."""
+    cur = await conn.execute(
+        "select distinct entry_id from app.entry_focus_raises where focus_version_id = %s and route = %s",
+        (focus_version_id, route),
+    )
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def store_runs(
