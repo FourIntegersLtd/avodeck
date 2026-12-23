@@ -62,8 +62,10 @@ def test_a_body_with_no_form_takes_any_number(library: packs.PackLibrary, combo:
 def test_a_form_that_is_not_a_pattern_is_refused_at_load(tmp_path: Path) -> None:
     launch, fixtures = copy_packs(tmp_path)
     meta = fixtures / f"jurisdiction/{FIXTURE.jurisdiction}/pack.yaml"
-    text = meta.read_text().split("registration_number_formats:")[0]
-    write(meta, text + "registration_number_formats: {ZZ-REG: '('}\n")
+    old = "registration_number_formats: {ZZ-REG: 'ZZ\\d{4}'}"
+    text = meta.read_text()
+    assert old in text
+    write(meta, text.replace(old, "registration_number_formats: {ZZ-REG: '('}"))
     with pytest.raises(packs.PackError, match="registration_number_formats"):
         packs.load_library(launch, fixtures)
 
