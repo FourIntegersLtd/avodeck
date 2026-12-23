@@ -27,6 +27,7 @@ import dateparser
 from psycopg import AsyncConnection
 
 from app.core.contracts import ai_calls, focus, opinions, profile, questions
+from app.core.contracts.case_identity import court_number
 from app.core.contracts.case_names import party_names
 from app.core.contracts.citations import Citation, differs
 from app.core.contracts.clips import ClipImage, ClipRef, ClipRow, ClipUnavailable, clip_image, clip_rows
@@ -449,6 +450,9 @@ async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, cr
     name = pack_file(pack, "report_sections.yaml").get("report_name")
     if name:
         out.append(f"{name}: {row[0]}" if row and row[0] else str(name))
+    number = await court_number(conn, case_id)
+    if number:
+        out.append(f"{pack.term('court_number')}: {number}")
     parties = await party_names(conn, crypto, case_id)
     if parties:
         out.append(word(language, "title_parties", names="; ".join(parties)))
@@ -631,14 +635,18 @@ def _opinions(
 
 
 async def _conflicts(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> list[Para]:
-    """The conflicts statement the expert's declaration produces (screen 05), with what they disclosed. Nothing until
-    it is declared, or once an answer has changed since: the final check then asks for it again."""
+    """The report's conflicts section under the pack's heading: its sentence when none is declared, else the
+    statement the expert's declaration produced (screen 05) with what they disclosed. Nothing until it is declared,
+    or once an answer has changed since: the final check then asks for it again."""
     declared = await profile.conflict_declaration(conn, case_id)
     if declared is None or declared.out_of_date:
         return []
-    conflicts = pack.conflicts()
-    statement = conflicts["statement"].get(declared.outcome)
-    out = [Para(" ".join(str(statement).split()))] if statement else []
+    conflicts, wording = pack.conflicts(), pack.conflicts_wording()
+    if declared.outcome == "disclosed":
+        opening = conflicts["statement"].get(declared.outcome) or wording["declared"]
+    else:
+        opening = wording["none"]
+    out = [Para(wording["heading"]), Para(" ".join(str(opening).split()))]
     if declared.outcome == "disclosed":
         asked = {str(q["key"]): str(q["text"]) for q in conflicts["questions"]}
         for answer in declared.answers:
