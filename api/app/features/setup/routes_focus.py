@@ -28,7 +28,9 @@ from app.core.contracts.case_identity import identity_for
 from app.core.contracts.focus import (
     SCORE_FOCUS,
     case_focus,
+    enabled_routes,
     frozen_settings,
+    meaning_by_entry_on,
     queue_focus_scoring,
     require_focus_on,
     scoring_status,
@@ -365,7 +367,13 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: boo
         snapshot["index_date"] = index_date.isoformat()
     period = await _period(conn, case_id)
     if period is not None:  # left out when there is none: such a version is read through its index date
-        snapshot |= frozen_settings(pack, period.start, period.end)
+        snapshot |= frozen_settings(
+            pack,
+            period.start,
+            period.end,
+            routes=await enabled_routes(conn, case_id),
+            meaning_by_entry=await meaning_by_entry_on(conn, case_id),
+        )
     return snapshot
 
 
