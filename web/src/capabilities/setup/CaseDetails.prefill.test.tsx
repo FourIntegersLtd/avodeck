@@ -117,3 +117,37 @@ test("the questions screen says the letter waits for the name, not that it is be
   expect(screen.queryByText("setup.questions.warning.needs_name")).toBeNull();
   expect(screen.queryByText("We couldn't read the letter. Please try again.")).toBeNull();
 });
+
+test("a firm from the letter with no person's name does not hold up the save, and stays suggested (R4-12)", async () => {
+  const { user, sent } = open(
+    [
+      { field: "instructing_party_firm", value: "Harland & Price LLP" },
+      { field: "due_date", value: "2027-06-01" },
+    ],
+    { identityRecorded: true },
+  );
+  const region = await who();
+  await waitFor(() => expect(within(region).getByLabelText("Firm or organisation")).toHaveValue("Harland & Price LLP"));
+  await save(user);
+  await waitFor(() => expect(sent.decision).toEqual([{ id: "s1", decision: "accepted" }]));
+  expect(sent.instructing).toBeUndefined();
+  expect(within(region).getByLabelText("Firm or organisation")).toHaveValue("Harland & Price LLP");
+});
+
+test("a refused part leaves only what was saved settled, and a retry settles the rest (R4-12)", async () => {
+  const { user, sent } = open(LETTER, { identityRecorded: true });
+  let refuse = true;
+  server.use(
+    http.post("/v1/cases/:caseId/parties", async () =>
+      refuse ? json({ error: { code: "invalid", fields: {} } }, 422) : json({}, 201),
+    ),
+  );
+  const region = await who();
+  await waitFor(() => expect(within(region).getByLabelText("Firm or organisation")).toHaveValue("Harland & Price LLP"));
+  const settled = () => (sent.decision as { id: string }[] | undefined)?.map((d) => d.id) ?? [];
+  await save(user);
+  await waitFor(() => expect(settled()).toEqual(["s0", "s1"]));
+  refuse = false;
+  await save(user);
+  await waitFor(() => expect(settled()).toEqual(["s0", "s1", "s2", "s3"]));
+});
