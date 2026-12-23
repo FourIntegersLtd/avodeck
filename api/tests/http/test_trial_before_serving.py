@@ -7,7 +7,7 @@ import psycopg
 import pytest
 
 from tests.fixtures.trial.fixtures import aconn, app, combo, reads, storage, world  # noqa: F401
-from tests.fixtures.trial.world import Reads, World, build
+from tests.fixtures.trial.world import DISCUSSION, Reads, World, build, meeting_type
 from tests.support.db import ClientFor
 from tests.support.packs import Combo
 from tests.support.seed import Seed
@@ -30,4 +30,19 @@ async def test_the_trial_pack_screen_is_told_the_report_is_not_served(client_for
 
 async def test_the_trial_pack_screen_is_told_the_report_is_served(client_for: ClientFor, world: World) -> None:
     resp = await (await client_for(world.expert)).get(world.url("trial-pack/latest"))
+    assert resp.json()["served"] is True
+
+
+async def test_a_discussion_cannot_be_set_up_before_the_report_is_served(client_for: ClientFor, unserved: World) -> None:
+    client = await client_for(unserved.expert)
+    body = {"type": meeting_type(unserved.combo)["key"], "discussion_on": DISCUSSION.isoformat()}
+    resp = await client.post(unserved.url("expert-meetings"), json=body)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "not_served"
+    listed = (await client.get(unserved.url("expert-meetings"))).json()
+    assert listed["meetings"] == [] and listed["served"] is False
+
+
+async def test_the_statement_screen_is_told_the_report_is_served(client_for: ClientFor, world: World) -> None:
+    resp = await (await client_for(world.expert)).get(world.url("expert-meetings"))
     assert resp.json()["served"] is True
