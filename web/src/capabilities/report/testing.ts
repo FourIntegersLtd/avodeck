@@ -32,7 +32,7 @@ export function versionOut(over: Partial<Schemas["VersionOut"]> = {}): Schemas["
 
 export function reportOut(run: PackRun, over: Partial<Schemas["ReportOut"]> = {}): Schemas["ReportOut"] {
   const version = versionOut();
-  const items = checklistItems(run).map((item, i) => ({ key: item.key, text: item.text ?? null, text_key: item.text_key ?? null, done: i === 0 }));
+  const items = checklistItems(run).map((item, i) => ({ key: item.key, text: item.text ?? null, text_key: item.text_key ?? null, done: i === 0, automatic: false, section: null }));
   const out = {
     checklist: { rule_ref: "ref", items, done: items.filter((i) => i.done).length, total: items.length },
     sections: sectionKeys(run).map((key, i) => ({ key, written: i === 0, generated: i !== 0 })),

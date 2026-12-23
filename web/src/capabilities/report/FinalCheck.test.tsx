@@ -226,3 +226,23 @@ test("the review-scope checks have plain names and explanations, and the spot ch
   expect(screen.getByText(M["report.check.explain.spot_check_done"]!)).toBeInTheDocument();
   expect(screen.getByText(M["report.check.name.review_scope_stated"]!)).toBeInTheDocument();
 });
+
+test("a part the build can find is not a tick: a missing one links to its section", async () => {
+  const fix = { screen: "S16", item: "summary" };
+  const items = [
+    { key: "literature", text: "The literature relied on", text_key: null, done: false, automatic: false, section: null },
+    { key: "summary", text: "A summary of the conclusions reached", text_key: null, done: false, automatic: true, section: "summary" },
+    { key: "instructions", text: "The substance of the instructions", text_key: null, done: true, automatic: true, section: "instructions" },
+  ];
+  serve("launch", {
+    report: reportOut("launch", { checklist: { rule_ref: "ref", items, done: 1, total: 3 } }),
+    check: finalCheck({ passed: false, results: [checkResult({ key: "required_contents_present", source: "pack", text: "Every part the court asks for", outcome: "failed", count: 2, fix, fixes: [fix] })] }),
+  });
+  renderAt(url);
+  const card = await screen.findByRole("listitem", { name: "Every part the court asks for" });
+  const boxes = await within(card).findAllByRole("checkbox");
+  expect(boxes).toHaveLength(1);
+  expect(boxes[0]).toHaveAccessibleName("The literature relied on");
+  expect(within(card).getByRole("link", { name: "Write: A summary of the conclusions reached" })).toHaveAttribute("href", `/cases/${CASE_A}/report?item=summary`);
+  expect(within(card).queryByText("The substance of the instructions")).toBeNull();
+});
