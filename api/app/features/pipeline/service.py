@@ -614,13 +614,12 @@ async def bounded[T](
     stop: Stop | None = None,
     *,
     label: Callable[[T], int | None] | None = None,
-    on_error: Callable[[Exception], None] | None = None,
 ) -> None:
     """Run `work` on every item, at most `limit` at once.
 
     After an error (a pause, `ProcessingPaused`, included) no new item starts, items already running finish
-    (their model calls are already paid for), then the first error is raised; `on_error` hears each as it
-    arrives. A cancellation, or a closed batch run (`BatchRunClosed`), cancels the running items at once.
+    (their model calls are already paid for), then the first error is raised. A cancellation, or a closed batch
+    run (`BatchRunClosed`), cancels the running items at once.
 
     With `stop`, it is asked before each item starts: once it says yes, no new item starts, items
     already running finish, and the job pauses with reason `cancelled`.
@@ -664,8 +663,6 @@ async def bounded[T](
                 raise
             except Exception as exc:
                 failed = failed or exc
-                if on_error is not None:
-                    on_error(exc)
 
     tasks = [asyncio.create_task(one(item)) for item in items]
     try:
@@ -1261,6 +1258,20 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         nonlocal halted
         halted = halted or error
 
+    def heard[T](work: Callable[[T], Awaitable[None]]) -> Callable[[T], Awaitable[None]]:
+        """`work`, with any error it raises noted at once, before the items still running go on."""
+
+        async def run(item: T) -> None:
+            try:
+                await work(item)
+            except BatchRunClosed:
+                raise
+            except Exception as exc:
+                halt(exc)
+                raise
+
+        return run
+
     async def ask(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
         if halted is not None:
             raise halted
@@ -1281,7 +1292,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         async def load(item: tuple[uuid.UUID, int]) -> None:
             loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0], anchor=anchor)
 
-        await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope), on_error=halt)
+        await bounded(list(batch), heard(load), _width(CONCURRENCY), _stop(ctx, scope))
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
         answers: dict[int, Mapping[str, Any]] = {}
         asked = False
@@ -1497,7 +1508,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
 
         # Pages with little to show are asked again alongside each other; their writes still go one at a time.
         still = [item for item in batch if item[0] not in unanswered]
-        await bounded(still, finish_page, _width(CONCURRENCY), on_error=halt)
+        await bounded(still, heard(finish_page), _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
         await _report_batch(ctx, scope, done, len(waiting))
         if halted is not None:
@@ -1513,9 +1524,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 anchor = await _latest_date_once_read(ctx, services, pack, who, [page_id for page_id, _ in waiting])
             else:
                 anchor = scope.date_anchor
-            await bounded(
-                batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope), on_error=halt
-            )
+            await bounded(batches, heard(one_batch), _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
     if scope is None:
