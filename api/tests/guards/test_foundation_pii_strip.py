@@ -303,3 +303,54 @@ def test_small_letter_close_and_way_and_house_words_in_clinical_text_survive(
     library: PackLibrary, clinical: str
 ) -> None:
     assert pii.strip(clinical, pack=merged(library, LAUNCH)).text == clinical
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("Penicillin Allergy Rose Cottage, Mill Lane.", "Penicillin Allergy [ADDRESS_1]."),
+        ("Warfarin Stopped. Rose Cottage, Mill Lane.", "Warfarin Stopped. [ADDRESS_1]."),
+        ("penicillin allergy rose cottage, mill lane.", "penicillin allergy [ADDRESS_1]."),
+    ],
+)
+def test_the_house_name_rule_never_takes_the_words_before_it(
+    library: PackLibrary, written: str, expected: str
+) -> None:
+    """R5-01: what stands before the house name may be an allergy or a drug."""
+    assert pii.strip(written, pack=merged(library, LAUNCH)).text == expected
+
+
+@pytest.mark.parametrize(
+    "clinical",
+    [
+        "2 wounds healing close, no infection",
+        "1 suture close, dressing",
+        "Tube 2 fingers part way, resited",
+        "1 syringe drive, running",
+    ],
+)
+def test_wound_and_tube_notes_are_not_addresses(library: PackLibrary, clinical: str) -> None:
+    assert pii.strip(clinical, pack=merged(library, LAUNCH)).text == clinical
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "ROSE COTTAGE, MILL LANE",
+        "rose cottage, mill lane",
+        "The Old Rectory, Church Road",
+        "Rose Bungalow, Mill Lane",
+        "Rose Cottage, Oxted, RH8 0AA",
+        "Rose Cottage, 3 Mill Lane",
+    ],
+)
+def test_named_houses_are_removed_in_any_case(library: PackLibrary, address: str) -> None:
+    out = pii.strip(f"Lives at {address}. She has a cough.", pack=merged(library, LAUNCH))
+    assert out.text.startswith("Lives at [ADDRESS_1]"), out.text
+    assert out.text.endswith("She has a cough.")
+    words = address.replace(",", "").split()
+    assert_gone(out.text, *[w for w in words if len(w) > 3])
+
+
+def test_a_small_letter_drive_before_a_town_is_removed(library: PackLibrary) -> None:
+    assert_gone(pii.strip("12 meadow drive, oxted", pack=merged(library, LAUNCH)).text, "meadow drive")
