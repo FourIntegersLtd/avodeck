@@ -252,3 +252,21 @@ describe("when nothing is linked to the question yet (U-049)", () => {
     expect(screen.queryByRole("region", { name: M["write.points.unlinked"]! })).not.toBeInTheDocument();
   });
 });
+
+test("no done line until there is something on a side, and it appears once a point is kept", async () => {
+  const { sent, record } = serve("launch", { points: pointsBody("launch", { points: [pointOut({ status: "suggested" })] }) });
+  let kept = false;
+  server.use(
+    http.get("/v1/cases/:caseId/write-progress", () => ok(progress({ questions: [{ question_id: Q1, number: 1, short_title: "February bloods", points_done: kept, has_opinion: false, answered: false }] }), 1)),
+    http.patch("/v1/cases/:caseId/points/:id", async ({ request }) => {
+      await record(request);
+      kept = true;
+      return ok(pointOut({ status: "accepted", version: 2 }), 2);
+    }),
+  );
+  const { user } = renderAt(`/cases/${CASE_A}/points?q=${Q1}`);
+  const done = "Your points for question 1 are sorted. You can write your opinion when you are ready.";
+  await user.click(await screen.findByRole("button", { name: M["write.points.keep"]! }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(await screen.findByText(done)).toBeInTheDocument();
+});
