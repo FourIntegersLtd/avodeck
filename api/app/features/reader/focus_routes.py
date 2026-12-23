@@ -17,14 +17,18 @@ from psycopg.errors import CheckViolation
 
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.focus import (
+    ROUTES,
     EntryBands,
     EntryRaise,
     accepted_terms,
     core_entries,
+    current_focus_version,
     entry_bands,
     entry_raises,
     require_focus_on,
+    route_runs,
     scoring_status,
+    version_settings,
 )
 from app.core.contracts.pipeline import EntryPointMissing
 from app.core.errors import ApiError
@@ -35,6 +39,8 @@ from app.features.reader.focus_schemas import (
     AddWordOut,
     EntryReadIn,
     EntryReadOut,
+    FocusSearchesOut,
+    FocusSearchOut,
     FocusSpotCheckOut,
     FocusTermOut,
     MatchedOut,
@@ -60,7 +66,7 @@ def _not_found() -> ApiError:
     return ApiError("not_found", "We couldn't find that.", 404)
 
 
-@router.get("/entries", response_model=PileList)
+@router.get("/entries", response_model=PileList, response_model_exclude_unset=True)
 async def list_piles(
     case_id: uuid.UUID,
     access: View,
@@ -68,9 +74,11 @@ async def list_piles(
     conn: DbConn,
     scope: CurrentScope,
     pile: Pile | None = None,
+    core: bool = False,
     cursor: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> PileList:
+    """One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read."""
     status: str = await scoring_status(conn, case_id)
     bands = await entry_bands(conn, case_id)
     terms = [FocusTermOut(id=t.id, term=t.term) for t in await accepted_terms(conn, case_id)]
@@ -80,17 +88,19 @@ async def list_piles(
         if waiting:
             status = "partial"  # some entries have no score yet: they are shown as their own group, never in no pile
     ready = status in ("ready", "partial")  # until the sorting is ready the reader shows page order
+    must_read = {c.entry_id: c.reason for c in await core_entries(conn, case_id, bands.version)} if ready else {}
     scored = [r for r in bands.rows if pile is None or r.band == pile] if ready else []
-    if pile is not None:
+    if core:
+        scored = [r for r in scored if r.entry_id in must_read]
+    elif pile is not None:
         scored.sort(key=lambda r: -r.score)  # stable: page order inside a score
     listed: list[tuple[uuid.UUID, str, tuple[Any, ...]]] = [(r.entry_id, r.band, r.matched) for r in scored]
-    if ready and pile in (None, "unsorted"):
+    if ready and not core and pile in (None, "unsorted"):
         listed += [(entry_id, "unsorted", ()) for entry_id in waiting]
     shown = listed[cursor : cursor + limit]
     more = cursor + limit < len(listed)
     meta = await _entry_rows(conn, case_id, scope.person_id, [entry_id for entry_id, _, _ in shown])
     page_nos = await _page_numbers(conn, case_id, {m.page_id for _, _, matched in shown for m in matched})
-    core = {c.entry_id: c.reason for c in await core_entries(conn, case_id, bands.version)} if shown else {}
     raised: dict[uuid.UUID, list[EntryRaise]] = {}
     for found in await entry_raises(conn, case_id, bands.version) if shown else []:
         raised.setdefault(found.entry_id, []).append(found)
@@ -112,8 +122,8 @@ async def list_piles(
                 for m in matched
                 if m.page_id in page_nos
             ],
-            core=entry_id in core,
-            core_reason=core.get(entry_id),
+            core=entry_id in must_read,
+            core_reason=must_read.get(entry_id),
             routes=list(dict.fromkeys(r.route for r in raised.get(entry_id, []))),
             locked=not meta[entry_id]["read"],
             raises=_reasons(raised.get(entry_id, []), read=meta[entry_id]["read"]),
@@ -121,6 +131,10 @@ async def list_piles(
         for entry_id, band, matched in shown
         if entry_id in meta
     ]
+    about_core: dict[str, int] = {}
+    if core:
+        all_core = await _entry_rows(conn, case_id, scope.person_id, list(must_read))
+        about_core = {"core_total": len(must_read), "core_read": sum(1 for e in all_core.values() if e["read"])}
     return PileList(
         status=status,  # type: ignore[arg-type]
         focus_version=bands.version,
@@ -128,7 +142,33 @@ async def list_piles(
         terms=terms,
         entries=entries,
         next_cursor=cursor + limit if more else None,
+        **about_core,
     )
+
+
+@router.get("/focus/searches", response_model=FocusSearchesOut)
+async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn) -> FocusSearchesOut:
+    """How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.
+    A version confirmed before runs were recorded lists none, so nothing untrue is said of it."""
+    current = await current_focus_version(conn, case_id)
+    settings = await version_settings(conn, case_id, current.version) if current else None
+    if current is None or settings is None:
+        return FocusSearchesOut(focus_version=None, searches=[])
+    runs = {run.route: run for run in await route_runs(conn, case_id, current.version)}
+    recorded = settings.rule_set > 1 or bool(runs)
+    searches = [
+        FocusSearchOut(
+            route=route,
+            status=run.status if run else "not_finished",
+            considered=run.considered if run else 0,
+            raised=run.raised if run else 0,
+            not_covered=run.not_covered if run else 0,
+        )
+        for route in ROUTES
+        for run in [runs.get(route)]
+        if run or (recorded and route in settings.routes)
+    ]
+    return FocusSearchesOut(focus_version=current.version, searches=searches)
 
 
 def _reasons(raised: list[EntryRaise], *, read: bool) -> list[RaiseOut]:

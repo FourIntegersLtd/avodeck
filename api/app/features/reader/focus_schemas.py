@@ -62,6 +62,24 @@ class PileList(BaseModel):
     terms: list[FocusTermOut]
     entries: list[PileEntry]
     next_cursor: int | None
+    # Sent only when the must-read core is asked for (`core=true`): about all of it, whatever part is shown.
+    core_total: int = 0
+    core_read: int = 0  # how many of them the person asking has read
+
+
+class FocusSearchOut(BaseModel):
+    """How one search of the version went, in counts of entries. `not_finished`: nothing is recorded for it yet."""
+
+    route: RouteKey
+    status: Literal["ran", "partial", "failed", "off", "not_finished"]
+    considered: int
+    raised: int
+    not_covered: int
+
+
+class FocusSearchesOut(BaseModel):
+    focus_version: int | None
+    searches: list[FocusSearchOut]
 
 
 class EntryReadIn(BaseModel):
