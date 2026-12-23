@@ -120,6 +120,7 @@ test("changing password sends a link to choose a new one", async () => {
   );
   const { user } = renderAt("/account");
   await user.click(await screen.findByRole("button", { name: "Change password" }));
+  await user.click(screen.getByRole("button", { name: "Send the link" }));
   expect(sent).toEqual({ email: "j.morgan@example.test" });
   expect(await screen.findByText("We've sent you a link to choose a new password.")).toBeInTheDocument();
 });

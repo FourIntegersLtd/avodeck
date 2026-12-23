@@ -43,3 +43,15 @@ test("any other failure is a plain message and keeps the words", async () => {
   expect(await screen.findByText("We couldn't send that. Please try again.")).toBeInTheDocument();
   expect(box).toHaveValue("hello");
 });
+
+test("Send is never greyed out: with nothing typed it says what is missing and sends nothing", async () => {
+  signedIn();
+  let posts = 0;
+  server.use(http.post("/v1/help-requests", () => { posts += 1; return json(null, 202); }));
+  const { user } = renderAt("/help");
+  const send = await screen.findByRole("button", { name: "Send" });
+  expect(send).toBeEnabled();
+  await user.click(send);
+  expect(await screen.findByText("Please tell us what's wrong first.")).toBeInTheDocument();
+  expect(posts).toBe(0);
+});
