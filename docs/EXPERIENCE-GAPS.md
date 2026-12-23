@@ -265,6 +265,23 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - Test data to remove from the live account: cases "Reaudit 23 Dec" (`4ae14877…`) and empty "New case" (`d6a71359…`); profile test values (registration number 1234567, hourly rate 200, role "GP partner (test)", the drawn signature).
 
 
+### 13.6 Review of the re-audit fixes (correctness and quality, 23 Dec)
+
+- **R2-01** · BLOCKS · open · caused by `30c7771e` · A question can be deleted after its opinion is written and the draft built; the draft stays current, later questions renumber, and the report can be signed with the deleted question's opinion. supabase/migrations/0382_setup_expert_question_edit_remove.sql:71, api/app/features/report/checks.py:366. Slices C and F.
+- **R2-02** · BLOCKS · open · caused by `2af45083` · Details saved while a report is being built print the old value but pass the outdated-details check. api/app/features/report/jobs.py:194. Slice F.
+- **R2-03** · WRONG · open · caused by `6e8c8a38` · The address rule removes clinical text before the AI reads it ("2 WEEKS CLOSE", "48 HOURS CLOSE", a dose followed by "HIGH STREET" on the next line) and misses lower-case and ranged addresses. packs/jurisdiction/gb-eaw/identifiers.py:19. Foundation.
+- **R2-04** · WRONG · open · caused by `8af7344b`, `2af45083` · Signing is refused when the instructing party has no email even if the report is not going by email; with no instructing party at all, an email serving is recorded with no address. api/app/features/report/routes_sign.py:103. Slice F.
+- **R2-05** · ROUGH · open · caused by `42dd38d6` · The expert's "No" to outside expertise is overwritten by the pack's view when the kind changes on a suggested question. api/app/features/setup/routes_questions.py:411. Slice C.
+- **R2-06** · WRONG · open · caused by `9219fcb3` · "I've sent it" is kept only on the screen; leaving loses it and the request is never recorded as sent. web/src/capabilities/pipeline/AskInstructingParty.tsx:294. Slice A.
+- **R2-07** · ROUGH · open · caused by `30c7771e` · Support counts include removed questions. supabase/migrations/1011_organisations_support_diagnostics.sql:113, supabase/migrations/1021_organisations_bundle_rls.sql:87. Slice O.
+- **R2-08** · ROUGH · open · caused by `e4f35352` (the raw markers had the same weakness) · A citation pasted into another question can attach to that question's fact with the same number and page label. web/src/capabilities/write/citeText.ts. Slice E.
+- **R2-09** · ROUGH · open · caused by `089f4e44` · The reader and the bundle step can read a two-digit year differently (latest printed date against the day received). api/app/features/reader/timeline_date.py:55, api/app/core/contracts/fact_dates.py:52. Foundation, slices A and B.
+- **R2-10** · ROUGH · open · caused by `8af7344b` · Three email-address checks that disagree, plus a browser copy. api/app/features/setup/routes_case.py:316, api/app/features/report/routes_sign.py:97, api/app/features/pipeline/schemas.py:252. Foundation, slices C, F, A.
+- **R2-11** · ROUGH · open · caused by `d774472d` · Report section keys are written in slice code (rule 11); a one-word section counts as present. api/app/features/report/checks.py:602. Slice F and foundation.
+- **R2-12** · ROUGH · open · caused by `68eb0124`, `515ada0c`, `6a44f552`, `c4fb3b2f` · The same "no records", page-list and note-to-send pieces are written two or three times; the setup copy fails silently. web/src/capabilities/reader/NoPages.tsx:10, web/src/capabilities/understand/NoRecords.tsx:10, web/src/capabilities/setup/shared.tsx:204. Foundation, slices A, B, C, D.
+- **R2-13** · ROUGH · open · caused by `2af45083` · Migration 0616 has no down file. supabase/migrations/0616_report_front_matter.sql. Slice F.
+- **R2-14** · ROUGH · open · caused by `30c7771e` · Soft removal of questions and the remove-instructing-party route are missing from the behaviour index, data dictionary and architecture. docs/spec/behaviour-index.md:44. Slice C.
+
 ## Sessions log
 
 | Date | Session | Rows | Commit |
@@ -278,3 +295,4 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 | 23 Dec 2026 | Re-audit of the deployed cell, two browser sessions: rows recorded, old rows re-marked | N-001 to N-051, A-01 to A-20, 33 U rows | this commit |
 | 23 Dec 2026 | Re-audit batch 1, lanes back so far: pipeline, setup, reader, timeline, opinion. Route tests not run locally (no local sign-in service); not yet reviewed | N-001 (part), N-005 to N-007, N-009, N-011 to N-016, N-019 to N-022, N-032, N-033, N-037, N-040 to N-042, U-007 | `4711dce4`..`795ea33b` |
 | 23 Dec 2026 | Re-audit batch 2: questions, step counts, menus, code box, mistyped address, empty case. Purge-guard failure found to be a shared-database flake. Route tests still not run locally | N-004, N-008, N-010, N-017, N-025, N-028, N-035, U-050, U-060; part of N-001, N-027, N-044, N-047 | `30c7771e`..`83848b89` |
+| 23 Dec 2026 | Correctness review (strongest model) and quality review of the re-audit range: 4 important, the rest small; each sent back to its owner | R2-01 to R2-14 | read at `83848b89` |
