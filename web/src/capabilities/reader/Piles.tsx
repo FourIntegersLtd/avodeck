@@ -23,8 +23,7 @@ import { w, type WordKey } from "./words";
 
 type Entry = Schemas["PileEntry"];
 type Spot = Schemas["FocusSpotCheckOut"];
-// `unticked_for_you` is written by hand until the client is regenerated; then use the schema as it is.
-type Pile = Schemas["PileList"] & { unticked_for_you?: number };
+type Pile = Schemas["PileList"];
 
 const LIST_LIMIT = 500; // the most the server gives at once
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
@@ -426,7 +425,7 @@ export function Piles() {
   return (
     <div className="rd-piles">
       {bar}
-      <Unticked caseId={caseId} words={data.unticked_for_you ?? 0} />
+      <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
       <p className="rd-piles__lead">{w("piles.lead")}</p>
       <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} />
       {notice ? (

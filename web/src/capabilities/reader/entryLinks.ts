@@ -42,21 +42,11 @@ export const NOT_IN_ORDER: Partial<Record<Schemas["PileList"]["status"], WordKey
   failed: "piles.failed",
 };
 
-/** `GET /cases/{case_id}/entries/next`. Written by hand until the client is regenerated; then use `api.GET` as it is. */
-interface NextEntryOut {
-  status: Schemas["PileList"]["status"];
-  entry: Entry | null;
-}
-type GetNext = (
-  path: "/v1/cases/{case_id}/entries/next",
-  init: { params: { path: { case_id: string }; query: { after?: string } } },
-) => Promise<{ data?: NextEntryOut; error?: unknown; response: Response }>;
-
 /** Where to go on from the entry opened (from the start with none), or what to say when there is nowhere to go. That
  * every entry is read is said only when the server has an order and finds none unread in it. */
 export async function nextEntry(caseId: string, after?: string): Promise<{ to: string } | { say: WordKey; ordered: boolean }> {
   const query = after === undefined ? {} : { after };
-  const next = await unwrap((api.GET as unknown as GetNext)("/v1/cases/{case_id}/entries/next", { params: { path: { case_id: caseId }, query } }));
+  const next = await unwrap(api.GET("/v1/cases/{case_id}/entries/next", { params: { path: { case_id: caseId }, query } }));
   const notReady = NOT_IN_ORDER[next.status];
   if (notReady) return { say: notReady, ordered: false };
   if (!next.entry) return { say: "piles.all_read", ordered: true };

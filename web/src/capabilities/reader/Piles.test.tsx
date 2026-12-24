@@ -116,7 +116,7 @@ function mockPiles(pack: Schemas["CasePack"], state: Partial<Piles> = {}): { log
       const body = (await request.json()) as { term: string };
       log.adds.push(body);
       if (now.addStatus === 503) return apiError(503, "not_available");
-      now.spot = { ...now.spot, waiting_words: [...now.spot.waiting_words, body.term] };
+      now.spot = { ...now.spot, waiting_words: [...(now.spot.waiting_words ?? []), body.term] };
       return json({ focus_version: 1, waiting_words: now.spot.waiting_words });
     }),
   );
