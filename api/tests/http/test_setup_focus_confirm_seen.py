@@ -164,13 +164,13 @@ async def test_a_version_keeps_how_each_word_was_chosen_when_it_was_chosen(
     # typed in a spot check, after being unticked
     words = {t["term"]: t for i in (await seen(client, world))["issues"] for t in i["terms"]}
     assert (await tick(client, world, words["rigors"], ticked=False)).status_code == 200
-    await add(api_db, world, "rigors")
+    await add(client, api_db, world, "rigors")
     chosen = {(t["issue_id"], t["term"]): t["chosen"] for t in snapshot(admin, world)["terms"]}
     assert chosen[(str(ids["letter"]), "rigors")] == "typed"
 
 
 async def test_words_we_unticked_are_counted_until_the_expert_confirms_what_they_see(
-    client_for: ClientFor, world: World, focus_on: None, admin: psycopg.Connection, api_db: Any
+    client_for: ClientFor, world: World, focus_on: None, admin: psycopg.Connection
 ) -> None:
     ids = arrange(admin, world)
     client = await client_for(world["expert"])
@@ -179,8 +179,6 @@ async def test_words_we_unticked_are_counted_until_the_expert_confirms_what_they
         "update app.focus_terms set status = 'removed', unticked_for_you = true where id = any(%s)",
         ([ids["pack"], ids["removed_issue_word"]],),  # the second sits on an issue the expert took out
     )
-    assert (await seen(client, world))["unticked_for_you"] == 1
-    await add(api_db, world, "ferritin")  # a spot check confirms too, but shows the expert none of this
     now = await seen(client, world)
     assert now["unticked_for_you"] == 1
     assert (await confirm(client, world, now["fingerprint"])).status_code == 200

@@ -156,9 +156,10 @@ async def test_words_from_a_spot_check_are_never_dropped_because_there_is_no_iss
     client = await client_for(world["expert"])
     await confirm(client, world)
     await take_all_out(client, world)
+    seen = (await client.get(url(world, "focus"))).json()["fingerprint"]
     with pytest.raises(ApiError) as refused:
         async with api_db.request(scope_for(world["expert"])) as conn:
-            await add_focus_words(conn, world["case"], world["expert"], ("ferritin",))
+            await add_focus_words(conn, world["case"], world["expert"], ("ferritin",), seen=seen)
     assert (refused.value.code, refused.value.status) == ("no_issues", 409)
     count = admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert count == (1,)
