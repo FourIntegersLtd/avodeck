@@ -345,6 +345,10 @@ describe("Read the wording (FR-10)", () => {
     expect(card.getByText("1,231 of 1,231 pages read by you")).toBeVisible();
   });
 
+  test("the line above it does not say that every page was checked", () => {
+    expect(M["report.report.methodology_body"]).toBe("Added to your methodology appendix: how many pages you read, and what the software did.");
+  });
+
   test("says when there is no wording yet", async () => {
     serve("launch");
     const { card } = await open();

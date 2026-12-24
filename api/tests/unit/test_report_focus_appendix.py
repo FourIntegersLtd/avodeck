@@ -169,6 +169,14 @@ def test_the_appendix_says_what_the_searches_did_and_never_judges_the_records(
     assert ours and not [said for said in ours if re.search(r"\bmatch", said)]
 
 
+def test_no_sentence_claims_more_than_was_recorded() -> None:
+    """The must-read list, unsorted and unreadable entries are left out of the sample whether or not a search raised
+    them, so an empty or fully checked sample says nothing about every entry; and marking one entry marks its page."""
+    ours = " ".join(said for key, said in _WORDS["en"].items() if key.startswith("scope_"))
+    for claim in ("picked up every", "every entry the searches", "entry by entry"):
+        assert claim not in ours, claim
+
+
 def test_what_a_sample_does_not_show(pack: MergedPack, facts: ScopeFacts) -> None:
     limit = "It does not show what is in the entries I did not look at."
     assert limit in text(facts, pack)
