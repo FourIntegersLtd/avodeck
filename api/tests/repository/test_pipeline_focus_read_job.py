@@ -5,7 +5,8 @@
   identifiers taken out first (rule 7) and without the case lock.
 - It can only raise. The lowest grade is stored and changes nothing; an entry with no usable answer is counted as not
   covered, never as having no link.
-- It picks up where it stopped, and a later sort asks only about what was not answered.
+- It picks up where it stopped, and a later sort asks only about what was not answered. An entry the model answered
+  about in two sorts without a usable answer is not paid for again in that version: it stays not covered.
 The model is a stand-in that answers from made-up words; no model is ever called.
 """
 
@@ -329,6 +330,43 @@ async def test_a_model_that_is_not_there_is_a_failed_search_with_its_count_and_t
     reader.script = []
     await run(h)  # the next sort asks again about what was not answered
     assert (await run_numbers(h))["ai_read"] == ("ran", 3, 3, 0)
+
+
+async def test_an_entry_without_a_usable_answer_is_asked_about_in_two_sorts_and_stays_not_covered(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    rows = Dated(admin, seed, h)
+    bad, _ = await rows.entry("zz zz zz")
+    good, _ = await rows.entry("zz zz")
+    freeze(admin, h)
+    reader.script = [recorded("unknown_reason")] * 10
+    for calls in ([2, 2], [2, 2, 2, 2]):
+        await run(h)
+        assert reader.asked() == calls
+    for _ in range(3):  # as each decision about a page does
+        await run(h)
+    assert reader.asked() == [2, 2, 2, 2], "the entries were paid for again"
+    assert jobs_of(admin, h) == ["done", "done"], "no job is queued to ask nothing"
+    assert reads(admin, h) == {bad: ("not_read", None), good: ("not_read", None)}
+    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2), "it is never taken for no link"
+    assert await ready(h) == "ready"
+    reader.script = []
+    freeze(admin, h, number=2)
+    await run(h)
+    assert (await run_numbers(h))["ai_read"] == ("ran", 2, 0, 0), "a new version asks again"
+
+
+async def test_a_sort_that_found_no_model_there_uses_up_no_try(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    await Dated(admin, seed, h).entry("zz zzclear")
+    freeze(admin, h)
+    for _ in range(3):
+        reader.script = [ModelUnavailable("zz")] * 10
+        await run(h)
+    reader.script = []
+    await run(h)
+    assert (await run_numbers(h))["ai_read"] == ("ran", 1, 1, 0)
 
 
 async def test_a_job_that_died_carries_on_where_it_stopped(

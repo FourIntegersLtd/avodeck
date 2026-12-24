@@ -122,6 +122,16 @@ async def test_a_second_wrong_answer_leaves_the_entry_without_a_grade_and_is_not
     done = await focus_read.read_batch(ask, ITEMS, REASONS)
     assert done.reads == {NONE.entry_id: NONE}, "never read as no link"
     assert len(ask.items) == 2 and done.paused is None
+    assert done.asked == {CLEAR.entry_id, NONE.entry_id}
+
+
+async def test_an_entry_was_asked_about_only_when_the_model_was_there_to_answer() -> None:
+    wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
+    busy = ProcessingPaused("service_busy")
+    assert (await focus_read.read_batch(Asked(busy), ITEMS, REASONS)).asked == set()
+    assert (await focus_read.read_batch(Asked(InvalidOutput()), ITEMS, REASONS)).asked == {i.entry_id for i in ITEMS}
+    done = await focus_read.read_batch(Asked(wrong, busy), ITEMS, REASONS)
+    assert done.asked == {i.entry_id for i in ITEMS} and done.paused == "service_busy", "the first call was answered"
 
 
 async def test_an_answer_the_schema_refused_was_already_asked_twice() -> None:
