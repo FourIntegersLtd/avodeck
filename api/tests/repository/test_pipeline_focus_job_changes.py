@@ -68,18 +68,26 @@ def unsorted(admin: psycopg.Connection, case_id: uuid.UUID, version: uuid.UUID) 
     return {row[0] for row in found.fetchall()}
 
 
-async def write_words(h: Any, admin: psycopg.Connection, seed: Seed, lines: list[list[str]]) -> uuid.UUID:
-    """One page whose words are laid out one printed line per list, top to bottom."""
-    page = seed.page(h.case_id, seed.document(h.case_id), 1)
+async def write_words(
+    h: Any,
+    admin: psycopg.Connection,
+    seed: Seed,
+    lines: list[list[str]],
+    *,
+    n: int = 1,
+    document: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """One page (number `n`) whose words are laid out one printed line per list, top to bottom."""
+    page = seed.page(h.case_id, document or seed.document(h.case_id), n)
     words = [(text, row) for row, line in enumerate(lines) for text in line]
     async with h.api_db.request(scope_for(h.expert)) as conn:
-        for n, (text, row) in enumerate(words, start=1):
+        for at, (text, row) in enumerate(words, start=1):
             top = 10 * row
-            sealed = await h.crypto.encrypt(conn, h.case_id, text.encode(), purpose=word_purpose(page, f"w{n}"))
+            sealed = await h.crypto.encrypt(conn, h.case_id, text.encode(), purpose=word_purpose(page, f"w{at}"))
             admin.execute(
                 "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
                 " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
-                (page, h.case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
+                (page, h.case_id, at, f"w{at}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
             )
     return page
 

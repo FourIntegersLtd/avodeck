@@ -126,3 +126,21 @@ async def test_a_repair_that_changes_no_entry_queues_no_sort(h: Any, admin: psyc
     before = sorts(admin, h)
     await repair(h)
     assert sorts(admin, h) == before
+
+
+async def test_a_repair_of_several_pages_queues_one_sort(h: Any, admin: psycopg.Connection, seed: Seed) -> None:
+    """R10-15: each page is repaired in a transaction of its own; one sort waits for them all."""
+    entries = [await sorted_entry(h, admin, seed, ["Seen", "08-JUN-2022", "zz"], None)]
+    document = seed.document(h.case_id)
+    for n in (2, 3):
+        page = await write_words(h, admin, seed, [["Seen", f"0{n}-JUN-2022", "zz"]], n=n, document=document)
+        entry = add_entry(admin, h.case_id, page, 1, last=3, kind="zz_other")
+        admin.execute("update app.record_entries set event_date = null, date_basis = null where id = %s", (entry,))
+        entries.append(entry)
+    before = sorts(admin, h)
+    await repair(h)
+    dated = admin.execute(
+        "select count(*) from app.record_entries where id = any(%s) and event_date is not null", (entries,)
+    ).fetchone()
+    assert dated == (3,), "the repair dated every page's entry"
+    assert sorts(admin, h) == before + 1
