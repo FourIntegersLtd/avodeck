@@ -312,7 +312,9 @@ class EntryRaise(BaseModel):
 
 class RouteRun(BaseModel):
     """The record of one route in one sort. `not_covered` counts entries the route should have looked at and could
-    not: with any, the route did not fully run, so it is `partial` or `failed`, never `ran`."""
+    not: with any, the route did not fully run, so it is `partial` or `failed`, never `ran`. `rules_changed`: this sort
+    used other pack versions than the version froze when it was confirmed. It only added to what was there, and the
+    report states it."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -323,6 +325,7 @@ class RouteRun(BaseModel):
     not_covered: NonNegativeInt = 0
     started_at: datetime
     finished_at: datetime
+    rules_changed: bool = False
 
     @model_validator(mode="after")
     def _counts_fit_the_status(self) -> Self:
@@ -755,8 +758,10 @@ async def route_runs(conn: AsyncConnection, case_id: uuid.UUID, version: int | N
     """How each route of `version` (default: the current one) went, in the order of `ROUTES`. [] when the version has
     no run recorded or the caller cannot see the case's content."""
     cur = await conn.execute(
-        "select route, status, considered, raised, not_covered, started_at, finished_at from app.focus_route_runs"
-        " where case_id = %s and focus_version_id = %s order by array_position(%s::text[], route)",
+        "select r.route, r.status, r.considered, r.raised, r.not_covered, r.started_at, r.finished_at,"
+        " coalesce(r.pack_versions <> nullif(v.snapshot -> 'pack_versions', 'null'::jsonb), false)"
+        " from app.focus_route_runs r join app.focus_versions v on v.id = r.focus_version_id"
+        " where r.case_id = %s and r.focus_version_id = %s order by array_position(%s::text[], r.route)",
         (case_id, await _version_id(conn, case_id, version), list(ROUTES)),
     )
     return [
@@ -768,6 +773,7 @@ async def route_runs(conn: AsyncConnection, case_id: uuid.UUID, version: int | N
             not_covered=r[4],
             started_at=r[5],
             finished_at=r[6],
+            rules_changed=r[7],
         )
         for r in await cur.fetchall()
     ]
