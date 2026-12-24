@@ -115,7 +115,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   return (
     <div ref={page} className="av-page av-page--wide av-stack">
       <div>
-        <h1>{sw("issues.title")}</h1>
+        <h1>{t("screens.issues")}</h1>
         <p className="av-muted">{sw("issues.intro")}</p>
       </div>
       {focus.reading && (

@@ -105,7 +105,6 @@ const WORDS = {
   "questions.warning.outside_expertise_pack": "We've marked a question as maybe outside your expertise. Please check it. If it is, let whoever instructed you know.",
   "questions.warning.questions_failed": "We read the letter but couldn't pick out your questions. Please try again.",
   "issues.never_on": "\"Focus on the issues in this case\" is off. Switch it on in \"What you've been asked\" to see the issues. Nothing is hidden either way.",
-  "issues.title": "Issues in this case",
   "issues.off": "You've switched off \"Focus on the issues in this case\": switch it on again to see the issues, with nothing lost.",
   "issues.off_back": "Back to what you've been asked",
   "issues.intro": "These are the issues in the letter, in its own words. We look for the words you tick, and entries our searches picked up come first. Nothing is hidden. You can always read every page in page order.",
