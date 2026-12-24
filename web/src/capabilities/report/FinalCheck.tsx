@@ -26,7 +26,7 @@ type FixAt = { screen: string; item: string; sentence?: number | null };
  * the page on the reading screen. Null when the fix is to check again, on this screen. */
 function fixPath(fix: FixAt, caseId: string): string | null {
   if (fix.screen === "S16" && fix.item === "build") return null;
-  if (fix.screen === "S09" && fix.item === "spot_check") return `${screenPath("S09c", { caseId, params: {} }) ?? `/cases/${caseId}`}?pile=none`; // the pile the check is drawn from
+  if (fix.screen === "S09" && fix.item === "spot_check") return `/cases/${caseId}/read/reading-order?group=none`; // the group the check is drawn from
   if (fix.screen === "S07") return screenPath("preparing", { caseId, params: {} }) ?? `/cases/${caseId}`;
   const params: Record<string, string> = fix.screen === "S09" && /^\d+$/.test(fix.item) ? { item: fix.item, page: fix.item } : { item: fix.item };
   const path = screenPath(fix.screen, { caseId, params }) ?? `/cases/${caseId}`;
