@@ -232,6 +232,14 @@ test("while the letter is still being read and issues are already on show, it sa
   expect(screen.queryByText(/The issues will appear here/)).not.toBeInTheDocument();
 });
 
+test("the lead says what is done to the order, not what matters, and asks for a tick (FR-02, FR-13)", async () => {
+  shown("launch");
+  renderAt(PATH);
+  expect(await screen.findByText("These are the issues in the letter, in its own words. We look for the words you tick, and entries our searches picked up come first. Nothing is hidden. You can always read every page in page order.")).toBeInTheDocument();
+  expect(screen.getByText("Tick the ones that help. We only look for the words you tick.")).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/matter/i);
+});
+
 describe("ticking words", () => {
   const WORDS = [focusTerm({ ticked: false }), focusTerm({ id: "e2222222-2222-4222-8222-222222222222", term: "ferritin", ticked: false })];
 
@@ -453,10 +461,10 @@ test("an expert who never switched it on is not told they switched it off", asyn
   expect(screen.queryByText(/You've switched off/)).toBeNull();
 });
 
-describe("the dates you will read in full (decision 0048)", () => {
+describe("the card Must read in full (decision 0048)", () => {
   const SET = { start: "2024-01-01", end: "2024-06-30" };
   const NEEDED = /Before you confirm, please give the first and last day you will read in full/;
-  const card = () => screen.findByRole("form", { name: "The dates you will read in full" });
+  const card = () => screen.findByRole("form", { name: "Must read in full" });
   const confirm = () => screen.getByRole("button", { name: "Confirm issues" });
 
   test("shows the saved dates, says plainly what they mean, and passes axe", async () => {

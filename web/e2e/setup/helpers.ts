@@ -145,7 +145,7 @@ function table(): Table {
         issues: [
           {
             id: "f1111111-1111-4111-8111-111111111111", number: 1, text_verbatim: "Whether the blood results of 19 February 2024 were acted on appropriately.", confirmed_text: null, origin: "letter", status: "suggested", version: 1, page: 2, topic_covered: true,
-            terms: [{ id: "e1111111-1111-4111-8111-111111111112", term: "anaemia", origin: "pack", status: "suggested", topic_key: "t1", ticked: true, version: 1 }],
+            terms: [{ id: "e1111111-1111-4111-8111-111111111112", term: "anaemia", origin: "pack", status: "suggested", topic_key: "t1", ticked: false, version: 1 }],
           },
         ],
         version: null,
