@@ -36,7 +36,7 @@ the reader and the report read what was confirmed through these functions:
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
   sort under way or failed is never ready, even when an earlier one left scores, and every route the version froze
-  must have a run record; the AI read's own job counts too).
+  must have a run record; it also waits for an AI read job under way, but only the sort's own job can fail the sort).
   Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
 - `on_for_case(conn, case_id)`: whether focused review is on for the case: the staff flag `focus_filter` is on for the
@@ -619,7 +619,6 @@ async def _topics_for_case(conn: AsyncConnection, case_id: uuid.UUID) -> dict[st
 
 
 BANDS = ("match", "possible", "always", "unreadable", "none")
-SCORE_FOCUS = "score_focus"
 ScoringStatus = Literal["none", "idle", "scoring", "failed", "ready"]
 
 
@@ -780,7 +779,8 @@ async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringSt
     scores and its sort finished) or `idle` (confirmed, nothing under way, no scores). A sort under way or failed is
     never `ready`, even when an earlier run left scores. A version that froze its routes is `ready` only once each has
     a run record, whatever its status: a route that failed is stated, it does not lock the piles. One that froze the AI
-    read waits for that job in the same way. The reader shows page order for all but `ready`."""
+    read waits while that job is under way; a read job that failed is never a failed sort, because the sort recorded the
+    search as not covered before it queued the job. The reader shows page order for all but `ready`."""
     found = await current_focus_version(conn, case_id)
     if found is None:
         return "none"
@@ -796,8 +796,8 @@ async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringSt
     settings = await version_settings(conn, case_id, found.version)
     if settings is None or settings.rule_set == 1:  # sorted before routes were recorded: none to wait for
         return "ready"
-    if "ai_read" in settings.routes and (stopped := await _unfinished(conn, case_id, READ_FOCUS)) is not None:
-        return stopped
+    if "ai_read" in settings.routes and await _unfinished(conn, case_id, READ_FOCUS) == "scoring":
+        return "scoring"
     return "ready" if routes_settled(settings.routes, await route_runs(conn, case_id, found.version)) else "idle"
 
 
