@@ -333,6 +333,9 @@ describe("after the report is served (rule 8)", () => {
 /** Never a percentage, a score, a claim about how well the searches work, or the word the screens avoid (0048). */
 const CLAIMS = /%|per ?cent|\brecall|accura|sensitiv|reliab|probab|\bscor(e|ing)|relevant/i;
 
+/** The one sentence allowed to say "relevant": it reports the expert's own marks, and claims nothing about the searches. */
+const OWN_MARKS = /I marked \d+ as relevant and \d+ as not relevant\./g;
+
 describe("the review-scope appendix (decision 0039)", () => {
   const scope = { key: "review_scope", written: false, generated: true };
 
@@ -351,7 +354,9 @@ describe("the review-scope appendix (decision 0039)", () => {
   });
 
   test("each fact is a line of its own, word for word as the server wrote it, with no claim about how well it worked", async () => {
+    const marks = "I marked 3 as relevant and 97 as not relevant.";
     const lines = [
+      `I looked at 100 entries chosen at random from the records that did not match my issues. ${marks}`,
       "Search for the words above: ran. It looked at 40 entries and put forward 12.",
       "Search for codes in the records: did not run. It could not look at 40 entries.",
       "Search for entries close in meaning to the issues above and to set questions: ran. It looked at 40 entries and put forward 5.",
@@ -371,7 +376,10 @@ describe("the review-scope appendix (decision 0039)", () => {
     const shown = lines.map((line) => document.body.textContent!.indexOf(line));
     expect(shown).toEqual([...shown].sort((a, b) => a - b));
     // The paper only: the page viewer beside it shows its zoom as "100%".
-    expect(screen.getByRole("region", { name: M["report.report.paper"]! }).textContent).not.toMatch(CLAIMS);
+    const paper = screen.getByRole("region", { name: M["report.report.paper"]! }).textContent!;
+    expect(paper.match(CLAIMS)?.[0]).toBe("relevant"); // the ban does see the line; only that sentence is let through
+    expect(paper.match(OWN_MARKS)).toEqual([marks]);
+    expect(paper.replace(OWN_MARKS, "")).not.toMatch(CLAIMS);
   });
 
   test("none of this slice's words claims how well the sorting works", () => {

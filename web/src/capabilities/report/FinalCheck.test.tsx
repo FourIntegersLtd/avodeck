@@ -224,7 +224,7 @@ test("the review-scope checks have plain names and explanations, and the spot ch
   const { user } = renderAt(url);
   expect(await screen.findByText(M["report.check.name.spot_check_done"]!)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "See what passed" }));
-  expect(screen.getByText(M["report.check.explain.spot_check_done"]!)).toBeInTheDocument();
+  expect(screen.getByText(t("report.check.explain.spot_check_done", { size: 100 }))).toBeInTheDocument();
   expect(screen.getByText(M["report.check.name.review_scope_stated"]!)).toBeInTheDocument();
 });
 
@@ -394,6 +394,7 @@ describe("the focused review's checks (decision 0048)", () => {
   });
 
   test.each([
+    ["core_read_in_full", "pages_unlisted", { screen: "S09", item: "7" }, "/read/7"],
     ["core_read_in_full", "sorting", { screen: "S07", item: "processing" }, "/preparing"],
     ["core_read_in_full", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
     ["spot_check_done", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
@@ -403,9 +404,9 @@ describe("the focused review's checks (decision 0048)", () => {
     serve("launch", { check: failing({ key, code, fix, fixes: [fix] }) });
     renderAt(url);
     const row = await card(key);
-    const words = M[`report.check.explain.${key}${code ? `.${code}` : ""}`];
+    const words = t(`report.check.explain.${key}${code ? `.${code}` : ""}`, { size: 100 }, "");
     expect(words).toBeTruthy();
-    expect(within(row).getByText(words!)).toBeInTheDocument();
+    expect(within(row).getByText(words)).toBeInTheDocument();
     const links = within(row).getAllByRole("link");
     expect(links).toHaveLength(1);
     expect(links[0]!.getAttribute("href")).toBe(`/cases/${CASE_A}${path}`);
@@ -416,7 +417,22 @@ describe("the focused review's checks (decision 0048)", () => {
     serve("launch", { check: failing({ key: "spot_check_done", checked: 40, total: 100, unit: "entry", fix, fixes: [fix] }) });
     renderAt(url);
     expect(within(await card("spot_check_done")).getByText("40 of 100 entries")).toBeInTheDocument();
-    expect(M["report.check.explain.spot_check_done"]).toMatch(/100/);
+  });
+
+  test("the number of entries to look at is the server's, not written into the words", async () => {
+    const fix = { screen: "S09", item: "spot_check" };
+    const check = failing({ key: "spot_check_done", checked: 0, total: 25, unit: "entry", fix, fixes: [fix] });
+    serve("launch", { check: { ...check, spot_check_sample_size: 25 } });
+    renderAt(url);
+    expect(within(await card("spot_check_done")).getByText(/^Look at 25 entries with no link found/)).toBeInTheDocument();
+    expect(Object.entries(M).filter(([key, text]) => key.includes("spot_check_done") && /\d/.test(text.replace(/{{.*?}}/g, "")))).toEqual([]);
+  });
+
+  test("the checks say what the reader says: entries with no link found", () => {
+    const said = Object.entries(M).filter(([key]) => /^report\.check\.(name|explain)\.(core_read|spot_check|review_scope)/.test(key));
+    expect(said.length).toBeGreaterThan(5);
+    expect(said.filter(([, text]) => /spot.?check|sample|did not match/i.test(text))).toEqual([]);
+    expect(M["report.check.name.spot_check_done"]).toMatch(/entries with no link found/);
   });
 
   test("the three checks keep the server's order: read, stated, spot check", async () => {

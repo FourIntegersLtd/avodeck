@@ -53,7 +53,7 @@ export function checkResult(over: Partial<Schemas["CheckResult"]> = {}): Schemas
 export function finalCheck(over: Partial<Schemas["FinalCheckOut"]> = {}): Schemas["FinalCheckOut"] {
   const out = {
     id: "f1111111-1111-4111-8111-111111111111", report_version_id: V1, at: "2026-10-18T10:00:00Z", passed: true, current: true,
-    declaration_changed: false, pack_versions: {}, warnings: [], warnings_status: "done",
+    declaration_changed: false, pack_versions: {}, warnings: [], warnings_status: "done", spot_check_sample_size: 100,
     results: [checkResult(), checkResult({ key: "citations_resolve", text: "Every fact traced to a page you checked", count: 214 })], ...over,
   };
   // The server groups results by outcome and says whether the run is ready; stand-ins mirror that.
