@@ -64,7 +64,7 @@ function EntryRow({
             ))}
           </ul>
         )}
-        <Why entry={entry} terms={terms} />
+        <Why entry={entry} terms={terms} list />
         <div className="rd-pile-entry__actions">
           <LinkButton variant="secondary" to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
@@ -91,7 +91,7 @@ function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: En
   return parts.map((p, i) => (
     <section key={i} className={`rd-part rd-part--${p.key}`} aria-labelledby={`rd-part-${i}`}>
       <h2 id={`rd-part-${i}`}>{w(`piles.part_${p.key}`)}</h2>
-      {p.key === "full" && <p>{w("piles.part_full_lead")}</p>}
+      {p.key !== "rest" && <p>{w(`piles.part_${p.key}_lead`)}</p>}
       <ul className="rd-pile-list">
         {p.entries.map((e) => (
           <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
