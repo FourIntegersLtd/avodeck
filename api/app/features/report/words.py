@@ -102,18 +102,18 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_pack_terms": "Some of the words above came from a list kept in Avodeck.",
         "scope_ai_terms": "Some of the words above were suggested by Avodeck.",
         # the facts of a focused review (decision 0048): counts and dates only, never how well the searches work
-        "scope_period_expert": "I set the must-read period: {start} to {end}.",
-        "scope_period_index_date": "The must-read period was {start} to {end}: a set number of days either side of the"
+        "scope_period_expert": "I set the dates I would read in full: {start} to {end}.",
+        "scope_period_index_date": "The dates I was to read in full were {start} to {end}: a set number of days either side of the"
         " date of the event.",
-        "scope_period_none": "No must-read period was set.",
-        "scope_core": "{period} I was to read {total} whatever the searches found: {in_period} dated in that period,"
+        "scope_period_none": "No dates to read in full were set.",
+        "scope_core": "{period} I was to read {total} in full whatever the searches found: {in_period} dated in that period,"
         " {undated} with no date, {kind} of a kind that is always read, {source} from a source that is always read."
         " I marked {read} of them as read. An entry counts as read when its page was marked as read.",
-        "scope_core_no_period": "{period} I was to read {total} whatever the searches found: {undated} with no date,"
+        "scope_core_no_period": "{period} I was to read {total} in full whatever the searches found: {undated} with no date,"
         " {kind} of a kind that is always read, {source} from a source that is always read. I marked {read} of them"
         " as read. An entry counts as read when its page was marked as read.",
-        "scope_core_empty": "{period} No entry was on the list I had to read whatever the searches found.",
-        "scope_core_not_sorted": "No list of must-read entries was made when these records were sorted.",
+        "scope_core_empty": "{period} No entry was on the list I had to read in full whatever the searches found.",
+        "scope_core_not_sorted": "No list of entries to read in full was made when these records were sorted.",
         "scope_unsorted": "Entries that were not sorted, so no search looked at them: {total}. I marked {read} of them"
         " as read.",
         "scope_unlisted": "The entries on these pages could not be listed by computer, so no search looked at them:"
