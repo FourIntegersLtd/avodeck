@@ -130,7 +130,7 @@ async def _acknowledged(conn: Any, case_id: uuid.UUID) -> str | None:
 
 @router.get("/cases/{case_id}/report/final-check/latest", response_model=FinalCheckOut)
 async def latest_final_check(
-    case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack, reads: Reads
+    case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack, reads: Reads = None
 ) -> FinalCheckOut:
     cur = await conn.execute(
         "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions"
@@ -172,7 +172,8 @@ async def latest_final_check(
         details = "report.build" in access.allowed_actions
         current = await draft_out_of_date(conn, case_id, pack, crypto, version_id, details=details) is None
         if current:
-            own = access.case_role == "named_expert"
+            # with no read log to ask, only which checks apply can be compared; signing still re-runs them all
+            own = access.case_role == "named_expert" and reads is not None
             current = not await reading_moved_on(conn, case_id, pack, crypto, reads, version_id, results, own_reads=own)
     return FinalCheckOut(
         id=run_id,
