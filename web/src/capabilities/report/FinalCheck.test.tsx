@@ -380,7 +380,7 @@ describe("the focused review's checks (decision 0048)", () => {
   test("words unticked for the expert are said in plain words, with what to do (R9-04)", () => {
     expect(M["report.check.name.words_confirmed"]).toBe("You have confirmed the words we use to sort your records");
     expect(M["report.check.explain.words_confirmed"]).toBe(
-      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them.",
+      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them. If no issue is left there, put one back or add one of your own first.",
     );
   });
 

@@ -10,11 +10,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
 
 from app.core.storage import CaseFileStorage
-from tests.fixtures.report.focus import confirm_focus, draw_sample, set_choice
+from tests.fixtures.report.focus import PERIOD, confirm_focus, draw_sample, record_runs, set_choice
 from tests.fixtures.report.world import CLEAN, Reads, World, make_ready, store_signature
 from tests.http.test_report_focus_second_pass import (  # noqa: F401
     SIGN,
@@ -24,6 +25,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     combo,
     flag,
     reads,
+    scope_text,
     services,
     steps,
     storage,
@@ -32,6 +34,7 @@ from tests.http.test_report_focus_second_pass import (  # noqa: F401
     world,
 )
 from tests.support.db import ClientFor
+from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
 from tests.support.seed import Seed
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("flag")]
@@ -127,3 +130,97 @@ async def test_with_focused_review_off_the_words_are_not_used_and_do_not_stop_th
     await steps["build"]()
     run = await steps["check"]()
     assert rows(run) == [] and run["passed"] is True
+
+
+async def take_out(client: httpx.AsyncClient, w: World, number: int) -> None:
+    """The expert removes an issue on the issues screen. Nothing is confirmed."""
+    shown = (await client.get(w.url("focus"))).json()["issues"]
+    issue = next(i for i in shown if i["number"] == number)
+    done = await client.patch(
+        w.url(f"focus/issues/{issue['id']}"), json={"remove": True}, headers={"if-match": f'"{issue["version"]}"'}
+    )
+    assert done.status_code == 200 and done.json()["status"] == "removed", done.text
+
+
+async def test_taking_out_the_issue_of_the_unticked_words_does_not_open_the_gate(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """The confirmed version still names the issue and the words nobody ticked, so taking the issue out without
+    confirming again changes nothing in the report: it must not be signed."""
+    texts = {1: "Whether the result was acted on", 2: "Whether the referral was in time"}
+    second = add_focus_issue(admin, ready.case, number=2, text=texts[2], status="confirmed")
+    add_focus_term(admin, ready.case, second, "referral", origin="expert", topic=None)
+    held = admin.execute("select id, issue_id, term from app.focus_terms where case_id = %s", (ready.case,)).fetchall()
+    first = next(i for _, i, _ in held if i != second)
+    snapshot = {
+        "issues": [{"id": str(i), "number": n, "text": texts[n]} for n, i in ((1, first), (2, second))],
+        "terms": [{"id": str(t), "issue_id": str(i), "term": word, "pack_topic_key": None} for t, i, word in held],
+    }
+    version = add_focus_version(admin, ready.case, 2, ready.expert, {**snapshot, **PERIOD})
+    record_runs(admin, ready.case, version)
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    admin.execute(
+        "update app.focus_terms set status = 'removed', unticked_for_you = true where issue_id = %s", (second,)
+    )
+    client = await client_for(ready.expert)
+    await take_out(client, ready, 2)
+
+    await steps["build"]()
+    report = " ".join(await scope_text(client_for, ready))
+    assert texts[2] in report and "referral" in report  # what would be sealed
+    run = await steps["check"]()
+    assert {r["key"] for r in run["results"] if r["outcome"] == "failed"} == {KEY}
+    assert rows(run)[0]["fix"] == TO_ISSUES
+    refused = await client.post(ready.url("report/sign"), json=SIGN)
+    assert refused.status_code == 409 and code(refused) == "final_check_failed", refused.text
+    assert unsigned(admin, ready)
+
+
+async def test_taking_out_the_issue_after_the_check_passed_stops_signing_too(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    untick_for_them(admin, ready)
+    client = await client_for(ready.expert)
+    await take_out(client, ready, 1)
+    assert (await client.get(ready.url("report/final-check/latest"))).json()["current"] is False
+    refused = await client.post(ready.url("report/sign"), json=SIGN)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert unsigned(admin, ready)
+
+
+async def test_with_every_issue_taken_out_one_issue_and_a_confirm_clear_the_check(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """With no issue there is nothing to confirm (409 `no_issues`), so the way out is one issue, then the confirm: the
+    check says both (`check.explain.words_confirmed`), and it is never stuck."""
+    untick_for_them(admin, ready)
+    client = await client_for(ready.expert)
+    await take_out(client, ready, 1)
+    await steps["build"]()
+    assert rows(await steps["check"]())[0]["fix"] == TO_ISSUES
+
+    async def confirm() -> httpx.Response:
+        seen = (await client.get(ready.url("focus"))).json()["fingerprint"]
+        return await client.post(ready.url("focus/confirm"), json={"seen": seen})
+
+    refused = await confirm()
+    assert refused.status_code == 409 and code(refused) == "no_issues", refused.text
+    dates = {"start": PERIOD["period_start"], "end": PERIOD["period_end"]}
+    assert (await client.put(ready.url("focus/period"), json=dates)).status_code == 200
+    added = await client.post(ready.url("focus/issues"), json={"text": "Whether the result was followed up"})
+    assert added.status_code == 201, added.text
+    assert rows(await steps["check"]())  # adding one is not a confirm
+    confirmed = await confirm()
+    assert confirmed.status_code == 200, confirmed.text
+    assert rows(await steps["check"]()) == []
