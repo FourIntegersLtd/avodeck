@@ -211,7 +211,8 @@ function SpotCheck({
       { not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", not_available: "reader.piles.use_unavailable" },
     );
 
-  const words = view.waiting_words;
+  // Words are kept with a draw. Before one the server sends no list of them at all, whatever the type says.
+  const words = view.drawn ? view.waiting_words : [];
   const part = (from: number) => `/cases/${caseId}/read/piles?pile=none${from > 0 ? `&from=${from}` : ""}`;
   return (
     <section className="rd-spot" aria-labelledby="rd-spot-heading">
