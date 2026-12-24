@@ -791,7 +791,7 @@ async def test_pages_only_read_through_entries_never_make_the_appendix_claim_a_f
     await build_now(client_for, worker_db, world)
 
     head = (await appendix(client_for, world))[0]
-    assert head.startswith("I received 3 pages. I read 0 pages in full. I read 3 pages through the entries")
+    assert head.startswith("I received 3 pages. I read 0 pages in full. I marked 3 pages as read from an entry")
     assert "read all of them" not in head
 
 
