@@ -42,6 +42,8 @@ function useResultName() {
   const { pack } = useCaseFrame();
   return (r: Result) => r.text ?? (t(`report.check.name.${r.key}`, {}, "") || kindWord(pack, r.key));
 }
+/** What the link to put a check right says: the issues screen by its own name, since that is where to go. */
+const fixLabel = (fix: FixAt | null | undefined) => (fix?.screen === "issues" ? w("check.fix_issues") : w("check.fix"));
 const UNITS = ["fact", "quote", "page", "question", "guideline", "figure", "entry"] as const;
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know).
  * `size`: how many entries the check of the entries with no link found asks for, as the server says. */
@@ -146,7 +148,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   else if (!check || !check.current) unmet.push({ key: "check", text: w("sign.missing.check"), ...reportLink });
   for (const r of failed.filter((f) => f.key !== "expert_details_complete" && f.key !== "signature_ready")) {
     const fix = r.fixes[0] ?? r.fix;
-    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: w("check.fix") });
+    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
   }
 
   return (
@@ -336,7 +338,7 @@ function Failed({ caseId, result, size, declarations, lead = w("check.failed_tit
   const to = fix ? fixPath(fix, caseId) : null;
   return (
     <li aria-label={nameOf(result)}>
-      <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
+      <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{fixLabel(fix)}</LinkButton> : undefined}>
         {explanation(result, size) && <p>{explanation(result, size)}</p>}
         {result.unit === "entry" && !!result.total && <p>{counted(result, locale)}</p>}
         {left > 0 && <p>{w("check.pages_left", { read: result.checked!.toLocaleString(locale), total: result.total!.toLocaleString(locale), left: left.toLocaleString(locale) })}</p>}
