@@ -123,22 +123,21 @@ async def run_of(
     *,
     asked: bool,
 ) -> RouteRun:
-    """How the search went, counted from what is stored. The answers are counted without the pages set aside; an entry
-    with no answer counts as not covered on any page, so the search never says it ran when it missed one that comes
-    back. `asked` False (the flag is off, or there is no issue to ask about) is `off`, unless answers were stored
-    before."""
+    """How the search went, counted from what is stored without the pages set aside. An entry with no answer on such a
+    page is still asked about, and counted when its page is back and sorted again. `asked` False (the flag is off, or
+    there is no issue to ask about) is `off`, unless answers were stored before."""
     here = not_set_aside_sql("p")
     cur = await conn.execute(
         f"select count(*) filter (where a.status = 'read' and {here}),"
         f" count(*) filter (where a.grade in ('clear', 'may') and {here}),"
-        " count(*) filter (where a.status = 'read'), count(*) filter (where a.status is distinct from 'read')"
-        + _ASKED_ABOUT,
+        " count(*) filter (where a.status = 'read'),"
+        f" count(*) filter (where a.status is distinct from 'read' and {here})" + _ASKED_ABOUT,
         {"case": case_id, "version": focus_version_id},
     )
     row = await cur.fetchone()
     assert row is not None
     considered, links, answered, missed = row
-    status: RouteStatus = "ran" if not missed else "partial" if answered else "failed"
+    status: RouteStatus = "ran" if not missed else "partial" if considered else "failed"
     if not asked and not answered:
         status, missed = "off", 0
     return RouteRun(

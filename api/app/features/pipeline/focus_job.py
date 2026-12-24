@@ -14,7 +14,8 @@ embedder answers and the stored page vectors come from the same model. When neit
 Each search (route) leaves a run record beside the scores (decision 0048): `ran`, `partial` (some entries could not be
 looked at), `failed` (none could) or `off` (not in the version's routes, or nothing to look for), with the counts, so a
 meaning search that did not answer is stated and not only logged. A route the version froze and that is still `off` had
-nothing to look for: the codes or the rules search when the pack lists none for the case's topics.
+nothing to look for: the codes or the rules search when the pack lists none for the case's topics. The counts leave out
+the pages set aside; which entries a search missed is kept for every page, so it is stated again when one is back.
 
 Sorting a version again only ever adds to it, because the pack loader holds today's packs and not the ones the version
 froze: no raise is removed, no pile is lowered (`focus.never_lower`), no entry leaves the "Must read in full" group,
@@ -31,9 +32,9 @@ queues the read job in the same transaction when the flag is on and an entry is 
 off it records `off`. What the AI read raised in an earlier sort of the version stays raised.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus), by `queue_scoring` when a bundle
-finishes and by `queue_scoring_with` when a card is split or an entry is dated again; the last two only if the case
-already has a confirmed focus. One job waits per case: queueing again while one is still waiting returns it. Rerunning
-is safe: rows are updated in place.
+finishes and by `queue_scoring_with` when a card is split, an entry is dated again, or a page is set aside or brought
+back; the last two only if the case already has a confirmed focus. One job waits per case: queueing again while one is
+still waiting returns it. Rerunning is safe: rows are updated in place.
 
 The scores are written in one transaction at the end, and only if the version scored is still the newest. A run that
 fails part way therefore leaves no half-finished piles, and the embedder is asked with no transaction open.
@@ -105,8 +106,8 @@ async def enqueue_focus_scoring(
 
 async def queue_scoring_with(conn: AsyncConnection, case_id: uuid.UUID) -> None:
     """Queues scoring in the caller's transaction, if focused review is on for the case and it has a confirmed focus.
-    Used where entries are split or dated again, so that the change and the sort it calls for are stored together or
-    not at all."""
+    Used where entries are split or dated again and where a page is set aside or brought back, so that the change and
+    the sort it calls for are stored together or not at all."""
     if await on_for_case(conn, case_id) and await current_focus_version(conn, case_id) is not None:
         await queue_focus_scoring(conn, case_id, registry())
 
@@ -220,9 +221,19 @@ async def score_focus(ctx: JobContext) -> None:
             ]
             await focus_repo.store_scores(conn, ctx.case_id, version.id, scored)
             earlier = {run.route: run for run in await route_runs(conn, ctx.case_id, version.version)}
-            runs = [
-                _run(look, entries, raised.get(look.route, set()), earlier.get(look.route), before) for look in looks
-            ]
+            missed_before = await focus_raises_repo.missed_entries(conn, version.id)
+            runs: list[RouteRun] = []
+            missed: dict[str, set[uuid.UUID] | None] = {}
+            for look in looks:
+                run, missed[look.route] = _run(
+                    look,
+                    entries,
+                    raised.get(look.route, set()),
+                    earlier.get(look.route),
+                    before,
+                    missed_before.get(look.route),
+                )
+                runs.append(run)
             if again := len(unmoved) < len(entries):  # an entry was split meanwhile: its pieces are still to be sorted
                 await queue_focus_scoring(conn, ctx.case_id, registry())
             if "ai_read" in routes:
@@ -233,7 +244,13 @@ async def score_focus(ctx: JobContext) -> None:
                 if to_ask and not again:
                     await queue_focus_reading(conn, ctx.case_id, registry())
             await focus_raises_repo.store_runs(
-                conn, ctx.case_id, version.id, runs, pack_versions=pack.versions, rule_set=settings.rule_set
+                conn,
+                ctx.case_id,
+                version.id,
+                runs,
+                pack_versions=pack.versions,
+                rule_set=settings.rule_set,
+                missed=missed,
             )
     await ctx.progress(100, step="focus")
 
@@ -296,38 +313,49 @@ def _run(
     raised: Collection[uuid.UUID],
     earlier: RouteRun | None,
     before: Collection[uuid.UUID],
-) -> RouteRun:
-    """The record of one route, counted from the raises stored for the version. What it looked at and raised is counted
-    without the pages set aside, as the reader and the report count. What it could not look at is counted on every
-    page: a page brought back is not sorted again, and the record must not say then that the search ran. A bundle with
-    no entries leaves nothing out, so the route ran.
+    missed_before: Collection[uuid.UUID] | None,
+) -> tuple[RouteRun, set[uuid.UUID] | None]:
+    """The record of one route, counted from the raises stored for the version, and the entries it could not look at.
+    Every count leaves out the pages set aside, as the reader and the report do; a page brought back is sorted again.
+    A bundle with no entries leaves nothing out, so the route ran.
 
-    A search that is off now but looked in an `earlier` sort of the version (today's packs no longer describe it) keeps
-    that answer: the entries sorted `before` were looked at, any added since were not. When it missed some then, which
-    ones is not stored: they are taken off the count and stay missed, so it never becomes `ran`."""
+    The entries missed are kept on every page, those on quarantined pages (not in `entries`) from the sort before. So a
+    search that is off now but looked in an `earlier` sort of the version (today's packs no longer describe it) still
+    knows them when their page is back: it looked at the entries sorted `before`, less the ones it missed. An older
+    record does not name them (`missed_before` None): they are taken off the count and stay missed, so the search
+    never becomes `ran`."""
     if look.covered is None and (earlier is None or earlier.status == "off"):
-        return RouteRun(route=look.route, status="off", started_at=look.started_at, finished_at=look.finished_at)
-    if look.covered is None:
-        assert earlier is not None
-        covered, missed_then = set(before), earlier.not_covered
-    else:
-        covered, missed_then = set(look.covered), 0
+        off = RouteRun(route=look.route, status="off", started_at=look.started_at, finished_at=look.finished_at)
+        return off, None
     everything = {row.entry_id for row in entries}
-    covered &= everything
-    counted = covered - {row.entry_id for row in entries if row.set_aside}
-    considered = max(0, len(counted) - missed_then)
-    found = min(considered, len(counted.intersection(raised)))
-    missed = min(len(everything), len(everything - covered) + missed_then)
-    status: RouteStatus = "ran" if not missed else "partial" if len(covered) > missed_then else "failed"
-    return RouteRun(
+    counted = {row.entry_id for row in entries if not row.set_aside}
+    unnamed = 0  # entries an older record says were missed, without saying which
+    missed: set[uuid.UUID] | None
+    if look.covered is not None:
+        covered = everything.intersection(look.covered)
+        missed = (everything - covered).union(set(missed_before or ()) - everything)
+    elif missed_before is not None:
+        covered = everything.intersection(before).difference(missed_before)
+        missed = (everything - covered).union(missed_before)
+    else:
+        assert earlier is not None
+        covered, missed, unnamed = everything.intersection(before), None, earlier.not_covered
+    considered = max(0, len(counted & covered) - unnamed)
+    if missed is None:
+        not_covered = min(len(everything), len(everything - covered) + unnamed)
+    else:
+        not_covered = len(counted & missed)
+    status: RouteStatus = "ran" if not not_covered else "partial" if considered else "failed"
+    run = RouteRun(
         route=look.route,
         status=status,
         considered=considered,
-        raised=found,
-        not_covered=missed,
+        raised=min(considered, len(counted & covered & set(raised))),
+        not_covered=not_covered,
         started_at=look.started_at,
         finished_at=look.finished_at,
     )
+    return run, missed
 
 
 def _entry(
