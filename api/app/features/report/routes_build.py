@@ -158,6 +158,20 @@ async def build_report(case_id: uuid.UUID, access: Build, conn: DbConn) -> Queue
     return Queued(job_id=await registry.enqueue(conn, case_id, "build_report"))
 
 
+async def _scope_built(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """Whether the latest built report holds the "What I reviewed" appendix. A draft built before the issues were
+    confirmed does not, so its section is still to do (FR-10)."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.report_paragraphs p where p.section = %s and p.report_version_id ="
+        " (select v.id from app.report_versions v where v.case_id = %s and exists"
+        " (select 1 from app.report_paragraphs q where q.report_version_id = v.id)"
+        " order by v.version_no desc limit 1))",
+        (REVIEW_SCOPE, case_id),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def _scope_shown(conn: DbConn, case_id: uuid.UUID) -> bool:
     """Whether the "What I reviewed" appendix is part of the report on screen. A signed, served or withdrawn latest
     version (or any version once the main report is served) shows exactly what was sealed in its files, whatever the
@@ -201,6 +215,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     if await _scope_shown(conn, case_id):
         # generated from the read log; the expert cannot write in it
         order.append(REVIEW_SCOPE)
+    scope_built = REVIEW_SCOPE in order and await _scope_built(conn, case_id)
     _, addressed, _, _ = await _settings(conn, case_id)
     answered, total = await answered_count.get()(conn, crypto, case_id, pack)
     checklist = pack.compliance_checklist()
@@ -241,7 +256,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
         sections=[
             SectionOut(
                 key=k,
-                generated=k in GENERATED,
+                generated=scope_built if k == REVIEW_SCOPE else k in GENERATED,
                 written=k in written,
                 done=answered if k == OPINION else None,
                 total=total if k == OPINION else None,

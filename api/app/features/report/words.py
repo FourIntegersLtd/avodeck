@@ -70,7 +70,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_records": "I received {total}.{aside} I read {read} in full.",
         "scope_set_aside": " Set aside (copies, removed or replaced) and not counted below: {n}.",
         "scope_all_read_aside": "I received {total}.{aside} I read in full every page that was not set aside.",
-        "scope_via_entry": " I read {via} through the entries that matched my issues, not page by page.",
+        "scope_via_entry": " I read {via} entry by entry, not page by page.",
         "scope_opened_unread": " I opened {opened} but did not read {them}; {listed}.",
         "scope_not_opened": " I did not open {unopened}; {listed}.",
         "scope_not_readable": " I could not read {unreadable}; {listed}.",
@@ -81,24 +81,25 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "them_other": "them",
         "scope_issue": "Issue {number}: {text} (words used: {words})",
         "scope_issue_no_words": "Issue {number}: {text} (no words used)",
-        "scope_spot": "I looked at {drawn} chosen at random from the records that did not match my issues. I marked"
+        "scope_spot": "I looked at {drawn} chosen at random from the records the searches did not pick up. I marked"
         " {relevant} as relevant and {not_relevant} as not relevant.",
-        "scope_spot_whole": "I looked at the whole pile of {drawn} that did not match my issues. I marked {relevant}"
+        "scope_spot_whole": "I looked at every entry the searches did not pick up: {drawn}. I marked {relevant}"
         " as relevant and {not_relevant} as not relevant.",
-        "scope_spot_short": "I looked at {drawn} from the records that did not match my issues. I marked {relevant}"
+        "scope_spot_short": "I looked at {drawn} from the records the searches did not pick up. I marked {relevant}"
         " as relevant and {not_relevant} as not relevant.",
         "scope_spot_smaller": " This check was smaller than intended: it was meant to cover {intended}.",
         "scope_spot_smaller_aside": " This check was smaller than intended: it was meant to cover {intended}, and the"
         " others are on pages that were set aside.",
-        "scope_spot_all_aside": "I could not check a sample of the records that did not match my issues. The check"
+        "scope_spot_all_aside": "I could not check a sample of the records the searches did not pick up. The check"
         " was meant to cover {intended}, and all of them are on pages that were set aside.",
         "scope_spot_gone": " No longer in the records: {gone}.",
-        "scope_spot_nothing": "There was nothing in the records that did not match my issues to sample.",
-        "scope_spot_none": "I have not yet checked a sample of the records that did not match my issues.",
+        "scope_spot_nothing": "The searches picked up every entry, so there was nothing left to sample.",
+        "scope_spot_none": "I have not yet checked a sample of the records the searches did not pick up.",
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
         " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
         " every fact I cite against the page.",
-        "scope_ai_terms": "Some of the words above were suggested by Avodeck. I accepted each one.",
+        "scope_pack_terms": "Some of the words above came from a list kept in Avodeck.",
+        "scope_ai_terms": "Some of the words above were suggested by Avodeck.",
         # the facts of a focused review (decision 0048): counts and dates only, never how well the searches work
         "scope_period_expert": "I set the must-read period: {start} to {end}.",
         "scope_period_index_date": "The must-read period was {start} to {end}: a set number of days either side of the"
@@ -136,8 +137,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_run_nothing": "{search}: did not run. It had nothing to look for.",
         "scope_run_missing": "{search}: there is no record that it ran.",
         "scope_runs_none": "No record was kept of which searches ran.",
-        "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} that did not match my"
-        " issues. I marked {relevant} as relevant and {not_relevant} as not relevant.",
+        "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} the searches did not"
+        " pick up. I marked {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_earlier_unfinished": "An earlier check (version {version}) was not finished. I marked {answered} of"
         " {drawn}: {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_sample_limit": "A sample shows only what is in the entries I looked at. It does not show what is in the"

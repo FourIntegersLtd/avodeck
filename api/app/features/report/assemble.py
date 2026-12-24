@@ -609,9 +609,14 @@ async def review_scope(
     out.append(Para(await _spot_check_line(conn, case_id, language, gone)))
     out += [Para(line) for line in fact_lines(facts, pack)]
     out.append(Para(word(language, "scope_ai")))
-    # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept
-    if any(t.origin == "ai" for t in terms):
-        out.append(Para(word(language, "scope_ai_terms")))
+    # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept. It says where
+    # a word came from, not that the expert was shown it or ticked it, so neither does the report (FR-03).
+    origins = {t.origin for t in terms}
+    out += [
+        Para(word(language, key))
+        for origin, key in (("pack", "scope_pack_terms"), ("ai", "scope_ai_terms"))
+        if origin in origins
+    ]
     if opened_unread:
         out.append(Para(word(language, "scope_opened_not_read", pages=page_ranges(opened_unread))))
     if unopened:
