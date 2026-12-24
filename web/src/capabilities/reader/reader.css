@@ -363,8 +363,8 @@
 .rd-pile-entry__read { display: inline-flex; align-items: center; min-height: 52px; color: var(--green); font-weight: 700; }
 .rd-chips { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .rd-chip { background: var(--mint); color: var(--forest); border-radius: 14px; padding: 4px 12px; font-weight: 700; }
-.rd-searches, .rd-why { margin-bottom: 16px; font-size: 17px; }
-.rd-searches h2, .rd-why h2 { margin: 0 0 8px; font-size: 20px; }
+.rd-searches, .rd-opened-why { margin-bottom: 16px; font-size: 17px; }
+.rd-searches h2, .rd-opened-why h2 { margin: 0 0 8px; font-size: 20px; }
 .rd-searches ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .rd-pile-entry__core { margin: 8px 0 0; font-weight: 700; color: var(--forest); }
 .rd-pile-entry__why { margin-top: 8px; }

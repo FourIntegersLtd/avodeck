@@ -1136,7 +1136,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           )}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
           {read && openedEntry && openedEntry.entry.raises.length > 0 && (
-            <section className="rd-why">
+            <section className="rd-opened-why">
               <h2>{w("piles.why")}</h2>
               <Why entry={openedEntry.entry} terms={openedEntry.terms} />
             </section>
