@@ -258,7 +258,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     return ReportOut(
         court_track_label=track_label,
         locked=served,
-        older_wording=draft and rows[0][9] != builder_version(pack),
+        older_wording=draft and not served and rows[0][9] != builder_version(pack),
         version=versions[0] if versions else None,
         versions=versions,
         sections=[
