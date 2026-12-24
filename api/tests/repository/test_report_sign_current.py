@@ -591,3 +591,34 @@ async def test_two_serves_at_once_serve_one_report_once(
         tasks.start_soon(run, first if same else second)
     assert sorted(outcome) == sorted(["served", "already_served" if same else "served_use_supplementary"])
     assert served(ready) == [first]
+
+
+async def test_signing_waits_for_the_first_version_before_it_holds_any_other(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    """Two signs of different drafts, or a sign and a serve, take the case's versions in one order (by id), so
+    neither can hold a row the other needs next."""
+    ids = "select id from app.report_versions where case_id = %s order by id"
+    newest = "select id from app.report_versions where case_id = %s order by version_no desc limit 1"
+    while True:  # until the draft to sign is not itself the first one
+        await ready.check()
+        versions = [r[0] for r in ready.admin.execute(ids, (ready.world.case,)).fetchall()]
+        if ready.admin.execute(newest, (ready.world.case,)).fetchone() != (versions[0],):
+            break
+    waiting = False
+    async with anyio.create_task_group() as tasks:
+        with ready.admin.transaction():
+            ready.admin.execute("select 1 from app.report_versions where id = %s for update", (versions[0],))
+            tasks.start_soon(ready.sign)
+            for _ in range(100):
+                cur = await aconn.execute(
+                    "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                )
+                row = await cur.fetchone()
+                waiting = row is not None and row[0] > 0
+                if waiting:
+                    break
+                await anyio.sleep(0.05)
+            free = await (await aconn.execute(f"{ids} for update skip locked", (ready.world.case,))).fetchall()
+    assert waiting, "signing takes its turn on the first version"
+    assert [r[0] for r in free] == versions[1:]
