@@ -65,6 +65,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, StringConstraints, model_validator
 
 from app.core import packs
+from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import JobRegistry, registry
@@ -645,8 +646,9 @@ class EntryPile(BaseModel):
 
 
 class EntryBands(BaseModel):
-    """The piles of one focus version: a count for each band (zero when empty) and every scored entry in page order.
-    `version` is None when the case has no such version."""
+    """The piles of one focus version: a count for each band (zero when empty) and every scored entry in page order,
+    pages set aside left out (`set_aside.py`: a copy only suggested is still here). `version` is None when the
+    case has no such version."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -680,7 +682,9 @@ async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, version: int | 
     cur = await conn.execute(
         "select s.entry_id, s.band, s.score, s.matched from app.entry_focus_scores s"
         " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
-        " where s.case_id = %s and s.focus_version_id = %s and not p.quarantined order by p.bundle_page_no, e.first_n",
+        " where s.case_id = %s and s.focus_version_id = %s and "
+        + not_set_aside_sql("p")
+        + " order by p.bundle_page_no, e.first_n",
         (case_id, found.id),
     )
     rows: list[EntryPile] = []
@@ -719,8 +723,9 @@ async def core_entries(conn: AsyncConnection, case_id: uuid.UUID, version: int |
     cur = await conn.execute(
         "select s.entry_id, s.core_reason from app.entry_focus_scores s"
         " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
-        " where s.case_id = %s and s.focus_version_id = %s and s.core and not p.quarantined"
-        " order by p.bundle_page_no, e.first_n",
+        " where s.case_id = %s and s.focus_version_id = %s and s.core and "
+        + not_set_aside_sql("p")
+        + " order by p.bundle_page_no, e.first_n",
         (case_id, await _version_id(conn, case_id, version)),
     )
     return [CoreEntry(entry_id=r[0], reason=r[1]) for r in await cur.fetchall()]
@@ -734,8 +739,9 @@ async def entry_raises(conn: AsyncConnection, case_id: uuid.UUID, version: int |
         " from app.entry_focus_raises r"
         " join app.record_entries e on e.id = r.entry_id join app.pages p on p.id = e.page_id"
         " left join app.ocr_words w on w.page_id = e.page_id and w.word_id = r.word_ids[1]"
-        " where r.case_id = %s and r.focus_version_id = %s and not p.quarantined"
-        " order by p.bundle_page_no, e.first_n, array_position(%s::text[], r.route), w.n, r.term_id, r.reason_key,"
+        " where r.case_id = %s and r.focus_version_id = %s and "
+        + not_set_aside_sql("p")
+        + " order by p.bundle_page_no, e.first_n, array_position(%s::text[], r.route), w.n, r.term_id, r.reason_key,"
         " r.id",
         (case_id, await _version_id(conn, case_id, version), list(ROUTES)),
     )
