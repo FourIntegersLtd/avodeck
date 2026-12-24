@@ -1,9 +1,10 @@
 // S06b, the card "Must read in full": how many entries the typed dates mean, shown before Confirm (FR-17). The server
 // counts; the browser only shows the numbers, and never holds Confirm back for them.
 import { delay } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { apiError, http, json, server } from "../../test/api";
+import { FakeEventSource, liveJob } from "../../test/eventSource";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { coreCount, flagsOn, inCase, launchWords, nowFocus, type PackRun } from "./testing";
@@ -86,6 +87,42 @@ test("changing a day takes the old number away at once and asks once, when typin
   }
   expect(await within(form).findByText(/you must read 4 entries/)).toBeInTheDocument();
   expect(asked).toEqual(["2024-01-01 2024-06-30", "2024-04-01 2024-06-30"]);
+});
+
+test.each([
+  ["while entries are still being found", false],
+  ["once all were found, as when a date is corrected", true],
+])("the number is counted again when a job on the records ends, %s", async (_, all_found) => {
+  let total = 9;
+  shown(() => json(coreCount({ total, period: total, undated: 0, all_found })));
+  const form = await card();
+  await within(form).findByText(/you must read 9 entries/);
+  await waitFor(() => expect(FakeEventSource.open()).toHaveLength(1));
+  const emit = (status: string) => act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "d1", kind: "normalise_dates", status })]));
+  emit("running");
+  await delay(100); // the count made when the stream opens has come back with the old number
+  total = 12;
+  emit("done");
+  expect(await within(form).findByText(/you must read 12 entries/, {}, { timeout: 4000 })).toBeInTheDocument();
+});
+
+test("a slow answer for the old dates never replaces the number for the new ones", async () => {
+  let oldAnswered = false;
+  const { user } = shown(async (start) => {
+    if (start !== SET.start) return json(coreCount({ total: 4, period: 4, undated: 0 }));
+    await delay(1500);
+    oldAnswered = true;
+    return json(coreCount({ total: 9, period: 9, undated: 0 }));
+  });
+  const form = await card();
+  await user.clear(within(form).getByLabelText("First day"));
+  await user.type(within(form).getByLabelText("First day"), "2024-04-01");
+  await within(form).findByText(/you must read 4 entries/);
+  expect(oldAnswered).toBe(false); // the old dates are still being counted
+  await waitFor(() => expect(oldAnswered).toBe(true), { timeout: 3000 });
+  await delay(100);
+  expect(within(form).getByText(/you must read 4 entries/)).toBeInTheDocument();
+  expect(within(form).queryByText(/you must read 9 entries/)).not.toBeInTheDocument();
 });
 
 test("nothing is asked or shown with a day missing or the days in the wrong order", async () => {
