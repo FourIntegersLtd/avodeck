@@ -33,6 +33,8 @@ from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
+NOW = "a" * 64  # the fingerprint of the issues shown; what setup makes of it is in its own tests
+
 ROUTES = ["words", "codes", "meaning"]
 
 
@@ -104,7 +106,7 @@ def applied() -> Iterator[list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]]]:
         person: uuid.UUID,
         terms: tuple[str, ...],
         *,
-        seen: str | None = None,
+        seen: str,
     ) -> int:
         given.append((case_id, person, tuple(terms)))
         return 2
@@ -296,15 +298,15 @@ async def test_words_are_collected_and_applied_once_when_the_check_is_finished(
     both = await client.post(url(big, "/add-word"), json={"term": "pallor"})
     assert both.json()["waiting_words"] == ["ferritin", "pallor"]
     assert applied == []  # nothing is sorted again while the check goes on
-    early = await client.post(url(big, "/apply-words"))
+    early = await client.post(url(big, "/apply-words"), json={"seen": NOW})
     assert early.status_code == 409 and early.json()["error"]["code"] == "not_finished"
 
     last = await answer_all(client, admin, big, drawn)
     assert last["answered"] is True and last["waiting_words"] == ["ferritin", "pallor"]
-    done = await client.post(url(big, "/apply-words"))
+    done = await client.post(url(big, "/apply-words"), json={"seen": NOW})
     assert done.status_code == 200 and done.json() == {"focus_version": 2, "waiting_words": []}
     assert applied == [(big["case"], big["expert"], ("ferritin", "pallor"))]  # one call, so one sort and one draw
-    assert (await client.post(url(big, "/apply-words"))).status_code == 409  # they are applied once
+    assert (await client.post(url(big, "/apply-words"), json={"seen": NOW})).status_code == 409  # they are applied once
     assert (await client.post(url(big, "/add-word"), json={"term": "late"})).status_code == 409
     assert (await client.get(url(big))).json()["waiting_words"] == []
 
@@ -323,7 +325,7 @@ async def test_applying_words_twice_at_the_same_moment_calls_setup_once(
     drawn = [e["id"] for e in (await client.post(url(big))).json()["entries"]]
     await client.post(url(big, "/add-word"), json={"term": "ferritin"})
     await answer_all(client, admin, big, drawn)
-    two = await asyncio.gather(*(client.post(url(big, "/apply-words")) for _ in range(2)))
+    two = await asyncio.gather(*(client.post(url(big, "/apply-words"), json={"seen": NOW}) for _ in range(2)))
     assert sorted(r.status_code for r in two) == [200, 409] and len(applied) == 1
 
 
@@ -332,11 +334,11 @@ async def test_words_need_a_draw_and_at_least_one_word(
 ) -> None:
     shrink_to(admin, big, 1)
     client = await client_for(big["expert"])
-    for tail, body in (("/add-word", {"term": "ferritin"}), ("/apply-words", None)):
+    for tail, body in (("/add-word", {"term": "ferritin"}), ("/apply-words", {"seen": NOW})):
         assert (await client.post(url(big, tail), json=body)).status_code == 404, tail  # nothing drawn yet
     drawn = [e["id"] for e in (await client.post(url(big))).json()["entries"]]
     await answer_all(client, admin, big, drawn)
-    empty = await client.post(url(big, "/apply-words"))
+    empty = await client.post(url(big, "/apply-words"), json={"seen": NOW})
     assert empty.status_code == 409 and empty.json()["error"]["code"] == "no_words"
     assert applied == []
 
@@ -350,7 +352,7 @@ async def test_applying_says_not_available_until_setup_provides_it_and_keeps_the
     await client.post(url(big, "/add-word"), json={"term": "ferritin"})
     await answer_all(client, admin, big, drawn)
     with focus_words.add_focus_word_entry.override(None):  # type: ignore[arg-type]
-        gone = await client.post(url(big, "/apply-words"))
+        gone = await client.post(url(big, "/apply-words"), json={"seen": NOW})
     assert gone.status_code == 503 and gone.json()["error"]["code"] == "not_available"
     assert (await client.get(url(big))).json()["waiting_words"] == ["ferritin"]
 
@@ -358,5 +360,7 @@ async def test_applying_says_not_available_until_setup_provides_it_and_keeps_the
 async def test_only_the_named_expert_applies_words(client_for: Any, applied: list[Any], big: dict[str, Any]) -> None:
     await (await client_for(big["expert"])).post(url(big))
     for who, status in (("assistant", 403), ("viewer", 403), ("stranger", 404)):
-        assert (await (await client_for(big[who])).post(url(big, "/apply-words"))).status_code == status, who
+        assert (
+            await (await client_for(big[who])).post(url(big, "/apply-words"), json={"seen": NOW})
+        ).status_code == status, who
     assert applied == []

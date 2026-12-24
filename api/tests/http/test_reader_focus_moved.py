@@ -3,7 +3,8 @@
 `GET /v1/cases/{id}/focus/searches` carries `moved` once the records are sorted again: how many entries are in an
 earlier and in a later group than under the last version that was sorted, the must-read core being the first group.
 Counts only (rule 6: never which entry, never a word). It is left out when there is nothing to compare: the first sort,
-or while the new one has not finished. An entry the earlier sort did not have is not counted as moved.
+or while the new one has not finished or has entries it has not sorted yet. An entry the earlier sort did not have is
+not counted as moved.
 """
 
 from __future__ import annotations
@@ -76,7 +77,9 @@ async def test_a_version_never_sorted_is_passed_over(
     world: dict[str, Any],  # noqa: F811
 ) -> None:
     confirm(admin, world, 2)
-    sort(admin, world, confirm(admin, world, 3), {1: "possible", 2: "possible", 3: "always", 4: "unreadable"})
+    sort(
+        admin, world, confirm(admin, world, 3), {1: "possible", 2: "possible", 3: "always", 4: "unreadable", 5: "none"}
+    )
     assert (await searches(client_for, world))["moved"] == {"earlier": 0, "later": 1}
 
 
@@ -98,4 +101,14 @@ async def test_nothing_is_said_of_a_first_sort_or_of_one_not_finished(
 ) -> None:
     assert "moved" not in await searches(client_for, world)
     confirm(admin, world, 2)
+    assert "moved" not in await searches(client_for, world)
+
+
+async def test_nothing_is_said_while_some_entries_are_not_sorted_yet(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    sort(admin, world, confirm(admin, world, 2), {1: "none", 2: "possible", 3: "always", 4: "unreadable"})
+    assert (await (await client_for(world["expert"])).get(f"{base(world)}/entries")).json()["status"] == "partial"
     assert "moved" not in await searches(client_for, world)
