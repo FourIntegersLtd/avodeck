@@ -79,7 +79,8 @@ async def bundle(admin: psycopg.Connection, seed: Seed, h: Any, combo: Combo) ->
     rows, (kind, source), pages = Rows(admin, seed, h), always(combo), []
 
     async def add(when: date | None, **extra: Any) -> uuid.UUID:
-        entry, page = await rows.entry("zz plain note", **{"kind": "consultation", "source_type": None, **extra})
+        about: dict[str, Any] = {"kind": "consultation", "source_type": None, **extra}
+        entry, page = await rows.entry("zz plain note", **about)
         admin.execute("update app.record_entries set event_date = %s where id = %s", (when, entry))
         pages.append(page)
         return page
