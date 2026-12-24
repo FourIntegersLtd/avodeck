@@ -149,6 +149,7 @@ Foundation requests:
 - PV-12: `report_section_versions` (migration 0610) and the audit action `report.section_saved`.
 - PV-18: `report_builds.job_id` already joins the build to `jobs.code_version` (control test only).
 - FR-08, FR-09: `report_builds.builder_version` (migration 0618) is a marker of the words tables, the pack's headings, declaration, figure and view wording, and `BUILD_FORMAT` in `assemble.py` (raise it when code changes what is printed and no wording does). A draft with another marker, or none, is out of date (`older_wording`): signing answers 409 `final_check_needed` until it is built again. A stored check run is out of date when today's checks, or the pack's words for them, are not the ones it ran with (`checks_moved_on`). Locked versions are never compared or changed.
+- Rule 8: once the main report is served (or withdrawn after serving) no draft is left to check or sign: `latest_draft` returns none, so both routes answer 409 `not_built`, and signing holds the case's version rows so that a serve under way is seen first.
 - Locked version rows (`report_paragraphs`, `citations`, `report_snapshots`, `report_builds`) refuse change and deletion (AVLCK) outside the case purge.
 
 ## Rules that apply

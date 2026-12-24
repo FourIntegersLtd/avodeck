@@ -40,7 +40,7 @@ from app.features.report.checks import (
     scope_problems,
     standing_problems,
 )
-from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
+from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, is_served, not_found
 from app.features.report.jobs import file_path, latest_draft
 from app.features.report.router import router
 from app.features.report.signing import (
@@ -172,6 +172,11 @@ async def sign_report(
     )
     row = await cur.fetchone()
     if row is None:
+        raise conflict("not_built", "Build the report first.")
+    # Hold the case's other versions as they are: a serve under way commits first and is seen here, and one that starts
+    # now waits for this signature (rule 8: nothing is signed once the report is served).
+    await conn.execute("select 1 from app.report_versions where case_id = %s for share", (case_id,))
+    if await is_served(conn, case_id):
         raise conflict("not_built", "Build the report first.")
     await _final_check_gate(conn, case_id, pack, version_id)
     stale = await draft_out_of_date(conn, case_id, pack, crypto, version_id)

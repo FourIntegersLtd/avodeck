@@ -38,7 +38,7 @@ from app.features.report.assemble import (
     template_mapping,
 )
 from app.features.report.checks import gather, run_checks, tone_warnings
-from app.features.report.common import pack_for
+from app.features.report.common import is_served, pack_for
 from app.features.report.docx_out import render_docx
 from app.features.report.pdf_out import render_pdf
 from app.features.report.services import current
@@ -208,7 +208,10 @@ async def build_report(ctx: JobContext) -> None:
 
 
 async def latest_draft(conn: AsyncConnection, case_id: uuid.UUID) -> uuid.UUID | None:
-    """The newest draft of this slice's report; slice G's own versions (answers, supplementary) are skipped."""
+    """The newest draft of this slice's report; slice G's own versions (answers, supplementary) are skipped. None once
+    the report is served: a draft left over from before can be neither checked nor signed (rule 8)."""
+    if await is_served(conn, case_id):
+        return None
     cur = await conn.execute(
         "select id from app.report_versions where case_id = %s and status = 'draft' and type <> all(%s)"
         " order by version_no desc limit 1",
