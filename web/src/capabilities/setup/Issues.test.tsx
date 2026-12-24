@@ -474,6 +474,31 @@ describe("the dates you will read in full (decision 0048)", () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 
+  test.each([
+    ["1948-03-01", "2024-02-29", "That is 76 years. You must read every entry dated in that time."],
+    ["2023-01-01", "2024-02-29", "That is 1 year and 2 months. You must read every entry dated in that time."],
+    ["2024-03-01", "2024-08-31", "That is 6 months. You must read every entry dated in that time."],
+    ["2024-01-31", "2024-03-01", "That is 1 month and 1 day. You must read every entry dated in that time."],
+    ["2024-02-19", "2024-02-19", "That is 1 day. You must read every entry dated in that time."],
+  ])("from %s to %s it says how long that is, before anything is confirmed", async (start, end, words) => {
+    shown("launch", { period: { start, end } });
+    renderAt(PATH);
+    expect(within(await card()).getByText(words)).toBeInTheDocument();
+  });
+
+  test("it says how long the typed days are, and says nothing while they make no span", async () => {
+    shown("launch", { period: null });
+    const { user } = renderAt(PATH);
+    const form = await card();
+    await user.type(within(form).getByLabelText("First day"), "2024-02-01");
+    expect(within(form).queryByText(/^That is/)).not.toBeInTheDocument();
+    await user.type(within(form).getByLabelText("Last day"), "2024-01-01");
+    expect(within(form).queryByText(/^That is/)).not.toBeInTheDocument();
+    await user.clear(within(form).getByLabelText("Last day"));
+    await user.type(within(form).getByLabelText("Last day"), "2024-02-10");
+    expect(within(form).getByText("That is 10 days. You must read every entry dated in that time.")).toBeInTheDocument();
+  });
+
   test("Confirm is the only button that saves: it sends the days and the date of the event, then confirms, and says so", async () => {
     shown("launch", { period: null });
     const sent = confirmable();
