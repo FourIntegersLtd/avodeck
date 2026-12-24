@@ -322,9 +322,10 @@ def _run(
     Every count leaves out the pages set aside, as the reader and the report do; a page brought back is sorted again.
     A bundle with no entries leaves nothing out, so the route ran.
 
-    An entry looked at in an `earlier` sort of the version stays looked at: its raises are still there, and the version
-    asks the same. So a search that cannot look now (the model does not answer, or today's packs no longer describe it)
-    keeps the entries sorted `before`, less the ones it missed. An entry whose words move is one it missed: 0160 adds
+    An entry looked at in an `earlier` sort of the version stays looked at when the search cannot look now because the
+    embedding model does not answer or today's packs no longer describe it: its raises are still there, and the version
+    asks the same. It keeps the entries sorted `before`, less the ones it missed. A search of our own that breaks is a
+    fault, so its record says so (`failed`). An entry whose words move is one it missed: 0160 adds
     it to the record, and one that moved during this sort is not in `unmoved`. The entries missed are kept on every
     page, those on quarantined pages (not in `entries`) from the sort before, so that they count when their page is
     back. An older record does not name them (`missed_before` None): a search that is off now takes them off the count
@@ -337,7 +338,8 @@ def _run(
     unnamed = 0  # entries an older record says were missed, without saying which
     missed: set[uuid.UUID] | None
     if look.covered is not None or missed_before is not None:
-        looked_before = set(before).difference(missed_before) if missed_before is not None else set()
+        keeps = missed_before is not None and (look.covered is None or look.route == "meaning")
+        looked_before = set(before).difference(missed_before or ()) if keeps else set()
         covered = everything & (set(look.covered or ()).intersection(unmoved) | looked_before)
         missed = (everything - covered).union(set(missed_before or ()) - everything)
     else:
