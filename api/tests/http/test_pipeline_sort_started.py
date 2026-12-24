@@ -1,8 +1,9 @@
 """Slice A: `GET /v1/cases/{id}/process` says since when the records are being sorted for the focused review (FR-18).
 
 `sort` is null when no sort is under way. Else `queued_at` is when it was asked for and `started_at` when it began, null
-while it waits behind other work. Times only, never an estimate. The AI read is part of the sort that queued it, so the
-times stay that sort's while it runs. A running sort is told before one that waits behind it.
+while it waits behind other work, also when it had begun and was put back to wait. Times only, never an estimate. The AI
+read is part of the sort that queued it, so the times stay that sort's while it runs. A running sort is told before one
+that waits behind it.
 """
 
 from __future__ import annotations
@@ -86,3 +87,10 @@ async def test_a_sort_paused_to_go_on_later_is_still_under_way(
 ) -> None:
     job(admin, seed, world[1], "score_focus", 0, 1, "paused")
     assert await sort_of(app, seed, world) == {"queued_at": at(0), "started_at": at(1)}
+
+
+async def test_a_sort_that_had_begun_and_waits_to_be_tried_again_has_no_start(
+    app: Any, admin: psycopg.Connection, seed: Seed, world: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    job(admin, seed, world[1], "score_focus", 0, 1, "failed", "queued")
+    assert await sort_of(app, seed, world) == {"queued_at": at(0), "started_at": None}
