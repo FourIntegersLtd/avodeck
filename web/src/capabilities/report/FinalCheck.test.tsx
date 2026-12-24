@@ -451,8 +451,8 @@ describe("the focused review's checks (decision 0048)", () => {
     ["core_read_in_full", "sorting", { screen: "S07", item: "processing" }, "/preparing"],
     ["core_read_in_full", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
     ["spot_check_done", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
-    ["spot_check_done", "words_waiting", { screen: "S09", item: "spot_check" }, "/read/piles?pile=none"],
-    ["spot_check_done", null, { screen: "S09", item: "spot_check" }, "/read/piles?pile=none"],
+    ["spot_check_done", "words_waiting", { screen: "S09", item: "spot_check" }, "/read/reading-order?group=none"],
+    ["spot_check_done", null, { screen: "S09", item: "spot_check" }, "/read/reading-order?group=none"],
   ])("%s with the code %s says why and has one action, to the place that puts it right", async (key, code, fix, path) => {
     serve("launch", { check: failing({ key, code, fix, fixes: [fix] }) });
     renderAt(url);
