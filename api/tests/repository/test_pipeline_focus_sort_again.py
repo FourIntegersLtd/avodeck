@@ -3,7 +3,12 @@ decision 0048), so that how many entries each search looked at is right after it
 
 - Confirming or undoing a copy, setting a page aside as a copy, setting a page aside as not this person's, bringing it
   back, and putting a clearer copy in a page's place each queue one sort. While one waits, another decision adds none.
-- What only suggests, or dismisses a suggestion, changes no page and queues nothing.
+- What only suggests, or dismisses a suggestion (also with `undo`, as the screen sends it), changes no page and queues
+  nothing.
+- Each route writes its audit row before it queues the sort: confirming a focus takes the two locks in that order too,
+  so a decision and a Confirm at the same moment never wait for each other.
+- A clearer copy that is cut into pages later queues the sort in the step that replaces the page, so a job that fails
+  after it leaves no page set aside without one.
 - A case with focused review off, or with no confirmed focus, queues nothing.
 Pages and words are made up.
 """
@@ -18,9 +23,11 @@ import httpx
 import psycopg
 import pytest
 
+from app.core import audit
 from app.core.db import Database
 from app.core.http import etag
 from app.core.storage import CaseFileStorage
+from app.features.pipeline import focus_job, service
 from tests.repository.test_pipeline_focus_job import (
     FixedEmbedder,
     Rows,
@@ -29,6 +36,7 @@ from tests.repository.test_pipeline_focus_job import (
     run,
 )
 from tests.repository.test_pipeline_focus_set_aside import copy, freeze
+from tests.repository.test_pipeline_support import text_pdf
 from tests.support.auth import APP_ORIGIN, CSRF_HEADER, cookie_header
 from tests.support.files import local_storage
 from tests.support.focus_job import open_case, run_numbers
@@ -199,6 +207,70 @@ async def test_a_suggestion_and_its_dismissal_queue_no_sort(h: Any, seed: Seed) 
     await quarantine(h, third, **assistant)
     assert (await bring_back(h, third)).json()["status"] == "dismissed"
     assert waiting(h) == 0
+
+
+async def test_undoing_a_copy_that_was_only_suggested_queues_no_sort(h: Any, seed: Seed) -> None:
+    kept, copied, _ = await three_pages(h, seed)
+    copy(h.admin, copied, kept, "suggested")
+    freeze(h.admin, h, "words")
+    await run(h)
+    await review(h, copied, "undo")
+    assert waiting(h) == 0, "the page was counted before and is counted after"
+
+
+async def test_the_audit_row_is_written_before_the_sort_is_queued(
+    h: Any, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept, copied, page = await three_pages(h, seed)
+    copy(h.admin, copied, kept, "suggested")
+    clearer = seed.document(h.case_id)
+    seed.page(h.case_id, clearer, 4)
+    freeze(h.admin, h, "words")
+    steps: list[str] = []
+    record, queue = audit.record, focus_job.queue_scoring_with
+
+    async def recorded(conn: Any, **row: Any) -> None:
+        steps.append(row["action"])
+        await record(conn, **row)
+
+    async def queued(conn: Any, case_id: uuid.UUID) -> None:
+        steps.append("sort")
+        await queue(conn, case_id)
+
+    monkeypatch.setattr(audit, "record", recorded)
+    monkeypatch.setattr(focus_job, "queue_scoring_with", queued)
+    await review(h, copied, "confirm")
+    await set_aside(h, copied)
+    await quarantine(h, page)
+    await bring_back(h, page)
+    sent = await h.client.post(page_path(h, page, "replace"), json={"document_id": str(clearer)})
+    assert sent.status_code == 200, sent.status_code
+    after = [step for step in steps if step != "page.quarantine_suggested"]
+    assert after[1::2] == ["sort"] * 5 and "sort" not in after[::2], steps
+
+
+async def test_a_clearer_copy_cut_into_pages_later_queues_the_sort_even_when_the_job_then_fails(
+    h: Any, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, old = await three_pages(h, seed)
+    freeze(h.admin, h, "words")
+    await run(h)
+    clearer = await h.upload(text_pdf([["zzword zz"]]), append=True)
+    sent = await h.client.post(page_path(h, old, "replace"), json={"document_id": str(clearer)})
+    assert sent.json()["new_page_no"] is None and waiting(h) == 0, "nothing is replaced yet"
+
+    async def lost(*_: Any, **__: Any) -> None:
+        raise ConnectionError("zz")
+
+    monkeypatch.setattr(service, "_pictures", lost)
+    await h.drain()
+    row = h.admin.execute("select superseded_by_page_id is not null from app.pages where id = %s", (old,)).fetchone()
+    assert row == (True,)
+    kinds = h.admin.execute(
+        "select kind, status from app.jobs where case_id = %s order by created_at", (h.case_id,)
+    ).fetchall()
+    assert ("score_focus", "done") in kinds[1:], kinds
+    assert await words_looked_at(h) == ("ran", 2, 2, 0)
 
 
 @pytest.mark.parametrize("off", ["the case", "no focus"])
