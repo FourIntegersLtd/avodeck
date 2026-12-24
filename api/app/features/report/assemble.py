@@ -761,6 +761,7 @@ def builder_version(pack: MergedPack) -> str:
         [str(d["text"]) for d in pack.declarations()],
         pack.figure_wording(),
         pack.opinion_views(),
+        pack.date_order,  # how the chronology and the documents list print a date
     ]
     return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
