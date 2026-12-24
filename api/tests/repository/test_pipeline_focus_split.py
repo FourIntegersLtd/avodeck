@@ -19,7 +19,7 @@ import pytest
 from app.core.contracts import focus as contract
 from app.core.db import Database
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import focus_job
+from app.features.pipeline import focus_job, focus_text
 from tests.repository.test_pipeline_focus_job import (
     Rows,
     focus_on,  # noqa: F401  (fixture)
@@ -173,7 +173,7 @@ async def test_a_card_split_while_it_is_being_sorted_is_sorted_again_and_keeps_n
 ) -> None:
     entry, page = await Rows(admin, seed, h).entry("plain and zebra")
     version = freeze(admin, h, "words")
-    real, moved = focus_job._open_words, list[uuid.UUID]()
+    real, moved = focus_text.open_words, list[uuid.UUID]()
 
     async def split_meanwhile(*args: Any, **kwargs: Any) -> Any:
         words = await real(*args, **kwargs)

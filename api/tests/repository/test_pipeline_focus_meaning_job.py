@@ -20,11 +20,11 @@ from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from tests.repository.test_pipeline_focus_job import (
     Rows,
-    add_entry,
     focus_on,  # noqa: F401  (fixture)
     run,
     stored,
 )
+from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.files import local_storage
 from tests.support.focus import add_focus_version
 from tests.support.focus_job import frozen, open_case, raised, run_numbers
@@ -86,7 +86,7 @@ async def h(
 
 
 def version(admin: psycopg.Connection, h: Any, number: int = 1, *, by_entry: bool = True, **extra: Any) -> Any:
-    flag = {"meaning_by_entry": True} if by_entry else {}
+    flag: dict[str, Any] = {"meaning_by_entry": True} if by_entry else {}
     return add_focus_version(admin, h.case_id, number, h.expert, frozen(FIXTURE, ("words", "meaning"), **flag, **extra))
 
 

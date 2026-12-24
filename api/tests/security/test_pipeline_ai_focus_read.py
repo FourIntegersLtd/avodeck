@@ -12,7 +12,7 @@ import uuid
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator
+from jsonschema_rs import Draft202012Validator
 
 from app.core.packs import default_library
 from app.features.pipeline import focus_read

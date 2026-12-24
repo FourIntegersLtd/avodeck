@@ -22,11 +22,11 @@ from app.features.pipeline import focus_rule_route
 from tests.repository.test_pipeline_focus_job import (
     FixedEmbedder,
     Rows,
-    add_entry,
     focus_on,  # noqa: F401  (fixture)
     run,
     stored,
 )
+from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.files import local_storage
 from tests.support.focus import add_focus_version
 from tests.support.focus_job import frozen, open_case, raised, run_numbers

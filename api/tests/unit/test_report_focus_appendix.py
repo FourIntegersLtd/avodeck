@@ -10,6 +10,7 @@ import re
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from typing import Any
 
 import pytest
 
@@ -191,7 +192,12 @@ def test_the_ai_read_states_its_run_what_it_missed_and_that_it_only_suggested_an
 ) -> None:
     """The search by an AI model is stated as the others are; that it only suggested a reading order is said only when
     it read something."""
-    runs = {"ran": ("ran", 9, 2, 0), "partial": ("partial", 5, 1, 4), "failed": ("failed", 0, 0, 9), "off": ("off",)}
+    runs: dict[str, tuple[Any, ...]] = {
+        "ran": ("ran", 9, 2, 0),
+        "partial": ("partial", 5, 1, 4),
+        "failed": ("failed", 0, 0, 9),
+        "off": ("off",),
+    }
     found = (run("ai_read", *runs[status]),) if status in runs else (run("words", "ran", 9),)
     lines = fact_lines(replace(facts, runs=found, routes=("words", "ai_read")), pack)
     said = next(s for s in lines if s.startswith(("Search by an AI", "Search by reading")))

@@ -24,7 +24,8 @@ pytestmark = pytest.mark.anyio
 async def ask(client: Any, w: dict[str, Any], entry: uuid.UUID, **params: Any) -> dict[str, Any]:
     got = await client.get(f"{base(w)}/entries", params={"entry_id": str(entry), **params})
     assert got.status_code == 200, got.text
-    return got.json()
+    body: dict[str, Any] = got.json()
+    return body
 
 
 async def test_the_entry_is_the_one_in_its_pile(client_for: Any, world: dict[str, Any]) -> None:  # noqa: F811

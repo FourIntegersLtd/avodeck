@@ -62,7 +62,8 @@ async def read_page(client: Any, w: dict[str, Any], n: int) -> None:
 async def get(client: Any, w: dict[str, Any], path: str, **params: Any) -> dict[str, Any]:
     got = await client.get(f"{base(w)}/{path}", params=params)
     assert got.status_code == 200, got.text
-    return got.json()
+    body: dict[str, Any] = got.json()
+    return body
 
 
 async def test_a_read_in_one_case_unlocks_nothing_in_the_other(

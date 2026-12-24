@@ -38,7 +38,8 @@ def cored(admin: psycopg.Connection, world: dict[str, Any]) -> dict[str, Any]:  
 async def _get(client: Any, w: dict[str, Any], **params: Any) -> dict[str, Any]:
     got = await client.get(f"{base(w)}/entries", params=params)
     assert got.status_code == 200, got.text
-    return got.json()
+    body: dict[str, Any] = got.json()
+    return body
 
 
 async def test_the_core_is_one_list_in_page_order_whatever_the_pile(client_for: Any, cored: dict[str, Any]) -> None:
