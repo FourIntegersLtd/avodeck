@@ -1,10 +1,11 @@
 """Slice B, focused review (decision 0048): how each search went.
 
 `GET /v1/cases/{id}/focus/searches`: the current confirmed version and one row for each search it froze, in a fixed
-order: `ran`, `partial`, `failed`, `off`, or `not_finished` when nothing is recorded for it yet, with counts of
-entries (`considered`, `raised`, `not_covered`). Never a word, a reason or an id from the records (rule 6). A version
-confirmed before the searches were recorded lists none: nothing is claimed about it. The same people may ask as for the
-entry list: an outsider gets 404, as does everyone with focused review off.
+order: `ran`, `partial`, `failed`, `nothing` (the version froze it and it had nothing to look for, such as a pack with
+no codes), `off` (switched off: the version did not freeze it), or `not_finished` when nothing is recorded for it yet,
+with counts of entries (`considered`, `raised`, `not_covered`). Never a word, a reason or an id from the records
+(rule 6). A version confirmed before the searches were recorded lists none: nothing is claimed about it. The same people
+may ask as for the entry list: an outsider gets 404, as does everyone with focused review off.
 """
 
 from __future__ import annotations
@@ -52,10 +53,28 @@ async def test_each_frozen_search_says_how_it_went(
     ran(admin, world, version, "codes", "off")
     got = await (await client_for(world["expert"])).get(f"{base(world)}/focus/searches")
     assert got.status_code == 200
-    rows = [("words", "ran", 5, 2, 0), ("codes", "off", 0, 0, 0), ("meaning", "partial", 3, 1, 2)]
+    rows = [("words", "ran", 5, 2, 0), ("codes", "nothing", 0, 0, 0), ("meaning", "partial", 3, 1, 2)]
     rows += [("rules", "failed", 0, 0, 5), ("ai_read", "not_finished", 0, 0, 0)]
     keys = ("route", "status", "considered", "raised", "not_covered")
     assert got.json() == {"focus_version": 2, "searches": [dict(zip(keys, r, strict=True)) for r in rows]}
+
+
+async def test_a_search_switched_off_is_not_one_that_had_nothing_to_look_for(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    """Both record a run that is `off`; whether the version froze the search tells them apart, as in the report."""
+    version = freeze(admin, world, ["words", "codes"])
+    ran(admin, world, version, "words", "ran", 5, 1, 0)
+    ran(admin, world, version, "codes", "off")
+    ran(admin, world, version, "ai_read", "off")
+    got = (await (await client_for(world["expert"])).get(f"{base(world)}/focus/searches")).json()
+    assert [(s["route"], s["status"]) for s in got["searches"]] == [
+        ("words", "ran"),
+        ("codes", "nothing"),
+        ("ai_read", "off"),
+    ]
 
 
 async def test_only_the_searches_of_the_current_version_are_listed(

@@ -77,10 +77,31 @@ async def test_the_reasons_open_for_that_page_and_person_once_the_read_is_record
     assert first["locked"] is False
     assert first["matched"] == [{"term_id": term, "page_no": 1, "word_ids": ["w1", "w2"]}]
     assert sorted(first["raises"], key=lambda r: r["word_ids"]) == [
-        {"route": "words", "reason_key": None, "mention": "negated", "term_id": term, "word_ids": ["w1", "w2"]},
-        {"route": "words", "reason_key": None, "mention": None, "term_id": term, "word_ids": ["w7"]},
-        {"route": "codes", "reason_key": "zz_reason_code", "mention": None, "term_id": None, "word_ids": ["w8"]},
-        {"route": "ai_read", "reason_key": "zz_reason_ai", "mention": None, "term_id": None, "word_ids": ["w9"]},
+        {
+            "route": "words",
+            "reason_key": None,
+            "label": None,
+            "mention": "negated",
+            "term_id": term,
+            "word_ids": ["w1", "w2"],
+        },
+        {"route": "words", "reason_key": None, "label": None, "mention": None, "term_id": term, "word_ids": ["w7"]},
+        {
+            "route": "codes",
+            "reason_key": "zz_reason_code",
+            "label": None,
+            "mention": None,
+            "term_id": None,
+            "word_ids": ["w8"],
+        },
+        {
+            "route": "ai_read",
+            "reason_key": "zz_reason_ai",
+            "label": None,
+            "mention": None,
+            "term_id": None,
+            "word_ids": ["w9"],
+        },
     ]
     assert entries[2]["locked"] is True and entries[2]["raises"] == []  # another page is still locked
 

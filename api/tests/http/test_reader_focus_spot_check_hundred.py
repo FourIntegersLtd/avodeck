@@ -23,7 +23,8 @@ import pytest
 
 from app.core.contracts import focus
 from app.core.db import Database
-from app.features.reader import focus_words
+from app.features.reader import focus_spot_check, focus_words
+from app.features.setup import focus as setup_focus
 from tests.http.test_reader_focus_spot_check_routes import app  # noqa: F401
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.db import scope_for
@@ -245,6 +246,30 @@ async def test_the_sample_comes_in_pages_and_the_counts_are_for_all_of_it(
     assert one.json()["answered"] is False and one.json()["answered_count"] == 1
     for bad in ({"limit": 0}, {"limit": 501}, {"cursor": -1}):
         assert (await client.get(url(big), params=bad)).status_code == 422
+
+
+async def test_the_view_says_how_many_entries_a_check_takes(
+    client_for: Any, admin: psycopg.Connection, big: dict[str, Any]
+) -> None:
+    """The screen says this number in its own sentence. A draw made under the old rule goes on saying its own."""
+    client = await client_for(big["expert"])
+    assert (await client.get(url(big))).json()["sample_size"] == 100  # before there is a draw
+    assert (await client.post(url(big))).json()["sample_size"] == 100
+    admin.execute("update app.focus_spot_checks set sample_size = null where case_id = %s", (big["case"],))
+    assert (await client.get(url(big))).json()["sample_size"] == 5
+
+
+async def test_a_word_is_no_longer_than_set_up_takes(client_for: Any, applied: list[Any], big: dict[str, Any]) -> None:
+    """One too long is refused when it is typed, in plain words, not when the whole check is finished."""
+    assert focus_spot_check.MAX_WORD_LENGTH == setup_focus.MAX_WORD_LENGTH == 60
+    client = await client_for(big["expert"])
+    await client.post(url(big))
+    assert (await client.post(url(big, "/add-word"), json={"term": f" {'a' * 60} "})).status_code == 200
+    for length in (61, 101, 400):
+        refused = await client.post(url(big, "/add-word"), json={"term": "b" * length})
+        assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid"
+        assert refused.json()["error"]["message"] == "Please keep the word or phrase to 60 characters or fewer."
+    assert (await client.get(url(big))).json()["waiting_words"] == ["a" * 60]
 
 
 async def test_words_are_collected_and_applied_once_when_the_check_is_finished(
