@@ -24,7 +24,15 @@ from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
-from tests.fixtures.report.focus import PERIOD, confirm_focus, draw_sample, read_via_entry, record_runs, set_choice
+from tests.fixtures.report.focus import (
+    PERIOD,
+    add_core,
+    confirm_focus,
+    draw_sample,
+    read_via_entry,
+    record_runs,
+    set_choice,
+)
 from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready, store_signature
 from tests.support.ai import CELL_ENV, cell
 from tests.support.db import ClientFor
@@ -511,3 +519,109 @@ async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the
     assert resp.status_code == 409 and code(resp) == "final_check_needed", resp.text
     run = await steps["check"]()
     assert [r["key"] for r in run["results"] if r["outcome"] == "failed"] == ["review_scope_stated"]
+
+
+# a check that answered another question is not shown as the current one (FR-04, FR-05, FR-10) -----------------------
+
+
+async def latest(client_for: ClientFor, world: World, person: uuid.UUID | None = None) -> dict[str, Any]:
+    client = await client_for(person or world.expert)
+    resp = await client.get(world.url("report/final-check/latest"))
+    assert resp.status_code == 200, resp.text
+    run: dict[str, Any] = resp.json()
+    return run
+
+
+async def test_a_check_from_before_the_issues_were_confirmed_is_out_of_date_and_the_next_asks_for_the_core(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
+    await steps["build"]()
+    before = await steps["check"]()
+    by_key = {r["key"]: r for r in before["results"]}
+    assert by_key["all_pages_read"]["outcome"] == "failed" and before["current"] is True
+
+    version = confirm_focus(admin, world.case, world.expert)
+    add_core(admin, world.case, version, world.pages[0])  # the one must-read entry, on a page already read
+    draw_sample(admin, world.case, version, world.expert, [])
+
+    # everyone who can see the check is told, not only the named expert
+    for person in (world.expert, world.viewer):
+        old = await latest(client_for, world, person)
+        assert old["current"] is False and old["ready"] is False
+
+    await steps["build"]()
+    now = await steps["check"]()
+    by_key = {r["key"]: r for r in now["results"]}
+    assert "all_pages_read" not in by_key  # an unread page that is not must-read does not stop signing (0048)
+    assert by_key["core_read_in_full"]["outcome"] == "passed"
+    assert now["current"] is True
+
+
+async def test_switching_focused_review_off_after_a_passed_check_makes_it_out_of_date(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    storage: CaseFileStorage,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await passed_check(seed, admin, aconn, world, reads, storage, steps)
+    assert (await latest(client_for, world))["ready"] is True
+    set_choice(admin, world.case, world.expert, False)
+
+    run = await latest(client_for, world)
+    assert run["current"] is False and run["ready"] is False
+
+
+@pytest.mark.parametrize("focused", [False, True], ids=["every_page", "focused_review"])
+async def test_a_page_read_since_the_check_makes_it_out_of_date_for_the_named_expert(
+    focused: bool,
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
+    if focused:
+        confirm_focus(admin, world.case, world.expert)
+    await steps["build"]()
+    assert (await steps["check"]())["current"] is True
+
+    reads.rows.add((world.case, world.pages[2], 3, world.expert))
+    assert (await latest(client_for, world))["current"] is False
+    # the read log is the expert's: someone else is not told the check is behind for a reason they cannot see
+    assert (await latest(client_for, world, world.viewer))["current"] is True
+
+
+async def test_a_check_that_found_the_appendix_behind_stays_current_until_something_changes(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
+    confirm_focus(admin, world.case, world.expert)
+    await steps["build"]()
+    reads.rows.add((world.case, world.pages[2], 3, world.expert))
+    run = await steps["check"]()  # checked again without building again
+    assert {r["key"]: r for r in run["results"]}["review_scope_stated"]["outcome"] == "failed"
+    assert run["current"] is True
