@@ -7,21 +7,6 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap } from "../../foundation/platform-client";
 import { sw } from "./words";
 
-/** `GET /cases/{case_id}/focus/core-count`. Written by hand until the client is regenerated; then use `Schemas`. */
-export interface CoreCountOut {
-  total: number;
-  period: number;
-  undated: number;
-  kind: number;
-  source: number;
-  pages_not_listed: number;
-  all_found: boolean;
-}
-type GetCount = (
-  path: "/v1/cases/{case_id}/focus/core-count",
-  init: { params: { path: { case_id: string }; query: { start: string; end: string } } },
-) => Promise<{ data?: CoreCountOut; error?: unknown; response: Response }>;
-
 const TYPING_MS = 400;
 
 /** Asks once the days have stopped changing, and only while `usable`; the days the screen opens with, at once. */
@@ -41,7 +26,7 @@ export function CoreCount({ caseId, start, end, usable }: { caseId: string; star
 
 function Counted({ caseId, start, end }: { caseId: string; start: string; end: string }) {
   const { data, error, reload } = useResource(
-    () => unwrap((api.GET as unknown as GetCount)("/v1/cases/{case_id}/focus/core-count", { params: { path: { case_id: caseId }, query: { start, end } } })),
+    () => unwrap(api.GET("/v1/cases/{case_id}/focus/core-count", { params: { path: { case_id: caseId }, query: { start, end } } })),
     [caseId, start, end],
   );
   useOnCaseChange(caseId, reload); // also once all are found: a corrected date or a page read again changes the number

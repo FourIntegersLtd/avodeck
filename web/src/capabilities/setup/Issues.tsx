@@ -19,9 +19,7 @@ import { sw } from "./words";
 
 type Issue = Schemas["FocusIssueOut"];
 type Term = Schemas["IssueTermOut"];
-// Until regenerated: the client does not have these two fields, nor the body of the confirm.
-type Focus = Schemas["FocusOut"] & { fingerprint?: string; unticked_for_you?: number; packs_updated?: boolean };
-type ConfirmSeen = { params: { path: { case_id: string } }; body?: undefined };
+type Focus = Schemas["FocusOut"];
 
 /** Everything the expert attests to when they confirm, as one text: the issues with their wording and ticked words, and the dates. */
 const attested = (issues: Issue[], start: string, end: string, event: string) =>
@@ -77,7 +75,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const done = focus.version !== null && focus.period !== null && !focus.pending_changes && !typing && live.length > 0 && live.every((i) => i.status !== "suggested");
   const unconfirmed = focus.version !== null && (focus.pending_changes || typing) && live.length > 0;
 
-  const unticked = focus.unticked_for_you ?? 0;
+  const unticked = focus.unticked_for_you;
 
   const stale = (message = sw("issues.changed")) => {
     setNotice(message);
@@ -102,7 +100,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         const now: Focus = await unwrap(api.GET("/v1/cases/{case_id}/focus", path));
         const seen = attested(issues, dates.typed.start, dates.typed.end, event.typed);
         if (seen !== attested(now.issues, now.period?.start ?? "", now.period?.end ?? "", now.index_date ?? "")) return stale(sw("issues.changed_check"));
-        await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint } } as unknown as ConfirmSeen));
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint } }));
         setSaved(true);
       } catch (err) {
         if (err instanceof ApiError && err.code === "focus_changed") return stale(sw("issues.changed_check"));
