@@ -40,6 +40,7 @@ from app.features.reader.focus_schemas import (
     AddWordIn,
     AddWordOut,
     ApplyWordsIn,
+    EntriesMoved,
     EntryReadIn,
     EntryReadOut,
     FocusSearchesOut,
@@ -56,7 +57,7 @@ from app.features.reader.focus_schemas import (
     SpotAnswerOut,
     SpotEntry,
 )
-from app.features.reader.reading_order import PlacedEntry, ReadingOrder, reading_order
+from app.features.reader.reading_order import PlacedEntry, ReadingOrder, entries_moved, reading_order
 from app.features.reader.router import router
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -175,10 +176,11 @@ async def _pile_entries(
     ]
 
 
-@router.get("/focus/searches", response_model=FocusSearchesOut)
+@router.get("/focus/searches", response_model=FocusSearchesOut, response_model_exclude_unset=True)
 async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn) -> FocusSearchesOut:
     """How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.
-    A version confirmed before runs were recorded lists none, so nothing untrue is said of it."""
+    A version confirmed before runs were recorded lists none, so nothing untrue is said of it. `moved` counts the
+    entries a new sort put in another group than the last one; it is left out when there is nothing to compare."""
     current = await current_focus_version(conn, case_id)
     settings = await version_settings(conn, case_id, current.version) if current else None
     if current is None or settings is None:
@@ -197,7 +199,10 @@ async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn)
         for run in [runs.get(route)]
         if run or (recorded and route in settings.routes)
     ]
-    return FocusSearchesOut(focus_version=current.version, searches=searches)
+    out = FocusSearchesOut(focus_version=current.version, searches=searches)
+    if (moved := await entries_moved(conn, case_id, current.version)) is not None:
+        out.moved = EntriesMoved(earlier=moved[0], later=moved[1])
+    return out
 
 
 def _outcome(status: str, *, frozen: bool) -> Any:

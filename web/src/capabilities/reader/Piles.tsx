@@ -9,7 +9,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { humanise } from "../../foundation/i18n";
-import { formatDay } from "../../foundation/i18n/dates";
+import { formatDay, formatMoment } from "../../foundation/i18n/dates";
 import { useResource } from "../../foundation/lib/useResource";
 import { screenPath } from "../../foundation/lib/screens";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -117,15 +117,20 @@ function Unticked({ caseId, words }: { caseId: string; words: number }) {
   );
 }
 
+// Two answers the generated client does not know yet, declared here until regenerated.
+type Moved = { moved?: { earlier: number; later: number } }; // `EntriesMoved`, left out when there is no earlier sort
+type SortTimes = { sort?: { queued_at: string; started_at: string | null } | null }; // `SortUnderWay`
+
 /** Every search there is, in the order they are named to the expert. */
 const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
 
 /** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped.
  * One the server does not list was not part of this sort: it is switched off, and is said to be. */
-function Searches({ caseId, changed, stopped }: { caseId: string; changed: number; stopped: boolean }) {
+function Searches({ caseId, changed, stopped, locale }: { caseId: string; changed: number; stopped: boolean; locale: string | null | undefined }) {
   const { data, error } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })), [caseId, changed]);
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
+  const moved = (data as Moved).moved;
   const outcome = (route: (typeof SEARCHES)[number]) => {
     const status = data.searches.find((s) => s.route === route)?.status ?? "off";
     return w(`piles.search_${status === "not_finished" && !stopped ? "running" : status}`);
@@ -138,8 +143,18 @@ function Searches({ caseId, changed, stopped }: { caseId: string; changed: numbe
           <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
         ))}
       </ul>
+      {moved && <p>{w(moved.earlier + moved.later > 0 ? "piles.moved" : "piles.moved_none", { earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
     </section>
   );
+}
+
+/** Since when the records are being sorted: a time the server recorded, never a guess at how long is left. When it
+ * cannot be loaded nothing is added to the wait. */
+function SortSince({ caseId, changed, locale }: { caseId: string; changed: number; locale: string | null | undefined }) {
+  const { data } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/process", { params: { path: { case_id: caseId } } })), [caseId, changed]);
+  const sort = (data as SortTimes | null | undefined)?.sort;
+  if (!sort) return null;
+  return <p>{w(sort.started_at ? "piles.sort_started" : "piles.sort_waiting", { when: formatMoment(sort.started_at ?? sort.queued_at, locale) })}</p>;
 }
 
 type Message = { tone: "error" | "success"; text: string };
@@ -437,9 +452,12 @@ export function Piles() {
       {bar}
       <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
       <p className="rd-piles__lead">{w("piles.lead")}</p>
-      <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} />
+      <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} locale={locale} />
       {notice ? (
-        <Notice tone={data.status === "failed" ? "amber" : "info"}>{w(notice)}</Notice>
+        <Notice tone={data.status === "failed" ? "amber" : "info"}>
+          <p>{w(notice)}</p>
+          {data.status === "scoring" && <SortSince caseId={caseId} changed={changed} locale={locale} />}
+        </Notice>
       ) : (
         <>
           {startMessage && <Notice tone={startMessage.tone}>{startMessage.text}</Notice>}

@@ -90,9 +90,17 @@ class FocusSearchOut(BaseModel):
     not_covered: int
 
 
+class EntriesMoved(BaseModel):
+    """Entries in another group than under the last version that was sorted: counts only (rule 6)."""
+
+    earlier: int
+    later: int
+
+
 class FocusSearchesOut(BaseModel):
     focus_version: int | None
     searches: list[FocusSearchOut]
+    moved: EntriesMoved | None = None  # sent only once the records are sorted again: nothing to compare before that
 
 
 class EntryReadIn(BaseModel):
