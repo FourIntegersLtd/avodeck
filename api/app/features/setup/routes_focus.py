@@ -125,8 +125,8 @@ class FocusOut(BaseModel):
         " nothing: the records are still sorted by the earlier ones until they confirm again."
     )
     fingerprint: str = Field(
-        description="Stands for what this answer shows: the issues, their words with each tick, and the dates."
-        " Send it back as `seen` when confirming."
+        description="Stands for what this answer shows: the issues, their words with each tick, the dates, and the"
+        " packs and searches in force. Send it back as `seen` when confirming."
     )
     unticked_for_you: int = Field(
         description="Words of the issues in play (of every issue, once all are taken out of a confirmed case) that"
@@ -323,18 +323,32 @@ async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID |
 
 async def _shown(
     conn: DbConn, case_id: uuid.UUID, pack: MergedPack
-) -> tuple[list[FocusIssueOut], FocusPeriodOut | None, date | None]:
-    """What the screen shows and a confirm attests to; `_fingerprint` is taken of it."""
-    return await _issues(conn, case_id, pack), await _period(conn, case_id), await _index_date(conn, case_id)
+) -> tuple[list[FocusIssueOut], FocusPeriodOut | None, date | None, dict[str, Any]]:
+    """What the screen shows and a confirm attests to, and last what a version freezes of ours (`_OURS`), which decides
+    the count shown beside it; `_fingerprint` is taken of it all."""
+    # no part of ours depends on the dates, and there may be none yet
+    routes, meaning = await enabled_routes(conn, case_id), await meaning_by_entry_on(conn, case_id)
+    frozen = frozen_settings(pack, date.min, date.min, routes=routes, meaning_by_entry=meaning)
+    return (
+        await _issues(conn, case_id, pack),
+        await _period(conn, case_id),
+        await _index_date(conn, case_id),
+        {k: v for k, v in frozen.items() if k in _OURS},
+    )
 
 
 def _fingerprint(
-    issues: list[FocusIssueOut], period: FocusPeriodOut | None, index_date: date | None, adding: Iterable[str] = ()
+    issues: list[FocusIssueOut],
+    period: FocusPeriodOut | None,
+    index_date: date | None,
+    ours: dict[str, Any],
+    adding: Iterable[str] = (),
 ) -> str:
     """One value for everything on the screen that a confirm attests to: each issue with its wording, whether it is
-    taken out, and its words with their ticks; the period and the date of the event. What only the store knows (a
-    version number, whether an offered word is stored yet, the capitals a word was typed in) is left out. With `adding`
-    (words in lower case) it is what the same screen gives once those are ticked on every issue not taken out."""
+    taken out, and its words with their ticks; the period and the date of the event; the packs, rules and searches in
+    force. What only the store knows (a version number, whether an offered word is stored yet, the capitals a word was
+    typed in) is left out. With `adding` (words in lower case) it is what the same screen gives once those are ticked
+    on every issue not taken out."""
     more = dict.fromkeys(adding, True)
     shown = {
         "issues": [
@@ -348,8 +362,9 @@ def _fingerprint(
         ],
         "period": [period.start.isoformat(), period.end.isoformat()] if period else None,
         "index_date": index_date.isoformat() if index_date else None,
+        "ours": ours,
     }
-    return hashlib.sha256(json.dumps(shown).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
 
 
 async def _issue_row(conn: DbConn, case_id: uuid.UUID, issue_id: uuid.UUID) -> dict[str, Any]:
@@ -609,7 +624,8 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         conn, case_id
     )
     snapshot = await _snapshot(conn, case_id, pack)
-    issues, period, index_date = await _shown(conn, case_id, pack)
+    shown = await _shown(conn, case_id, pack)
+    issues, period, index_date, _ = shown
     before = last["snapshot"] if last else None
     recorded = before is not None or bool(snapshot["issues"])  # else a confirm would have nothing to record
     unchanged = before is not None and _same_from_expert(before, snapshot)  # by the expert
@@ -623,7 +639,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
         pending_changes=recorded and not unchanged,
         packs_updated=unchanged and ours_moved,
-        fingerprint=_fingerprint(issues, period, index_date),
+        fingerprint=_fingerprint(*shown),
         # with every issue taken out, theirs still wait in the version in force for the next confirm
         unticked_for_you=await _unticked_for_you(
             conn, case_id, include_removed_issues=before is not None and not snapshot["issues"]
