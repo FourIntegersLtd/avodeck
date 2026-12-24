@@ -1757,10 +1757,12 @@ async def latest_processing(
 async def sort_under_way(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[dt.datetime, dt.datetime | None] | None:
     """When the case's sort for the focused review was asked for and when it began, or None when none is under way
     (waiting, running or paused, as `scoring_status` reads it). A running sort goes before one that waits behind it.
-    The AI read belongs to the sort that queued it, so while only that runs the times are the newest sort's."""
+    The AI read belongs to the sort that queued it, so while only that runs the times are the newest sort's. A sort put
+    back to wait keeps the start of its last try in the row; it is not told."""
     live = "in ('queued', 'running', 'paused')"
     cur = await conn.execute(
-        f"select created_at, started_at from app.jobs where case_id = %(case)s and kind = %(sort)s and (status {live}"
+        "select created_at, case when status <> 'queued' then started_at end from app.jobs"
+        f" where case_id = %(case)s and kind = %(sort)s and (status {live}"
         f" or exists (select 1 from app.jobs r where r.case_id = %(case)s and r.kind = %(read)s and r.status {live}))"
         f" order by status = 'running' desc, status {live} desc, created_at desc, id limit 1",
         {"case": case_id, "sort": SCORE_FOCUS, "read": READ_FOCUS},
