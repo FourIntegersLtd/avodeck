@@ -29,7 +29,7 @@ export function CoreCount({ caseId, start, end, usable }: { caseId: string; star
   const days = `${start} ${end}`;
   const [settled, setSettled] = useState(days);
   useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(days), TYPING_MS);
+    const timer = window.setTimeout(() => setSettled(days), TYPING_MS); // clock, not data: a pause after typing
     return () => window.clearTimeout(timer);
   }, [days]);
   return (
