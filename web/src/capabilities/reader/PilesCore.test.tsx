@@ -234,7 +234,7 @@ describe("Why an entry is here, on its own page", () => {
       ),
     );
     const { user } = renderAt(AT);
-    const button = await screen.findByRole("button", { name: "I've read this" });
+    const button = await screen.findByRole("button", { name: "I've read this page" });
     await waitFor(() => expect(button).toBeEnabled());
     expect(asked).toEqual([]);
     expect(screen.queryByRole("list", { name: "Why this is here" })).toBeNull();
@@ -250,7 +250,7 @@ describe("Why an entry is here, on its own page", () => {
       forgetPages();
       const { api, asked } = openPage(() => [wrong]);
       const { user, unmount } = renderAt(AT);
-      const button = await screen.findByRole("button", { name: "I've read this" });
+      const button = await screen.findByRole("button", { name: "I've read this page" });
       await waitFor(() => expect(button).toBeEnabled());
       await user.click(button);
       await waitFor(() => expect(asked.length).toBeGreaterThan(0));

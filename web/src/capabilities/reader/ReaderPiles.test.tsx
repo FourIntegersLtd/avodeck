@@ -120,10 +120,10 @@ describe("The words that matched, on the page", () => {
 describe("Reading an entry on its page", () => {
   const AT = `/cases/${CASE_ID}/read/118?entry=${ENTRY}`;
 
-  test("from a group the page's button is 'I've read this' and reads the entry, then opens the suggestions", async () => {
+  test("from a group the page's button is 'I've read this page', as everywhere, and reads the entry, then opens the suggestions", async () => {
     const api = mockReader(launchPack, { flags: { focus_filter: true } });
     const { user } = renderAt(AT);
-    await user.click(await screen.findByRole("button", { name: "I've read this" }));
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
     await waitFor(() => expect(api.entryReads).toHaveLength(1));
     expect(api.entryReads[0]!.id).toBe(ENTRY);
     expect(typeof api.entryReads[0]!.body.dwell_seconds).toBe("number");
@@ -136,11 +136,11 @@ describe("Reading an entry on its page", () => {
     let release = () => {};
     const api = mockReader(launchPack, { flags: { focus_filter: true }, holdEntryRead: new Promise<void>((resolve) => (release = resolve)) });
     const { user } = renderAt(AT);
-    const button = await screen.findByRole("button", { name: "I've read this" });
+    const button = await screen.findByRole("button", { name: "I've read this page" });
     await user.click(button);
     await waitFor(() => expect(api.entryReads).toHaveLength(1));
-    expect(screen.getByRole("button", { name: "I've read this" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "I've read this" }));
+    expect(screen.getByRole("button", { name: "I've read this page" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "I've read this page" }));
     release();
     await screen.findByRole("button", { name: "Next page" });
     expect(api.entryReads).toHaveLength(1);
@@ -149,7 +149,7 @@ describe("Reading an entry on its page", () => {
   test("an entry that no longer exists (split after the sorting) falls back to reading the page", async () => {
     const api = mockReader(launchPack, { flags: { focus_filter: true }, entryReadRefused: { status: 404, code: "not_found" } });
     const { user } = renderAt(AT);
-    await user.click(await screen.findByRole("button", { name: "I've read this" }));
+    await user.click(await screen.findByRole("button", { name: "I've read this page" }));
     await waitFor(() => expect(api.reads).toHaveLength(1));
     expect(await screen.findByRole("button", { name: "Next page" })).toBeInTheDocument();
   });
@@ -158,12 +158,12 @@ describe("Reading an entry on its page", () => {
     let show = () => {};
     const api = mockReader(launchPack, { flags: { focus_filter: true }, holdImage: new Promise<void>((resolve) => (show = resolve)) });
     const { user } = renderAt(AT);
-    const button = await screen.findByRole("button", { name: "I've read this" });
+    const button = await screen.findByRole("button", { name: "I've read this page" });
     expect(button).toBeDisabled();
     await user.click(button);
     expect(api.entryReads).toEqual([]);
     show();
-    await waitFor(() => expect(screen.getByRole("button", { name: "I've read this" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "I've read this page" })).toBeEnabled());
   });
 
   test("without an entry in the address the page's button reads the page as it always did", async () => {
