@@ -46,7 +46,7 @@ class ScopeFacts:
     unsorted_read: int = 0
     unlisted: tuple[int, ...] = ()  # page numbers whose entries the computer could not list, so no search saw them
     gone: Mapping[int, int] = field(default_factory=dict)  # by version: drawn entries that no longer exist
-    aside: int = 0  # entries on pages set aside: a search may count those it could not look at among what it missed
+    aside: int = 0  # entries on pages set aside now: the numbers of a search are older, and may count some of them
 
 
 async def scope_facts(
@@ -247,7 +247,7 @@ def _searches(facts: ScopeFacts, language: str) -> list[str]:
         elif route == "meaning" and facts.meaning_by_entry:
             name = "scope_search_meaning_by_entry"
         said = f"scope_run_{status}"
-        if facts.aside and status in ("partial", "failed"):
+        if facts.aside and status in ("ran", "partial", "failed"):
             said += "_aside"
         out.append(
             word(
