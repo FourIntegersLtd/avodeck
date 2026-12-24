@@ -26,6 +26,7 @@ from app.core.contracts.document_words import (
 )
 from app.core.contracts.fact_flags import POINTS, RECHECK
 from app.core.contracts.pipeline import transcription_purpose
+from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.crypto import CaseCrypto
 from app.features.reader.search_cache import CaseWords, PageWords
 from app.features.reader.set_aside import CONFIRMED_COPY
@@ -149,7 +150,7 @@ _DETAIL_COLUMNS = """,
 
 _FILTERS = {
     None: "",
-    "unread": f"and not exists ({_MY_READS})",
+    "unread": f"and {not_set_aside_sql('p')} and not exists ({_MY_READS})",
     "period": """and c.period_start is not null and c.period_end is not null and exists (
                    select 1 from app.page_analysis a, unnest(a.printed_dates) d
                    where a.page_id = p.id and d between c.period_start and c.period_end)""",
@@ -241,11 +242,12 @@ async def page_needs_check(conn: AsyncConnection, page_id: uuid.UUID) -> bool:
 
 
 async def progress(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> tuple[int, int, int]:
-    """(pages read, pages, seconds left). Each unread page takes the person's median dwell for its kind of
-    source, else their median over every page, else `DEFAULT_SECONDS_PER_PAGE`."""
+    """(pages read, pages, seconds left), of the pages that are not set aside. Each unread page takes the person's
+    median dwell for its kind of source, else their median over every page, else `DEFAULT_SECONDS_PER_PAGE`."""
     cur = await conn.execute(
-        """with shown as (select p.id, p.source_type from app.pages p
-                    where p.bundle_id = (select bundle_id from app.cases where id = %(case)s) and not p.quarantined),
+        f"""with shown as (select p.id, p.source_type from app.pages p
+                    where p.bundle_id = (select bundle_id from app.cases where id = %(case)s)
+                      and {not_set_aside_sql("p")}),
                 mine as (select s.source_type, r.page_id, r.dwell_seconds from app.page_reads r
                          join shown s on s.id = r.page_id where r.case_id = %(case)s and r.person_id = %(person)s),
                 pace as (select source_type, percentile_cont(0.5) within group (order by dwell_seconds) as m
@@ -268,8 +270,8 @@ async def progress_many(
 ) -> dict[uuid.UUID, tuple[int, int, int]]:
     """`progress` for many cases in one query: case id -> (pages read, pages, seconds left)."""
     cur = await conn.execute(
-        """with shown as (select c.id as case_id, p.id, p.source_type from app.cases c
-                    join app.pages p on p.bundle_id = c.bundle_id and not p.quarantined
+        f"""with shown as (select c.id as case_id, p.id, p.source_type from app.cases c
+                    join app.pages p on p.bundle_id = c.bundle_id and {not_set_aside_sql("p")}
                     where c.id = any(%(cases)s)),
                 mine as (select s.case_id, s.source_type, r.page_id, r.dwell_seconds from app.page_reads r
                          join shown s on s.id = r.page_id and s.case_id = r.case_id
