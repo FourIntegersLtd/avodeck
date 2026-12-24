@@ -101,7 +101,7 @@ test("the methodology note is shown in full with the wording behind a link, and 
   expect(within(card).getByText(M["report.report.methodology_body"]!)).toBeInTheDocument();
   const summary = within(card).getByText(M["report.report.wording"]!);
   expect(summary.closest("summary")).toHaveClass("av-text-link");
-  expect(await within(card).findByText("1,231 of 1,231 pages read by you")).toBeInTheDocument();
+  expect(await within(card).findByText("1,231 of 1,231 pages marked as read")).toBeInTheDocument();
 });
 
 test("the bottom bar gives the page count and one main action with an arrow", async () => {

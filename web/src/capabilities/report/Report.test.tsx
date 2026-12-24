@@ -230,7 +230,7 @@ describe("the preview", () => {
     const asked: string[] = [];
     server.use(http.get("/v1/cases/:caseId/report/preview/:page", ({ params }) => (asked.push(String(params.page)), new Response(new Blob(["x"], { type: "image/png" }), { headers: { "content-type": "image/png" } }))));
     const { user, unmount } = renderAt(url);
-    expect(await screen.findByText("1,231 of 1,231 pages read by you")).toBeInTheDocument();
+    expect(await screen.findByText("1,231 of 1,231 pages marked as read")).toBeInTheDocument();
     const img = await screen.findByRole("img", { name: "Page 1 of your report" });
     await waitFor(() => expect(img.getAttribute("src")).toMatch(/^blob:/));
     expect(asked).toEqual(["1"]);
@@ -280,7 +280,7 @@ test("keeps what the software did, page by page, behind a Read the wording discl
   const summary = await screen.findByText(M["report.report.wording"]!);
   const details = summary.closest("details");
   expect(details).not.toBeNull();
-  expect(await within(details as HTMLElement).findByText("1,231 of 1,231 pages read by you")).toBeInTheDocument();
+  expect(await within(details as HTMLElement).findByText("1,231 of 1,231 pages marked as read")).toBeInTheDocument();
 });
 
 test("shows how far through the opinion section you are, and only there", async () => {
@@ -342,7 +342,7 @@ describe("Read the wording (FR-10)", () => {
     serve("launch", { paragraphs: [{ para_no: 40, section: "methodology", text: said, question_id: null }] });
     const { card } = await open();
     expect(await card.findByText(said)).toBeVisible();
-    expect(card.getByText("1,231 of 1,231 pages read by you")).toBeVisible();
+    expect(card.getByText("1,231 of 1,231 pages marked as read")).toBeVisible();
   });
 
   test("the line above it does not say that every page was checked", () => {
