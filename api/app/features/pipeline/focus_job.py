@@ -18,9 +18,11 @@ nothing to look for: the codes or the rules search when the pack lists none for 
 replaces that route's earlier raises for the entries it looked at and nothing else: a failed run removes nothing and
 lowers no entry.
 
-The AI read is a job of its own (`focus_read_job.py`), because it asks only about what no search here raised. This job
-queues it with the piles when the version froze `ai_read` and the flag is on, and records it as `off` when the flag is
-off. What it raised in an earlier sort of the version stays raised.
+The AI read is a job of its own (`focus_read_job.py`), because it asks only about what no search here raised. When the
+version froze `ai_read`, this job writes that search's run record from what is stored: the entries still to ask about
+are not covered, so a read job that dies leaves a search that says `failed` or `partial`, never a failed sort. It
+queues the read job in the same transaction when the flag is on and an entry is still to be asked about; with the flag
+off it records `off`. What the AI read raised in an earlier sort of the version stays raised.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus) and by `queue_scoring` when a
 bundle finishes, or entries are split, and the case already has a confirmed focus. One job waits per case: queueing
@@ -43,6 +45,7 @@ from psycopg import AsyncConnection
 
 from app.core.ai import embed, pii
 from app.core.contracts.focus import (
+    SCORE_FOCUS,
     RouteKey,
     RouteRun,
     RouteStatus,
@@ -75,14 +78,9 @@ from app.features.pipeline.wiring import PipelineServices, current, registry
 
 log = logging.getLogger(__name__)
 
-SCORE_FOCUS = "score_focus"
+__all__ = ["SCORE_FOCUS", "enqueue_focus_scoring", "queue_scoring", "score_focus"]
+
 PAGES_PER_TRANSACTION = 20
-SEARCHES: tuple[RouteKey, ...] = (
-    "words",
-    "codes",
-    "meaning",
-    "rules",
-)  # the routes this job carries out; `ai_read` has its own job and any other is recorded as off
 
 
 async def enqueue_focus_scoring(
@@ -180,11 +178,6 @@ async def score_focus(ctx: JobContext) -> None:
     runs = [
         _run("words", scored, everything, with_words if by_words else None, words_started),
         *(_run(s.route, scored, everything, s.covered, s.started_at) for s in searches if s.route in routes),
-        *(
-            _run(route, scored, everything, None, words_started)
-            for route in settings.routes
-            if route not in (*SEARCHES, "ai_read")
-        ),
     ]
     if not by_entry:
         runs.append(
@@ -220,10 +213,11 @@ async def score_focus(ctx: JobContext) -> None:
                     conn, ctx.case_id, version.id, "meaning", scored, with_vector, model_id=services.embedder.model
                 )
             if "ai_read" in routes:
-                if "ai_read" in await enabled_routes(conn, ctx.case_id):
+                asked_now = "ai_read" in await enabled_routes(conn, ctx.case_id)
+                run = await focus_read_repo.run_of(conn, ctx.case_id, version.id, words_started, asked=asked_now)
+                runs.append(run)
+                if asked_now and run.not_covered:
                     await queue_focus_reading(conn, ctx.case_id, registry())
-                else:
-                    runs.append(await focus_read_repo.run_of(conn, ctx.case_id, version.id, words_started, asked=False))
             await focus_raises_repo.store_runs(
                 conn, ctx.case_id, version.id, runs, pack_versions=pack.versions, rule_set=settings.rule_set
             )

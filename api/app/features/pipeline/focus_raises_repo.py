@@ -71,6 +71,14 @@ async def raised_by(conn: AsyncConnection, focus_version_id: uuid.UUID, route: R
     return {row[0] for row in await cur.fetchall()}
 
 
+async def lock_run(conn: AsyncConnection, focus_version_id: uuid.UUID, route: RouteKey) -> None:
+    """Holds a route's run record until the transaction ends, so that two that bring it up to date count in turn."""
+    await conn.execute(
+        "select 1 from app.focus_route_runs where focus_version_id = %s and route = %s for update",
+        (focus_version_id, route),
+    )
+
+
 async def store_runs(
     conn: AsyncConnection,
     case_id: uuid.UUID,

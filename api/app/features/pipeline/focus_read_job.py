@@ -1,7 +1,9 @@
 """The `read_focus_entries` job: the AI read of the entries no other search raised (T-07d, decision 0048).
 
 `score_focus` queues it in the transaction that stores its piles, when the version froze `ai_read` and the flag is on;
-the piles open once this job has stored its run record. It asks a batch at a time (`focus_read.py`), and stores each
+the sort has already written its run record with every entry still to ask about as not covered, and each batch brings
+the record up to date, so a job that dies is a search that failed in part or in full. The piles open once this job has
+ended, however it ended. It asks a batch at a time (`focus_read.py`), and stores each
 batch in a transaction of its own, so a job that starts again asks only about what is not stored yet. It does not hold
 the case, and no transaction is open while the model is asked.
 
@@ -116,6 +118,12 @@ async def read_focus_entries(ctx: JobContext) -> None:
         models |= dict.fromkeys((i.entry_id for i in items), _answered_by.get() or model.settings.models[task.model])
         return answer
 
+    async def record(conn: AsyncConnection) -> None:
+        run = await focus_read_repo.run_of(conn, ctx.case_id, version.id, started_at, asked=asked)
+        await focus_raises_repo.store_runs(
+            conn, ctx.case_id, version.id, [run], pack_versions=pack.versions, rule_set=settings.rule_set
+        )
+
     async def one(batch: list[EntryRow]) -> None:
         nonlocal finished
         done, models = BatchRead({}), dict[uuid.UUID, str]()
@@ -139,6 +147,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 prompt_version=task.prompt_version,
                 job_id=ctx.job_id,
             )
+            await focus_raises_repo.lock_run(conn, version.id, "ai_read")  # batches stored together count each other
+            await record(conn)
         finished += 1
         await ctx.progress(min(99, 100 * finished // len(todo)), step="focus")
 
@@ -156,10 +166,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
         latest = await current_focus_version(conn, ctx.case_id)
         if latest is not None and latest.id == version.id:  # else the newer version has its own sort and its own read
             await focus_read_repo.lift(conn, ctx.case_id, version.id)
-            run = await focus_read_repo.run_of(conn, ctx.case_id, version.id, started_at, asked=asked)
-            await focus_raises_repo.store_runs(
-                conn, ctx.case_id, version.id, [run], pack_versions=pack.versions, rule_set=settings.rule_set
-            )
+            await record(conn)
     await ctx.progress(100, step="focus")
 
 
