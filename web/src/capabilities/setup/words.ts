@@ -142,6 +142,7 @@ const WORDS = {
   "issues.confirm": "Confirm issues",
   "issues.continue": "Continue",
   "issues.pending": "You have changes that are not confirmed yet. Please confirm so they are used.",
+  "issues.packs_updated": "The lists Avodeck uses have been updated. Confirm again so your reading order is sorted with them.",
   "issues.unticked_for_you_one": "We unticked {{count}} suggested word that had been ticked for you. Tick the ones you want, then confirm.",
   "issues.unticked_for_you_other": "We unticked {{count}} suggested words that had been ticked for you. Tick the ones you want, then confirm.",
   "issues.unsaved_draft": "You typed this but have not saved it. Please save it or cancel it, then confirm.",

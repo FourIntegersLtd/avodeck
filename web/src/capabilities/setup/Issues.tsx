@@ -20,7 +20,7 @@ import { sw } from "./words";
 type Issue = Schemas["FocusIssueOut"];
 type Term = Schemas["IssueTermOut"];
 // Until regenerated: the client does not have these two fields, nor the body of the confirm.
-type Focus = Schemas["FocusOut"] & { fingerprint?: string; unticked_for_you?: number };
+type Focus = Schemas["FocusOut"] & { fingerprint?: string; unticked_for_you?: number; packs_updated?: boolean };
 type ConfirmSeen = { params: { path: { case_id: string } }; body?: undefined };
 
 /** Everything the expert attests to when they confirm, as one text: the issues with their wording and ticked words, and the dates. */
@@ -141,7 +141,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
       )}
       {unconfirmed && unticked === 0 && (
         <Notice tone="warning">
-          <p>{sw("issues.pending")}</p>
+          <p>{sw(focus.packs_updated && !typing ? "issues.packs_updated" : "issues.pending")}</p>
         </Notice>
       )}
       {done && (

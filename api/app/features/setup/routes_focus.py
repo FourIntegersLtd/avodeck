@@ -113,7 +113,11 @@ class FocusOut(BaseModel):
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
     pending_changes: bool = Field(
         description="What a confirm would record now differs from the newest confirmed version (or there is none yet):"
-        " issues or words changed since, and only a confirm puts them in force."
+        " issues or words changed since, or the packs moved on, and only a confirm puts them in force."
+    )
+    packs_updated: bool = Field(
+        description="Changes are pending only because the packs have moved on since the newest confirmed version: the"
+        " expert changed nothing, but the records are still sorted by the earlier lists."
     )
     fingerprint: str = Field(
         description="Stands for what this answer shows: the issues, their words with each tick, and the dates."
@@ -356,8 +360,8 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
 def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin,
     or how they were chosen, has none on its words; that alone is no difference (the expert changed nothing).
-    Nor is a pack that has moved on since: the expert changed nothing, though a confirm then is a new version all the
-    same (`_packs_moved_on`)."""
+    A pack that has moved on since is not the expert's change either, so it is told apart (`_packs_moved_on`): it waits
+    for a confirm all the same."""
     if len(old["terms"]) != len(new["terms"]):
         return False
     terms = [
@@ -566,6 +570,9 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
     snapshot = await _snapshot(conn, case_id, pack)
     issues, period = await _issues(conn, case_id, pack), await _period(conn, case_id)
     index_date = await _index_date(conn, case_id)
+    before = last["snapshot"] if last else None
+    same = before is not None and _same(before, snapshot)
+    packs_updated = before is not None and same and bool(snapshot["issues"]) and _packs_moved_on(before, snapshot)
     return FocusOut(
         index_date=index_date,
         period=period,
@@ -573,7 +580,8 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
-        pending_changes=bool(snapshot["issues"]) and (last is None or not _same(last["snapshot"], snapshot)),
+        pending_changes=bool(snapshot["issues"]) and (not same or packs_updated),
+        packs_updated=packs_updated,
         fingerprint=_fingerprint(issues, period, index_date),
         unticked_for_you=await _unticked_for_you(conn, case_id),
     )
