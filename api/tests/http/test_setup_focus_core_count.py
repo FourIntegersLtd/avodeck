@@ -2,8 +2,8 @@
 
 `GET /focus/core-count?start=&end=` counts what `core_preview` counts and says whether every entry has been found yet.
 It saves nothing. It counts entries by date, so it needs access to the content of the records: an organisation owner or
-admin with no role on the case gets 404, as an outsider does. The days it refuses are the days `PUT /focus/period`
-refuses, and it never repeats them.
+admin with no role on the case is refused (403, as for anything on a case they see but may not do), and an outsider
+gets 404. The days it refuses are the days `PUT /focus/period` refuses, and it never repeats them.
 """
 
 # ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
@@ -127,7 +127,7 @@ async def test_only_people_who_may_see_the_records_get_a_count(
     for who, person in people.items():
         seed.flag("focus_filter", "person", person)
         answers[who] = (await (await client_for(person)).get(url(world, PATH), params=DATES)).status_code
-    assert answers == {"assistant": 200, "viewer": 200, "outsider": 404, "owner": 404, "admin": 404}
+    assert answers == {"assistant": 200, "viewer": 200, "outsider": 404, "owner": 403, "admin": 403}
 
 
 async def test_with_focused_review_off_there_is_no_count(client_for: ClientFor, world: dict[str, uuid.UUID]) -> None:
