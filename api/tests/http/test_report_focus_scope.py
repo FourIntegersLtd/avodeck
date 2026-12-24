@@ -25,6 +25,7 @@ from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.focus import (
+    PERIOD,
     confirm_focus,
     draw_sample,
     person_flag,
@@ -364,7 +365,7 @@ async def test_a_spot_check_of_an_earlier_focus_version_does_not_count(
     await ready(seed, admin, aconn, world, reads)
     first = confirm_focus(admin, world.case, world.expert)
     draw_sample(admin, world.case, first, world.expert, ["not_relevant"])  # drawn for version 1
-    second = add_focus_version(admin, world.case, 2, world.expert, {"issues": [], "terms": []})  # the current one
+    second = add_focus_version(admin, world.case, 2, world.expert, {"issues": [], "terms": [], **PERIOD})  # current
     record_runs(admin, world.case, second)
     await build_now(client_for, worker_db, world)
 
@@ -427,7 +428,7 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
     await ready(seed, admin, aconn, world, reads)
     for n in (4, 5, 6, 9):  # more pages in the bundle that the expert never opened
         seed.page(world.case, world.document, n)
-    version = confirm_focus(admin, world.case, world.expert)
+    version = confirm_focus(admin, world.case, world.expert, settings={})
     draw_sample(admin, world.case, version, world.expert, ["not_relevant", "not_relevant", "relevant"])
     await build_now(client_for, worker_db, world)
 
@@ -459,7 +460,7 @@ async def test_the_appendix_claims_a_full_read_only_when_every_page_was_read_and
     reads: Reads,
 ) -> None:
     await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
-    confirm_focus(admin, world.case, world.expert)
+    confirm_focus(admin, world.case, world.expert, settings={})
     await build_now(client_for, worker_db, world)
 
     assert await appendix(client_for, world) == [
@@ -728,7 +729,7 @@ async def test_the_appendix_tells_pages_read_in_full_from_pages_read_through_an_
     opened = seed.page(world.case, world.document, 5)
     serve_page(admin, opened, world.expert)  # picture sent, never marked read
     seed.page(world.case, world.document, 6)  # never opened
-    confirm_focus(admin, world.case, world.expert)
+    confirm_focus(admin, world.case, world.expert, settings={})
     await build_now(client_for, worker_db, world)
 
     assert await appendix(client_for, world) == [

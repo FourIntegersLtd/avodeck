@@ -24,7 +24,7 @@ from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
-from tests.fixtures.report.focus import confirm_focus, draw_sample, read_via_entry, record_runs, set_choice
+from tests.fixtures.report.focus import PERIOD, confirm_focus, draw_sample, read_via_entry, record_runs, set_choice
 from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready, store_signature
 from tests.support.ai import CELL_ENV, cell
 from tests.support.db import ClientFor
@@ -448,6 +448,7 @@ def focus_with_origins(
     snapshot: dict[str, object] = {
         "issues": [{"id": issue, "number": 1, "text": "Whether the result was acted on"}],
         "terms": terms,
+        **PERIOD,
     }
     return add_focus_version(admin, world.case, version, world.expert, snapshot)
 
