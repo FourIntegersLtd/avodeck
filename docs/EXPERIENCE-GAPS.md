@@ -351,6 +351,52 @@ Checked with no defect: name, court number and conflicts inside the build hash; 
 - **R7-05** · ROUGH · fixed 45950d5d · The timeline heading read "1501 entries" beside a foot reading "1,501". `web/src/capabilities/understand/Timeline.tsx`. Slice D.
 - **R7-06** · ROUGH · open · older than this branch (`ea870afe`) · The timeline speed test is titled "under one second" but allows 5 seconds; measured locally at 948 ms for the list and 275 ms for the chart. Tighten the limit or change the stated number. `web/e2e/understand/screens.spec.ts`. Slice D.
 
+## 14. Focused review audit, 24 Dec 2026 (browser session, case "Mrs A", 900 pages)
+
+Recorded at `0216c136` (branch `feat/focus-union-routes`). The tester stopped at the final check; nothing
+was signed, served, sent, exported or deleted. No screenshots were saved. Paths are added by the owner
+who traces each row. Left on "Mrs A": focus switch on; period 1 March to 31 August 2024, confirmed;
+"ferritin" and "FBC" ticked on Issue 5; page 129 read; report preview rebuilt once.
+
+### 14.1 BLOCKS, in fix order
+
+- **FR-01** · BLOCKS · open · "No link found by the computer" (1,723 entries, `/read/piles?pile=none`) shows "Something went wrong" on 4 of 4 tries, before and after a re-sort; the error page has no header or way back. Console: `TypeError: Cannot read properties of undefined (reading 'length')` in `Piles`. Those entries are reachable only in page order, which breaks "nothing is hidden". Slice B.
+- **FR-02** · BLOCKS · open · Issues with nothing confirmed: Issues 3 and 4 show no words and the foot reads "0 words ticked". After ticking two words on Issue 5 and choosing "Confirm issues", Issues 3 and 4 each gained 16 pre-ticked words never shown ("haemoptysis", "raised PSA", "lump") and the foot read "34 words ticked". Slice C.
+- **FR-03** · BLOCKS · open · Appendix paragraph 15.19 then says "Some of the words above were suggested by Avodeck. I accepted each one", which is untrue for words the expert never saw (FR-02). The appendix must say only what the expert did. Slice F (with C for the stored origin of each word).
+
+### 14.2 WRONG
+
+- **FR-04** · WRONG · open · The signing check ignores focused review: it is blocked until every page is read ("Every page is read · 853 found"), names no entry, and "Fix it" opens page 27 in page order. Expected (decision 0048): blocked by unread must-read entries, each named, and "Fix it" opens the first of them. Slice F.
+- **FR-05** · WRONG · open · The final check counts 853 unread while the reader says "849 to go". Slices F, B.
+- **FR-06** · WRONG · open · From an entry opened in "Read first" (`/read/129`), "Next page" after marking read goes to page 130 in page order, not the next entry in the reading order. Slice B.
+- **FR-07** · WRONG · open · The spot check has no way in that the tester could find (it may sit behind FR-01); the appendix says "I have not yet checked a sample". Prove the way in once FR-01 is fixed. Slice B.
+- **FR-08** · WRONG · open · Report section 13 prints raw lines again: "T-07b - model claude-sonnet-4-6 - region anthropic-direct - prompt version 2026-11-01.1 - 505 calls" (N-003 fixed this for one task). Slice F.
+- **FR-09** · WRONG · open · The final check has a heading "Every item in report.yaml required_contents is addressed". Slice F.
+- **FR-10** · WRONG · open · Report preview is stale: "What I reviewed" was marked Done but read "Nothing cited" until "Build it again"; "Read the wording" did nothing on two clicks; the "Appendices:" line omits "What I reviewed". Slice F.
+- **FR-11** · WRONG · open · The reading-order list shows the matched word (for example "weight loss") before the page is read, including words the expert never chose. Check against rule 3 and decision 0048; if the list may show a reason before reading, it may show only words the expert chose. Slice B.
+- **FR-12** · WRONG · open · The six groups sum to 3,663 but the appendix says 2,706 entries: the 957 must-read entries are counted again inside other groups, and nothing says so. Show the total and count each entry once. Slice B.
+- **FR-13** · WRONG · open · Wording that implies the computer judged relevance: "so the ones that matter come first" (Issues), "Always worth reading" (group name), "the records that did not match my issues" (appendix 15.7). Say what was done ("entries our searches picked up come first"). Slices C, B, F.
+
+### 14.3 ROUGH
+
+- **FR-14** · ROUGH · open · Only three searches are listed on screen; the codes search and the AI read appear only in the appendix, as "switched off". Slice B.
+- **FR-15** · ROUGH · open · The feature is hard to find: the period sits on "Issues in this case" behind a switch and "Continue", not in the Steps menu; "Your reading order" is a small text link in the reader's side panel; "Start reading" opens page 27 in page order. With the switch on, the reading order is the Read step's first screen. Slices B, C, foundation.
+- **FR-16** · ROUGH · open · One thing, several names: "The dates you will read in full", "Must read in full", "Read these in full", "must-read period" (the core); "piles" (sources on the bundle screen, reading groups in the address); "spot-check" on the final check means a colleague checking 10 facts; "I've read this page" and "I've read this". One name each, in the glossary. Slices B, C, F.
+- **FR-17** · ROUGH · open · The core is not smaller than the bundle: a seven-month period gave 957 must-read entries on 900 pages, 518 of them for "no date"; a 76-year period saved with no comment. Show the must-read count before confirming. Slice C.
+- **FR-18** · ROUGH · open · Saves and re-sorts are silent: "Save these dates" only greys out; after a period change the core went from 957 to 949 with no note of what moved; the sort wait says "Still running" with no idea of how long. Slices C, B.
+- **FR-19** · ROUGH · open · Three competing buttons on Issues ("Save these dates", "Save the date", "Confirm issues"). One confirm that saves everything. Slice C.
+- **FR-20** · ROUGH · open · "Not read yet" and "You've read this" are the same green. Slice B.
+- **FR-21** · ROUGH · open · Issues: "We're still reading the letter" showed above four issues and a fifth appeared; one error message covers a reversed period and a future date, and focus always goes to "First day"; ticking "2WW" did not register on one click. Slice C.
+- **FR-22** · ROUGH · open · Reader: after reading, the panel says words that match "weight loss, weight loss"; "Phone consultation · 9 February 2023" is listed twice beside page 129. Slice B.
+- **FR-23** · ROUGH · open · The final check flags "obviously negligent" as one-sided; confirm no replacement wording is ever offered (rule 1) with a test. Slice F.
+
+### 14.4 Decisions wanted, and not tested
+
+- **FR-24** · ROUGH · open (founder to decide; default: leave) · Percentages in the Steps bar ("Read 6%", "Understand 49%") beside "4 of 4". Foundation.
+- **FR-25** · ROUGH · open (founder to decide; default: remove) · The 17-of-25 ring on the final check. Slice F.
+- **FR-26** · needs-check · No screen shows an entry's place before and after a search, so "searches only move entries up" could not be seen; covered only by server tests.
+- Not tested: the spot check; clearing the signing block; a failed search; the appendix after a period change; two tabs on one case; 200% zoom; a 390 px window; keyboard beyond six controls; Sign and send; the Court step.
+
 ## Sessions log
 
 | Date | Session | Rows | Commit |
@@ -378,3 +424,4 @@ Checked with no defect: name, court number and conflicts inside the build hash; 
 | 23 Dec 2026 | Correctness (strongest model) and quality review of the late fixes: 1 blocking, 4 wrong or rough, 6 quality notes; sent to foundation, set-up and report | R6-01 to R6-06 | read at `b45b59ad` |
 | 23 Dec 2026 | Fifth-review fixes: anchored address rule, date of birth never guessed, conflicts wording as declared, writing compared by hash at signing (migration 0617), age phrases in the pack, same-person warning, replacement request, client regenerated once. Full web run green (3,072 tests, type check, lint, build, spec check) | R6-01 to R6-07, R5-01 to R5-03, R5-07, R2-03 fixed | `5a9c19e7`..`1d4da67c` |
 | 23 Dec 2026 | Pull request checks: lint and type fixes, then 88 server and 3 browser test failures. 72 were recorded answers out of step with the address rule (re-recorded offline, no live call); most others were tests behind decided changes; four real faults became rows. Local full server run 15,268 passed before the last fixes | R7-01 to R7-05 fixed; R7-06 open | `5a517507`..`b8725090` |
+| 24 Dec 2026 | Focused review audit ("Mrs A", 900 pages): rows recorded | FR-01 to FR-26 | this commit |
