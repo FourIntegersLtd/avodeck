@@ -75,6 +75,7 @@ def test_the_tables_hold_ids_keys_and_numbers_and_no_text(admin: psycopg.Connect
         "considered",
         "raised",
         "not_covered",
+        "missed_entry_ids",
         "pack_versions",
         "rule_set",
         "started_at",

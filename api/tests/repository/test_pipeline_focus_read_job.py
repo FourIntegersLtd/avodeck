@@ -249,7 +249,7 @@ async def test_the_read_job_is_queued_when_the_only_entry_left_to_ask_about_is_o
     assert jobs_of(admin, h) == ["done"], "nothing is left to ask about, so no second job"
 
 
-async def test_an_entry_with_no_answer_on_a_page_set_aside_keeps_the_search_from_saying_it_ran(
+async def test_an_entry_with_no_answer_on_a_page_set_aside_is_missed_again_when_the_page_is_back(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
     rows = Dated(admin, seed, h)
@@ -257,9 +257,10 @@ async def test_an_entry_with_no_answer_on_a_page_set_aside_keeps_the_search_from
     freeze(admin, h)
     reader.script = [ModelUnavailable("zz")] * 10
     await run(h)
-    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 1)
+    assert (await run_numbers(h))["ai_read"] == ("ran", 0, 0, 0), "no entry that counts is without an answer"
     admin.execute("update app.page_analysis set duplicate_status = 'kept' where page_id = %s", (page,))
-    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 1), "no new sort is made, and it still says so"
+    await run(h)  # as a decision on a copy does
+    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 1)
 
 
 async def test_identifiers_never_reach_the_model_and_no_word_reaches_a_log(
