@@ -200,7 +200,7 @@ async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn)
         if run or (recorded and route in settings.routes)
     ]
     out = FocusSearchesOut(focus_version=current.version, searches=searches)
-    if (moved := await entries_moved(conn, case_id, current.version)) is not None:
+    if (moved := await entries_moved(conn, case_id, current)) is not None:
         out.moved = EntriesMoved(earlier=moved[0], later=moved[1])
     return out
 
@@ -484,7 +484,7 @@ async def apply_words(
     _on: On,
     conn: DbConn,
     scope: CurrentScope,
-    body: ApplyWordsIn | None = None,
+    body: ApplyWordsIn,
 ) -> AddWordOut:
     """Hand every collected word to setup at once, when the check is finished: one new version, one sort, one fresh
     draw. The finished check and its answers stay on record. The new version confirms the issues as they stand, so
@@ -496,7 +496,6 @@ async def apply_words(
     if not draw["words"]:
         raise ApiError("no_words", "There are no words to add.", 409)
     add = _setup_adds_words()
-    shown = {"seen": body.seen} if body else {}
-    version = await add(conn, case_id, scope.person_id, tuple(draw["words"]), **shown)
+    version = await add(conn, case_id, scope.person_id, tuple(draw["words"]), seen=body.seen)
     await focus_spot_check.words_applied(conn, draw["id"])
     return AddWordOut(focus_version=version, waiting_words=[])

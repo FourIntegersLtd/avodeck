@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 from app.core.contracts.focus import (
     CoreReason,
     EntryRaise,
+    FocusVersion,
     MatchedWords,
     core_entries,
     entry_bands,
@@ -114,13 +115,16 @@ async def _groups(conn: AsyncConnection, case_id: uuid.UUID, version: int) -> di
     return {r.entry_id: 0 if r.entry_id in must_read else 1 + PILES.index(cast(Pile, r.band)) for r in rows}
 
 
-async def entries_moved(conn: AsyncConnection, case_id: uuid.UUID, version: int) -> tuple[int, int] | None:
-    """How many entries the sort of `version` put in an earlier and in a later group than the last sort before it. None
-    while it is not finished, and when no version before it was sorted. An entry only one of them had has not moved."""
-    if version == 1 or await scoring_status(conn, case_id) != "ready":
+async def entries_moved(conn: AsyncConnection, case_id: uuid.UUID, current: FocusVersion) -> tuple[int, int] | None:
+    """How many entries the sort of the `current` version put in an earlier and in a later group than the last sort
+    before it. None while it is not finished or has entries it has not sorted yet (where they go is not known), and when
+    no version before it was sorted. An entry only one of the two had has not moved."""
+    if current.version == 1 or await scoring_status(conn, case_id) != "ready":
         return None
-    now = await _groups(conn, case_id, version)
-    for earlier in range(version - 1, 0, -1):
+    if await repo.unsorted_entries(conn, case_id, current.id):
+        return None
+    now = await _groups(conn, case_id, current.version)
+    for earlier in range(current.version - 1, 0, -1):
         if before := await _groups(conn, case_id, earlier):
             steps = [now[e] - group for e, group in before.items() if e in now]
             return sum(s < 0 for s in steps), sum(s > 0 for s in steps)

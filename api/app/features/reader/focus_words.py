@@ -25,7 +25,7 @@ class AddFocusWord(Protocol):
         terms: tuple[str, ...],
         /,
         *,
-        seen: str | None = None,
+        seen: str,
     ) -> int:
         """The new focus version number: every word goes into that one version, with the issues as they stand. `seen`
         is the fingerprint of the issues the expert was shown; when they have changed since, it is refused (409
