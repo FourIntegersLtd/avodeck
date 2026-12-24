@@ -105,6 +105,7 @@ from app.features.pipeline.schemas import (
     RetryProgress,
     SortedPage,
     SortedPages,
+    SortUnderWay,
     SourceCount,
     Split,
     SplitAsk,
@@ -734,9 +735,14 @@ async def processing(
     conn: DbConn,
 ) -> Processing:
     """The latest processing job, so screen 07 can follow it after an upload (architecture 5.3). An upload
-    is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends."""
+    is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends. `sort` says
+    since when the records are being sorted for the focused review, for the screens that wait for it."""
     row = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
-    return Processing(job=None if row is None else ProcessingJob(**row))  # type: ignore[arg-type]
+    sort = await repo.sort_under_way(conn, case_id)
+    return Processing(
+        job=None if row is None else ProcessingJob(**row),  # type: ignore[arg-type]
+        sort=None if sort is None else SortUnderWay(queued_at=sort[0], started_at=sort[1]),
+    )
 
 
 @pipeline_router.post("/{case_id}/process", status_code=202, response_model=JobQueued)

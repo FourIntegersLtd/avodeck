@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
 from app.core.contracts import fact_dates, record_entries
+from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
@@ -1751,6 +1752,21 @@ async def latest_processing(
         "updated_at",
     )
     return None if row is None else dict(zip(names, row, strict=True))
+
+
+async def sort_under_way(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[dt.datetime, dt.datetime | None] | None:
+    """When the case's sort for the focused review was asked for and when it began, or None when none is under way
+    (waiting, running or paused, as `scoring_status` reads it). A running sort goes before one that waits behind it.
+    The AI read belongs to the sort that queued it, so while only that runs the times are the newest sort's."""
+    live = "in ('queued', 'running', 'paused')"
+    cur = await conn.execute(
+        f"select created_at, started_at from app.jobs where case_id = %(case)s and kind = %(sort)s and (status {live}"
+        f" or exists (select 1 from app.jobs r where r.case_id = %(case)s and r.kind = %(read)s and r.status {live}))"
+        f" order by status = 'running' desc, status {live} desc, created_at desc, id limit 1",
+        {"case": case_id, "sort": SCORE_FOCUS, "read": READ_FOCUS},
+    )
+    row = await cur.fetchone()
+    return None if row is None else (row[0], row[1])
 
 
 # When a job's work began: its creation, or the last reopen of its page-batch run if later (migration 0141).
