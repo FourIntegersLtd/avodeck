@@ -156,6 +156,20 @@ test("tone and expertise warnings are places in the report, with the flagged wor
   expect(within(list).getByText(M["report.check.warning.loaded_language"]!)).toBeInTheDocument();
   expect(within(list).getByText(`Section ${sectionLabel("launch", "opinion")}, paragraph 14`)).toBeInTheDocument();
   expect(within(list).getByText("clearly negligent")).toBeInTheDocument();
+  // Rule 1 (FR-23): it points at the expert's own words and never offers others, nor a way to swap them.
+  const item = within(list).getByText("clearly negligent").closest("li")!;
+  expect([...item.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+    M["report.check.warning.loaded_language"], `Section ${sectionLabel("launch", "opinion")}, paragraph 14`, "clearly negligent",
+  ]);
+  expect(within(list).queryAllByRole("textbox")).toEqual([]);
+  expect(list.textContent).not.toMatch(/instead|replace|try saying|better/i);
+  for (const button of within(list).queryAllByRole("button")) expect(button.textContent).not.toMatch(/accept|apply|use|change/i);
+});
+
+test("asking a colleague is never called a spot check, which is another check on this screen (FR-16)", () => {
+  expect(M["report.check.spot"]).toBe("Ask a colleague to check 10 facts");
+  const said = Object.entries(M).filter(([key, text]) => /^report\.(check\.spot|spot)/.test(key) && /spot.?check/i.test(text));
+  expect(said).toEqual([]);
 });
 
 test("a colleague spot-check sends the email, shows the link once and says the code goes by email", async () => {
