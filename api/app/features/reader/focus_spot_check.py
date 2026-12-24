@@ -21,6 +21,7 @@ from app.core.contracts.focus import SPOT_CHECK_OLD_SAMPLE_SIZE, SPOT_CHECK_SAMP
 
 SAMPLE_SIZE = SPOT_CHECK_SAMPLE_SIZE
 MAX_WORDS = 100  # as the table's check (0239)
+MAX_WORD_LENGTH = 60  # as set-up takes for a search word: a longer one could never be applied
 
 _COLUMNS = "id, entry_ids, answers, seed, sample_size, words, words_applied_at"
 
@@ -37,7 +38,7 @@ def _draw(row: Any) -> dict[str, Any]:
     }
 
 
-def _size(draw: dict[str, Any]) -> int:
+def own_size(draw: dict[str, Any]) -> int:
     """How many entries the draw was made to hold; none stored is the old rule (before 0239)."""
     return int(draw["sample_size"] or SPOT_CHECK_OLD_SAMPLE_SIZE)
 
@@ -74,7 +75,7 @@ async def keep_drawable(
     ids: list[uuid.UUID] = draw["entry_ids"]
     live = await live_ids(conn, case_id, ids)
     dead = [i for i in ids if i not in live and str(i) not in draw["answers"]]
-    short = max(0, _size(draw) - len(ids))
+    short = max(0, own_size(draw) - len(ids))
     taken = set(ids)
     pool = [i for i in pile if i not in taken]
     if not dead and not (short and pool):
@@ -108,7 +109,7 @@ async def intended_size(conn: AsyncConnection, case_id: uuid.UUID, version: int 
         (case_id, version),
     )
     row = await cur.fetchone()
-    return min(_size(draw), int(row[0]) if row else 0)
+    return min(own_size(draw), int(row[0]) if row else 0)
 
 
 async def live_ids(conn: AsyncConnection, case_id: uuid.UUID, entry_ids: list[uuid.UUID]) -> set[uuid.UUID]:

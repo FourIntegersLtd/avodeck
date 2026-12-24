@@ -34,6 +34,7 @@ class RaiseOut(BaseModel):
 
     route: RouteKey
     reason_key: str | None
+    label: str | None  # the case pack's words for the reason; None when it has none (the screen says so neutrally)
     mention: MentionLabel | None
     term_id: uuid.UUID | None
     word_ids: list[str]
@@ -68,10 +69,11 @@ class PileList(BaseModel):
 
 
 class FocusSearchOut(BaseModel):
-    """How one search of the version went, in counts of entries. `not_finished`: nothing is recorded for it yet."""
+    """How one search of the version went, in counts of entries. `nothing`: the version froze it and it had
+    nothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet."""
 
     route: RouteKey
-    status: Literal["ran", "partial", "failed", "off", "not_finished"]
+    status: Literal["ran", "partial", "failed", "nothing", "off", "not_finished"]
     considered: int
     raised: int
     not_covered: int
@@ -107,6 +109,7 @@ class FocusSpotCheckOut(BaseModel):
     answered: bool
     focus_version: int | None
     entries: list[SpotEntry]
+    sample_size: int  # the most entries this check takes: the draw's own rule, or the one a new draw will have
     # Set once there is a draw: how many entries it is meant to hold and how many it holds (what the report counts).
     # `drawn_size` below `intended_size` means the check is smaller than intended (pages set aside).
     intended_size: int = 0
@@ -125,7 +128,7 @@ class SpotAnswerOut(FocusSpotCheckOut):
 
 
 class AddWordIn(BaseModel):
-    term: str = Field(min_length=1, max_length=100)
+    term: str = Field(min_length=1)  # the longest is the route's to say, in plain words (`MAX_WORD_LENGTH`)
 
 
 class AddWordOut(BaseModel):

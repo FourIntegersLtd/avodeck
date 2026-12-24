@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Request
 from psycopg.errors import CheckViolation
 
 from app.core.auth.access import CaseAccess, require_case_access
@@ -33,6 +33,7 @@ from app.core.contracts.focus import (
 from app.core.contracts.pipeline import EntryPointMissing
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn
+from app.core.packs import MergedPack, PackError, PackLibrary
 from app.features.reader import focus_spot_check, focus_words, repo
 from app.features.reader.focus_schemas import (
     AddWordIn,
@@ -68,6 +69,7 @@ def _not_found() -> ApiError:
 
 @router.get("/entries", response_model=PileList, response_model_exclude_unset=True)
 async def list_piles(
+    request: Request,
     case_id: uuid.UUID,
     access: View,
     _on: On,
@@ -75,10 +77,12 @@ async def list_piles(
     scope: CurrentScope,
     pile: Pile | None = None,
     core: bool = False,
+    entry_id: uuid.UUID | None = None,
     cursor: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> PileList:
-    """One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read."""
+    """One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.
+    With `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks."""
     status: str = await scoring_status(conn, case_id)
     bands = await entry_bands(conn, case_id)
     terms = [FocusTermOut(id=t.id, term=t.term) for t in await accepted_terms(conn, case_id)]
@@ -96,40 +100,43 @@ async def list_piles(
         scored.sort(key=lambda r: -r.score)  # stable: page order inside a score
     listed: list[tuple[uuid.UUID, str, tuple[Any, ...]]] = [(r.entry_id, r.band, r.matched) for r in scored]
     if ready and not core and pile in (None, "unsorted"):
-        listed += [(entry_id, "unsorted", ()) for entry_id in waiting]
+        listed += [(waits, "unsorted", ()) for waits in waiting]
+    if entry_id is not None:
+        listed = [row for row in listed if row[0] == entry_id]
     shown = listed[cursor : cursor + limit]
     more = cursor + limit < len(listed)
-    meta = await _entry_rows(conn, case_id, scope.person_id, [entry_id for entry_id, _, _ in shown])
+    meta = await _entry_rows(conn, case_id, scope.person_id, [shown_id for shown_id, _, _ in shown])
     page_nos = await _page_numbers(conn, case_id, {m.page_id for _, _, matched in shown for m in matched})
     raised: dict[uuid.UUID, list[EntryRaise]] = {}
     for found in await entry_raises(conn, case_id, bands.version) if shown else []:
         raised.setdefault(found.entry_id, []).append(found)
+    pack = await _case_pack(request, conn, case_id) if raised else None
     entries = [
         PileEntry(
-            id=entry_id,
-            kind=meta[entry_id]["kind"],
-            event_date=meta[entry_id]["event_date"],
+            id=shown_id,
+            kind=meta[shown_id]["kind"],
+            event_date=meta[shown_id]["event_date"],
             band=band,  # type: ignore[arg-type]
-            first_page=meta[entry_id]["page"],
-            last_page=meta[entry_id]["page"],
-            read=meta[entry_id]["read"],
+            first_page=meta[shown_id]["page"],
+            last_page=meta[shown_id]["page"],
+            read=meta[shown_id]["read"],
             matched=[
                 MatchedOut(
                     term_id=m.term_id,
                     page_no=page_nos[m.page_id],
-                    word_ids=list(m.word_ids) if meta[entry_id]["read"] else [],
+                    word_ids=list(m.word_ids) if meta[shown_id]["read"] else [],
                 )
                 for m in matched
                 if m.page_id in page_nos
             ],
-            core=entry_id in must_read,
-            core_reason=must_read.get(entry_id),
-            routes=list(dict.fromkeys(r.route for r in raised.get(entry_id, []))),
-            locked=not meta[entry_id]["read"],
-            raises=_reasons(raised.get(entry_id, []), read=meta[entry_id]["read"]),
+            core=shown_id in must_read,
+            core_reason=must_read.get(shown_id),
+            routes=list(dict.fromkeys(r.route for r in raised.get(shown_id, []))),
+            locked=not meta[shown_id]["read"],
+            raises=_reasons(raised.get(shown_id, []), pack, read=meta[shown_id]["read"]),
         )
-        for entry_id, band, matched in shown
-        if entry_id in meta
+        for shown_id, band, matched in shown
+        if shown_id in meta
     ]
     about_core: dict[str, int] = {}
     if core:
@@ -159,7 +166,7 @@ async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn)
     searches = [
         FocusSearchOut(
             route=route,
-            status=run.status if run else "not_finished",
+            status=_outcome(run.status, frozen=route in settings.routes) if run else "not_finished",
             considered=run.considered if run else 0,
             raised=run.raised if run else 0,
             not_covered=run.not_covered if run else 0,
@@ -171,13 +178,34 @@ async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn)
     return FocusSearchesOut(focus_version=current.version, searches=searches)
 
 
-def _reasons(raised: list[EntryRaise], *, read: bool) -> list[RaiseOut]:
+def _outcome(status: str, *, frozen: bool) -> Any:
+    """A run recorded `off` for a search the version froze had nothing to look for: it was not switched off. The report
+    says the same (`report/scope_facts`)."""
+    return "nothing" if status == "off" and frozen else status
+
+
+async def _case_pack(request: Request, conn: DbConn, case_id: uuid.UUID) -> MergedPack | None:
+    """The case's packs, for the names of the reasons; None when they are not loaded, so the list still opens."""
+    library: PackLibrary = request.app.state.packs
+    codes = await repo.case_codes(conn, case_id)
+    try:
+        return None if codes is None else library.for_case(codes)
+    except PackError:
+        return None
+
+
+def _reasons(raised: list[EntryRaise], pack: MergedPack | None, *, read: bool) -> list[RaiseOut]:
     """Why the searches raised the entry: nothing until the person asking has read its page (rule 3)."""
     if not read:
         return []
     return [
         RaiseOut(
-            route=r.route, reason_key=r.reason_key, mention=r.mention, term_id=r.term_id, word_ids=list(r.word_ids)
+            route=r.route,
+            reason_key=r.reason_key,
+            label=pack.focus_reason_label(r.reason_key) if pack and r.reason_key else None,
+            mention=r.mention,
+            term_id=r.term_id,
+            word_ids=list(r.word_ids),
         )
         for r in raised
     ]
@@ -250,7 +278,9 @@ async def _spot_view(
 ) -> FocusSpotCheckOut:
     """One part of the draw, in page order; what is said of the check (answered, the counts) is about all of it."""
     if draw is None:
-        return FocusSpotCheckOut(drawn=False, answered=False, focus_version=version, entries=[])
+        return FocusSpotCheckOut(
+            drawn=False, answered=False, focus_version=version, entries=[], sample_size=focus_spot_check.SAMPLE_SIZE
+        )
     answers: dict[str, str] = draw["answers"]
     rows = await focus_spot_check.entries(conn, case_id, draw["entry_ids"], person_id)
     entries = [
@@ -270,6 +300,7 @@ async def _spot_view(
         answered=_finished(draw),
         focus_version=version,
         entries=entries,
+        sample_size=focus_spot_check.own_size(draw),
         intended_size=await focus_spot_check.intended_size(conn, case_id, version, draw),
         drawn_size=len(draw["entry_ids"]),
         answered_count=len(answers),
@@ -405,6 +436,9 @@ async def add_word(case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, _on: 
     term = body.term.strip()
     if not term:
         raise ApiError("invalid", "Please type a word.", 422)
+    if len(term) > focus_spot_check.MAX_WORD_LENGTH:
+        longest = focus_spot_check.MAX_WORD_LENGTH
+        raise ApiError("invalid", f"Please keep the word or phrase to {longest} characters or fewer.", 422)
     _setup_adds_words()  # no use collecting a word nobody can add
     version, draw = await _draw_to_change(conn, case_id)
     words: list[str] = draw["words"]
