@@ -7,6 +7,7 @@ never edited, so what earlier reports say of it stands.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import psycopg
 
@@ -33,7 +34,9 @@ def test_only_pack_words_nobody_ticked_are_unticked(admin: psycopg.Connection, s
     (script,) = MIGRATIONS.glob("0384_setup_*.sql")
     for _ in range(2):  # safe to run again
         admin.execute(script.read_text())
-    found = dict(admin.execute("select id, status from app.focus_terms where case_id = %s", (case,)).fetchall())
+    found: dict[Any, Any] = dict(
+        admin.execute("select id, status from app.focus_terms where case_id = %s", (case,)).fetchall()
+    )
     assert found == {
         nobody: "removed",
         ticked: "accepted",

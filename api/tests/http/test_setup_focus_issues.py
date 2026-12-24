@@ -97,7 +97,9 @@ async def test_the_letter_gives_its_issues_in_its_own_words(
     assert [i["text_verbatim"] for i in got["issues"]] == ISSUES
     assert [i["number"] for i in got["issues"]] == [1, 2]
     assert {(i["origin"], i["status"]) for i in got["issues"]} == {("letter", "suggested")}
-    assert all(i["page"] == 1 and i["confirmed_text"] is None and i["terms"] == [] for i in got["issues"])
+    assert all(i["page"] == 1 and i["confirmed_text"] is None for i in got["issues"])
+    # the pack's words for them are shown from the start, and none is ticked until the expert ticks it (FR-02)
+    assert not [t for i in got["issues"] for t in i["terms"] if t["ticked"]]
     assert got["version"] is None and got["reading"] is False
     assert len(model.requests) == 2  # the questions, then the issues
     # the identifiers are out before the model sees the letter (rule 7)
