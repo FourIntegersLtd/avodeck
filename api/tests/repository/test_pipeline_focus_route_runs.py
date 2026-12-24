@@ -247,7 +247,7 @@ async def test_a_failed_meaning_search_removes_and_lowers_nothing_an_earlier_run
         await run(h)
         assert await raises(h, api_db) == before
         assert stored(admin, h.case_id, version)[entry] == piled, "it stays in the pile it was raised to"
-        assert numbers((await runs(h, api_db))["meaning"])[0] == "failed"
+        assert numbers((await runs(h, api_db))["meaning"]) == ("ran", 1, 1, 0), "it looked at the entry before"
 
 
 async def test_a_finished_search_replaces_its_own_raises_only(
