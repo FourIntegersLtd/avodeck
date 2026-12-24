@@ -656,7 +656,6 @@ def own_context(admin: psycopg.Connection, seed: Seed, tenant: Tenant, method: s
 # The owner is let in and then told the feature is not available: (status, error code). A stranger gets 404 on the same
 # route, so the control still proves what it should. A route that starts to work must leave the table.
 UNAVAILABLE_TO_OWNER: dict[tuple[str, str], tuple[int, str]] = {
-    ("POST", _CASE + "/focus/spot-check/add-word"): (503, "not_available"),
     ("POST", _CASE + "/questions/{question_id}/opinion/lint"): (503, "processing_paused"),  # no model in these tests
     ("POST", _CASE + "/report/word-import"): (501, "not_built_yet"),
 }
