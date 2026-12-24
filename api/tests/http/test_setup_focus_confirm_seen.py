@@ -20,7 +20,8 @@ import pytest
 
 from tests.http.test_setup_focus_add_words import add
 from tests.http.test_setup_focus_confirm import arrange, focus_on, give_period  # noqa: F401
-from tests.http.test_setup_focus_words_seen import WORDING, snapshot, tick
+from tests.http.test_setup_focus_terms import WORDING
+from tests.http.test_setup_focus_words_seen import snapshot, tick
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
     crypto,

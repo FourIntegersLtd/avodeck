@@ -89,9 +89,11 @@ async def test_going_on_from_each_entry_reads_every_one_in_the_order_of_the_list
     assert walked == order
     assert got == {"status": "partial", "entry": None}  # one entry has no score yet, and it was read too
     shown: list[int] = []
-    for params in ({"core": True}, *({"pile": g} for g in GROUPS)):
+    queries: list[dict[str, bool | str]] = [{"core": True}]
+    queries += [{"pile": g} for g in GROUPS]
+    for params in queries:
         listed = (await client.get(f"{base(world)}/entries", params=params)).json()["entries"]
-        shown += [e["first_page"] for e in listed if params.get("core") or not e["core"]]
+        shown += [e["first_page"] for e in listed if "core" in params or not e["core"]]
     assert shown == order
 
 

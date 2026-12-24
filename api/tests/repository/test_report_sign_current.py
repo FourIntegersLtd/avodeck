@@ -281,7 +281,7 @@ async def test_a_finding_made_after_the_check_refuses_signing_and_is_not_current
 async def test_a_finding_made_while_the_report_is_being_signed_is_not_sealed_over(
     ready: Case, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = routes_sign.frozen
+    real = routes_sign.frozen  # type: ignore[attr-defined]
 
     async def slow(*args: Any, **kwargs: Any) -> Any:
         add_finding(ready)  # committed by another session after the first look, before the seal
