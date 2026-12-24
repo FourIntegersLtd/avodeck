@@ -1,4 +1,4 @@
-// S17 as drawn on the board: a score ring beside the title, one amber outlined card for each thing to fix, the
+// S17 as drawn on the board, without its score ring (FR-25: the title counts in words): one amber outlined card for each thing to fix, the
 // passed checks as one list with their counts, and the colleague spot-check as a single link that opens its form.
 import { screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
@@ -11,11 +11,11 @@ import { REPORT_MESSAGES as M } from "./words";
 const url = `/cases/${CASE_A}/final-check`;
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
-  test("the title has a ring that counts what passed, and the screen is axe-clean", async () => {
+  test("the title counts what passed in words, with no ring beside it (FR-25), and the screen is axe-clean", async () => {
     serve(run, { check: failedCheck() });
     const { container } = renderAt(url);
-    expect(await screen.findByRole("img", { name: "1 of 3 checks passed" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: /^Final check/ })).toHaveTextContent("Final check: 1 to fix, 1 passed, 1 not checked yet");
+    expect(await screen.findByRole("heading", { level: 1, name: /^Final check/ })).toHaveTextContent("Final check: 1 to fix, 1 passed, 1 not checked yet");
+    expect(screen.queryByRole("img", { name: /checks passed/ })).toBeNull();
     if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
     expect(await axeViolations(container)).toEqual([]);
   });

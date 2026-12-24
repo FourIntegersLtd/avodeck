@@ -31,7 +31,7 @@ test("a clean run says what passed and offers signing on the same screen", async
   serve("launch", { check: finalCheck() });
   renderAt(url);
   expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "2 of 2 checks passed" })).toBeInTheDocument();
+  expect(screen.queryByRole("img", { name: /checks passed/ })).toBeNull();
   expect(screen.getByText("2 passed")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: /^Sign and send to the / })).toBeInTheDocument();
 });
