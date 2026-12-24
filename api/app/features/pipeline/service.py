@@ -1087,6 +1087,11 @@ async def _load_page(
     return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), failure)
 
 
+def _different_facts(kept: Sequence[Mapping[str, Any]]) -> int:
+    """How many facts an answer gives, one it lists again counted once, as they are stored."""
+    return len({repo.fact_key(str(f["kind"]), str(f["value"]), f["word_ids"], f.get("fields") or {}) for f in kept})
+
+
 def _entries_of(
     output: Mapping[str, Any] | None,
     ordered: list[tuple[str, str]],
@@ -1300,8 +1305,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 if again is not None:
                     again_result = extract.sort_facts(again, texts, struck)
                     again_entries, again_rejected = _entries_of(again, ordered, struck, pack, who.dates_of_birth, lines)
-                    more_facts = len(again_result.kept) > len(kept)
-                    wider = len(again_result.kept) >= len(kept) and coverage.entry_coverage(
+                    first_count, again_count = _different_facts(kept), _different_facts(again_result.kept)
+                    more_facts = again_count > first_count
+                    wider = again_count >= first_count and coverage.entry_coverage(
                         ordered=ordered, struck=struck, entries=again_entries
                     ) > coverage.entry_coverage(ordered=ordered, struck=struck, entries=entries or [])
                     if not again_result.refused and (more_facts or (thin_entries and wider)):
