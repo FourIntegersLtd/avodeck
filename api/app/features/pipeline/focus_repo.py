@@ -10,14 +10,13 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
-from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core.contracts.set_aside import not_set_aside_sql, set_aside_sql
-from app.features.pipeline.focus import BANDS, EntryFact, Hit, Scored, Stored
+from app.core.contracts.set_aside import set_aside_sql
+from app.features.pipeline.focus import EntryFact, Hit, Scored, Stored
 
 
 @dataclass(frozen=True)
@@ -40,25 +39,6 @@ class SealedWord:
     n: int
     word_id: str
     sealed: bytes
-
-
-@dataclass(frozen=True)
-class BandRow:
-    entry_id: uuid.UUID
-    band: str
-    score: float
-    matched: list[dict[str, Any]]
-
-
-@dataclass(frozen=True)
-class EntryBands:
-    """How many entries sit in each pile for one focus version, and the rows themselves. `complete` is true only when
-    every entry of the case's reading set (pages not set aside) has a row for the version: while it is false, some
-    entries have no pile yet and the counts are not the whole picture."""
-
-    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(BANDS, 0))
-    rows: list[BandRow] = field(default_factory=list)
-    complete: bool = False
 
 
 async def entries_to_score(conn: AsyncConnection, case_id: uuid.UUID) -> list[EntryRow]:
@@ -186,32 +166,3 @@ async def unmoved(conn: AsyncConnection, rows: Sequence[EntryRow]) -> set[uuid.U
         ([r.entry_id for r in rows], [r.page_id for r in rows], [r.first_n for r in rows], [r.last_n for r in rows]),
     )
     return {row[0] for row in await cur.fetchall()}
-
-
-async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> EntryBands:
-    """The piles for a focus version: a count for each of the five bands (zero when empty) and every row, in page
-    order, for entries on pages that are not set aside. `complete` says whether every such entry has a row. Runs under
-    row-level security, so a person who cannot see the case's content gets nothing (and `complete` stays false)."""
-    cur = await conn.execute(
-        "select s.entry_id, s.band, s.score, s.matched from app.entry_focus_scores s"
-        " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
-        " where s.case_id = %s and s.focus_version_id = %s and "
-        + not_set_aside_sql("p")
-        + " order by p.bundle_page_no, e.first_n",
-        (case_id, focus_version_id),
-    )
-    rows = [BandRow(r[0], r[1], float(r[2]), list(r[3])) for r in await cur.fetchall()]
-    counts = dict.fromkeys(BANDS, 0)
-    for row in rows:
-        counts[row.band] += 1
-    cur = await conn.execute(
-        "select exists (select 1 from app.cases where id = %s) and not exists ("
-        " select 1 from app.record_entries e join app.pages p on p.id = e.page_id"
-        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and "
-        + not_set_aside_sql("p")
-        + " and not exists (select 1 from app.entry_focus_scores s"
-        " where s.entry_id = e.id and s.focus_version_id = %s))",
-        (case_id, case_id, focus_version_id),
-    )
-    done = await cur.fetchone()
-    return EntryBands(counts=counts, rows=rows, complete=bool(done and done[0]))

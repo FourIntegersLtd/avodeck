@@ -17,10 +17,11 @@ An entry lands in one of five piles for the confirmed focus; nothing is ever hid
                 on the entry). It never makes a `match`.
 - `none`        nothing found. Still on the page, still readable by the expert.
 
-Two things are kept apart from the pile. The must-read core (`core_reason`): the entry's date is in the version's
-period (`period`, both ends included), it has no date (`undated`), or the pack always shows its kind (`kind`) or its
-source (`source`); a match or an unreadable page never erases it. And `raises`: every place every search found, with the
-label of a mention that reads as absent, past or about the family. A raise only ever adds; none lowers an entry.
+Two things are kept apart from the pile. The "Must read in full" group (`core_reason`): the entry's date is one of the
+version's dates to read in full (`period`, both ends included), it has no date (`undated`), or the pack always shows
+its kind (`kind`) or its source (`source`); a match or an unreadable page never erases it. And `raises`: every place
+every search found, with the label of a mention that reads as absent, past or about the family. A raise only ever adds;
+none lowers an entry.
 
 Hits hold ids only (term, page, word ids), never text (rule 6). Everything country, case type and topic specific comes
 in as arguments from the packs and the expert's terms (rule 11).
@@ -269,13 +270,13 @@ def score_entry(
     by_words: bool = True,
     raised: Sequence[Raise] = (),
 ) -> Scored:
-    """The pile for one entry, a score for ordering inside it, whether it is in the must-read core, and every raise.
+    """The pile for one entry, a score for ordering inside it, whether it must be read in full, and every raise.
 
     `similarity` is the page's closeness to an issue from the embedding signal (None when there is none): it only
     raises `none` to `possible`. `index_date` is the date of the event the case is about (None when the expert gave
-    none): an entry dated in the pack's window of it is `always`. `period` is the version's must-read period, `search`
-    what the pack adds to the words (`Search.from_pack`), and `by_words` False leaves the words search out. `raised` is
-    what the other searches found on the entry: it only lifts `none` to `possible`."""
+    none): an entry dated in the pack's window of it is `always`. `period` is the dates the expert will read in
+    full, `search` what the pack adds to the words (`Search.from_pack`), and `by_words` False leaves the words
+    search out. `raised` is what the other searches found on the entry: it only lifts `none` to `possible`."""
     hits, raises = _by_words(entry, terms, search or Search()) if by_words else ((), ())
     close = _close(entry, terms, similarity)
     if close:
