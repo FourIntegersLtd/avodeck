@@ -315,6 +315,64 @@ async def test_a_job_that_died_carries_on_where_it_stopped(
     assert len(await raised(h, "ai_read")) == 4
 
 
+def dies_after(monkeypatch: pytest.MonkeyPatch, batches: int) -> None:
+    """Every try of the job dies once `batches` batches are stored."""
+    monkeypatch.setattr(focus_read, "MAX_ENTRIES", 2)
+    monkeypatch.setattr(focus_read_job, "AT_ONCE", 1)
+    keep, kept = focus_read_repo.store_batch, 0
+
+    async def dies(*args: Any, **kwargs: Any) -> None:
+        nonlocal kept
+        if kept == batches:
+            raise ConnectionError("zz")
+        await keep(*args, **kwargs)
+        kept += 1
+
+    monkeypatch.setattr(focus_read_repo, "store_batch", dies)
+
+
+@pytest.mark.parametrize(("stored_first", "expected"), [(0, ("failed", 0, 0, 4)), (1, ("partial", 2, 2, 2))])
+async def test_a_job_that_died_for_good_is_a_search_that_failed_and_the_piles_open(
+    h: Any,
+    admin: psycopg.Connection,
+    seed: Seed,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_first: int,
+    expected: tuple[str, int, int, int],
+) -> None:
+    rows = Dated(admin, seed, h)
+    for _ in range(4):
+        await rows.entry("zz zzclear")
+    freeze(admin, h)
+    dies_after(monkeypatch, stored_first)
+    await h.enqueue("score_focus")
+    await h.drain()
+    assert jobs_of(admin, h) == ["failed"]
+    assert (await run_numbers(h))["ai_read"] == expected
+    assert await ready(h) == "ready"
+
+
+@pytest.mark.parametrize("same_version", [True, False])
+async def test_an_old_read_that_died_does_not_touch_a_later_sort_without_the_search(
+    h: Any, admin: psycopg.Connection, seed: Seed, monkeypatch: pytest.MonkeyPatch, same_version: bool
+) -> None:
+    await Dated(admin, seed, h).entry("zz zzclear")
+    freeze(admin, h)
+    with monkeypatch.context() as dying:
+        dies_after(dying, 0)
+        await h.enqueue("score_focus")
+        await h.drain()
+    assert jobs_of(admin, h) == ["failed"]
+    set_flag(admin, False)
+    if not same_version:
+        freeze(admin, h, number=2)
+    await h.enqueue("score_focus")
+    await h.drain()
+    assert jobs_of(admin, h) == ["failed"], "nothing new was asked"
+    assert (await run_numbers(h))["ai_read"] == ("off", 0, 0, 0)
+    assert await ready(h) == "ready"
+
+
 async def test_sorting_again_asks_nothing_twice_and_lowers_nothing(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
 ) -> None:
@@ -380,8 +438,9 @@ async def test_with_nothing_left_to_ask_about_the_search_ran(
     await Dated(admin, seed, h).entry("zzword zz")
     freeze(admin, h)
     await run(h)
-    assert reader.requests == []
+    assert reader.requests == [] and jobs_of(admin, h) == [], "no job is queued to do nothing"
     assert (await run_numbers(h))["ai_read"] == ("ran", 0, 0, 0)
+    assert await ready(h) == "ready"
 
 
 async def test_a_large_case_is_read_a_batch_at_a_time(
