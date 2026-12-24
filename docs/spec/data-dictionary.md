@@ -756,7 +756,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | route | Which search |
 | status | ran (it looked at every entry that counts), partial (some could not be looked at), failed (none could) or off (not switched on, or nothing to look for) |
 | considered / raised / not_covered | How many entries it looked at, how many of those it raised, and how many it could not look at. None of the three counts an entry on a page set aside |
-| missed_entry_ids | Which entries it could not look at (ids only), on pages set aside too, so that it says so again when the page is back. Empty when not recorded (before 0158, and the AI read) |
+| missed_entry_ids | Which entries it could not look at (ids only), on pages set aside too, so that it says so again when the page is back. An entry whose words moved is added at once. Empty when not recorded (before 0158, and the AI read) |
 | pack_versions / rule_set | Which packs and which set of rules it ran under |
 | started_at / finished_at | When it ran |
 

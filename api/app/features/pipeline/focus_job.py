@@ -229,6 +229,7 @@ async def score_focus(ctx: JobContext) -> None:
                 run, missed[look.route] = _run(
                     look,
                     entries,
+                    unmoved,
                     raised.get(look.route, set()),
                     earlier.get(look.route),
                     before,
@@ -280,7 +281,7 @@ async def _meaning(
     started_at: datetime,
 ) -> RankedSearch:
     """The meaning search per entry. The questions are embedded first (identifiers stripped, rule 7): without them
-    there is nothing to compare, the search covers no entry and its run is recorded as failed."""
+    there is nothing to compare and the search covers no entry; its run then keeps what it looked at before (`_run`)."""
     model = services.embedder.model
     vectors: dict[uuid.UUID, entry_embeddings.Vector] = {}
     found: dict[uuid.UUID, tuple[focus.Raise, ...]] = {}
@@ -311,6 +312,7 @@ class _Look:
 def _run(
     look: _Look,
     entries: Collection[focus_repo.EntryRow],
+    unmoved: Collection[uuid.UUID],
     raised: Collection[uuid.UUID],
     earlier: RouteRun | None,
     before: Collection[uuid.UUID],
@@ -320,11 +322,13 @@ def _run(
     Every count leaves out the pages set aside, as the reader and the report do; a page brought back is sorted again.
     A bundle with no entries leaves nothing out, so the route ran.
 
-    The entries missed are kept on every page, those on quarantined pages (not in `entries`) from the sort before. So a
-    search that is off now but looked in an `earlier` sort of the version (today's packs no longer describe it) still
-    knows them when their page is back: it looked at the entries sorted `before`, less the ones it missed. An older
-    record does not name them (`missed_before` None): they are taken off the count and stay missed, so the search
-    never becomes `ran`."""
+    An entry looked at in an `earlier` sort of the version stays looked at: its raises are still there, and the version
+    asks the same. So a search that cannot look now (the model does not answer, or today's packs no longer describe it)
+    keeps the entries sorted `before`, less the ones it missed. An entry whose words move is one it missed: 0160 adds
+    it to the record, and one that moved during this sort is not in `unmoved`. The entries missed are kept on every
+    page, those on quarantined pages (not in `entries`) from the sort before, so that they count when their page is
+    back. An older record does not name them (`missed_before` None): a search that is off now takes them off the count
+    and they stay missed, so it never becomes `ran`."""
     if look.covered is None and (earlier is None or earlier.status == "off"):
         off = RouteRun(route=look.route, status="off", started_at=look.started_at, finished_at=look.finished_at)
         return off, None
@@ -332,12 +336,10 @@ def _run(
     counted = {row.entry_id for row in entries if not row.set_aside}
     unnamed = 0  # entries an older record says were missed, without saying which
     missed: set[uuid.UUID] | None
-    if look.covered is not None:
-        covered = everything.intersection(look.covered)
+    if look.covered is not None or missed_before is not None:
+        looked_before = set(before).difference(missed_before) if missed_before is not None else set()
+        covered = everything & (set(look.covered or ()).intersection(unmoved) | looked_before)
         missed = (everything - covered).union(set(missed_before or ()) - everything)
-    elif missed_before is not None:
-        covered = everything.intersection(before).difference(missed_before)
-        missed = (everything - covered).union(missed_before)
     else:
         assert earlier is not None
         covered, missed, unnamed = everything.intersection(before), None, earlier.not_covered
