@@ -20,7 +20,7 @@ type ReportClips = ReturnType<typeof useReportClips>;
 const MIN_SPLIT = 50;
 const MAX_SPLIT = 85;
 
-type Report = Schemas["ReportOut"];
+type Report = Schemas["ReportOut"] & { older_wording?: boolean }; // until regenerated
 const STYLES = ["page", "paragraph"] as const;
 const ERRORS = { stale: "report.stale", not_built: "report.not_built" };
 
@@ -137,6 +137,7 @@ export function ReportScreen() {
       )}
       {wait.waiting && <Notice tone="mint"><p>{w("building")}</p></Notice>}
       {!version && <Notice tone="mint"><p>{w("report.empty")}</p></Notice>}
+      {data.older_wording && <Notice tone="amber"><p>{w("report.older_wording")}</p></Notice>}
       {version?.template_fallback && <Notice tone="amber"><p>{w("report.fallback")}</p></Notice>}
 
       <div className="rp-report">

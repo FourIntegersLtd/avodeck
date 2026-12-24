@@ -220,9 +220,13 @@ def long_date(language: str, date_order: str, day: date) -> str:
     return f"{day.day} {month} {day.year}"
 
 
+def wording(language: str) -> dict[str, str]:
+    """The words table of a language, English when there is none."""
+    return _WORDS.get(language.split("-")[0].lower(), _WORDS["en"])
+
+
 def word(language: str, key: str, **values: object) -> str:
-    table = _WORDS.get(language.split("-")[0].lower(), _WORDS["en"])
-    return table[key].format(**values)
+    return wording(language)[key].format(**values)
 
 
 def counted(language: str, noun: str, n: int) -> str:
@@ -249,5 +253,4 @@ def page_ranges(numbers: Sequence[int]) -> str:
 def section_label(key: str, language: str = "en") -> str:
     """A section's heading for a section the expert's template has no heading for: the per-language words table's
     `section_<key>` when it has one, else the key in plain words."""
-    table = _WORDS.get(language.split("-")[0].lower(), _WORDS["en"])
-    return table.get(f"section_{key}") or key.replace("_", " ").capitalize()
+    return wording(language).get(f"section_{key}") or key.replace("_", " ").capitalize()

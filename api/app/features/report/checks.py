@@ -44,6 +44,7 @@ from app.features.report.assemble import (
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
+    builder_version,
     front_matter_sha,
     pack_file,
     review_scope,
@@ -437,15 +438,16 @@ async def draft_out_of_date(
     version_id: uuid.UUID,
     *,
     details: bool = True,
-) -> Literal["writing", "details"] | None:
+) -> Literal["writing", "details", "builder"] | None:
     """What has moved on since this draft was built.
 
     `writing`: the opinions or report sections are not the ones it was built from (R4-02; R6-04: both times are
     transaction starts, so a save in flight as the build starts is only seen by its words), or were saved after it.
     `details`: the case or profile details printed in it (the expert's name among them) have changed.
+    `builder`: the wording or layout Avodeck builds with has changed (FR-08); a draft with no marker is older.
     `details=False` leaves the second out, for a reader who cannot read the added declaration wording."""
     cur = await conn.execute(
-        "select v.created_at, b.front_matter_sha, b.writing_sha, greatest("
+        "select v.created_at, b.front_matter_sha, b.writing_sha, b.builder_version, greatest("
         " (select max(updated_at) from app.opinions where case_id = v.case_id),"
         " (select max(updated_at) from app.report_section_texts where case_id = v.case_id))"
         " from app.report_versions v left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
@@ -453,18 +455,22 @@ async def draft_out_of_date(
     )
     row = await cur.fetchone()
     assert row is not None
-    built_at, printed_sha, written_sha, written_at = row
+    built_at, printed_sha, written_sha, built_with, written_at = row
     if written_at is not None and written_at > built_at:
         return "writing"
     if written_sha is not None and written_sha != await writing_sha(conn, case_id, crypto):
         return "writing"
     if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
         return "details"
+    if built_with != builder_version(pack):
+        return "builder"
     return None
 
 
 async def _draft_current(i: Inputs, r: Result) -> Result:
     stale = await draft_out_of_date(i.conn, i.case_id, i.pack, i.crypto, i.version_id)
+    if stale == "builder":
+        r.code = "older_wording"
     return r.failing([fix("S16", "build")] if stale else [])
 
 
@@ -907,6 +913,20 @@ def core_keys(focused: bool, unticked: int = 0) -> list[str]:
     return [k for key in CORE for k in (reading_keys(focused, unticked) if key == "all_pages_read" else (key,))]
 
 
+def pack_words(entry: dict[str, Any]) -> tuple[str | None, str | None]:
+    """A pack check's own name and explanation, as a run stores them."""
+    return str(entry.get("text") or "") or None, str(entry.get("explain") or "") or None
+
+
+def checks_moved_on(pack: MergedPack, results: Sequence[dict[str, Any]]) -> bool:
+    """Whether a stored run was made with other checks, or other words for them, than today's (FR-09)."""
+    ran = {str(r["key"]) for r in results if r["source"] == "core"}
+    if set(CORE) - {"all_pages_read"} - ran:  # the reading checks depend on the case: `reading_moved_on`
+        return True
+    stored = [(r["key"], r.get("text"), r.get("explain")) for r in results if r["source"] == "pack"]
+    return stored != [(str(e["key"]), *pack_words(e)) for e in pack.final_checks()]
+
+
 async def run_checks(i: Inputs) -> list[Result]:
     results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in core_keys(i.focused, i.unticked)]
     if i.has_clips():  # only a report that placed clips has these rows (decision 0040)
@@ -916,9 +936,8 @@ async def run_checks(i: Inputs) -> list[Result]:
         ]
     for entry in i.pack.final_checks():
         key = str(entry["key"])
-        result = Result(
-            key, "pack", text=str(entry.get("text") or "") or None, explain=str(entry.get("explain") or "") or None
-        )
+        text, explain = pack_words(entry)
+        result = Result(key, "pack", text=text, explain=explain)
         check = PACK_CHECKS.get(key)
         if check is None:
             result.outcome, result.code = "failed", "unknown_check"
