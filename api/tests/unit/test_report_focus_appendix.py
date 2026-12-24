@@ -237,6 +237,35 @@ def test_the_ai_read_states_its_run_what_it_missed_and_that_it_only_suggested_an
     assert not [s for s in lines if CLAIMS.search(s)]
 
 
+@pytest.mark.parametrize("route", ["words", "ai_read"])
+def test_with_pages_set_aside_a_search_says_where_what_it_could_not_look_at_may_be(
+    route: str, pack: MergedPack, facts: ScopeFacts
+) -> None:
+    """What a search looked at is counted without the pages set aside, what it could not look at with them: the line
+    says so, or the two do not add up to the entries the report counts. A search whose only gap is on such a page is
+    not said to have failed to run."""
+
+    def said(status: str, considered: int, raised: int, missed: int) -> str:
+        found = replace(
+            facts, aside=1, routes=("words", "ai_read"), runs=(run(route, status, considered, raised, missed),)
+        )
+        lines = fact_lines(found, pack)
+        assert not [s for s in lines if CLAIMS.search(s)]
+        return next(s for s in lines if "looked at" in s and s.startswith("Search "))
+
+    assert said("partial", 2, 1, 1).endswith(
+        ": ran in part. On the pages that were not set aside, it looked at 2 entries and put forward 1. It could not"
+        " look at 1 entry. This can include entries on pages that were set aside."
+    )
+    failed = said("failed", 0, 0, 1)
+    assert "did not run" not in failed
+    assert failed.endswith(
+        ": it looked at no entries on the pages that were not set aside. It could not look at 1 entry. This can"
+        " include entries on pages that were set aside."
+    )
+    assert said("ran", 2, 1, 0).endswith(": ran. It looked at 2 entries and put forward 1.")
+
+
 def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_counted(
     pack: MergedPack, facts: ScopeFacts
 ) -> None:

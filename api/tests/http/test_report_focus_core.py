@@ -466,6 +466,25 @@ async def test_a_must_read_entry_no_search_raised_is_not_missing_from_the_spot_c
     assert "smaller than intended" not in " ".join(await scope_text(client_for, ready))
 
 
+async def test_a_search_that_missed_an_entry_on_a_page_set_aside_says_so_in_the_report(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert, runs={})
+    score_none_pile(admin, ready.case, version, ready.pages[0], 2)
+    score_none_pile(admin, ready.case, version, ready.pages[2], 1)
+    admin.execute("update app.pages set quarantined = true where id = %s", (ready.pages[2],))
+    record_runs(admin, ready.case, version, {"words": "partial"}, considered=2, raised=1, not_covered=1)
+    await steps["build"]()
+    shown = " ".join(await scope_text(client_for, ready))
+    assert "The records hold 2 entries on the pages that were not set aside." in shown
+    assert (
+        "it looked at 2 entries and put forward 1. It could not look at 1 entry. This can include entries on" in shown
+    )
+
+
 async def test_a_search_that_failed_is_stated_and_does_not_block_signing(
     client_for: ClientFor,
     admin: psycopg.Connection,
