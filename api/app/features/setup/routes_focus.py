@@ -3,9 +3,10 @@
 The issues in play are sentences of the letter of instruction (T-06b, run with the questions) and issues the
 expert adds. Each carries the words to look for in the records: the pack's words for the topic its wording
 triggers, words the expert adds and, for an issue the pack does not cover, words the model suggests (T-06c, flag
-`focus_ai_terms`) that stay unticked until the expert ticks them. "Confirm" records a numbered focus version of the
-issues and ticked words and queues the scoring of the records against it. Only the named expert changes anything
-here (`question.confirm`; no step-up, nothing risky happens). With the flag off every route is 404.
+`focus_ai_terms`). A suggested word stays unticked until the expert ticks it; nothing else ticks one. "Confirm"
+records a numbered focus version of the issues and ticked words and queues the scoring of the records against it.
+Only the named expert changes anything here (`question.confirm`; no step-up, nothing risky happens). With the flag
+off every route is 404.
 """
 
 from __future__ import annotations
@@ -205,16 +206,45 @@ _TERM = "select id, issue_id, term, origin, status, pack_topic_key, retired, ver
 
 
 def _term(row: dict[str, Any]) -> IssueTermOut:
-    ticked = row["status"] == "accepted" or (row["status"] == "suggested" and row["origin"] == "pack")
     return IssueTermOut(
         id=row["id"],
         term=row["term"],
         origin=row["origin"],
         status=row["status"],
         topic_key=row["pack_topic_key"],
-        ticked=ticked,
+        ticked=row["status"] == "accepted",  # typed or ticked by the expert, never assumed
         version=row["version"],
     )
+
+
+def _with_offered(issue: dict[str, Any], stored: list[IssueTermOut], pack: MergedPack) -> list[IssueTermOut]:
+    """The issue's words as shown: first those the pack has for its wording, in pack order, then the others as they
+    were added. A pack word not stored yet (an issue of the letter nobody has touched) is offered unticked, so the
+    expert sees every word before confirming."""
+    if issue["status"] == "removed":
+        return stored
+    kept = {t.term.lower(): t for t in stored}
+    offered = {
+        word.lower(): IssueTermOut(
+            id=focus.pack_term_id(issue["id"], word),
+            term=word,
+            origin="pack",
+            status="suggested",
+            topic_key=topic,
+            ticked=False,
+            version=1,
+        )
+        for topic, word in focus.pack_terms(pack, issue["confirmed_text"] or issue["text_verbatim"])
+    }
+    return [kept.get(key, term) for key, term in offered.items()] + [t for k, t in kept.items() if k not in offered]
+
+
+async def _store_offered(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, term_id: uuid.UUID) -> None:
+    """Store the pack words of the issue that offers this one, as suggested, so that it can be ticked. Nothing
+    happens when it is stored already or no issue offers it."""
+    for issue in await _issues(conn, case_id, pack):
+        if issue.status != "removed" and any(t.id == term_id for t in issue.terms):
+            await focus.add_pack_terms(conn, case_id, issue.id, pack, issue.confirmed_text or issue.text_verbatim)
 
 
 async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID | None = None) -> list[FocusIssueOut]:
@@ -238,7 +268,7 @@ async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID |
             version=i["version"],
             page=focus.page_of(i["source_word_ids"] or []) if i["origin"] != "expert" else None,
             topic_covered=bool(pack.focus_topics_for(i["confirmed_text"] or i["text_verbatim"])),
-            terms=by_issue.get(i["id"], []),
+            terms=_with_offered(i, by_issue.get(i["id"], []), pack),
         )
         for i in issues
     ]
@@ -276,13 +306,13 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
 
 
 def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
-    """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin
-    has none on its words; that alone is no difference (the origin of the word is not something the expert changed).
+    """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin,
+    or how they were chosen, has none on its words; that alone is no difference (the expert changed nothing).
     Nor is a pack that has moved on since: `old` keeps the pack versions it froze (decision 0048)."""
     if len(old["terms"]) != len(new["terms"]):
         return False
     terms = [
-        {k: v for k, v in n.items() if k != "origin"} if "origin" not in o else n
+        {k: v for k, v in n.items() if k in o or k not in ("origin", "chosen")}
         for o, n in zip(old["terms"], new["terms"], strict=True)
     ]
     ours, theirs = {**old, "pack_versions": None}, {**new, "terms": terms, "pack_versions": None}
@@ -310,12 +340,9 @@ def _refuse_future(pack: Any, day: date) -> None:
         raise ApiError("invalid", "The date cannot be in the future.", 422)
 
 
-async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: bool) -> dict[str, Any]:
-    """What a version records: the issues not removed and the words ticked, in number order.
-
-    `preview` reads what a confirm would record without writing anything: a pack word waiting to be added to an issue
-    (or brought back by a reword) and a pack word still ticked by default count as ticked, as the confirm makes them.
-    A word that would be added new has no id yet, so it makes the preview differ from every stored version."""
+async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> dict[str, Any]:
+    """What a version records: the issues not removed and the words the expert typed or ticked, in number order.
+    Each word says which (`chosen`); a suggested word nobody ticked is not in it."""
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             "select id, number, coalesce(confirmed_text, text_verbatim) as text from app.focus_issues"
@@ -324,9 +351,9 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: boo
         )
         issues = await cur.fetchall()
         await cur.execute(
-            "select t.id, t.issue_id, t.term, t.origin, t.status, t.retired, t.pack_topic_key from app.focus_terms t"
+            "select t.id, t.issue_id, t.term, t.origin, t.pack_topic_key from app.focus_terms t"
             " join app.focus_issues i on i.id = t.issue_id"
-            " where t.case_id = %s and i.status <> 'removed'"
+            " where t.case_id = %s and i.status <> 'removed' and t.status = 'accepted'"
             " order by i.number, t.created_at, t.id",
             (case_id,),
         )
@@ -334,31 +361,19 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: boo
     # a word two topics share is stored under the first that brought it: the version names the topic the issue's
     # wording brings it in under now
     topic_now = {i["id"]: {w.lower(): topic for topic, w in focus.pack_terms(pack, i["text"])} for i in issues}
-    kept: list[dict[str, Any]] = []
-    have: dict[uuid.UUID, set[str]] = {}
-    for t in rows:
-        have.setdefault(t["issue_id"], set()).add(t["term"].lower())
-        by_pack = topic_now[t["issue_id"]]
-        brought_back = t["retired"] and t["status"] == "removed" and t["term"].lower() in by_pack
-        waiting = t["origin"] == "pack" and t["status"] == "suggested"
-        if t["status"] == "accepted" or (preview and (waiting or brought_back)):
-            topic = by_pack.get(t["term"].lower(), t["pack_topic_key"]) if t["pack_topic_key"] else None
-            kept.append(
-                {
-                    "id": str(t["id"]),
-                    "issue_id": str(t["issue_id"]),
-                    "term": t["term"],
-                    "pack_topic_key": topic,
-                    "origin": t["origin"],
-                }
-            )
-    if preview:
-        for i in issues:
-            for word, topic in topic_now[i["id"]].items():
-                if word not in have.get(i["id"], set()):
-                    kept.append(
-                        {"id": None, "issue_id": str(i["id"]), "term": word, "pack_topic_key": topic, "origin": "pack"}
-                    )
+    kept = [
+        {
+            "id": str(t["id"]),
+            "issue_id": str(t["issue_id"]),
+            "term": t["term"],
+            "pack_topic_key": topic_now[t["issue_id"]].get(t["term"].lower(), t["pack_topic_key"])
+            if t["pack_topic_key"]
+            else None,
+            "origin": t["origin"],
+            "chosen": "typed" if t["origin"] == "expert" else "ticked",
+        }
+        for t in rows
+    ]
     snapshot: dict[str, Any] = {
         "issues": [{"id": str(i["id"]), "number": i["number"], "text": i["text"]} for i in issues],
         "terms": kept,
@@ -485,7 +500,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
     reading = (unread and not bool(latest and (latest["failed"] or latest["blocked"]))) or await _reading_issues(
         conn, case_id
     )
-    snapshot = await _snapshot(conn, case_id, pack, preview=True)
+    snapshot = await _snapshot(conn, case_id, pack)
     return FocusOut(
         index_date=await _index_date(conn, case_id),
         period=await _period(conn, case_id),
@@ -641,9 +656,11 @@ async def tick_term(
     access: Confirm,
     _on: On,
     if_match: IfMatch,
+    request: Request,
     response: Response,
     conn: DbConn,
 ) -> IssueTermOut:
+    await _store_offered(conn, case_id, await _pack(request, conn, case_id), term_id)
     row = await _term_row(conn, case_id, term_id)
     if row["version"] != if_match:
         raise stale()
@@ -740,22 +757,10 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> FocusC
         raise ApiError("no_issues", "There is no issue to confirm.", 409)
     if await _period(conn, case_id) is None:
         raise ApiError("invalid", "Set the period you will read in full first.", 422)
-    async with conn.cursor(row_factory=dict_row) as cur0:
-        await cur0.execute(
-            f"{_ISSUE} where case_id = %s and status <> 'removed' order by number",
-            (case_id,),  # noqa: S608
-        )
-        for kept in await cur0.fetchall():
-            await focus.add_pack_terms(conn, case_id, kept["id"], pack, kept["confirmed_text"] or kept["text_verbatim"])
     await conn.execute(
         "update app.focus_issues set status = 'confirmed' where case_id = %s and status = 'suggested'", (case_id,)
     )
-    await conn.execute(
-        "update app.focus_terms set status = 'accepted' where case_id = %s and origin = 'pack'"
-        " and status = 'suggested' and issue_id in (select id from app.focus_issues where status <> 'removed')",
-        (case_id,),
-    )
-    snapshot = await _snapshot(conn, case_id, pack, preview=False)
+    snapshot = await _snapshot(conn, case_id, pack)
     last = await _last_version(conn, case_id)
     issues, terms = snapshot["issues"], snapshot["terms"]
     if last is not None and _same(last["snapshot"], snapshot):

@@ -79,21 +79,25 @@ async def lock_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> None:
     )
 
 
+def pack_term_id(issue_id: uuid.UUID, word: str) -> uuid.UUID:
+    """The id of a pack word on an issue. It is the same before the word is stored, so the expert can tick a word
+    the screen offers for an issue nobody has touched yet."""
+    return uuid.uuid5(issue_id, word.lower())
+
+
 async def add_pack_terms(
     conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, pack: MergedPack, wording: str
 ) -> int:
-    """Insert the pack's words for the issue's wording as suggested words (the expert can untick any). A word is
-    never added twice to an issue (any case), so this can be repeated after the wording changes. A word an earlier
-    reword took away (`retired`) comes back, ticked, when the wording brings it in again; one the expert unticked
-    stays unticked."""
+    """Insert the pack's words for the issue's wording as suggested words: unticked, for the expert to tick. A word
+    is never added twice to an issue (any case), so this can be repeated after the wording changes. A word already
+    there keeps the state it is in; one an earlier reword took away is offered again, unticked."""
     added = 0
     for topic, word in pack_terms(pack, wording):
         cur = await conn.execute(
-            "insert into app.focus_terms (case_id, issue_id, term, origin, pack_topic_key, created_at)"
-            " values (%s, %s, %s, 'pack', %s, clock_timestamp())"
-            " on conflict (issue_id, lower(term)) do update set status = 'accepted', retired = false"
-            " where app.focus_terms.retired and app.focus_terms.status = 'removed' returning id",
-            (case_id, issue_id, word, topic),
+            "insert into app.focus_terms (id, case_id, issue_id, term, origin, pack_topic_key, created_at)"
+            " values (%s, %s, %s, %s, 'pack', %s, clock_timestamp())"
+            " on conflict (issue_id, lower(term)) do nothing returning id",
+            (pack_term_id(issue_id, word), case_id, issue_id, word, topic),
         )
         added += 1 if await cur.fetchone() else 0
     return added
