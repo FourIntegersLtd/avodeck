@@ -217,7 +217,7 @@ describe("When the server refuses a step it says why in plain words", () => {
 
   test.each([
     [409, "conflict", CHANGED],
-    [422, "invalid", "We couldn't keep that. Please type one word or a short phrase."],
+    [422, "invalid", "We couldn't keep that. Please type one word or a short phrase of 60 characters or fewer."],
     [503, "not_available", "Adding a word isn't available yet."],
   ])("adding a word: %s %s, and the word typed stays", async (status, code, words) => {
     const log = mock({ total: 2, waiting: ["ferritin"], fail: { add: [status, code] } });
