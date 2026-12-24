@@ -381,6 +381,9 @@
 .rd-spot__progress { font-weight: 700; }
 .rd-spot__words { margin: 16px 0; display: grid; gap: 12px; justify-items: start; }
 .rd-spot__words h3, .rd-spot__words p, .rd-spot__words ul { margin: 0; }
+.rd-spot__confirms { list-style: none; padding: 0; display: grid; gap: 8px; }
+.rd-spot__words .rd-spot__confirms { margin: 8px 0 12px; }
+.rd-spot__confirms-words { display: block; }
 .rd-spot__parts { display: flex; flex-wrap: wrap; gap: 12px; }
 .rd-spot__add { margin: 16px 0; display: grid; gap: 8px; justify-items: start; }
 .rd-spot__label { display: grid; gap: 4px; font-weight: 700; }

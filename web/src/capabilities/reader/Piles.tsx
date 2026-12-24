@@ -16,6 +16,7 @@ import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
+import { ApplyWords } from "./ApplyWords";
 import { count } from "./data";
 import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, PAGE_ORDER, pageLink } from "./entryLinks";
 import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
@@ -167,6 +168,7 @@ function SpotCheck({
   const [word, setWord] = useState("");
   const [message, setMessage] = useState<Message | null>(null);
   const [pending, setPending] = useState(false); // one step at a time: a second tap while one is saving does nothing
+  const [refused, setRefused] = useState(0); // how often the issues had changed when the words were to be used
   useEffect(() => setMine(null), [changed, cursor]);
   const view = mine ?? spot.data;
   if (!view) return spot.error ? <LoadError onRetry={spot.reload} /> : <Loading inline />;
@@ -184,6 +186,7 @@ function SpotCheck({
         setMine(null);
         spot.reload();
       }
+      if (error instanceof ApiError && error.code === "focus_changed") setRefused((n) => n + 1);
     } finally {
       setPending(false);
     }
@@ -213,15 +216,17 @@ function SpotCheck({
       },
       { not_available: "reader.piles.add_unavailable", invalid: "reader.piles.add_invalid" },
     );
-  const applyWords = () =>
+  const applyWords = (seen: string) =>
     run(
       async () => {
-        await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/apply-words", { params: { path } }));
+        // `ApplyWordsIn`, declared here until regenerated: the generated client does not know this body yet.
+        const body: { seen: string } = { seen };
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/apply-words", { params: { path }, body: body as never }));
         setOffer(false);
         setMessage({ tone: "success", text: w("piles.use_done") });
         onApplied();
       },
-      { not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", not_available: "reader.piles.use_unavailable" },
+      { focus_changed: "reader.piles.use_changed", not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", not_available: "reader.piles.use_unavailable" },
     );
 
   const words: string[] = view.waiting_words ?? []; // none are sent before the draw they are kept with
@@ -258,11 +263,7 @@ function SpotCheck({
           {!view.answered ? (
             <p>{w("piles.found_wait")}</p>
           ) : (
-            canAnswer && (
-              <Button disabled={pending} onClick={applyWords}>
-                {w("piles.use_words")}
-              </Button>
-            )
+            canAnswer && <ApplyWords caseId={caseId} locale={locale} changed={`${changed}-${refused}`} pending={pending} onUse={(seen) => void applyWords(seen)} />
           )}
         </div>
       )}
