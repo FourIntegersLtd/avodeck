@@ -10,6 +10,7 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Your reading order / Must read in full, Read first, Read next, Listed whatever the searches found, Could not be read reliably, No link found by the computer | Pile, band, relevance score, bucket |
 | How the searches went / This search ran, This search ran on part of the records, This search did not run, This search had nothing to look for, This search is switched off, Still running, This search did not finish | Route run status, recall route |
 | Check the entries with no link found | Spot check, recall sample |
+| Ask a colleague to check 10 facts / Checks by colleagues | Spot-check, peer check (this is a colleague checking facts, not the check of entries with no link found) |
 | We have tried this several times and it has not worked. Your files and work are safe. Please contact support and we will look into it. | "Try again" refused after 5 retries of one job (`retry_limit`) |
 | This page couldn't be read by the computer; look at the picture. | Entries extraction failed for the page |
 | Turn left, Turn right, Upside down | Rotate, orientation |
