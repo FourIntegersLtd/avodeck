@@ -64,7 +64,8 @@ export function useReadingDates(caseId: string, period: Schemas["FocusOut"]["per
   return { typed, setTyped, unsaved, error, ask, save, form };
 }
 
-export function ReadingDates({ dates, fromEvent }: { dates: ReturnType<typeof useReadingDates>; fromEvent: boolean }) {
+/** `busy` while Confirm is on its way: the days are then read only, not disabled, so a refusal can still move there. */
+export function ReadingDates({ dates, fromEvent, busy }: { dates: ReturnType<typeof useReadingDates>; fromEvent: boolean; busy: boolean }) {
   const { typed, setTyped, error, form } = dates;
   const length = lengthOf(typed.start, typed.end);
   return (
@@ -88,8 +89,8 @@ export function ReadingDates({ dates, fromEvent }: { dates: ReturnType<typeof us
         </Notice>
       )}
       <div className="av-setup-two">
-        <TextField label={sw("issues.dates_first")} name="period_start" type="date" value={typed.start} onChange={(e) => setTyped({ ...typed, start: e.currentTarget.value })} />
-        <TextField label={sw("issues.dates_last")} name="period_end" type="date" value={typed.end} onChange={(e) => setTyped({ ...typed, end: e.currentTarget.value })} />
+        <TextField label={sw("issues.dates_first")} name="period_start" type="date" readOnly={busy} value={typed.start} onChange={(e) => setTyped({ ...typed, start: e.currentTarget.value })} />
+        <TextField label={sw("issues.dates_last")} name="period_end" type="date" readOnly={busy} value={typed.end} onChange={(e) => setTyped({ ...typed, end: e.currentTarget.value })} />
       </div>
       {length && <p>{sw("issues.dates_length", { length })}</p>}
     </form>
@@ -117,10 +118,10 @@ export function useEventDate(caseId: string, saved: string) {
 }
 
 /** When given, the records from the days around it are always shown. */
-export function EventDate({ date }: { date: ReturnType<typeof useEventDate> }) {
+export function EventDate({ date, busy }: { date: ReturnType<typeof useEventDate>; busy: boolean }) {
   return (
     <form ref={date.form} className="av-card av-stack av-setup-eventdate" onSubmit={(e) => e.preventDefault()}>
-      <TextField label={sw("issues.date_label")} hint={sw("issues.date_hint")} error={date.error ?? undefined} name="index_date" type="date" value={date.typed} onChange={(e) => date.setTyped(e.currentTarget.value)} />
+      <TextField label={sw("issues.date_label")} hint={sw("issues.date_hint")} error={date.error ?? undefined} name="index_date" type="date" readOnly={busy} value={date.typed} onChange={(e) => date.setTyped(e.currentTarget.value)} />
     </form>
   );
 }

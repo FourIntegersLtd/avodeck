@@ -142,6 +142,9 @@ const WORDS = {
   "issues.confirm": "Confirm issues",
   "issues.continue": "Continue",
   "issues.pending": "You have changes that are not confirmed yet. Please confirm so they are used.",
+  "issues.unticked_for_you_one": "We unticked {{count}} suggested word that had been ticked for you. Tick the ones you want, then confirm.",
+  "issues.unticked_for_you_other": "We unticked {{count}} suggested words that had been ticked for you. Tick the ones you want, then confirm.",
+  "issues.unsaved_draft": "You typed this but have not saved it. Please save it or cancel it, then confirm.",
   "issues.confirmed_done": "Your issues are confirmed. We'll put the records in order for you.",
   "issues.saved": "Saved. Your issues, ticked words and dates are confirmed.",
   "issues.none": "No issues yet. Add one of your own, or read the letter again.",
@@ -172,6 +175,7 @@ const WORDS = {
   "issues.date_hint": "Optional. If you give a date, records from the days around it are always shown to you. Nothing is hidden.",
   "issues.date_invalid": "That date can't be used. It must be a day that has already happened.",
   "issues.changed": "Something changed while you were here. We've shown the latest. Please check it.",
+  "issues.changed_check": "Something changed while you were here. We've shown the latest. Please check it before you confirm.",
 };
 
 registerMessages(Object.fromEntries(Object.entries(WORDS).map(([key, value]) => [`setup.${key}`, value])));

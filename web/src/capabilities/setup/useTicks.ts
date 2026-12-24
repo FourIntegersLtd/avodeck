@@ -35,7 +35,9 @@ export function useTicks(caseId: string, reload: () => void) {
       reload();
     } catch (err) {
       if (!last()) return; // the click after this one fails with it, and says so once
+      // An earlier click may have been kept, or this one kept and its answer lost: only the server knows.
       setMine(({ [term.id]: _dropped, ...rest }) => rest);
+      reload();
       throw err;
     } finally {
       if (last()) sending.current.delete(term.id);
