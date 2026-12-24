@@ -41,6 +41,7 @@ from app.core.contracts.focus import (
     scoring_status,
     set_case_choice,
 )
+from app.core.contracts.focus import unticked_for_you_count as _unticked_for_you
 from app.core.contracts.record_entries import entries_status
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
@@ -585,16 +586,6 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         fingerprint=_fingerprint(issues, period, index_date),
         unticked_for_you=await _unticked_for_you(conn, case_id),
     )
-
-
-async def _unticked_for_you(conn: DbConn, case_id: uuid.UUID) -> int:
-    cur = await conn.execute(
-        "select count(*) from app.focus_terms t join app.focus_issues i on i.id = t.issue_id"
-        " where t.case_id = %s and t.unticked_for_you and t.status = 'removed' and i.status <> 'removed'",
-        (case_id,),
-    )
-    row = await cur.fetchone()
-    return int(row[0]) if row else 0
 
 
 @router.put("/cases/{case_id}/focus/index-date", response_model=IndexDateOut)
