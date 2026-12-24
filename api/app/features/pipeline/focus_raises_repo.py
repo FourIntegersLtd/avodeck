@@ -15,7 +15,7 @@ from app.core.contracts.focus import RouteKey, RouteRun
 from app.features.pipeline.focus import Scored
 
 
-async def replace_raises(
+async def add_raises(
     conn: AsyncConnection,
     case_id: uuid.UUID,
     focus_version_id: uuid.UUID,
@@ -26,16 +26,11 @@ async def replace_raises(
     model_id: str | None = None,
     prompt_version: str | None = None,
 ) -> None:
-    """Stores what `route` raised for the entries it looked at (`covered`), in place of what an earlier run of the
-    same route raised for them. Another route's raises, and those of an entry this run could not look at, stay. An
-    entry that no longer exists (a card split while the job ran) is skipped."""
+    """Adds what `route` raised for the entries it looked at (`covered`). What it raised in an earlier sort of the
+    version stays: the only raises ever removed are those whose words left the entry, and the database does that
+    (migration 0157). An entry that no longer exists is skipped."""
     if not covered:
         return
-    await conn.execute(
-        "delete from app.entry_focus_raises where case_id = %s and focus_version_id = %s and route = %s"
-        " and entry_id = any(%s)",
-        (case_id, focus_version_id, route, list(covered)),
-    )
     rows = [
         {
             "entry_id": str(each.entry_id),
@@ -62,13 +57,14 @@ async def replace_raises(
     )
 
 
-async def raised_by(conn: AsyncConnection, focus_version_id: uuid.UUID, route: RouteKey) -> set[uuid.UUID]:
-    """The entries `route` raised in this version."""
+async def raised_entries(conn: AsyncConnection, focus_version_id: uuid.UUID) -> dict[RouteKey, set[uuid.UUID]]:
+    """The entries each search raised in this version, in this sort or an earlier one."""
     cur = await conn.execute(
-        "select distinct entry_id from app.entry_focus_raises where focus_version_id = %s and route = %s",
-        (focus_version_id, route),
+        "select route, array_agg(distinct entry_id) from app.entry_focus_raises where focus_version_id = %s"
+        " group by route",
+        (focus_version_id,),
     )
-    return {row[0] for row in await cur.fetchall()}
+    return {route: set(entry_ids) for route, entry_ids in await cur.fetchall()}
 
 
 async def lock_run(conn: AsyncConnection, focus_version_id: uuid.UUID, route: RouteKey) -> None:

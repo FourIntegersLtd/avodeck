@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Collection
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.features.pipeline.focus import BANDS, EntryFact, Scored
+from app.features.pipeline.focus import BANDS, EntryFact, Hit, Scored, Stored
 
 
 @dataclass(frozen=True)
@@ -154,16 +154,33 @@ async def store_scores(
     )
 
 
-async def possible_scores(
-    conn: AsyncConnection, focus_version_id: uuid.UUID, entry_ids: Collection[uuid.UUID]
-) -> dict[uuid.UUID, float]:
-    """The score of each of these entries that an earlier sort of the version put in `possible`."""
+async def stored_scores(conn: AsyncConnection, focus_version_id: uuid.UUID) -> dict[uuid.UUID, Stored]:
+    """What the last sort of the version stored for each entry."""
     cur = await conn.execute(
-        "select entry_id, score from app.entry_focus_scores"
-        " where focus_version_id = %s and band = 'possible' and entry_id = any(%s)",
-        (focus_version_id, list(entry_ids)),
+        "select entry_id, band, score, matched, core_reason from app.entry_focus_scores where focus_version_id = %s",
+        (focus_version_id,),
     )
-    return {r[0]: float(r[1]) for r in await cur.fetchall()}
+    return {
+        entry_id: Stored(
+            band,
+            float(score),
+            tuple(Hit(uuid.UUID(m["term_id"]), uuid.UUID(m["page_id"]), tuple(m["word_ids"])) for m in matched),
+            core_reason,
+        )
+        for entry_id, band, score, matched, core_reason in await cur.fetchall()
+    }
+
+
+async def unmoved(conn: AsyncConnection, rows: Sequence[EntryRow]) -> set[uuid.UUID]:
+    """Which of these entries still hold the words they held when they were read. They are held that way until the
+    transaction ends, so nothing is stored for words that move to another entry meanwhile."""
+    cur = await conn.execute(
+        "select e.id from unnest(%s::uuid[], %s::uuid[], %s::int[], %s::int[]) as r(id, page_id, first_n, last_n)"
+        " join app.record_entries e on e.id = r.id and e.page_id = r.page_id and e.first_n = r.first_n"
+        " and e.last_n = r.last_n order by e.page_id, e.first_n for share of e",
+        ([r.entry_id for r in rows], [r.page_id for r in rows], [r.first_n for r in rows], [r.last_n for r in rows]),
+    )
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> EntryBands:

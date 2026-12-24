@@ -12,11 +12,9 @@ from psycopg import AsyncConnection
 
 from app.core.contracts.focus import RouteRun, RouteStatus
 from app.features.pipeline import focus_raises_repo
-from app.features.pipeline.focus import POSSIBLE, Scored
+from app.features.pipeline.focus import ONE_RAISE, POSSIBLE, Scored
 from app.features.pipeline.focus_read import Read, raised
 from app.features.pipeline.focus_repo import EntryRow
-
-ONE_RAISE = 0.5  # the score of an entry one search raised (`focus.score_entry`)
 
 # The entries this search is for: sorted, readable, outside the must-read core and raised by no other search.
 _ASKED_ABOUT = (
@@ -91,7 +89,7 @@ async def store_batch(
     ]
     for model_id in sorted({model for _, model, _ in links}):
         by_model = {entry_id: found for entry_id, model, found in links if model == model_id}
-        await focus_raises_repo.replace_raises(
+        await focus_raises_repo.add_raises(
             conn,
             case_id,
             focus_version_id,

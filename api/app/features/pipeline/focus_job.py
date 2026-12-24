@@ -14,9 +14,15 @@ embedder answers and the stored page vectors come from the same model. When neit
 Each search (route) leaves a run record beside the scores (decision 0048): `ran`, `partial` (some entries could not be
 looked at), `failed` (none could) or `off` (not in the version's routes, or nothing to look for), with the counts, so a
 meaning search that did not answer is stated and not only logged. A route the version froze and that is still `off` had
-nothing to look for: the codes or the rules search when the pack lists none for the case's topics. What a route raised
-replaces that route's earlier raises for the entries it looked at and nothing else: a failed run removes nothing and
-lowers no entry.
+nothing to look for: the codes or the rules search when the pack lists none for the case's topics.
+
+Sorting a version again only ever adds to it, because the pack loader holds today's packs and not the ones the version
+froze: no raise is removed, no pile is lowered (`focus.never_lower`), no entry leaves the must-read core, and a search
+today's packs no longer describe keeps its earlier record. Each run stores the packs it was sorted under, so
+`RouteRun.rules_changed` says when they are not the frozen ones. What is taken away is evidence that is no longer
+there. A page read since leaves the `unreadable` pile while the packs are the frozen ones; and when a card is split,
+the database removes the raises whose words left the entry (migration 0157), and the entry and its pieces are searched
+again. An entry that changed while the job ran is left for the sort queued after it.
 
 The AI read is a job of its own (`focus_read_job.py`), because it asks only about what no search here raised. When the
 version froze `ai_read`, this job writes that search's run record from what is stored: the entries still to ask about
@@ -24,9 +30,10 @@ are not covered, so a read job that dies leaves a search that says `failed` or `
 queues the read job in the same transaction when the flag is on and an entry is still to be asked about; with the flag
 off it records `off`. What the AI read raised in an earlier sort of the version stays raised.
 
-Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus) and by `queue_scoring` when a
-bundle finishes, or entries are split, and the case already has a confirmed focus. One job waits per case: queueing
-again while one is still waiting returns it. Rerunning is safe: rows are updated in place.
+Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus), by `queue_scoring` when a bundle
+finishes and by `queue_scoring_with` when a card is split; the last two only if the case already has a confirmed focus.
+One job waits per case: queueing again while one is still waiting returns it. Rerunning is safe: rows are updated in
+place.
 
 The scores are written in one transaction at the end, and only if the version scored is still the newest. A run that
 fails part way therefore leaves no half-finished piles, and the embedder is asked with no transaction open.
@@ -37,7 +44,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Collection
-from dataclasses import replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -57,6 +64,7 @@ from app.core.contracts.focus import (
     on_for_case,
     queue_focus_reading,
     queue_focus_scoring,
+    route_runs,
     version_settings,
 )
 from app.core.jobs import JobContext
@@ -78,7 +86,7 @@ from app.features.pipeline.wiring import PipelineServices, current, registry
 
 log = logging.getLogger(__name__)
 
-__all__ = ["SCORE_FOCUS", "enqueue_focus_scoring", "queue_scoring", "score_focus"]
+__all__ = ["SCORE_FOCUS", "enqueue_focus_scoring", "queue_scoring", "queue_scoring_with", "score_focus"]
 
 PAGES_PER_TRANSACTION = 20
 
@@ -95,14 +103,19 @@ async def enqueue_focus_scoring(
     return await queue_focus_scoring(conn, case_id, registry())
 
 
+async def queue_scoring_with(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """Queues scoring in the caller's transaction, if focused review is on for the case and it has a confirmed focus.
+    Used where entries are split, so that the split and the sort it calls for are stored together or not at all."""
+    if await on_for_case(conn, case_id) and await current_focus_version(conn, case_id) is not None:
+        await queue_focus_scoring(conn, case_id, registry())
+
+
 async def queue_scoring(ctx: JobContext) -> None:
     """Called when a bundle finishes: queues scoring if focused review is on for the case and it has a confirmed
     focus. A failure here never fails the bundle; only the case id and the kind of error are logged."""
     try:
         async with ctx.transaction() as conn:
-            if not await on_for_case(conn, ctx.case_id) or await current_focus_version(conn, ctx.case_id) is None:
-                return
-            await queue_focus_scoring(conn, ctx.case_id, registry())
+            await queue_scoring_with(conn, ctx.case_id)
     except Exception as exc:
         log.warning("could not queue focus scoring for case %s: %s", ctx.case_id, type(exc).__name__)
 
@@ -175,48 +188,48 @@ async def score_focus(ctx: JobContext) -> None:
         each.report_errors(ctx.case_id)
     everything = {row.entry_id for row in entries}
     with_vector = {row.entry_id for row in entries if row.page_id in similarity}
-    runs = [
-        _run("words", scored, everything, with_words if by_words else None, words_started),
-        *(_run(s.route, scored, everything, s.covered, s.started_at) for s in searches if s.route in routes),
+    done = datetime.now(UTC)
+    looks = [
+        _Look("words", with_words if by_words else None, words_started, done),
+        *(_Look(s.route, s.covered, s.started_at, done, s.model_id) for s in searches if s.route in routes),
     ]
     if not by_entry:
-        runs.append(
-            _run("meaning", scored, everything, with_vector if queries else None, meaning_started, words_started)
-        )
+        embedded_by = services.embedder.model
+        looks.append(_Look("meaning", with_vector if queries else None, meaning_started, words_started, embedded_by))
     async with ctx.transaction() as conn:
         latest = await current_focus_version(conn, ctx.case_id)
         if latest is not None and latest.id == version.id:  # else a newer version has its own job
-            looked = [each.covered for each in searches if each.covered is not None] + (
-                [with_vector] if queries else []
-            )
-            left_out = {i for i in everything if any(i not in each for each in looked)}
-            left_out |= await focus_raises_repo.raised_by(conn, version.id, "ai_read")
-            if left_out:
-                before = await focus_repo.possible_scores(conn, version.id, left_out)
-                scored = [_kept(each, before) for each in scored]
-            await focus_repo.store_scores(conn, ctx.case_id, version.id, scored)
-            if by_words:
-                await focus_raises_repo.replace_raises(conn, ctx.case_id, version.id, "words", scored, with_words)
-            for each in searches:
-                if each.covered:
-                    await focus_raises_repo.replace_raises(
-                        conn,
-                        ctx.case_id,
-                        version.id,
-                        each.route,
-                        scored,
-                        each.covered,
-                        model_id=each.model_id,
-                    )
-            if queries:
-                await focus_raises_repo.replace_raises(
-                    conn, ctx.case_id, version.id, "meaning", scored, with_vector, model_id=services.embedder.model
+            unmoved = await focus_repo.unmoved(conn, entries)
+            scored = [each for each in scored if each.entry_id in unmoved]
+            for look in looks:
+                await focus_raises_repo.add_raises(
+                    conn, ctx.case_id, version.id, look.route, scored, look.covered or (), model_id=look.model_id
                 )
+            raised = await focus_raises_repo.raised_entries(conn, version.id)
+            before = await focus_repo.stored_scores(conn, version.id)
+            in_any = set[uuid.UUID]().union(*raised.values())
+            scored = [
+                focus.never_lower(
+                    each,
+                    before.get(cast(uuid.UUID, each.entry_id)),
+                    raised=each.entry_id in in_any,
+                    raises_recorded=settings.rule_set > 1,
+                    same_rules=settings.pack_versions in (None, dict(pack.versions)),
+                )
+                for each in scored
+            ]
+            await focus_repo.store_scores(conn, ctx.case_id, version.id, scored)
+            earlier = {run.route: run for run in await route_runs(conn, ctx.case_id, version.version)}
+            runs = [
+                _run(look, everything, raised.get(look.route, set()), earlier.get(look.route), before) for look in looks
+            ]
+            if again := len(unmoved) < len(entries):  # an entry was split meanwhile: its pieces are still to be sorted
+                await queue_focus_scoring(conn, ctx.case_id, registry())
             if "ai_read" in routes:
                 asked_now = "ai_read" in await enabled_routes(conn, ctx.case_id)
                 run = await focus_read_repo.run_of(conn, ctx.case_id, version.id, words_started, asked=asked_now)
                 runs.append(run)
-                if asked_now and run.not_covered:
+                if asked_now and run.not_covered and not again:
                     await queue_focus_reading(conn, ctx.case_id, registry())
             await focus_raises_repo.store_runs(
                 conn, ctx.case_id, version.id, runs, pack_versions=pack.versions, rule_set=settings.rule_set
@@ -265,38 +278,46 @@ async def _meaning(
     return RankedSearch("meaning", found, vectors, started_at=started_at, model_id=model)
 
 
+@dataclass(frozen=True)
+class _Look:
+    """How far one search got. `covered`: the entries it could look at; None when it was off."""
+
+    route: RouteKey
+    covered: Collection[uuid.UUID] | None
+    started_at: datetime
+    finished_at: datetime
+    model_id: str | None = None
+
+
 def _run(
-    route: RouteKey,
-    scored: list[focus.Scored],
+    look: _Look,
     everything: Collection[uuid.UUID],
-    covered: Collection[uuid.UUID] | None,
-    started_at: datetime,
-    finished_at: datetime | None = None,
+    raised: Collection[uuid.UUID],
+    earlier: RouteRun | None,
+    before: Collection[uuid.UUID],
 ) -> RouteRun:
-    """The record of one route. `covered`: the entries it could look at; None when it was off. A bundle with no
-    entries leaves nothing out, so the route ran."""
-    finished_at = finished_at or datetime.now(UTC)
-    if covered is None:
-        return RouteRun(route=route, status="off", started_at=started_at, finished_at=finished_at)
-    missed = len(everything) - len(covered)
-    status: RouteStatus = "ran" if not missed else "partial" if covered else "failed"
+    """The record of one route, counted from the raises stored for the version. A bundle with no entries leaves nothing
+    out, so the route ran. A search that is off now but looked in an `earlier` sort of the version (today's packs no
+    longer describe it) keeps that answer: the entries sorted `before` were looked at, any added since were not."""
+    if look.covered is None and (earlier is None or earlier.status == "off"):
+        return RouteRun(route=look.route, status="off", started_at=look.started_at, finished_at=look.finished_at)
+    if look.covered is None:
+        assert earlier is not None
+        considered = min(earlier.considered, len(set(before).intersection(everything)))
+        found = min(considered, len(set(raised).intersection(everything)))
+    else:
+        considered, found = len(look.covered), len(set(raised).intersection(look.covered))
+    missed = len(everything) - considered
+    status: RouteStatus = "ran" if not missed else "partial" if considered else "failed"
     return RouteRun(
-        route=route,
+        route=look.route,
         status=status,
-        considered=len(covered),
-        raised=sum(1 for each in scored if any(found.route == route for found in each.raises)),
+        considered=considered,
+        raised=found,
         not_covered=missed,
-        started_at=started_at,
-        finished_at=finished_at,
+        started_at=look.started_at,
+        finished_at=look.finished_at,
     )
-
-
-def _kept(scored: focus.Scored, before: dict[uuid.UUID, float]) -> focus.Scored:
-    """An entry an earlier sort of the same version made `possible` stays so when one of this sort's searches could not
-    look at it: a search that failed never lowers an entry."""
-    if scored.band != focus.NONE or scored.entry_id not in before:
-        return scored
-    return replace(scored, band=focus.POSSIBLE, score=before[cast(uuid.UUID, scored.entry_id)])
 
 
 def _entry(

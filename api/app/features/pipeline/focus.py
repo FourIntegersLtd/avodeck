@@ -30,14 +30,15 @@ from __future__ import annotations
 
 import math
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
 
-from app.core.contracts.focus import AcceptedTerm, CoreReason, FocusPeriod, MentionLabel, RouteKey
+from app.core.contracts.focus import BANDS, AcceptedTerm, CoreReason, FocusPeriod, MentionLabel, RouteKey
 from app.features.pipeline.focus_words import Place, Search, Text, Word, normalise, phrase_of, within_one_edit
 
 __all__ = [
+    "BANDS",
     "Entry",
     "EntryFact",
     "Hit",
@@ -45,7 +46,9 @@ __all__ = [
     "Rules",
     "Scored",
     "Search",
+    "Stored",
     "Word",
+    "never_lower",
     "normalise",
     "score_entry",
     "within_one_edit",
@@ -55,7 +58,8 @@ SIMILARITY_POSSIBLE = 0.60  # a page this close to an issue is `possible`
 SIMILARITY_WITH_KIND = 0.45  # ... when a fact of one of the topic's kinds was read on the entry
 
 MATCH, POSSIBLE, ALWAYS, UNREADABLE, NONE = "match", "possible", "always", "unreadable", "none"
-BANDS = (MATCH, POSSIBLE, ALWAYS, UNREADABLE, NONE)
+HIGHER = (NONE, POSSIBLE, ALWAYS, MATCH, UNREADABLE)  # the piles as `score_entry` picks them, lowest first
+ONE_RAISE = 0.5  # the score of an entry one search raised
 ENTRY_KIND, SOURCE_TYPE, INDEX_WINDOW = "entry_kind", "source_type", "index_window"  # why an entry is `always`
 PAGE_MEANING = "page_meaning"  # the reason key of the whole-page meaning search
 
@@ -141,6 +145,17 @@ class Scored:
     @property
     def core(self) -> bool:
         return self.core_reason is not None
+
+
+@dataclass(frozen=True)
+class Stored:
+    """What the last sort of the same version made of an entry. `matched` holds only places still in the entry: the
+    database takes out those whose words moved to another one."""
+
+    band: str
+    score: float
+    matched: tuple[Hit, ...]
+    core_reason: CoreReason | None = None
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -282,3 +297,32 @@ def score_entry(
     if raised:
         return result(POSSIBLE, 1.0 - 0.5 ** len(raised))
     return result(NONE, 0.0)
+
+
+def never_lower(
+    now: Scored, before: Stored | None, *, raised: bool, raises_recorded: bool, same_rules: bool = False
+) -> Scored:
+    """The entry as a second sort of the same version may store it: the higher pile and score of the two, the places
+    of both, and the core it was already in. A stored pile is given up only when its evidence left the entry: a
+    `match` with no place in it any more, a `possible` that no search raises, or an `unreadable` page that can be
+    read now. `raised`: some search's raise is stored for the entry. `raises_recorded` is False for a version from
+    before raises were, whose `possible` stands by itself. `same_rules`: today's packs are the frozen ones, so an
+    entry no longer `unreadable` has a page that was read since."""
+    floor, score, matched, core_reason = NONE, 0.0, now.matched, now.core_reason
+    if before is not None:
+        known = {hit.term_id for hit in before.matched}
+        matched = before.matched + tuple(hit for hit in now.matched if hit.term_id not in known)
+        core_reason = before.core_reason or now.core_reason
+        holds = {
+            MATCH: bool(before.matched),
+            POSSIBLE: raised or not raises_recorded,
+            UNREADABLE: now.band == UNREADABLE or not same_rules,
+        }
+        if holds.get(before.band, True):
+            floor, score = before.band, before.score
+        elif before.core_reason in ("kind", "source"):  # what the pack always showed when it was sorted
+            floor = ALWAYS
+    band, score = max(floor, now.band, key=HIGHER.index), max(score, now.score)
+    if band == NONE and raised:
+        band, score = POSSIBLE, ONE_RAISE
+    return replace(now, band=band, score=score, matched=matched, core_reason=core_reason)
