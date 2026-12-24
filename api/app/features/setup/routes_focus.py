@@ -356,7 +356,8 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
 def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin,
     or how they were chosen, has none on its words; that alone is no difference (the expert changed nothing).
-    Nor is a pack that has moved on since: `old` keeps the pack versions it froze (decision 0048)."""
+    Nor is a pack that has moved on since: the expert changed nothing, though a confirm then is a new version all the
+    same (`_packs_moved_on`)."""
     if len(old["terms"]) != len(new["terms"]):
         return False
     terms = [
@@ -365,6 +366,13 @@ def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     ]
     ours, theirs = {**old, "pack_versions": None}, {**new, "terms": terms, "pack_versions": None}
     return ours == theirs
+
+
+def _packs_moved_on(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether `old` was confirmed under other packs than `new`. They decide what is always read in full, so the group
+    `old` was sorted into may not be the one the expert was just shown a count of (FR-17). A version from before pack
+    versions were kept says nothing about it."""
+    return old.get("pack_versions") is not None and old["pack_versions"] != new["pack_versions"]
 
 
 async def _index_date(conn: DbConn, case_id: uuid.UUID) -> date | None:
@@ -868,7 +876,7 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
         raise ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
     last = await _last_version(conn, case_id)
     issues, terms = snapshot["issues"], snapshot["terms"]
-    if last is not None and _same(last["snapshot"], snapshot):
+    if last is not None and _same(last["snapshot"], snapshot) and not _packs_moved_on(last["snapshot"], snapshot):
         # nothing new to record, but scoring that failed or never started is tried again (one waiting job at most)
         retry = await scoring_status(conn, case_id) in ("failed", "idle")
         queued = retry and await queue_focus_scoring(conn, case_id) is not None
