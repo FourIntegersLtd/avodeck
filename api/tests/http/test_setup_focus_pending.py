@@ -64,8 +64,7 @@ async def test_nothing_is_confirmed_yet_so_the_changes_are_pending(
 async def test_right_after_confirming_nothing_is_pending_even_for_an_issue_the_pack_covers(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
-    """The server's comparison builds what a confirm would record, including the pack's words for a letter issue
-    that has none stored yet, so it agrees with the confirm that follows."""
+    """The words the pack offers for a letter issue are not ticked, so they are no change waiting to be confirmed."""
     arrange(admin, world)
     add_focus_issue(admin, world["case"], number=4, text=WORDING)  # a letter issue; its pack words are not stored yet
     client = await client_for(world["expert"])
