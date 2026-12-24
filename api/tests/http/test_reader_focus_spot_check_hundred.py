@@ -96,14 +96,21 @@ def big(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
 @pytest.fixture
 def applied() -> Iterator[list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]]]:
     """A stand-in for setup's entry point; it records each call it was given."""
-    seen: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]] = []
+    given: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]] = []
 
-    async def add(conn: psycopg.AsyncConnection, case_id: uuid.UUID, person: uuid.UUID, terms: tuple[str, ...]) -> int:
-        seen.append((case_id, person, tuple(terms)))
+    async def add(
+        conn: psycopg.AsyncConnection,
+        case_id: uuid.UUID,
+        person: uuid.UUID,
+        terms: tuple[str, ...],
+        *,
+        seen: str | None = None,
+    ) -> int:
+        given.append((case_id, person, tuple(terms)))
         return 2
 
     with focus_words.add_focus_word_entry.override(add):
-        yield seen
+        yield given
 
 
 def url(w: dict[str, Any], tail: str = "") -> str:

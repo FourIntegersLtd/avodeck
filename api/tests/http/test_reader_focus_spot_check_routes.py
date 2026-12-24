@@ -50,14 +50,21 @@ def app(api_db: Database, auth_env: dict[str, str]) -> FastAPI:
 @pytest.fixture
 def added() -> Iterator[list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]]]:
     """A stand-in for the setup slice's add-a-word entry point; it records what it was asked."""
-    seen: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]] = []
+    given: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]] = []
 
-    async def add(conn: psycopg.AsyncConnection, case_id: uuid.UUID, person: uuid.UUID, terms: tuple[str, ...]) -> int:
-        seen.append((case_id, person, terms))
+    async def add(
+        conn: psycopg.AsyncConnection,
+        case_id: uuid.UUID,
+        person: uuid.UUID,
+        terms: tuple[str, ...],
+        *,
+        seen: str | None = None,
+    ) -> int:
+        given.append((case_id, person, terms))
         return 2
 
     with focus_words.add_focus_word_entry.override(add):
-        yield seen
+        yield given
 
 
 @pytest.fixture

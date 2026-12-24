@@ -18,7 +18,8 @@ import pytest
 
 from app.core.errors import ApiError
 from app.features.reader import focus_words
-from tests.http.test_reader_focus_spot_check_hundred import answer_all, app, big, shrink_to, url  # noqa: F401
+from tests.http.test_reader_focus_spot_check_hundred import answer_all, big, shrink_to, url  # noqa: F401
+from tests.http.test_reader_focus_spot_check_routes import app  # noqa: F401
 
 pytestmark = pytest.mark.anyio
 
