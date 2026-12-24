@@ -31,9 +31,9 @@ queues the read job in the same transaction when the flag is on and an entry is 
 off it records `off`. What the AI read raised in an earlier sort of the version stays raised.
 
 Queued by `enqueue_focus_scoring` (slice C calls it when the expert confirms a focus), by `queue_scoring` when a bundle
-finishes and by `queue_scoring_with` when a card is split; the last two only if the case already has a confirmed focus.
-One job waits per case: queueing again while one is still waiting returns it. Rerunning is safe: rows are updated in
-place.
+finishes and by `queue_scoring_with` when a card is split or an entry is dated again; the last two only if the case
+already has a confirmed focus. One job waits per case: queueing again while one is still waiting returns it. Rerunning
+is safe: rows are updated in place.
 
 The scores are written in one transaction at the end, and only if the version scored is still the newest. A run that
 fails part way therefore leaves no half-finished piles, and the embedder is asked with no transaction open.
@@ -104,8 +104,9 @@ async def enqueue_focus_scoring(
 
 
 async def queue_scoring_with(conn: AsyncConnection, case_id: uuid.UUID) -> None:
-    """Queues scoring in the caller's transaction, if focused review is on for the case and it has a confirmed focus.
-    Used where entries are split, so that the split and the sort it calls for are stored together or not at all."""
+    """Queues scoring in the caller's transaction, if focused review is on for the case and it has a confirmed focus. Used
+    where entries are split or dated again, so that the change and the sort it calls for are stored together or not
+    at all."""
     if await on_for_case(conn, case_id) and await current_focus_version(conn, case_id) is not None:
         await queue_focus_scoring(conn, case_id, registry())
 
