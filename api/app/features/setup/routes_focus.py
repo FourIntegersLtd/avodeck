@@ -15,6 +15,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import date, datetime
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -48,7 +49,7 @@ from app.core.contracts.record_entries import entries_status
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
-from app.core.packs import MergedPack
+from app.core.packs import MergedPack, default_library
 from app.features.setup import ai_tasks, focus, services
 from app.features.setup.common import not_found
 from app.features.setup.router import router
@@ -320,17 +321,28 @@ async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID |
     ]
 
 
-def _fingerprint(issues: list[FocusIssueOut], period: FocusPeriodOut | None, index_date: date | None) -> str:
+async def _shown(
+    conn: DbConn, case_id: uuid.UUID, pack: MergedPack
+) -> tuple[list[FocusIssueOut], FocusPeriodOut | None, date | None]:
+    """What the screen shows and a confirm attests to; `_fingerprint` is taken of it."""
+    return await _issues(conn, case_id, pack), await _period(conn, case_id), await _index_date(conn, case_id)
+
+
+def _fingerprint(
+    issues: list[FocusIssueOut], period: FocusPeriodOut | None, index_date: date | None, adding: Iterable[str] = ()
+) -> str:
     """One value for everything on the screen that a confirm attests to: each issue with its wording, whether it is
     taken out, and its words with their ticks; the period and the date of the event. What only the store knows (a
-    version number, whether an offered word is stored yet) is left out."""
+    version number, whether an offered word is stored yet, the capitals a word was typed in) is left out. With `adding`
+    (words in lower case) it is what the same screen gives once those are ticked on every issue not taken out."""
+    more = dict.fromkeys(adding, True)
     shown = {
         "issues": [
             [
                 str(i.id),
                 i.status == "removed",
                 i.confirmed_text or i.text_verbatim,
-                sorted((t.term, t.ticked) for t in i.terms),
+                sorted(({t.term.lower(): t.ticked for t in i.terms} | ({} if i.status == "removed" else more)).items()),
             ]
             for i in issues
         ],
@@ -597,8 +609,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         conn, case_id
     )
     snapshot = await _snapshot(conn, case_id, pack)
-    issues, period = await _issues(conn, case_id, pack), await _period(conn, case_id)
-    index_date = await _index_date(conn, case_id)
+    issues, period, index_date = await _shown(conn, case_id, pack)
     before = last["snapshot"] if last else None
     recorded = before is not None or bool(snapshot["issues"])  # else a confirm would have nothing to record
     unchanged = before is not None and _same_from_expert(before, snapshot)  # by the expert
@@ -885,11 +896,12 @@ async def _unticked_words_seen(conn: DbConn, case_id: uuid.UUID) -> None:
 
 
 async def _refuse_unseen(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str) -> None:
-    now = _fingerprint(
-        await _issues(conn, case_id, pack), await _period(conn, case_id), await _index_date(conn, case_id)
-    )
-    if seen != now:
-        raise ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
+    if seen != _fingerprint(*await _shown(conn, case_id, pack)):
+        raise _changed_since()
+
+
+def _changed_since() -> ApiError:
+    return ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
 
 
 async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
@@ -922,7 +934,7 @@ async def _must_read(conn: DbConn, case_id: uuid.UUID, version: int) -> int | No
     return counted.total if counted else None
 
 
-async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str | None = None) -> FocusConfirmedOut:
+async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str) -> FocusConfirmedOut:
     await _take_turns(conn, case_id)
     last, period = await _last_version(conn, case_id), await _period(conn, case_id)
     if (last is None or period is None) and not await _in_play(conn, case_id):
@@ -934,8 +946,7 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
     )
     snapshot = await _snapshot(conn, case_id, pack)
     # Looked at after the snapshot: a change another request saves in between is caught here as well.
-    if seen is not None:
-        await _refuse_unseen(conn, case_id, pack, seen)
+    await _refuse_unseen(conn, case_id, pack, seen)
     issues, terms = snapshot["issues"], snapshot["terms"]
     if last is not None and _same(last["snapshot"], snapshot) and not _packs_moved_on(last["snapshot"], snapshot):
         # nothing new to record, but scoring that failed or never started is tried again (one waiting job at most)
@@ -966,7 +977,7 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
 
 
 async def add_focus_words(
-    conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...], *, seen: str | None = None
+    conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...], *, seen: str
 ) -> int:
     """Add the words collected in a spot check to every issue not removed, as the expert's own ticked words, and
     confirm once: one new version and one sort however many words. Returns the version now in force (the last one when
@@ -977,12 +988,15 @@ async def add_focus_words(
     database checks it again and records `person_id`, the person of the request, on the version.
 
     `seen` is the `fingerprint` of the `GET /focus` the expert was shown before adding the words: 409 `focus_changed`
-    when it is no longer that, and the words we unticked count as looked at once it is confirmed. Without it nothing
-    is checked and they stay counted."""
+    when it is no longer that, and the words we unticked count as looked at once it is confirmed. It is compared before
+    the words go in, and the confirm is then held to the same with only these words more, because other tabs and the
+    letter job do not wait for it."""
     await _take_turns(conn, case_id)
-    pack = services.current().packs.combine(*await _case_packs(conn, case_id))
-    if seen is not None:  # before the words go in: they are not part of what was shown
-        await _refuse_unseen(conn, case_id, pack, seen)
+    # the packs `GET /focus` reads (`create_app` gives the app this same library), not those the jobs were given
+    pack = default_library().combine(*await _case_packs(conn, case_id))
+    shown = await _shown(conn, case_id, pack)
+    if seen != _fingerprint(*shown):
+        raise _changed_since()
     if not await _in_play(conn, case_id):  # nothing to hold the words: a confirm would drop them
         raise _no_issues()
     words: dict[str, str] = {}
@@ -1001,7 +1015,6 @@ async def add_focus_words(
         )
         for (term_id,) in await cur.fetchall():
             await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
-    done = await _confirm(conn, case_id, pack)
-    if seen is not None:
-        await _unticked_words_seen(conn, case_id)
+    done = await _confirm(conn, case_id, pack, seen=_fingerprint(*shown, adding=words))
+    await _unticked_words_seen(conn, case_id)
     return done.version
