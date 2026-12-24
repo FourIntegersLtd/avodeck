@@ -9,6 +9,8 @@ decision 0048), so that how many entries each search looked at is right after it
   so a decision and a Confirm at the same moment never wait for each other.
 - A clearer copy that is cut into pages later queues the sort in the step that replaces the page, so a job that fails
   after it leaves no page set aside without one.
+- A document cannot be removed from a case: the route answers 404, so a page that was replaced by one of its pages
+  stays replaced and nothing has to be sorted again.
 - A case with focused review off, or with no confirmed focus, queues nothing.
 Pages and words are made up.
 """
@@ -177,6 +179,28 @@ async def test_a_clearer_copy_in_a_page_s_place_queues_a_sort(h: Any, seed: Seed
     sent = await h.client.post(page_path(h, old, "replace"), json={"document_id": str(clearer)})
     assert sent.json()["new_page_no"] == 4
     assert waiting(h) == 1
+
+
+async def test_a_document_whose_page_took_another_s_place_cannot_be_removed(h: Any, seed: Seed) -> None:
+    """Removing it would bring the replaced page back (the link is emptied, migration 0038) with no sort waiting.
+    If this fails because documents can be removed, `delete_document` must queue the sort after its audit row."""
+    _, _, old = await three_pages(h, seed)
+    clearer = seed.document(h.case_id)
+    new = seed.page(h.case_id, clearer, 4)
+    freeze(h.admin, h, "words")
+    sent = await h.client.post(page_path(h, old, "replace"), json={"document_id": str(clearer)})
+    assert sent.status_code == 200, sent.status_code
+    await run(h)
+    path = f"/v1/cases/{h.case_id}/documents/{clearer}"
+    known = await h.client.patch(path, json={"obtained_how": "zz"})
+    assert known.status_code == 200, "control: the named expert reaches the document at this address"
+    assert (await h.client.delete(path)).status_code == 404
+    left = h.admin.execute(
+        "select (select count(*) from app.documents where id = %s), superseded_by_page_id from app.pages where id = %s",
+        (clearer, old),
+    ).fetchone()
+    assert left == (1, new)
+    assert waiting(h) == 0
 
 
 async def test_several_decisions_wait_for_one_sort(h: Any, seed: Seed) -> None:

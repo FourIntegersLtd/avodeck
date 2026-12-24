@@ -530,6 +530,8 @@ async def delete_document(
     request: Request,
     conn: DbConn,
 ) -> None:
+    # Always 404 today: `app_api` has no DELETE policy on `app.documents`. Whoever adds one must queue the sort after
+    # the audit row (`focus_job.queue_scoring_with`) when a page of another document was replaced by one of this one.
     if await repo.document(conn, case_id, document_id) is None:
         raise _not_found()
     storage_path, page_ids = await repo.document_storage_paths(conn, case_id, document_id)
