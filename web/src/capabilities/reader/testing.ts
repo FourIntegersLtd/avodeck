@@ -4,9 +4,28 @@ import { setSaveKeys } from "./viewer";
 import { screen } from "@testing-library/react";
 import { vi } from "vitest";
 import type { UserEvent } from "@testing-library/user-event";
+import { forgetPages } from "../../foundation/lib/pageImageCache";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, HttpResponse, json, server, signedIn } from "../../test/api";
 import { CASE_ID, fact, JPEG, pageDetail, pageId, pageWords, queuePage, theCase, type PageWord } from "./testData";
+
+/** What a page's picture needs and jsdom lacks. Called before each test that opens a page. */
+export function stubPagePictures() {
+  forgetPages(); // a picture kept by an earlier test would hide the request this one asserts on
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:page"), revokeObjectURL: vi.fn() }));
+  Element.prototype.scrollIntoView = vi.fn();
+}
 
 export interface ReaderApi {
   sets: { page: number; facts: { id: string; version: number }[] }[];

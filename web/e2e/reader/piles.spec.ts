@@ -42,6 +42,9 @@ for (const { name, pack } of PACKS) {
         await expect(page.getByRole("heading", { name: "Read these in full" })).toBeVisible();
         await expect(page.getByText("3 of 12 read")).toBeVisible();
         await expect(page.getByText("Search by meaning: This search ran on part of the records")).toBeVisible();
+        const colour = (text: string) => page.getByText(text, { exact: true }).first().evaluate((el) => getComputedStyle(el).color);
+        expect(await colour("Not read yet")).toBe("rgb(79, 89, 83)"); // slate, never the green of what is done
+        expect(await colour("You've read this")).toBe("rgb(30, 107, 78)");
         if (pile === "none") {
           await expect(page.getByText("100 of 100 answered")).toBeVisible();
           await expect(page.getByRole("button", { name: "Use these words and sort again" })).toBeVisible();

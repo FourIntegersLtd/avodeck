@@ -1,27 +1,13 @@
 // The words named beside a page are each named once, though the expert may have the same word under two issues (FR-22).
 import { screen } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
-import { forgetPages } from "../../foundation/lib/pageImageCache";
+import { beforeEach, expect, test } from "vitest";
 import { launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { CASE_ID } from "./testData";
-import { mockReader } from "./testing";
+import { mockReader, stubPagePictures } from "./testing";
 import "./index";
 
-class FakeObserver {
-  observe() {}
-  disconnect() {}
-  unobserve() {}
-  takeRecords() {
-    return [];
-  }
-}
-beforeEach(() => {
-  forgetPages();
-  vi.stubGlobal("IntersectionObserver", FakeObserver);
-  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:page"), revokeObjectURL: vi.fn() }));
-  Element.prototype.scrollIntoView = vi.fn();
-});
+beforeEach(stubPagePictures);
 
 test("a word kept under two issues is named once, and another word is still named", async () => {
   const id = (n: number) => `${n}1111111-1111-4111-8111-111111111111`;

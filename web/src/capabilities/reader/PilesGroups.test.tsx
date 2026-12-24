@@ -1,8 +1,6 @@
 // Screen 9c: how many entries there are, each counted once (audit row FR-12); a group is named by what was done, not by
 // what is worth reading (FR-13); read and not read look different (FR-20).
 import { screen, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { expect, test } from "vitest";
 import { renderAt } from "../../test/render";
 import { mockOrder, orderEntry } from "./readingOrderMock";
@@ -34,14 +32,9 @@ test("no group is named as worth reading: the pack's own list is named by what w
   expect(screen.queryByText(/worth reading/i)).toBeNull();
 });
 
-test("an entry not read yet does not have the colour of one that is read", async () => {
+test("an entry not read yet is marked apart from one that is read (its colour is checked in a real browser)", async () => {
   mockOrder([orderEntry(13), orderEntry(14, { read: true, locked: false })]);
   renderAt(PATH);
-  const css = readFileSync(join(__dirname, "reader.css"), "utf8");
-  const colour = (el: HTMLElement) =>
-    [...el.classList].flatMap((c) => [...css.matchAll(new RegExp(`\\.${c} \\{[^}]*?[ ;]color: ([^;]+);`, "g"))].map((m) => m[1])).pop();
-  const read = colour(await screen.findByText("You've read this"));
-  const unread = colour(screen.getByText("Not read yet"));
-  expect(read).toBe("var(--green)");
-  expect(unread).toBe("var(--slate)");
+  expect(await screen.findByText("Not read yet")).toHaveClass("rd-pile-entry__read--not");
+  expect(screen.getByText("You've read this")).not.toHaveClass("rd-pile-entry__read--not");
 });
