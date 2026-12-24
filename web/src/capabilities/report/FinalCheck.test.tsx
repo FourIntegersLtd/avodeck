@@ -377,6 +377,13 @@ describe("the focused review's checks (decision 0048)", () => {
     expect(M["report.check.explain.core_read_in_full.sort_again_needed"]).toContain("the dates you will read in full");
   });
 
+  test("words unticked for the expert are said in plain words, with what to do (R9-04)", () => {
+    expect(M["report.check.name.words_confirmed"]).toBe("You have confirmed the words we use to sort your records");
+    expect(M["report.check.explain.words_confirmed"]).toBe(
+      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them.",
+    );
+  });
+
   test.each<PackRun>(["launch", "fixture"])("must-read entries show how many were read and a link to every page still to read (%s)", async (run) => {
     const fixes = pages(12, 3);
     serve(run, { check: failing({ key: "core_read_in_full", count: 3, checked: 1204, total: 1208, unit: "entry", fix: fixes[0], fixes }) });
@@ -414,6 +421,7 @@ describe("the focused review's checks (decision 0048)", () => {
   });
 
   test.each([
+    ["words_confirmed", null, { screen: "issues", item: "confirm" }, "/issues"],
     ["core_read_in_full", "pages_unlisted", { screen: "S09", item: "7" }, "/read/7"],
     ["core_read_in_full", "sorting", { screen: "S07", item: "processing" }, "/preparing"],
     ["core_read_in_full", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
