@@ -436,7 +436,8 @@ AI_STATEMENT = (
     "It sorted the records using the issues and words above. It wrote none of my opinion. "
     "I checked every fact I cite against the page."
 )
-AI_TERMS = "Some of the words above were suggested by Avodeck. I accepted each one."
+AI_TERMS = "Some of the words above were suggested by Avodeck."
+PACK_TERMS = "Some of the words above came from a list kept in Avodeck."
 
 
 def focus_with_origins(
@@ -464,15 +465,17 @@ def focus_with_origins(
 @pytest.mark.parametrize(
     ("origins", "said"),
     [
-        ({"ferritin": "expert", "Hb": "ai"}, True),
-        ({"ferritin": "pack", "Hb": "expert"}, False),
-        ({"ferritin": None, "Hb": None}, False),
+        ({"ferritin": "expert", "Hb": "ai"}, [AI_TERMS]),
+        ({"ferritin": "pack", "Hb": "expert"}, [PACK_TERMS]),
+        ({"ferritin": "pack", "Hb": "ai"}, [PACK_TERMS, AI_TERMS]),
+        ({"ferritin": "expert"}, []),
+        ({"ferritin": None, "Hb": None}, []),
     ],
-    ids=["an_ai_word", "pack_and_expert_words", "older_version_no_origin"],
+    ids=["an_ai_word", "pack_and_expert_words", "pack_and_ai_words", "own_words", "older_version_no_origin"],
 )
-async def test_the_appendix_says_some_words_were_suggested_by_the_ai_only_when_one_was(
+async def test_the_appendix_says_where_the_words_came_from_and_never_that_the_expert_accepted_them(
     origins: dict[str, str | None],
-    said: bool,
+    said: list[str],
     client_for: ClientFor,
     seed: Seed,
     admin: psycopg.Connection,
@@ -488,8 +491,10 @@ async def test_the_appendix_says_some_words_were_suggested_by_the_ai_only_when_o
 
     text = await scope_text(client_for, world)
     at = text.index(AI_STATEMENT)
-    assert (text[at + 1 : at + 2] == [AI_TERMS]) is said
-    assert (AI_TERMS in text) is said
+    assert text[at + 1 : at + 1 + len(said)] == said
+    assert [line for line in text if line in (AI_TERMS, PACK_TERMS)] == said
+    # A stored word records where it came from, not that the expert ticked it (FR-03).
+    assert "accepted" not in " ".join(text)
 
 
 async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the_final_check(

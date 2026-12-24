@@ -17,6 +17,7 @@ import pytest
 from app.core.contracts.focus import ROUTES, FocusPeriod, RouteRun, VersionSpotCheck
 from app.core.packs import MergedPack, default_library
 from app.features.report.scope_facts import EntryOpened, ScopeFacts, fact_lines
+from app.features.report.words import _WORDS
 from tests.support.packs import BOTH, Combo
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -157,6 +158,15 @@ def test_every_earlier_check_is_stated_with_its_size_and_finds(pack: MergedPack,
     assert "(version 1)" in said and "5 entries" in said and "I marked 1 as relevant and 4 as not relevant" in said
     assert "(version 2)" in said and "I marked 3 of 8 entries: 2 as relevant and 1 as not relevant" in said
     assert "(version 3)" not in said  # the current one has its own line, above these
+
+
+def test_the_appendix_says_what_the_searches_did_and_never_judges_the_records(
+    pack: MergedPack, facts: ScopeFacts
+) -> None:
+    """FR-13: an entry is one "the searches did not pick up", never one that "did not match my issues"."""
+    assert "I looked at 5 entries the searches did not pick up. I marked 1 as relevant" in text(facts, pack)
+    ours = [said for key, said in _WORDS["en"].items() if key.startswith("scope_")]
+    assert ours and not [said for said in ours if re.search(r"\bmatch", said)]
 
 
 def test_what_a_sample_does_not_show(pack: MergedPack, facts: ScopeFacts) -> None:

@@ -573,7 +573,7 @@ async def test_entries_looked_at_that_are_no_longer_in_the_records_are_stated_an
     found = result(run, "spot_check_done")
     assert (found["checked"], found["total"], found["unit"]) == (live + gone, live + gone, "entry")
     assert (await scope_text(client_for, ready))[2] == (
-        f"I looked at {live + gone} entries from the records that did not match my issues. "
+        f"I looked at {live + gone} entries from the records the searches did not pick up. "
         f"I marked 0 as relevant and {live + gone} as not relevant. "
         f"No longer in the records: {gone} {'entry' if gone == 1 else 'entries'}."
     )
