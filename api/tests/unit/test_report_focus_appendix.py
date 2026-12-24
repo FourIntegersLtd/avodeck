@@ -87,7 +87,7 @@ def text(facts: ScopeFacts, pack: MergedPack) -> str:
 def test_the_core_its_dates_how_it_was_defined_and_how_much_was_read(pack: MergedPack, facts: ScopeFacts) -> None:
     said = text(facts, pack)
     assert "2019" in said and "2020" in said and "January" in said and "June" in said
-    assert "5 entries" in said and "I marked 4 of them as read" in said
+    assert "I was to read 5 entries in full whatever the searches found" in said and "I marked 4 of them as read" in said
     assert "2 dated in that period, 1 with no date, 1 of a kind that is always read, 1 from a source" in said
 
 
@@ -95,9 +95,9 @@ def test_the_core_its_dates_how_it_was_defined_and_how_much_was_read(pack: Merge
 def test_who_set_the_period_is_stated(source: str | None, pack: MergedPack, facts: ScopeFacts) -> None:
     period = None if source is None else FocusPeriod.model_validate({**dict(facts.period or ()), "source": source})
     said = text(replace(facts, period=period), pack)
-    assert ("I set the must-read period" in said) is (source == "expert")
+    assert ("I set the dates I would read in full: " in said) is (source == "expert")
     assert ("either side of the date of the event" in said) is (source == "index_date")
-    assert ("No must-read period was set" in said) is (source is None)
+    assert ("No dates to read in full were set." in said) is (source is None)
 
 
 def test_entries_opened_and_not_opened_by_type_and_by_year(pack: MergedPack, facts: ScopeFacts) -> None:
@@ -150,7 +150,12 @@ def test_entries_the_sort_did_not_reach_and_pages_with_no_entries_are_stated(
 def test_a_version_with_no_record_of_its_searches_says_so(pack: MergedPack, facts: ScopeFacts) -> None:
     said = text(replace(facts, runs=(), core=(), core_read=0), pack)
     assert "No record was kept of which searches ran" in said
-    assert "must-read" in said and "I marked 0 of them" not in said
+    assert "No list of entries to read in full was made" in said and "I marked 0 of them" not in said
+
+
+def test_no_sentence_of_the_report_uses_a_name_the_screens_do_not(pack: MergedPack) -> None:
+    """The screens say "The dates you will read in full" and "Must read in full" (glossary)."""
+    assert not [key for key, said in _WORDS["en"].items() if "must-read" in said.lower()]
 
 
 def test_every_earlier_check_is_stated_with_its_size_and_finds(pack: MergedPack, facts: ScopeFacts) -> None:

@@ -75,7 +75,7 @@ SAMPLE_LIMIT = (
 )
 # What decision 0048 adds before the AI statement, for a case with no entries and no period and the fixture's runs
 FACTS = [
-    "No must-read period was set. No entry was on the list I had to read whatever the searches found.",
+    "No dates to read in full were set. No entry was on the list I had to read in full whatever the searches found.",
     "The records hold 0 entries on the pages that were not set aside. I opened 0 and did not open 0. An entry counts as"
     " opened when its page was opened.",
     "Search for the words above: ran. It looked at 9 entries and put forward 4.",

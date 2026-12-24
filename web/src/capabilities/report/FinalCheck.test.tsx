@@ -371,6 +371,12 @@ describe("the focused review's checks (decision 0048)", () => {
   const failing = (over: Parameters<typeof checkResult>[0]) => finalCheck({ passed: false, results: [checkResult({ text: null, outcome: "failed", count: 1, ...over })] });
   const card = (key: string) => screen.findByRole("listitem", { name: M[`report.check.name.${key}`]! });
 
+  test("the entries that must be read are called what the reading screens call them", () => {
+    expect(M["report.check.name.core_read_in_full"]).toBe("You have read every entry you must read in full");
+    for (const key of ["", ".pages_unlisted"]) expect(M[`report.check.explain.core_read_in_full${key}`]).toMatch(/^There are entries you must read in full whatever your issues are\./);
+    expect(M["report.check.explain.core_read_in_full.sort_again_needed"]).toContain("the dates you will read in full");
+  });
+
   test.each<PackRun>(["launch", "fixture"])("must-read entries show how many were read and a link to every page still to read (%s)", async (run) => {
     const fixes = pages(12, 3);
     serve(run, { check: failing({ key: "core_read_in_full", count: 3, checked: 1204, total: 1208, unit: "entry", fix: fixes[0], fixes }) });
