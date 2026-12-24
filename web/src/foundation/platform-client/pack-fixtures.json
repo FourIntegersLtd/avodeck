@@ -361,6 +361,13 @@
           "zz_measurement_unanswered": "zz measurement unanswered",
           "zz_session_length_recorded": "zz no session length"
         },
+        "focus_reasons": {
+          "zz_alpha_family": "zz alpha family",
+          "zz_alpha_signs": "zz alpha signs",
+          "zz_low_measure": "zz low measure",
+          "zz_remedy": "zz remedy given",
+          "zz_visit": "zz visit made"
+        },
         "instructing_party_request": {
           "body": "To the {greeting},\n\nFor file {case_reference} please supply:\n{missing_items}\n\nLegible copies needed:\n{clearer_copies}\n\n{expert_name}",
           "label": "Ask the carrier",
@@ -1419,6 +1426,25 @@
           "referral_acknowledged": "A referral was not acknowledged in time",
           "repeat_medicine_monitoring": "A repeat medicine was issued without its monitoring test",
           "safety_netting_recorded": "No safety-netting advice recorded"
+        },
+        "focus_reasons": {
+          "advice": "Advice given",
+          "anaemia": "Tiredness or a low blood count",
+          "appointment": "Appointment",
+          "bleeding": "Bleeding",
+          "bowel_habit": "A change in bowel habit",
+          "bowel_tests": "Bowel tests",
+          "condition": "Condition",
+          "examination_finding": "Examination finding",
+          "family_history": "Family history",
+          "medicine": "Medicine",
+          "past_history": "Past history",
+          "piles": "Haemorrhoids (piles)",
+          "referral": "Referral",
+          "symptom": "Symptom",
+          "test_request": "Test asked for",
+          "test_result": "Test result",
+          "weight_or_mass": "Weight loss or a lump"
         },
         "instructing_party_request": {
           "body": "Dear {greeting},\n\nThank you for the records in this case ({case_reference}). Having gone through the bundle, I need the following before I can finish my report.\n\nRecords that appear to be missing:\n{missing_items}\n\nPages I need a clearer copy of:\n{clearer_copies}\n\nKind regards,\n{expert_name}",

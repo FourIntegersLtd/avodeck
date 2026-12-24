@@ -88,7 +88,6 @@
       "AddWordIn": {
         "properties": {
           "term": {
-            "maxLength": 100,
             "minLength": 1,
             "title": "Term",
             "type": "string"
@@ -7419,7 +7418,7 @@
         "type": "object"
       },
       "FocusSearchOut": {
-        "description": "How one search of the version went, in counts of entries. `not_finished`: nothing is recorded for it yet.",
+        "description": "How one search of the version went, in counts of entries. `nothing`: the version froze it and it had\nnothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet.",
         "properties": {
           "considered": {
             "title": "Considered",
@@ -7449,6 +7448,7 @@
               "ran",
               "partial",
               "failed",
+              "nothing",
               "off",
               "not_finished"
             ],
@@ -7548,6 +7548,10 @@
             ],
             "title": "Next Cursor"
           },
+          "sample_size": {
+            "title": "Sample Size",
+            "type": "integer"
+          },
           "waiting_words": {
             "default": [],
             "items": {
@@ -7561,7 +7565,8 @@
           "drawn",
           "answered",
           "focus_version",
-          "entries"
+          "entries",
+          "sample_size"
         ],
         "title": "FocusSpotCheckOut",
         "type": "object"
@@ -16979,6 +16984,17 @@
       "RaiseOut": {
         "description": "Why one search raised the entry: sent only once the person asking has read its page (rule 3).",
         "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "mention": {
             "anyOf": [
               {
@@ -17040,6 +17056,7 @@
         "required": [
           "route",
           "reason_key",
+          "label",
           "mention",
           "term_id",
           "word_ids"
@@ -20301,6 +20318,10 @@
             "title": "Offer Add Word",
             "type": "boolean"
           },
+          "sample_size": {
+            "title": "Sample Size",
+            "type": "integer"
+          },
           "waiting_words": {
             "default": [],
             "items": {
@@ -20315,6 +20336,7 @@
           "answered",
           "focus_version",
           "entries",
+          "sample_size",
           "offer_add_word"
         ],
         "title": "SpotAnswerOut",
@@ -28587,7 +28609,7 @@
     },
     "/v1/cases/{case_id}/entries": {
       "get": {
-        "description": "One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.",
+        "description": "One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.\nWith `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks.",
         "operationId": "list_piles_v1_cases__case_id__entries_get",
         "parameters": [
           {
@@ -28632,6 +28654,23 @@
               "default": false,
               "title": "Core",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entry_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entry Id"
             }
           },
           {

@@ -876,6 +876,7 @@ export interface paths {
         /**
          * List Piles
          * @description One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.
+         *     With `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks.
          */
         get: operations["list_piles_v1_cases__case_id__entries_get"];
         put?: never;
@@ -8645,7 +8646,8 @@ export interface components {
         };
         /**
          * FocusSearchOut
-         * @description How one search of the version went, in counts of entries. `not_finished`: nothing is recorded for it yet.
+         * @description How one search of the version went, in counts of entries. `nothing`: the version froze it and it had
+         *     nothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet.
          */
         FocusSearchOut: {
             /** Considered */
@@ -8663,7 +8665,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "ran" | "partial" | "failed" | "off" | "not_finished";
+            status: "ran" | "partial" | "failed" | "nothing" | "off" | "not_finished";
         };
         /** FocusSearchesOut */
         FocusSearchesOut: {
@@ -8699,6 +8701,8 @@ export interface components {
             intended_size: number;
             /** Next Cursor */
             next_cursor?: number | null;
+            /** Sample Size */
+            sample_size: number;
             /**
              * Waiting Words
              * @default []
@@ -12141,6 +12145,8 @@ export interface components {
          * @description Why one search raised the entry: sent only once the person asking has read its page (rule 3).
          */
         RaiseOut: {
+            /** Label */
+            label: string | null;
             /** Mention */
             mention: ("negated" | "historical" | "family") | null;
             /** Reason Key */
@@ -13396,6 +13402,8 @@ export interface components {
             next_cursor?: number | null;
             /** Offer Add Word */
             offer_add_word: boolean;
+            /** Sample Size */
+            sample_size: number;
             /**
              * Waiting Words
              * @default []
@@ -17558,6 +17566,7 @@ export interface operations {
             query?: {
                 pile?: ("match" | "possible" | "always" | "unreadable" | "none" | "unsorted") | null;
                 core?: boolean;
+                entry_id?: string | null;
                 cursor?: number;
                 limit?: number;
             };
