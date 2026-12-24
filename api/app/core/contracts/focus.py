@@ -929,16 +929,25 @@ async def sorting_again(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
 
     True only while `scoring_status` is `scoring`. False for the first sort of a version, whatever an earlier version
     left, and until the first AI read of the version has ended (that read is part of its first sort); for a sort that
-    failed; and for someone who cannot see the case's content."""
+    failed; and for someone who cannot see the case's content. False as well when a new version is confirmed while this
+    looks: a job does not say its version, so the sort seen under way may be the new one's first."""
     found = await current_focus_version(conn, case_id)
     if found is None or await scoring_status(conn, case_id) != "scoring" or not await _has_scores(conn, found):
         return False
-    settings = await version_settings(conn, case_id, found.version)
+    if not await _was_finished(conn, found):
+        return False
+    latest = await current_focus_version(conn, case_id)
+    return latest is not None and latest.id == found.id
+
+
+async def _was_finished(conn: AsyncConnection, version: FocusVersion) -> bool:
+    """Whether the stored order of this version is that of a sort that ended, its first AI read included."""
+    settings = await version_settings(conn, version.case_id, version.version)
     if settings is None or settings.rule_set == 1:
         return True
-    if not routes_settled(settings.routes, await route_runs(conn, case_id, found.version)):
+    if not routes_settled(settings.routes, await route_runs(conn, version.case_id, version.version)):
         return False
-    return "ai_read" not in settings.routes or await _finished_before_the_read(conn, found)
+    return "ai_read" not in settings.routes or await _finished_before_the_read(conn, version)
 
 
 async def _has_scores(conn: AsyncConnection, version: FocusVersion) -> bool:
