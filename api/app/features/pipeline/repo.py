@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -753,6 +754,18 @@ class NewFact:
     date_basis: str | None = None
 
 
+def _each_once(facts: list[NewFact]) -> list[NewFact]:
+    """The facts without those an answer lists again: the same kind, value, words, date and details (blank details do
+    not count, nor do case and spacing of the value). The first stays. Any difference makes another fact."""
+    seen: dict[tuple[Any, ...], NewFact] = {}
+    for f in facts:
+        details = {k: v for k, v in f.fields.items() if v not in (None, "")}
+        value = " ".join(f.value.split()).casefold()
+        same = (f.kind, value, frozenset(f.word_ids), f.event_date, f.date_basis, json.dumps(details, sort_keys=True))
+        seen.setdefault(same, f)
+    return list(seen.values())
+
+
 @dataclass(frozen=True)
 class NewEntry:
     kind: str
@@ -883,7 +896,7 @@ async def store_extraction(
                     model_id,
                     prompt_version,
                 )
-                for f in facts
+                for f in _each_once(facts)
             ],
         )
     if source_type is not None:
