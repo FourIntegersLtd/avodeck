@@ -520,6 +520,57 @@ async def test_an_empty_page_is_asked_once_more_on_its_own(
         assert analysis(h, page["id"])["needs_human"] is False
 
 
+async def test_a_second_answer_that_lists_one_fact_again_does_not_replace_two_different_facts(
+    tmp_path: Path,
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    """Facts are compared as they are stored, each once: the same fact three times is one fact, not three."""
+    pack = default_library().combine(*LAUNCH.codes)
+    source = pack.source_types()[-1]["key"]
+    kind = pack.fact_kinds()[-1]["key"]
+    document = text_pdf([_wordy_lines(8)])
+    words = embedded_words(split_pages(document)[0]).words
+
+    def answer(*at: int) -> Any:
+        facts = [
+            {"kind": kind, "clinician_role": None, "fields": {}, "value": words[n].text, "word_ids": [words[n].id]}
+            for n in at
+        ]
+        rest: dict[str, list[Any]] = {
+            key: []
+            for key in (
+                "printed_dates",
+                "references_out",
+                "availability_evidence",
+                "actions_requested_of_clinician",
+                "entries",
+            )
+        }
+        return response({"source_type": source, "facts": facts, **rest})
+
+    opened = await _open(
+        LAUNCH,
+        FixtureStore(tmp_path / "nothing-recorded"),
+        ScriptedBedrock([answer(2, 3), answer(2, 2, 2)]),
+        admin=admin,
+        api_db=api_db,
+        worker_dsn=worker_dsn,
+        auth_env=auth_env,
+        seed=seed,
+        storage=storage,
+    )
+    async with opened as h:
+        await h.upload(document)
+        assert set((await h.drain()).values()) == {"done"}
+        assert len(t07b_requests(h)) == 2, "the page has little read on it, so it is asked about once more"
+        assert sorted(f["word_ids"] for f in facts_of(h)) == sorted([[words[2].id], [words[3].id]])
+
+
 async def test_a_full_batch_is_not_asked_again_for_an_empty_page(
     tmp_path: Path,
     admin: psycopg.Connection,
