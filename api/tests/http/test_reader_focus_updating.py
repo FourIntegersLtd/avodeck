@@ -163,6 +163,95 @@ async def test_issues_confirmed_while_the_order_is_being_read_never_give_an_empt
     assert "updating" not in got
 
 
+def _between(monkeypatch: pytest.MonkeyPatch, name: str, call: int, happens: Any) -> None:
+    """`happens` just after the `call`th time the order is worked out through the contract function `name`."""
+    asked, calls = getattr(reading_order, name), 0
+
+    async def then(*args: Any) -> Any:
+        nonlocal calls
+        answer = await asked(*args)
+        calls += 1
+        if calls == call:
+            happens()
+        return answer
+
+    monkeypatch.setattr(reading_order, name, then)
+
+
+@pytest.mark.parametrize("what", ["entries", "entries/next"])
+async def test_a_first_sort_that_ends_while_the_order_is_being_read_gives_the_order(
+    client_for: Any,
+    admin: psycopg.Connection,
+    seed: Seed,
+    world: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    what: str,
+) -> None:
+    """Never `ready` with nothing in it: the screen would say that every entry was read."""
+    second = confirm(admin, world, 2)
+    job = sort_again(admin, seed, world, "running")
+
+    def ends() -> None:
+        sort(admin, world, second, SAME)
+        _step(admin, job, "done")
+
+    client = await client_for(world["expert"])
+    _between(monkeypatch, "entry_bands", 1, ends)
+    got = await _get(client, world, what)
+    assert got["status"] == "ready"
+    first = got["entry"] if what == "entries/next" else got["entries"][0]
+    assert first["id"] == str(world["entries"][1])
+    if what == "entries":
+        assert (got["focus_version"], got["counts"], len(got["entries"])) == (
+            2,
+            {**dict.fromkeys(BANDS, 1), "unsorted": 0},
+            5,
+        )
+
+
+@pytest.mark.parametrize("what", ["entries", "entries/next"])
+async def test_issues_confirmed_again_just_as_the_first_sort_ends_give_the_wait(
+    client_for: Any,
+    admin: psycopg.Connection,
+    seed: Seed,
+    world: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    what: str,
+) -> None:
+    second = confirm(admin, world, 2)
+    job = sort_again(admin, seed, world, "running")
+
+    def ends() -> None:
+        sort(admin, world, second, SAME)
+        _step(admin, job, "done")
+
+    def confirmed_again() -> None:
+        confirm(admin, world, 3)
+        sort_again(admin, seed, world)
+
+    client = await client_for(world["expert"])
+    _between(monkeypatch, "entry_bands", 1, ends)
+    _between(monkeypatch, "scoring_status", 2, confirmed_again)
+    got = await _get(client, world, what)
+    assert got["status"] == "scoring" and not got.get("entries") and not got.get("entry")
+
+
+async def test_an_order_whose_every_page_was_set_aside_is_ready_and_empty(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    """There is nothing left to read, and no sort to wait for."""
+    admin.execute(
+        "update app.pages set superseded_by_page_id = %s where id = any(%s)",
+        (world["pages"][1], [p for n, p in world["pages"].items() if n != 1]),
+    )
+    admin.execute("delete from app.entry_focus_scores where entry_id = %s", (world["entries"][1],))
+    admin.execute("delete from app.record_entries where id = %s", (world["entries"][1],))
+    got = await _get(await client_for(world["expert"]), world)
+    assert (got["status"], got["entries"]) == ("ready", [])
+
+
 async def test_a_new_sort_that_failed_is_said_and_not_called_an_update(
     client_for: Any,
     admin: psycopg.Connection,

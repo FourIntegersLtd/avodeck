@@ -9,7 +9,7 @@ import { mockOrder, orderEntry } from "./readingOrderMock";
 import { CASE_ID } from "./testData";
 import "./index";
 
-const NOTE = "This order is being updated. You can keep reading.";
+const NOTE = 'This order is being updated. You can keep reading. The list under "Must read in full" may change when the update finishes.';
 const WAIT = /We're putting your records in reading order/;
 const at = (group: string) => renderAt(`/cases/${CASE_ID}/read/reading-order?group=${group}`);
 const entry = (page: number) => screen.findByRole("article", { name: `Entry on page ${page}` });
@@ -23,6 +23,13 @@ test("the order stays and is said to be being updated", async () => {
   expect(screen.queryByText(WAIT)).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Open the first unread entry" }));
   await waitFor(() => expect(router.state.location.pathname).toBe(`/cases/${CASE_ID}/read/3`));
+});
+
+test("with everything on the must-read list read, it is still said that the list may change", async () => {
+  mockOrder([orderEntry(3, { core: true, core_reason: "kind", read: true, locked: false }), orderEntry(4)], { updating: true });
+  at("core");
+  expect(await screen.findByRole("link", { name: /^Must read in full 1 of 1 read/ })).toBeVisible();
+  expect(screen.getByText(NOTE)).toBeVisible();
 });
 
 test("the entries not sorted yet are listed with it", async () => {
