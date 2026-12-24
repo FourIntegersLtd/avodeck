@@ -44,7 +44,7 @@ function Counted({ caseId, start, end }: { caseId: string; start: string; end: s
     () => unwrap((api.GET as unknown as GetCount)("/v1/cases/{case_id}/focus/core-count", { params: { path: { case_id: caseId }, query: { start, end } } })),
     [caseId, start, end],
   );
-  useOnCaseChange(data && !data.all_found ? caseId : null, reload);
+  useOnCaseChange(caseId, reload); // also once all are found: a corrected date or a page read again changes the number
   // the days are both given and in order here, so the one thing the server can refuse is a last day still to come
   if (error) return <p>{sw(error.status === 422 ? "issues.dates_future" : "issues.count_failed")}</p>;
   if (!data) return null;
