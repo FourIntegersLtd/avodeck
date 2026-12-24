@@ -68,6 +68,14 @@ class PileList(BaseModel):
     core_read: int = 0  # how many of them the person asking has read
 
 
+class NextEntryOut(BaseModel):
+    """The entry to read next. With none, everything is read only when `status` is `ready` or `partial`; any other
+    status means there is no reading order at the moment."""
+
+    status: ScoringState
+    entry: PileEntry | None
+
+
 class FocusSearchOut(BaseModel):
     """How one search of the version went, in counts of entries. `nothing`: the version froze it and it had
     nothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet."""
@@ -115,7 +123,8 @@ class FocusSpotCheckOut(BaseModel):
     intended_size: int = 0
     drawn_size: int = 0
     answered_count: int = 0  # how many of the whole draw have an answer, whatever part of it is shown
-    waiting_words: list[str] = []  # the expert's own words added during the check and not applied yet
+    # The expert's own words added during the check and not applied yet; none are sent before there is a draw.
+    waiting_words: list[str] | None = None
     next_cursor: int | None = None
 
 

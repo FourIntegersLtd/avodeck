@@ -91,10 +91,10 @@ async def was_served(conn: AsyncConnection, page_id: uuid.UUID, person_id: uuid.
 
 async def unsorted_entries(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> list[uuid.UUID]:
     """Entries with no score for the focus version, in page order: made after the sorting (a split) or not yet reached.
-    Entries of a quarantined page are left out, as the scoring leaves them out."""
+    Entries of a page set aside are left out: they are not to be read."""
     cur = await conn.execute(
         "select e.id from app.record_entries e join app.pages p on p.id = e.page_id"
-        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined"
+        f" where e.bundle_id = (select bundle_id from app.cases where id = %s) and {not_set_aside_sql()}"  # noqa: S608
         " and not exists (select 1 from app.entry_focus_scores s where s.entry_id = e.id and s.focus_version_id = %s)"
         " order by p.bundle_page_no, e.first_n",
         (case_id, focus_version_id),
@@ -653,9 +653,8 @@ async def hard_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list[i
     cur = await conn.execute(
         f"""select p.bundle_page_no from app.pages p join app.page_analysis a on a.page_id = p.id
            where p.bundle_id = (select bundle_id from app.cases where id = %s) and a.needs_human
-             and not p.unreadable and not p.quarantined and p.superseded_by_page_id is null
+             and not p.unreadable and {not_set_aside_sql()}
              and p.transcribed_by_expert_text is null and p.relevance is distinct from 'nothing'
-             and not ({CONFIRMED_COPY})
            order by p.bundle_page_no""",  # noqa: S608
         (case_id,),
     )
@@ -875,10 +874,7 @@ async def my_notes(
     return out
 
 
-_TO_READ = (
-    "p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined"
-    f" and not {CONFIRMED_COPY} and p.superseded_by_page_id is null"
-)  # the same pages `transcript._pages_to_read` counts
+_TO_READ = f"p.bundle_id = (select bundle_id from app.cases where id = %s) and {not_set_aside_sql()}"
 
 
 async def page_pictures(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[int, str | None]]:
