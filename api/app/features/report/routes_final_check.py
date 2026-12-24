@@ -23,7 +23,7 @@ from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report.assemble import PARAGRAPH_PURPOSE
-from app.features.report.checks import declaration_version, draft_out_of_date, reading_moved_on
+from app.features.report.checks import declaration_version, draft_out_of_date, findings_moved_on, reading_moved_on
 from app.features.report.common import Build, Crypto, Pack, Queued, Reads, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
 from app.features.report.router import router
@@ -171,6 +171,7 @@ async def latest_final_check(
         # compared (and such a person cannot sign)
         details = "report.build" in access.allowed_actions
         current = await draft_out_of_date(conn, case_id, pack, crypto, version_id, details=details) is None
+        current = current and not await findings_moved_on(conn, case_id, results)
         if current:
             # with no read log to ask, only which checks apply can be compared; signing still re-runs them all
             own = access.case_role == "named_expert" and reads is not None

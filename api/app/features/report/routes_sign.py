@@ -37,6 +37,7 @@ from app.features.report.checks import (
     named_expert,
     scope_problems,
     standing_problems,
+    undecided_findings,
 )
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
 from app.features.report.jobs import file_path, latest_draft
@@ -140,6 +141,12 @@ async def _scope_unchanged(
         raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
 
 
+async def _findings_decided(conn: Any, case_id: uuid.UUID) -> None:
+    """The extra checks can run again after the final check passed: nothing they found since is sealed over."""
+    if await undecided_findings(conn, case_id):
+        raise conflict("final_check_needed", "There are new things to look at since the final check. Run it again.")
+
+
 @router.post("/cases/{case_id}/report/sign", response_model=SignedOut)
 async def sign_report(
     case_id: uuid.UUID,
@@ -175,6 +182,7 @@ async def sign_report(
     # page-read writes (reader) do not take it, so the reading checks run once more just before the seal.
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
+    await _findings_decided(conn, case_id)
     if await citation_problems(conn, case_id, reads) or await standing_problems(conn, case_id, crypto, reads):
         raise conflict("citation_problems", "A cited fact has changed since the final check.")
     cur = await conn.execute(
@@ -244,6 +252,7 @@ async def sign_report(
         )
     name = await _signed_name(conn, case_id, kind, pack.language)
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
+    await _findings_decided(conn, case_id)
     cur = await conn.execute(
         "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
         " sha256 = %s where id = %s returning locked_at, sha256",

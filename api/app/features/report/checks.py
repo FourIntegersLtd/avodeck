@@ -342,9 +342,11 @@ async def scope_problems(
     return any([(await CORE_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
 
 
-def _reading_said(result: Mapping[str, Any]) -> tuple[Any, ...]:
-    """What a reading check tells the expert, as a stored run and a fresh result both hold it."""
-    return tuple(result.get(k) for k in ("key", "outcome", "count", "code", "checked", "total"))
+def _said(result: Mapping[str, Any]) -> tuple[Any, ...]:
+    """What a check tells the expert, where its "Fix it" goes included, as a stored run and a fresh result both hold
+    it."""
+    places = tuple((f["screen"], f["item"]) for f in result.get("fixes") or ())
+    return (*(result.get(k) for k in ("key", "outcome", "count", "code", "checked", "total")), places)
 
 
 async def reading_moved_on(
@@ -371,7 +373,7 @@ async def reading_moved_on(
         return False
     i = await gather(conn, case_id, pack, crypto, reads, version_id)
     now = [(await CORE_CHECKS[key](i, Result(key, "core"))).out() for key in keys]
-    return {_reading_said(r) for r in now} != {_reading_said(r) for r in stored}
+    return {_said(r) for r in now} != {_said(r) for r in stored}
 
 
 async def standing_problems(
@@ -401,6 +403,24 @@ async def standing_problems(
 
 async def _report_built(i: Inputs, r: Result) -> Result:
     return r.failing([] if i.paragraphs and i.page_count is not None else [fix("S16", "build")])
+
+
+async def undecided_findings(conn: AsyncConnection, case_id: uuid.UUID) -> list[dict[str, Any]]:
+    """The things to look at that nobody has decided, as places to go. Signing asks again: the checks that make them
+    can run after the final check passed."""
+    cur = await conn.execute(
+        "select id from app.findings where case_id = %s and status = 'open' and decision is null"
+        " order by created_at, id",
+        (case_id,),
+    )
+    return [fix("S13", row[0]) for row in await cur.fetchall()]
+
+
+async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a stored run's `findings_decided` is no longer the answer: one was made, decided or closed since."""
+    now = Result("findings_decided", "core").failing(await undecided_findings(conn, case_id)).out()
+    stored = [r for r in results if r["source"] == "core" and r["key"] == "findings_decided"]
+    return [_said(r) for r in stored] != [_said(now)]
 
 
 async def draft_out_of_date(
@@ -611,12 +631,7 @@ async def _spot_check_done(i: Inputs, r: Result) -> Result:
 
 
 async def _findings_decided(i: Inputs, r: Result) -> Result:
-    cur = await i.conn.execute(
-        "select id from app.findings where case_id = %s and status = 'open' and decision is null"
-        " order by created_at, id",
-        (i.case_id,),
-    )
-    return r.failing([fix("S13", row[0]) for row in await cur.fetchall()])
+    return r.failing(await undecided_findings(i.conn, i.case_id))
 
 
 def _paragraphs(text: str) -> list[str]:
