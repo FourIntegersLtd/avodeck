@@ -39,7 +39,7 @@ for (const { name, pack } of PACKS) {
       await page.route(`${C}/focus/spot-check?**`, reply(SPOT));
       for (const pile of ["core", "match", "none"]) {
         await page.goto(`/cases/${CASE_A}/read/piles?pile=${pile}`);
-        await expect(page.getByRole("heading", { name: "Read these in full" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Must read in full" })).toBeVisible();
         await expect(page.getByText("3 of 12 read")).toBeVisible();
         await expect(page.getByText("Search by meaning: This search ran on part of the records")).toBeVisible();
         const colour = (text: string) => page.getByText(text, { exact: true }).first().evaluate((el) => getComputedStyle(el).color);

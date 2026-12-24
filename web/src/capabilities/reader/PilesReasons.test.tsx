@@ -65,7 +65,7 @@ describe.each([
       entry(1),
     ]);
     const { container } = renderAt(PATH);
-    const full = await screen.findByRole("region", { name: "Read these in full" });
+    const full = await screen.findByRole("region", { name: "Must read in full" });
     expect(within(full).getAllByRole("article")).toHaveLength(4);
     for (const [n, why] of [
       [3, "In the dates you set"],
@@ -87,7 +87,7 @@ describe("What to read in full", () => {
     mock(launchPack, [entry(2, { routes: ["codes"] })]);
     renderAt(PATH);
     await row(2);
-    expect(screen.queryByRole("region", { name: "Read these in full" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Must read in full" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Other entries in this group" })).toBeNull();
   });
 
