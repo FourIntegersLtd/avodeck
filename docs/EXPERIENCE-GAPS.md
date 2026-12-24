@@ -397,6 +397,17 @@ who traces each row. Left on "Mrs A": focus switch on; period 1 March to 31 Augu
 - **FR-26** · needs-check · No screen shows an entry's place before and after a search, so "searches only move entries up" could not be seen; covered only by server tests.
 - Not tested: the spot check; clearing the signing block; a failed search; the appendix after a period change; two tabs on one case; 200% zoom; a 390 px window; keyboard beyond six controls; Sign and send; the Court step.
 
+### 14.5 Review of the reader fixes (correctness on the strongest model, and quality, 24 Dec)
+
+- **R8-01** · WRONG · open · caused by `a916e264` · While a sort is running, failed or idle the list comes back empty, so "Next entry" says "You've read every entry in your reading order" with must-read entries unread. `C/reader/nextEntry.ts:29-57`. Slice B.
+- **R8-02** · WRONG · open · caused by `c5a9b1c8` · The Steps bar cannot finish: the reader no longer counts confirmed copies and replaced pages as left to read, the step meter still does (890 of 900, nothing leads to the 10). `A/core/step_progress.py:37-42`. Foundation.
+- **R8-03** · WRONG · open · caused by `a916e264` · `/read` now opens the reading order; if the list fails to load only the retry shows, with no "Show all in page order", so the Read step reaches no page. `C/reader/Piles.tsx:352`. Slice B.
+- **R8-04** · WRONG · open · caused by `a916e264` · The browser chooses the next entry (order of core, raised, rest; whole lists of 500 downloaded), against rule 4; a re-sort between parts can skip entries. Wants a server "next unread entry". `C/reader/nextEntry.ts`. Slice B.
+- **R8-05** · ROUGH · open · older than these commits · Confirmed copies and replaced pages stay in the reading order and the core count and are offered as the next entry, while signing skips them. `A/core/contracts/focus.py:683,722`. Foundation.
+- **R8-06** · ROUGH · open · caused by `a916e264` · After reading an entry opened from the spot check, "Next entry" leaves the check. `C/reader/Reader.tsx:1225`. Slice B.
+- **R8-07** · ROUGH · open · J and the right arrow still go to the next bundle page for an entry opened from the reading order (FR-06 fixed for the button only). `C/reader/Reader.tsx:733`. Slice B.
+- **R8-08** · ROUGH · open · Quality notes: two definitions of "set aside" in `F/reader/repo.py:29-32`; a test that reads `reader.css` as text; "Read first" hard-coded in `piles.total_core`; a guard around a wrong generated type for `waiting_words`; three copies of a test helper. Slice B.
+
 ## Sessions log
 
 | Date | Session | Rows | Commit |
@@ -425,3 +436,5 @@ who traces each row. Left on "Mrs A": focus switch on; period 1 March to 31 Augu
 | 23 Dec 2026 | Fifth-review fixes: anchored address rule, date of birth never guessed, conflicts wording as declared, writing compared by hash at signing (migration 0617), age phrases in the pack, same-person warning, replacement request, client regenerated once. Full web run green (3,072 tests, type check, lint, build, spec check) | R6-01 to R6-07, R5-01 to R5-03, R5-07, R2-03 fixed | `5a9c19e7`..`1d4da67c` |
 | 23 Dec 2026 | Pull request checks: lint and type fixes, then 88 server and 3 browser test failures. 72 were recorded answers out of step with the address rule (re-recorded offline, no live call); most others were tests behind decided changes; four real faults became rows. Local full server run 15,268 passed before the last fixes | R7-01 to R7-05 fixed; R7-06 open | `5a517507`..`b8725090` |
 | 24 Dec 2026 | Focused review audit ("Mrs A", 900 pages): rows recorded | FR-01 to FR-26 | this commit |
+| 24 Dec 2026 | Reader lane back: no-link group opens, way in to the spot check, next entry, counts, five searches, colours. Reader web 727 and reader server 791 passed on the owner's own database; rest of the web suite not verified | FR-01, FR-06, FR-07, FR-12, FR-14, FR-20 fixed; FR-05, FR-13, FR-15, FR-16, FR-22 partly | `19a73cc9`..`a916e264` |
+| 24 Dec 2026 | Correctness (strongest model) and quality review of the reader fixes: 4 important, 3 small, 8 quality notes; sent to the reader and foundation owners | R8-01 to R8-08 | read at `a916e264` |
