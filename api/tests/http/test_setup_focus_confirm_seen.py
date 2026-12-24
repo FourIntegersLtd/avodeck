@@ -18,6 +18,8 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.core.errors import ApiError
+from app.core.packs import default_library
 from tests.http.test_setup_focus_add_words import add
 from tests.http.test_setup_focus_confirm import arrange, focus_on, give_period  # noqa: F401
 from tests.http.test_setup_focus_terms import WORDING
@@ -31,6 +33,7 @@ from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures an
 )
 from tests.support.db import ClientFor
 from tests.support.focus import add_focus_issue, add_focus_term
+from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
@@ -103,6 +106,40 @@ async def test_a_change_made_in_another_tab_is_not_confirmed_unseen(
     refused = await confirm(client, world, before["fingerprint"])
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "focus_changed"
     assert versions(admin, world) == 0
+
+
+@pytest.mark.parametrize("change", ["packs", "search", "meaning"])
+async def test_a_release_or_a_new_search_since_the_screen_loaded_is_not_confirmed_unseen(
+    client_for: ClientFor,
+    world: World,
+    focus_on: None,
+    admin: psycopg.Connection,
+    api_db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The packs decide what is always read in full, and a version freezes them with the searches: when they move, the
+    count the expert was shown may be wrong and they were not told the lists were updated. Refused, they see both."""
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    before = (await seen(client, world))["fingerprint"]
+    if change == "packs":  # a release that changes nothing on the screen but what is always read in full
+        codes = admin.execute(
+            "select jurisdiction, case_type, specialty from app.cases where id = %s", (world["case"],)
+        ).fetchone()
+        assert codes is not None
+        pack = default_library().combine(*codes)
+        monkeypatch.setattr(pack, "versions", {k: f"{v}.later" for k, v in pack.versions.items()})
+    else:
+        flag = "focus_rules" if change == "search" else "focus_meaning"
+        Seed(admin).flag(flag, "person", world["expert"])
+    refused = await confirm(client, world, before)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "focus_changed"
+    with pytest.raises(ApiError) as words:
+        await add(client, api_db, world, "ferritin", seen=before)
+    assert words.value.code == "focus_changed" and versions(admin, world) == 0
+    latest = (await seen(client, world))["fingerprint"]
+    assert (await confirm(client, world, latest)).status_code == 200
 
 
 async def test_what_the_screen_shows_is_confirmed_and_a_second_tap_changes_nothing(
