@@ -344,6 +344,7 @@ export const WORDS = {
   "piles.search_ran": "This search ran",
   "piles.search_partial": "This search ran on part of the records",
   "piles.search_failed": "This search did not run",
+  "piles.search_nothing": "This search had nothing to look for",
   "piles.search_off": "This search is switched off",
   "piles.search_running": "Still running",
   "piles.search_not_finished": "This search did not finish",
@@ -359,6 +360,11 @@ export const WORDS = {
   "piles.why": "Why this is here",
   "piles.why_locked": "Read the page to see more about why it is here.",
   "piles.why_detail": "{{search}}: {{detail}}",
+  // The reasons the searches add themselves. The others are the case pack's, and come with their words (rule 11).
+  "piles.reason_listed_code": "A code on the list for this issue",
+  "piles.reason_page_meaning": "The page as a whole",
+  "piles.reason_issue_text": "Your own words for the issue",
+  "piles.reason_unnamed": "Raised by a search",
   "piles.why_mention": "{{why}} ({{mention}})",
   "piles.why_term": "\"{{term}}\"",
   "piles.mention_negated": "recorded as absent",
@@ -367,14 +373,14 @@ export const WORDS = {
   "piles.marked": "Marked on this page: words that match \"{{term}}\"",
   "piles.marked_plain": "Marked on this page: the words that matched",
   "piles.spot_heading": "Check the entries with no link found",
-  "piles.spot_lead": "These are up to 100 entries, picked at random from the ones where the computer found no link. Read each one and say if it matters to this case. This check can't prove that nothing was missed.",
+  "piles.spot_lead": "These are up to {{size}} entries, picked at random from the ones where the computer found no link. Read each one and say if it matters to this case. This check can't prove that nothing was missed.",
   "piles.spot_show": "Show me some entries",
   "piles.spot_matters": "This matters",
   "piles.spot_not": "Doesn't matter",
   "piles.spot_said_matters": "You said it matters",
   "piles.spot_said_not": "You said it doesn't matter",
   "piles.spot_read_first": "Read the page first, then say if it matters.",
-  "piles.spot_done": "Spot check done. Thank you.",
+  "piles.spot_done": "You've finished checking the entries with no link found. Thank you.",
   "piles.spot_progress": "{{answered}} of {{total}} answered",
   "piles.spot_none": "There are no entries to check.",
   "piles.spot_parts": "Parts of the check",
@@ -393,7 +399,7 @@ export const WORDS = {
   "piles.add_lead": "Is there a word we should look for? We keep it here until the check is done.",
   "piles.add_button": "Add word",
   "piles.add_done": "Word kept. Your records are not sorted again yet.",
-  "piles.add_invalid": "We couldn't keep that. Please type one word or a short phrase.",
+  "piles.add_invalid": "We couldn't keep that. Please type one word or a short phrase of 60 characters or fewer.",
   "piles.add_unavailable": "Adding a word isn't available yet.",
   "clips.button": "Clip",
   "clips.bar": "Clip a part of the page",
@@ -422,32 +428,6 @@ export const WORDS = {
 
 // Today's items use `reader.today.*`, which live in the base file (en-GB.json).
 registerMessages(Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [`reader.${k}`, v])));
-
-// Why a search raised an entry: the pack's closed list of reasons (`raise_reasons` in its focus topics) names these keys,
-// the search by meaning names the pack's question it answered (`sub_queries`), and the searches add the last three. A
-// reason with no words here is shown by its own name (`reasonLabel` in Why).
-registerMessages({
-  "focus.reason.symptom": "Symptom",
-  "focus.reason.examination_finding": "Examination finding",
-  "focus.reason.test_result": "Test result",
-  "focus.reason.test_request": "Test asked for",
-  "focus.reason.medicine": "Medicine",
-  "focus.reason.condition": "Condition",
-  "focus.reason.past_history": "Past history",
-  "focus.reason.family_history": "Family history",
-  "focus.reason.referral": "Referral",
-  "focus.reason.appointment": "Appointment",
-  "focus.reason.advice": "Advice given",
-  "focus.reason.bleeding": "Bleeding",
-  "focus.reason.bowel_habit": "A change in bowel habit",
-  "focus.reason.anaemia": "Tiredness or a low blood count",
-  "focus.reason.weight_or_mass": "Weight loss or a lump",
-  "focus.reason.bowel_tests": "Bowel tests",
-  "focus.reason.piles": "Haemorrhoids (piles)",
-  "focus.reason.listed_code": "A code on the list for this issue",
-  "focus.reason.page_meaning": "The page as a whole",
-  "focus.reason.issue_text": "Your own words for the issue",
-});
 
 type Raw = keyof typeof WORDS;
 export type WordKey = Raw extends infer K ? (K extends `${infer B}_other` ? B : K extends `${infer B}_one` ? B : K) : never;

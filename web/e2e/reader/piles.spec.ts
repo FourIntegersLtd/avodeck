@@ -14,7 +14,7 @@ const LIST = {
   entries: [
     entry(1, { core: true, core_reason: "period", routes: ["words"], matched: [{ term_id: TERM, page_no: 1, word_ids: [] }] }),
     entry(2, { core: true, core_reason: "undated", event_date: null }),
-    entry(3, { read: true, locked: false, routes: ["ai_read", "rules"], raises: [{ route: "ai_read", reason_key: "symptom", mention: "negated", term_id: null, word_ids: [] }, { route: "rules", reason_key: "test_result", mention: null, term_id: null, word_ids: [] }] }),
+    entry(3, { read: true, locked: false, routes: ["ai_read", "rules"], raises: [{ route: "ai_read", reason_key: "symptom", label: "Symptom", mention: "negated", term_id: null, word_ids: [] }, { route: "rules", reason_key: "test_result", label: "Test result", mention: null, term_id: null, word_ids: [] }] }),
     entry(4),
   ],
 };
@@ -23,7 +23,7 @@ const SEARCHES = {
   searches: [["words", "ran"], ["codes", "off"], ["meaning", "partial"], ["rules", "failed"], ["ai_read", "not_finished"]].map(([route, status]) => ({ route, status, considered: 0, raised: 0, not_covered: 0 })),
 };
 const SPOT = {
-  drawn: true, answered: true, focus_version: 1, intended_size: 100, drawn_size: 100, answered_count: 100, waiting_words: ["pallor", "breathless"], next_cursor: 20,
+  drawn: true, answered: true, focus_version: 1, sample_size: 100, intended_size: 100, drawn_size: 100, answered_count: 100, waiting_words: ["pallor", "breathless"], next_cursor: 20,
   entries: Array.from({ length: 3 }, (_, i) => ({ id: id(i + 50), kind: "note", event_date: null, first_page: i + 50, last_page: i + 50, answer: i ? null : "relevant", read: i !== 1 })),
 };
 

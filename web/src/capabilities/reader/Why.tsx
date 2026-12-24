@@ -1,8 +1,6 @@
 // Why an entry is in the reading order (decision 0048), on its row and on its own page. Until its page is read (`locked`)
 // only the searches are named, whatever else was sent (rule 3).
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { humanise, t } from "../../foundation/i18n";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { w } from "./words";
 
@@ -22,13 +20,20 @@ export function foundWords(entry: { matched?: Entry["matched"]; raises?: Entry["
   return [...new Set((matched.length ? matched : (entry.raises ?? [])).flatMap((m) => m.word_ids))];
 }
 
-const reasonLabel = (key: string) => t(`focus.reason.${key}`, {}, humanise(key));
+/** The reasons the searches add themselves; every other one is the case pack's and is sent with its words. */
+const OWN_REASONS = ["listed_code", "page_meaning", "issue_text"] as const;
+
+/** A reason with no words is never shown as its code: only that a search raised the entry. */
+function reasonText(key: string, label: string | null): string {
+  const own = OWN_REASONS.find((k) => k === key);
+  return label ?? w(own ? `piles.reason_${own}` : "piles.reason_unnamed");
+}
 
 /** One reason in plain words: the search, then the expert's word or the reason's name, then how it was mentioned. */
 function raiseText(raise: Entry["raises"][number], terms: Terms): string {
   const search = w(`piles.route_${raise.route}`);
   const term = terms.find((x) => x.id === raise.term_id)?.term;
-  const detail = term ? w("piles.why_term", { term }) : raise.reason_key ? reasonLabel(raise.reason_key) : null;
+  const detail = term ? w("piles.why_term", { term }) : raise.reason_key ? reasonText(raise.reason_key, raise.label) : null;
   const why = detail ? w("piles.why_detail", { search, detail }) : search;
   return raise.mention ? w("piles.why_mention", { why, mention: w(`piles.mention_${raise.mention}`) }) : why;
 }
@@ -48,18 +53,15 @@ export function Why({ entry, terms }: { entry: Entry; terms: Terms }) {
   );
 }
 
-/** The entry this page was opened for, asked for again from its place in its list once the page is read, so its reasons
- * and words are here without going back. Null before the read, and when the records were sorted again meanwhile. */
+/** The entry this page was opened for, asked for by its id once the page is read, so its reasons and words are here
+ * without going back, wherever the entry now is in the lists. Null before the read, and when the entry is gone. */
 export function useOpenedEntry(caseId: string, entryId: string | null, read: boolean): { entry: Entry; terms: Terms } | null {
-  const [params] = useSearchParams();
-  const list = params.get("list");
-  const at = params.get("at") ?? "";
   const [found, setFound] = useState<{ entry: Entry; terms: Terms } | null>(null);
   useEffect(() => {
     setFound(null);
-    if (!read || !entryId || !isList(list) || !/^\d{1,6}$/.test(at)) return;
+    if (!read || !entryId) return;
     let current = true;
-    unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { ...listQuery(list), cursor: Number(at), limit: 1 } } }))
+    unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { entry_id: entryId } } }))
       .then(({ entries, terms }) => {
         const entry = entries.find((e) => e.id === entryId && !e.locked);
         if (current && entry) setFound({ entry, terms });
@@ -68,6 +70,6 @@ export function useOpenedEntry(caseId: string, entryId: string | null, read: boo
     return () => {
       current = false;
     };
-  }, [caseId, entryId, read, list, at]);
+  }, [caseId, entryId, read]);
   return found;
 }

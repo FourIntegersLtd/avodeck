@@ -28,18 +28,12 @@ const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitti
 
 /** The address of an entry's page: the entry (so the page reads it), the matched word ids and the ids of the terms that
  * found them. The page names the terms itself from the expert's list: no word of theirs goes in the address. An entry
- * none of their words found carries the words another search pointed at (sent only once the page was read). `from` is
- * the entry's list and its place there, so its page can ask for its reasons once it is read. */
+ * none of their words found carries the words another search pointed at (sent only once the page was read). */
 export function pageLink(
   caseId: string,
   entry: { id: string; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] },
-  from?: { list: ListKey; at: number },
 ): string {
   const query = new URLSearchParams({ entry: entry.id });
-  if (from) {
-    query.set("list", from.list);
-    query.set("at", String(from.at));
-  }
   const ids = foundWords(entry);
   if (ids.length) query.set("match", ids.join(","));
   const termIds = [...new Set((entry.matched ?? []).map((m) => m.term_id))];
@@ -59,13 +53,11 @@ function EntryHead({ kind, date, locale }: { kind: string; date: string | null; 
 function EntryRow({
   caseId,
   entry,
-  from,
   terms,
   locale,
 }: {
   caseId: string;
   entry: Entry;
-  from: { list: ListKey; at: number };
   terms: Pile["terms"];
   locale: string | null | undefined;
 }) {
@@ -86,7 +78,7 @@ function EntryRow({
         )}
         <Why entry={entry} terms={terms} />
         <div className="rd-pile-entry__actions">
-          <LinkButton variant="secondary" to={pageLink(caseId, entry, from)}>
+          <LinkButton variant="secondary" to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
           </LinkButton>
           <span className="rd-pile-entry__read">{w(entry.read ? "piles.is_read" : "piles.not_read")}</span>
@@ -97,8 +89,7 @@ function EntryRow({
 }
 
 /** The entries as the server marked them: to read in full, raised by a search, and the rest, each in the order sent. */
-function Parts({ caseId, list, entries, terms, locale }: { caseId: string; list: ListKey; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined }) {
-  const place = new Map(entries.map((e, at) => [e.id, at]));
+function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined }) {
   const parts = [
     { key: "full", entries: entries.filter((e) => e.core) },
     { key: "raised", entries: entries.filter((e) => !e.core && e.routes.length > 0) },
@@ -112,7 +103,7 @@ function Parts({ caseId, list, entries, terms, locale }: { caseId: string; list:
         {p.key === "full" && <p>{w("piles.part_full_lead")}</p>}
         <ul className="rd-pile-list">
           {p.entries.map((e) => (
-            <EntryRow key={e.id} caseId={caseId} entry={e} from={{ list, at: place.get(e.id)! }} terms={terms} locale={locale} />
+            <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
           ))}
         </ul>
       </section>
@@ -225,7 +216,7 @@ function SpotCheck({
   return (
     <section className="rd-spot" aria-labelledby="rd-spot-heading">
       <h2 id="rd-spot-heading">{w("piles.spot_heading")}</h2>
-      <p>{w("piles.spot_lead")}</p>
+      <p>{w("piles.spot_lead", { size: count(view.sample_size, locale) })}</p>
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       {!view.drawn && canAnswer && (
         <Button disabled={pending} onClick={draw}>
@@ -274,7 +265,7 @@ function SpotCheck({
           <p>{w("piles.add_lead")}</p>
           <label className="rd-spot__label">
             {w("piles.add_label")}
-            <input className="rd-spot__input" value={word} maxLength={100} onChange={(e) => setWord(e.target.value)} />
+            <input className="rd-spot__input" value={word} maxLength={60} onChange={(e) => setWord(e.target.value)} />
           </label>
           <Button variant="secondary" type="submit" disabled={pending || !word.trim()}>
             {w("piles.add_button")}
@@ -426,7 +417,7 @@ export function Piles() {
           {entries.length === 0 ? (
             <p className="rd-note">{w("piles.empty")}</p>
           ) : (
-            <Parts caseId={caseId} list={pile} entries={entries} terms={data.terms} locale={locale} />
+            <Parts caseId={caseId} entries={entries} terms={data.terms} locale={locale} />
           )}
           {moreProblem && <Notice tone="error">{moreProblem}</Notice>}
           {next !== null && (
