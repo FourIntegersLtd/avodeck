@@ -24,7 +24,7 @@ from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
-from tests.fixtures.report.focus import confirm_focus, draw_sample, read_via_entry, set_choice
+from tests.fixtures.report.focus import PERIOD, confirm_focus, draw_sample, read_via_entry, record_runs, set_choice
 from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready, store_signature
 from tests.support.ai import CELL_ENV, cell
 from tests.support.db import ClientFor
@@ -448,6 +448,7 @@ def focus_with_origins(
     snapshot: dict[str, object] = {
         "issues": [{"id": issue, "number": 1, "text": "Whether the result was acted on"}],
         "terms": terms,
+        **PERIOD,
     }
     return add_focus_version(admin, world.case, version, world.expert, snapshot)
 
@@ -497,11 +498,13 @@ async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the
     await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
     await store_signature(storage, admin, world)
     first = focus_with_origins(admin, world, 1, {"ferritin": "expert", "Hb": "expert"})
+    record_runs(admin, world.case, first)
     draw_sample(admin, world.case, first, world.expert, [])
     await steps["build"]()
     assert (await steps["check"]())["passed"] is True
     # the same words, but one of them is now the AI's suggestion the expert accepted
     second = focus_with_origins(admin, world, 2, {"ferritin": "expert", "Hb": "ai"})
+    record_runs(admin, world.case, second)
     draw_sample(admin, world.case, second, world.expert, [])
 
     resp = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)

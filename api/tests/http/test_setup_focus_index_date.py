@@ -6,6 +6,10 @@ takes effect only in the next version: `POST /focus/confirm` writes it into the 
 when there is none, so a case without one compares equal to its older versions), the focus says `pending_changes`
 while it differs from the last version, and a changed date makes a new version and one new scoring. A date in the
 future, or one that is not a date, is refused with 422. The date is never logged.
+
+Since decision 0048 the date does not stand in for the period the expert reads in full: a new confirm needs a period
+(`arrange` sets one), and the date is kept beside it. Only a version confirmed before the period existed is still
+read through its date.
 """
 
 # ruff: noqa: F811  (the shared fixtures are imported from the questions tests)

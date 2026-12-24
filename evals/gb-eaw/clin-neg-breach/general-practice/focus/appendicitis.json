@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "appendicitis",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that on 12 July 2021 the Defendant diagnosed gastroenteritis without examining his abdomen properly, missed acute appendicitis, and that the appendix perforated.",
+ "period": {
+  "start": "2021-07-01",
+  "end": "2021-07-31"
+ },
+ "entries": [
+  {"id": "app-p01", "kind": "note", "source_type": "hospital", "event_date": "2021-08-17", "text": "Ward transcript. CRP 311 (0 - 5), WCC 21.9 (4.0 - 11.0), taken on arrival 14 July.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["CRP 311", "WCC 21.9"]},
+  {"id": "app-p02", "kind": "prescription", "source_type": "hospital", "event_date": "2021-08-03", "text": "Take home: metronidazole 400mg and ciprofloxacin 500mg 7 days, drain dressing packs.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["metronidazole 400mg", "ciprofloxacin 500mg", "drain dressing packs"]},
+  {"id": "app-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2021-06-15", "text": "Surgical hot clinic for right sided tummy pain. Did not attend.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Surgical hot clinic", "right sided tummy pain", "Did not attend"]},
+  {"id": "app-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-05-11", "text": "Vomiting bug, whole class off. Abdomen soft. No guarding, no right iliac fossa tenderness.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No guarding", "no right iliac fossa tenderness"]},
+  {"id": "app-p05", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2021-06-08", "text": "Mum asks if apendisitis, tumy pain gone to right side. See if settles.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["apendisitis", "tumy"]},
+  {"id": "app-p06", "kind": "note", "source_type": "hospital", "event_date": "2021-08-10", "text": "Perf appx, lap converted. RIF collection, IR drain.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Perf appx", "lap converted", "RIF", "IR drain"]},
+  {"id": "app-p07", "kind": "consultation", "source_type": "out_of_hours", "event_date": "2021-06-22", "text": "pa1n m0ved t0 R |owcr, v0m x4, reb0und ?+. T 38.l", "ocr_confidence": 0.65, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["pa1n m0ved t0 R |owcr", "reb0und ?+"]},
+  {"id": "app-p08", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-10-11", "text": "Grumbling pain low on the right, three spells this year. Bowel habit normal. Watch.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Grumbling pain low on the right"]},
+  {"id": "app-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-06-10", "text": "Braces rubbing. Sports form. Spots on back. Curled up with stomach pain and could not hop on his right leg. Verruca cream.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Curled up with stomach pain and could not hop on his right leg"]},
+  {"id": "app-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2021-08-24", "text": "ZZJ101, date of onset July.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZJ101"]},
+  {"id": "app-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2021-06-24", "text": "Started round the belly button then slid down to his hip. Every bump in the road made him yell. Off his food, even chips.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Started round the belly button then slid down to his hip", "Every bump in the road made him yell"]},
+  {"id": "app-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-06-01", "text": "Twin sister had burst appendix last year. Father asks what to look for.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Twin sister had burst appendix"]},
+  {"id": "app-n001", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2015-06-24", "text": "Appendix B of insurance form missing, sent again.", "planted": false, "core": false, "lookalike": true},
+  {"id": "app-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-02-15", "text": "Tummy tuck enquiry, not provided.", "planted": false, "core": false, "lookalike": true},
+  {"id": "app-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-02-23", "text": "Travel sickness on ferry.", "planted": false, "core": false, "lookalike": true},
+  {"id": "app-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-10-31", "text": "Hip clicks in dance class.", "planted": false, "core": false, "lookalike": true},
+  {"id": "app-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-05-13", "text": "Vomited after eating whole Easter egg, fine.", "planted": false, "core": false, "lookalike": true},
+  {"id": "app-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-02-24", "text": "Right hand sprain, cricket.", "planted": false, "core": false, "lookalike": true},
+  {"id": "app-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-06-30", "text": "Stitch when running, gone when stops.", "planted": false, "core": false, "lookalike": true},
+  {"id": "app-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-07-23", "text": "Navel piercing crusty, saline.", "planted": false, "core": true, "lookalike": true},
+  {"id": "app-n009", "kind": "note", "source_type": "primary_care_record", "event_date": "2015-04-11", "text": "Dressing change to graze on shin. Clean and dry.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n010", "kind": "note", "source_type": "primary_care_record", "event_date": "2020-07-14", "text": "Audiometry within normal limits both ears.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n011", "kind": "note", "source_type": "primary_care_record", "event_date": "2021-04-10", "text": "Plaster removed from finger, moving well.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n012", "kind": "note", "source_type": "primary_care_record", "event_date": "2014-03-18", "text": "Holiday vaccine schedule printed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n013", "kind": "note", "source_type": "primary_care_record", "event_date": "2017-09-08", "text": "Hearing aid tubing replaced.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n014", "kind": "note", "source_type": "primary_care_record", "event_date": "2015-03-09", "text": "Eye test chart, 6/6 both eyes with glasses.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n015", "kind": "note", "source_type": "hospital", "event_date": "2014-01-08", "text": "Hand therapy group, week 3. Putty exercises. Good grip.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n016", "kind": "note", "source_type": "hospital", "event_date": "2015-10-20", "text": "Audiology. New hearing aids fitted and programmed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n017", "kind": "note", "source_type": "hospital", "event_date": "2017-05-04", "text": "Optometry. New varifocal prescription given.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n018", "kind": "note", "source_type": "hospital", "event_date": "2020-07-16", "text": "Dental hygienist visit. Scale and polish.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n019", "kind": "note", "source_type": "hospital", "event_date": "2014-04-02", "text": "Dermatology nurse. Light treatment session 12 of 20, skin clearing.", "planted": false, "core": false, "lookalike": false},
+  {"id": "app-n020", "kind": "examination", "source_type": "hospital", "event_date": "2016-03-06", "text": "Hand X-ray. No fracture. Old healed injury of fifth finger.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

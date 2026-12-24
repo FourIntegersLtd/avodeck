@@ -1,0 +1,7 @@
+jurisdiction: zz-test
+specialty: zz-coded
+version: 0.0.1
+# Made-up data that never enters a real cell; approved so a cell that takes only approved packs can load the fixtures.
+status: approved
+approved_by: Test Reviewer
+approved_on: 2026-12-23

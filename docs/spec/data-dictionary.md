@@ -469,6 +469,15 @@ A joint expert is one with two or more current instructing parties; no separate 
 | embedding | The search vector, made from the page's words with names and identifiers taken out |
 | created_at / updated_at | When it was first made and last remade |
 
+### entry_embeddings
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry the vector describes (one per entry) |
+| bundle_id | The bundle the entry is in |
+| model | Which embedder made it; an entry made by an older one is made again |
+| embedding | The search vector, made from the entry's words with names and identifiers taken out |
+| created_at / updated_at | When it was first made and last remade |
+
 ### pipeline_runs
 | Field | In plain words |
 |---|---|
@@ -712,6 +721,42 @@ A joint expert is one with two or more current instructing parties; no separate 
 | band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown, or an entry dated within the pack's days either side of the index date the expert gave), unreadable (could not be read) or none |
 | score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
 | matched | The ids of the listed words that were found (ids only, never text) |
+| core | The expert must read this entry whatever the searches find |
+| core_reason | Why: period (dated in the period the expert set), undated (no date), kind or source (the pack always shows that kind of entry or source). Empty when it is not in the core |
+
+### entry_focus_raises
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry that was found |
+| focus_version_id | Which confirmed list of issues the search used |
+| route | Which search found it: words, codes, meaning, rules or ai_read |
+| reason_key | A short key from a closed list saying why; empty for a word match, where the word is the reason |
+| mention | How the mention reads: negated (it was absent), historical (it was in the past) or family (a relative); empty for a plain mention. It never lowers the entry |
+| term_id | The id of the listed word it belongs to, for a word match |
+| word_ids | The ids of the words on the page (ids only, never text) |
+| model_id / prompt_version | The model that found it, and its instructions' version, when a model did |
+
+### focus_ai_reads
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry the AI was asked about: one that no other search had found |
+| focus_version_id | Which confirmed list of issues it was asked with |
+| status | read (it was answered) or not_read (there was no usable answer, so the entry counts as not covered) |
+| grade | clear (it bears on an issue), may (it could) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
+| reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
+| word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
+| model_id / prompt_version | The model that answered, and its instructions' version |
+| batch_id / job_id | Which call and which job the answer came from |
+
+### focus_route_runs
+| Field | In plain words |
+|---|---|
+| focus_version_id | Which confirmed list of issues was searched for |
+| route | Which search |
+| status | ran (it looked at every entry), partial (some could not be looked at), failed (none could) or off (not switched on, or nothing to look for) |
+| considered / raised / not_covered | How many entries it looked at, how many of those it raised, and how many it could not look at |
+| pack_versions / rule_set | Which packs and which set of rules it ran under |
+| started_at / finished_at | When it ran |
 
 ### page_pictures_served
 | Field | In plain words |
@@ -724,8 +769,11 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | focus_version_id | Which confirmed list of issues the check was made for |
 | seed | The number that chose the entries, kept so the same ones show again |
+| sample_size | How many entries the check was meant to cover when it was made (a hundred since decision 0048). Empty means it was made under the old rule of five. Never changed |
 | entry_ids | The entries drawn from the "not matched" group (ids only). It changes only to repair the draw: an entry still to answer that can be read is never dropped, and an entry added is one of this case's, not sorted into another group (the database refuses anything else) |
 | answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
+| words | The expert's own words added during the check, kept until it is finished. At most 100; a word is never taken away |
+| words_applied_at | When those words were added to the issues, all together (empty until then); no word can be added to the check after that |
 | created_by | Who asked for the draw |
 | answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw; emptied again if the draw grows back and has entries to answer) |
 
@@ -1431,14 +1479,16 @@ Decision 0039, flag `focus_filter`.
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
 | snapshot | The issues, the words (each with where it came from: `pack`, `ai` or `expert`) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
+| snapshot, decision 0048 | What the version froze: `period_start` and `period_end` (the days the expert reads in full), `pack_versions` (each pack layer and its version), `rule_set` (the number of the sorting rules), `routes` (the searches that were on: the words and the meaning search always, `codes`, `rules` and `ai_read` only with the flags `focus_codes`, `focus_rules` and `focus_ai_read`, all beneath `focus_filter`) and `meaning_by_entry` (true when the flag `focus_meaning` was on, so the meaning search compared each entry and not each whole page; left out otherwise). A version without them is read as rule set 1, with the period taken as the pack's days either side of `index_date`, or no period when there is no index date |
 
 ### focus_settings
 Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | Field | In plain words |
 |---|---|
 | index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only so that records from the days around it (how many days comes from the pack) are always shown to the expert; nothing is hidden |
-| created_at / updated_at | When the date was first given and when it last changed |
-It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.
+| period_start / period_end | The first and last day of the period the expert will read in full (decision 0048), both included; empty until given, and the end is never before the start. Every record inside it is on the must-read list |
+| created_at / updated_at | When a date was first given and when one last changed |
+It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's. The period works the same way: confirming freezes it into the version with the pack versions, the rule set and the routes (all left out when no period is set). A pack that has moved on since the last confirm is not a change by itself; a new rule set or a different set of routes is.
 
 ### focus_case_choices
 Decision 0039 (amended), flag `focus_filter`. One row per case, made the first time the named expert switches focused review on or off for it.

@@ -23,7 +23,7 @@ import pytest
 from app.core.ai.pii import Stripped
 from app.core.db import Database
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import focus_job, focus_repo
+from app.features.pipeline import focus_job, focus_repo, focus_text
 from app.features.pipeline.paths import word_purpose
 from tests.repository.test_pipeline_focus_job import (
     BANDS,
@@ -213,7 +213,7 @@ async def test_a_run_whose_version_was_replaced_while_it_ran_stores_nothing_for_
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         await Rows(admin, seed, h).entry("chest pain")
         one = add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
-        real = focus_job._open_words
+        real = focus_text.open_words
         confirmed: list[uuid.UUID] = []
 
         async def confirm_another(*args: Any, **kwargs: Any) -> Any:

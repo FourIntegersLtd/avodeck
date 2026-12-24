@@ -15,6 +15,7 @@ from app.core import jobs, sandbox
 from app.core.config import sandbox_settings
 from app.core.contracts.events import DocumentUploaded, events
 from app.core.contracts.fact_dates import register_resolve_fact_event_date
+from app.core.contracts.focus import READ_FOCUS
 from app.core.contracts.pipeline import (
     PROCESS_BUNDLE,
     PROCESS_PAGES,
@@ -24,6 +25,7 @@ from app.core.contracts.pipeline import (
 from app.core.jobs import QUEUE_ROW_MAY_RESUME, RESUMABLE_PAUSES
 from app.features.pipeline import date_repair, record_gaps_reader, repo, wiring
 from app.features.pipeline.focus_job import SCORE_FOCUS, score_focus
+from app.features.pipeline.focus_read_job import read_focus_entries
 from app.features.pipeline.router import pipeline_router
 from app.features.pipeline.service import (
     EXTRACT_ENTRIES,
@@ -83,6 +85,7 @@ def register(registry: jobs.JobRegistry) -> None:
     registry.kind(REPAIR_FACT_DATES)(repair_fact_dates)
     registry.kind(EXTRACT_ENTRIES)(extract_entries)
     registry.kind(SCORE_FOCUS)(score_focus)
+    registry.kind(READ_FOCUS, changes_case=False)(read_focus_entries)
     registry.kind(RETRY_UNREAD_PAGES)(retry_unread_pages)
     registry.schedule(PURGE_QUARANTINED)(purge_quarantined)
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Issues in this case</title>
-<!-- Mock-up for decision 0039 (planned, flag focus_filter). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
+<!-- Mock-up for decisions 0039 and 0048 (flag focus_filter). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
 <style>
 body{margin:0;background:#F6F7F5;font-family:'Atkinson Hyperlegible',system-ui,sans-serif;color:#16201B;font-size:17px;line-height:1.5}
@@ -30,6 +30,18 @@ body{margin:0;background:#F6F7F5;font-family:'Atkinson Hyperlegible',system-ui,s
     <h1 style="margin:0;font-size:34px">Issues in this case</h1>
     <p style="margin:0;color:#4F5953;font-size:19px">These are the issues in the letter, in its own words. We use them to put the records in order, so the ones that matter come first. <b>Nothing is hidden.</b> You can always read every page in page order.</p>
   </div>
+
+  <section class="card" aria-label="The dates you will read in full">
+    <h2 style="margin:0;font-size:22px">The dates you will read in full</h2>
+    <p style="margin:0">Please give the first and last day of the time that matters most in this case. You must read all of these in full:</p>
+    <ul style="margin:0;padding-left:24px"><li>Every entry dated from the first day to the last day</li><li>Every entry with no date</li><li>The kinds of record that are always read in full</li></ul>
+    <p style="margin:0">Our searches put everything else in a suggested reading order. Nothing is hidden.</p>
+    <div style="display:flex;gap:20px;flex-wrap:wrap">
+      <label style="font-weight:700">First day<br><input type="date" value="2024-01-01" style="font:inherit;min-height:52px;padding:0 14px;border:1.5px solid #C9D1CC;border-radius:12px;margin-top:6px"></label>
+      <label style="font-weight:700">Last day<br><input type="date" value="2024-06-30" style="font:inherit;min-height:52px;padding:0 14px;border:1.5px solid #C9D1CC;border-radius:12px;margin-top:6px"></label>
+    </div>
+    <div><button class="btn2" type="button">Save these dates</button></div>
+  </section>
 
   <section class="card" aria-label="Issue 1">
     <div style="display:flex;align-items:center;gap:10px"><span style="padding:3px 10px;border-radius:8px;background:#16201B;color:#fff;font-weight:700;font-size:17px">Issue 1</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:#1E6B4E;font-weight:700">Confirmed</span></div>

@@ -196,7 +196,7 @@ async def request_unread_retry(conn: AsyncConnection, case_id: uuid.UUID) -> uui
         return None
     paused = await _paused_retry(conn, case_id)
     if paused is not None:
-        # A pause that is not resumable (the cost guard, the key service) never ends by itself: a press hands the
+        # A pause that is not resumable (the cost guard) never ends by itself: a press hands the
         # same job back to the queue, never a second job. If the pause comes back, the summary says so again.
         # Not while the case is over its allowance: that run would pause again at once.
         if await case_over_allowance(conn, case_id):

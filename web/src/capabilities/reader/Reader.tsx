@@ -32,6 +32,7 @@ import { noteRead, useBundlePages } from "./bundlePages";
 import { loadSearch, loadTools, saveSearch, saveTools, type SearchResult, type Tools } from "./search";
 import { loadStripHidden, loadView, saveStripHidden, saveView, loadSaveKeys, setSaveKeys } from "./viewer";
 import { inPageOrder, TypedWordToggles, WordToggles, type PageWord } from "./WordPicker";
+import { foundWords, useOpenedEntry, Why } from "./Why";
 import { w } from "./words";
 import { ChevronIcon, ClipIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, DotsIcon, TurnLeftIcon, UpsideDownIcon, UndoIcon, FitWidthIcon, WholePageIcon, TwoPagesIcon, ClearerCopyIcon, NotPatientIcon, KeyboardIcon } from "./icons";
 
@@ -161,7 +162,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   useEffect(() => forgetClipImages, [caseId]); // the pictures kept for this case are let go on leaving it
   const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
-  const matched = useMatchMarks(caseId, pageNo, read);
+  const openedEntry = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
+  const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : []);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
   const [pictureHere, setPictureHere] = useState(false);
   useEffect(() => {
@@ -1133,6 +1135,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             </div>
           )}
           {matched.boxes.length > 0 && <Notice tone="info">{matched.term ? w("piles.marked", { term: matched.term }) : w("piles.marked_plain")}</Notice>}
+          {read && openedEntry && openedEntry.entry.raises.length > 0 && (
+            <section className="rd-opened-why">
+              <h2>{w("piles.why")}</h2>
+              <Why entry={openedEntry.entry} terms={openedEntry.terms} />
+            </section>
+          )}
           {reassigned && facts !== null && <Notice tone="info">{w("read.reassigned")}</Notice>}
           <div className="rd-tabs">
             <SegmentedControl label={w("read.panel")} value={tab} onChange={(v) => setTab(v as PanelTab)} options={(["page", "notes", "clips"] as const).map((value) => ({ value, label: w(`read.panel.${value}`) }))} />

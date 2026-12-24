@@ -3,7 +3,7 @@
 // place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
 // spot-check behind one link; and, once nothing fails, signing.
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
@@ -26,6 +26,8 @@ type FixAt = { screen: string; item: string; sentence?: number | null };
  * the page on the reading screen. Null when the fix is to check again, on this screen. */
 function fixPath(fix: FixAt, caseId: string): string | null {
   if (fix.screen === "S16" && fix.item === "build") return null;
+  if (fix.screen === "S09" && fix.item === "spot_check") return `${screenPath("S09c", { caseId, params: {} }) ?? `/cases/${caseId}`}?pile=none`; // the pile the check is drawn from
+  if (fix.screen === "S07") return screenPath("preparing", { caseId, params: {} }) ?? `/cases/${caseId}`;
   const params: Record<string, string> = fix.screen === "S09" && /^\d+$/.test(fix.item) ? { item: fix.item, page: fix.item } : { item: fix.item };
   const path = screenPath(fix.screen, { caseId, params }) ?? `/cases/${caseId}`;
   const query = new URLSearchParams();
@@ -40,9 +42,10 @@ function useResultName() {
   const { pack } = useCaseFrame();
   return (r: Result) => r.text ?? (t(`report.check.name.${r.key}`, {}, "") || kindWord(pack, r.key));
 }
-const UNITS = ["fact", "quote", "page", "question", "guideline", "figure"] as const;
-/** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know). */
-const explanation = (r: Result) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, {}, "")) || t(`report.check.explain.${r.key}`, {}, ""));
+const UNITS = ["fact", "quote", "page", "question", "guideline", "figure", "entry"] as const;
+/** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know).
+ * `size`: how many entries the check of the entries with no link found asks for, as the server says. */
+const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
 
 /** "214 facts" or "1,231 of 1,231 pages"; just the number for a unit this screen has no word for. */
 function counted(r: Result, locale: string): string | null {
@@ -121,6 +124,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   if (version && version.status !== "draft") return <AfterSigning caseId={caseId} version={version} onChanged={report.reload} />;
   const check = found.data ?? null;
   const { declarations } = pack.data;
+  const size = check?.spot_check_sample_size ?? 0;
   const failed = check?.failed ?? [];
   const notRun = check?.not_run ?? [];
   const passed = check?.passed_checks ?? [];
@@ -176,14 +180,14 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
             r.key === "required_contents_present" && report.data ? (
               <Contents key={r.key} caseId={caseId} result={r} items={report.data.checklist.items} />
             ) : (
-              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
+              <Failed key={r.key} caseId={caseId} result={r} size={size} declarations={declarations} />
             ),
           )}
           {notRun.map((r) => (
             <li key={r.key} aria-label={nameOf(r)}>
               <Callout title={<Titled lead={w("check.unchecked_title")} name={nameOf(r)} />} icon={<AlertIcon />}>
                 <p>{w("check.not_run")}</p>
-                {explanation(r) && <p>{explanation(r)}</p>}
+                {explanation(r, size) && <p>{explanation(r, size)}</p>}
               </Callout>
             </li>
           ))}
@@ -213,7 +217,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
           <p className="av-muted">{w("check.warned_intro")}</p>
           <ul className="rp-fixes">
             {warned.map((r) => (
-              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} lead={w("check.warned_title")} />
+              <Failed key={r.key} caseId={caseId} result={r} size={size} declarations={declarations} lead={w("check.warned_title")} />
             ))}
           </ul>
         </section>
@@ -222,7 +226,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       {check?.warnings_status === "pending" && <p className="av-muted">{w("check.warnings_pending")}</p>}
       {check?.warnings_status === "not_run" && <p className="av-muted">{w("check.warnings_not_run")}</p>}
 
-      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} />}
+      {ready && version && <SignPanel signing={signing} caseId={caseId} version={version} declarations={declarations} onDone={report.reload} onCheckAgain={() => void run()} />}
 
       {spotOpen && <SpotCheck caseId={caseId} />}
 
@@ -312,15 +316,37 @@ function Titled({ lead, name }: { lead: string; name: string }) {
   );
 }
 
-function Failed({ caseId, result, declarations, lead = w("check.failed_title") }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"]; lead?: string }) {
+/** The pages of the must-read entries still to read, folded: the server links to at most the first fifty. */
+function PagesToRead({ caseId, result }: { caseId: string; result: Result }) {
+  const locale = useLocale();
+  const total = result.count.toLocaleString(locale);
+  return (
+    <details className="rp-fold">
+      <summary>{w("check.pages_see", { total })}</summary>
+      <div className="av-stack">
+        {result.count > result.fixes.length && <p>{w("check.pages_first", { shown: result.fixes.length, total })}</p>}
+        <ul className="rp-pages" aria-label={w("check.pages_label")}>
+          {result.fixes.map((fix) => (
+            <li key={fix.item}><Link className="av-text-link rp-pages__link" to={fixPath(fix, caseId)!}>{w("check.page", { page: fix.item })}</Link></li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}
+
+function Failed({ caseId, result, size, declarations, lead = w("check.failed_title") }: { caseId: string; result: Result; size: number; declarations: Schemas["CasePack"]["declarations"]; lead?: string }) {
   const nameOf = useResultName();
+  const locale = useLocale();
   const fix = result.fixes[0] ?? result.fix;
+  const pages = result.key === "core_read_in_full" && result.count > 1;
   const to = fix ? fixPath(fix, caseId) : null;
   return (
     <li aria-label={nameOf(result)}>
       <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
-        {explanation(result) && <p>{explanation(result)}</p>}
-        {result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
+        {explanation(result, size) && <p>{explanation(result, size)}</p>}
+        {result.unit === "entry" && !!result.total && <p>{counted(result, locale)}</p>}
+        {pages ? <PagesToRead caseId={caseId} result={result} /> : result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
         {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} declarations={declarations} />}
       </Callout>
     </li>

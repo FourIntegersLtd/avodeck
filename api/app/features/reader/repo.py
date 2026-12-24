@@ -57,15 +57,16 @@ async def record_read_once(
     dwell_seconds: int,
     via: str = "page",
 ) -> bool:
-    """Append a read only when this person has none for the page, also when two requests race: the second waits
-    for the first to commit, then finds its row. True when a row was added."""
+    """Append a read only when this person has none for the page in this case (cases can share a bundle, ADR 0034),
+    also when two requests race: the second waits for the first to commit, then finds its row. True when a row was
+    added."""
     await conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_READ_ONCE_LOCK, f"{page_id}:{person_id}"))
     cur = await conn.execute(
         "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds, via)"
         " select %s, %s, %s, %s, %s"
-        " where not exists (select 1 from app.page_reads where page_id = %s and person_id = %s)"
+        " where not exists (select 1 from app.page_reads where case_id = %s and page_id = %s and person_id = %s)"
         " returning 1",
-        (case_id, page_id, person_id, dwell_seconds, via, page_id, person_id),
+        (case_id, page_id, person_id, dwell_seconds, via, case_id, page_id, person_id),
     )
     return await cur.fetchone() is not None
 
@@ -122,9 +123,13 @@ async def citing_read_page_ids(conn: AsyncConnection, case_id: uuid.UUID, person
 
 DEFAULT_SECONDS_PER_PAGE = 20
 
-_PAGE_COLUMNS = """
+# The person's reads of the page `p` for the case `c`: a read in another case on the same bundle is not one here.
+_MY_READS = """select 1 from app.page_reads r
+                   where r.case_id = c.id and r.page_id = p.id and r.person_id = %(person)s"""
+
+_PAGE_COLUMNS = f"""
     p.bundle_page_no, p.id, p.source_type,
-    exists (select 1 from app.page_reads r where r.page_id = p.id and r.person_id = %(person)s) as read,
+    exists ({_MY_READS}) as read,
     case when c.period_start is null or c.period_end is null then null
          else coalesce((select bool_or(d between c.period_start and c.period_end)
                         from app.page_analysis a, unnest(a.printed_dates) d where a.page_id = p.id), false)
@@ -138,12 +143,13 @@ _DETAIL_COLUMNS = """,
     p.rotation, p.relevance, p.needs_clearer_copy, c.period_start, c.period_end,
     (select s.bundle_page_no from app.pages s where s.id = p.superseded_by_page_id) as superseded_by_page_no,
     p.handwriting, p.transcribed_by_expert_text is not null as has_transcription,
-    (select min(r.at) from app.page_reads r where r.page_id = p.id and r.person_id = %(person)s) as first_read_at
+    (select min(r.at) from app.page_reads r
+     where r.case_id = c.id and r.page_id = p.id and r.person_id = %(person)s) as first_read_at
 """
 
 _FILTERS = {
     None: "",
-    "unread": "and not exists (select 1 from app.page_reads r where r.page_id = p.id and r.person_id = %(person)s)",
+    "unread": f"and not exists ({_MY_READS})",
     "period": """and c.period_start is not null and c.period_end is not null and exists (
                    select 1 from app.page_analysis a, unnest(a.printed_dates) d
                    where a.page_id = p.id and d between c.period_start and c.period_end)""",
@@ -241,7 +247,7 @@ async def progress(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UU
         """with shown as (select p.id, p.source_type from app.pages p
                     where p.bundle_id = (select bundle_id from app.cases where id = %(case)s) and not p.quarantined),
                 mine as (select s.source_type, r.page_id, r.dwell_seconds from app.page_reads r
-                         join shown s on s.id = r.page_id where r.person_id = %(person)s),
+                         join shown s on s.id = r.page_id where r.case_id = %(case)s and r.person_id = %(person)s),
                 pace as (select source_type, percentile_cont(0.5) within group (order by dwell_seconds) as m
                          from mine group by source_type),
                 overall as (select percentile_cont(0.5) within group (order by dwell_seconds) as m from mine)
@@ -266,7 +272,8 @@ async def progress_many(
                     join app.pages p on p.bundle_id = c.bundle_id and not p.quarantined
                     where c.id = any(%(cases)s)),
                 mine as (select s.case_id, s.source_type, r.page_id, r.dwell_seconds from app.page_reads r
-                         join shown s on s.id = r.page_id where r.person_id = %(person)s),
+                         join shown s on s.id = r.page_id and s.case_id = r.case_id
+                         where r.person_id = %(person)s),
                 pace as (select case_id, source_type, percentile_cont(0.5) within group (order by dwell_seconds) as m
                          from mine group by case_id, source_type),
                 overall as (select case_id, percentile_cont(0.5) within group (order by dwell_seconds) as m
@@ -280,7 +287,8 @@ async def progress_many(
                             left join pace on pace.case_id = s.case_id
                                           and pace.source_type is not distinct from s.source_type
                             where s.case_id = c.id
-                              and not exists (select 1 from mine m where m.page_id = s.id)), 0)
+                              and not exists (select 1 from mine m
+                                              where m.page_id = s.id and m.case_id = s.case_id)), 0)
            from app.cases c where c.id = any(%(cases)s)""",
         {"cases": case_ids, "person": person_id, "default": DEFAULT_SECONDS_PER_PAGE},
     )

@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "ectopic_pregnancy",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that on 26 August 2022 the Defendant failed to carry out a pregnancy test when she attended with lower abdominal pain, failed to consider ectopic pregnancy, and that her fallopian tube ruptured two days later.",
+ "period": {
+  "start": "2022-08-15",
+  "end": "2022-09-15"
+ },
+ "entries": [
+  {"id": "ect-p01", "kind": "note", "source_type": "hospital", "event_date": "2022-10-04", "text": "Copy lab slip. Serum hCG 4120 IU/L, 48 hours later 4390 IU/L. Hb 74 g/L (115 - 165).", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Serum hCG 4120 IU/L", "4390 IU/L"]},
+  {"id": "ect-p02", "kind": "prescription", "source_type": "hospital", "event_date": "2022-09-20", "text": "Methotrexate 85 mg IM single dose, given in early pregnancy unit. Avoid folic acid.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Methotrexate 85 mg IM"]},
+  {"id": "ect-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2022-08-09", "text": "Early pregnancy scan 10:00. DNA. Phone number unobtainable.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Early pregnancy scan", "DNA"]},
+  {"id": "ect-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2022-07-05", "text": "Tummy ache, loose stool. Pregnancy test negative. No shoulder tip pain, no bleeding.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["Pregnancy test negative", "No shoulder tip pain", "no bleeding"]},
+  {"id": "ect-p05", "kind": "administrative_task", "source_type": "hospital", "event_date": "2022-11-08", "text": "Dictated: 'eptopic pregnancy, left falopian tube removed', please amend spelling.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["eptopic", "falopian"]},
+  {"id": "ect-p06", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2022-08-02", "text": "LMP 7/52. LIF pain, PVB spotting. UPT +ve. ?UTI.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["LMP", "LIF pain", "PVB", "UPT +ve"]},
+  {"id": "ect-p07", "kind": "phone_consultation", "source_type": "out_of_hours", "event_date": "2022-07-26", "text": "|ate per1od, poin 0ne s1de l0w d0wn, fa1nt in sh0wer. adv poracet", "ocr_confidence": 0.66, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["|ate per1od", "poin 0ne s1de l0w d0wn"]},
+  {"id": "ect-p08", "kind": "note", "source_type": "hospital", "event_date": "2015-05-26", "text": "Gynaecology ward. Right tube removed, pregnancy in tube. Keep early scan next time.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Right tube removed, pregnancy in tube"]},
+  {"id": "ect-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2022-08-04", "text": "Eyebrow stitches out. Eczema flare. Asks about dental care. Two weeks overdue and a stabbing on the left when she sits. Bus pass.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Two weeks overdue and a stabbing on the left when she sits"]},
+  {"id": "ect-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2022-10-11", "text": "ZZG101. Closed.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZG101"]},
+  {"id": "ect-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2022-07-29", "text": "Coil in for years, sore boobs, sick every morning, and a pain in her collar bone when lying flat. Went grey at work.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Coil in for years, sore boobs, sick every morning", "a pain in her collar bone"]},
+  {"id": "ect-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-02-16", "text": "Coil request. Chlamydia twice, pelvic infection 2017, previous ectopic on summary.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "historical", "relevant_words": ["Chlamydia twice, pelvic infection 2017", "previous ectopic"]},
+  {"id": "ect-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-11-18", "text": "Pregnant daughter in law, asks about whooping cough jab for grandparents.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2020-04-10", "text": "Ectopic beats years ago, never any trouble, not on treatment, here for wax.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2022-07-04", "text": "Inner tube ride, bruised coccyx.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-02-20", "text": "Test drive of mobility scooter, wants form.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-11-21", "text": "Eustachian tube blocked after flight, blowing exercises.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2020-06-01", "text": "Scan of thyroid lump, benign cyst.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2021-09-14", "text": "Late for appointment, rebooked.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-05-19", "text": "Rupture of water main, surgery closed one day.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ect-n009", "kind": "note", "source_type": "hospital", "event_date": "2020-01-27", "text": "Hand therapy group, week 3. Putty exercises. Good grip.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n010", "kind": "note", "source_type": "hospital", "event_date": "2022-01-01", "text": "Audiology. New hearing aids fitted and programmed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n011", "kind": "note", "source_type": "hospital", "event_date": "2021-01-06", "text": "Optometry. New varifocal prescription given.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n012", "kind": "note", "source_type": "hospital", "event_date": "2015-06-14", "text": "Dental hygienist visit. Scale and polish.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n013", "kind": "note", "source_type": "hospital", "event_date": "2018-10-03", "text": "Dermatology nurse. Light treatment session 12 of 20, skin clearing.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n014", "kind": "examination", "source_type": "hospital", "event_date": "2020-08-29", "text": "Hand X-ray. No fracture. Old healed injury of fifth finger.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n015", "kind": "examination", "source_type": "hospital", "event_date": "2018-05-01", "text": "Knee X-ray. Minor wear. No loose body.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n016", "kind": "examination", "source_type": "primary_care_record", "event_date": "2015-04-30", "text": "Range of elbow movement full. Tender outer side only.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ect-n017", "kind": "result", "source_type": "results", "event_date": "2022-09-03", "text": "Nail clippings. Fungal elements seen. Trichophyton grown.", "planted": false, "core": true, "lookalike": false},
+  {"id": "ect-n018", "kind": "result", "source_type": "results", "event_date": "2022-08-24", "text": "Skin swab. Normal skin flora only.", "planted": false, "core": true, "lookalike": false},
+  {"id": "ect-n019", "kind": "result", "source_type": "results", "event_date": "2018-03-02", "text": "Rubella immunity: immune.", "planted": false, "core": true, "lookalike": false},
+  {"id": "ect-n020", "kind": "result", "source_type": "results", "event_date": "2020-03-19", "text": "Hepatitis B surface antibody: adequate response.", "planted": false, "core": true, "lookalike": false}
+ ]
+}

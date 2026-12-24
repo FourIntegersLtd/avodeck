@@ -28,6 +28,9 @@ from app.core.contracts.case_identity import identity_for
 from app.core.contracts.focus import (
     SCORE_FOCUS,
     case_focus,
+    enabled_routes,
+    frozen_settings,
+    meaning_by_entry_on,
     queue_focus_scoring,
     require_focus_on,
     scoring_status,
@@ -36,10 +39,11 @@ from app.core.contracts.focus import (
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
+from app.core.packs import MergedPack
 from app.features.setup import ai_tasks, focus, services
 from app.features.setup.common import not_found
 from app.features.setup.router import router
-from app.features.setup.routes_case import Crypto, ViewContent, _pack, conflict
+from app.features.setup.routes_case import Crypto, ViewContent, _case_packs, _pack, conflict
 from app.features.setup.routes_questions import _latest
 
 FOCUS_AI = "focus_ai_terms"
@@ -81,10 +85,21 @@ class FocusIssueOut(BaseModel):
     terms: list[IssueTermOut]
 
 
+class FocusPeriodOut(BaseModel):
+    """The days the expert reads in full, both included."""
+
+    start: date
+    end: date
+
+
 class FocusOut(BaseModel):
     index_date: date | None = Field(
         description="The date of the event the case is about, as the expert gave it (none if not); it takes effect"
         " with the next confirm."
+    )
+    period: FocusPeriodOut | None = Field(
+        description="The period the expert reads in full, as they set it (none if not); it takes effect with the next"
+        " confirm."
     )
     issues: list[FocusIssueOut]
     version: int | None = Field(description="The newest confirmed focus version, or none.")
@@ -131,6 +146,15 @@ class IndexDateIn(BaseModel):
 
 class IndexDateOut(BaseModel):
     index_date: date | None
+
+
+class FocusPeriodIn(BaseModel):
+    """Both days, both included."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: Annotated[date, BeforeValidator(_iso_date)]
+    end: Annotated[date, BeforeValidator(_iso_date)]
 
 
 class NewIssue(BaseModel):
@@ -253,20 +277,37 @@ async def _last_version(conn: DbConn, case_id: uuid.UUID) -> dict[str, Any] | No
 
 def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether `new` says what the stored version `old` says. A version confirmed before words carried their origin
-    has none on its words; that alone is no difference (the origin of the word is not something the expert changed)."""
+    has none on its words; that alone is no difference (the origin of the word is not something the expert changed).
+    Nor is a pack that has moved on since: `old` keeps the pack versions it froze (decision 0048)."""
     if len(old["terms"]) != len(new["terms"]):
         return False
     terms = [
         {k: v for k, v in n.items() if k != "origin"} if "origin" not in o else n
         for o, n in zip(old["terms"], new["terms"], strict=True)
     ]
-    return old == {**new, "terms": terms}
+    ours, theirs = {**old, "pack_versions": None}, {**new, "terms": terms, "pack_versions": None}
+    return ours == theirs
 
 
 async def _index_date(conn: DbConn, case_id: uuid.UUID) -> date | None:
     cur = await conn.execute("select index_date from app.focus_settings where case_id = %s", (case_id,))
     row = await cur.fetchone()
     return row[0] if row else None
+
+
+async def _period(conn: DbConn, case_id: uuid.UUID) -> FocusPeriodOut | None:
+    cur = await conn.execute(
+        "select period_start, period_end from app.focus_settings"
+        " where case_id = %s and period_start is not null and period_end is not null",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return FocusPeriodOut(start=row[0], end=row[1]) if row else None
+
+
+def _refuse_future(pack: Any, day: date) -> None:
+    if day > datetime.now(ZoneInfo(pack.timezone)).date():
+        raise ApiError("invalid", "The date cannot be in the future.", 422)
 
 
 async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: bool) -> dict[str, Any]:
@@ -325,6 +366,15 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: Any, *, preview: boo
     index_date = await _index_date(conn, case_id)
     if index_date is not None:  # left out when there is none, so a case without one equals its older versions
         snapshot["index_date"] = index_date.isoformat()
+    period = await _period(conn, case_id)
+    if period is not None:  # left out when there is none: such a version is read through its index date
+        snapshot |= frozen_settings(
+            pack,
+            period.start,
+            period.end,
+            routes=await enabled_routes(conn, case_id),
+            meaning_by_entry=await meaning_by_entry_on(conn, case_id),
+        )
     return snapshot
 
 
@@ -438,6 +488,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
     snapshot = await _snapshot(conn, case_id, pack, preview=True)
     return FocusOut(
         index_date=await _index_date(conn, case_id),
+        period=await _period(conn, case_id),
         issues=await _issues(conn, case_id, pack),
         version=int(last["version"]) if last else None,
         reading=reading,
@@ -452,8 +503,8 @@ async def set_index_date(
 ) -> IndexDateOut:
     """Give, change or clear the date of the event the case is about. It waits for the next confirm, like a word."""
     pack = await _pack(request, conn, case_id)
-    if body.index_date is not None and body.index_date > datetime.now(ZoneInfo(pack.timezone)).date():
-        raise ApiError("invalid", "The date cannot be in the future.", 422)
+    if body.index_date is not None:
+        _refuse_future(pack, body.index_date)
     await conn.execute(
         "insert into app.focus_settings (case_id, index_date) values (%s, %s)"
         " on conflict (case_id) do update set index_date = excluded.index_date",
@@ -461,6 +512,23 @@ async def set_index_date(
     )
     await audit.record(conn, action="focus.index_date_changed", target=f"focus_settings:{case_id}", case_id=case_id)
     return IndexDateOut(index_date=body.index_date)
+
+
+@router.put("/cases/{case_id}/focus/period", response_model=FocusPeriodOut)
+async def set_period(
+    case_id: uuid.UUID, body: FocusPeriodIn, access: Confirm, _on: On, request: Request, conn: DbConn
+) -> FocusPeriodOut:
+    """Set or change the period the expert reads in full (decision 0048). It waits for the next confirm, like a word."""
+    if body.start > body.end:
+        raise ApiError("invalid", "The period cannot end before it starts.", 422)
+    _refuse_future(await _pack(request, conn, case_id), body.end)
+    await conn.execute(
+        "insert into app.focus_settings (case_id, period_start, period_end) values (%s, %s, %s)"
+        " on conflict (case_id) do update set period_start = excluded.period_start, period_end = excluded.period_end",
+        (case_id, body.start, body.end),
+    )
+    await audit.record(conn, action="focus.period_changed", target=f"focus_settings:{case_id}", case_id=case_id)
+    return FocusPeriodOut(start=body.start, end=body.end)
 
 
 @router.post("/cases/{case_id}/focus/issues", response_model=FocusIssueOut, status_code=201)
@@ -652,18 +720,26 @@ async def suggest_terms(
 async def confirm_focus(
     case_id: uuid.UUID, access: Confirm, _on: On, request: Request, conn: DbConn
 ) -> FocusConfirmedOut:
-    """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
+    """Record the issues and ticked words as the next focus version, unless they are what the last version holds."""
+    return await _confirm(conn, case_id, await _pack(request, conn, case_id))
 
-    Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
+
+async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
+    """Confirms for one case take turns (a lock held to the end of the transaction): a second one, from a double tap
     or another tab, then sees the version the first recorded and answers that nothing changed."""
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
+
+
+async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> FocusConfirmedOut:
+    await _take_turns(conn, case_id)
     cur = await conn.execute(
         "select count(*) from app.focus_issues where case_id = %s and status <> 'removed'", (case_id,)
     )
     row = await cur.fetchone()
     if not row or not row[0]:
         raise ApiError("no_issues", "There is no issue to confirm.", 409)
-    pack = await _pack(request, conn, case_id)
+    if await _period(conn, case_id) is None:
+        raise ApiError("invalid", "Set the period you will read in full first.", 422)
     async with conn.cursor(row_factory=dict_row) as cur0:
         await cur0.execute(
             f"{_ISSUE} where case_id = %s and status <> 'removed' order by number",
@@ -698,3 +774,31 @@ async def confirm_focus(
     await audit.record(conn, action="focus.confirmed", target=f"focus_version:{case_id}:{number}", case_id=case_id)
     queued = await queue_focus_scoring(conn, case_id) is not None
     return FocusConfirmedOut(version=number, issues=len(issues), words=len(terms), changed=True, scoring_queued=queued)
+
+
+async def add_focus_words(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...]) -> int:
+    """Add the words collected in a spot check to every issue not removed, as the expert's own ticked words, and
+    confirm once: one new version and one sort however many words. Returns the version now in force (the last one when
+    every word was already in it). The words show no issue of their own, so none is guessed.
+
+    This is a confirm, so it needs what a confirm needs (an issue, a period) and takes every other change waiting with
+    it. A refusal undoes the caller's whole request. The caller has checked the access (`require_case_access`); the
+    database checks it again and records `person_id`, the person of the request, on the version."""
+    await _take_turns(conn, case_id)
+    words: dict[str, str] = {}
+    for word in (" ".join(term.split()) for term in terms):
+        if word:
+            words.setdefault(word.lower(), word)  # the first spelling is the one kept
+    for word in words.values():
+        cur = await conn.execute(
+            "insert into app.focus_terms (case_id, issue_id, term, origin, status, created_at)"
+            " select case_id, id, %s, 'expert', 'accepted', clock_timestamp() from app.focus_issues"
+            " where case_id = %s and status <> 'removed' order by number"
+            " on conflict (issue_id, lower(term)) do update set status = 'accepted', retired = false"
+            " where app.focus_terms.status <> 'accepted' returning id",
+            (word, case_id),
+        )
+        for (term_id,) in await cur.fetchall():
+            await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
+    pack = services.current().packs.combine(*await _case_packs(conn, case_id))
+    return (await _confirm(conn, case_id, pack)).version

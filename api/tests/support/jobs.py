@@ -50,13 +50,14 @@ async def run_until_finished(
     *,
     concurrency: int = 1,
     timeout: float = 30,
+    ends: Sequence[str] = FINISHED,
 ) -> dict[uuid.UUID, str]:
     task = asyncio.create_task(worker.run(concurrency=concurrency))
     deadline = time.monotonic() + timeout
     try:
         while True:
             found = statuses(admin, jobs)
-            if len(found) == len(jobs) and all(s in FINISHED for s in found.values()):
+            if len(found) == len(jobs) and all(s in ends for s in found.values()):
                 return found
             if task.done():
                 task.result()
@@ -68,3 +69,10 @@ async def run_until_finished(
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+
+async def run_until_ended(
+    worker: JobWorker, admin: psycopg.Connection, jobs: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """As `run_until_finished`, but a pause is not an end: the worker must resume the job or fail it by itself."""
+    return await run_until_finished(worker, admin, jobs, ends=("done", "failed"))

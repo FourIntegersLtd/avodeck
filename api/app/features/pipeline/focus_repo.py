@@ -1,4 +1,4 @@
-"""SQL for focused review's scores (`entry_focus_scores`, migration 0148, decision 0039).
+"""SQL for focused review's scores (`entry_focus_scores`, migrations 0148 and 0154, decisions 0039 and 0048).
 
 Reads what scoring needs (entries with their page's facts, sealed words and stored embeddings) and writes one row per
 (entry, focus version). Rows hold ids and numbers, never page text (rule 6): this module returns sealed bytes for the
@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.features.pipeline.focus import BANDS, Scored
+from app.features.pipeline.focus import BANDS, EntryFact, Hit, Scored, Stored
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,19 @@ async def fact_words(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUI
     return out
 
 
+async def entry_facts(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUID, list[EntryFact]]:
+    """For each page, the facts read on it with their fields, for the rules search. Rejected ones are left out."""
+    cur = await conn.execute(
+        "select page_id, kind, fields, word_ids from app.facts where case_id = %s and status <> 'rejected'"
+        " order by page_id, id",
+        (case_id,),
+    )
+    out: dict[uuid.UUID, list[EntryFact]] = {}
+    for page_id, kind, fields, word_ids in await cur.fetchall():
+        out.setdefault(page_id, []).append(EntryFact(kind, fields or {}, tuple(word_ids or ())))
+    return out
+
+
 async def page_vectors(conn: AsyncConnection, case_id: uuid.UUID, model: str) -> dict[uuid.UUID, tuple[float, ...]]:
     """The stored embedding of each page of the case's bundle made by `model` (pages embedded by another model are left
     out: their vectors are not comparable)."""
@@ -117,14 +131,17 @@ async def store_scores(
         for each in scored
     ]
     await conn.execute(
-        "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched)"
-        " select t.entry_id, %s, %s, t.band, t.score, t.matched::jsonb"
-        " from unnest(%s::uuid[], %s::text[], %s::real[], %s::text[]) as t(entry_id, band, score, matched)"
+        "insert into app.entry_focus_scores"
+        " (entry_id, case_id, focus_version_id, band, score, matched, core, core_reason)"
+        " select t.entry_id, %s, %s, t.band, t.score, t.matched::jsonb, t.core_reason is not null, t.core_reason"
+        " from unnest(%s::uuid[], %s::text[], %s::real[], %s::text[], %s::text[])"
+        " as t(entry_id, band, score, matched, core_reason)"
         " join app.record_entries e on e.id = t.entry_id"
         " on conflict (entry_id, focus_version_id) do update set band = excluded.band, score = excluded.score,"
-        " matched = excluded.matched"
-        " where (app.entry_focus_scores.band, app.entry_focus_scores.score, app.entry_focus_scores.matched)"
-        " is distinct from (excluded.band, excluded.score, excluded.matched)",
+        " matched = excluded.matched, core = excluded.core, core_reason = excluded.core_reason"
+        " where (app.entry_focus_scores.band, app.entry_focus_scores.score, app.entry_focus_scores.matched,"
+        " app.entry_focus_scores.core_reason)"
+        " is distinct from (excluded.band, excluded.score, excluded.matched, excluded.core_reason)",
         (
             case_id,
             focus_version_id,
@@ -132,8 +149,38 @@ async def store_scores(
             [each.band for each in scored],
             [each.score for each in scored],
             matched,
+            [each.core_reason for each in scored],
         ),
     )
+
+
+async def stored_scores(conn: AsyncConnection, focus_version_id: uuid.UUID) -> dict[uuid.UUID, Stored]:
+    """What the last sort of the version stored for each entry."""
+    cur = await conn.execute(
+        "select entry_id, band, score, matched, core_reason from app.entry_focus_scores where focus_version_id = %s",
+        (focus_version_id,),
+    )
+    return {
+        entry_id: Stored(
+            band,
+            float(score),
+            tuple(Hit(uuid.UUID(m["term_id"]), uuid.UUID(m["page_id"]), tuple(m["word_ids"])) for m in matched),
+            core_reason,
+        )
+        for entry_id, band, score, matched, core_reason in await cur.fetchall()
+    }
+
+
+async def unmoved(conn: AsyncConnection, rows: Sequence[EntryRow]) -> set[uuid.UUID]:
+    """Which of these entries still hold the words they held when they were read. They are held that way until the
+    transaction ends, so nothing is stored for words that move to another entry meanwhile."""
+    cur = await conn.execute(
+        "select e.id from unnest(%s::uuid[], %s::uuid[], %s::int[], %s::int[]) as r(id, page_id, first_n, last_n)"
+        " join app.record_entries e on e.id = r.id and e.page_id = r.page_id and e.first_n = r.first_n"
+        " and e.last_n = r.last_n order by e.page_id, e.first_n for share of e",
+        ([r.entry_id for r in rows], [r.page_id for r in rows], [r.first_n for r in rows], [r.last_n for r in rows]),
+    )
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> EntryBands:

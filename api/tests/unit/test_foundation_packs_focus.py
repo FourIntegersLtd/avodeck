@@ -76,6 +76,13 @@ def test_unreadable_sets_a_confidence_floor(library: packs.PackLibrary, combo: C
     assert floor == combo.raw("specialty", "focus_topics.yaml")["unreadable"]["min_ocr_confidence"]
 
 
+def test_a_result_is_always_shown_at_launch(library: packs.PackLibrary) -> None:
+    """Decision 0048: results are part of what the expert reads whatever the searches find."""
+    always = merged(library, LAUNCH).focus_always_show()
+    assert "result" in always["entry_kinds"]
+    assert "results" in always["source_types"]
+
+
 # --- matching an issue's words to topics --------------------------------------------------------------------------
 
 
@@ -115,6 +122,14 @@ def test_the_pure_matcher_works_on_any_topic_list() -> None:
     topics = [{"key": "a", "triggers": ["red  door"]}, {"key": "b", "triggers": ["blue"]}]
     assert [t["key"] for t in packs.match_focus_topics(topics, "The RED-door was blue")] == ["a", "b"]
     assert packs.match_focus_topics(topics, "reddoor") == []
+
+
+def test_a_word_group_selects_only_when_all_its_words_are_there_in_any_order() -> None:
+    topics = [{"key": "a", "triggers": ["zzz"], "trigger_groups": [["red", "door"], ["old", "blue", "gate"]]}]
+    assert [t["key"] for t in packs.match_focus_topics(topics, "The DOOR, which was red")] == ["a"]
+    assert [t["key"] for t in packs.match_focus_topics(topics, "blue-painted gate, very old")] == ["a"]
+    for text in ("the red window", "a door", "reddish door", "old blue fence", ""):
+        assert packs.match_focus_topics(topics, text) == [], text
 
 
 # --- the launch content -------------------------------------------------------------------------------------------

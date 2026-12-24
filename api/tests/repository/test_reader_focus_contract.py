@@ -4,8 +4,8 @@
   entry for the version (default the current one), in page order, with its matched words as term id, page id and word
   ids. Never text. Someone who cannot see the case gets nothing.
 - `scoring_status(conn, case_id)`: `none` (no confirmed focus), `idle` (confirmed, nothing queued, no scores),
-  `scoring` (the job is waiting or running), `failed` (the newest job failed and the version has no scores), `ready`
-  (the current version has scores).
+  `scoring` (a job is waiting or running), `failed` (the newest job failed), `ready` (the current version has scores
+  and no job is under way or failed since).
 """
 
 from __future__ import annotations
@@ -121,4 +121,9 @@ async def test_the_scoring_status_follows_the_job_and_the_scores(
     admin.execute("update app.jobs set status = 'failed' where id = %s", (job,))
     assert await status() == "failed"
     score(admin, world, version, world["entries"][0], "none")
+    assert await status() == "failed"  # scores an earlier run left do not make a failed sort ready (decision 0048)
+    again = seed.job(world["case"], kind="score_focus")
+    admin.execute("update app.jobs set status = 'running' where id = %s", (again,))
+    assert await status() == "scoring"
+    admin.execute("update app.jobs set status = 'done' where id = %s", (again,))
     assert await status() == "ready"

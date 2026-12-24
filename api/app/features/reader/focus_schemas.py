@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.contracts.focus import CoreReason, MentionLabel, RouteKey
+
 Pile = Literal["match", "possible", "always", "unreadable", "none", "unsorted"]
 ScoringState = Literal["none", "idle", "scoring", "failed", "partial", "ready"]
 Answer = Literal["relevant", "not_relevant"]
@@ -20,8 +22,21 @@ class FocusTermOut(BaseModel):
 
 
 class MatchedOut(BaseModel):
+    """One of the expert's own words that matched. `word_ids` is empty while the entry is locked."""
+
     term_id: uuid.UUID
     page_no: int
+    word_ids: list[str]
+
+
+class RaiseOut(BaseModel):
+    """Why one search raised the entry: sent only once the person asking has read its page (rule 3)."""
+
+    route: RouteKey
+    reason_key: str | None
+    label: str | None  # the case pack's words for the reason; None when it has none (the screen says so neutrally)
+    mention: MentionLabel | None
+    term_id: uuid.UUID | None
     word_ids: list[str]
 
 
@@ -34,6 +49,11 @@ class PileEntry(BaseModel):
     last_page: int
     read: bool
     matched: list[MatchedOut]
+    core: bool  # in the must-read core, whatever its pile
+    core_reason: CoreReason | None
+    routes: list[RouteKey]  # the searches that raised it, by name
+    locked: bool  # until this person has read the page, `raises` and every `word_ids` are empty
+    raises: list[RaiseOut]
 
 
 class PileList(BaseModel):
@@ -43,6 +63,25 @@ class PileList(BaseModel):
     terms: list[FocusTermOut]
     entries: list[PileEntry]
     next_cursor: int | None
+    # Sent only when the must-read core is asked for (`core=true`): about all of it, whatever part is shown.
+    core_total: int = 0
+    core_read: int = 0  # how many of them the person asking has read
+
+
+class FocusSearchOut(BaseModel):
+    """How one search of the version went, in counts of entries. `nothing`: the version froze it and it had
+    nothing to look for; `off`: the version did not freeze it; `not_finished`: nothing is recorded for it yet."""
+
+    route: RouteKey
+    status: Literal["ran", "partial", "failed", "nothing", "off", "not_finished"]
+    considered: int
+    raised: int
+    not_covered: int
+
+
+class FocusSearchesOut(BaseModel):
+    focus_version: int | None
+    searches: list[FocusSearchOut]
 
 
 class EntryReadIn(BaseModel):
@@ -70,10 +109,14 @@ class FocusSpotCheckOut(BaseModel):
     answered: bool
     focus_version: int | None
     entries: list[SpotEntry]
+    sample_size: int  # the most entries this check takes: the draw's own rule, or the one a new draw will have
     # Set once there is a draw: how many entries it is meant to hold and how many it holds (what the report counts).
     # `drawn_size` below `intended_size` means the check is smaller than intended (pages set aside).
     intended_size: int = 0
     drawn_size: int = 0
+    answered_count: int = 0  # how many of the whole draw have an answer, whatever part of it is shown
+    waiting_words: list[str] = []  # the expert's own words added during the check and not applied yet
+    next_cursor: int | None = None
 
 
 class SpotAnswerIn(BaseModel):
@@ -85,8 +128,9 @@ class SpotAnswerOut(FocusSpotCheckOut):
 
 
 class AddWordIn(BaseModel):
-    term: str = Field(min_length=1, max_length=100)
+    term: str = Field(min_length=1)  # the longest is the route's to say, in plain words (`MAX_WORD_LENGTH`)
 
 
 class AddWordOut(BaseModel):
     focus_version: int
+    waiting_words: list[str]

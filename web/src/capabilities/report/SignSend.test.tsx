@@ -111,6 +111,26 @@ test.each([["final_check_needed"], ["final_check_failed"], ["citation_problems"]
   },
 );
 
+test.each([["final_check_needed"], ["final_check_failed"]])("a signing refused with %s has one next action: check the report again", async (code) => {
+  serve("launch", { check: finalCheck() });
+  let checks = 0;
+  server.use(
+    http.post("/v1/cases/:caseId/report/sign", () => apiError(409, code)),
+    http.post("/v1/cases/:caseId/report/final-check", () => ((checks += 1), json({ job_id: "j" }, 202))),
+  );
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
+  await user.click(screen.getByRole("button", { name: SUBMIT }));
+  const notice = (await screen.findByText(M[`report.sign.error.${code}`]!)).closest<HTMLElement>(".av-notice")!;
+  expect(within(notice).queryAllByRole("link")).toHaveLength(0);
+  const actions = within(notice).getAllByRole("button");
+  expect(actions).toHaveLength(1);
+  expect(actions[0]).toHaveTextContent(M["report.sign.check_again"]!);
+  await user.click(actions[0]!);
+  await waitFor(() => expect(checks).toBe(1));
+  expect(screen.queryByText(M[`report.sign.error.${code}`]!)).toBeNull();
+});
+
 test("changed declaration wording must be read first; reading it lets you sign", async () => {
   serve("launch", { check: finalCheck() });
   let acknowledged = false;

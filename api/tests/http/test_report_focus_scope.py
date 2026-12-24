@@ -25,10 +25,12 @@ from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.focus import (
+    PERIOD,
     confirm_focus,
     draw_sample,
     person_flag,
     read_via_entry,
+    record_runs,
     score_none_pile,
     serve_page,
     set_choice,
@@ -67,6 +69,21 @@ AI_STATEMENT = (
     "It sorted the records using the issues and words above. It wrote none of my opinion. "
     "I checked every fact I cite against the page."
 )
+SAMPLE_LIMIT = (
+    "A sample shows only what is in the entries I looked at. It does not show what is in the entries I did not look at."
+)
+# What decision 0048 adds before the AI statement, for a case with no entries and no period and the fixture's runs
+FACTS = [
+    "No must-read period was set. No entry was on the list I had to read whatever the searches found.",
+    "The records hold 0 entries on the pages that were not set aside. I opened 0 and did not open 0. An entry counts as"
+    " opened when its page was opened.",
+    "Search for the words above: ran. It looked at 9 entries and put forward 4.",
+    "Search for codes in the records: switched off.",
+    "Search for pages close in meaning to the issues above: ran. It looked at 9 entries and put forward 4.",
+    "Search by set rules: switched off.",
+    "Search by reading each entry: switched off.",
+    "A computer sorted the records and set the order they were shown to me in.",
+]
 
 
 class Answering:
@@ -233,7 +250,9 @@ async def test_a_confirmed_focus_replaces_all_pages_read_in_its_place_and_an_unr
     await build_now(client_for, worker_db, world)
     run = await check_now(client_for, worker_db, world)
 
-    swapped = CORE_WITHOUT_READ[:6] + ["review_scope_stated", "spot_check_done"] + CORE_WITHOUT_READ[6:]
+    swapped = (
+        CORE_WITHOUT_READ[:6] + ["core_read_in_full", "review_scope_stated", "spot_check_done"] + CORE_WITHOUT_READ[6:]
+    )
     assert keys(run) == swapped
     assert failed(run) == {}
     assert run["passed"] is True
@@ -346,7 +365,8 @@ async def test_a_spot_check_of_an_earlier_focus_version_does_not_count(
     await ready(seed, admin, aconn, world, reads)
     first = confirm_focus(admin, world.case, world.expert)
     draw_sample(admin, world.case, first, world.expert, ["not_relevant"])  # drawn for version 1
-    add_focus_version(admin, world.case, 2, world.expert, {"issues": [], "terms": []})  # version 2 is the current one
+    second = add_focus_version(admin, world.case, 2, world.expert, {"issues": [], "terms": [], **PERIOD})  # current
+    record_runs(admin, world.case, second)
     await build_now(client_for, worker_db, world)
 
     assert set(failed(await check_now(client_for, worker_db, world))) == {"spot_check_done"}
@@ -408,7 +428,7 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
     await ready(seed, admin, aconn, world, reads)
     for n in (4, 5, 6, 9):  # more pages in the bundle that the expert never opened
         seed.page(world.case, world.document, n)
-    version = confirm_focus(admin, world.case, world.expert)
+    version = confirm_focus(admin, world.case, world.expert, settings={})
     draw_sample(admin, world.case, version, world.expert, ["not_relevant", "not_relevant", "relevant"])
     await build_now(client_for, worker_db, world)
 
@@ -417,7 +437,10 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
         " of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
         "I looked at 3 entries chosen at random from the records that did not match my issues. "
-        "I marked 1 as relevant and 2 as not relevant.",
+        "I marked 1 as relevant and 2 as not relevant. "
+        "No longer in the records: 3 entries.",  # the drawn ids belong to no entry here
+        SAMPLE_LIMIT,
+        *FACTS,
         AI_STATEMENT,
         "Pages not opened: 3-6, 9",
     ]
@@ -437,13 +460,14 @@ async def test_the_appendix_claims_a_full_read_only_when_every_page_was_read_and
     reads: Reads,
 ) -> None:
     await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
-    confirm_focus(admin, world.case, world.expert)
+    confirm_focus(admin, world.case, world.expert, settings={})
     await build_now(client_for, worker_db, world)
 
     assert await appendix(client_for, world) == [
         "I received 3 pages and read all of them in full.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
         "I have not yet checked a sample of the records that did not match my issues.",
+        *FACTS,
         AI_STATEMENT,
     ]
 
@@ -705,7 +729,7 @@ async def test_the_appendix_tells_pages_read_in_full_from_pages_read_through_an_
     opened = seed.page(world.case, world.document, 5)
     serve_page(admin, opened, world.expert)  # picture sent, never marked read
     seed.page(world.case, world.document, 6)  # never opened
-    confirm_focus(admin, world.case, world.expert)
+    confirm_focus(admin, world.case, world.expert, settings={})
     await build_now(client_for, worker_db, world)
 
     assert await appendix(client_for, world) == [
@@ -714,6 +738,7 @@ async def test_the_appendix_tells_pages_read_in_full_from_pages_read_through_an_
         " not open 1 page; its page number is listed at the end of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
         "I have not yet checked a sample of the records that did not match my issues.",
+        *FACTS,
         AI_STATEMENT,
         "Pages opened but not read: 5",
         "Pages not opened: 6",
@@ -857,11 +882,11 @@ async def test_the_contract_says_the_intended_size_counting_entries_on_pages_set
     await ready(seed, admin, aconn, world, reads)
     version = confirm_focus(admin, world.case, world.expert)
     live = score_none_pile(admin, world.case, version, world.pages[0], 4)
-    set_aside_pile(seed, admin, world, version, 3)  # a pile of 7: the sample size caps the intended size at 5
+    set_aside_pile(seed, admin, world, version, 3)  # a pile of 7, under the hundred: the whole pile
     draw_sample(admin, world.case, version, world.expert, [None] * 4, entries=live)
 
     spot = await focus_contract.spot_check_outcome(aconn, world.case)
-    assert (await focus_contract.spot_check_intended(aconn, world.case), spot.drawn, spot.done) == (5, 4, False)
+    assert (await focus_contract.spot_check_intended(aconn, world.case), spot.drawn, spot.done) == (7, 4, False)
 
 
 @pytest.mark.usefixtures("flag_on")

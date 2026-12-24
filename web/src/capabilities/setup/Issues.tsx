@@ -1,8 +1,9 @@
 // S06b Issues in this case (decision 0039, flag `focus_filter`): each issue the letter raises, in its own words,
 // with the related words we will look for. The expert ticks the words that help, adds their own issues and
 // words, and confirms once. The server finds the issues and the words; the browser only shows them and sends
-// what the expert did (rule 1: nothing is hidden, the issues only decide what comes first).
-import { useState } from "react";
+// what the expert did (rule 1: nothing is hidden, the issues only decide what comes first). The expert also sets the
+// dates they will read in full (decision 0048); the server refuses a confirm without them.
+import { useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -52,10 +53,12 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const confirming = useBusy();
+  const dates = useReadingDates(focus.period);
   const live = focus.issues.filter((i) => i.status !== "removed");
   const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
   // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
-  const done = focus.version !== null && !focus.pending_changes && live.length > 0 && live.every((i) => i.status !== "suggested");
+  // Without the dates to read in full a version confirmed earlier must be confirmed again (decision 0048).
+  const done = focus.version !== null && focus.period !== null && !focus.pending_changes && live.length > 0 && live.every((i) => i.status !== "suggested");
   const unconfirmed = focus.version !== null && focus.pending_changes && live.length > 0;
 
   const stale = () => {
@@ -65,11 +68,13 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   const confirm = () =>
     confirming.run(async () => {
       setNotice(null);
+      if (dates.unsaved) return dates.ask(sw("issues.dates_unsaved"));
       try {
         await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { params: { path: { case_id: caseId } } }));
         reload();
       } catch (err) {
         if (err instanceof ApiError && err.code === "stale") return stale();
+        if (err instanceof ApiError && err.status === 422 && !focus.period) return dates.ask(sw("issues.dates_needed"));
         setNotice(errorMessage(err));
       }
     });
@@ -105,6 +110,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
           <p>{sw("issues.confirmed_done")}</p>
         </Notice>
       )}
+      <ReadingDates caseId={caseId} dates={dates} fromEvent={!focus.period && !!focus.index_date} reload={reload} />
       <EventDate caseId={caseId} saved={focus.index_date ?? ""} reload={reload} />
       {focus.issues.map((issue) => (
         <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} reload={reload} onStale={stale} />
@@ -125,6 +131,72 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
         )}
       </div>
     </div>
+  );
+}
+
+/** The two days as typed, beside the saved ones, with the message to show about them. */
+function useReadingDates(period: Schemas["FocusOut"]["period"]) {
+  const saved = { start: period?.start ?? "", end: period?.end ?? "" };
+  const [typed, setTyped] = useState(saved);
+  const [seen, setSeen] = useState(saved);
+  const [error, setError] = useState<string | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const differs = (a: typeof saved, b: typeof saved) => a.start !== b.start || a.end !== b.end;
+  if (differs(saved, seen)) {
+    // a reload brought different saved dates: show them (a reload with the same dates leaves what is typed alone)
+    setSeen(saved);
+    setTyped(saved);
+  }
+  const ask = (message: string) => {
+    setError(message);
+    form.current?.querySelector("input")?.focus();
+  };
+  return { typed, setTyped, unsaved: differs(typed, saved), error, setError, ask, form };
+}
+
+/** The first and last day the expert reads in full (decision 0048). Only the server checks them. */
+function ReadingDates({ caseId, dates, fromEvent, reload }: { caseId: string; dates: ReturnType<typeof useReadingDates>; fromEvent: boolean; reload: () => void }) {
+  const { typed, setTyped, unsaved, error, setError, ask, form } = dates;
+  const saving = useBusy();
+  const save = () =>
+    saving.run(async () => {
+      if (!typed.start || !typed.end) return ask(sw("issues.dates_both"));
+      setError(null);
+      try {
+        await unwrap(api.PUT("/v1/cases/{case_id}/focus/period", { params: { path: { case_id: caseId } }, body: typed }));
+        reload();
+      } catch (err) {
+        ask(err instanceof ApiError && err.status === 422 ? sw("issues.dates_invalid") : errorMessage(err));
+      }
+    });
+  return (
+    <form ref={form} noValidate aria-labelledby="setup-reading-dates" className="av-card av-stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <h2 id="setup-reading-dates">{sw("issues.dates_title")}</h2>
+      {fromEvent && (
+        <Notice tone="warning">
+          <p>{sw("issues.dates_from_event")}</p>
+        </Notice>
+      )}
+      <p>{sw("issues.dates_lead")}</p>
+      <ul>
+        <li>{sw("issues.dates_inside")}</li>
+        <li>{sw("issues.dates_undated")}</li>
+        <li>{sw("issues.dates_kinds")}</li>
+      </ul>
+      <p>{sw("issues.dates_rest")}</p>
+      {error && (
+        <Notice tone="error">
+          <p>{error}</p>
+        </Notice>
+      )}
+      <div className="av-setup-two">
+        <TextField label={sw("issues.dates_first")} name="period_start" type="date" value={typed.start} onChange={(e) => setTyped({ ...typed, start: e.currentTarget.value })} />
+        <TextField label={sw("issues.dates_last")} name="period_end" type="date" value={typed.end} onChange={(e) => setTyped({ ...typed, end: e.currentTarget.value })} />
+      </div>
+      <div>
+        <Button type="submit" variant="secondary" busy={saving.busy} disabled={!unsaved}>{sw("issues.dates_save")}</Button>
+      </div>
+    </form>
   );
 }
 

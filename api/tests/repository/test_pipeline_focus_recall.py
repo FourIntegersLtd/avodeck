@@ -6,7 +6,8 @@ real scorer and no live model (no similarity signal, so only the words count). T
 - recall counts only the piles the words earn, `match` and `possible`: an entry the pack always shows (a letter, a
   referral) or one marked unreadable is shown anyway, so it never counts as found. At least 95% of the entries
   planted for an issue are found, per issue, and the number is printed;
-- no plain distractor is ever outside `none`;
+- no plain distractor is ever outside `none`, except a result: the pack always shows results (decision 0048), so a
+  result nobody planted is in `always`, and never in a pile the words earn;
 - of the entries NOT planted for an issue (distractors and confusers) fewer than 10% land in `match`, so a word list
   that grows greedy fails here instead of quietly filling the reading list;
 - a fact kind of the topic lowers the similarity a page needs to be `possible`, and never makes a `match`.
@@ -136,14 +137,16 @@ def test_an_always_shown_entry_is_not_counted_as_found() -> None:
 
 @pytest.mark.parametrize("key", ISSUES)
 def test_plain_distractors_stay_in_the_none_pile(key: str) -> None:
+    """A plain result is in `always`, because the pack always shows results; any other plain distractor is in `none`."""
     got = bands(key)
     plain = [
-        row["id"]
+        row
         for row in DATA["entries"]
         if not row["expect"] and not row.get("confuser") and not row.get("shown_anyway") and not row.get("in_window")
     ]
-    risen = [i for i in plain if got[i] != "none"]
-    assert risen == [], f"{key}: distractors that left none: {risen}"
+    wanted = {row["id"]: "always" if row["kind"] == "result" else "none" for row in plain}
+    moved = {i: got[i] for i, band in wanted.items() if got[i] != band}
+    assert moved == {}, f"{key}: distractors in the wrong pile: {moved}"
 
 
 @pytest.mark.parametrize("key", ISSUES)

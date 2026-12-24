@@ -54,6 +54,7 @@ CASE_TABLES: frozenset[str] = frozenset(
         "ocr_words",
         "page_analysis",
         "page_embeddings",
+        "entry_embeddings",
         "page_reads",
         "pages",
         "prefill_runs",
@@ -62,6 +63,9 @@ CASE_TABLES: frozenset[str] = frozenset(
         "focus_issues",
         "focus_terms",
         "focus_versions",
+        "focus_ai_reads",
+        "entry_focus_raises",
+        "focus_route_runs",
         "entry_focus_scores",
         "focus_spot_checks",
         "clips",
@@ -132,6 +136,7 @@ BUNDLE_SCOPED_TABLES: frozenset[str] = frozenset(
         "ocr_words",
         "page_analysis",
         "page_embeddings",
+        "entry_embeddings",
         "record_entries",
         "document_parts",
         "document_scans",
@@ -236,10 +241,14 @@ PURGE_ORDER: tuple[str, ...] = (
     "ocr_words",
     "page_analysis",
     "page_embeddings",
+    "entry_embeddings",  # decision 0048: a vector goes with its entry; ordered by 9021
     "page_quarantines",
     "page_replacements",
     "missing_items",
     "record_gaps",
+    "focus_ai_reads",  # decision 0048: the AI read of an entry references it and its focus version; ordered by 9022
+    "entry_focus_raises",  # decision 0048: a raise references its entry and focus version; ordered by 9020
+    "focus_route_runs",  # decision 0048: a search's run references its focus version
     "entry_focus_scores",  # decision 0039: scores reference their entry and focus version
     "focus_spot_checks",  # decision 0039: a draw references its focus version and names entries
     "clips",  # decision 0040: a clip references its page; 0235, ordered by 9015

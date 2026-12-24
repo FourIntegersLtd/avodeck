@@ -9,3 +9,9 @@ coverage_question: zz coverage question?
 lane_subtitle_one: {sessions: "{count} zz session", measurements: "{count} zz measurement", letters: "{count} zz letter"}
 lane_subtitle_other: {sessions: "{count} zz sessions", measurements: "{count} zz measurements", letters: "{count} zz letters"}
 finding_titles: {zz_measurement_unanswered: zz measurement unanswered, zz_session_length_recorded: zz no session length}
+focus_reasons:
+  zz_low_measure: zz low measure
+  zz_remedy: zz remedy given
+  zz_visit: zz visit made
+  zz_alpha_signs: zz alpha signs
+  zz_alpha_family: zz alpha family

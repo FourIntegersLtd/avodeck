@@ -233,10 +233,34 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         " values (%s, %s, 'zz_kind', 1, 1, 'zz')",
         (bundle_id, page),
     )
+    admin.execute(
+        "insert into app.entry_embeddings (entry_id, bundle_id, model, embedding)"
+        " select id, bundle_id, 'zz', array_fill(0.1::real, array[384])::extensions.vector from app.record_entries"
+        " where page_id = %s",
+        (page,),
+    )
     admin.execute(  # the focus version `_focus_rows` seeded, scored for the entry just made
         "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score)"
         " select e.id, %s, v.id, 'none', 0 from app.record_entries e, app.focus_versions v"
         " where e.page_id = %s and v.case_id = %s",
+        (w.case, page, w.case),
+    )
+    admin.execute(  # one place the words search found, and the record that the search ran
+        "insert into app.entry_focus_raises (entry_id, case_id, focus_version_id, route, term_id, word_ids)"
+        " select e.id, %s, v.id, 'words', gen_random_uuid(), '{w1}' from app.record_entries e, app.focus_versions v"
+        " where e.page_id = %s and v.case_id = %s",
+        (w.case, page, w.case),
+    )
+    admin.execute(
+        "insert into app.focus_route_runs (case_id, focus_version_id, route, status, pack_versions, rule_set,"
+        " started_at, finished_at) select %s, id, 'words', 'ran', '{}', 2, now(), now() from app.focus_versions"
+        " where case_id = %s",
+        (w.case, w.case),
+    )
+    admin.execute(  # the AI read of the entry: no link seen
+        "insert into app.focus_ai_reads (entry_id, case_id, focus_version_id, status, grade, model_id, prompt_version,"
+        " batch_id, job_id) select e.id, %s, v.id, 'read', 'none', 'zz', '1', gen_random_uuid(), gen_random_uuid()"
+        " from app.record_entries e, app.focus_versions v where e.page_id = %s and v.case_id = %s",
         (w.case, page, w.case),
     )
     admin.execute(  # a spot check drawn from that pile, answered by nobody yet
@@ -297,7 +321,11 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
         "missing_items": 1,
         "record_gaps": 1,
         "record_entries": 1,
+        "entry_embeddings": 1,
         "entry_focus_scores": 1,
+        "focus_ai_reads": 1,
+        "entry_focus_raises": 1,
+        "focus_route_runs": 1,
         "focus_spot_checks": 1,
         "focus_settings": 1,
         "focus_case_choices": 1,
