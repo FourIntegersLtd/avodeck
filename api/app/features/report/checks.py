@@ -15,7 +15,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
@@ -340,6 +340,38 @@ async def scope_problems(
     i = await gather(conn, case_id, pack, crypto, reads, version_id)
     keys = FOCUSED if i.focused else ("all_pages_read",)
     return any([(await CORE_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
+
+
+def _reading_said(result: Mapping[str, Any]) -> tuple[Any, ...]:
+    """What a reading check tells the expert, as a stored run and a fresh result both hold it."""
+    return tuple(result.get(k) for k in ("key", "outcome", "count", "code", "checked", "total"))
+
+
+async def reading_moved_on(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    reads: PageReadLog | None,
+    version_id: uuid.UUID,
+    results: Sequence[Mapping[str, Any]],
+    *,
+    own_reads: bool,
+) -> bool:
+    """Whether a stored run's reading checks are no longer the answer: it asked for every page and the case is now a
+    focused review with confirmed issues (or the other way round), or a page was read, a word added or a spot check
+    marked since. The gate itself does not change here (decision 0048); an old answer is only not shown as today's.
+    `own_reads=False` compares which checks apply and nothing else, for someone who is not the named expert: the read
+    log is the expert's."""
+    keys = FOCUSED if await review_scope_active(conn, case_id) is not None else ("all_pages_read",)
+    stored = [r for r in results if r["source"] == "core" and r["key"] in ("all_pages_read", *FOCUSED)]
+    if {r["key"] for r in stored} != set(keys):
+        return True
+    if not own_reads:
+        return False
+    i = await gather(conn, case_id, pack, crypto, reads, version_id)
+    now = [(await CORE_CHECKS[key](i, Result(key, "core"))).out() for key in keys]
+    return {_reading_said(r) for r in now} != {_reading_said(r) for r in stored}
 
 
 async def standing_problems(
