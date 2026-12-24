@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { errorMessage } from "../../foundation/lib/errors";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Notice, TextField } from "../../foundation/ui";
+import { CoreCount } from "./CoreCount";
 import { sw } from "./words";
 
 const refused = (err: unknown) => err instanceof ApiError && err.status === 422;
@@ -65,7 +66,7 @@ export function useReadingDates(caseId: string, period: Schemas["FocusOut"]["per
 }
 
 /** `busy` while Confirm is on its way: the days are then read only, not disabled, so a refusal can still move there. */
-export function ReadingDates({ dates, fromEvent, busy }: { dates: ReturnType<typeof useReadingDates>; fromEvent: boolean; busy: boolean }) {
+export function ReadingDates({ caseId, dates, fromEvent, busy }: { caseId: string; dates: ReturnType<typeof useReadingDates>; fromEvent: boolean; busy: boolean }) {
   const { typed, setTyped, error, form } = dates;
   const length = lengthOf(typed.start, typed.end);
   return (
@@ -93,6 +94,7 @@ export function ReadingDates({ dates, fromEvent, busy }: { dates: ReturnType<typ
         <TextField label={sw("issues.dates_last")} name="period_end" type="date" readOnly={busy} value={typed.end} onChange={(e) => setTyped({ ...typed, end: e.currentTarget.value })} />
       </div>
       {length && <p>{sw("issues.dates_length", { length })}</p>}
+      <CoreCount caseId={caseId} start={typed.start} end={typed.end} usable={length !== null && !error} />
     </form>
   );
 }

@@ -149,7 +149,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
           <p>{sw("issues.confirmed_done")}</p>
         </Notice>
       )}
-      <ReadingDates dates={dates} fromEvent={!focus.period && !!focus.index_date} busy={confirming.busy} />
+      <ReadingDates caseId={caseId} dates={dates} fromEvent={!focus.period && !!focus.index_date} busy={confirming.busy} />
       <EventDate date={event} busy={confirming.busy} />
       {issues.map((issue) => (
         <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} onTick={ticks.tick} reload={reload} onStale={stale} stops={stops} />
