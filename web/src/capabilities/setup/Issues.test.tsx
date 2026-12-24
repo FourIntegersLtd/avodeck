@@ -21,27 +21,28 @@ const PATH = `/cases/${CASE_A}/issues`;
 const NO_WORDS = focusIssue({ id: "f2222222-2222-4222-8222-222222222222", number: 2, text_verbatim: "Whether a referral should have been made, and if so when.", page: 3, terms: [], topic_covered: false });
 
 const SAVED = "Saved. Your issues, ticked words and dates are confirmed.";
+const CHANGED_FIRST = "Something changed while you were here. We've shown the latest. Please check it before you confirm.";
 
 /** A server that takes the days, the date of the event and the confirm, keeps them, and lists what it was sent. */
 function confirmable(): unknown[] {
   const sent: unknown[] = [];
-  const now: Parameters<typeof nowFocus>[0] = { issues: [focusIssue({ status: "confirmed" })] };
+  const now: Parameters<typeof nowFocus>[0] = {};
   server.use(
     http.put("/v1/cases/:caseId/focus/period", async ({ request }) => {
       const body = (await request.json()) as { start: string; end: string };
       sent.push(body);
-      now.period = body;
+      nowFocus(Object.assign(now, { period: body }));
       return json(body);
     }),
     http.put("/v1/cases/:caseId/focus/index-date", async ({ request }) => {
       const body = (await request.json()) as { index_date: string | null };
       sent.push(body);
-      now.index_date = body.index_date;
+      nowFocus(Object.assign(now, { index_date: body.index_date }));
       return json(body);
     }),
     http.post("/v1/cases/:caseId/focus/confirm", () => {
       sent.push("confirm");
-      nowFocus({ ...now, version: 1 });
+      nowFocus(Object.assign(now, { issues: [focusIssue({ status: "confirmed" })], version: 1 }));
       return json({ version: 1, issues: 1, words: 2, changed: true, scoring_queued: true });
     }),
   );
@@ -320,6 +321,180 @@ describe("ticking words", () => {
     expect(screen.getByRole("checkbox", { name: "anaemia" })).not.toBeChecked();
     expect(calls).toEqual([]);
   });
+});
+
+describe("a tick that fails (review of FR-02)", () => {
+  const OFF = focusTerm({ ticked: false });
+  const ON = focusTerm({ ticked: true, status: "accepted", version: 2 });
+
+  /** A server that keeps the first tick, however its answer fares, and records whether anything was confirmed. */
+  function keeps(patch: (sent: boolean, nth: number) => Promise<Response>) {
+    let nth = 0;
+    let confirmed = 0;
+    let reload = 0;
+    nowFocus({ issues: [focusIssue({ terms: [OFF] })] });
+    server.use(
+      http.patch("/v1/cases/:caseId/focus/terms/:id", async ({ request }) => {
+        const { ticked } = (await request.json()) as { ticked: boolean };
+        nth += 1;
+        server.use(
+          http.get("/v1/cases/:caseId/focus", async () => {
+            reload += 1;
+            await delay(80);
+            return json(focus({ issues: [focusIssue({ terms: [ON] })], fingerprint: "b".repeat(64) }));
+          }),
+        );
+        return patch(ticked, nth);
+      }),
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        confirmed += 1;
+        return json({ version: 1, issues: 1, words: 1, changed: true, scoring_queued: true });
+      }),
+    );
+    return { confirmed: () => confirmed, reloads: () => reload };
+  }
+
+  test("an untick that fails after the tick was kept shows the word ticked, as the server holds it", async () => {
+    shown("launch");
+    keeps(async (ticked) => {
+      await delay(40);
+      return ticked ? json(ON) : apiError(500, "server_error");
+    });
+    const { user } = renderAt(PATH);
+    const box = await screen.findByRole("checkbox", { name: "anaemia" });
+    await user.click(box);
+    await user.click(box);
+    expect(await within(screen.getByRole("article", { name: "Issue 1" })).findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "anaemia" })).toBeChecked());
+    expect(screen.getByText("1 issue · 1 word ticked")).toBeInTheDocument();
+  });
+
+  test("a tick whose answer is lost is shown as the server holds it, and is not confirmed while it shows unticked", async () => {
+    shown("launch");
+    const server_ = keeps(async () => {
+      await delay(20);
+      return HttpResponse.error();
+    });
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("checkbox", { name: "anaemia" }));
+    await within(screen.getByRole("article", { name: "Issue 1" })).findByRole("alert");
+    expect(screen.getByRole("checkbox", { name: "anaemia" })).not.toBeChecked(); // the latest is on its way
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "anaemia" })).toBeChecked());
+    expect(await screen.findByText(CHANGED_FIRST)).toBeInTheDocument();
+    expect(server_.confirmed()).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(server_.confirmed()).toBe(1)); // now the expert has seen it
+  });
+});
+
+describe("Confirm says what the expert saw (review of FR-02)", () => {
+  const seenByServer = () => {
+    const sent: unknown[] = [];
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", async ({ request }) => {
+        sent.push(await request.json());
+        return json({ version: 1, issues: 1, words: 2, changed: true, scoring_queued: true });
+      }),
+    );
+    return sent;
+  };
+  const LATE = focusIssue({ id: "f9999999-9999-4999-8999-999999999999", number: 2, text_verbatim: "Whether the late issue was seen.", terms: [] });
+
+  test("it sends back the fingerprint of what is on the screen", async () => {
+    shown("launch", { fingerprint: "c".repeat(64) });
+    const sent = seenByServer();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(sent).toEqual([{ seen: "c".repeat(64) }]));
+  });
+
+  test.each([
+    ["an issue read late from the letter", { issues: [focusIssue(), LATE] }],
+    ["a word unticked in another tab", { issues: [focusIssue({ terms: [focusTerm({ ticked: false, version: 2 })] })] }],
+    ["dates changed in another tab", { period: { start: "2023-01-01", end: "2023-12-31" } }],
+    ["the date of the event changed in another tab", { index_date: "2024-02-19" }],
+  ])("%s is shown first, and nothing is confirmed until the expert has seen it", async (_what, latest) => {
+    shown("launch");
+    const sent = seenByServer();
+    const { user } = renderAt(PATH);
+    await screen.findByRole("article", { name: "Issue 1" });
+    nowFocus({ ...latest, fingerprint: "d".repeat(64) });
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    expect(await screen.findByText(CHANGED_FIRST)).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(sent).toEqual([{ seen: "d".repeat(64) }]));
+  });
+
+  test("a change that lands at the last moment is refused by the server, and the screen shows it and says so", async () => {
+    shown("launch");
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        nowFocus({ issues: [focusIssue(), LATE] });
+        return apiError(409, "focus_changed");
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    expect(await screen.findByText(CHANGED_FIRST)).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Issue 2" })).toBeInTheDocument();
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+  });
+
+  test("the dates cannot be changed while Confirm is on its way", async () => {
+    shown("launch");
+    server.use(http.post("/v1/cases/:caseId/focus/confirm", async () => { await delay(150); return apiError(500, "server_error"); }));
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    const fields = ["First day", "Last day", "Date of the event the case is about"].map((name) => screen.getByLabelText(name));
+    for (const field of fields) expect(field).toHaveAttribute("readonly");
+    await waitFor(() => { for (const field of fields) expect(field).not.toHaveAttribute("readonly"); });
+  });
+});
+
+describe("words typed but not saved (review of FR-19)", () => {
+  const UNSAVED = "You typed this but have not saved it. Please save it or cancel it, then confirm.";
+  test.each([
+    ["an issue's new wording", "Edit this issue", "Your wording"],
+    ["a word", "Add your own word", "Your word"],
+    ["an issue", "Add an issue of your own", "The issue, in your words"],
+  ])("Confirm stops at %s, says so beside it and moves there", async (_what, open, label) => {
+    shown("launch");
+    const sent = confirmable();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: open }));
+    await user.type(screen.getByLabelText(label), "half typed");
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    expect(await screen.findByText(UNSAVED)).toBeInTheDocument();
+    expect(screen.getByLabelText(label)).toHaveFocus();
+    expect(sent).toEqual([]);
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(sent).toEqual(["confirm"]));
+  });
+
+  test("a box left open with nothing new in it does not stop Confirm", async () => {
+    shown("launch");
+    const sent = confirmable();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Edit this issue" }));
+    await user.click(screen.getByRole("button", { name: "Add your own word" }));
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(sent).toEqual(["confirm"]));
+  });
+});
+
+test.each([
+  [1, "We unticked 1 suggested word that had been ticked for you. Tick the ones you want, then confirm."],
+  [12, "We unticked 12 suggested words that had been ticked for you. Tick the ones you want, then confirm."],
+])("when we unticked %i of the words, the screen says why, and not that the expert changed something", async (count, message) => {
+  shown("launch", { unticked_for_you: count, version: 1, pending_changes: true, issues: [focusIssue({ status: "confirmed" })] });
+  renderAt(PATH);
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.queryByText(/You have changes/)).not.toBeInTheDocument();
 });
 
 describe("the way in from the questions", () => {
