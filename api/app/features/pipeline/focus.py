@@ -35,7 +35,15 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
 
-from app.core.contracts.focus import BANDS, AcceptedTerm, CoreReason, FocusPeriod, MentionLabel, RouteKey
+from app.core.contracts.focus import (
+    BANDS,
+    AcceptedTerm,
+    CoreReason,
+    FocusPeriod,
+    MentionLabel,
+    RouteKey,
+    core_reason,
+)
 from app.features.pipeline.focus_words import Place, Search, Text, Word, normalise, phrase_of, within_one_edit
 
 __all__ = [
@@ -240,15 +248,14 @@ def _always_reason(entry: Entry, rules: Rules, index_date: date | None) -> str |
 
 def _core_reason(entry: Entry, rules: Rules, period: FocusPeriod | None) -> CoreReason | None:
     """Why the expert must read the entry whatever the searches find: the first reason that applies, or None."""
-    if entry.event_date is None:
-        return "undated"
-    if period is not None and period.start <= entry.event_date <= period.end:
-        return "period"
-    if entry.kind in rules.always_kinds:
-        return "kind"
-    if entry.source_type is not None and entry.source_type in rules.always_source_types:
-        return "source"
-    return None
+    return core_reason(
+        entry.event_date,
+        entry.kind,
+        entry.source_type,
+        period,
+        always_kinds=rules.always_kinds,
+        always_source_types=rules.always_source_types,
+    )
 
 
 def _close(entry: Entry, terms: Sequence[AcceptedTerm], similarity: float | None) -> bool:
