@@ -5,6 +5,7 @@ role (row-level security applies), so these need no sign-in service."""
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import io
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -26,11 +27,12 @@ from app.core.errors import ApiError
 from app.core.jobs import JobContext
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
-from app.features.report import routes_sign
+from app.features.report import routes_serve, routes_sign
 from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import check, final_check
 from app.features.report.routes_build import report
 from app.features.report.routes_final_check import latest_final_check, run_final_check
+from app.features.report.routes_serve import ServeIn, WithdrawIn, serve_version, withdraw_version
 from app.features.report.routes_sign import SignIn, sign_report
 from app.features.report.services import ReportServices, configure
 from app.features.report.words import word
@@ -510,3 +512,82 @@ async def test_a_report_served_while_another_draft_is_being_signed_wins(
                 await anyio.sleep(0.05)
     assert outcome == ["not_built"]
     assert locked(ready) == [signed.id]
+
+
+async def serve_through_the_route(case: Case, version_id: uuid.UUID) -> str:
+    """The version's status once served, or the refusal's code."""
+    body = ServeIn(served_on=dt.date(2026, 1, 5), sent_via="post")
+    try:
+        async with case.api_db.request(scope_for(case.world.expert)) as conn:
+            access = cast(CaseAccess, None)
+            return (await serve_version(case.world.case, version_id, body, access, conn, case.pack)).status
+    except ApiError as refused:
+        return refused.code
+
+
+def served(case: Case) -> list[uuid.UUID]:
+    rows = case.admin.execute(
+        "select v.id from app.report_versions v join app.report_servings s on s.report_version_id = v.id"
+        " where v.case_id = %s and v.status = 'served'",
+        (case.world.case,),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+async def two_signed(case: Case) -> tuple[uuid.UUID, uuid.UUID]:
+    first = (await case.sign()).version.id
+    await case.check()
+    return first, (await case.sign()).version.id
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+async def test_only_one_of_two_signed_reports_can_be_served(ready: Case, newest_first: bool) -> None:
+    first, second = await two_signed(ready)
+    one, other = (second, first) if newest_first else (first, second)
+    assert await serve_through_the_route(ready, one) == "served"
+    assert await serve_through_the_route(ready, other) == "served_use_supplementary"
+    assert await serve_through_the_route(ready, one) == "already_served"
+    assert served(ready) == [one]
+
+
+async def test_another_signed_report_can_still_be_served_once_the_served_one_is_withdrawn(ready: Case) -> None:
+    first, second = await two_signed(ready)
+    assert await serve_through_the_route(ready, first) == "served"
+    async with ready.api_db.request(scope_for(ready.world.expert)) as conn:
+        await withdraw_version(ready.world.case, first, WithdrawIn(reason="zz_reason"), cast(CaseAccess, None), conn)
+    assert await serve_through_the_route(ready, second) == "served"
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["two-reports", "one-report-twice"])
+async def test_two_serves_at_once_serve_one_report_once(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch, same: bool
+) -> None:
+    first, second = await two_signed(ready)
+    real = routes_serve._add_serving
+    outcome: list[str] = []
+    second_started = anyio.Event()
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        """The first serve stops here, not committed, until the second waits for it (or has gone ahead)."""
+        if not second_started.is_set():
+            second_started.set()
+            for _ in range(100):
+                cur = await aconn.execute(
+                    "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                )
+                row = await cur.fetchone()
+                if outcome or (row is not None and row[0]):
+                    break
+                await anyio.sleep(0.05)
+        return await real(*args, **kwargs)
+
+    async def run(version_id: uuid.UUID) -> None:
+        outcome.append(await serve_through_the_route(ready, version_id))
+
+    monkeypatch.setattr(routes_serve, "_add_serving", slow)
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(run, first)
+        await second_started.wait()
+        tasks.start_soon(run, first if same else second)
+    assert sorted(outcome) == sorted(["served", "already_served" if same else "served_use_supplementary"])
+    assert served(ready) == [first]
