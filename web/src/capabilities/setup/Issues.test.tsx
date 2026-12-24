@@ -1,6 +1,7 @@
 // S06b Issues in this case (decision 0039, flag `focus_filter`): the letter's own words for each issue, the
 // related words we will look for (tick to keep), the expert's own issues and words, and one "Confirm issues".
 // The words come from the server; the browser only shows them and sends what the expert did.
+import { delay } from "msw";
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
@@ -224,6 +225,95 @@ test("while the letter is still being read the screen says so", async () => {
   expect(await screen.findByText("We're still reading the letter. The issues will appear here.")).toBeInTheDocument();
 });
 
+test("while the letter is still being read and issues are already on show, it says more may come", async () => {
+  shown("launch", { reading: true });
+  renderAt(PATH);
+  expect(await screen.findByText("We're still reading the letter. More issues may appear below.")).toBeInTheDocument();
+  expect(screen.queryByText(/The issues will appear here/)).not.toBeInTheDocument();
+});
+
+describe("ticking words", () => {
+  const WORDS = [focusTerm({ ticked: false }), focusTerm({ id: "e2222222-2222-4222-8222-222222222222", term: "ferritin", ticked: false })];
+
+  /** A server that keeps ticks but answers slowly, and refuses a version that is not the latest. */
+  function slow() {
+    const calls: string[] = [];
+    let terms = WORDS;
+    server.use(
+      http.get("/v1/cases/:caseId/focus", async () => {
+        const body = focus({ issues: [focusIssue({ terms })] });
+        await delay(60);
+        return json(body);
+      }),
+      http.patch("/v1/cases/:caseId/focus/terms/:id", async ({ request, params }) => {
+        const { ticked } = (await request.json()) as { ticked: boolean };
+        const now = terms.find((w) => w.id === params.id)!;
+        await delay(60);
+        if (request.headers.get("if-match") !== `"${now.version}"`) return apiError(412, "stale");
+        const next = { ...now, ticked, status: ticked ? "accepted" : "removed", version: now.version + 1 };
+        terms = terms.map((w) => (w.id === next.id ? next : w));
+        calls.push(`${now.term} ${ticked}`);
+        return json(next);
+      }),
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        calls.push("confirm");
+        return json({ version: 1, issues: 1, words: 1, changed: true, scoring_queued: true });
+      }),
+    );
+    return calls;
+  }
+
+  test("one click registers at once, and another word can be ticked straight after", async () => {
+    shown("launch");
+    const calls = slow();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("checkbox", { name: "anaemia" }));
+    expect(screen.getByRole("checkbox", { name: "anaemia" })).toBeChecked();
+    expect(screen.getByText("1 issue · 1 word ticked")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "ferritin" }));
+    expect(screen.getByRole("checkbox", { name: "ferritin" })).toBeChecked();
+    await waitFor(() => expect([...calls].sort()).toEqual(["anaemia true", "ferritin true"]));
+    await delay(200);
+    expect(screen.getByRole("checkbox", { name: "anaemia" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "ferritin" })).toBeChecked();
+  });
+
+  test("changing your mind before the first answer comes back ends as you left it", async () => {
+    shown("launch");
+    const calls = slow();
+    const { user } = renderAt(PATH);
+    const box = await screen.findByRole("checkbox", { name: "anaemia" });
+    await user.click(box);
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    await waitFor(() => expect(calls).toEqual(["anaemia true", "anaemia false"]));
+    await delay(200);
+    expect(box).not.toBeChecked();
+    expect(screen.queryByText(/changed while you were here/i)).not.toBeInTheDocument();
+  });
+
+  test("Confirm waits for a word just ticked, so it is never left out", async () => {
+    shown("launch");
+    const calls = slow();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("checkbox", { name: "anaemia" }));
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(calls).toEqual(["anaemia true", "confirm"]));
+  });
+
+  test("a tick the server refuses goes back and says so, and nothing is confirmed", async () => {
+    shown("launch", { issues: [focusIssue({ terms: WORDS })] });
+    const calls = slow();
+    server.use(http.patch("/v1/cases/:caseId/focus/terms/:id", async () => { await delay(60); return apiError(500, "server_error"); }));
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("checkbox", { name: "anaemia" }));
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    expect(await within(screen.getByRole("article", { name: "Issue 1" })).findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "anaemia" })).not.toBeChecked();
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("the way in from the questions", () => {
   const locked = questions({ locked: true, questions: [], assumptions: [] });
   test("with the flag on, once the questions are confirmed, Continue leads to the issues", async () => {
@@ -423,20 +513,27 @@ describe("the dates you will read in full (decision 0048)", () => {
     await user.type(within(form).getByLabelText("First day"), "2024-02-01");
     await user.click(confirm());
     expect(await within(form).findByText("Please give both the first day and the last day.")).toBeInTheDocument();
+    expect(within(form).getByLabelText("Last day")).toHaveFocus(); // the one left empty
     expect(sent).toBe(0);
   });
 
-  test("dates the server refuses show a plain message and stay as typed", async () => {
+  test.each([
+    ["the last day comes before the first", "2024-03-31", "2024-02-01", "The last day is before the first day. Please check both days."],
+    ["the last day has not happened yet", "2024-03-31", "2999-02-01", "The last day can't be in the future. It must be a day that has already happened."],
+  ])("when %s it says that alone, moves to the last day and keeps what was typed", async (_why, start, end, message) => {
     shown("launch", { period: null });
+    const sent = confirmable();
     server.use(http.put("/v1/cases/:caseId/focus/period", () => apiError(422, "invalid")));
     const { user } = renderAt(PATH);
     const form = await card();
-    await user.type(within(form).getByLabelText("First day"), "2024-03-31");
-    await user.type(within(form).getByLabelText("Last day"), "2024-02-01");
+    await user.type(within(form).getByLabelText("First day"), start);
+    await user.type(within(form).getByLabelText("Last day"), end);
     await user.click(confirm());
-    expect(await within(form).findByRole("alert")).toHaveTextContent("Those dates can't be used. The last day can't be before the first day, and neither can be in the future.");
-    expect(within(form).getByLabelText("First day")).toHaveValue("2024-03-31");
-    expect(within(form).getByLabelText("Last day")).toHaveValue("2024-02-01");
+    expect((await within(form).findByRole("alert")).textContent).toBe(message);
+    expect(within(form).getByLabelText("Last day")).toHaveFocus();
+    expect(within(form).getByLabelText("First day")).toHaveValue(start);
+    expect(within(form).getByLabelText("Last day")).toHaveValue(end);
+    expect(sent).toEqual([]);
   });
 
   test("confirming without them explains what is needed and moves to the first day", async () => {
