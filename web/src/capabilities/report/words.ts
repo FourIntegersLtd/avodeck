@@ -151,7 +151,7 @@ const WORDS = {
   "check.explain.quotes_verbatim": "A quotation does not match its page word for word.",
   "check.explain.all_pages_read": "Every page still in the records must be read and readable (or typed in by you), and the records fully processed, before you sign.",
   "check.name.words_confirmed": "You have confirmed the words we use to sort your records",
-  "check.explain.words_confirmed": "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them.",
+  "check.explain.words_confirmed": "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them. If no issue is left there, put one back or add one of your own first.",
   "check.name.core_read_in_full": "You have read every entry you must read in full",
   "check.explain.core_read_in_full": "There are entries you must read in full whatever your issues are. Read the pages they are on, then check your report again.",
   "check.explain.core_read_in_full.sorting": "We are still sorting the records for this case. Wait for that to finish, then check your report again.",

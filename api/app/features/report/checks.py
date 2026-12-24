@@ -323,10 +323,16 @@ async def gather(
         court_track=track,
         named_expert=expert,
         focused=focused,
-        unticked=await focus.unticked_for_you_count(conn, case_id) if focused else 0,
+        unticked=await words_waiting(conn, case_id) if focused else 0,
         clips=dict(built_clips or {}),
         storage=storage,
     )
+
+
+async def words_waiting(conn: AsyncConnection, case_id: uuid.UUID) -> int:
+    """The words we unticked for the expert, those of an issue they have taken out since included: until they confirm
+    again, the version in force still names that issue and its words, and so does the report."""
+    return await focus.unticked_for_you_count(conn, case_id, include_removed_issues=True)
 
 
 async def scope_problems(
@@ -371,7 +377,7 @@ async def reading_moved_on(
     `own_reads=False` compares which checks apply and nothing else, for someone who is not the named expert: the read
     log is the expert's."""
     focused = await review_scope_active(conn, case_id) is not None
-    keys = reading_keys(focused, await focus.unticked_for_you_count(conn, case_id) if focused else 0)
+    keys = reading_keys(focused, await words_waiting(conn, case_id) if focused else 0)
     stored = [r for r in results if r["source"] == "core" and r["key"] in ("all_pages_read", WORDS, *FOCUSED)]
     if {r["key"] for r in stored} != set(keys):
         return True
