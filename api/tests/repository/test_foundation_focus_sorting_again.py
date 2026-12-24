@@ -215,3 +215,25 @@ async def test_a_sort_started_under_an_earlier_version_finished_no_order_of_this
     job(admin, seed, world, focus.SCORE_FOCUS, 5, "running", "done")
     job(admin, seed, world, focus.READ_FOCUS, 7, "running")
     assert not await again(api_db, world)
+
+
+async def test_a_version_confirmed_while_we_look_has_no_order_yet(
+    api_db: Database,
+    admin: psycopg.Connection,
+    seed: Seed,
+    world: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sort under way is then the new version's first, though the version read a moment before has its order."""
+    version = add_focus_version(admin, world["case"], 1, world["expert"], frozen("words"))
+    score(admin, world, version)
+    ran(admin, world, version, "words")
+    really = focus.scoring_status
+
+    async def confirmed_meanwhile(conn: psycopg.AsyncConnection, case_id: uuid.UUID) -> focus.ScoringStatus:
+        add_focus_version(admin, case_id, 2, world["expert"], frozen("words"))
+        sort_job(admin, seed, world)
+        return await really(conn, case_id)
+
+    monkeypatch.setattr(focus, "scoring_status", confirmed_meanwhile)
+    assert not await again(api_db, world)
