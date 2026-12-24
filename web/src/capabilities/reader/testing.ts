@@ -141,6 +141,11 @@ export interface ReaderOpts {
 export const QUESTION_1 = "00000000-0000-0000-0000-0000000000b1";
 export const QUESTION_2 = "00000000-0000-0000-0000-0000000000b2";
 
+/** The issues as `GET /focus` answers, with nothing waiting to be confirmed. */
+export const focusNow = (over: Partial<Schemas["FocusOut"]> = {}): Schemas["FocusOut"] => ({
+  fingerprint: "a".repeat(64), pending_changes: false, packs_updated: false, unticked_for_you: 0, index_date: null, period: null, issues: [], version: 1, reading: false, ai_terms_available: false, ...over,
+});
+
 /** Mounts every reader endpoint for a case; returns what it saw. */
 export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): ReaderApi {
   const pageNo = opts.page ?? 118;
@@ -290,6 +295,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       const counts = { match: 0, possible: 0, always: 0, unreadable: 0, none: 0, unsorted: 0 };
       return json({ status: "ready", focus_version: 1, counts, terms: opts.terms ?? [], entries: [], next_cursor: null });
     }),
+    http.get(`${c}/focus`, () => json(focusNow())),
     http.get(`${c}/focus/searches`, () => json({ focus_version: null, searches: [] })),
     http.post(`${c}/entries/:id/read`, async ({ params, request }) => {
       api.entryReads.push({ id: String(params.id), body: (await request.json()) as { dwell_seconds: number } });
