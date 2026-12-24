@@ -340,7 +340,7 @@ export const WORDS = {
   "piles.unticked_one": "We unticked {{count}} word that Avodeck had ticked for you. Check your issues and confirm them again, then this list will be sorted again.",
   "piles.unticked_other": "We unticked {{count}} words that Avodeck had ticked for you. Check your issues and confirm them again, then this list will be sorted again.",
   "piles.unticked_link": "Check your issues",
-  "piles.updating": "This order is being updated. You can keep reading.",
+  "piles.updating": 'This order is being updated. You can keep reading. The list under "Must read in full" may change when the update finishes.',
   "piles.scoring": "We're putting your records in reading order. You can read in page order meanwhile.",
   "piles.sort_started": "It started on {{when}}. The time it takes depends on how many records there are.",
   "piles.sort_waiting": "It has been waiting since {{when}} and starts when other work is done.",

@@ -87,6 +87,11 @@ async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrd
     bands = await entry_bands(conn, case_id)
     if not bands.rows:  # asked again: a version confirmed since then has no order yet, and must not pass for one
         status, updating = await scoring_status(conn, case_id), False
+        if status == "ready":  # the first sort ended since the order was read: read it once more
+            asked_about = bands.focus_version_id
+            bands = await entry_bands(conn, case_id)
+            if not bands.rows and bands.focus_version_id != asked_about:
+                status = "scoring"
     if (status != "ready" and not updating) or bands.focus_version_id is None:
         return ReadingOrder(status=status, version=bands.version, counts={**bands.counts, "unsorted": 0})
     waiting = await repo.unsorted_entries(conn, case_id, bands.focus_version_id)
