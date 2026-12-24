@@ -77,6 +77,14 @@ describe.each([
 });
 
 describe("Using the words", () => {
+  test("says there is no date of the event when it was cleared, as the words would confirm that too", async () => {
+    mock({ ...WAITING, index_date: null });
+    renderAt(AT);
+    const list = within(await screen.findByRole("list", { name: "What will be confirmed" }));
+    expect(list.getByText("No date of the event")).toBeVisible();
+    expect(list.queryByText(/^Date of the event:/)).toBeNull();
+  });
+
   test("sends what was shown, and afterwards the notice about unticked words is gone", async () => {
     const now = mock(WAITING);
     const { user } = renderAt(AT);

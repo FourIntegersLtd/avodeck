@@ -46,7 +46,7 @@ test("when the times cannot be loaded, only the wait is said", async () => {
 test("after a new sort the screen says how many entries moved each way", async () => {
   sorted({ earlier: 3, later: 1 });
   const section = await screen.findByRole("region", { name: "How the searches went" });
-  expect(within(section).getByText("Entries moved since the last sort: 3 to an earlier group, 1 to a later group. No entry was taken out.")).toBeInTheDocument();
+  expect(within(section).getByText("Entries moved since the last sort: 3 to an earlier group, 1 to a later group.")).toBeInTheDocument();
 });
 
 test("a new sort that moved nothing says so", async () => {
