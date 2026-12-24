@@ -181,3 +181,18 @@ async def test_words_we_unticked_are_counted_until_the_expert_confirms_what_they
     assert now["unticked_for_you"] == 1
     assert (await confirm(client, world, now["fingerprint"])).status_code == 200
     assert (await seen(client, world))["unticked_for_you"] == 0
+
+
+async def test_a_word_we_unticked_and_the_expert_ticked_again_is_no_longer_counted(
+    client_for: ClientFor, world: World, focus_on: None, admin: psycopg.Connection
+) -> None:
+    ids = arrange(admin, world)
+    client = await client_for(world["expert"])
+    admin.execute(
+        "update app.focus_terms set status = 'removed', unticked_for_you = true where id = %s", (ids["pack"],)
+    )
+    now = await seen(client, world)
+    assert now["unticked_for_you"] == 1
+    word = next(t for i in now["issues"] for t in i["terms"] if t["id"] == str(ids["pack"]))
+    assert (await tick(client, world, word, ticked=True)).status_code == 200
+    assert (await seen(client, world))["unticked_for_you"] == 0  # nothing is unticked for them any more
