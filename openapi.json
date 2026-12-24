@@ -6737,6 +6737,11 @@
             "title": "Results",
             "type": "array"
           },
+          "spot_check_sample_size": {
+            "default": 100,
+            "title": "Spot Check Sample Size",
+            "type": "integer"
+          },
           "warned": {
             "default": [],
             "items": {

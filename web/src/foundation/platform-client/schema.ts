@@ -8357,6 +8357,11 @@ export interface components {
             /** Results */
             results: components["schemas"]["CheckResult"][];
             /**
+             * Spot Check Sample Size
+             * @default 100
+             */
+            spot_check_sample_size: number;
+            /**
              * Warned
              * @default []
              */
