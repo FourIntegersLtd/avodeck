@@ -1,6 +1,6 @@
-"""The facts of a focused review that the "What I reviewed" appendix states (decision 0048): the must-read core, the
-entries opened and not opened, how each search went, the spot checks of earlier versions and what a sample does not
-show.
+"""The facts of a focused review that the "What I reviewed" appendix states (decision 0048): the "Must read in full"
+list, the entries opened and not opened, how each search went, the spot checks of earlier versions and what a sample
+does not show.
 
 Counts, dates and pack keys only. Nothing here is a percentage or says how well the searches work, and AI is named
 only when a search that uses it ran. The words are `words.py`'s, in the pack's language.
@@ -46,6 +46,7 @@ class ScopeFacts:
     unsorted_read: int = 0
     unlisted: tuple[int, ...] = ()  # page numbers whose entries the computer could not list, so no search saw them
     gone: Mapping[int, int] = field(default_factory=dict)  # by version: drawn entries that no longer exist
+    aside: int = 0  # entries on pages set aside: a search may count those it could not look at among what it missed
 
 
 async def scope_facts(
@@ -82,6 +83,7 @@ async def scope_facts(
         unsorted_read=sum(1 for i in unsorted if page[i] in read),
         unlisted=tuple(await entries_unread_pages(conn, case_id)),
         gone={c.version: len(set(c.entry_ids) - here) for c in checks},
+        aside=len(every) - len(entries),
     )
 
 
@@ -100,7 +102,7 @@ async def current_spot_check(conn: AsyncConnection, case_id: uuid.UUID) -> focus
 
 
 async def pile_in_sight(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
-    """The entries the spot check can draw from: not matched, not must-read, on a page that is not set aside."""
+    """The entries the spot check can draw from: not matched, not to read in full, on a page that is not set aside."""
     core = {c.entry_id for c in await focus.core_entries(conn, case_id)}
     rows = (await focus.entry_bands(conn, case_id)).rows
     return {row.entry_id for row in rows if row.band == "none" and row.entry_id not in core}
@@ -108,7 +110,7 @@ async def pile_in_sight(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.U
 
 def fact_lines(facts: ScopeFacts, pack: MergedPack) -> list[str]:
     """The appendix's paragraphs for these facts, in order: earlier spot checks and what a sample does not show (they
-    follow the current check's own line), must-read entries, entries opened, searches, and who set the order."""
+    follow the current check's own line), entries to read in full, entries opened, searches, and who set the order."""
     language = pack.language
     return [
         *_checks(facts, language),
@@ -157,7 +159,7 @@ def _core(facts: ScopeFacts, pack: MergedPack) -> str:
     else:
         start, end = (long_date(language, pack.date_order, d) for d in (facts.period.start, facts.period.end))
         period = word(language, f"scope_period_{facts.period.source}", start=start, end=end)
-    if not facts.runs:  # sorted before the must-read core was worked out
+    if not facts.runs:  # sorted before the list to read in full was worked out
         return f"{period} {word(language, 'scope_core_not_sorted')}"
     if not facts.core:
         return word(language, "scope_core_empty", period=period)
@@ -244,10 +246,13 @@ def _searches(facts: ScopeFacts, language: str) -> list[str]:
             name = "scope_search_ai_read_ran"
         elif route == "meaning" and facts.meaning_by_entry:
             name = "scope_search_meaning_by_entry"
+        said = f"scope_run_{status}"
+        if facts.aside and status in ("partial", "failed"):
+            said += "_aside"
         out.append(
             word(
                 language,
-                f"scope_run_{status}",
+                said,
                 search=word(language, name),
                 considered=counted(language, "entry", run.considered if run else 0),
                 raised=run.raised if run else 0,

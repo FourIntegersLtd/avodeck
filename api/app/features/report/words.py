@@ -135,6 +135,11 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_run_partial": "{search}: ran in part. It looked at {considered} and put forward {raised}. It could not"
         " look at {missed}.",
         "scope_run_failed": "{search}: did not run. It could not look at {missed}.",
+        "scope_run_partial_aside": "{search}: ran in part. On the pages that were not set aside, it looked at"
+        " {considered} and put forward {raised}. It could not look at {missed}. This can include entries on pages that"
+        " were set aside.",
+        "scope_run_failed_aside": "{search}: it looked at no entries on the pages that were not set aside. It could not"
+        " look at {missed}. This can include entries on pages that were set aside.",
         "scope_run_off": "{search}: switched off.",
         "scope_run_nothing": "{search}: did not run. It had nothing to look for.",
         "scope_run_missing": "{search}: there is no record that it ran.",
