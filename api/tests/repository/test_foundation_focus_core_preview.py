@@ -10,7 +10,8 @@ import uuid
 from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import date, timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -20,6 +21,8 @@ from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.pipeline import focus as pipeline_focus
+from app.features.report import checks
+from app.features.report.provenance import page_states
 from tests.repository.test_pipeline_focus_job import FixedEmbedder, Rows, focus_on, run  # noqa: F401  (fixture)
 from tests.support.db import scope_for
 from tests.support.files import local_storage
@@ -115,6 +118,7 @@ async def test_the_number_shown_before_confirming_is_the_core_stored_after(
         stored = Counter(entry.reason for entry in await contract.core_entries(conn, h.case_id))
     assert stored == {"period": 7, "undated": 1, "kind": 2, "source": 1}
     expected: dict[str, int] = {"total": sum(stored.values()), **{str(reason): n for reason, n in stored.items()}}
+    expected["pages_not_listed"] = 0
     assert shown.model_dump() == expected
 
 
@@ -135,8 +139,62 @@ async def test_someone_who_cannot_see_the_case_gets_no_number(
     assert await preview(h, seed.person()) is None
 
 
+@pytest.mark.parametrize("role", ["owner", "admin"])
+async def test_someone_who_runs_the_team_but_has_no_part_in_the_case_gets_no_number(
+    h: Any, admin: psycopg.Connection, seed: Seed, combo: Combo, role: str
+) -> None:
+    """They see the case (`case.view_metadata`) but not its records, so a count of nothing would be false."""
+    await bundle(admin, seed, h, combo)
+    row = admin.execute("select organisation_id from app.cases where id = %s", (h.case_id,)).fetchone()
+    assert row is not None
+    person = seed.person()
+    seed.membership(row[0], person, role)
+    async with h.api_db.request(scope_for(person)) as conn:
+        cur = await conn.execute("select count(*) from app.cases where id = %s", (h.case_id,))
+        assert await cur.fetchone() == (1,)
+    assert await preview(h, person) is None
+
+
+async def test_a_page_whose_entries_could_not_be_listed_is_counted_as_the_signing_check_demands_it(
+    h: Any, admin: psycopg.Connection, seed: Seed, combo: Combo
+) -> None:
+    """Decision 0048: such a page is must-read too. It has no entry, so it is counted apart from `total`."""
+    pages = await bundle(admin, seed, h, combo)
+    document = seed.document(h.case_id)
+
+    def page(n: int, *, failed: bool) -> uuid.UUID:
+        found = seed.page(h.case_id, document, n)
+        admin.execute(
+            "insert into app.page_analysis (page_id, bundle_id, stage, extracted_at, entries_extracted_at,"
+            " entries_failed_at) select id, bundle_id, 'extract', now(), case when not %s then now() end,"
+            " case when %s then now() end from app.pages where id = %s",
+            (failed, failed, found),
+        )
+        return found
+
+    page(101, failed=True)
+    page(102, failed=True)
+    page(103, failed=False)  # read, and it holds no entry
+    for n, how in enumerate(SET_ASIDE, start=104):
+        mark_page(admin, page(n, failed=True), how, pages[0])
+    shown = await preview(h, h.expert)
+    assert (shown.total, shown.pages_not_listed) == (11, 2)
+
+    dates = {"period_start": START.isoformat(), "period_end": END.isoformat()}
+    add_focus_version(admin, h.case_id, 1, h.expert, frozen(combo, ["words"], **dates))
+    await run(h)
+    async with h.api_db.request(scope_for(h.expert)) as conn:
+        states = await page_states(conn, h.case_id)
+        case = SimpleNamespace(conn=conn, case_id=h.case_id, states=states, reads=None, named_expert=h.expert)
+        result = await checks._core_read_in_full(cast(checks.Inputs, case), checks.Result("core_read_in_full", "zz"))
+    demanded = {fix["item"] for fix in result.fixes}
+    assert {"101", "102"} <= demanded
+    assert len(demanded) == shown.total + shown.pages_not_listed  # each entry of this bundle is on its own page
+
+
 async def test_a_case_with_no_entries_has_nothing_to_read(h: Any) -> None:
-    assert (await preview(h, h.expert)).model_dump() == {"total": 0, "period": 0, "undated": 0, "kind": 0, "source": 0}
+    nothing = {"total": 0, "period": 0, "undated": 0, "kind": 0, "source": 0, "pages_not_listed": 0}
+    assert (await preview(h, h.expert)).model_dump() == nothing
 
 
 def test_the_sort_and_the_preview_follow_one_rule() -> None:
