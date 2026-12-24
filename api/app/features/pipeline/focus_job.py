@@ -107,7 +107,8 @@ async def enqueue_focus_scoring(
 async def queue_scoring_with(conn: AsyncConnection, case_id: uuid.UUID) -> None:
     """Queues scoring in the caller's transaction, if focused review is on for the case and it has a confirmed focus.
     Used where entries are split or dated again and where a page is set aside or brought back, so that the change and
-    the sort it calls for are stored together or not at all."""
+    the sort it calls for are stored together or not at all. A caller that also writes to the audit log does that
+    first: confirming a focus takes the audit log's lock and then the sort's, and the other order could deadlock."""
     if await on_for_case(conn, case_id) and await current_focus_version(conn, case_id) is not None:
         await queue_focus_scoring(conn, case_id, registry())
 

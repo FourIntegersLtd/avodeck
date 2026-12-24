@@ -167,8 +167,9 @@ async def review_duplicate(
     moved = await repo.review_copy(conn, page_id, status, scope.person_id, version)
     if moved is None:
         raise stale()
-    await focus_job.queue_scoring_with(conn, case_id)  # what each search looked at leaves out a confirmed copy
     await audit.record(conn, action=action, target=f"page:{page_id}", case_id=case_id)
+    if (status == "confirmed") != (current.status == "confirmed"):  # a suggested copy is counted like any other page
+        await focus_job.queue_scoring_with(conn, case_id)
     after = await repo.copy_review(conn, case_id, page_id)
     assert after is not None
     response.headers["etag"] = etag(moved)
@@ -200,14 +201,14 @@ async def set_aside_page(
     )
     if moved is None:
         raise _not_found()
-    if decided or page.status == "confirmed":  # a copy that is only suggested is counted like any other page
-        await focus_job.queue_scoring_with(conn, case_id)
     await audit.record(
         conn,
         action="page.duplicate_set_aside" if decided else "page.duplicate_suggested",
         target=f"page:{page_id}",
         case_id=case_id,
     )
+    if decided or page.status == "confirmed":  # a copy that is only suggested is counted like any other page
+        await focus_job.queue_scoring_with(conn, case_id)
     after = await repo.copy_review(conn, case_id, page_id)
     assert after is not None
     response.headers["etag"] = etag(moved)
@@ -860,8 +861,8 @@ async def quarantine_page(
     if not _decides(access) or live.status == "confirmed":
         return _quarantine(live)
     await repo.confirm_quarantine(conn, live, body.reason, scope.person_id)
-    await focus_job.queue_scoring_with(conn, case_id)
     await audit.record(conn, action="page.quarantined", target=f"page:{page_id}", case_id=case_id)
+    await focus_job.queue_scoring_with(conn, case_id)
     return QuarantinePage(page_id=page_id, page_no=live.page_no, status="confirmed", reason=body.reason)
 
 
@@ -884,8 +885,8 @@ async def release_page(
     job_id = None
     if status == "undone":
         job_id = await wiring.registry().enqueue(conn, case_id, PROCESS_PAGES)
-        await focus_job.queue_scoring_with(conn, case_id)  # after the reading, so that it sorts what was read
         await audit.record(conn, action="page.quarantine_undone", target=f"page:{page_id}", case_id=case_id)
+        await focus_job.queue_scoring_with(conn, case_id)  # after the reading, so that it sorts what was read
     else:
         await audit.record(conn, action="page.quarantine_dismissed", target=f"page:{page_id}", case_id=case_id)
     return QuarantinePage(page_id=page_id, page_no=live.page_no, status=status, reason=live.reason, job_id=job_id)  # type: ignore[arg-type]
@@ -911,9 +912,9 @@ async def replace_page(
         raise ApiError("conflict", "That page or copy has already been used for a clearer copy.", 409)
     await repo.ask_replacement(conn, case_id, page_id, body.document_id, scope.person_id)
     new_page_id, new_page_no = (await repo.link_replacements(conn, case_id)).get(page_id, (None, None))
-    if new_page_id is not None:  # else the job that cuts the copy into pages links it, and the sort follows it
-        await focus_job.queue_scoring_with(conn, case_id)
     await audit.record(conn, action="page.replaced", target=f"page:{page_id}", case_id=case_id)
+    if new_page_id is not None:  # else the job that cuts the copy into pages links it and queues the sort
+        await focus_job.queue_scoring_with(conn, case_id)
     return PageReplacement(
         page_id=page_id, document_id=body.document_id, new_page_id=new_page_id, new_page_no=new_page_no
     )
