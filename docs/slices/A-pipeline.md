@@ -118,7 +118,10 @@ Root checklist, plus: the synthetic bundle processes end to end on staging; `mak
 - Migration 0154: `core` and `core_reason` on `entry_focus_scores`; tables `entry_focus_raises` and `focus_route_runs` (purge order 9020). Read through `core_entries`, `entry_raises` and `route_runs` in `core/contracts/focus.py`.
 - `focus.py` decides pile, core and raises; `focus_words.py` finds places and labels mentions from the pack's cues; `focus_raises_repo.py` holds the SQL. The piles keep their old meaning; an undated entry keeps its pile and is in the core.
 - A short form, guarded short form or word group is raised on the first term of its topic with no hit of its own, else on the topic's first term. A word group has one place for each time its first word stands.
-- A search replaces only its own raises, for the entries it looked at. When the meaning search fails, an entry it had put in `possible` for the same version stays there.
+- Sorting a version again only adds to it (`focus.never_lower`): no raise is removed, no pile lowered, no entry taken out of the core, and a search that failed changes nothing. The pack loader holds only today's packs, not the ones a version froze, so a rule or a list dropped by a release takes nothing away. A search today's packs no longer describe keeps its record (what it looked at before; entries added since are not covered) and is not `off`. `RouteRun.rules_changed` says the packs of the last sort are not the frozen ones, so that the report can state it.
+- A page that was too faint and has been read since leaves the `unreadable` pile for the pile it earns, but only while the packs are the frozen ones.
+- The one removal: when a card is split, migration 0157 removes from the entry every raise, of any search, that cites words which left it (and those places in `matched`). The core stays. The split queues the sort in its own transaction (`queue_scoring_with`), so the entry and its pieces are searched again and the counts taken again. An entry that changed while a sort ran is left out of what that sort stores and sorted by the next one.
+- Known limit: a repair queues the sort only for the case it ran in. Another case on the same bundle loses the stale raises at once, but its pieces wait for its own next sort.
 
 ### Codes, meaning per entry and rules (decision 0048, items 3.1 to 3.3)
 - Each search is one file that only raises. `focus_search.py` runs it over the entries and counts those it could not look at. A search the version did not freeze does not run.
@@ -129,7 +132,7 @@ Root checklist, plus: the synthetic bundle processes end to end on staging; `mak
 - Harness results: `evals/gb-eaw/clin-neg-breach/general-practice/focus/BASELINE.md`.
 
 ### The AI read (decision 0048, item 3.4, task T-07d)
-- `score_focus` queues `read_focus_entries` when the version froze `ai_read`, flag `focus_ai_read` is on and readable entries outside the core have no raise; otherwise it writes the run itself. The job takes no case lock and stores one batch a step, three at once.
+- When the version froze `ai_read`, `score_focus` always writes the run itself, with the entries still to ask about as not covered. It queues `read_focus_entries` only when flag `focus_ai_read` is on and such an entry exists; with nothing to ask the run says `ran`, with the flag off `off`. The job brings the run up to date after each batch, so a job that dies is a search that `failed` or is `partial`, never a failed sort. The job takes no case lock and stores one batch a step, three at once.
 - `focus_read.py` (schema, batches, checks; pure), `focus_read_job.py`, `focus_read_repo.py`, `prompts/t07d.txt`. Migration 0156 `focus_ai_reads` (purge order 9022). The issues, the entries' words and the pack's context go through identifier stripping.
 - The two upper grades write a raise; "none" is stored and never shown. An entry without a usable answer is `not_read` and counted in `not_covered`.
 - The job stops asking when the flag goes off, a newer version is confirmed, the model is not there, the cost guard trips, or three batches in a row find the service busy. It still finishes, so the piles open (F148).
