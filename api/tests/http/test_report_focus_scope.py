@@ -327,7 +327,8 @@ async def test_the_appendix_says_the_whole_pile_when_every_entry_of_the_not_matc
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I looked at every entry there was to choose a sample from: 2 entries the searches did not pick up. I marked 1 as relevant and 1 as not relevant."
+        "I looked at every entry there was to choose a sample from: 2 entries "
+        "the searches did not pick up. I marked 1 as relevant and 1 as not relevant."
     )
     assert "chosen at random" not in " ".join(text)
 
@@ -760,7 +761,8 @@ async def test_the_appendix_tells_pages_read_in_full_from_pages_read_through_an_
 
     assert await appendix(client_for, world) == [
         "I received 6 pages. I read 3 pages in full. I marked 1 page as read from an entry"
-        " on the page. I opened 1 page but did not read it; its page number is listed at the end of this appendix. I did"
+        " on the page. I opened 1 page but did not read it; "
+        "its page number is listed at the end of this appendix. I did"
         " not open 1 page; its page number is listed at the end of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
         "I have not yet checked a sample of the records the searches did not pick up.",
@@ -959,7 +961,8 @@ async def test_a_whole_pile_looked_at_before_one_of_its_pages_was_set_aside_is_n
 
     assert failed(run) == {}
     assert (await appendix(client_for, world))[2] == (
-        "I looked at every entry there was to choose a sample from: 3 entries the searches did not pick up. I marked 0 as relevant and 3 as not relevant."
+        "I looked at every entry there was to choose a sample from: 3 entries "
+        "the searches did not pick up. I marked 0 as relevant and 3 as not relevant."
     )
 
 
