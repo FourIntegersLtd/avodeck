@@ -8,6 +8,24 @@ import { sw } from "./words";
 
 const refused = (err: unknown) => err instanceof ApiError && err.status === 422;
 
+const DAY = 86_400_000;
+
+/** How long the days are, both counted, in at most two plain units; nothing while they make no span. Only words for the
+ * screen: whether the days can be used is the server's to say. */
+function lengthOf(start: string, end: string): string | null {
+  const from = new Date(start);
+  const after = new Date(new Date(end).getTime() + DAY);
+  if (!(after > from)) return null; // also when a day is missing
+  let months = (after.getUTCFullYear() - from.getUTCFullYear()) * 12 + after.getUTCMonth() - from.getUTCMonth();
+  if (after.getUTCDate() < from.getUTCDate()) months -= 1;
+  const whole = new Date(from);
+  whole.setUTCMonth(from.getUTCMonth() + months);
+  if (whole.getUTCDate() !== from.getUTCDate()) whole.setUTCDate(0); // no such day in that month: its last day
+  const units = { years: Math.floor(months / 12), months: months % 12, days: Math.max(0, Math.round((after.getTime() - whole.getTime()) / DAY)) };
+  const said = (["years", "months", "days"] as const).filter((u) => units[u] > 0 && !(u === "days" && units.years > 0)).map((u) => sw(`issues.length_${u}`, { count: units[u] }));
+  return said.length > 1 ? sw("issues.length_two", { first: said[0]!, second: said[1]! }) : said[0]!;
+}
+
 /** What is typed beside what is saved. A reload that brings a different saved value shows it; one that brings the same
  * leaves what is typed alone. */
 function useTyped<T>(saved: T, same: (a: T, b: T) => boolean) {
@@ -48,6 +66,7 @@ export function useReadingDates(caseId: string, period: Schemas["FocusOut"]["per
 
 export function ReadingDates({ dates, fromEvent }: { dates: ReturnType<typeof useReadingDates>; fromEvent: boolean }) {
   const { typed, setTyped, error, form } = dates;
+  const length = lengthOf(typed.start, typed.end);
   return (
     <form ref={form} noValidate aria-labelledby="setup-reading-dates" className="av-card av-stack" onSubmit={(e) => e.preventDefault()}>
       <h2 id="setup-reading-dates">{sw("issues.dates_title")}</h2>
@@ -72,6 +91,7 @@ export function ReadingDates({ dates, fromEvent }: { dates: ReturnType<typeof us
         <TextField label={sw("issues.dates_first")} name="period_start" type="date" value={typed.start} onChange={(e) => setTyped({ ...typed, start: e.currentTarget.value })} />
         <TextField label={sw("issues.dates_last")} name="period_end" type="date" value={typed.end} onChange={(e) => setTyped({ ...typed, end: e.currentTarget.value })} />
       </div>
+      {length && <p>{sw("issues.dates_length", { length })}</p>}
     </form>
   );
 }
