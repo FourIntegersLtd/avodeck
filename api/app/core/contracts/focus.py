@@ -32,6 +32,8 @@ the reader and the report read what was confirmed through these functions:
   (default: the current one), written by slice A's sort. `entry_raises` holds each place found, with the label of a
   mention that reads as absent, past or about the family: show neither the words nor the label of an entry before its
   page is recorded as read (rule 3). Empty for a version sorted before the records existed.
+- `core_reason(...)`: the one rule for why an entry is in the must-read core. `core_preview(conn, case_id, start, end)`:
+  how many entries it gives for a period not confirmed yet, by reason (`CorePreview`). It writes nothing.
 
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
@@ -57,7 +59,7 @@ None, False and []. The words are the case's own, so nothing here is logged.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal, Self, get_args
 
@@ -732,6 +734,77 @@ async def core_entries(conn: AsyncConnection, case_id: uuid.UUID, version: int |
         (case_id, await _version_id(conn, case_id, version)),
     )
     return [CoreEntry(entry_id=r[0], reason=r[1]) for r in await cur.fetchall()]
+
+
+def core_reason(
+    event_date: date | None,
+    kind: str,
+    source_type: str | None,
+    period: FocusPeriod | None,
+    *,
+    always_kinds: Collection[str],
+    always_source_types: Collection[str],
+) -> CoreReason | None:
+    """Why the expert must read an entry whatever the searches find: the first reason that applies, or None.
+    `always_kinds` and `always_source_types` are what the case's pack always shows (`focus_always_show`)."""
+    if event_date is None:
+        return "undated"
+    if period is not None and period.start <= event_date <= period.end:
+        return "period"
+    if kind in always_kinds:
+        return "kind"
+    if source_type is not None and source_type in always_source_types:
+        return "source"
+    return None
+
+
+class CorePreview(BaseModel):
+    """How many entries would be in the must-read core. Each is counted once, under its first reason (`core_reason`),
+    so the four add up to `total`."""
+
+    model_config = ConfigDict(frozen=True)
+
+    total: NonNegativeInt = 0
+    period: NonNegativeInt = 0
+    undated: NonNegativeInt = 0
+    kind: NonNegativeInt = 0
+    source: NonNegativeInt = 0
+
+
+async def core_preview(conn: AsyncConnection, case_id: uuid.UUID, start: date, end: date) -> CorePreview | None:
+    """The must-read core a version confirmed now with this period would have, pages set aside left out. Read only.
+
+    It counts the entries found so far, so it is short while the bundle is still being read. None when the caller
+    cannot see the case or its packs are not loaded: that is not a count of nothing. ValueError when the period ends
+    before it starts."""
+    if start > end:
+        raise ValueError("the period ends before it starts")
+    pack = await _pack_for_case(conn, case_id)
+    if pack is None:
+        return None
+    always = pack.focus_always_show()
+    period = FocusPeriod(start=start, end=end, source="expert")
+    cur = await conn.execute(
+        "select e.event_date, e.kind, p.source_type, count(*)"
+        " from app.record_entries e join app.pages p on p.id = e.page_id"
+        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + not_set_aside_sql("p")
+        + " group by e.event_date, e.kind, p.source_type",
+        (case_id,),
+    )
+    counts: dict[CoreReason, int] = dict.fromkeys(get_args(CoreReason), 0)
+    for event_date, kind, source_type, entries in await cur.fetchall():
+        reason = core_reason(
+            event_date,
+            kind,
+            source_type,
+            period,
+            always_kinds=always["entry_kinds"],
+            always_source_types=always["source_types"],
+        )
+        if reason is not None:
+            counts[reason] += entries
+    return CorePreview(total=sum(counts.values()), **counts)
 
 
 async def entry_raises(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[EntryRaise]:
