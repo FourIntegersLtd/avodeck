@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from psycopg import AsyncConnection
 
 from app.core.contracts.focus import RouteRun, RouteStatus
+from app.core.contracts.set_aside import not_set_aside_sql
 from app.features.pipeline import focus_raises_repo
 from app.features.pipeline.focus import ONE_RAISE, POSSIBLE, Scored
 from app.features.pipeline.focus_read import Read, raised
@@ -122,11 +123,12 @@ async def run_of(
     *,
     asked: bool,
 ) -> RouteRun:
-    """How the search went, counted from what is stored. An entry with no answer counts as not covered. `asked` False
-    (the flag is off, or there is no issue to ask about) is `off`, unless answers were stored before."""
+    """How the search went, counted from what is stored for the entries on pages that are not set aside. One with no
+    answer counts as not covered. `asked` False (the flag is off, or there is no issue to ask about) is `off`, unless
+    answers were stored before."""
     cur = await conn.execute(
         "select count(*) filter (where a.status = 'read'), count(*) filter (where a.grade in ('clear', 'may')),"
-        " count(*) filter (where a.status is distinct from 'read')" + _ASKED_ABOUT,
+        " count(*) filter (where a.status is distinct from 'read')" + _ASKED_ABOUT + " and " + not_set_aside_sql("p"),
         {"case": case_id, "version": focus_version_id},
     )
     row = await cur.fetchone()

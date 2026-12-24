@@ -16,6 +16,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.set_aside import not_set_aside_sql, set_aside_sql
 from app.features.pipeline.focus import BANDS, EntryFact, Hit, Scored, Stored
 
 
@@ -31,6 +32,7 @@ class EntryRow:
     handwriting: bool
     unreadable: bool
     event_date: date | None = None
+    set_aside: bool = False  # sorted like any other, but not counted while its page is set aside
 
 
 @dataclass(frozen=True)
@@ -60,16 +62,19 @@ class EntryBands:
 
 
 async def entries_to_score(conn: AsyncConnection, case_id: uuid.UUID) -> list[EntryRow]:
-    """Every entry of the case's bundle on a page that is part of the reading set, in page order."""
+    """Every entry of the case's bundle on a page that is not quarantined, in page order. One on a copy or a replaced
+    page is sorted too, and marked `set_aside`: when the page comes back its place is already there."""
     cur = await conn.execute(
         "select e.id, e.page_id, e.kind, e.first_n, e.last_n, p.source_type, p.ocr_confidence, p.handwriting,"
-        " p.unreadable, e.event_date from app.record_entries e join app.pages p on p.id = e.page_id"
+        f" p.unreadable, e.event_date, {set_aside_sql('p')}"
+        " from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined"
         " order by p.bundle_page_no, e.first_n",
         (case_id,),
     )
     return [
-        EntryRow(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7]), bool(r[8]), r[9]) for r in await cur.fetchall()
+        EntryRow(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7]), bool(r[8]), r[9], bool(r[10]))
+        for r in await cur.fetchall()
     ]
 
 
@@ -190,8 +195,9 @@ async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, focus_version_i
     cur = await conn.execute(
         "select s.entry_id, s.band, s.score, s.matched from app.entry_focus_scores s"
         " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
-        " where s.case_id = %s and s.focus_version_id = %s and not p.quarantined"
-        " order by p.bundle_page_no, e.first_n",
+        " where s.case_id = %s and s.focus_version_id = %s and "
+        + not_set_aside_sql("p")
+        + " order by p.bundle_page_no, e.first_n",
         (case_id, focus_version_id),
     )
     rows = [BandRow(r[0], r[1], float(r[2]), list(r[3])) for r in await cur.fetchall()]
@@ -201,8 +207,9 @@ async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, focus_version_i
     cur = await conn.execute(
         "select exists (select 1 from app.cases where id = %s) and not exists ("
         " select 1 from app.record_entries e join app.pages p on p.id = e.page_id"
-        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined"
-        " and not exists (select 1 from app.entry_focus_scores s"
+        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + not_set_aside_sql("p")
+        + " and not exists (select 1 from app.entry_focus_scores s"
         " where s.entry_id = e.id and s.focus_version_id = %s))",
         (case_id, case_id, focus_version_id),
     )

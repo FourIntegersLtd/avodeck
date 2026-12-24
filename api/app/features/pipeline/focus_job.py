@@ -186,7 +186,7 @@ async def score_focus(ctx: JobContext) -> None:
         await ctx.progress(min(99, 100 * (start + PAGES_PER_TRANSACTION) // max(1, len(pages))), step="focus")
     for each in searches:
         each.report_errors(ctx.case_id)
-    everything = {row.entry_id for row in entries}
+    everything = {row.entry_id for row in entries if not row.set_aside}  # what the run records count
     with_vector = {row.entry_id for row in entries if row.page_id in similarity}
     done = datetime.now(UTC)
     looks = [
@@ -229,7 +229,8 @@ async def score_focus(ctx: JobContext) -> None:
                 asked_now = "ai_read" in await enabled_routes(conn, ctx.case_id)
                 run = await focus_read_repo.run_of(conn, ctx.case_id, version.id, words_started, asked=asked_now)
                 runs.append(run)
-                if asked_now and run.not_covered and not again:
+                to_ask = await focus_read_repo.to_ask(conn, ctx.case_id, version.id, ctx.job_id) if asked_now else set()
+                if to_ask and not again:
                     await queue_focus_reading(conn, ctx.case_id, registry())
             await focus_raises_repo.store_runs(
                 conn, ctx.case_id, version.id, runs, pack_versions=pack.versions, rule_set=settings.rule_set
@@ -296,9 +297,11 @@ def _run(
     earlier: RouteRun | None,
     before: Collection[uuid.UUID],
 ) -> RouteRun:
-    """The record of one route, counted from the raises stored for the version. A bundle with no entries leaves nothing
-    out, so the route ran. A search that is off now but looked in an `earlier` sort of the version (today's packs no
-    longer describe it) keeps that answer: the entries sorted `before` were looked at, any added since were not."""
+    """The record of one route, counted from the raises stored for the version. `everything` is the entries that count:
+    those on a page set aside are left out, as the reader and the report leave them out. A bundle with no entries
+    leaves nothing out, so the route ran. A search that is off now but looked in an `earlier` sort of the version
+    (today's packs no longer describe it) keeps that answer: the entries sorted `before` were looked at, any added
+    since were not."""
     if look.covered is None and (earlier is None or earlier.status == "off"):
         return RouteRun(route=look.route, status="off", started_at=look.started_at, finished_at=look.finished_at)
     if look.covered is None:
@@ -306,7 +309,8 @@ def _run(
         considered = min(earlier.considered, len(set(before).intersection(everything)))
         found = min(considered, len(set(raised).intersection(everything)))
     else:
-        considered, found = len(look.covered), len(set(raised).intersection(look.covered))
+        covered = set(look.covered).intersection(everything)
+        considered, found = len(covered), len(covered.intersection(raised))
     missed = len(everything) - considered
     status: RouteStatus = "ran" if not missed else "partial" if considered else "failed"
     return RouteRun(
