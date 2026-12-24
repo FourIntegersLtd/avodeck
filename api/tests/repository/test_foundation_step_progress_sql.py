@@ -17,10 +17,11 @@ from app.core.contracts.step_meters import answered_count
 from app.core.crypto import CaseCrypto
 from app.core.packs import MergedPack, load_library
 from app.core.stage import furthest_steps
-from app.core.step_progress import step_counts
+from app.core.step_progress import meter_counts, step_counts
 from tests.support.contracts import add_fact, add_question
 from tests.support.packs import BOTH, FIXTURE_ROOT, LAUNCH_ROOT, Combo
 from tests.support.seed import Seed
+from tests.support.set_aside import SET_ASIDE, mark_page
 
 pytestmark = pytest.mark.anyio
 
@@ -106,6 +107,35 @@ async def test_the_furthest_step_with_work(api_dsn: str, seed: Seed, admin: psyc
         (case,),
     )
     assert await furthest() == step_with(combo, "report_stages")
+
+
+async def test_pages_set_aside_are_not_left_to_read_but_a_suggested_copy_is(
+    api_dsn: str, seed: Seed, admin: psycopg.Connection
+) -> None:
+    combo = BOTH[0]
+    expert, case = case_for(seed, combo)
+    document = seed.document(case)
+    kept, suggested, read_copy, *aside = (seed.page(case, document, n) for n in range(1, 4 + len(SET_ASIDE)))
+    for page, how in zip(aside, SET_ASIDE, strict=True):
+        mark_page(admin, page, how, kept)
+    mark_page(admin, read_copy, "confirmed copy", kept)
+    mark_page(admin, suggested, "suggested copy", kept)
+
+    def read(page: uuid.UUID) -> None:
+        admin.execute(
+            "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 5)",
+            (case, page, expert),
+        )
+
+    async def pages_read() -> tuple[int, int]:
+        async with await as_person(api_dsn, expert) as conn:
+            return (await meter_counts(conn, case, ["pages_read"]))["pages_read"]
+
+    read(kept)
+    read(read_copy)
+    assert await pages_read() == (1, 2), "only the page and the copy nobody has confirmed are there to read"
+    read(suggested)
+    assert await pages_read() == (2, 2)
 
 
 class _Steps:
