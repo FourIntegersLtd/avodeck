@@ -113,7 +113,7 @@ async def require_recipient_address(conn: Any, case_id: uuid.UUID) -> None:
 
 async def _final_check_gate(conn: Any, case_id: uuid.UUID, pack: Any, version_id: uuid.UUID) -> None:
     cur = await conn.execute(
-        "select report_version_id, passed, results from app.final_check_runs where case_id = %s"
+        "select report_version_id, passed, results, rules_sha from app.final_check_runs where case_id = %s"
         " order by at desc, created_at desc limit 1",
         (case_id,),
     )
@@ -122,7 +122,7 @@ async def _final_check_gate(conn: Any, case_id: uuid.UUID, pack: Any, version_id
         raise conflict("final_check_needed", "Run the final check on the latest draft first.")
     if not run[1]:
         raise conflict("final_check_failed", "Fix what the final check found first.")
-    if checks_moved_on(pack, run[2]):
+    if checks_moved_on(pack, run[2], run[3]):
         raise conflict("final_check_needed", "The final check has changed since you ran it. Check my report again.")
 
 

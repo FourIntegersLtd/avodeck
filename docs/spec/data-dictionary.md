@@ -1005,6 +1005,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | Field | In plain words |
 |---|---|
 | results / passed / at | Each check's result, whether all passed, and when. A result may carry how much it looked at (a number, an optional total and a unit word such as fact, quote, page, question or guideline) and, for a pack check, the pack's one-line explanation |
+| rules_sha | A marker (no words) of the required contents and page limits the check used. A check with an older marker, or none, is out of date until it is run again. A signed report is never compared |
 
 ### spot_checks
 | Field | In plain words |

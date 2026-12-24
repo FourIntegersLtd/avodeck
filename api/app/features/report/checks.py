@@ -918,8 +918,15 @@ def pack_words(entry: dict[str, Any]) -> tuple[str | None, str | None]:
     return str(entry.get("text") or "") or None, str(entry.get("explain") or "") or None
 
 
-def checks_moved_on(pack: MergedPack, results: Sequence[dict[str, Any]]) -> bool:
-    """Whether a stored run was made with other checks, or other words for them, than today's (FR-09)."""
+def rules_sha(pack: MergedPack) -> str:
+    """A fingerprint of what the pack requires of a report (its contents and page limits), stored with each run."""
+    return hashlib.sha256(json.dumps(pack.compliance_checklist(), sort_keys=True).encode()).hexdigest()[:32]
+
+
+def checks_moved_on(pack: MergedPack, results: Sequence[dict[str, Any]], rules: str | None) -> bool:
+    """Whether a stored run was made with other checks, words for them or pack rules than today's (FR-09)."""
+    if rules != rules_sha(pack):  # none stored: made before there was one
+        return True
     ran = {str(r["key"]) for r in results if r["source"] == "core"}
     if set(CORE) - {"all_pages_read"} - ran:  # the reading checks depend on the case: `reading_moved_on`
         return True

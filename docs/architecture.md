@@ -362,7 +362,7 @@ Built reports, what was frozen at signing, and who received them.
 | `report_paragraphs` | The paragraphs of a built report, so changes can be traced. | report_version_id, para_no, section, content_control_id, text, question_id |
 | `citations` | Each page reference in a report, with a frozen copy of the fact as it was when cited. | paragraph_id, fact_id, fact_version, value_snapshot, quote_verbatim, page_id |
 | `report_servings` | Who each served document was sent to, when and how (several recipients for a joint expert). | report_version_id, recipient_party_id, served_on, sent_via |
-| `final_check_runs` | Results of the final check before signing. | case_id, report_version_id, results, passed, at |
+| `final_check_runs` | Results of the final check before signing, with a marker of the pack's required contents and page limits it used (an older one must be run again). | case_id, report_version_id, results, passed, rules_sha, at |
 | `spot_checks` | A colleague's check of a sample of cited facts through an expiring link. | case_id, reviewer_email, fact_ids[], token_hash, code_hash, code_attempts, expires_at, responses |
 | `spot_check_address_tries` | How many times one address has tried any spot-check link in the last 15 minutes (20 are allowed); the address kept only as a hash, the row deleted after a day. | address_hash, tries, window_started_at |
 | `report_settings` | The case's report choices: citation style and the declaration version the expert acknowledged. | case_id, citation_style, acknowledged_declaration_version |

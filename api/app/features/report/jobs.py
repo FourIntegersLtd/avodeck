@@ -37,7 +37,7 @@ from app.features.report.assemble import (
     builder_version,
     template_mapping,
 )
-from app.features.report.checks import gather, run_checks, tone_warnings
+from app.features.report.checks import gather, rules_sha, run_checks, tone_warnings
 from app.features.report.common import is_served, pack_for
 from app.features.report.docx_out import render_docx
 from app.features.report.pdf_out import render_pdf
@@ -233,7 +233,7 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     warnings, status = await tone_warnings(inputs, services.kit)
     cur = await conn.execute(
         "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
-        " pack_versions, job_id) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        " pack_versions, rules_sha, job_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
         (
             case_id,
             version_id,
@@ -242,6 +242,7 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             status,
             all(r.outcome != "failed" for r in results),
             Jsonb(pack.versions),
+            rules_sha(pack),
             job_id,
         ),
     )
