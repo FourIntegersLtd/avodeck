@@ -188,11 +188,11 @@ async def _entry_rows(
 ) -> dict[uuid.UUID, dict[str, Any]]:
     cur = await conn.execute(
         "select e.id, e.kind, e.event_date, p.bundle_page_no,"
-        " exists (select 1 from app.page_reads r where r.page_id = p.id and r.person_id = %s)"
+        " exists (select 1 from app.page_reads r where r.case_id = %s and r.page_id = p.id and r.person_id = %s)"
         " from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s)"
         " and e.id = any(%s)",
-        (person_id, case_id, entry_ids),
+        (case_id, person_id, case_id, entry_ids),
     )
     return {
         row[0]: {"kind": row[1], "event_date": row[2], "page": row[3], "read": bool(row[4])}
