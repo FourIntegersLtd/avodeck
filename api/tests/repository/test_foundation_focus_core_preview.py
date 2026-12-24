@@ -114,7 +114,8 @@ async def test_the_number_shown_before_confirming_is_the_core_stored_after(
     async with h.api_db.request(scope_for(h.expert)) as conn:
         stored = Counter(entry.reason for entry in await contract.core_entries(conn, h.case_id))
     assert stored == {"period": 7, "undated": 1, "kind": 2, "source": 1}
-    assert shown.model_dump() == {"total": sum(stored.values()), **stored}
+    expected: dict[str, int] = {"total": sum(stored.values()), **{str(reason): n for reason, n in stored.items()}}
+    assert shown.model_dump() == expected
 
 
 async def test_a_wider_period_asks_for_more_and_one_that_ends_before_it_starts_is_refused(
