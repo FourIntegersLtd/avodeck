@@ -390,8 +390,23 @@ describe("the focused review's checks (decision 0048)", () => {
   test("words unticked for the expert are said in plain words, with what to do (R9-04)", () => {
     expect(M["report.check.name.words_confirmed"]).toBe("You have confirmed the words we use to sort your records");
     expect(M["report.check.explain.words_confirmed"]).toBe(
-      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them. If no issue is left there, put one back or add one of your own first.",
+      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Choose “Check your issues”, tick the words you want, then confirm.",
     );
+    expect(M["report.check.fix_issues"]).toBe("Check your issues");
+  });
+
+  test.each<PackRun>(["launch", "fixture"])("a check put right on the issues screen has a link that says so, there and before signing (%s)", async (run) => {
+    const fix = { screen: "issues", item: "confirm" };
+    serve(run, { check: failing({ key: "words_confirmed", fix, fixes: [fix] }) });
+    const { container, unmount } = renderAt(url);
+    expect(within(await card("words_confirmed")).getByRole("link", { name: M["report.check.fix_issues"]! })).toHaveAttribute("href", `/cases/${CASE_A}/issues`);
+    expect(screen.queryByRole("link", { name: M["report.check.fix"]! })).toBeNull();
+    if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
+    expect(await axeViolations(container)).toEqual([]);
+    unmount();
+    renderAt(`/cases/${CASE_A}/sign`);
+    for (const link of await screen.findAllByRole("link", { name: M["report.check.fix_issues"]! })) expect(link).toHaveAttribute("href", `/cases/${CASE_A}/issues`);
+    expect(screen.queryByRole("link", { name: M["report.check.fix"]! })).toBeNull();
   });
 
   test.each<PackRun>(["launch", "fixture"])("must-read entries show how many were read and a link to every page still to read (%s)", async (run) => {
