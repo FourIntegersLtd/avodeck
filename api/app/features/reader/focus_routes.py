@@ -101,6 +101,7 @@ async def list_piles(
     if core:
         all_core = await _entry_rows(conn, case_id, scope.person_id, list(order.core))
         about_core = {"core_total": len(order.core), "core_read": sum(1 for e in all_core.values() if e["read"])}
+    unticked = await unticked_for_you_count(conn, case_id)
     return PileList(
         status=order.status,
         focus_version=order.version,
@@ -108,7 +109,7 @@ async def list_piles(
         terms=terms,
         entries=entries,
         next_cursor=cursor + limit if more else None,
-        unticked_for_you=await unticked_for_you_count(conn, case_id),
+        **({"unticked_for_you": unticked} if unticked else {}),
         **about_core,
     )
 
