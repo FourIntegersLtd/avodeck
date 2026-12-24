@@ -12,7 +12,7 @@ import { WORDS } from "./words";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const PATH = `/cases/${CASE_ID}/read/piles`;
+const PATH = `/cases/${CASE_ID}/read/reading-order`;
 const TERM = "11111111-1111-4111-8111-111111111111";
 type Entry = Schemas["PileEntry"];
 
@@ -184,7 +184,7 @@ describe("The words the screen may use", () => {
         entry(2, { read: true, locked: false, routes: ["ai_read"], raises: [raise({ route: "ai_read", reason_key: "condition", label: "Condition" })] }),
         entry(3),
       ]);
-      const { container, unmount } = renderAt(`${PATH}?pile=${pile}`);
+      const { container, unmount } = renderAt(`${PATH}?group=${pile}`);
       await row(3);
       expect(container.textContent).not.toMatch(BANNED);
       unmount();

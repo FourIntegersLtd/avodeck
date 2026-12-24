@@ -38,7 +38,7 @@ for (const { name, pack } of PACKS) {
       await page.route(`${C}/focus/searches`, reply(SEARCHES));
       await page.route(`${C}/focus/spot-check?**`, reply(SPOT));
       for (const pile of ["core", "match", "none"]) {
-        await page.goto(`/cases/${CASE_A}/read/piles?pile=${pile}`);
+        await page.goto(`/cases/${CASE_A}/read/reading-order?group=${pile}`);
         await expect(page.getByRole("heading", { name: "Must read in full" })).toBeVisible();
         await expect(page.getByText("3 of 12 read")).toBeVisible();
         await expect(page.getByText("Search by meaning: This search ran on part of the records")).toBeVisible();

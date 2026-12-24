@@ -6,7 +6,7 @@ import { mockOrder, orderEntry } from "./readingOrderMock";
 import { CASE_ID } from "./testData";
 import "./index";
 
-const PATH = `/cases/${CASE_ID}/read/piles`;
+const PATH = `/cases/${CASE_ID}/read/reading-order`;
 
 test("the reading order's first screen has a link to the check, and the link opens it", async () => {
   mockOrder([orderEntry(11, { core: true, core_reason: "period" }), orderEntry(15, { band: "none" })]);

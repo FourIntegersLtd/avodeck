@@ -7,7 +7,7 @@ import { mockOrder, orderEntry } from "./readingOrderMock";
 import { CASE_ID } from "./testData";
 import "./index";
 
-const PATH = `/cases/${CASE_ID}/read/piles?pile=match`;
+const PATH = `/cases/${CASE_ID}/read/reading-order?group=match`;
 const LEAD = "A search found something in each of these, so it moved them up. A search only ever moves an entry up. It never moves one down or takes one out.";
 const row = (page: number) => screen.findByLabelText(`Entry on page ${page}`);
 

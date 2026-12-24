@@ -7,7 +7,7 @@ import { mockOrder, orderEntry } from "./readingOrderMock";
 import { CASE_ID } from "./testData";
 import "./index";
 
-const PATH = `/cases/${CASE_ID}/read/piles`;
+const PATH = `/cases/${CASE_ID}/read/reading-order`;
 const must = { core: true, core_reason: "period" } as const;
 
 test("the screen says how many entries there are, and that one to read in full is in two places but counted once", async () => {
@@ -28,7 +28,7 @@ test("no group is named as worth reading: the pack's own list is named by what w
   mockOrder([orderEntry(13), orderEntry(14, { band: "always" })]);
   renderAt(PATH);
   const groups = within(await screen.findByRole("navigation", { name: "Groups of entries" }));
-  expect(groups.getByRole("link", { name: /Listed whatever the searches found/ })).toHaveAttribute("href", `${PATH}?pile=always`);
+  expect(groups.getByRole("link", { name: /Listed whatever the searches found/ })).toHaveAttribute("href", `${PATH}?group=always`);
   expect(screen.queryByText(/worth reading/i)).toBeNull();
 });
 

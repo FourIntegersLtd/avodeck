@@ -30,7 +30,7 @@ describe("The way into the groups", () => {
     mockReader(launchPack, { flags: { focus_filter: true } });
     renderAt(`/cases/${CASE_ID}/read/118`);
     const link = await screen.findByRole("link", { name: "Your reading order" });
-    expect(link).toHaveAttribute("href", `/cases/${CASE_ID}/read/piles`);
+    expect(link).toHaveAttribute("href", `/cases/${CASE_ID}/read/reading-order`);
   });
 
   test("is not there when the flag is off", async () => {

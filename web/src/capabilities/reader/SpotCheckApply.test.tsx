@@ -11,7 +11,7 @@ import { focusNow, mockReader } from "./testing";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const AT = `/cases/${CASE_ID}/read/piles?pile=none`;
+const AT = `/cases/${CASE_ID}/read/reading-order?group=none`;
 const USE = { name: "Use these words and sort again" };
 const WAITS = /^Something has changed since you last confirmed your issues\. Using these words also confirms them, as they are here\./;
 const term = (word: string, ticked: boolean) => ({ id: word, term: word, origin: "pack", status: ticked ? "accepted" : "suggested", topic_key: null, ticked, version: 1 });
