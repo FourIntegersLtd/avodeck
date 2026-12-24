@@ -73,7 +73,7 @@ const WORDS = {
   "report.section.not_built": "This part is not in your report yet. Choose “Build it again” to add it.",
   "report.section.no_report": "This part is written when your report is built.",
   "report.methodology": "How you used Avodeck",
-  "report.methodology_body": "Added to your methodology appendix: what the software did, what it didn't do, and how you checked every page.",
+  "report.methodology_body": "Added to your methodology appendix: how many pages you read, and what the software did.",
   "report.pages_read": "{{read}} of {{total}} pages read by you",
   "report.preview": "Page {{page}} of {{pages}}",
   "report.preview_alt": "Page {{page}} of your report",

@@ -70,7 +70,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_records": "I received {total}.{aside} I read {read} in full.",
         "scope_set_aside": " Set aside (copies, removed or replaced) and not counted below: {n}.",
         "scope_all_read_aside": "I received {total}.{aside} I read in full every page that was not set aside.",
-        "scope_via_entry": " I read {via} entry by entry, not page by page.",
+        "scope_via_entry": " I marked {via} as read from an entry on the page.",
         "scope_opened_unread": " I opened {opened} but did not read {them}; {listed}.",
         "scope_not_opened": " I did not open {unopened}; {listed}.",
         "scope_not_readable": " I could not read {unreadable}; {listed}.",
@@ -83,7 +83,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_issue_no_words": "Issue {number}: {text} (no words used)",
         "scope_spot": "I looked at {drawn} chosen at random from the records the searches did not pick up. I marked"
         " {relevant} as relevant and {not_relevant} as not relevant.",
-        "scope_spot_whole": "I looked at every entry the searches did not pick up: {drawn}. I marked {relevant}"
+        "scope_spot_whole": "I looked at every entry there was to choose a sample from: {drawn}"
+        " the searches did not pick up. I marked {relevant}"
         " as relevant and {not_relevant} as not relevant.",
         "scope_spot_short": "I looked at {drawn} from the records the searches did not pick up. I marked {relevant}"
         " as relevant and {not_relevant} as not relevant.",
@@ -93,7 +94,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_spot_all_aside": "I could not check a sample of the records the searches did not pick up. The check"
         " was meant to cover {intended}, and all of them are on pages that were set aside.",
         "scope_spot_gone": " No longer in the records: {gone}.",
-        "scope_spot_nothing": "The searches picked up every entry, so there was nothing left to sample.",
+        "scope_spot_nothing": "No sample was checked, because there were no entries to choose one from.",
         "scope_spot_none": "I have not yet checked a sample of the records the searches did not pick up.",
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
         " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
