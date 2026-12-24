@@ -847,21 +847,32 @@ async def suggest_terms(
 @router.post("/cases/{case_id}/focus/confirm", response_model=FocusConfirmedOut)
 async def confirm_focus(
     case_id: uuid.UUID,
+    body: FocusConfirmIn,
     access: Confirm,
     _on: On,
     request: Request,
     conn: DbConn,
-    body: FocusConfirmIn | None = None,
 ) -> FocusConfirmedOut:
     """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
-    `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that. The
-    body may be left out only until every client sends it."""
-    done = await _confirm(conn, case_id, await _pack(request, conn, case_id), seen=body.seen if body else None)
-    if body is not None:  # they were shown which words we unticked, and why
-        await conn.execute(
-            "update app.focus_terms set unticked_for_you = false where case_id = %s and unticked_for_you", (case_id,)
-        )
+    `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that."""
+    done = await _confirm(conn, case_id, await _pack(request, conn, case_id), seen=body.seen)
+    await _unticked_words_seen(conn, case_id)
     return done
+
+
+async def _unticked_words_seen(conn: DbConn, case_id: uuid.UUID) -> None:
+    """The expert confirmed what the screen showed: which words we unticked, and why. They are no longer counted."""
+    await conn.execute(
+        "update app.focus_terms set unticked_for_you = false where case_id = %s and unticked_for_you", (case_id,)
+    )
+
+
+async def _refuse_unseen(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str) -> None:
+    now = _fingerprint(
+        await _issues(conn, case_id, pack), await _period(conn, case_id), await _index_date(conn, case_id)
+    )
+    if seen != now:
+        raise ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
 
 
 async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
@@ -885,10 +896,8 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
     )
     snapshot = await _snapshot(conn, case_id, pack)
     # Looked at after the snapshot: a change another request saves in between is caught here as well.
-    if seen is not None and seen != _fingerprint(
-        await _issues(conn, case_id, pack), await _period(conn, case_id), await _index_date(conn, case_id)
-    ):
-        raise ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
+    if seen is not None:
+        await _refuse_unseen(conn, case_id, pack, seen)
     last = await _last_version(conn, case_id)
     issues, terms = snapshot["issues"], snapshot["terms"]
     if last is not None and _same(last["snapshot"], snapshot) and not _packs_moved_on(last["snapshot"], snapshot):
@@ -909,15 +918,24 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
     return FocusConfirmedOut(version=number, issues=len(issues), words=len(terms), changed=True, scoring_queued=queued)
 
 
-async def add_focus_words(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...]) -> int:
+async def add_focus_words(
+    conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...], *, seen: str | None = None
+) -> int:
     """Add the words collected in a spot check to every issue not removed, as the expert's own ticked words, and
     confirm once: one new version and one sort however many words. Returns the version now in force (the last one when
     every word was already in it). The words show no issue of their own, so none is guessed.
 
     This is a confirm, so it needs what a confirm needs (an issue, a period) and takes every other change waiting with
     it. A refusal undoes the caller's whole request. The caller has checked the access (`require_case_access`); the
-    database checks it again and records `person_id`, the person of the request, on the version."""
+    database checks it again and records `person_id`, the person of the request, on the version.
+
+    `seen` is the `fingerprint` of the `GET /focus` the expert was shown before adding the words: 409 `focus_changed`
+    when it is no longer that, and the words we unticked count as looked at once it is confirmed. Without it nothing
+    is checked and they stay counted."""
     await _take_turns(conn, case_id)
+    pack = services.current().packs.combine(*await _case_packs(conn, case_id))
+    if seen is not None:  # before the words go in: they are not part of what was shown
+        await _refuse_unseen(conn, case_id, pack, seen)
     words: dict[str, str] = {}
     for word in (" ".join(term.split()) for term in terms):
         if word:
@@ -934,5 +952,7 @@ async def add_focus_words(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID
         )
         for (term_id,) in await cur.fetchall():
             await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
-    pack = services.current().packs.combine(*await _case_packs(conn, case_id))
-    return (await _confirm(conn, case_id, pack)).version
+    done = await _confirm(conn, case_id, pack)
+    if seen is not None:
+        await _unticked_words_seen(conn, case_id)
+    return done.version
