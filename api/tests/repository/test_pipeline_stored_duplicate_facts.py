@@ -1,4 +1,4 @@
-"""Slice A: a fact stored twice before answers were stored without repeats is withdrawn once (FR-22, migration 0161).
+"""Slice A: a fact stored twice before answers were stored without repeats is withdrawn once (FR-22, migration 0162).
 
 The same fact is the same kind, value, words on the page, date and details, as in `test_pipeline_facts_once.py`. One
 stays: the one the expert checked, else the oldest. Only a suggestion nobody acted on and nothing refers to is
@@ -55,7 +55,8 @@ class World:
         return made
 
     def migrate(self) -> None:
-        self.admin.execute(script().read_text())
+        for script in scripts():
+            self.admin.execute(script.read_text())
 
     def rows(self) -> dict[uuid.UUID, tuple[Any, ...]]:
         found = self.admin.execute(
@@ -69,9 +70,10 @@ class World:
         return {i for i, r in self.rows().items() if r[:2] == ("rejected", "duplicate")}
 
 
-def script() -> Path:
-    (found,) = MIGRATIONS.glob("0161_pipeline_*.sql")
-    return found
+def scripts() -> tuple[Path, Path]:
+    """The one that allows the reason, then the one that withdraws."""
+    (reason,), (repair,) = (tuple(MIGRATIONS.glob(f"{n}_pipeline_*.sql")) for n in ("0161", "0162"))
+    return reason, repair
 
 
 @pytest.fixture
@@ -184,9 +186,32 @@ def _spot_checked(w: World, fact: uuid.UUID) -> None:
     )
 
 
+def _commented(w: World, fact: uuid.UUID) -> None:
+    w.admin.execute(
+        "insert into app.comments (case_id, target_kind, target_id, body, author_id) values (%s, 'fact', %s, 'zz', %s)",
+        (w.case, str(fact), w.expert),
+    )
+
+
+def _in_the_record_of_who_did_what(w: World, fact: uuid.UUID) -> None:
+    w.admin.execute(
+        "insert into app.audit_log (case_id, person_id, action, target) values (%s, %s, 'fact.flag_removed', %s)",
+        (w.case, w.expert, f"fact:{fact}"),
+    )
+
+
 @pytest.mark.parametrize(
     "refer",
-    [_acted_on, _flagged, _noted, _cited_in_an_opinion, _cited_in_a_report, _spot_checked],
+    [
+        _acted_on,
+        _flagged,
+        _noted,
+        _cited_in_an_opinion,
+        _cited_in_a_report,
+        _spot_checked,
+        _commented,
+        _in_the_record_of_who_did_what,
+    ],
     ids=lambda f: f.__name__.strip("_"),
 )
 def test_a_fact_that_was_acted_on_or_is_referred_to_stays(
@@ -199,6 +224,32 @@ def test_a_fact_that_was_acted_on_or_is_referred_to_stays(
     world.migrate()
     assert world.rows()[used] == before[used]
     assert world.withdrawn() == {spare}, "control: the one nobody used is withdrawn"
+
+
+def test_a_comment_on_something_else_keeps_no_fact(world: World) -> None:
+    world.fact()
+    spare = world.fact()
+    world.admin.execute(
+        "insert into app.comments (case_id, target_kind, target_id, body, author_id)"
+        " values (%s, 'page', %s, 'zz', %s), (%s, 'paragraph', 'zz-1', 'zz', %s)",
+        (world.case, str(world.page), world.expert, world.case, world.expert),
+    )
+    world.migrate()
+    assert world.withdrawn() == {spare}
+
+
+def test_the_long_look_for_references_does_not_hold_the_table_of_facts(world: World) -> None:
+    """A change to the table's rules locks every reader out until it commits, so it is a migration of its own."""
+    world.fact()
+    world.fact()
+    world.migrate()
+    _, repair = scripts()
+    with world.admin.transaction():
+        world.admin.execute(repair.read_text())
+        held = world.admin.execute(
+            "select mode from pg_locks where relation = 'app.facts'::regclass and pid = pg_backend_pid()"
+        ).fetchall()
+    assert held and "AccessExclusiveLock" not in {m for (m,) in held}
 
 
 def test_running_it_twice_changes_nothing_more(world: World) -> None:
