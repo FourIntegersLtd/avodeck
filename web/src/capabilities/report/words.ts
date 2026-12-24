@@ -153,6 +153,7 @@ const WORDS = {
   "check.explain.core_read_in_full.sort_again_needed": "The records need to be sorted again. Open your issues, check them and the dates you will read in full, then confirm them.",
   "check.explain.core_read_in_full.pages_unlisted": "Some entries have to be read whatever your issues are. On some pages the entries could not be listed by computer, so those pages have to be read too. Read the pages, then check your report again.",
   "check.pages_see": "See the {{total}} pages still to read",
+  "check.pages_left": "{{read}} of {{total}} pages read. {{left}} to go.",
   "check.pages_label": "Pages still to read",
   "check.pages_first": "These are the first {{shown}} of {{total}} pages. Read these, then check your report again to see the rest.",
   "check.page": "Page {{page}}",

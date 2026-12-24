@@ -340,13 +340,17 @@ function Failed({ caseId, result, size, declarations, lead = w("check.failed_tit
   const locale = useLocale();
   const fix = result.fixes[0] ?? result.fix;
   const pages = result.key === "core_read_in_full" && result.count > 1;
+  // The server counts the places to go, and one page can be two of them (read it, type it in). The reading screen
+  // counts pages, so this card does too (FR-05).
+  const left = result.unit === "page" && result.total != null && result.checked != null ? Math.max(0, result.total - result.checked) : 0;
   const to = fix ? fixPath(fix, caseId) : null;
   return (
     <li aria-label={nameOf(result)}>
       <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
         {explanation(result, size) && <p>{explanation(result, size)}</p>}
         {result.unit === "entry" && !!result.total && <p>{counted(result, locale)}</p>}
-        {pages ? <PagesToRead caseId={caseId} result={result} /> : result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
+        {left > 0 && <p>{w("check.pages_left", { read: result.checked!.toLocaleString(locale), total: result.total!.toLocaleString(locale), left: left.toLocaleString(locale) })}</p>}
+        {pages ? <PagesToRead caseId={caseId} result={result} /> : left === 0 && result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
         {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} declarations={declarations} />}
       </Callout>
     </li>
