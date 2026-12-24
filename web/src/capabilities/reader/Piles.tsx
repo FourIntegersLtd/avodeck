@@ -117,11 +117,6 @@ function Unticked({ caseId, words }: { caseId: string; words: number }) {
   );
 }
 
-// Three answers the generated client does not know yet, declared here until regenerated.
-type Moved = { moved?: { earlier: number; later: number } }; // `EntriesMoved`, left out when there is no earlier sort
-type SortTimes = { sort?: { queued_at: string; started_at: string | null } | null }; // `SortUnderWay`
-type Updating = { updating?: boolean }; // of `PileList`: the last finished order, while the same focus is sorted again
-
 /** Every search there is, in the order they are named to the expert. */
 const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
 
@@ -131,7 +126,7 @@ function Searches({ caseId, changed, stopped, locale }: { caseId: string; change
   const { data, error } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })), [caseId, changed]);
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
-  const moved = (data as Moved).moved;
+  const moved = data.moved; // left out when there is no earlier sort
   const outcome = (route: (typeof SEARCHES)[number]) => {
     const status = data.searches.find((s) => s.route === route)?.status ?? "off";
     return w(`piles.search_${status === "not_finished" && !stopped ? "running" : status}`);
@@ -153,7 +148,7 @@ function Searches({ caseId, changed, stopped, locale }: { caseId: string; change
  * cannot be loaded nothing is added to the wait. */
 function SortSince({ caseId, changed, locale }: { caseId: string; changed: number; locale: string | null | undefined }) {
   const { data } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/process", { params: { path: { case_id: caseId } } })), [caseId, changed]);
-  const sort = (data as SortTimes | null | undefined)?.sort;
+  const sort = data?.sort;
   if (!sort) return null;
   return <p>{w(sort.started_at ? "piles.sort_started" : "piles.sort_waiting", { when: formatMoment(sort.started_at ?? sort.queued_at, locale) })}</p>;
 }
@@ -236,9 +231,7 @@ function SpotCheck({
   const applyWords = (seen: string) =>
     run(
       async () => {
-        // `ApplyWordsIn`, declared here until regenerated: the generated client does not know this body yet.
-        const body: { seen: string } = { seen };
-        await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/apply-words", { params: { path }, body: body as never }));
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/apply-words", { params: { path }, body: { seen } }));
         setOffer(false);
         setMessage({ tone: "success", text: w("piles.use_done") });
         onApplied();
@@ -497,7 +490,7 @@ export function Piles() {
               </Link>
             ))}
           </nav>
-          {(data as Updating).updating && <Notice tone="info">{w("piles.updating")}</Notice>}
+          {data.updating && <Notice tone="info">{w("piles.updating")}</Notice>}
           {data.status === "partial" && <Notice tone="amber">{w("piles.partial")}</Notice>}
           {pile === "none" && (
             <SpotCheck

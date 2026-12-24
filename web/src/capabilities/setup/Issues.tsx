@@ -21,8 +21,7 @@ import { sw } from "./words";
 type Issue = Schemas["FocusIssueOut"];
 type Term = Schemas["IssueTermOut"];
 type Focus = Schemas["FocusOut"];
-/** The counts are declared here until the client is regenerated. */
-type Confirmed = Schemas["FocusConfirmedOut"] & { must_read_before?: number | null; must_read_now?: number | null };
+type Confirmed = Schemas["FocusConfirmedOut"];
 
 /** Everything the expert attests to when they confirm, as one text: the issues with their wording and ticked words, and the dates. */
 const attested = (issues: Issue[], start: string, end: string, event: string) =>

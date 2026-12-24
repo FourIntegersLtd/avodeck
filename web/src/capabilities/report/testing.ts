@@ -38,6 +38,7 @@ export function reportOut(run: PackRun, over: Partial<Schemas["ReportOut"]> = {}
     sections: sectionKeys(run).map((key, i) => ({ key, written: i === 0, generated: i !== 0 })),
     version,
     versions: [version],
+    older_wording: false,
     ...over,
   };
   // The server decides locked (the main report served or withdrawn); stand-ins mirror that.

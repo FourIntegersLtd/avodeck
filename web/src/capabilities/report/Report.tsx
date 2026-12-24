@@ -20,7 +20,7 @@ type ReportClips = ReturnType<typeof useReportClips>;
 const MIN_SPLIT = 50;
 const MAX_SPLIT = 85;
 
-type Report = Schemas["ReportOut"] & { older_wording?: boolean }; // until regenerated
+type Report = Schemas["ReportOut"];
 const STYLES = ["page", "paragraph"] as const;
 const ERRORS = { stale: "report.stale", not_built: "report.not_built" };
 
