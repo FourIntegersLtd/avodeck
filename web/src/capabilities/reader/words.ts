@@ -313,7 +313,7 @@ export const WORDS = {
   "piles.link": "Your reading order",
   "piles.heading": "Your reading order",
   "piles.lead": "Your records, in the order we suggest you read them. Nothing is hidden: every entry is in one of these groups. The entries you must read in full are in the first group, and at the top of each other group. You can always read in page order.",
-  "piles.start": "Start reading",
+  "piles.start": "Open the first unread entry",
   "piles.next_entry": "Next entry",
   "piles.all_read": "You've read every entry in your reading order.",
   "piles.only_left": "This is the only entry you have not read yet.",
