@@ -14,6 +14,7 @@ import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/p
 import { Button, Checkbox, LinkButton, LoadError, Loading, Notice, TextField, useBusy } from "../../foundation/ui";
 import { EventDate, ReadingDates, useEventDate, useReadingDates } from "./ReadingDates";
 import { TextArea, versionTag } from "./shared";
+import { useTicks } from "./useTicks";
 import { sw } from "./words";
 
 type Issue = Schemas["FocusIssueOut"];
@@ -58,7 +59,9 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   const dates = useReadingDates(caseId, focus.period);
   const event = useEventDate(caseId, focus.index_date ?? "");
   const typing = dates.unsaved || event.unsaved;
-  const live = focus.issues.filter((i) => i.status !== "removed");
+  const ticks = useTicks(caseId, reload);
+  const issues = focus.issues.map((i) => ({ ...i, terms: i.terms.map(ticks.shown) }));
+  const live = issues.filter((i) => i.status !== "removed");
   const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
   // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
   // Without the dates to read in full a version confirmed earlier must be confirmed again (decision 0048).
@@ -74,6 +77,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
     confirming.run(async () => {
       setNotice(null);
       setSaved(false);
+      if (!(await ticks.settled())) return; // the issue says why
       if (!(await dates.save())) return;
       if (!(await event.save())) return reload();
       try {
@@ -81,7 +85,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
         setSaved(true);
       } catch (err) {
         if (err instanceof ApiError && err.code === "stale") return stale();
-        if (err instanceof ApiError && err.status === 422 && !dates.typed.start) dates.ask(sw("issues.dates_needed"));
+        if (err instanceof ApiError && err.status === 422 && !dates.typed.start) dates.ask(sw("issues.dates_needed"), "start");
         else setNotice(errorMessage(err));
       }
       reload();
@@ -95,7 +99,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
       </div>
       {focus.reading && (
         <Notice>
-          <p>{sw("issues.reading")}</p>
+          <p>{sw(live.length > 0 ? "issues.reading_more" : "issues.reading")}</p>
         </Notice>
       )}
       {notice && (
@@ -120,8 +124,8 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
       )}
       <ReadingDates dates={dates} fromEvent={!focus.period && !!focus.index_date} />
       <EventDate date={event} />
-      {focus.issues.map((issue) => (
-        <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} reload={reload} onStale={stale} />
+      {issues.map((issue) => (
+        <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} onTick={ticks.tick} reload={reload} onStale={stale} />
       ))}
       {adding && <AddIssue caseId={caseId} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); reload(); }} />}
       <div className="av-row av-row--spread av-setup-footer">
@@ -143,7 +147,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   );
 }
 
-function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: string; issue: Issue; suggestions: boolean; reload: () => void; onStale: () => void }) {
+function IssueCard({ caseId, issue, suggestions, onTick, reload, onStale }: { caseId: string; issue: Issue; suggestions: boolean; onTick: (term: Term, ticked: boolean) => Promise<void>; reload: () => void; onStale: () => void }) {
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState(issue.confirmed_text ?? issue.text_verbatim);
   const [addingWord, setAddingWord] = useState(false);
@@ -155,26 +159,21 @@ function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: st
   const reworded = issue.confirmed_text && issue.confirmed_text !== issue.text_verbatim;
   const base = { params: { path: { case_id: caseId } } };
 
-  const attempt = (work: () => Promise<void>) =>
-    working.run(async () => {
-      setError(null);
-      setMessage(null);
-      try {
-        await work();
-      } catch (err) {
-        if (err instanceof ApiError && err.code === "stale") return onStale();
-        setError(errorMessage(err, { conflict: "setup.issues.word_exists" }));
-      }
-    });
+  const trying = async (work: () => Promise<void>) => {
+    setError(null);
+    setMessage(null);
+    try {
+      await work();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "stale") return onStale();
+      setError(errorMessage(err, { conflict: "setup.issues.word_exists" }));
+    }
+  };
+  const attempt = (work: () => Promise<void>) => working.run(() => trying(work));
   const change = (body: Schemas["IssueUpdate"]) =>
     attempt(async () => {
       await unwrap(api.PATCH("/v1/cases/{case_id}/focus/issues/{issue_id}", { params: { path: { case_id: caseId, issue_id: issue.id } }, body, headers: ifMatch(versionTag(issue.version)) }));
       setEditing(false);
-      reload();
-    });
-  const tick = (term: Term, ticked: boolean) =>
-    attempt(async () => {
-      await unwrap(api.PATCH("/v1/cases/{case_id}/focus/terms/{term_id}", { params: { path: { case_id: caseId, term_id: term.id } }, body: { ticked }, headers: ifMatch(versionTag(term.version)) }));
       reload();
     });
   const suggest = () =>
@@ -216,7 +215,7 @@ function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: st
               <div className="av-setup-chips">
                 {issue.terms.map((term) => (
                   <span key={term.id} className={`av-setup-word${term.ticked ? " av-setup-word--on" : ""}`}>
-                    <Checkbox label={term.term} checked={term.ticked} disabled={working.busy} onChange={(e) => void tick(term, e.target.checked)} />
+                    <Checkbox label={term.term} checked={term.ticked} onChange={(e) => void trying(() => onTick(term, e.target.checked))} />
                   </span>
                 ))}
               </div>

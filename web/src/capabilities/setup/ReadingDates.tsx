@@ -25,20 +25,22 @@ export function useReadingDates(caseId: string, period: Schemas["FocusOut"]["per
   const { typed, setTyped, unsaved } = useTyped({ start: period?.start ?? "", end: period?.end ?? "" }, (a, b) => a.start === b.start && a.end === b.end);
   const [error, setError] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
-  const ask = (message: string) => {
+  const ask = (message: string, day: "start" | "end") => {
     setError(message);
-    form.current?.querySelector("input")?.focus();
+    form.current?.querySelector<HTMLInputElement>(`input[name=period_${day}]`)?.focus();
     return false;
   };
   const save = async () => {
     setError(null);
     if (!unsaved) return true;
-    if (!typed.start || !typed.end) return ask(sw("issues.dates_both"));
+    if (!typed.start || !typed.end) return ask(sw("issues.dates_both"), typed.start ? "end" : "start");
     try {
       await unwrap(api.PUT("/v1/cases/{case_id}/focus/period", { params: { path: { case_id: caseId } }, body: typed }));
       return true;
     } catch (err) {
-      return ask(refused(err) ? sw("issues.dates_invalid") : errorMessage(err));
+      // the server refuses two things: days in the wrong order, and a last day still to come
+      if (refused(err)) return ask(sw(typed.start > typed.end ? "issues.dates_reversed" : "issues.dates_future"), "end");
+      return ask(errorMessage(err), "start");
     }
   };
   return { typed, setTyped, unsaved, error, ask, save, form };
