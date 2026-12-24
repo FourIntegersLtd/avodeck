@@ -1,12 +1,15 @@
 // A screen that crashes inside a case keeps the header, the case bar and its steps, and offers a way back (FR-01).
 import { screen, within } from "@testing-library/react";
+import { matchRoutes } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { http, json, server, signedIn } from "../test/api";
 import { CASE_A, launchPack } from "../test/fixtures";
 import { axeViolations, renderAt } from "../test/render";
 import { capabilityCaseRoutes, capabilityRoutes } from "./capabilityRoutes";
+import { routes } from "./routes";
 
-const caseScreen = capabilityCaseRoutes.find((r) => r.path && !/[:*]/.test(r.path))!;
+const path = capabilityCaseRoutes.find((r) => r.path && !/[:*]/.test(r.path))!.path!;
+const caseScreen = matchRoutes(routes, `/cases/${CASE_A}/${path}`)!.at(-1)!.route; // as the app mounts it
 const today = capabilityRoutes.find((r) => r.path === "today")!;
 const kept = { caseScreen: caseScreen.lazy, today: today.lazy };
 
@@ -28,7 +31,7 @@ afterEach(() => {
 
 test("a crash inside a case keeps the case bar and its steps, with a link to Today", async () => {
   caseScreen.lazy = (() => Promise.resolve({ Component: Crash })) as never;
-  const { container } = renderAt(`/cases/${CASE_A}/${caseScreen.path}`);
+  const { container } = renderAt(`/cases/${CASE_A}/${path}`);
   expect(await screen.findByRole("heading", { level: 2, name: "Something went wrong" })).toBeInTheDocument();
   expect(await screen.findByRole("heading", { level: 1, name: "Case Zed" })).toBeInTheDocument();
   expect(screen.getAllByRole("listitem").length).toBeGreaterThanOrEqual(launchPack.workflow_steps.length);
@@ -44,7 +47,7 @@ test("a crash inside a case keeps the case bar and its steps, with a link to Tod
 test("the link to Today leaves the error behind", async () => {
   caseScreen.lazy = (() => Promise.resolve({ Component: Crash })) as never;
   today.lazy = (() => Promise.resolve({ Component: () => <p>Today screen</p> })) as never;
-  const { user } = renderAt(`/cases/${CASE_A}/${caseScreen.path}`);
+  const { user } = renderAt(`/cases/${CASE_A}/${path}`);
   await user.click(await screen.findByRole("link", { name: "Go to Today" }));
   expect(await screen.findByText("Today screen")).toBeInTheDocument();
   expect(screen.queryByText("Something went wrong")).toBeNull();
