@@ -746,6 +746,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
 | word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
 | model_id / prompt_version | The model that answered, and its instructions' version |
+| times_asked | How many sorts of the version asked the AI about the entry. After two without a usable answer it is not asked again for that version |
 | batch_id / job_id | Which call and which job the answer came from |
 
 ### focus_route_runs

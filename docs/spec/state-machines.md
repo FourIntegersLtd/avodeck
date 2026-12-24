@@ -291,7 +291,7 @@ The AI read (`ai_read`), when the version froze it, is first written by the sort
 
 ## AI read of an entry (`focus_ai_reads.status`)
 
-`not_read` -> `read`, never back. `not_read` is an entry the model gave no usable answer for; the next sort of the same version asks again. `read` is final for the version. Neither ever lowers an entry.
+`not_read` -> `read`, never back. `not_read` is an entry the model gave no usable answer for; the next sort of the same version asks again, until two sorts have asked while the model was there (`times_asked`); after that it stays `not_read` and not covered for the version, because every decision about a page sorts again and each call costs money. A sort that found no model there, or a busy one, uses up no try. An entry whose words change starts again. `read` is final for the version. Neither ever lowers an entry.
 
 ## Focus spot check (`focus_spot_checks.answered_at`)
 

@@ -7,10 +7,11 @@ ended, however it ended. It asks a batch at a time (`focus_read.py`), and stores
 batch in a transaction of its own, so a job that starts again asks only about what is not stored yet. It does not hold
 the case, and no transaction is open while the model is asked.
 
-It can only raise. An entry without a usable answer is stored as `not_read` and counted as not covered: the run is
-then `partial` or `failed`, never taken for "no link". When the model is not there (or the case's cost limit is
-reached) it asks no further and the job still finishes: the other searches' piles are not held back by this one. An
-error while storing is not caught, so the worker tries the job again.
+It can only raise. An entry without a usable answer is stored as `not_read` and counted as not covered: the run is then
+`partial` or `failed`, never taken for "no link". It is asked about in at most `focus_read_repo.MOST_SORTS` sorts of the
+version, because every decision about a page sorts again and each call costs money. When the model is not there (or the
+case's cost limit is reached) it asks no further and the job still finishes: the other searches' piles are not held back
+by this one. An error while storing is not caught, so the worker tries the job again.
 
 Logs hold ids and the kind of error only (rule 6).
 """
@@ -144,6 +145,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 batch,
                 done.reads,
                 models,
+                asked=done.asked,
                 prompt_version=task.prompt_version,
                 job_id=ctx.job_id,
             )

@@ -66,10 +66,12 @@ class Read:
 
 @dataclass(frozen=True)
 class BatchRead:
-    """The entries of a batch that were answered. `paused` is why the model could not be asked, if it could not."""
+    """The entries of a batch that were answered. `paused` is why the model could not be asked, if it could not.
+    `asked`: the entries a call was made about that was not paused, whatever came of it: those cost money."""
 
     reads: dict[uuid.UUID, Read]
     paused: str | None = None
+    asked: frozenset[uuid.UUID] = frozenset()
 
 
 Ask = Callable[[Sequence[Item]], Awaitable[Mapping[str, Any]]]
@@ -177,15 +179,19 @@ async def read_batch(ask: Ask, items: Sequence[Item], reasons: Collection[str]) 
     """Never raises for a failed call: what has no answer is left out, and the caller counts it as not covered. An
     answer the schema refused was already asked for twice (`AiKit`), so it is not asked for again here."""
     reads: dict[uuid.UUID, Read] = {}
+    asked: frozenset[uuid.UUID] = frozenset()
     for _ in range(2):
         waiting = [item for item in items if item.entry_id not in reads]
         if not waiting:
             break
+        ids = {item.entry_id for item in waiting}
         try:
             reads |= checked(waiting, await ask(waiting), reasons)
         except ProcessingPaused as why:
-            return BatchRead(reads, paused=why.reason)
+            return BatchRead(reads, paused=why.reason, asked=asked)
         except Exception as exc:
             log.warning("a batch of entries has no AI read: %s", type(exc).__name__)
+            asked |= ids
             break
-    return BatchRead(reads)
+        asked |= ids
+    return BatchRead(reads, asked=asked)
