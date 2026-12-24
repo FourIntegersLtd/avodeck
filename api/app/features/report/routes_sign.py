@@ -164,19 +164,16 @@ async def sign_report(
     version_id = await latest_draft(conn, case_id)
     if version_id is None:
         raise conflict("not_built", "Build the report first.")
-    # Lock the draft: a second sign waits here, then finds it no longer a draft.
+    # Lock all the case's versions, in id order as serving does so that no two of these requests can deadlock, then
+    # read again: a second sign finds this no longer a draft, and a serve that was under way is seen (rule 8: nothing
+    # is signed once the report is served). One that starts now waits for this signature.
+    await conn.execute("select 1 from app.report_versions where case_id = %s order by id for update", (case_id,))
     cur = await conn.execute(
-        "select version_no, type, docx_path, pdf_path from app.report_versions"
-        " where id = %s and status = 'draft' for update",
+        "select version_no, type, docx_path, pdf_path from app.report_versions where id = %s and status = 'draft'",
         (version_id,),
     )
     row = await cur.fetchone()
-    if row is None:
-        raise conflict("not_built", "Build the report first.")
-    # Hold the case's other versions as they are: a serve under way commits first and is seen here, and one that starts
-    # now waits for this signature (rule 8: nothing is signed once the report is served).
-    await conn.execute("select 1 from app.report_versions where case_id = %s order by id for share", (case_id,))
-    if await is_served(conn, case_id):
+    if row is None or await is_served(conn, case_id):
         raise conflict("not_built", "Build the report first.")
     await _final_check_gate(conn, case_id, pack, version_id)
     stale = await draft_out_of_date(conn, case_id, pack, crypto, version_id)

@@ -90,8 +90,8 @@ async def _status(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> str:
 
 async def _refuse_a_second_report(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
     """Rule 8: one main report is served at a time; a correction goes through the supplementary report, which this
-    leaves alone. Holds the case's signed versions, so two serves at once take turns. Drafts are left out and the
-    rows taken in id order, as signing does (it holds its own draft first), so the two cannot deadlock."""
+    leaves alone. Holds the case's signed versions, so two serves at once take turns; in id order, as signing
+    does, so that no two of these requests can deadlock."""
     cur = await conn.execute(
         "select id, status from app.report_versions where case_id = %s and type <> all(%s) and status <> 'draft'"
         " order by id for update",
