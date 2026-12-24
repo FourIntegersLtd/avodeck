@@ -19,7 +19,7 @@ from datetime import date, datetime
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, Request, Response
+from fastapi import Depends, Query, Request, Response
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StringConstraints, model_validator
@@ -30,7 +30,9 @@ from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.focus import (
     SCORE_FOCUS,
+    CorePreview,
     case_focus,
+    core_preview,
     enabled_routes,
     frozen_settings,
     meaning_by_entry_on,
@@ -39,6 +41,7 @@ from app.core.contracts.focus import (
     scoring_status,
     set_case_choice,
 )
+from app.core.contracts.record_entries import entries_status
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -175,6 +178,12 @@ class FocusPeriodIn(BaseModel):
 
     start: Annotated[date, BeforeValidator(_iso_date)]
     end: Annotated[date, BeforeValidator(_iso_date)]
+
+
+class CoreCountOut(CorePreview):
+    """What the contract counts, as it is, and whether the count can still grow."""
+
+    all_found: bool = Field(description="Every entry has been found. While false the count may still go up.")
 
 
 class NewIssue(BaseModel):
@@ -372,6 +381,12 @@ async def _period(conn: DbConn, case_id: uuid.UUID) -> FocusPeriodOut | None:
     )
     row = await cur.fetchone()
     return FocusPeriodOut(start=row[0], end=row[1]) if row else None
+
+
+async def _refuse_unusable(request: Request, conn: DbConn, case_id: uuid.UUID, period: FocusPeriodIn) -> None:
+    if period.start > period.end:
+        raise ApiError("invalid", "The period cannot end before it starts.", 422)
+    _refuse_future(await _pack(request, conn, case_id), period.end)
 
 
 def _refuse_future(pack: Any, day: date) -> None:
@@ -588,9 +603,7 @@ async def set_period(
     case_id: uuid.UUID, body: FocusPeriodIn, access: Confirm, _on: On, request: Request, conn: DbConn
 ) -> FocusPeriodOut:
     """Set or change the period the expert reads in full (decision 0048). It waits for the next confirm, like a word."""
-    if body.start > body.end:
-        raise ApiError("invalid", "The period cannot end before it starts.", 422)
-    _refuse_future(await _pack(request, conn, case_id), body.end)
+    await _refuse_unusable(request, conn, case_id, body)
     await conn.execute(
         "insert into app.focus_settings (case_id, period_start, period_end) values (%s, %s, %s)"
         " on conflict (case_id) do update set period_start = excluded.period_start, period_end = excluded.period_end",
@@ -598,6 +611,23 @@ async def set_period(
     )
     await audit.record(conn, action="focus.period_changed", target=f"focus_settings:{case_id}", case_id=case_id)
     return FocusPeriodOut(start=body.start, end=body.end)
+
+
+@router.get("/cases/{case_id}/focus/core-count", response_model=CoreCountOut)
+async def count_core(
+    case_id: uuid.UUID,
+    period: Annotated[FocusPeriodIn, Query()],
+    access: ViewContent,
+    _on: On,
+    request: Request,
+    conn: DbConn,
+) -> CoreCountOut:
+    """How many entries this period would mean reading in full, before it is confirmed (FR-17). Saves nothing."""
+    await _refuse_unusable(request, conn, case_id, period)
+    counted = await core_preview(conn, case_id, period.start, period.end)
+    if counted is None:
+        raise not_found()
+    return CoreCountOut(**counted.model_dump(), all_found=await entries_status(conn, case_id) == "ready")
 
 
 @router.post("/cases/{case_id}/focus/issues", response_model=FocusIssueOut, status_code=201)
