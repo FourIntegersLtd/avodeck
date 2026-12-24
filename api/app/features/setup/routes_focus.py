@@ -11,6 +11,8 @@ off every route is 404.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from datetime import date, datetime
@@ -69,7 +71,7 @@ class IssueTermOut(BaseModel):
     origin: str = Field(description="Who put the word there: 'pack', 'ai' or 'expert'.")
     status: str
     topic_key: str | None = Field(default=None, description="The pack topic a pack word came from.")
-    ticked: bool = Field(description="Whether the word will be used: accepted, or a pack word not yet unticked.")
+    ticked: bool = Field(description="Whether the word will be used: the expert typed it or ticked it.")
     version: int
 
 
@@ -109,6 +111,22 @@ class FocusOut(BaseModel):
     pending_changes: bool = Field(
         description="What a confirm would record now differs from the newest confirmed version (or there is none yet):"
         " issues or words changed since, and only a confirm puts them in force."
+    )
+    fingerprint: str = Field(
+        description="Stands for what this answer shows: the issues, their words with each tick, and the dates."
+        " Send it back as `seen` when confirming."
+    )
+    unticked_for_you: int = Field(
+        description="Words of the issues in play that Avodeck itself had ticked and has since unticked (migration"
+        " 0384). Back to 0 once the expert confirms what they see; until then the records may still be sorted by them."
+    )
+
+
+class FocusConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seen: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] = Field(
+        description="The `fingerprint` of the `GET /focus` the expert was shown."
     )
 
 
@@ -274,6 +292,26 @@ async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID |
     ]
 
 
+def _fingerprint(issues: list[FocusIssueOut], period: FocusPeriodOut | None, index_date: date | None) -> str:
+    """One value for everything on the screen that a confirm attests to: each issue with its wording, whether it is
+    taken out, and its words with their ticks; the period and the date of the event. What only the store knows (a
+    version number, whether an offered word is stored yet) is left out."""
+    shown = {
+        "issues": [
+            [
+                str(i.id),
+                i.status == "removed",
+                i.confirmed_text or i.text_verbatim,
+                sorted((t.term, t.ticked) for t in i.terms),
+            ]
+            for i in issues
+        ],
+        "period": [period.start.isoformat(), period.end.isoformat()] if period else None,
+        "index_date": index_date.isoformat() if index_date else None,
+    }
+    return hashlib.sha256(json.dumps(shown).encode()).hexdigest()
+
+
 async def _issue_row(conn: DbConn, case_id: uuid.UUID, issue_id: uuid.UUID) -> dict[str, Any]:
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"{_ISSUE} where id = %s and case_id = %s", (issue_id, case_id))  # noqa: S608
@@ -351,7 +389,7 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> dict[
         )
         issues = await cur.fetchall()
         await cur.execute(
-            "select t.id, t.issue_id, t.term, t.origin, t.pack_topic_key from app.focus_terms t"
+            "select t.id, t.issue_id, t.term, t.origin, t.pack_topic_key, t.chosen from app.focus_terms t"
             " join app.focus_issues i on i.id = t.issue_id"
             " where t.case_id = %s and i.status <> 'removed' and t.status = 'accepted'"
             " order by i.number, t.created_at, t.id",
@@ -370,7 +408,8 @@ async def _snapshot(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> dict[
             if t["pack_topic_key"]
             else None,
             "origin": t["origin"],
-            "chosen": "typed" if t["origin"] == "expert" else "ticked",
+            # none stored for a word chosen before that was kept: then where it came from says it
+            "chosen": t["chosen"] or ("typed" if t["origin"] == "expert" else "ticked"),
         }
         for t in rows
     ]
@@ -501,15 +540,29 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         conn, case_id
     )
     snapshot = await _snapshot(conn, case_id, pack)
+    issues, period = await _issues(conn, case_id, pack), await _period(conn, case_id)
+    index_date = await _index_date(conn, case_id)
     return FocusOut(
-        index_date=await _index_date(conn, case_id),
-        period=await _period(conn, case_id),
-        issues=await _issues(conn, case_id, pack),
+        index_date=index_date,
+        period=period,
+        issues=issues,
         version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
         pending_changes=bool(snapshot["issues"]) and (last is None or not _same(last["snapshot"], snapshot)),
+        fingerprint=_fingerprint(issues, period, index_date),
+        unticked_for_you=await _unticked_for_you(conn, case_id),
     )
+
+
+async def _unticked_for_you(conn: DbConn, case_id: uuid.UUID) -> int:
+    cur = await conn.execute(
+        "select count(*) from app.focus_terms t join app.focus_issues i on i.id = t.issue_id"
+        " where t.case_id = %s and t.unticked_for_you and i.status <> 'removed'",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return int(row[0]) if row else 0
 
 
 @router.put("/cases/{case_id}/focus/index-date", response_model=IndexDateOut)
@@ -628,8 +681,8 @@ async def add_term(
         existing = await cur.fetchone()
     if existing is None:
         cur2 = await conn.execute(
-            "insert into app.focus_terms (case_id, issue_id, term, origin, status, created_at)"
-            " values (%s, %s, %s, 'expert', 'accepted', clock_timestamp()) returning id",
+            "insert into app.focus_terms (case_id, issue_id, term, origin, status, chosen, created_at)"
+            " values (%s, %s, %s, 'expert', 'accepted', 'typed', clock_timestamp()) returning id",
             (case_id, issue_id, body.term),
         )
         new = await cur2.fetchone()
@@ -637,7 +690,8 @@ async def add_term(
         term_id = new[0]
     elif not _term(existing).ticked:  # unticked by the expert, or suggested by the model and never ticked
         await conn.execute(
-            "update app.focus_terms set status = 'accepted', retired = false where id = %s", (existing["id"],)
+            "update app.focus_terms set status = 'accepted', chosen = 'typed', retired = false where id = %s",
+            (existing["id"],),
         )
         term_id = existing["id"]
     else:
@@ -665,9 +719,12 @@ async def tick_term(
     if row["version"] != if_match:
         raise stale()
     if _term(row).ticked != body.ticked or row["retired"]:  # a tick or untick is the expert's own choice
+        # a word of their own is one they typed, however often they untick it and tick it again
+        chosen = None if not body.ticked else "typed" if row["origin"] == "expert" else "ticked"
         cur = await conn.execute(
-            "update app.focus_terms set status = %s, retired = false where id = %s and version = %s returning id",
-            ("accepted" if body.ticked else "removed", term_id, if_match),
+            "update app.focus_terms set status = %s, chosen = %s, retired = false"
+            " where id = %s and version = %s returning id",
+            ("accepted" if body.ticked else "removed", chosen, term_id, if_match),
         )
         if await cur.fetchone() is None:
             raise stale()
@@ -735,10 +792,22 @@ async def suggest_terms(
 
 @router.post("/cases/{case_id}/focus/confirm", response_model=FocusConfirmedOut)
 async def confirm_focus(
-    case_id: uuid.UUID, access: Confirm, _on: On, request: Request, conn: DbConn
+    case_id: uuid.UUID,
+    access: Confirm,
+    _on: On,
+    request: Request,
+    conn: DbConn,
+    body: FocusConfirmIn | None = None,
 ) -> FocusConfirmedOut:
-    """Record the issues and ticked words as the next focus version, unless they are what the last version holds."""
-    return await _confirm(conn, case_id, await _pack(request, conn, case_id))
+    """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
+    `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that. The
+    body may be left out only until every client sends it."""
+    done = await _confirm(conn, case_id, await _pack(request, conn, case_id), seen=body.seen if body else None)
+    if body is not None:  # they were shown which words we unticked, and why
+        await conn.execute(
+            "update app.focus_terms set unticked_for_you = false where case_id = %s and unticked_for_you", (case_id,)
+        )
+    return done
 
 
 async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
@@ -747,7 +816,7 @@ async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
 
 
-async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> FocusConfirmedOut:
+async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str | None = None) -> FocusConfirmedOut:
     await _take_turns(conn, case_id)
     cur = await conn.execute(
         "select count(*) from app.focus_issues where case_id = %s and status <> 'removed'", (case_id,)
@@ -761,6 +830,11 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> FocusC
         "update app.focus_issues set status = 'confirmed' where case_id = %s and status = 'suggested'", (case_id,)
     )
     snapshot = await _snapshot(conn, case_id, pack)
+    # Looked at after the snapshot: a change another request saves in between is caught here as well.
+    if seen is not None and seen != _fingerprint(
+        await _issues(conn, case_id, pack), await _period(conn, case_id), await _index_date(conn, case_id)
+    ):
+        raise ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
     last = await _last_version(conn, case_id)
     issues, terms = snapshot["issues"], snapshot["terms"]
     if last is not None and _same(last["snapshot"], snapshot):
@@ -796,10 +870,11 @@ async def add_focus_words(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID
             words.setdefault(word.lower(), word)  # the first spelling is the one kept
     for word in words.values():
         cur = await conn.execute(
-            "insert into app.focus_terms (case_id, issue_id, term, origin, status, created_at)"
-            " select case_id, id, %s, 'expert', 'accepted', clock_timestamp() from app.focus_issues"
+            "insert into app.focus_terms (case_id, issue_id, term, origin, status, chosen, created_at)"
+            " select case_id, id, %s, 'expert', 'accepted', 'typed', clock_timestamp() from app.focus_issues"
             " where case_id = %s and status <> 'removed' order by number"
-            " on conflict (issue_id, lower(term)) do update set status = 'accepted', retired = false"
+            " on conflict (issue_id, lower(term)) do update set status = 'accepted', chosen = 'typed',"
+            " retired = false"
             " where app.focus_terms.status <> 'accepted' returning id",
             (word, case_id),
         )
