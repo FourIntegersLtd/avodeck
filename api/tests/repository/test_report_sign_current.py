@@ -4,6 +4,7 @@ role (row-level security applies), so these need no sign-in service."""
 
 from __future__ import annotations
 
+import copy
 import io
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -12,6 +13,7 @@ from typing import Any, cast
 import docx
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 import app.main  # noqa: F401 - every slice registers its entry points (the answered count is slice E's)
 from app.core.ai.bedrock import ModelRequest, ModelResponse
@@ -25,7 +27,8 @@ from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
 from app.features.report import routes_sign
 from app.features.report.assemble import SECTION_PURPOSE
-from app.features.report.jobs import final_check
+from app.features.report.jobs import check, final_check
+from app.features.report.routes_build import report
 from app.features.report.routes_final_check import latest_final_check, run_final_check
 from app.features.report.routes_sign import SignIn, sign_report
 from app.features.report.services import ReportServices, configure
@@ -293,3 +296,87 @@ async def test_a_finding_made_while_the_report_is_being_signed_is_not_sealed_ove
         "select count(*) from app.report_versions where case_id = %s and status <> 'draft'", (ready.world.case,)
     ).fetchone()
     assert row == (0,)
+
+
+# FR-08, FR-09: a draft or a check made before the wording changed is out of date ------------------------------
+
+
+def older_draft(case: Case, marker: str | None) -> None:
+    """The latest draft as an earlier version of the builder left it (no marker: built before there was one)."""
+    case.admin.execute(
+        "update app.report_builds set builder_version = %s where case_id = %s", (marker, case.world.case)
+    )
+
+
+async def on_screen(case: Case, person: uuid.UUID | None = None) -> Any:
+    async with case.api_db.request(scope_for(person or case.world.expert)) as conn:
+        access = await check_case_access(conn, case.world.case, "case.view_content")
+        return await report(case.world.case, access, conn, case.pack, CRYPTO)
+
+
+@pytest.mark.parametrize("marker", [None, "an older one"])
+async def test_a_draft_made_by_an_older_builder_is_out_of_date_until_built_again(
+    ready: Case, marker: str | None
+) -> None:
+    assert (await on_screen(ready)).older_wording is False
+    older_draft(ready, marker)
+    assert await ready.refused() == "final_check_needed"
+    w = ready.world
+    for person in (w.expert, w.viewer):
+        run = await ready.latest(person)
+        assert run.current is False and run.ready is False, person
+        assert (await on_screen(ready, person)).older_wording is True
+    await ready.check()
+    assert (await ready.latest()).ready is True and (await on_screen(ready)).older_wording is False
+
+
+async def test_checking_a_draft_made_by_an_older_builder_says_why_to_build_it_again(ready: Case) -> None:
+    older_draft(ready, None)
+    async with ready.worker_db.job(ready.world.case) as conn:
+        await check(conn, ready.world.case, None)
+    [failed] = [r for r in (await ready.latest()).failed if r.key == "draft_current"]
+    assert failed.code == "older_wording" and failed.fix is not None
+    assert (failed.fix.screen, failed.fix.item) == ("S16", "build")
+
+
+async def test_a_signed_report_made_by_an_older_builder_is_left_as_it_is(ready: Case) -> None:
+    """Rule 8: a locked version is never rewritten, and nothing asks for it to be built again."""
+    await ready.sign()
+    ready.admin.execute("set session_replication_role = replica")  # signed before there was a marker
+    older_draft(ready, None)
+    ready.admin.execute("set session_replication_role = default")
+    ready.pack = reworded(ready.pack)  # the wording moves on after signing
+    assert (await ready.latest()).current is True
+    assert (await on_screen(ready)).older_wording is False
+
+
+def reworded(pack: MergedPack) -> MergedPack:
+    """The case's pack after a release that names one of its checks in other words."""
+    other = copy.deepcopy(pack)
+    checks = other._files.setdefault("final_checks.yaml", {}).setdefault("checks", [])
+    checks[:1] = [{**(checks[0] if checks else {"key": "page_limit"}), "text": "Said in other words"}]
+    return other
+
+
+async def test_a_check_that_shows_the_packs_old_words_is_run_again(ready: Case) -> None:
+    ready.pack = reworded(ready.pack)
+    assert await ready.refused() == "final_check_needed"
+    for person in (ready.world.expert, ready.world.viewer):
+        run = await ready.latest(person)
+        assert run.current is False and run.ready is False, person
+
+
+async def test_a_check_made_before_one_of_todays_checks_existed_is_run_again(ready: Case) -> None:
+    row = ready.admin.execute(
+        "select id, results from app.final_check_runs where case_id = %s order by at desc limit 1", (ready.world.case,)
+    ).fetchone()
+    assert row is not None
+    fewer = [r for r in row[1] if r["key"] != "conflicts_declared"]
+    ready.admin.execute(
+        "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
+        " pack_versions, at) select case_id, report_version_id, %s, warnings, warnings_status, passed, pack_versions,"
+        " now() + interval '1 second' from app.final_check_runs where id = %s",
+        (Jsonb(fewer), row[0]),
+    )
+    assert await ready.refused() == "final_check_needed"
+    assert (await ready.latest()).current is False

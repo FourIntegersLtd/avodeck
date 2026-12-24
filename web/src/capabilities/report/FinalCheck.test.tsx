@@ -371,6 +371,16 @@ describe("the focused review's checks (decision 0048)", () => {
   const failing = (over: Parameters<typeof checkResult>[0]) => finalCheck({ passed: false, results: [checkResult({ text: null, outcome: "failed", count: 1, ...over })] });
   const card = (key: string) => screen.findByRole("listitem", { name: M[`report.check.name.${key}`]! });
 
+  test("a draft made with older wording says that, not that the expert changed something (FR-08)", async () => {
+    const fix = { screen: "S16", item: "build" };
+    serve("launch", { check: failing({ key: "draft_current", code: "older_wording", fix, fixes: [fix] }) });
+    renderAt(url);
+    const row = await card("draft_current");
+    expect(within(row).getByText(M["report.check.explain.draft_current.older_wording"]!)).toBeInTheDocument();
+    expect(within(row).queryByText(M["report.check.explain.draft_current"]!)).toBeNull();
+    expect(M["report.check.out_of_date"]).not.toMatch(/^Your report has changed/); // it may be our wording that changed
+  });
+
   test("the entries that must be read are called what the reading screens call them", () => {
     expect(M["report.check.name.core_read_in_full"]).toBe("You have read every entry you must read in full");
     for (const key of ["", ".pages_unlisted"]) expect(M[`report.check.explain.core_read_in_full${key}`]).toMatch(/^There are entries you must read in full whatever your issues are\./);
