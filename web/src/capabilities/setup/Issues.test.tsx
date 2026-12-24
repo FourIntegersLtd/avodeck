@@ -478,7 +478,8 @@ describe("the dates you will read in full (decision 0048)", () => {
     ["1948-03-01", "2024-02-29", "That is 76 years. You must read every entry dated in that time."],
     ["2023-01-01", "2024-02-29", "That is 1 year and 2 months. You must read every entry dated in that time."],
     ["2024-03-01", "2024-08-31", "That is 6 months. You must read every entry dated in that time."],
-    ["2024-01-31", "2024-03-01", "That is 1 month and 1 day. You must read every entry dated in that time."],
+    ["2024-01-31", "2024-03-01", "That is 1 month and 2 days. You must read every entry dated in that time."],
+    ["2024-01-15", "2024-02-15", "That is 1 month and 1 day. You must read every entry dated in that time."],
     ["2024-02-19", "2024-02-19", "That is 1 day. You must read every entry dated in that time."],
   ])("from %s to %s it says how long that is, before anything is confirmed", async (start, end, words) => {
     shown("launch", { period: { start, end } });
