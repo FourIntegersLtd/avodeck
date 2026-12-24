@@ -3,7 +3,7 @@
 The expert starts a check (`routes_spot_checks.py`): up to `MAX_FACTS` distinct cited facts are picked at
 random from the latest report that cites anything, and for each one a crop around the cited words is
 drawn now (never the whole page), with every other word that matches a party's name or the pack's
-identifier patterns blacked out and a diagonal "Spot check" watermark across it. The crops and the cited
+identifier patterns blacked out and a diagonal "Check by a colleague" watermark across it. The crops and the cited
 values are sealed with a key derived from the link token, so only someone holding the link can open
 them; the database keeps the token and the emailed code as hashes only.
 

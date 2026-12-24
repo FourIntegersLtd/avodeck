@@ -18,7 +18,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "supplementary": "Supplementary report {n}",
         "question": "Question {n}",
         "references": "References",
-        "pages_read": "Pages read: {read} / {total}",
+        "pages_read": "Pages marked as read: {read} / {total}",
         # What the software did, one sentence per kind of help: the technical list stays in the audit record.
         "help_read_one": "The software read the text on 1 scanned page.",
         "help_read_other": "The software read the text on {n} scanned pages.",
@@ -62,7 +62,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "invoice_bank_account_number": "Account number",
         "invoice_bank_iban": "IBAN",
         "invoice_bank_bic": "SWIFT/BIC",
-        "spot_check_watermark": "Spot check {ref}",
+        "spot_check_watermark": "Check by a colleague {ref}",
         "page_one": "{n} page",
         "page_other": "{n} pages",
         "entry_one": "{n} entry",
@@ -108,13 +108,14 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_period_none": "No must-read period was set.",
         "scope_core": "{period} I was to read {total} whatever the searches found: {in_period} dated in that period,"
         " {undated} with no date, {kind} of a kind that is always read, {source} from a source that is always read."
-        " I read {read} of them. An entry counts as read when its page was read.",
+        " I marked {read} of them as read. An entry counts as read when its page was marked as read.",
         "scope_core_no_period": "{period} I was to read {total} whatever the searches found: {undated} with no date,"
-        " {kind} of a kind that is always read, {source} from a source that is always read. I read {read} of them. An"
-        " entry counts as read when its page was read.",
+        " {kind} of a kind that is always read, {source} from a source that is always read. I marked {read} of them"
+        " as read. An entry counts as read when its page was marked as read.",
         "scope_core_empty": "{period} No entry was on the list I had to read whatever the searches found.",
         "scope_core_not_sorted": "No list of must-read entries was made when these records were sorted.",
-        "scope_unsorted": "Entries that were not sorted, so no search looked at them: {total}. I read {read} of them.",
+        "scope_unsorted": "Entries that were not sorted, so no search looked at them: {total}. I marked {read} of them"
+        " as read.",
         "scope_unlisted": "The entries on these pages could not be listed by computer, so no search looked at them:"
         " {pages}",
         "scope_entries": "The records hold {total} on the pages that were not set aside. I opened {opened} and did not"
