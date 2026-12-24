@@ -29,7 +29,7 @@ from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.setup.services import SetupServices, configure
-from tests.http.test_setup_focus_confirm import give_period
+from tests.http.test_setup_focus_confirm import confirm, give_period
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     FIXTURES,
     IDENTIFIERS,
@@ -384,7 +384,7 @@ async def test_rewording_an_issue_swaps_the_pack_words_for_the_new_wording(
     chosen = _words(TOPIC_B)[0]
     await tick(client, world, first["id"], chosen)
     give_period(admin, world)
-    done = await client.post(url(world, "focus/confirm"))
+    done = await confirm(client, world)
     assert done.status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snapshot is not None
@@ -436,7 +436,7 @@ async def test_rewording_back_to_an_earlier_wording_offers_its_pack_words_again_
     assert by_word[unticked.lower()]["ticked"] is False  # the expert's own choice is kept
     await tick(client, world, issue, retired[0])
     give_period(admin, world)
-    done = await client.post(url(world, "focus/confirm"))
+    done = await confirm(client, world)
     assert done.status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snapshot is not None
@@ -489,7 +489,7 @@ async def test_a_word_two_topics_share_is_filed_under_the_topic_of_the_current_w
     assert patched.status_code == 200
     await tick(client, world, made["id"], word)
     give_period(admin, world)
-    assert (await client.post(url(world, "focus/confirm"))).status_code == 200
+    assert (await confirm(client, world)).status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snapshot is not None
     keys = {t["term"].lower(): t["pack_topic_key"] for t in snapshot[0]["terms"]}

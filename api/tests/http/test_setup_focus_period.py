@@ -7,7 +7,8 @@ takes effect only in the next version: `POST /focus/confirm` freezes the period 
 and the routes, as `version_settings` reads them, and the focus says `pending_changes` while the saved period differs
 from the last version's. A pack that has since moved on waits to be confirmed too, because it decides what is always
 read in full (FR-17): `packs_updated` says so, and `pending_changes` is then false (R10-16). Only a confirm makes the
-new version, never a look. The date of the event stays as it was, beside the period. No date is ever logged or echoed back.
+new version, never a look. The date of the event stays as it was, beside the period. No date is ever logged or echoed
+back.
 """
 
 # ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
@@ -23,7 +24,7 @@ import psycopg
 import pytest
 
 from app.core.contracts.focus import FIRST_ROUTES, FOCUS_RULE_SET, FocusPeriod, version_settings
-from tests.http.test_setup_focus_confirm import arrange, focus_on  # noqa: F401
+from tests.http.test_setup_focus_confirm import arrange, confirm, focus_on  # noqa: F401
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
     crypto,
@@ -182,7 +183,7 @@ async def test_confirming_freezes_the_period_the_packs_the_rule_set_and_the_rout
     arrange(admin, world)
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json=PERIOD)
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 1
+    assert (await confirm(client, world)).json()["version"] == 1
     async with api_db.request(scope_for(world["expert"])) as conn:
         frozen = await version_settings(conn, world["case"])
     assert frozen is not None
@@ -200,14 +201,14 @@ async def test_confirming_freezes_a_new_search_only_when_its_flag_is_on(
     arrange(admin, world)
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json=PERIOD)
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 1
+    assert (await confirm(client, world)).json()["version"] == 1
     seed = Seed(admin)
     seed.flag("focus_rules", "person", world["expert"])
     seed.flag("focus_meaning", "person", world["expert"])
     now = (await client.get(url(world, "focus"))).json()
     assert (now["pending_changes"], now["packs_updated"]) == (False, True)  # not the expert's own change (R10-16)
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 2
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+    assert (await confirm(client, world)).json()["version"] == 2
+    assert (await confirm(client, world)).json()["changed"] is False
     async with api_db.request(scope_for(world["expert"])) as conn:
         first, second = [await version_settings(conn, world["case"], n) for n in (1, 2)]
     assert first is not None and second is not None
@@ -226,9 +227,9 @@ async def test_a_changed_period_is_pending_until_confirmed_and_the_earlier_versi
 
     await client.put(url(world, PATH), json=PERIOD)
     assert await pending() is True
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     assert await pending() is False
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+    assert (await confirm(client, world)).json()["changed"] is False
 
     await client.put(url(world, PATH), json=LONGER)
     assert await pending() is True
@@ -236,7 +237,7 @@ async def test_a_changed_period_is_pending_until_confirmed_and_the_earlier_versi
     assert await pending() is False
 
     await client.put(url(world, PATH), json=LONGER)
-    done = (await client.post(url(world, "focus/confirm"))).json()
+    done = (await confirm(client, world)).json()
     assert (done["version"], done["changed"]) == (2, True)
     assert await pending() is False
     assert [(s["period_start"], s["period_end"]) for s in snapshots(admin, world)] == [
@@ -251,7 +252,7 @@ async def test_a_pack_that_has_moved_on_waits_to_be_confirmed_and_only_a_confirm
     arrange(admin, world)
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json=PERIOD)
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     stored = snapshots(admin, world)[0]
     older_pack = {**stored, "pack_versions": {k: "earlier@0" for k in stored["pack_versions"]}}
     add_focus_version(admin, world["case"], 2, world["expert"], older_pack)
@@ -266,12 +267,12 @@ async def test_a_pack_that_has_moved_on_waits_to_be_confirmed_and_only_a_confirm
     assert await waiting() == (True, False)  # the expert's own change is the reason to give
     await client.put(url(world, PATH), json=PERIOD)
     admin.execute("delete from app.jobs where case_id = %s", (world["case"],))
-    done = (await client.post(url(world, "focus/confirm"))).json()
+    done = (await confirm(client, world)).json()
     # the same issues, words and dates: the group to read in full is still worked out again, under today's packs
     assert (done["version"], done["changed"], done["scoring_queued"]) == (3, True, True)
     assert snapshots(admin, world)[1:] == [older_pack, stored]  # what the earlier one froze stays
     assert await waiting() == (False, False)
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+    assert (await confirm(client, world)).json()["changed"] is False
 
 
 async def test_a_word_the_packs_moved_to_another_topic_is_not_the_experts_change(
@@ -282,7 +283,7 @@ async def test_a_word_the_packs_moved_to_another_topic_is_not_the_experts_change
     arrange(admin, world)
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json=PERIOD)
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     stored = snapshots(admin, world)[0]
     assert any(t["pack_topic_key"] for t in stored["terms"])
     moved = {
@@ -293,7 +294,7 @@ async def test_a_word_the_packs_moved_to_another_topic_is_not_the_experts_change
     add_focus_version(admin, world["case"], 2, world["expert"], moved)
     now = (await client.get(url(world, "focus"))).json()
     assert (now["pending_changes"], now["packs_updated"]) == (False, True)
-    done = (await client.post(url(world, "focus/confirm"))).json()
+    done = (await confirm(client, world)).json()
     assert (done["version"], done["changed"]) == (3, True)
     assert snapshots(admin, world)[2] == stored
 
@@ -304,12 +305,12 @@ async def test_a_version_from_before_pack_versions_were_kept_is_not_a_change_by_
     arrange(admin, world)
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json=PERIOD)
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     without = {**snapshots(admin, world)[0], "pack_versions": None}
     add_focus_version(admin, world["case"], 2, world["expert"], without)
     now = (await client.get(url(world, "focus"))).json()
     assert (now["pending_changes"], now["packs_updated"]) == (False, False)
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+    assert (await confirm(client, world)).json()["changed"] is False
 
 
 async def test_new_sorting_rules_wait_as_ours_and_confirm_as_a_new_version(
@@ -318,12 +319,12 @@ async def test_new_sorting_rules_wait_as_ours_and_confirm_as_a_new_version(
     arrange(admin, world)
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json=PERIOD)
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     older = {**snapshots(admin, world)[0], "rule_set": FOCUS_RULE_SET - 1}
     add_focus_version(admin, world["case"], 2, world["expert"], older)
     now = (await client.get(url(world, "focus"))).json()
     assert (now["pending_changes"], now["packs_updated"]) == (False, True)
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 3
+    assert (await confirm(client, world)).json()["version"] == 3
 
 
 async def test_a_case_confirmed_with_only_the_date_of_the_event_keeps_working(
@@ -335,7 +336,7 @@ async def test_a_case_confirmed_with_only_the_date_of_the_event_keeps_working(
     client = await client_for(world["expert"])
     await client.put(url(world, "focus/index-date"), json={"index_date": ago(60)})
     await client.put(url(world, PATH), json=PERIOD)
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     old = {k: v for k, v in snapshots(admin, world)[0].items() if k in ("issues", "terms", "index_date")}
     add_focus_version(admin, world["case"], 2, world["expert"], old)
     admin.execute(
@@ -350,7 +351,7 @@ async def test_a_case_confirmed_with_only_the_date_of_the_event_keeps_working(
 
     await client.put(url(world, PATH), json=PERIOD)
     assert (await client.get(url(world, "focus"))).json()["pending_changes"] is True
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 3
+    assert (await confirm(client, world)).json()["version"] == 3
     async with api_db.request(scope_for(world["expert"])) as conn:
         after = await version_settings(conn, world["case"])
     assert after is not None and after.period is not None and after.period.source == "expert"
@@ -364,20 +365,20 @@ async def test_a_confirm_without_a_period_is_refused_and_records_nothing(
 ) -> None:
     """The date of the event does not stand in for the period: the expert says which days they will read in full."""
     client = await client_for(world["expert"])
-    nothing = await client.post(url(world, "focus/confirm"))  # no issue and no period: the issue is asked for first
+    nothing = await confirm(client, world)  # no issue and no period: the issue is asked for first
     assert nothing.status_code == 409 and nothing.json()["error"]["code"] == "no_issues"
     issue = add_focus_issue(admin, world["case"])
     for date_too in (False, True):
         if date_too:
             await client.put(url(world, "focus/index-date"), json={"index_date": ago(60)})
-        refused = await client.post(url(world, "focus/confirm"))
+        refused = await confirm(client, world)
         assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid"
     assert snapshots(admin, world) == []
     assert admin.execute("select status from app.focus_issues where id = %s", (issue,)).fetchone() == ("suggested",)
     assert admin.execute("select 1 from app.jobs where case_id = %s", (world["case"],)).fetchone() is None
 
     await client.put(url(world, PATH), json=PERIOD)
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 1
+    assert (await confirm(client, world)).json()["version"] == 1
 
 
 async def test_a_version_confirmed_with_only_the_date_is_still_read_but_not_confirmed_again_without_a_period(
@@ -387,7 +388,7 @@ async def test_a_version_confirmed_with_only_the_date_is_still_read_but_not_conf
     old: dict[str, object] = {"issues": [], "terms": [], "index_date": ago(60)}
     add_focus_version(admin, world["case"], 1, world["expert"], old)
     client = await client_for(world["expert"])
-    refused = await client.post(url(world, "focus/confirm"))
+    refused = await confirm(client, world)
     assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid"
     assert snapshots(admin, world) == [old]
     async with api_db.request(scope_for(world["expert"])) as conn:

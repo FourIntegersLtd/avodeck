@@ -26,6 +26,7 @@ from app.core.db import Database
 from app.core.packs import load_library
 from app.features.setup.focus import pack_terms, seed_issues_from_questions
 from tests.http.test_setup_focus_choice_routes import choice, finish_jobs, jobs
+from tests.http.test_setup_focus_confirm import confirm as confirm_issues
 from tests.http.test_setup_focus_confirm import give_period
 from tests.http.test_setup_focus_issues import ISSUES
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
@@ -208,7 +209,7 @@ async def test_confirming_does_not_tick_the_packs_words_of_a_seeded_expert_issue
     }
     assert words
     give_period(admin, world)
-    done = await client.post(url(world, "focus/confirm"))
+    done = await confirm_issues(client, world)
     assert done.status_code == 200 and done.json()["version"] == 1
     after = admin.execute(
         "select term, status from app.focus_terms where issue_id = %s and origin = 'pack'", (issue[0],)

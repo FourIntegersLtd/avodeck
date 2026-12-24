@@ -19,7 +19,7 @@ import pytest
 from app.core.contracts.focus import SCORE_FOCUS, version_settings
 from app.core.errors import ApiError
 from app.features.setup.routes_focus import add_focus_words
-from tests.http.test_setup_focus_confirm import arrange, focus_on, give_period  # noqa: F401
+from tests.http.test_setup_focus_confirm import arrange, confirm, focus_on, give_period  # noqa: F401
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
     crypto,
@@ -35,9 +35,9 @@ pytestmark = pytest.mark.anyio
 World = dict[str, uuid.UUID]
 
 
-async def add(api_db: Any, world: World, *words: str, who: str = "expert") -> int:
+async def add(api_db: Any, world: World, *words: str, who: str = "expert", **seen: str) -> int:
     async with api_db.request(scope_for(world[who])) as conn:
-        return await add_focus_words(conn, world["case"], world[who], words)
+        return await add_focus_words(conn, world["case"], world[who], words, **seen)
 
 
 def rows(admin: psycopg.Connection, sql: str, *args: object) -> list[tuple[Any, ...]]:
@@ -61,7 +61,7 @@ async def test_several_words_make_one_version_and_one_sort(
 ) -> None:
     ids = arrange(admin, world)
     client = await client_for(world["expert"])
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 1
+    assert (await confirm(client, world)).json()["version"] == 1
     admin.execute("update app.jobs set status = 'running' where case_id = %s", (world["case"],))
     admin.execute("update app.jobs set status = 'done' where case_id = %s", (world["case"],))
     before = sorts(admin, world)
@@ -115,6 +115,38 @@ async def test_a_word_already_there_is_not_added_twice_and_an_unticked_one_is_ti
     before = sorts(admin, world)
     assert await add(api_db, world, "fever") == 1  # nothing new to record: the same version, no second sort
     assert len(versions(admin, world)) == 1 and sorts(admin, world) == before
+
+
+async def test_with_what_the_expert_was_shown_a_change_since_is_refused_and_no_word_is_kept(
+    client_for: ClientFor, world: World, focus_on: None, admin: psycopg.Connection, api_db: Any
+) -> None:
+    """R10-13: these words confirm every other change waiting too, so what the expert was shown is checked first."""
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    shown = (await client.get(url(world, "focus"))).json()["fingerprint"]
+    add_focus_issue(admin, world["case"], number=9, text="Whether the late issue was seen")
+    with pytest.raises(ApiError) as refused:
+        await add(api_db, world, "ferritin", seen=shown)
+    assert (refused.value.code, refused.value.status) == ("focus_changed", 409)
+    assert versions(admin, world) == [] and sorts(admin, world) == 0
+    assert rows(admin, "select 1 from app.focus_terms where case_id = %s and term = 'ferritin'", world["case"]) == []
+    latest = (await client.get(url(world, "focus"))).json()["fingerprint"]
+    assert await add(api_db, world, "ferritin", seen=latest) == 1
+
+
+async def test_with_what_the_expert_was_shown_the_words_we_unticked_are_no_longer_counted(
+    client_for: ClientFor, world: World, focus_on: None, admin: psycopg.Connection, api_db: Any
+) -> None:
+    ids = arrange(admin, world)
+    admin.execute(
+        "update app.focus_terms set status = 'removed', unticked_for_you = true where id = %s", (ids["pack"],)
+    )
+    client = await client_for(world["expert"])
+    await add(api_db, world, "ferritin")  # without it they were shown nothing, so the words are still counted
+    now = (await client.get(url(world, "focus"))).json()
+    assert now["unticked_for_you"] == 1
+    await add(api_db, world, "pallor", seen=now["fingerprint"])
+    assert (await client.get(url(world, "focus"))).json()["unticked_for_you"] == 0
 
 
 @pytest.mark.parametrize("missing", ["period", "issue"])

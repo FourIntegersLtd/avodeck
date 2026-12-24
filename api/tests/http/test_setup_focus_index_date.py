@@ -25,7 +25,7 @@ import psycopg
 import pytest
 
 from app.core.contracts.focus import SCORE_FOCUS, focus_index_date
-from tests.http.test_setup_focus_confirm import arrange, focus_on  # noqa: F401
+from tests.http.test_setup_focus_confirm import arrange, confirm, focus_on  # noqa: F401
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
     crypto,
@@ -99,7 +99,7 @@ async def test_confirming_writes_the_date_into_the_version_and_the_contract_read
     arrange(admin, world)
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json={"index_date": EVENT})
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 1
+    assert (await confirm(client, world)).json()["version"] == 1
     snap = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snap is not None and snap[0]["index_date"] == EVENT
     async with api_db.request(scope_for(world["expert"])) as conn:
@@ -113,12 +113,12 @@ async def test_a_version_without_a_date_leaves_the_key_out(
     client = await client_for(world["expert"])
     await client.put(url(world, PATH), json={"index_date": EVENT})
     await client.put(url(world, PATH), json={"index_date": None})  # given and then taken back
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     snap = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snap is not None and "index_date" not in snap[0]
     async with api_db.request(scope_for(world["expert"])) as conn:
         assert await focus_index_date(conn, world["case"]) is None
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+    assert (await confirm(client, world)).json()["changed"] is False
 
 
 def scoring_jobs(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> int:
@@ -146,14 +146,14 @@ async def test_a_changed_or_cleared_date_is_pending_until_confirmed_and_then_sco
     async def pending() -> bool:
         return bool((await client.get(url(world, "focus"))).json()["pending_changes"])
 
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     assert await pending() is False
     assert scoring_jobs(admin, world) == 1
     finish_scoring(admin, world)  # the scoring of version 1 has finished (a waiting job would be reused)
 
     await client.put(url(world, PATH), json={"index_date": EVENT})  # given after the confirm
     assert await pending() is True
-    done = (await client.post(url(world, "focus/confirm"))).json()
+    done = (await confirm(client, world)).json()
     assert (done["version"], done["changed"]) == (2, True)
     assert await pending() is False
     assert scoring_jobs(admin, world) == 2  # a new scoring was queued, one
@@ -161,7 +161,7 @@ async def test_a_changed_or_cleared_date_is_pending_until_confirmed_and_then_sco
 
     await client.put(url(world, PATH), json={"index_date": LATER})  # changed
     assert await pending() is True
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 3
+    assert (await confirm(client, world)).json()["version"] == 3
     assert scoring_jobs(admin, world) == 3
     finish_scoring(admin, world)
 
@@ -170,7 +170,7 @@ async def test_a_changed_or_cleared_date_is_pending_until_confirmed_and_then_sco
 
     await client.put(url(world, PATH), json={"index_date": None})  # cleared
     assert await pending() is True
-    cleared = (await client.post(url(world, "focus/confirm"))).json()
+    cleared = (await confirm(client, world)).json()
     assert (cleared["version"], cleared["changed"]) == (4, True)
     assert await pending() is False
     assert scoring_jobs(admin, world) == 4
@@ -181,7 +181,7 @@ async def test_a_date_set_and_taken_back_before_confirming_is_not_pending(
 ) -> None:
     arrange(admin, world)
     client = await client_for(world["expert"])
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     await client.put(url(world, PATH), json={"index_date": EVENT})
     await client.put(url(world, PATH), json={"index_date": None})
     assert (await client.get(url(world, "focus"))).json()["pending_changes"] is False

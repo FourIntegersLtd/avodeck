@@ -125,10 +125,13 @@ async def test_what_the_screen_shows_is_confirmed_and_a_second_tap_changes_nothi
     assert (await seen(client, world))["fingerprint"] == before["fingerprint"]
 
 
-@pytest.mark.parametrize("body", [{"seen": "not a fingerprint"}, {"seen": None}, {}, {"seen": "0" * 64, "more": 1}])
-async def test_a_confirm_that_says_something_else_is_refused(
-    client_for: ClientFor, world: World, focus_on: None, admin: psycopg.Connection, body: dict[str, Any]
+@pytest.mark.parametrize(
+    "body", [None, {"seen": "not a fingerprint"}, {"seen": None}, {}, {"seen": "0" * 64, "more": 1}]
+)
+async def test_a_confirm_that_does_not_say_what_was_seen_is_refused(
+    client_for: ClientFor, world: World, focus_on: None, admin: psycopg.Connection, body: dict[str, Any] | None
 ) -> None:
+    """R10-17: what the expert was shown is part of every confirm; one with no body at all is refused as well."""
     arrange(admin, world)
     client = await client_for(world["expert"])
     assert (await client.post(url(world, "focus/confirm"), json=body)).status_code == 422

@@ -21,7 +21,7 @@ import pytest
 
 from app.core.ai.bedrock import RecordedBedrock
 from app.core.db import Database
-from tests.http.test_setup_focus_confirm import give_period
+from tests.http.test_setup_focus_confirm import confirm, give_period
 from tests.http.test_setup_focus_issues import ISSUES, issue_rows
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     PARTY,
@@ -270,7 +270,7 @@ async def test_switching_off_deletes_nothing_and_switching_on_again_shows_it_aga
     first = (await client.get(url(world, "focus"))).json()
     assert [i["text_verbatim"] for i in first["issues"]] == ISSUES
     give_period(admin, world)
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     kept = {
         t: admin.execute(f"select count(*) from app.{t} where case_id = %s", (world["case"],)).fetchone()  # noqa: S608
         for t in ("focus_issues", "focus_terms", "focus_versions")
