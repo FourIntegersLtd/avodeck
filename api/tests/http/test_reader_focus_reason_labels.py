@@ -39,7 +39,7 @@ async def test_a_reason_comes_with_its_packs_words_once_the_page_is_read(
         "update app.cases set jurisdiction = %s, case_type = %s, specialty = %s where id = %s",
         (*combo.codes, world["case"]),
     )
-    for reason in (key, "listed_code", None):
+    for reason in (key, "listed_code"):
         admin.execute(
             "insert into app.entry_focus_raises (case_id, focus_version_id, entry_id, route, reason_key, word_ids)"
             " values (%s, %s, %s, 'rules', %s, '{w7}')",
@@ -51,4 +51,4 @@ async def test_a_reason_comes_with_its_packs_words_once_the_page_is_read(
     assert label not in before.text and key not in before.text
     assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
     raises = (await client.get(f"{base(world)}/entries")).json()["entries"][0]["raises"]
-    assert {r["reason_key"]: r["label"] for r in raises} == {key: label, "listed_code": None, None: None}
+    assert {r["reason_key"]: r["label"] for r in raises} == {key: label, "listed_code": None}

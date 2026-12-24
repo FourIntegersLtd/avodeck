@@ -255,7 +255,12 @@ async def test_the_view_says_how_many_entries_a_check_takes(
     client = await client_for(big["expert"])
     assert (await client.get(url(big))).json()["sample_size"] == 100  # before there is a draw
     assert (await client.post(url(big))).json()["sample_size"] == 100
-    admin.execute("update app.focus_spot_checks set sample_size = null where case_id = %s", (big["case"],))
+    admin.execute("delete from app.focus_spot_checks where case_id = %s", (big["case"],))
+    admin.execute(  # as one made before the size was kept with the draw
+        "insert into app.focus_spot_checks (case_id, focus_version_id, seed, entry_ids, created_by)"
+        " select %s, id, 1, '{}', %s from app.focus_versions where case_id = %s",
+        (big["case"], big["expert"], big["case"]),
+    )
     assert (await client.get(url(big))).json()["sample_size"] == 5
 
 

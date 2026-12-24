@@ -28,7 +28,6 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 
-from app.core.contracts.focus import SPOT_CHECK_SAMPLE_SIZE
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.features.reader import focus_spot_check, focus_words
@@ -133,7 +132,7 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
         "answered": False,
         "focus_version": 1,
         "entries": [],
-        "sample_size": SPOT_CHECK_SAMPLE_SIZE,  # how many a draw takes: the screen says this number, never its own
+        "sample_size": 5,  # how many a draw takes: the screen says this number, never its own
     }
     made = (await client.post(url(world))).json()
     assert made["drawn"] is True and made["answered"] is False and len(made["entries"]) == 5

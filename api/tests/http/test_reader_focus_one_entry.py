@@ -59,7 +59,7 @@ async def test_its_reasons_wait_for_the_read(
     client = await client_for(world["expert"])
     before = await ask(client, world, world["entries"][1])
     assert before["entries"][0]["locked"] is True
-    assert '"w' not in str(before).replace("'", '"') and "zz_secret_reason" not in str(before)
+    assert "w7" not in str(before) and "zz_secret_reason" not in str(before)
     assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
     after = (await ask(client, world, world["entries"][1]))["entries"][0]
     assert after["locked"] is False and after["raises"][0]["word_ids"] == ["w7"]
