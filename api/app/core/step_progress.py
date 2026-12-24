@@ -23,6 +23,8 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.rows import tuple_row
 
+from app.core.contracts.set_aside import not_set_aside_sql
+
 Count = tuple[int, int]  # (done, total)
 
 ANSWERED_METER = "questions_with_opinion"
@@ -33,12 +35,13 @@ NOT_YET_PREPARED = frozenset({"draft", "processing"})
 _ANSWERED = "('confirmed', 'edited')"
 
 # Each meter as two scalar SQL expressions over the case (`%(case)s`): (done, total).
+# Pages set aside are not there to read, as in the reader's own progress; a copy only suggested still is.
 METERS: dict[str, tuple[str, str]] = {
     "pages_read": (
-        """(select count(distinct r.page_id) from app.page_reads r join app.pages p on p.id = r.page_id
-            where r.case_id = %(case)s and not p.quarantined)""",
-        "(select count(*) from app.pages where bundle_id = (select bundle_id from app.cases where id = %(case)s) and "
-        "not quarantined)",
+        f"""(select count(distinct r.page_id) from app.page_reads r join app.pages p on p.id = r.page_id
+            where r.case_id = %(case)s and {not_set_aside_sql("p")})""",
+        f"""(select count(*) from app.pages p
+            where p.bundle_id = (select bundle_id from app.cases where id = %(case)s) and {not_set_aside_sql("p")})""",
     ),
     "questions_confirmed": (
         f"(select count(*) from app.questions where case_id = %(case)s and status in {_ANSWERED})",
