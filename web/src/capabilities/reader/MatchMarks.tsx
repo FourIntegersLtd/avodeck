@@ -29,7 +29,11 @@ export function useMatchMarks(caseId: string, pageNo: number, read: boolean, fou
       .then(({ terms }) => {
         if (!current) return;
         const wanted = new Set(termIds.split(","));
-        const names = terms.filter((t) => wanted.has(t.id)).map((t) => t.term);
+        // A word kept under two issues has two ids: it is one word to the expert.
+        const names = terms
+          .filter((t) => wanted.has(t.id))
+          .map((t) => t.term)
+          .filter((name, i, all) => all.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === i);
         setTerm(names.length ? names.join(", ") : null);
       })
       .catch(() => undefined); // the words are named only when the list says so
