@@ -58,7 +58,7 @@ interface Log {
   adds: Array<Record<string, unknown>>;
 }
 
-const NO_SPOT: Schemas["FocusSpotCheckOut"] = { drawn: false, answered: false, focus_version: 1, entries: [], intended_size: 0, drawn_size: 0, answered_count: 0, waiting_words: [], next_cursor: null };
+const NO_SPOT: Schemas["FocusSpotCheckOut"] = { drawn: false, answered: false, focus_version: 1, entries: [], sample_size: 100, intended_size: 0, drawn_size: 0, answered_count: 0, waiting_words: [], next_cursor: null };
 const spotEntry = (n: number, answer: "relevant" | "not_relevant" | null = null, read = true) => ({
   id: id(n),
   kind: "note",
@@ -101,7 +101,7 @@ function mockPiles(pack: Schemas["CasePack"], state: Partial<Piles> = {}): { log
     http.get(`${C}/focus/spot-check`, () => json(now.spot)),
     http.post(`${C}/focus/spot-check`, () => {
       log.draws += 1;
-      now.spot = { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7), spotEntry(8)], intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null };
+      now.spot = { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7), spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null };
       return json(now.spot);
     }),
     http.put(`${C}/focus/spot-check/answers/:entryId`, async ({ params, request }) => {
@@ -157,7 +157,7 @@ describe.each([
   });
 
   test("a spot-check entry's link carries its entry too, and nothing else", async () => {
-    mockPiles(pack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7)], intended_size: 1, drawn_size: 1, answered_count: 0, waiting_words: [], next_cursor: null } });
+    mockPiles(pack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7)], sample_size: 100, intended_size: 1, drawn_size: 1, answered_count: 0, waiting_words: [], next_cursor: null } });
     renderAt(`${PATH}?pile=none`);
     const one = await screen.findByLabelText("Entry on page 47");
     expect(within(one).getByRole("link", { name: "Read page 47" })).toHaveAttribute("href", `/cases/${CASE_ID}/read/47?entry=${id(7)}`);
@@ -273,12 +273,12 @@ describe("The spot check of the not matched group", () => {
     await waitFor(() => expect(log.answers).toEqual([{ id: id(7), body: { answer: "not_relevant" } }]));
     const two = await screen.findByLabelText("Entry on page 48");
     await user.click(within(two).getByRole("button", { name: "This matters" }));
-    expect(await screen.findByText("Spot check done. Thank you.")).toBeVisible();
+    expect(await screen.findByText("You've finished checking the entries with no link found. Thank you.")).toBeVisible();
     expect(await axeViolations(container)).toEqual([]);
   });
 
   test("shows a draw that was already made, with the answers given", async () => {
-    mockPiles(launchPack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7, "not_relevant"), spotEntry(8)], intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null } });
+    mockPiles(launchPack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7, "not_relevant"), spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null } });
     renderAt(`${PATH}?pile=none`);
     const one = await screen.findByLabelText("Entry on page 47");
     expect(within(one).getByText("You said it doesn't matter")).toBeVisible();
@@ -304,7 +304,7 @@ describe("The spot check of the not matched group", () => {
   });
 
   test("is not offered to someone who may not do it, and the draw they could see is shown without buttons", async () => {
-    mockPiles(launchPack, { noSpotCheck: true, spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7)], intended_size: 1, drawn_size: 1, answered_count: 0, waiting_words: [], next_cursor: null } });
+    mockPiles(launchPack, { noSpotCheck: true, spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7)], sample_size: 100, intended_size: 1, drawn_size: 1, answered_count: 0, waiting_words: [], next_cursor: null } });
     renderAt(`${PATH}?pile=none`);
     const one = await screen.findByLabelText("Entry on page 47");
     expect(within(one).queryByRole("button")).toBeNull();
@@ -319,7 +319,7 @@ describe("The spot check of the not matched group", () => {
   });
 
   test("an entry whose page was not read yet asks for the page to be read first, with no answer buttons", async () => {
-    mockPiles(launchPack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7, null, false), spotEntry(8)], intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null } });
+    mockPiles(launchPack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7, null, false), spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null } });
     renderAt(`${PATH}?pile=none`);
     const unread = await screen.findByLabelText("Entry on page 47");
     expect(within(unread).getByText("Read the page first, then say if it matters.")).toBeVisible();
@@ -330,7 +330,7 @@ describe("The spot check of the not matched group", () => {
   test("the answer buttons wait while an answer is being saved, so one tap sends one answer", async () => {
     let release = () => {};
     const { log } = mockPiles(launchPack, {
-      spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7), spotEntry(8)], intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null },
+      spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7), spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null },
       holdAnswer: new Promise<void>((resolve) => (release = resolve)),
     });
     const { user } = renderAt(`${PATH}?pile=none`);

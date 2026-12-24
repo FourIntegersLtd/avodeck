@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { parse } from "yaml";
-import { hasMessage, t } from "../../foundation/i18n";
+import { hasMessage } from "../../foundation/i18n";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
@@ -38,7 +38,7 @@ const entry = (n: number, over: Partial<Entry> = {}): Entry => ({
   ...over,
 });
 const core = (n: number, over: Partial<Entry> = {}) => entry(n, { core: true, core_reason: "period", ...over });
-const raise = (over: Partial<Schemas["RaiseOut"]>): Schemas["RaiseOut"] => ({ route: "rules", reason_key: null, mention: null, term_id: null, word_ids: [], ...over });
+const raise = (over: Partial<Schemas["RaiseOut"]>): Schemas["RaiseOut"] => ({ route: "rules", reason_key: null, label: null, mention: null, term_id: null, word_ids: [], ...over });
 
 interface Lists {
   core: Entry[];
@@ -136,7 +136,7 @@ describe("How each search went", () => {
       { route: "rules", status: "off" },
       { route: "ai_read", status: "not_finished" },
     ]);
-    renderAt(PATH);
+    const { unmount } = renderAt(PATH);
     const list = await screen.findByRole("list", { name: "How the searches went" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "Search for your words: This search ran",
@@ -145,6 +145,11 @@ describe("How each search went", () => {
       "Search by set rules: This search is switched off",
       "Suggested for reading: Still running",
     ]);
+    unmount();
+    // a search that had nothing to look for is not one that is switched off
+    mockLists(launchPack, { core: [core(3)], total: 1, read: 0 }, [{ route: "codes", status: "nothing" }]);
+    renderAt(PATH);
+    expect(await screen.findByText("Search for codes in the records: This search had nothing to look for")).toBeVisible();
   });
 
   test("while the records are being sorted, or when that failed, it is still said", async () => {
@@ -189,19 +194,17 @@ describe("Why an entry is here, on its own page", () => {
   });
 
   const unread = core(1, { first_page: 118, last_page: 118, routes: ["rules"] });
-  const opened: Entry = { ...unread, read: true, locked: false, raises: [raise({ reason_key: "test_result", word_ids: ["p118w1a", "p118w1b"] })] };
+  const opened: Entry = { ...unread, read: true, locked: false, raises: [raise({ reason_key: "test_result", label: "Test result", word_ids: ["p118w1a", "p118w1b"] })] };
 
-  test("each row's link says which list it is in and where, so its page can ask for it again", async () => {
+  test("each row's link names its entry, whichever list it is in, so its page can ask for it by its id", async () => {
     mockLists(launchPack, { core: [core(3), core(4)], total: 2, read: 0, pile: [entry(1), entry(2, { routes: ["codes"] })] });
     const { unmount } = renderAt(PATH);
     const query = async (page: number) =>
-      new URL(within(await screen.findByLabelText(`Entry on page ${page}`)).getByRole("link").getAttribute("href")!, "http://x").searchParams;
-    expect(Object.fromEntries(await query(14))).toEqual({ entry: core(4).id, list: "core", at: "1" });
+      Object.fromEntries(new URL(within(await screen.findByLabelText(`Entry on page ${page}`)).getByRole("link").getAttribute("href")!, "http://x").searchParams);
+    expect(await query(14)).toEqual({ entry: core(4).id });
     unmount();
     renderAt(`${PATH}?pile=match`);
-    // shown in parts, but its place is the one the server gave it
-    expect(Object.fromEntries(await query(12))).toEqual({ entry: entry(2).id, list: "match", at: "1" });
-    expect((await query(11)).get("at")).toBe("0");
+    expect(await query(12)).toEqual({ entry: entry(2).id });
   });
 
   function openPage(sent: () => Entry[]) {
@@ -215,7 +218,7 @@ describe("Why an entry is here, on its own page", () => {
     );
     return { api, asked };
   }
-  const AT = `/cases/${CASE_ID}/read/118?entry=${unread.id}&list=core&at=0`;
+  const AT = `/cases/${CASE_ID}/read/118?entry=${unread.id}`;
 
   test("nothing is asked for or shown before the read; the reasons and the marked words come with it", async () => {
     let read = false;
@@ -239,7 +242,7 @@ describe("Why an entry is here, on its own page", () => {
     const why = await screen.findByRole("list", { name: "Why this is here" });
     expect(within(why).getByText("Search by set rules: Test result")).toBeVisible();
     expect(await screen.findByTestId("match-mark-0")).toBeInTheDocument();
-    expect(Object.fromEntries(asked[0]!)).toEqual({ core: "true", cursor: "0", limit: "1" });
+    expect(Object.fromEntries(asked[0]!)).toEqual({ entry_id: unread.id }); // by its id: its place may have changed since
   });
 
   test("an answer that is still locked, or for another entry, shows nothing", async () => {
@@ -260,24 +263,39 @@ describe("Why an entry is here, on its own page", () => {
 });
 
 describe("The names of the reasons", () => {
-  const text = readFileSync(join(__dirname, "../../../../packs/specialty/general-practice/focus_topics.yaml"), "utf8");
-  const pack = parse(text) as { topics: Array<{ sub_queries?: Array<{ key: string }> }>; raise_reasons: Array<{ key: string }> };
-  const questions = pack.topics.flatMap((x) => (x.sub_queries ?? []).map((q) => q.key));
-  const all = [...new Set([...pack.raise_reasons.map((r) => r.key), ...questions, "listed_code", "page_meaning", "issue_text"])];
+  const shown = async (raises: Array<Schemas["RaiseOut"]>) => {
+    mockLists(launchPack, { core: [core(1, { read: true, locked: false, routes: ["meaning"], raises })], total: 1, read: 1 });
+    const { unmount } = renderAt(PATH);
+    const why = within(await screen.findByLabelText("Entry on page 11")).getByRole("list", { name: "Why this is here" });
+    const lines = within(why).getAllByRole("listitem").map((li) => li.textContent!.replace("Search by meaning: ", ""));
+    unmount();
+    return lines;
+  };
 
-  test("every question of the search by meaning has words, and so has the search with the issue's own words", () => {
-    expect(questions.length).toBeGreaterThan(3);
-    expect(all.filter((k) => !hasMessage(`focus.reason.${k}`))).toEqual([]);
-    expect(all.filter((k) => t(`focus.reason.${k}`) === k)).toEqual([]);
+  test("are the words sent with the reason: the pack's, whatever they are", async () => {
+    expect(await shown([raise({ route: "meaning", reason_key: "zz_alpha_signs", label: "zz alpha signs" })])).toEqual(["zz alpha signs"]);
   });
 
-  test("no reason is ever shown as its key", async () => {
-    const keys = [...all, "zz_not_named_yet"];
-    mockLists(launchPack, { core: [core(1, { read: true, locked: false, routes: ["meaning"], raises: keys.map((k) => raise({ route: "meaning", reason_key: k })) })], total: 1, read: 1 });
-    renderAt(PATH);
-    const why = within(await screen.findByLabelText("Entry on page 11")).getByRole("list", { name: "Why this is here" });
-    const shown = within(why).getAllByRole("listitem").map((li) => li.textContent!.replace("Search by meaning: ", ""));
-    expect(shown).toHaveLength(keys.length);
-    expect(shown.filter((x) => keys.includes(x) || /_/.test(x) || x.includes("focus.reason"))).toEqual([]);
+  test("the three the searches add themselves have words here", async () => {
+    const own = ["listed_code", "page_meaning", "issue_text"].map((k) => raise({ route: "meaning", reason_key: k }));
+    expect(await shown(own)).toEqual(["A code on the list for this issue", "The page as a whole", "Your own words for the issue"]);
+  });
+
+  test("one with no words says a search raised it, and is never shown as its key", async () => {
+    for (const key of ["zz_not_named_yet", "test_result", "toString"]) {
+      expect(await shown([raise({ route: "meaning", reason_key: key })])).toEqual(["Raised by a search"]);
+    }
+  });
+
+  test("no pack's reasons are written into the screens (rule 11)", () => {
+    const keys = ["specialty/general-practice", "_fixtures/specialty/zz-specialty"].flatMap((where) => {
+      const pack = parse(readFileSync(join(__dirname, `../../../../packs/${where}/focus_topics.yaml`), "utf8")) as {
+        topics: Array<{ sub_queries?: Array<{ key: string }> }>;
+        raise_reasons: Array<{ key: string }>;
+      };
+      return [...pack.raise_reasons, ...pack.topics.flatMap((x) => x.sub_queries ?? [])].map((x) => x.key);
+    });
+    expect(keys.length).toBeGreaterThan(10);
+    expect(keys.filter((k) => hasMessage(`focus.reason.${k}`) || hasMessage(`reader.piles.reason_${k}`))).toEqual([]);
   });
 });

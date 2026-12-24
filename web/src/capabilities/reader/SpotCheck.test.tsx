@@ -37,7 +37,7 @@ function mock({ total = 45, answers = [], drawn = true, waiting = [], mayAnswer 
     const done = now.given.filter((a) => a !== null).length;
     return {
       drawn: now.drawn, answered: now.drawn && done === total, focus_version: 1, entries: now.drawn ? all.slice(cursor, cursor + limit) : [],
-      intended_size: now.drawn ? total : 0, drawn_size: now.drawn ? total : 0, answered_count: now.drawn ? done : 0, waiting_words: now.waiting,
+      sample_size: 40, intended_size: now.drawn ? total : 0, drawn_size: now.drawn ? total : 0, answered_count: now.drawn ? done : 0, waiting_words: now.waiting,
       next_cursor: now.drawn && cursor + limit < total ? cursor + limit : null,
     };
   };
@@ -86,10 +86,10 @@ const USE = { name: "Use these words and sort again" };
 const allAnswered = (n: number) => Array.from({ length: n }, (): Answer => "not_relevant");
 
 describe("The spot check of a hundred", () => {
-  test("says what it is and that it cannot prove nothing was missed", async () => {
+  test("says what it is, with the number of entries the server takes, and that it cannot prove nothing was missed", async () => {
     mock({ drawn: false });
     renderAt(AT);
-    expect(await screen.findByText(/up to 100 entries, picked at random/)).toBeVisible();
+    expect(await screen.findByText(/up to 40 entries, picked at random/)).toBeVisible();
     expect(screen.getByText(/can't prove that nothing was missed/)).toBeVisible();
   });
 
@@ -156,12 +156,21 @@ describe("The spot check of a hundred", () => {
     renderAt(AT);
     expect(await screen.findByRole("button", USE)).toBeEnabled();
     expect(within(screen.getByRole("list", { name: "Words you found" })).getByText("ferritin")).toBeVisible();
+    expect(screen.getByLabelText("Word to add")).toHaveAttribute("maxlength", "60"); // what the server takes
+  });
+
+  test("a word the server refuses says how long it may be", async () => {
+    mock({ total: 2, answers: allAnswered(2), waiting: ["ferritin"], fail: { add: [422, "invalid"] } });
+    const { user } = renderAt(AT);
+    await user.type(await screen.findByLabelText("Word to add"), "pallor");
+    await user.click(screen.getByRole("button", { name: "Add word" }));
+    expect(await screen.findByText("We couldn't keep that. Please type one word or a short phrase of 60 characters or fewer.")).toBeVisible();
   });
 
   test("with no words found there is nothing to use", async () => {
     mock({ total: 2, answers: allAnswered(2) });
     renderAt(AT);
-    expect(await screen.findByText("Spot check done. Thank you.")).toBeVisible();
+    expect(await screen.findByText("You've finished checking the entries with no link found. Thank you.")).toBeVisible();
     expect(screen.queryByRole("button", USE)).toBeNull();
   });
 

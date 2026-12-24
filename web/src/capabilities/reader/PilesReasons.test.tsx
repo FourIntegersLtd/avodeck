@@ -1,11 +1,7 @@
 // Screen 9c, decision 0048: what must be read in full, why an entry is here (only after its page was read, rule 3), and
 // the words the screen may use. The server decides all of it; the screen shows what it was sent.
 import { screen, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { parse } from "yaml";
-import { hasMessage, t } from "../../foundation/i18n";
 import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
 import { http, json, server } from "../../test/api";
@@ -36,7 +32,7 @@ const entry = (n: number, over: Partial<Entry> = {}): Entry => ({
   raises: [],
   ...over,
 });
-const raise = (over: Partial<Schemas["RaiseOut"]>): Schemas["RaiseOut"] => ({ route: "rules", reason_key: null, mention: null, term_id: null, word_ids: [], ...over });
+const raise = (over: Partial<Schemas["RaiseOut"]>): Schemas["RaiseOut"] => ({ route: "rules", reason_key: null, label: null, mention: null, term_id: null, word_ids: [], ...over });
 const open = (raises: Array<Schemas["RaiseOut"]>, over: Partial<Entry> = {}) =>
   entry(1, { read: true, locked: false, routes: [...new Set(raises.map((r) => r.route))], raises, ...over });
 
@@ -127,7 +123,7 @@ describe("Why an entry is here", () => {
   });
 
   test("a reason sent by mistake while the page is unread is not shown", async () => {
-    mock(launchPack, [entry(1, { routes: ["ai_read"], raises: [raise({ route: "ai_read", reason_key: "symptom", mention: "negated" })] })]);
+    mock(launchPack, [entry(1, { routes: ["ai_read"], raises: [raise({ route: "ai_read", reason_key: "symptom", label: "Symptom", mention: "negated" })] })]);
     renderAt(PATH);
     const one = await row(1);
     expect(within(one).queryByText(/Symptom/)).toBeNull();
@@ -139,8 +135,8 @@ describe("Why an entry is here", () => {
       open([
         raise({ route: "words", term_id: TERM, mention: "negated" }),
         raise({ route: "words", term_id: TERM, mention: "negated" }),
-        raise({ route: "rules", reason_key: "test_result" }),
-        raise({ route: "ai_read", reason_key: "symptom", mention: "historical" }),
+        raise({ route: "rules", reason_key: "test_result", label: "Test result" }),
+        raise({ route: "ai_read", reason_key: "symptom", label: "Symptom", mention: "historical" }),
         raise({ route: "codes", reason_key: "listed_code", mention: "family" }),
       ]),
     ]);
@@ -163,19 +159,10 @@ describe("Why an entry is here", () => {
     expect(query.has("term_id")).toBe(false);
   });
 
-  test("every reason in the pack's closed list has words, and so do the two the searches add", () => {
-    const text = readFileSync(join(__dirname, "../../../../packs/specialty/general-practice/focus_topics.yaml"), "utf8");
-    const { raise_reasons } = parse(text) as { raise_reasons: Array<{ key: string; label: string }> };
-    expect(raise_reasons.length).toBeGreaterThan(5);
-    const keys = [...raise_reasons.map((r) => r.key), "listed_code", "page_meaning"];
-    expect(keys.filter((k) => !hasMessage(`focus.reason.${k}`))).toEqual([]);
-    expect(raise_reasons.filter((r) => r.label !== `focus.reason.${r.key}`)).toEqual([]);
-  });
-
-  test("a reason with no words of its own is shown as plain words, never as a code", async () => {
+  test("a reason sent with no words says only that a search raised it, never its code", async () => {
     mock(fixturePack, [open([raise({ route: "meaning", reason_key: "zz_low_measure" })])]);
     renderAt(PATH);
-    expect(within(await row(1)).getByText("Search by meaning: Zz low measure")).toBeVisible();
+    expect(within(await row(1)).getByText("Search by meaning: Raised by a search")).toBeVisible();
   });
 });
 
@@ -188,14 +175,13 @@ describe("The words the screen may use", () => {
   test("no reader words rate an entry or call it relevant", () => {
     const bad = Object.entries(WORDS).filter(([k, v]) => BANNED.test(v) && !ALLOWED.includes(k));
     expect(bad).toEqual([]);
-    expect(["symptom", "advice", "listed_code", "page_meaning"].filter((k) => BANNED.test(t(`focus.reason.${k}`)))).toEqual([]);
   });
 
   test("nor does the screen, in any group", async () => {
     for (const pile of ["match", "possible", "always", "unreadable", "none", "unsorted"]) {
       mock(launchPack, [
         entry(1, { core: true, core_reason: "period", routes: ["meaning", "ai_read"] }),
-        entry(2, { read: true, locked: false, routes: ["ai_read"], raises: [raise({ route: "ai_read", reason_key: "condition" })] }),
+        entry(2, { read: true, locked: false, routes: ["ai_read"], raises: [raise({ route: "ai_read", reason_key: "condition", label: "Condition" })] }),
         entry(3),
       ]);
       const { container, unmount } = renderAt(`${PATH}?pile=${pile}`);
