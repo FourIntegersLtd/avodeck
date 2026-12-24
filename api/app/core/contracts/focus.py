@@ -185,7 +185,8 @@ class AcceptedTerm(BaseModel):
     """One accepted term. `origin` is `pack`, `ai` or `expert` as stored on `focus_terms.origin`: the snapshot's own
     value, else (a version confirmed before the snapshot carried it) the term row's, else None. `topic_key` is None
     for the expert's own words; `abbreviations` and `fact_kinds` are the pack topic's (empty for the expert's own
-    words, and for a topic the pack no longer has)."""
+    words, and for a topic the pack no longer has). `chosen`: the expert `typed` the word or `ticked` it; None for a
+    version confirmed before that was recorded, which must not be read as either."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -196,6 +197,7 @@ class AcceptedTerm(BaseModel):
     abbreviations: tuple[str, ...] = ()
     fact_kinds: tuple[str, ...] = ()
     origin: str | None = None
+    chosen: Literal["typed", "ticked"] | None = None
 
 
 class FocusIssue(BaseModel):
@@ -495,6 +497,7 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
                 term=item["term"],
                 topic_key=item.get("pack_topic_key"),
                 origin=item.get("origin") or stored.get(str(item["id"])),
+                chosen=item.get("chosen"),
                 abbreviations=tuple(topic.get("abbreviations", ())),
                 fact_kinds=tuple(topic.get("fact_kinds", ())),
             )
