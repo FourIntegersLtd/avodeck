@@ -16,7 +16,7 @@ import { useFocusChoice } from "../../foundation/lib/focus";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { count } from "./data";
-import { LIST_LIMIT, nextEntry, PAGE_ORDER, pageLink } from "./nextEntry";
+import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, PAGE_ORDER, pageLink } from "./entryLinks";
 import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
 import { w, type WordKey } from "./words";
 
@@ -24,6 +24,7 @@ type Entry = Schemas["PileEntry"];
 type Spot = Schemas["FocusSpotCheckOut"];
 type Pile = Schemas["PileList"];
 
+const LIST_LIMIT = 500; // the most the server gives at once
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
 
 function EntryHead({ kind, date, locale }: { kind: string; date: string | null; locale: string | null | undefined }) {
@@ -73,26 +74,29 @@ function EntryRow({
   );
 }
 
-/** The entries as the server marked them: to read in full, raised by a search, and the rest, each in the order sent. */
+type Part = { key: "full" | "raised" | "rest"; entries: Entry[] };
+
+/** The entries under a heading each time what they are changes: to read in full, raised by a search, or the rest. They
+ * stay in the order the server sent them. */
 function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined }) {
-  const parts = [
-    { key: "full", entries: entries.filter((e) => e.core) },
-    { key: "raised", entries: entries.filter((e) => !e.core && e.routes.length > 0) },
-    { key: "rest", entries: entries.filter((e) => !e.core && e.routes.length === 0) },
-  ] as const;
-  return parts
-    .filter((p) => p.entries.length > 0)
-    .map((p) => (
-      <section key={p.key} className={`rd-part rd-part--${p.key}`} aria-labelledby={`rd-part-${p.key}`}>
-        <h2 id={`rd-part-${p.key}`}>{w(`piles.part_${p.key}`)}</h2>
-        {p.key === "full" && <p>{w("piles.part_full_lead")}</p>}
-        <ul className="rd-pile-list">
-          {p.entries.map((e) => (
-            <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
-          ))}
-        </ul>
-      </section>
-    ));
+  const parts: Part[] = [];
+  for (const entry of entries) {
+    const key = entry.core ? "full" : entry.routes.length > 0 ? "raised" : "rest";
+    const last = parts[parts.length - 1];
+    if (last?.key === key) last.entries.push(entry);
+    else parts.push({ key, entries: [entry] });
+  }
+  return parts.map((p, i) => (
+    <section key={i} className={`rd-part rd-part--${p.key}`} aria-labelledby={`rd-part-${i}`}>
+      <h2 id={`rd-part-${i}`}>{w(`piles.part_${p.key}`)}</h2>
+      {p.key === "full" && <p>{w("piles.part_full_lead")}</p>}
+      <ul className="rd-pile-list">
+        {p.entries.map((e) => (
+          <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
+        ))}
+      </ul>
+    </section>
+  ));
 }
 
 /** Every search there is, in the order they are named to the expert. */
@@ -203,9 +207,7 @@ function SpotCheck({
       { not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", not_available: "reader.piles.use_unavailable" },
     );
 
-  // Words are kept with a draw. Before one the server sends no list of them at all, whatever the type says.
-  const words = view.drawn ? view.waiting_words : [];
-  const part = (from: number) => `/cases/${caseId}/read/piles?pile=none${from > 0 ? `&from=${from}` : ""}`;
+  const words: string[] = view.waiting_words ?? []; // none are sent before the draw they are kept with
   return (
     <section className="rd-spot" aria-labelledby="rd-spot-heading">
       <h2 id="rd-spot-heading">{w("piles.spot_heading")}</h2>
@@ -272,7 +274,7 @@ function SpotCheck({
               <article className="rd-pile-entry" aria-label={w("piles.entry_label", { page: e.first_page })}>
                 <EntryHead kind={e.kind} date={e.event_date} locale={locale} />
                 <div className="rd-pile-entry__actions">
-                  <LinkButton variant="secondary" to={pageLink(caseId, e)}>
+                  <LinkButton variant="secondary" to={pageLink(caseId, e)} state={fromCheck(cursor)}>
                     {w("piles.read_page", { page: e.first_page })}
                   </LinkButton>
                   {e.answer ? (
@@ -298,12 +300,12 @@ function SpotCheck({
       {view.drawn && (cursor > 0 || typeof view.next_cursor === "number") && (
         <nav className="rd-spot__parts" aria-label={w("piles.spot_parts")}>
           {cursor > 0 && (
-            <LinkButton variant="secondary" to={part(Math.max(0, cursor - SPOT_LIMIT))}>
+            <LinkButton variant="secondary" to={checkLink(caseId, Math.max(0, cursor - SPOT_LIMIT))}>
               {w("piles.spot_previous")}
             </LinkButton>
           )}
           {typeof view.next_cursor === "number" && (
-            <LinkButton variant="secondary" to={part(view.next_cursor)}>
+            <LinkButton variant="secondary" to={checkLink(caseId, view.next_cursor)}>
               {w("piles.spot_next")}
             </LinkButton>
           )}
@@ -349,7 +351,23 @@ export function Piles() {
   if (!choice.data) return choice.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;
   const data = list.data;
-  if (!data || !pile) return list.error ? <LoadError onRetry={list.reload} /> : <Loading />;
+  // Always there, even when the list cannot be loaded: the Read step opens here, and page order must stay within reach.
+  const bar = (
+    <div className="rd-piles__bar">
+      <h1>{w("piles.heading")}</h1>
+      <LinkButton variant="secondary" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>
+        {w("piles.page_order")}
+      </LinkButton>
+    </div>
+  );
+  if (!data || !pile) {
+    return (
+      <div className="rd-piles">
+        {bar}
+        {list.error ? <LoadError onRetry={list.reload} /> : <Loading />}
+      </div>
+    );
+  }
 
   const entries = [...data.entries, ...(more?.entries ?? [])];
   const next = more ? more.next : data.next_cursor;
@@ -373,9 +391,10 @@ export function Piles() {
     setStarting(true);
     setStartMessage(null);
     try {
-      const first = await nextEntry(caseId, null);
-      if (first) navigate(pageLink(caseId, first));
-      else setStartMessage({ tone: "info", text: w("piles.all_read") });
+      const next = await nextEntry(caseId);
+      if ("to" in next) return navigate(next.to);
+      setStartMessage({ tone: "info", text: w(next.say) });
+      if (!next.ordered) reload(); // the sort began again since this list was shown
     } catch (error) {
       setStartMessage({ tone: "error", text: errorMessage(error) });
     } finally {
@@ -383,18 +402,12 @@ export function Piles() {
     }
   }
   const total = Object.values(data.counts).reduce((sum, n) => sum + n, 0);
-  const totals = { total: count(total, locale), core: count(coreTotal, locale) };
-  const notice: WordKey | null =
-    data.status === "scoring" ? "piles.scoring" : data.status === "failed" ? "piles.failed" : data.status === "none" ? "piles.not_chosen" : data.status === "idle" ? "piles.not_started" : null;
+  const totals = { total: count(total, locale), core: count(coreTotal, locale), first: w("piles.group_match") };
+  const notice = NOT_IN_ORDER[data.status];
 
   return (
     <div className="rd-piles">
-      <div className="rd-piles__bar">
-        <h1>{w("piles.heading")}</h1>
-        <LinkButton variant="secondary" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>
-          {w("piles.page_order")}
-        </LinkButton>
-      </div>
+      {bar}
       <p className="rd-piles__lead">{w("piles.lead")}</p>
       <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} />
       {notice ? (
@@ -408,7 +421,7 @@ export function Piles() {
                 {w("piles.start")}
               </Button>
               {canSpotCheck && (data.counts.none ?? 0) > 0 && (
-                <LinkButton variant="secondary" to={`/cases/${caseId}/read/piles?pile=none`}>
+                <LinkButton variant="secondary" to={checkLink(caseId, 0)}>
                   {w("piles.spot_heading")}
                 </LinkButton>
               )}

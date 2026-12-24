@@ -13,7 +13,7 @@ import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-c
 import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, ProgressBar, Spinner } from "../../foundation/ui";
 import { count } from "./data";
 import { pageImage } from "../../foundation/lib/pageImageCache";
-import { PAGE_ORDER } from "./nextEntry";
+import { PAGE_ORDER } from "./entryLinks";
 import { w } from "./words";
 import { saveBlob } from "../../foundation/lib/files";
 import { appendices as appendixLists, NO_ENTRIES, TranscriptContents, UNREAD } from "./TranscriptContents";
