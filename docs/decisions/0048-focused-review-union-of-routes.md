@@ -24,6 +24,7 @@ Date: 2026-12-23 · Status: accepted, being built (all flags stay off) · Decide
 ## The decision
 
 1. **A must-read core.** The expert sets a period (a start and an end date). The core is every entry inside the period, every entry with no date, and the kinds and sources of record the pack always shows. Each core entry is stored with its reason: `period`, `undated`, `kind` or `source`. The core is kept apart from the piles, so a word match no longer hides why an entry must be read. An unread core entry stops the report being signed.
+   A page whose entries could not be listed is must-read too: it has no entry to be in the core, so signing waits until the named expert has read it in this case.
 2. **Five routes, each of which can only raise an entry.** No route can lower an entry, hide it or remove another route's raise.
 
    | Route | What it does |
@@ -79,6 +80,6 @@ Nothing is deleted and no earlier version is sorted again on its own. A version 
 
 ## Consequences
 
-- Foundation: `focus_settings.period_start` and `period_end` (migration 9019), and the shared types and readers in `api/app/core/contracts/focus.py`. Pipeline: tables for raises and route runs, and the core columns on `entry_focus_scores`. Setup: the period. Reader: the 100-entry check. Report: the core check and the appendix. Each lands in its own pull request, test first.
+- Foundation: `focus_settings.period_start` and `period_end` (migration 9019), and the shared types and readers in `api/app/core/contracts/focus.py`. Pipeline: tables for raises and route runs, and the core columns on `entry_focus_scores`. The database removes a raise in one case only: a card is split and the words the raise cites leave the entry (rule 2, migration 0157). That is not a search lowering an entry: the evidence is no longer on it. The entry and its pieces are searched again, and an entry in the core stays in it. Sorting a version again otherwise only adds, because today's packs are not the ones it froze; the run record then says that the rules changed. Setup: the period. Reader: the 100-entry check. Report: the core check and the appendix. Each lands in its own pull request, test first.
 - `scoring_status` follows the newest run of the sort, so a sort that is running or has failed never reads as ready, even when an earlier run left scores.
 - Rollback is the flags.

@@ -29,7 +29,7 @@ from app.core.contracts.citations import Citation, CitationProblem, citation_pro
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog
-from app.core.contracts.record_entries import entries_for_case
+from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
 from app.core.contracts.step_meters import answered_count
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
@@ -518,11 +518,15 @@ async def _review_scope_stated(i: Inputs, r: Result) -> Result:
 
 
 async def _core_read_in_full(i: Inputs, r: Result) -> Result:
-    """Every must-read entry (decision 0048) is on a page the named expert has read, pages set aside left out. A
-    version sorted before the core was worked out, or one whose sort failed or is under way, never passes: what an
-    earlier sort left may not be the whole core. An entry the sort never reached (made after it) is in no pile, so it
-    has to be read like a must-read one. Two unread entries on one page are one place to go; `checked` and
-    `total` count entries."""
+    """Every must-read entry (decision 0048) is on a page the named expert has read in this case, pages set aside left
+    out. A version with no period set by the expert, one sorted before the core was worked out, or one whose sort
+    failed or is under way, never passes: what an earlier sort left may not be the whole core. Two things are in no
+    core and have to be read like a must-read entry: an entry the sort never reached (made after it), and a page whose
+    entries could not be listed. Two unread entries on one page are one place to go; `checked` and `total` count
+    entries, and are left out when only pages with no entries listed are still to read."""
+    settings = await focus.version_settings(i.conn, i.case_id)
+    if settings is None or settings.period is None or settings.period.source != "expert":
+        return _sort_again(r)
     sort = await focus.scoring_status(i.conn, i.case_id)
     if sort == "scoring":
         r.code = "sorting"
@@ -537,8 +541,14 @@ async def _core_read_in_full(i: Inputs, r: Result) -> Result:
         if e.id in ids and (page := i.states.get(e.page_id)) is not None and not page.set_aside
     ]
     read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
-    unread = sorted(e.page_no for e in core if e.page_id not in read)
-    return r.counted(len(core) - len(unread), "entry", len(core)).failing([fix("S09", no) for no in unread])
+    unread = [e.page_no for e in core if e.page_id not in read]
+    read_nos = {page.no for pid, page in i.states.items() if pid in read}
+    unlisted = [no for no in await entries_unread_pages(i.conn, i.case_id) if no not in read_nos]
+    if unlisted:
+        r.code = "pages_unlisted"
+    if unread or not unlisted:
+        r.counted(len(core) - len(unread), "entry", len(core))
+    return r.failing([fix("S09", no) for no in sorted([*unread, *unlisted])])
 
 
 def _sort_again(r: Result) -> Result:

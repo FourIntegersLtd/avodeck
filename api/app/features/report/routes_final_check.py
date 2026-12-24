@@ -17,6 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, model_serializer
 
+from app.core.contracts.focus import SPOT_CHECK_SAMPLE_SIZE
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
 from app.core.http import DbConn
@@ -83,6 +84,8 @@ class FinalCheckOut(BaseModel):
     warned: list[CheckResult] = []
     warned_count: int = 0
     ready: bool = False
+    # How many entries `spot_check_done` asks the expert to look at; the screen says this number.
+    spot_check_sample_size: int = SPOT_CHECK_SAMPLE_SIZE
 
 
 class Acknowledged(BaseModel):
