@@ -53,7 +53,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("shows each issue in the letter's own words with its words to look for, and passes axe", async () => {
     shown(run);
     const { container } = renderAt(PATH);
-    expect(await screen.findByRole("heading", { level: 1, name: "Issues in this case" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeInTheDocument();
     const card = await screen.findByRole("article", { name: "Issue 1" });
     expect(within(card).getByText(focusIssue().text_verbatim)).toBeInTheDocument();
     expect(within(card).getByText("From page 2 of the letter")).toBeInTheDocument();
