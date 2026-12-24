@@ -66,6 +66,8 @@ class PileList(BaseModel):
     # Sent only when the must-read core is asked for (`core=true`): about all of it, whatever part is shown.
     core_total: int = 0
     core_read: int = 0  # how many of them the person asking has read
+    # Words we had ticked for the expert and unticked: above 0, the order rests on them until the issues are confirmed.
+    unticked_for_you: int = 0
 
 
 class NextEntryOut(BaseModel):

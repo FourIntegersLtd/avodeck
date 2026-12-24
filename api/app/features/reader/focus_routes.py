@@ -28,6 +28,7 @@ from app.core.contracts.focus import (
     require_focus_on,
     route_runs,
     scoring_status,
+    unticked_for_you_count,
     version_settings,
 )
 from app.core.contracts.pipeline import EntryPointMissing
@@ -107,6 +108,7 @@ async def list_piles(
         terms=terms,
         entries=entries,
         next_cursor=cursor + limit if more else None,
+        unticked_for_you=await unticked_for_you_count(conn, case_id),
         **about_core,
     )
 

@@ -11,6 +11,7 @@ import { errorMessage } from "../../foundation/lib/errors";
 import { humanise } from "../../foundation/i18n";
 import { formatDay } from "../../foundation/i18n/dates";
 import { useResource } from "../../foundation/lib/useResource";
+import { screenPath } from "../../foundation/lib/screens";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
@@ -22,7 +23,8 @@ import { w, type WordKey } from "./words";
 
 type Entry = Schemas["PileEntry"];
 type Spot = Schemas["FocusSpotCheckOut"];
-type Pile = Schemas["PileList"];
+// `unticked_for_you` is written by hand until the client is regenerated; then use the schema as it is.
+type Pile = Schemas["PileList"] & { unticked_for_you?: number };
 
 const LIST_LIMIT = 500; // the most the server gives at once
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
@@ -97,6 +99,22 @@ function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: En
       </ul>
     </section>
   ));
+}
+
+/** Words we had ticked for the expert and unticked: the list still rests on them until the issues are confirmed again. */
+function Unticked({ caseId, words }: { caseId: string; words: number }) {
+  const issues = screenPath("issues", { caseId });
+  if (words === 0) return null;
+  return (
+    <Notice tone="amber">
+      <p>{w("piles.unticked", { count: words })}</p>
+      {issues && (
+        <LinkButton variant="secondary" to={issues}>
+          {w("piles.unticked_link")}
+        </LinkButton>
+      )}
+    </Notice>
+  );
 }
 
 /** Every search there is, in the order they are named to the expert. */
@@ -350,7 +368,7 @@ export function Piles() {
 
   if (!choice.data) return choice.error ? <Navigate to={`/cases/${caseId}/read`} replace /> : <Loading />;
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;
-  const data = list.data;
+  const data: Pile | null | undefined = list.data;
   // Always there, even when the list cannot be loaded: the Read step opens here, and page order must stay within reach.
   const bar = (
     <div className="rd-piles__bar">
@@ -408,6 +426,7 @@ export function Piles() {
   return (
     <div className="rd-piles">
       {bar}
+      <Unticked caseId={caseId} words={data.unticked_for_you ?? 0} />
       <p className="rd-piles__lead">{w("piles.lead")}</p>
       <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} />
       {notice ? (
