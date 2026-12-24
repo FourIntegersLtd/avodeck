@@ -5,7 +5,7 @@
 // page order is one tap away. Until a page is read only the names of the searches are shown (rule 3). The answers carry
 // ids and page numbers, never the words of a page, and the address carries term ids, never the expert's words (rule 6).
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { humanise } from "../../foundation/i18n";
@@ -18,7 +18,7 @@ import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-c
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { ApplyWords } from "./ApplyWords";
 import { count } from "./data";
-import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, PAGE_ORDER, pageLink } from "./entryLinks";
+import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, orderLink, PAGE_ORDER, pageLink } from "./entryLinks";
 import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
 import { w, type WordKey } from "./words";
 
@@ -333,12 +333,21 @@ function SpotCheck({
   );
 }
 
+/** The address this screen had before: the same group and the same part of the check, under the address it has now. */
+export function OldAddress() {
+  const { item } = useCaseFrame();
+  const [params] = useSearchParams();
+  const state: unknown = useLocation().state;
+  const query = new URLSearchParams([...params].map(([key, value]) => [key === "pile" ? "group" : key, value]));
+  return <Navigate to={{ pathname: orderLink(item.id), search: query.toString() }} state={state} replace />;
+}
+
 export function Piles() {
   const { item, pack } = useCaseFrame();
   const caseId = item.id;
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const address = params.get("pile");
+  const address = params.get("group");
   const asked = isList(address) ? address : null;
   const choice = useFocusChoice(caseId); // the staff flag and the expert's choice for the case, resolved by the server
   const on = choice.data?.on === true;
@@ -448,17 +457,12 @@ export function Piles() {
           )}
           <p>{w(coreTotal > 0 ? "piles.total_core" : "piles.total", totals)}</p>
           <nav aria-label={w("piles.groups")} className="rd-piles__groups">
-            <Link className="rd-pile-tab" to={`/cases/${caseId}/read/piles?pile=core`} aria-current={pile === "core" ? "page" : undefined}>
+            <Link className="rd-pile-tab" to={orderLink(caseId, "core")} aria-current={pile === "core" ? "page" : undefined}>
               <span>{w("piles.group_core")}</span>{" "}
               {core.data && <span className="rd-pile-tab__count">{w("piles.core_progress", { read: count(core.data.core_read, locale), total: count(coreTotal, locale) })}</span>}
             </Link>
             {visible.map((p) => (
-              <Link
-                key={p}
-                className="rd-pile-tab"
-                to={`/cases/${caseId}/read/piles?pile=${p}`}
-                aria-current={p === pile ? "page" : undefined}
-              >
+              <Link key={p} className="rd-pile-tab" to={orderLink(caseId, p)} aria-current={p === pile ? "page" : undefined}>
                 <span>{w(`piles.group_${p}` as WordKey)}</span> <span className="rd-pile-tab__count">{count(data.counts[p] ?? 0, locale)}</span>
               </Link>
             ))}

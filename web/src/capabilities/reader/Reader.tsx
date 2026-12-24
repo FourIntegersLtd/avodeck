@@ -20,7 +20,7 @@ import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusChoice, useFocusOn } from "../../foundation/lib/focus";
-import { checkLink, checkPart, nextEntry, PAGE_ORDER } from "./entryLinks";
+import { checkLink, checkPart, nextEntry, orderLink, PAGE_ORDER } from "./entryLinks";
 import { MyNotes } from "./MyNotes";
 import { NoPages } from "./NoPages";
 import { AgainstDialog } from "./AgainstDialog";
@@ -116,7 +116,7 @@ function StartReading({ caseId }: { caseId: string }) {
   const choice = useFocusChoice(caseId);
   if (!pages && !choice.error) {
     if (!choice.data) return <Loading />;
-    if (choice.data.on) return <Navigate to={`/cases/${caseId}/read/piles`} replace />;
+    if (choice.data.on) return <Navigate to={orderLink(caseId)} replace />;
   }
   return <FirstUnread caseId={caseId} />;
 }
@@ -875,7 +875,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         {w("transcript.by_transcript")}
       </Link>
       {focused && (
-        <Link className="rd-hard" to={`/cases/${caseId}/read/piles`}>
+        <Link className="rd-hard" to={orderLink(caseId)}>
           {w("piles.link")}
         </Link>
       )}
