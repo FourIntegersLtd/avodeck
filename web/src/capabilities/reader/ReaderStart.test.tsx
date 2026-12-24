@@ -15,11 +15,11 @@ const READ = `/cases/${CASE_ID}/read`;
 const must = { core: true, core_reason: "period" } as const;
 
 describe("Opening the Read step", () => {
-  test("shows the reading order, and 'Start reading' opens its first unread entry", async () => {
+  test("shows the reading order, and its button opens the first unread entry, under a name of its own", async () => {
     mockOrder([orderEntry(129, { ...must, read: true, locked: false }), orderEntry(140, must), orderEntry(3)]);
     const { user, router } = renderAt(READ);
     expect(await screen.findByRole("heading", { level: 1, name: "Your reading order" })).toBeVisible();
-    await user.click(await screen.findByRole("button", { name: "Start reading" }));
+    await user.click(await screen.findByRole("button", { name: "Open the first unread entry" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`${READ}/140`));
     expect(new URLSearchParams(router.state.location.search).get("entry")).toBe(entryId(140));
   });
@@ -27,14 +27,14 @@ describe("Opening the Read step", () => {
   test("when every entry is read, the button says so and stays", async () => {
     mockOrder([orderEntry(3, { read: true, locked: false })]);
     const { user } = renderAt(READ);
-    await user.click(await screen.findByRole("button", { name: "Start reading" }));
+    await user.click(await screen.findByRole("button", { name: "Open the first unread entry" }));
     expect(await screen.findByText("You've read every entry in your reading order.")).toBeVisible();
   });
 
   test("when the sort began again since the list was shown, it says that, not that everything is read", async () => {
     const now = mockOrder([orderEntry(3), orderEntry(140)]);
     const { user } = renderAt(READ);
-    const start = await screen.findByRole("button", { name: "Start reading" });
+    const start = await screen.findByRole("button", { name: "Open the first unread entry" });
     now.status = "scoring";
     await user.click(start);
     expect(await screen.findByText("We're putting your records in reading order. You can read in page order meanwhile.")).toBeVisible();
