@@ -16,6 +16,8 @@ the reader and the report read what was confirmed through these functions:
 - `enabled_routes(conn, case_id)`: the searches a confirm freezes now, and `meaning_by_entry_on(conn, case_id)`: whether
   the meaning search is the one of each entry. Each new search has its own flag beneath `focus_filter`.
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
+- `unticked_for_you_count(conn, case_id)`: how many words we unticked for the expert (migration 0384) that they have not
+  looked at since. Until they confirm, the records may still be sorted by those words.
 - `spot_check_intended(conn, case_id)`: how many entries that spot check is meant to cover (the sample size
   `SPOT_CHECK_SAMPLE_SIZE`, or the whole not-matched pile when smaller, pages set aside counted): more than the
   outcome's `drawn` when pages set aside left too few to draw.
@@ -736,6 +738,18 @@ async def core_entries(conn: AsyncConnection, case_id: uuid.UUID, version: int |
         (case_id, await _version_id(conn, case_id, version)),
     )
     return [CoreEntry(entry_id=r[0], reason=r[1]) for r in await cur.fetchall()]
+
+
+async def unticked_for_you_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
+    """How many words of the issues in play Avodeck had ticked by itself, has unticked (migration 0384), and the expert
+    has not looked at since. 0 when the caller cannot see the case's content."""
+    cur = await conn.execute(
+        "select count(*) from app.focus_terms t join app.focus_issues i on i.id = t.issue_id"
+        " where t.case_id = %s and t.unticked_for_you and t.status = 'removed' and i.status <> 'removed'",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return int(row[0]) if row else 0
 
 
 def core_reason(
