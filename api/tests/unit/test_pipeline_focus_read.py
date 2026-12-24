@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from app.core.ai import pii
-from app.core.ai.kit import InvalidOutput
+from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.errors import ProcessingPaused
 from app.core.packs import default_library
 from app.features.pipeline import focus_read
@@ -132,6 +132,24 @@ async def test_an_entry_was_asked_about_only_when_the_model_was_there_to_answer(
     assert (await focus_read.read_batch(Asked(InvalidOutput()), ITEMS, REASONS)).asked == {i.entry_id for i in ITEMS}
     done = await focus_read.read_batch(Asked(wrong, busy), ITEMS, REASONS)
     assert done.asked == {i.entry_id for i in ITEMS} and done.paused == "service_busy", "the first call was answered"
+
+
+@pytest.mark.parametrize("failure", [ConnectionError("zz"), TimeoutError(), TooLargeForFallback(2), RuntimeError("zz")])
+async def test_a_failure_before_the_model_answered_uses_up_no_try(failure: Exception) -> None:
+    done = await focus_read.read_batch(Asked(failure), ITEMS, REASONS)
+    assert done.reads == {} and done.asked == set()
+    wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
+    second = await focus_read.read_batch(Asked(wrong, failure), ITEMS, REASONS)
+    assert second.asked == {i.entry_id for i in ITEMS}, "the first call was answered"
+
+
+NOT_WORDS = {"entries": [{"entry": "e1", "grade": "clear", "reason": REASONS[0], "word_ids": [["w1"]]}]}
+
+
+@pytest.mark.parametrize("answer", [OutputTruncated(), {"entries": [{"zz": 1}]}, NOT_WORDS])
+async def test_an_answer_that_is_cut_off_or_of_no_use_uses_up_a_try(answer: Any) -> None:
+    done = await focus_read.read_batch(Asked(answer, answer), ITEMS, REASONS)
+    assert done.reads == {} and done.asked == {i.entry_id for i in ITEMS}
 
 
 async def test_an_answer_the_schema_refused_was_already_asked_twice() -> None:
