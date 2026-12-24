@@ -368,7 +368,7 @@ Built reports, what was frozen at signing, and who received them.
 | `report_settings` | The case's report choices: citation style and the declaration version the expert acknowledged. | case_id, citation_style, acknowledged_declaration_version |
 | `report_section_texts` | Sections the expert writes themselves (outside the opinions), sealed with the case key. | case_id, section, body, citation_refs, clip_refs, version |
 | `report_section_versions` | Every body the expert saved for a section, with who and when; never changed (audit 16, PV-12). | section_text_id, version_no, body, citation_refs, clip_refs, recorded_by, created_at |
-| `report_builds` | How each draft was built: citation style, template or fallback, page count, pack versions a hash of the title page, conflicts statement, added declaration lines and confirmed questions, and one of the opinions and report sections it was built from (signing refuses a draft either has moved on from). | report_version_id, job_id, citation_style, template_id, template_fallback, page_count, pack_versions, clips, front_matter_sha |
+| `report_builds` | How each draft was built: citation style, template or fallback, page count, pack versions a hash of the title page, conflicts statement, added declaration lines and confirmed questions, and one of the opinions and report sections it was built from (signing refuses a draft either has moved on from), and a marker of the wording and layout it was built with (an older one must be built again). | report_version_id, job_id, citation_style, template_id, template_fallback, page_count, pack_versions, clips, front_matter_sha, writing_sha, builder_version |
 
 ### 4.8 Money
 
