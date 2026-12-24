@@ -316,7 +316,7 @@ function Titled({ lead, name }: { lead: string; name: string }) {
   );
 }
 
-/** The pages of the must-read entries still to read, folded: the server links to at most the first fifty. */
+/** The pages of the entries to read in full that are still to read, folded: the server links to at most the first fifty. */
 function PagesToRead({ caseId, result }: { caseId: string; result: Result }) {
   const locale = useLocale();
   const total = result.count.toLocaleString(locale);
