@@ -98,6 +98,7 @@ _SCREEN_ONLY_VOCABULARY = frozenset(
         "company_registration_place",
         "company_registered_office",
         "court_number",
+        "focus_reasons",
     }
 )
 CHECK_KIND_LISTS = ("action_kinds", "acknowledged_kinds", "followup_kinds", "or_kinds")
@@ -741,6 +742,12 @@ class MergedPack:
         """The closed list of reason keys a rule or the AI read may give."""
         rows = self._registry("focus_topics.yaml", "raise_reasons")
         return tuple(focus_rules.RaiseReason(r["key"], r["label"]) for r in rows)
+
+    def focus_reason_label(self, key: str) -> str | None:
+        """The short words a screen shows for a raise reason or a topic question (`focus_reasons` in the vocabulary);
+        None when the pack names none, so the screen says it in neutral words and never shows the key."""
+        label = self.vocabulary.get("focus_reasons", {}).get(key)
+        return None if label is None else str(label)
 
     def _focus_code_rows(self, name: str) -> list[dict[str, Any]]:
         return list(self._files.get("focus_codes.yaml", {}).get(name, []))
