@@ -68,7 +68,7 @@ describe.each([
     const full = await screen.findByRole("region", { name: "Must read in full" });
     expect(within(full).getAllByRole("article")).toHaveLength(4);
     for (const [n, why] of [
-      [3, "In the dates you set"],
+      [3, "In the dates you will read in full"],
       [4, "It has no date"],
       [5, "This kind of record is always read in full"],
       [6, "Records from this source are always read in full"],
