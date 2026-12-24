@@ -49,7 +49,7 @@ archived ──reopen──▶ active (if not past delete_after)
 | `duplicate_of_page_id` | null → page (worker suggestion or expert); page → null (expert undo). Only a page whose `page_analysis.duplicate_status` is `confirmed` is set aside; a `suggested` copy is still read, extracted and counted as a gap page | A, B |
 | `source_page_index` | Set once at numbering, never changes (database trigger `pages_source_index_guard`) | A |
 | `bundles.page_high_water` | Rises only (database trigger `bundles_high_water_guard`); new pages are numbered after it | A |
-| `facts.withdrawn_reason` | null → `reread`, `replaced` or `split` when the system withdraws a suggestion (`rejected`); cleared if the fact leaves `rejected`; never set by the API | A |
+| `facts.withdrawn_reason` | null → `reread`, `replaced`, `split` or `duplicate` when the system withdraws a suggestion (`rejected`); cleared if the fact leaves `rejected`; never set by the API | A |
 | `relevance` | null → yes/background; any → any by the expert | B |
 | `needs_clearer_copy` | false → true → false (expert, `PATCH …/pages/{n}`); true puts the page on the instructing-party request draft (08b) | B |
 | read state | unread → read (append-only `page_reads`); never back to unread | B |
@@ -67,6 +67,7 @@ verified ──undo the check──▶ suggested
 | From → to | Trigger | Guard | Side effects |
 |---|---|---|---|
 | suggested → verified / edited / rejected | Expert on screen 09 | Page has a `page_reads` row (else 423); edited values must pass value-in-span or new word selection | Append `fact_verifications` |
+| suggested → rejected (`withdrawn_reason` = `duplicate`) | Migration 0161, once | The same fact stands more than once on the page (kind, value, words, date, date basis, details). One stays: the checked one, else the oldest. Never a checked fact, one with a `fact_verifications` row, or one any other row refers to (flag, note, link, point, finding, citation, spot check) | `version` rises; the row and what was found stay |
 | verified/edited → rejected | Expert | If cited in an opinion: warn, list the citing paragraphs, require confirmation; refused with 409 `served_use_supplementary` when a served or withdrawn report version cites the fact (rule 8) | Citations marked broken; final check fails until fixed |
 | rejected → verified | Expert | Page read | Append history |
 | verified → suggested (undo a check) | Named expert (`undo_check`, decision 0042) | Page read; refused when the fact is cited in an opinion or a report, or is a point | `version` rises; append `fact_verifications` |
