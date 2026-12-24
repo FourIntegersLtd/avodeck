@@ -164,6 +164,7 @@ async def test_with_no_order_ready_it_says_so_and_names_no_entry(
     steps: list[str],
     status: str,
 ) -> None:
+    admin.execute("delete from app.entry_focus_scores where case_id = %s", (world["case"],))  # a first sort
     made = seed.job(world["case"], kind="score_focus")
     for step in steps:
         admin.execute("update app.jobs set status = %s where id = %s", (step, made))

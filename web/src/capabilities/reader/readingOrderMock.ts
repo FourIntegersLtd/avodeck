@@ -22,9 +22,9 @@ export const orderEntry = (page: number, over: Partial<Entry> = {}): Entry => ({
  * five), though the generated type lists them. */
 const NOT_DRAWN = { drawn: false, answered: false, focus_version: 1, entries: [], sample_size: 100 };
 
-export function mockOrder(entries: Entry[], { terms = [], choice, status = "ready" }: { terms?: Schemas["PileList"]["terms"]; choice?: Partial<Schemas["FocusChoice"]>; status?: Schemas["PileList"]["status"] } = {}) {
+export function mockOrder(entries: Entry[], { terms = [], choice, status = "ready", updating = false }: { terms?: Schemas["PileList"]["terms"]; choice?: Partial<Schemas["FocusChoice"]>; status?: Schemas["PileList"]["status"]; updating?: boolean } = {}) {
   const reader = mockReader(launchPack, { flags: { focus_filter: true }, focusChoice: choice });
-  const now = { entries, reader, status, asked: [] as URLSearchParams[], nextAsked: [] as Array<string | null> };
+  const now = { entries, reader, status, updating, asked: [] as URLSearchParams[], nextAsked: [] as Array<string | null> };
   const sorted = () => (now.status === "ready" || now.status === "partial" ? now.entries : []); // no order, no entries
   server.use(
     http.get(C, () => json(theCase({ allowed_actions: [...EXPERT_ACTIONS, "focus.spot_check"] }))),
@@ -40,6 +40,7 @@ export function mockOrder(entries: Entry[], { terms = [], choice, status = "read
         status: now.status, focus_version: 1, terms, entries: listed.slice(from, to), next_cursor: to < listed.length ? to : null,
         counts: Object.fromEntries(GROUPS.map((g) => [g, sorted().filter((e) => e.band === g).length])),
         ...(inCore ? { core_total: must.length, core_read: must.filter((e) => e.read).length } : {}),
+        ...(now.updating ? { updating: true } : {}), // sent only while the same focus is sorted again
       });
     }),
     http.get(`${C}/entries/next`, ({ request }) => {

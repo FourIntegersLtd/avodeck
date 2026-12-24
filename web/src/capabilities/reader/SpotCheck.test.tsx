@@ -215,6 +215,15 @@ describe("When the server refuses a step it says why in plain words", () => {
     expect(await screen.findByText(words)).toBeVisible();
   });
 
+  test("with no issue to sort by, using the words says to add one first and leads there; the words are kept", async () => {
+    mock({ total: 1, answers: allAnswered(1), waiting: ["ferritin"], fail: { apply: [409, "no_issues"] } });
+    const { user } = renderAt(AT);
+    await user.click(await screen.findByRole("button", USE));
+    expect(await screen.findByText("There is no issue to sort your records by, so your words were not used. They are kept. Add an issue first, then come back and use them.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Add an issue" })).toHaveAttribute("href", `/cases/${CASE_ID}/issues`);
+    expect(screen.getByText("ferritin")).toBeVisible();
+  });
+
   test.each([
     [409, "conflict", CHANGED],
     [422, "invalid", "We couldn't keep that. Please type one word or a short phrase of 60 characters or fewer."],

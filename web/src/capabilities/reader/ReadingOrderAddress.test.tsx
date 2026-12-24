@@ -2,6 +2,7 @@
 // address it had before still opens the same group and the same part of the check.
 import { screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
+import { screenPath } from "../../foundation/lib/screens";
 import { renderAt } from "../../test/render";
 import { mockOrder, orderEntry } from "./readingOrderMock";
 import { CASE_ID } from "./testData";
@@ -27,4 +28,8 @@ test("the groups and the check are linked to by the new address", async () => {
   expect(await screen.findByRole("link", { name: /^Read next/ })).toHaveAttribute("href", `${READ}/reading-order?group=possible`);
   expect(screen.getByRole("link", { name: /^Must read in full/ })).toHaveAttribute("href", `${READ}/reading-order?group=core`);
   expect(screen.getByRole("link", { name: "Check the entries with no link found" })).toHaveAttribute("href", `${READ}/reading-order?group=none`);
+});
+
+test("other screens are given the new address", () => {
+  expect(screenPath("S09c", { caseId: CASE_ID })).toBe(`${READ}/reading-order`);
 });

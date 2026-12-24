@@ -114,9 +114,10 @@ async def test_reasons_and_words_wait_for_the_read_then_come_with_the_next_reque
     assert [(r["route"], r["reason_key"], r["word_ids"]) for r in after["raises"]] == [("rules", "symptom", ["w7"])]
 
 
-async def test_nothing_is_listed_or_counted_until_the_sort_is_ready(
+async def test_nothing_is_listed_or_counted_until_the_first_sort_is_ready(
     client_for: Any, admin: psycopg.Connection, seed: Seed, cored: dict[str, Any]
 ) -> None:
+    admin.execute("delete from app.entry_focus_scores where case_id = %s", (cored["case"],))
     job = seed.job(cored["case"], kind="score_focus")
     admin.execute("update app.jobs set status = 'running' where id = %s", (job,))
     got = await _get(await client_for(cored["expert"]), cored, core=True)
