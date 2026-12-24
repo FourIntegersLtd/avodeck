@@ -19,8 +19,15 @@ const LIST = {
   ],
 };
 const SEARCHES = {
-  focus_version: 1,
+  focus_version: 2,
+  moved: { earlier: 3, later: 1 },
   searches: [["words", "ran"], ["codes", "off"], ["meaning", "partial"], ["rules", "failed"], ["ai_read", "not_finished"]].map(([route, status]) => ({ route, status, considered: 0, raised: 0, not_covered: 0 })),
+};
+// What the check's words would confirm with them: something of each kind waits, so all of its notice is laid out.
+const FOCUS = {
+  fingerprint: "a".repeat(64), pending_changes: true, packs_updated: false, unticked_for_you: 12, version: 1, reading: false, ai_terms_available: false,
+  period: { start: "2019-01-01", end: "2024-12-31" }, index_date: "2024-02-19",
+  issues: [{ id: id(90), number: 1, text_verbatim: "Whether the tiredness was looked into", confirmed_text: null, status: "confirmed", terms: [{ id: TERM, term: "tiredness", ticked: true }] }],
 };
 const SPOT = {
   drawn: true, answered: true, focus_version: 1, sample_size: 100, intended_size: 100, drawn_size: 100, answered_count: 100, waiting_words: ["pallor", "breathless"], next_cursor: 20,
@@ -36,18 +43,21 @@ for (const { name, pack } of PACKS) {
       await page.route(`${C}/focus-choice`, reply({ available: true, case_choice: true, account_default: false, on: true, set_by: null, set_at: null }));
       await page.route(`${C}/entries?**`, reply(LIST));
       await page.route(`${C}/focus/searches`, reply(SEARCHES));
+      await page.route(`${C}/focus`, reply(FOCUS));
       await page.route(`${C}/focus/spot-check?**`, reply(SPOT));
       for (const pile of ["core", "match", "none"]) {
         await page.goto(`/cases/${CASE_A}/read/reading-order?group=${pile}`);
         await expect(page.getByRole("heading", { name: "Must read in full" })).toBeVisible();
         await expect(page.getByText("3 of 12 read")).toBeVisible();
+        await expect(page.getByText("3 to an earlier group, 1 to a later group")).toBeVisible();
         await expect(page.getByText("Search by meaning: This search ran on part of the records")).toBeVisible();
-        await expect(page.getByRole("link", { name: "Check your issues" })).toBeVisible();
+        await expect(page.getByRole("status").filter({ hasText: "We unticked 12 words" }).getByRole("link", { name: "Check your issues" })).toBeVisible();
         const colour = (text: string) => page.getByText(text, { exact: true }).first().evaluate((el) => getComputedStyle(el).color);
         expect(await colour("Not read yet")).toBe("rgb(79, 89, 83)"); // slate, never the green of what is done
         expect(await colour("You've read this")).toBe("rgb(30, 107, 78)");
         if (pile === "none") {
           await expect(page.getByText("100 of 100 answered")).toBeVisible();
+          await expect(page.getByRole("list", { name: "What will be confirmed" })).toBeVisible();
           await expect(page.getByRole("button", { name: "Use these words and sort again" })).toBeVisible();
         }
         await checkScreen(page);

@@ -1,0 +1,101 @@
+"""Slice B, focused review (audit row FR-18): what a new sort moved.
+
+`GET /v1/cases/{id}/focus/searches` carries `moved` once the records are sorted again: how many entries are in an
+earlier and in a later group than under the last version that was sorted, the must-read core being the first group.
+Counts only (rule 6: never which entry, never a word). It is left out when there is nothing to compare: the first sort,
+or while the new one has not finished. An entry the earlier sort did not have is not counted as moved.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import psycopg
+import pytest
+
+from tests.http.test_reader_focus_piles_routes import aconn, app, base, storage, world  # noqa: F401
+from tests.support.focus import add_focus_version
+
+pytestmark = pytest.mark.anyio
+
+
+def confirm(admin: psycopg.Connection, w: dict[str, Any], version: int) -> uuid.UUID:
+    return add_focus_version(admin, w["case"], version, w["expert"], {"issues": [], "terms": []})
+
+
+def sort(
+    admin: psycopg.Connection,
+    w: dict[str, Any],
+    version: uuid.UUID,
+    bands: dict[int, str],
+    core: tuple[int, ...] = (),
+) -> None:
+    for n, band in bands.items():
+        admin.execute(
+            "insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched, core,"
+            " core_reason) values (%s, %s, %s, %s, 1, '[]', %s, %s)",
+            (w["entries"][n], w["case"], version, band, n in core, "period" if n in core else None),
+        )
+
+
+async def searches(client_for: Any, w: dict[str, Any]) -> dict[str, Any]:
+    got = await (await client_for(w["expert"])).get(f"{base(w)}/focus/searches")
+    assert got.status_code == 200
+    body: dict[str, Any] = got.json()
+    return body
+
+
+# Under version 1 (the shared world) entries 1 to 5 are in match, possible, always, unreadable and none.
+
+
+async def test_a_new_sort_says_how_many_entries_moved_each_way(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    again = {1: "none", 2: "match", 3: "always", 4: "unreadable", 5: "none"}
+    sort(admin, world, confirm(admin, world, 2), again, core=(5,))
+    # 2 is in an earlier group, 5 joined the core, 1 is in a later group; 3 and 4 stay.
+    assert (await searches(client_for, world))["moved"] == {"earlier": 2, "later": 1}
+
+
+async def test_a_new_sort_that_moved_nothing_says_so(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    same = {1: "match", 2: "possible", 3: "always", 4: "unreadable", 5: "none"}
+    sort(admin, world, confirm(admin, world, 2), same)
+    assert (await searches(client_for, world))["moved"] == {"earlier": 0, "later": 0}
+
+
+async def test_a_version_never_sorted_is_passed_over(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    confirm(admin, world, 2)
+    sort(admin, world, confirm(admin, world, 3), {1: "possible", 2: "possible", 3: "always", 4: "unreadable"})
+    assert (await searches(client_for, world))["moved"] == {"earlier": 0, "later": 1}
+
+
+async def test_an_entry_the_last_sort_did_not_have_has_not_moved(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    admin.execute("delete from app.entry_focus_scores where entry_id = %s", (world["entries"][5],))
+    same = {1: "match", 2: "possible", 3: "always", 4: "unreadable", 5: "match"}
+    sort(admin, world, confirm(admin, world, 2), same)
+    assert (await searches(client_for, world))["moved"] == {"earlier": 0, "later": 0}
+
+
+async def test_nothing_is_said_of_a_first_sort_or_of_one_not_finished(
+    client_for: Any,
+    admin: psycopg.Connection,
+    world: dict[str, Any],  # noqa: F811
+) -> None:
+    assert "moved" not in await searches(client_for, world)
+    confirm(admin, world, 2)
+    assert "moved" not in await searches(client_for, world)

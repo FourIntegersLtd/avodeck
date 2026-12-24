@@ -1,0 +1,61 @@
+// Screen 9c, audit row FR-18: while the records are being sorted the screen says since when, never how long it will
+// take; once they are sorted again it says how many entries are in another group than before.
+import { screen, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { http, json, server } from "../../test/api";
+import { renderAt } from "../../test/render";
+import { formatMoment } from "../../foundation/i18n/dates";
+import { mockOrder, orderEntry } from "./readingOrderMock";
+import { CASE_ID } from "./testData";
+import "./index";
+
+const ASKED = "2027-02-19T09:05:00Z";
+const BEGAN = "2027-02-19T09:20:00Z";
+const WAIT = /We're putting your records in reading order/;
+
+function sorting(process: () => Response) {
+  mockOrder([], { status: "scoring" });
+  server.use(http.get(`/v1/cases/${CASE_ID}/process`, process));
+  renderAt(`/cases/${CASE_ID}/read/reading-order`);
+}
+
+function sorted(moved?: { earlier: number; later: number }) {
+  mockOrder([orderEntry(11)]);
+  const searches = [{ route: "words", status: "ran", considered: 1, raised: 0, not_covered: 0 }];
+  server.use(http.get(`/v1/cases/${CASE_ID}/focus/searches`, () => json({ focus_version: 2, searches, ...(moved ? { moved } : {}) })));
+  renderAt(`/cases/${CASE_ID}/read/reading-order`);
+}
+
+test("a sort under way says when it started", async () => {
+  sorting(() => json({ job: null, sort: { queued_at: ASKED, started_at: BEGAN } }));
+  expect(await screen.findByText(`It started on ${formatMoment(BEGAN, "en-GB")}. The time it takes depends on how many records there are.`)).toBeInTheDocument();
+  expect(screen.getByText(WAIT)).toBeInTheDocument();
+});
+
+test("a sort that waits behind other work says so, and since when", async () => {
+  sorting(() => json({ job: null, sort: { queued_at: ASKED, started_at: null } }));
+  expect(await screen.findByText(`It has been waiting since ${formatMoment(ASKED, "en-GB")} and starts when other work is done.`)).toBeInTheDocument();
+});
+
+test("when the times cannot be loaded, only the wait is said", async () => {
+  sorting(() => json({ code: "internal" }, 500));
+  expect(await screen.findByText(WAIT)).toBeInTheDocument();
+  expect(screen.queryByText(/It started on|waiting since/)).not.toBeInTheDocument();
+});
+
+test("after a new sort the screen says how many entries moved each way", async () => {
+  sorted({ earlier: 3, later: 1 });
+  const section = await screen.findByRole("region", { name: "How the searches went" });
+  expect(within(section).getByText("Entries moved since the last sort: 3 to an earlier group, 1 to a later group. No entry was taken out.")).toBeInTheDocument();
+});
+
+test("a new sort that moved nothing says so", async () => {
+  sorted({ earlier: 0, later: 0 });
+  expect(await screen.findByText("No entry has moved to another group since the last sort.")).toBeInTheDocument();
+});
+
+test("a first sort says nothing of a move", async () => {
+  sorted();
+  await screen.findByRole("region", { name: "How the searches went" });
+  expect(screen.queryByText(/since the last sort/)).not.toBeInTheDocument();
+});
