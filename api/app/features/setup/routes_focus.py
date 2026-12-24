@@ -113,12 +113,13 @@ class FocusOut(BaseModel):
     reading: bool = Field(description="A letter is still being read, so issues may still appear.")
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
     pending_changes: bool = Field(
-        description="What a confirm would record now differs from the newest confirmed version (or there is none yet):"
-        " issues or words changed since, or the packs moved on, and only a confirm puts them in force."
+        description="The expert has issues, words or dates that are not in the newest confirmed version (or there is"
+        " none yet), and only a confirm puts them in force. False when only the packs or searches changed"
+        " (`packs_updated`)."
     )
     packs_updated: bool = Field(
-        description="Changes are pending only because the packs have moved on since the newest confirmed version: the"
-        " expert changed nothing, but the records are still sorted by the earlier lists."
+        description="The packs or the searches have changed since the newest confirmed version and the expert changed"
+        " nothing: the records are still sorted by the earlier ones until they confirm again."
     )
     fingerprint: str = Field(
         description="Stands for what this answer shows: the issues, their words with each tick, and the dates."
@@ -373,6 +374,21 @@ def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     return ours == theirs
 
 
+# What a version freezes that is Avodeck's to change, never the expert's: a release or a flag moves these.
+_OURS = ("pack_versions", "rule_set", "routes", "meaning_by_entry")
+
+
+def _same_from_expert(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether the expert changed nothing since `old`: the issues, words and dates are its own. The topic the packs
+    file a word under is not theirs (R10-16)."""
+
+    def theirs(snapshot: dict[str, Any]) -> dict[str, Any]:
+        terms = [{**t, "pack_topic_key": None} for t in snapshot["terms"]]
+        return {**{k: v for k, v in snapshot.items() if k not in _OURS}, "terms": terms}
+
+    return _same(theirs(old), theirs(new))
+
+
 def _packs_moved_on(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether `old` was confirmed under other packs than `new`. They decide what is always read in full, so the group
     `old` was sorted into may not be the one the expert was just shown a count of (FR-17). A version from before pack
@@ -572,8 +588,8 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
     issues, period = await _issues(conn, case_id, pack), await _period(conn, case_id)
     index_date = await _index_date(conn, case_id)
     before = last["snapshot"] if last else None
-    same = before is not None and _same(before, snapshot)
-    packs_updated = before is not None and same and bool(snapshot["issues"]) and _packs_moved_on(before, snapshot)
+    unchanged = before is not None and _same_from_expert(before, snapshot)  # by the expert
+    ours_moved = before is not None and (not _same(before, snapshot) or _packs_moved_on(before, snapshot))
     return FocusOut(
         index_date=index_date,
         period=period,
@@ -581,8 +597,8 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
-        pending_changes=bool(snapshot["issues"]) and (not same or packs_updated),
-        packs_updated=packs_updated,
+        pending_changes=bool(snapshot["issues"]) and not unchanged,
+        packs_updated=bool(snapshot["issues"]) and unchanged and ours_moved,
         fingerprint=_fingerprint(issues, period, index_date),
         unticked_for_you=await _unticked_for_you(conn, case_id),
     )

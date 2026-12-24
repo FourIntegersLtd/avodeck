@@ -72,8 +72,9 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
   // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
   // Without the dates to read in full a version confirmed earlier must be confirmed again (decision 0048).
-  const done = focus.version !== null && focus.period !== null && !focus.pending_changes && !typing && live.length > 0 && live.every((i) => i.status !== "suggested");
-  const unconfirmed = focus.version !== null && (focus.pending_changes || typing) && live.length > 0;
+  const waiting = focus.pending_changes || focus.packs_updated || typing; // the expert's changes, or our lists' (R10-16)
+  const done = focus.version !== null && focus.period !== null && !waiting && live.length > 0 && live.every((i) => i.status !== "suggested");
+  const unconfirmed = focus.version !== null && waiting && live.length > 0;
 
   const unticked = focus.unticked_for_you;
 
@@ -139,7 +140,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
       )}
       {unconfirmed && unticked === 0 && (
         <Notice tone="warning">
-          <p>{sw(focus.packs_updated && !typing ? "issues.packs_updated" : "issues.pending")}</p>
+          <p>{sw(focus.packs_updated && !focus.pending_changes && !typing ? "issues.packs_updated" : "issues.pending")}</p>
         </Notice>
       )}
       {done && (
