@@ -7,7 +7,7 @@ Avodeck assembles the expert's report in their own Word template, with the court
 
 ## Screens
 - 16 Your report (`S16-Report`): sections, compliance checklist, page count, citation style
-- 17 Final check (`S17-FinalCheck`): results with "Fix it" links; optional colleague spot-check
+- 17 Final check (`S17-FinalCheck`; the board's score ring is not built, FR-25: the title counts in words): results with "Fix it" links; optional colleague spot-check
 - 18 Sign and send (`S18-SignSend`): signature, declaration, lock, download, mark served
 - 18b Time and invoice (`S18b-Invoice`)
 - Today cards: registers "report ready to check", "final check failed" and "invoice not sent"

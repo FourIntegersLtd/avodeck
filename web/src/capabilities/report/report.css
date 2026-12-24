@@ -27,9 +27,6 @@
 .rp-head__tools { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .rp-hero { display: flex; align-items: center; gap: var(--space-5); }
 .rp-hero--small { gap: var(--space-4); }
-.rp-score { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
-.rp-score strong { font-size: 28px; }
-.rp-score span { font-size: 15px; color: var(--ink-soft); }
 .rp-linkbtn { background: none; border: 0; padding: 0 var(--space-2); font: inherit; font-weight: 700; color: var(--green); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 .rp-linkbtn:hover { color: var(--green-dark); }
 .rp-linkbtn:disabled { opacity: 0.6; cursor: not-allowed; }

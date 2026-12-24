@@ -213,8 +213,6 @@ const WORDS = {
   "check.warnings_not_run": "We couldn't look at the tone of your report this time. Run the check again to try once more.",
   "check.no_build": "Build your report before you check it.",
   "check.spot": "Ask a colleague to check 10 facts",
-  "check.ring": "{{passed}} of {{total}} checks passed",
-  "check.ring_of": "of {{total}}",
   "check.spot_intro": "A colleague sees 10 of your cited facts as small pictures of the page. They never see the whole record.",
   "check.spot_email": "Colleague's email",
   "check.spot_send": "Send the link",

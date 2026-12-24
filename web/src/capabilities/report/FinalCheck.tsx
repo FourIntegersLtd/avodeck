@@ -1,5 +1,5 @@
 // S17 Final check (docs/design/screens/S17-FinalCheck.dc.html) with S18 on the same screen: "Check my report" builds
-// the report when it is out of date and checks it; the score ring and what failed, each with a way to the exact
+// the report when it is out of date and checks it; what failed, each with a way to the exact
 // place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
 // spot-check behind one link; and, once nothing fails, signing.
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { kindWord } from "../../foundation/lib/packWords";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, ProgressRing, SectionIcon, TextField } from "../../foundation/ui";
+import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, SectionIcon, TextField } from "../../foundation/ui";
 import { longDate, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
 import { Acknowledge, AfterSigning, SignBlocked, SignPanel, type Unmet } from "./SignSend";
 import { w } from "./words";
@@ -130,7 +130,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const passed = check?.passed_checks ?? [];
   const warned = check?.warned ?? [];
   const ready = !!check?.ready && !!version;
-  // The ring, the title and the lists below all count this one run's results.
+  // The title and the lists below all count this one run's results.
   const parts = [
     failed.length > 0 ? w("check.sum.fix", { count: failed.length }) : null,
     w("check.sum.passed", { count: passed.length }),
@@ -151,20 +151,10 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
 
   return (
     <div className="av-page rp-page rp-page--narrow">
-      <div className="rp-hero">
-        {check && (
-          <ProgressRing size={116} value={passed.length} max={check.results.length} label={w("check.ring", { passed: passed.length, total: check.results.length })}>
-            <span className="rp-score">
-              <strong>{passed.length}</strong>
-              <span>{w("check.ring_of", { total: check.results.length })}</span>
-            </span>
-          </ProgressRing>
-        )}
-        <div>
-          <h1 className="rp-title">{title}</h1>
-          {check && failed.length === 0 && <p className="rp-lead">{parts}</p>}
-          <p className="rp-lead">{check ? w("check.intro") : w("check.intro_before")}</p>
-        </div>
+      <div>
+        <h1 className="rp-title">{title}</h1>
+        {check && failed.length === 0 && <p className="rp-lead">{parts}</p>}
+        <p className="rp-lead">{check ? w("check.intro") : w("check.intro_before")}</p>
       </div>
       {error && <Notice tone="error"><p>{error}</p>{action && <LinkButton to={action.to}>{action.label}</LinkButton>}</Notice>}
       {wait.waiting && <Notice tone="mint"><p>{w("check.running")}</p></Notice>}
