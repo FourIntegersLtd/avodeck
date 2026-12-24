@@ -10,11 +10,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from app.features.pipeline.focus_meaning import ISSUE_TEXT, ISSUE_TOP, Question
 
 from app.core.packs import PackLibrary, default_library
 from app.evals import focus_routes, focus_vectors
 from app.features.pipeline import focus, focus_meaning
+from app.features.pipeline.focus_meaning import ISSUE_TEXT, ISSUE_TOP, Question
 from tests.support.packs import FIXTURE, FIXTURE_ROOT, REPO
 
 PACK = default_library().combine(*FIXTURE.codes)
