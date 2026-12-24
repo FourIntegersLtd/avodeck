@@ -17,7 +17,7 @@ import pytest
 from app.core.contracts.focus import ROUTES, FocusPeriod, RouteRun, VersionSpotCheck
 from app.core.packs import MergedPack, default_library
 from app.features.report.scope_facts import EntryOpened, ScopeFacts, fact_lines
-from app.features.report.words import _WORDS
+from app.features.report.words import _WORDS, word
 from tests.support.packs import BOTH, Combo
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -87,7 +87,7 @@ def text(facts: ScopeFacts, pack: MergedPack) -> str:
 def test_the_core_its_dates_how_it_was_defined_and_how_much_was_read(pack: MergedPack, facts: ScopeFacts) -> None:
     said = text(facts, pack)
     assert "2019" in said and "2020" in said and "January" in said and "June" in said
-    assert "5 entries" in said and "I read 4 of them" in said
+    assert "5 entries" in said and "I marked 4 of them as read" in said
     assert "2 dated in that period, 1 with no date, 1 of a kind that is always read, 1 from a source" in said
 
 
@@ -135,14 +135,14 @@ def test_the_search_by_meaning_says_what_it_compared(pack: MergedPack, facts: Sc
 
 
 def test_reading_is_by_page_and_the_appendix_says_so(pack: MergedPack, facts: ScopeFacts) -> None:
-    assert "An entry counts as read when its page was read." in text(facts, pack)
+    assert "An entry counts as read when its page was marked as read." in text(facts, pack)
 
 
 def test_entries_the_sort_did_not_reach_and_pages_with_no_entries_are_stated(
     pack: MergedPack, facts: ScopeFacts
 ) -> None:
     said = text(replace(facts, unsorted=3, unsorted_read=2, unlisted=(4, 5, 9)), pack)
-    assert "Entries that were not sorted, so no search looked at them: 3. I read 2 of them." in said
+    assert "Entries that were not sorted, so no search looked at them: 3. I marked 2 of them as read." in said
     assert "The entries on these pages could not be listed by computer, so no search looked at them: 4-5, 9" in said
     assert "not sorted" not in text(facts, pack) and "could not be listed" not in text(facts, pack)
 
@@ -150,7 +150,7 @@ def test_entries_the_sort_did_not_reach_and_pages_with_no_entries_are_stated(
 def test_a_version_with_no_record_of_its_searches_says_so(pack: MergedPack, facts: ScopeFacts) -> None:
     said = text(replace(facts, runs=(), core=(), core_read=0), pack)
     assert "No record was kept of which searches ran" in said
-    assert "must-read" in said and "I read 0 of them" not in said
+    assert "must-read" in said and "I marked 0 of them" not in said
 
 
 def test_every_earlier_check_is_stated_with_its_size_and_finds(pack: MergedPack, facts: ScopeFacts) -> None:
@@ -239,3 +239,8 @@ def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_count
     assert first.endswith("1 as relevant and 4 as not relevant. No longer in the records: 2 entries.")
     assert second.endswith("2 as relevant and 1 as not relevant. No longer in the records: 1 entry.")
     assert "No longer in the records" not in text(facts, pack)
+
+
+def test_the_picture_sent_to_a_colleague_carries_the_name_the_screens_use() -> None:
+    """The screens say "Checks by colleagues"; "spot check" is the expert's own sample of the records."""
+    assert word("en", "spot_check_watermark", ref="1a2b3c4d") == "Check by a colleague 1a2b3c4d"

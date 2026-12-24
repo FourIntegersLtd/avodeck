@@ -312,7 +312,7 @@ async def test_an_entry_the_sort_never_reached_has_to_be_read_like_a_must_read_o
     assert failures(run) == {KEY}
     assert (result(run, KEY)["checked"], result(run, KEY)["total"]) == (0, 1)
     assert result(run, KEY)["fix"] == {"screen": "S09", "item": "3"}
-    assert "Entries that were not sorted, so no search looked at them: 1. I read 0 of them." in " ".join(
+    assert "Entries that were not sorted, so no search looked at them: 1. I marked 0 of them as read." in " ".join(
         await scope_text(client_for, ready)
     )
     reads.rows.add((ready.case, ready.pages[2], 3, ready.expert))
@@ -499,7 +499,7 @@ async def test_the_appendix_states_the_entries_and_an_earlier_versions_find(
     joined = "\n".join(text)
     assert "version 1" in joined and "I marked 1 as relevant and 1 as not relevant." in joined
     assert "2019: 1 opened, 0 not opened" in joined and "no date: 0 opened, 1 not opened" in joined
-    assert "I read 1 of them" in joined
+    assert "I marked 1 of them as read" in joined
 
 
 async def test_who_may_sign_and_the_recent_second_factor_are_unchanged(

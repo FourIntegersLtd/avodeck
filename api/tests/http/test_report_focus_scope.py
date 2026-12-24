@@ -25,6 +25,7 @@ from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.focus import (
+    add_core,
     PERIOD,
     confirm_focus,
     draw_sample,
@@ -793,6 +794,35 @@ async def test_pages_only_read_through_entries_never_make_the_appendix_claim_a_f
     head = (await appendix(client_for, world))[0]
     assert head.startswith("I received 3 pages. I read 0 pages in full. I marked 3 pages as read from an entry")
     assert "read all of them" not in head
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_pages_only_read_through_entries_are_called_marked_as_read_everywhere_in_the_report(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    for no, page in enumerate(world.pages, 1):
+        reads.rows.add((world.case, page, no, world.expert))
+        read_via_entry(admin, world.case, page, world.expert)
+        add_core(admin, world.case, version, page)
+    await build_now(client_for, worker_db, world)
+
+    said = await appendix(client_for, world)
+    assert said[0].startswith("I received 3 pages. I read 0 pages in full. I marked 3 pages as read from an entry")
+    core = next(line for line in said if "whatever the searches found" in line)
+    assert core.endswith("I marked 3 of them as read. An entry counts as read when its page was marked as read.")
+    listed = await (await client_for(world.expert)).get(world.url("report/paragraphs"))
+    method = [p["text"] for p in listed.json()["paragraphs"] if p["section"] == "methodology"]
+    assert "Pages marked as read: 3 / 3" in method
+    everything = "\n".join([*said, *method])
+    assert "I read 3" not in everything and "Pages read:" not in everything
 
 
 @pytest.mark.usefixtures("flag_on")

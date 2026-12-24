@@ -630,3 +630,30 @@ async def test_a_check_that_found_the_appendix_behind_stays_current_until_someth
     run = await steps["check"]()  # checked again without building again
     assert {r["key"]: r for r in run["results"]}["review_scope_stated"]["outcome"] == "failed"
     assert run["current"] is True
+
+
+async def test_a_new_order_that_swaps_the_unread_must_read_pages_makes_the_check_out_of_date(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    """The counts stay the same, so only the page "Fix it" opens tells the two answers apart."""
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)  # page 3 is unread
+    page_4 = seed.page(world.case, world.document, 4)
+    version = confirm_focus(admin, world.case, world.expert, settings=PERIOD)
+    was, now = (add_core(admin, world.case, version, page) for page in (world.pages[2], page_4))
+    swap = "update app.entry_focus_scores set core = %s, core_reason = %s where entry_id = %s"
+    admin.execute(swap, (False, None, now))
+    await steps["build"]()
+    run = await steps["check"]()
+    core = {r["key"]: r for r in run["results"]}["core_read_in_full"]
+    assert core["fix"] == {"screen": "S09", "item": "3"} and run["current"] is True
+
+    admin.execute(swap, (False, None, was))
+    admin.execute(swap, (True, "period", now))
+    assert (await latest(client_for, world))["current"] is False
