@@ -144,7 +144,7 @@ served ──correction / change of opinion──▶ new supplementary draft ─
 | From → to | Guard | Notes |
 |---|---|---|
 | draft → locked | Latest final check passed and is newer than the draft; step-up | SHA-256 of DOCX and PDF stored; row immutable from here (database trigger) |
-| locked → served | Step-up | `served_on`, `sent_via` |
+| locked → served | Step-up; no other main report of the case is served and not withdrawn (409 `served_use_supplementary`) | `served_on`, `sent_via` |
 | served → withdrawn | Step-up; reason; supplementary statement recorded | Stays locked and readable; final checks and new versions refuse to build on it |
 | locked/served → anything else | **Never** (except served → withdrawn above) | Rule 8 |
 

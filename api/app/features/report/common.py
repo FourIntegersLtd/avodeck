@@ -47,11 +47,13 @@ async def refuse_if_served(conn: Any, case_id: uuid.UUID) -> None:
     """A new build, final check or sign is refused once served; corrections go through the supplementary
     report (screen 21b)."""
     if await is_served(conn, case_id):
-        raise ApiError(
-            "served_use_supplementary",
-            "This report has been served. Use the supplementary report to correct it.",
-            409,
-        )
+        raise served_already()
+
+
+def served_already() -> ApiError:
+    return ApiError(
+        "served_use_supplementary", "This report has been served. Use the supplementary report to correct it.", 409
+    )
 
 
 class Queued(BaseModel):

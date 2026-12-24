@@ -175,7 +175,7 @@ async def sign_report(
         raise conflict("not_built", "Build the report first.")
     # Hold the case's other versions as they are: a serve under way commits first and is seen here, and one that starts
     # now waits for this signature (rule 8: nothing is signed once the report is served).
-    await conn.execute("select 1 from app.report_versions where case_id = %s for share", (case_id,))
+    await conn.execute("select 1 from app.report_versions where case_id = %s order by id for share", (case_id,))
     if await is_served(conn, case_id):
         raise conflict("not_built", "Build the report first.")
     await _final_check_gate(conn, case_id, pack, version_id)

@@ -1,7 +1,8 @@
 """Screen 18: mark a signed version served, add servings and corrections, and withdraw a served version.
 
 `POST .../versions/{v}/serve` (named expert, step-up) needs a locked version (409 `not_locked`,
-`already_served`): it records the first serving (`served_on`, no later than today in the pack's timezone,
+`already_served`), and no other main report of the case served and not withdrawn (409 `served_use_supplementary`,
+rule 8): it records the first serving (`served_on`, no later than today in the pack's timezone,
 and `sent_via`), moves the version to served and the case to served, writes to the audit log and emits
 `report_served`. `GET/POST .../servings` list servings and add another one or a correction (with a
 reason) to a served version (409 `not_served`). `POST .../withdraw` (step-up) withdraws a served version
@@ -20,9 +21,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core import audit
 from app.core.contracts import events
+from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
 from app.core.http import DbConn
-from app.features.report.common import Pack, Serve, View, Withdraw, invalid, not_found
+from app.features.report.common import Pack, Serve, View, Withdraw, invalid, not_found, served_already
 from app.features.report.router import router
 from app.features.report.routes_sign import require_recipient_address
 
@@ -86,6 +88,20 @@ async def _status(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> str:
     return str(row[0])
 
 
+async def _refuse_a_second_report(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
+    """Rule 8: one main report is served at a time; a correction goes through the supplementary report, which this
+    leaves alone. Holds the case's signed versions, so two serves at once take turns. Drafts are left out and the
+    rows taken in id order, as signing does (it holds its own draft first), so the two cannot deadlock."""
+    cur = await conn.execute(
+        "select id, status from app.report_versions where case_id = %s and type <> all(%s) and status <> 'draft'"
+        " order by id for update",
+        (case_id, list(AFTER_SERVING_TYPES)),
+    )
+    statuses = dict(await cur.fetchall())
+    if version_id in statuses and any(s == "served" for v, s in statuses.items() if v != version_id):
+        raise served_already()
+
+
 def _not_future(served_on: date, timezone: str) -> None:
     if served_on > datetime.now(ZoneInfo(timezone)).date():
         raise invalid("served_on")
@@ -125,6 +141,7 @@ async def serve_version(
     conn: DbConn,
     pack: Pack,
 ) -> VersionStatus:
+    await _refuse_a_second_report(conn, case_id, version_id)
     status = await _status(conn, case_id, version_id)
     if status == "draft":
         raise ApiError("not_locked", "Sign this version first.", 409)
