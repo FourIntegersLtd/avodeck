@@ -117,8 +117,9 @@ class FocusOut(BaseModel):
         " Send it back as `seen` when confirming."
     )
     unticked_for_you: int = Field(
-        description="Words of the issues in play that Avodeck itself had ticked and has since unticked (migration"
-        " 0384). Back to 0 once the expert confirms what they see; until then the records may still be sorted by them."
+        description="Words of the issues in play that Avodeck itself had ticked and has unticked (migration 0384), and"
+        " that are still unticked. Back to 0 once the expert confirms what they see; until then the records may still"
+        " be sorted by them."
     )
 
 
@@ -558,7 +559,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
 async def _unticked_for_you(conn: DbConn, case_id: uuid.UUID) -> int:
     cur = await conn.execute(
         "select count(*) from app.focus_terms t join app.focus_issues i on i.id = t.issue_id"
-        " where t.case_id = %s and t.unticked_for_you and i.status <> 'removed'",
+        " where t.case_id = %s and t.unticked_for_you and t.status = 'removed' and i.status <> 'removed'",
         (case_id,),
     )
     row = await cur.fetchone()
