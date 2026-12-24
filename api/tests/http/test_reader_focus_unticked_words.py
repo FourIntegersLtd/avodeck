@@ -2,7 +2,8 @@
 
 Migration 0384 unticked the words an earlier confirm had ticked by itself; until the expert confirms the issues again
 the records stay sorted by the old ones. `GET /entries` carries how many (`unticked_for_you`), in every list and while
-the records are being sorted, for everyone who may see the list. It is a count: which words they are is not said.
+the records are being sorted, for everyone who may see the list, and nothing when there are none. It is a count: which
+words they are is not said.
 """
 
 from __future__ import annotations
@@ -49,17 +50,17 @@ async def test_every_list_says_how_many_words_we_unticked(
             assert "first word" not in str(got)
 
 
-async def test_it_is_none_when_nothing_was_unticked_or_the_words_are_confirmed_again(
+async def test_nothing_is_said_when_nothing_was_unticked_or_the_words_are_confirmed_again(
     client_for: Any,
     admin: psycopg.Connection,
     world: dict[str, Any],  # noqa: F811
 ) -> None:
     client = await client_for(world["expert"])
-    assert (await _get(client, world))["unticked_for_you"] == 0
+    assert "unticked_for_you" not in await _get(client, world)
     _untick(admin, world, "first word")
     assert (await _get(client, world))["unticked_for_you"] == 1
     admin.execute("update app.focus_terms set unticked_for_you = false where case_id = %s", (world["case"],))
-    assert (await _get(client, world))["unticked_for_you"] == 0
+    assert "unticked_for_you" not in await _get(client, world)
 
 
 async def test_it_is_said_while_the_records_are_being_sorted(
