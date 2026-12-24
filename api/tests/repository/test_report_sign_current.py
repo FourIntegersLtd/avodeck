@@ -10,6 +10,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any, cast
 
+import anyio
 import docx
 import psycopg
 import pytest
@@ -380,3 +381,80 @@ async def test_a_check_made_before_one_of_todays_checks_existed_is_run_again(rea
     )
     assert await ready.refused() == "final_check_needed"
     assert (await ready.latest()).current is False
+
+
+# rule 8: once a report is served, no draft left over from before can become a second one ----------------------
+
+
+def serve(case: Case, version_id: uuid.UUID) -> None:
+    case.admin.execute("update app.report_versions set status = 'served' where id = %s", (version_id,))
+
+
+async def check_only(case: Case) -> uuid.UUID | None:
+    """The final check as the job runs it, on the latest draft and without a build."""
+    async with case.worker_db.job(case.world.case) as conn:
+        return await check(conn, case.world.case, None)
+
+
+async def check_refused(case: Case) -> str:
+    with pytest.raises(ApiError) as refused:
+        async with case.api_db.request(scope_for(case.world.expert)) as conn:
+            await run_final_check(case.world.case, cast(CaseAccess, None), conn, build=False)
+    return refused.value.code
+
+
+def locked(case: Case) -> list[uuid.UUID]:
+    rows = case.admin.execute(
+        "select id from app.report_versions where case_id = %s and locked_at is not null", (case.world.case,)
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+async def test_a_draft_older_than_the_served_report_can_be_neither_checked_nor_signed(ready: Case) -> None:
+    await ready.check()  # a second draft; the first one stays a draft for good
+    signed = (await ready.sign()).version
+    assert await check_only(ready) is not None, "the older draft passes the check while nothing is served"
+    serve(ready, signed.id)
+    assert await ready.refused() == "not_built"
+    assert await check_refused(ready) == "not_built"
+    assert await check_only(ready) is None, "a check queued before serving has nothing left to check"
+    assert locked(ready) == [signed.id]
+
+
+async def test_a_draft_built_between_signing_and_serving_cannot_be_signed_after(ready: Case) -> None:
+    signed = (await ready.sign()).version
+    await ready.check()
+    serve(ready, signed.id)
+    assert await ready.refused() == "not_built"
+    assert await check_refused(ready) == "not_built"
+    assert locked(ready) == [signed.id]
+
+
+async def test_a_report_served_while_another_draft_is_being_signed_wins(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    signed = (await ready.sign()).version
+    await ready.check()
+    outcome: list[str] = []
+
+    async def sign() -> None:
+        try:
+            await ready.sign()
+            outcome.append("signed")
+        except ApiError as refused:
+            outcome.append(refused.code)
+
+    async with anyio.create_task_group() as tasks:
+        with ready.admin.transaction():  # served in another session, not committed yet
+            serve(ready, signed.id)
+            tasks.start_soon(sign)
+            for _ in range(100):  # until signing waits for that session (or has gone ahead without it)
+                cur = await aconn.execute(
+                    "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                )
+                row = await cur.fetchone()
+                if outcome or (row is not None and row[0]):
+                    break
+                await anyio.sleep(0.05)
+    assert outcome == ["not_built"]
+    assert locked(ready) == [signed.id]
