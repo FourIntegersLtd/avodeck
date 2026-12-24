@@ -7,7 +7,7 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.focus import CoreReason, MentionLabel, RouteKey
 
@@ -141,6 +141,15 @@ class SpotAnswerOut(FocusSpotCheckOut):
 
 class AddWordIn(BaseModel):
     term: str = Field(min_length=1)  # the longest is the route's to say, in plain words (`MAX_WORD_LENGTH`)
+
+
+class ApplyWordsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seen: str = Field(
+        pattern=r"^[0-9a-f]{64}$",
+        description="The `fingerprint` of the issues the expert was shown: using the words confirms them too.",
+    )
 
 
 class AddWordOut(BaseModel):

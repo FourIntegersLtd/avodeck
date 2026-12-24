@@ -39,6 +39,7 @@ from app.features.reader import focus_spot_check, focus_words, repo
 from app.features.reader.focus_schemas import (
     AddWordIn,
     AddWordOut,
+    ApplyWordsIn,
     EntryReadIn,
     EntryReadOut,
     FocusSearchesOut,
@@ -472,15 +473,25 @@ async def add_word(case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, _on: 
 
 
 @router.post("/focus/spot-check/apply-words", response_model=AddWordOut)
-async def apply_words(case_id: uuid.UUID, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope) -> AddWordOut:
+async def apply_words(
+    case_id: uuid.UUID,
+    access: SpotCheck,
+    _on: On,
+    conn: DbConn,
+    scope: CurrentScope,
+    body: ApplyWordsIn | None = None,
+) -> AddWordOut:
     """Hand every collected word to setup at once, when the check is finished: one new version, one sort, one fresh
-    draw. The finished check and its answers stay on record."""
+    draw. The finished check and its answers stay on record. The new version confirms the issues as they stand, so
+    setup compares them with what the expert was shown (`seen`) and refuses (409 `focus_changed`) when they differ;
+    then the words go on waiting."""
     _, draw = await _draw_to_change(conn, case_id)
     if not _finished(draw):
         raise ApiError("not_finished", "Please answer every record in this check first.", 409)
     if not draw["words"]:
         raise ApiError("no_words", "There are no words to add.", 409)
     add = _setup_adds_words()
-    version = await add(conn, case_id, scope.person_id, tuple(draw["words"]))
+    shown = {"seen": body.seen} if body else {}
+    version = await add(conn, case_id, scope.person_id, tuple(draw["words"]), **shown)
     await focus_spot_check.words_applied(conn, draw["id"])
     return AddWordOut(focus_version=version, waiting_words=[])
