@@ -19,6 +19,34 @@ function shown(run: PackRun, over: Parameters<typeof focus>[0] = {}, flags: stri
 const PATH = `/cases/${CASE_A}/issues`;
 const NO_WORDS = focusIssue({ id: "f2222222-2222-4222-8222-222222222222", number: 2, text_verbatim: "Whether a referral should have been made, and if so when.", page: 3, terms: [], topic_covered: false });
 
+const SAVED = "Saved. Your issues, ticked words and dates are confirmed.";
+
+/** A server that takes the days, the date of the event and the confirm, keeps them, and lists what it was sent. */
+function confirmable(): unknown[] {
+  const sent: unknown[] = [];
+  const now: Parameters<typeof nowFocus>[0] = { issues: [focusIssue({ status: "confirmed" })] };
+  server.use(
+    http.put("/v1/cases/:caseId/focus/period", async ({ request }) => {
+      const body = (await request.json()) as { start: string; end: string };
+      sent.push(body);
+      now.period = body;
+      return json(body);
+    }),
+    http.put("/v1/cases/:caseId/focus/index-date", async ({ request }) => {
+      const body = (await request.json()) as { index_date: string | null };
+      sent.push(body);
+      now.index_date = body.index_date;
+      return json(body);
+    }),
+    http.post("/v1/cases/:caseId/focus/confirm", () => {
+      sent.push("confirm");
+      nowFocus({ ...now, version: 1 });
+      return json({ version: 1, issues: 1, words: 2, changed: true, scoring_queued: true });
+    }),
+  );
+  return sent;
+}
+
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("shows each issue in the letter's own words with its words to look for, and passes axe", async () => {
     shown(run);
@@ -267,28 +295,17 @@ describe("the date of the event the case is about", () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 
-  test("saving sends the date, and clearing sends null", async () => {
+  test("Confirm saves the date, and clearing it saves no date", async () => {
     shown("launch");
-    const sent: unknown[] = [];
-    server.use(
-      http.put("/v1/cases/:caseId/focus/index-date", async ({ request }) => {
-        const body = (await request.json()) as { index_date: string | null };
-        sent.push(body);
-        nowFocus({ index_date: body.index_date, version: 1, pending_changes: true });
-        return HttpResponse.json(body);
-      }),
-    );
+    const sent = confirmable();
     const { user } = renderAt(PATH);
-    const field = await screen.findByLabelText("Date of the event the case is about");
-    const save = screen.getByRole("button", { name: "Save the date" });
-    expect(save).toBeDisabled();
-    await user.type(field, "2024-02-19");
-    await user.click(save);
-    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }]));
-    await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-19"));
+    await user.type(await screen.findByLabelText("Date of the event the case is about"), "2024-02-19");
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }, "confirm"]));
+    await screen.findByText(SAVED);
     await user.clear(screen.getByLabelText("Date of the event the case is about"));
-    await user.click(screen.getByRole("button", { name: "Save the date" }));
-    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }, { index_date: null }]));
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(sent).toEqual([{ index_date: "2024-02-19" }, "confirm", { index_date: null }, "confirm"]));
   });
 
   test("shows a different saved date after a reload, but never replaces what is being typed", async () => {
@@ -304,7 +321,6 @@ describe("the date of the event the case is about", () => {
     expect(field).toHaveValue("2024-02-19");
     await user.click(within(await screen.findByRole("article", { name: "Issue 1" })).getByRole("checkbox", { name: "anaemia" }));
     await waitFor(() => expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-03-01"));
-    expect(screen.getByRole("button", { name: "Save the date" })).toBeDisabled();
   });
 
   test("a reload that brings the same saved date leaves what is being typed alone", async () => {
@@ -324,15 +340,18 @@ describe("the date of the event the case is about", () => {
     expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2024-02-20");
   });
 
-  test("a date in the future shows a plain message and keeps what was typed", async () => {
+  test("a date in the future shows a plain message, keeps what was typed and confirms nothing", async () => {
     shown("launch");
+    const sent = confirmable();
     server.use(http.put("/v1/cases/:caseId/focus/index-date", () => apiError(422, "invalid")));
     const { user } = renderAt(PATH);
     const field = await screen.findByLabelText("Date of the event the case is about");
     await user.type(field, "2999-01-01");
-    await user.click(screen.getByRole("button", { name: "Save the date" }));
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
     expect(await screen.findByText("That date can't be used. It must be a day that has already happened.")).toBeInTheDocument();
     expect(screen.getByLabelText("Date of the event the case is about")).toHaveValue("2999-01-01");
+    expect(screen.getByLabelText("Date of the event the case is about")).toHaveFocus();
+    expect(sent).toEqual([]);
   });
 });
 
@@ -348,7 +367,7 @@ describe("the dates you will read in full (decision 0048)", () => {
   const SET = { start: "2024-01-01", end: "2024-06-30" };
   const NEEDED = /Before you confirm, please give the first and last day you will read in full/;
   const card = () => screen.findByRole("form", { name: "The dates you will read in full" });
-  const save = (form: HTMLElement) => within(form).getByRole("button", { name: "Save these dates" });
+  const confirm = () => screen.getByRole("button", { name: "Confirm issues" });
 
   test("shows the saved dates, says plainly what they mean, and passes axe", async () => {
     shown("launch", { period: SET });
@@ -361,31 +380,38 @@ describe("the dates you will read in full (decision 0048)", () => {
     expect(within(form).getByText("Every entry with no date")).toBeInTheDocument();
     expect(within(form).getByText("The kinds of record that are always read in full")).toBeInTheDocument();
     expect(within(form).getByText("Our searches put everything else in a suggested reading order. Nothing is hidden.")).toBeInTheDocument();
-    expect(save(form)).toBeDisabled();
     expect(form.textContent).not.toMatch(/relevan|score|%|period/i);
     expect(await axeViolations(container)).toEqual([]);
   });
 
-  test("saving sends both days, and the change waits for a confirm", async () => {
+  test("Confirm is the only button that saves: it sends the days and the date of the event, then confirms, and says so", async () => {
     shown("launch", { period: null });
-    const sent: unknown[] = [];
-    server.use(
-      http.put("/v1/cases/:caseId/focus/period", async ({ request }) => {
-        const body = (await request.json()) as typeof SET;
-        sent.push(body);
-        nowFocus({ period: body, version: 1, pending_changes: true });
-        return json(body);
-      }),
-    );
+    const sent = confirmable();
     const { user } = renderAt(PATH);
     const form = await card();
+    expect(screen.queryByRole("button", { name: /save/i })).not.toBeInTheDocument();
     await user.type(within(form).getByLabelText("First day"), "2024-02-01");
     await user.type(within(form).getByLabelText("Last day"), "2024-03-31");
-    await user.click(save(form));
-    await waitFor(() => expect(sent).toEqual([{ start: "2024-02-01", end: "2024-03-31" }]));
-    expect(await screen.findByText("You have changes that are not confirmed yet. Please confirm so they are used.")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Date of the event the case is about"), "2024-02-19");
+    await user.click(confirm());
+    await waitFor(() => expect(sent).toEqual([{ start: "2024-02-01", end: "2024-03-31" }, { index_date: "2024-02-19" }, "confirm"]));
+    expect(await screen.findByText(SAVED)).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Continue" })).toBeInTheDocument();
     expect(within(await card()).getByLabelText("First day")).toHaveValue("2024-02-01");
-    expect(save(await card())).toBeDisabled();
+  });
+
+  test("days changed after a confirm are called not confirmed, and are not said to be saved", async () => {
+    shown("launch", { period: SET, version: 1, issues: [focusIssue({ status: "confirmed" })] });
+    confirmable();
+    const { user } = renderAt(PATH);
+    const form = await card();
+    await user.click(confirm());
+    expect(await screen.findByText(SAVED)).toBeInTheDocument();
+    await user.clear(within(form).getByLabelText("Last day"));
+    await user.type(within(form).getByLabelText("Last day"), "2024-07-31");
+    expect(screen.getByText("You have changes that are not confirmed yet. Please confirm so they are used.")).toBeInTheDocument();
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
   });
 
   test("with only one day given it asks for both and sends nothing", async () => {
@@ -395,7 +421,7 @@ describe("the dates you will read in full (decision 0048)", () => {
     const { user } = renderAt(PATH);
     const form = await card();
     await user.type(within(form).getByLabelText("First day"), "2024-02-01");
-    await user.click(save(form));
+    await user.click(confirm());
     expect(await within(form).findByText("Please give both the first day and the last day.")).toBeInTheDocument();
     expect(sent).toBe(0);
   });
@@ -407,7 +433,7 @@ describe("the dates you will read in full (decision 0048)", () => {
     const form = await card();
     await user.type(within(form).getByLabelText("First day"), "2024-03-31");
     await user.type(within(form).getByLabelText("Last day"), "2024-02-01");
-    await user.click(save(form));
+    await user.click(confirm());
     expect(await within(form).findByRole("alert")).toHaveTextContent("Those dates can't be used. The last day can't be before the first day, and neither can be in the future.");
     expect(within(form).getByLabelText("First day")).toHaveValue("2024-03-31");
     expect(within(form).getByLabelText("Last day")).toHaveValue("2024-02-01");
@@ -421,19 +447,6 @@ describe("the dates you will read in full (decision 0048)", () => {
     await user.click(screen.getByRole("button", { name: "Confirm issues" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(NEEDED);
     expect(within(form).getByLabelText("First day")).toHaveFocus();
-  });
-
-  test("dates typed but not saved are never left behind by a confirm", async () => {
-    shown("launch", { period: SET });
-    let confirmed = 0;
-    server.use(http.post("/v1/cases/:caseId/focus/confirm", () => { confirmed += 1; return json({ version: 1, issues: 1, words: 2, changed: true, scoring_queued: true }); }));
-    const { user } = renderAt(PATH);
-    const form = await card();
-    await user.clear(within(form).getByLabelText("Last day"));
-    await user.type(within(form).getByLabelText("Last day"), "2024-07-31");
-    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
-    expect(await within(form).findByRole("alert")).toHaveTextContent("You changed these dates but have not saved them. Please save them, then confirm.");
-    expect(confirmed).toBe(0);
   });
 
   test("a case confirmed with only the date of the event is asked for the dates and is not called done", async () => {
