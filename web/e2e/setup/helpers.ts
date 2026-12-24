@@ -156,6 +156,7 @@ function table(): Table {
         period: null,
       },
     },
+    [`${c}/focus/core-count`]: { body: { total: 3, period: 2, undated: 1, kind: 0, source: 0, pages_not_listed: 0, all_found: true } },
     [`${c}/focus/confirm`]: { status: 422, body: { error: { code: "invalid", message: "" } } },
     [`${c}/questions`]: {
       body: {

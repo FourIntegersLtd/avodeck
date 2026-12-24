@@ -4,6 +4,7 @@ import packFixtures from "../../foundation/platform-client/pack-fixtures.json";
 import { api, type Schemas } from "../../foundation/platform-client";
 import { http, json, server, signedIn } from "../../test/api";
 import { CASE_A, me, PERSON_ID, PERSONAL_ORG } from "../../test/fixtures";
+import type { CoreCountOut } from "./CoreCount";
 
 export type PackRun = "launch" | "fixture";
 
@@ -95,6 +96,7 @@ export function inCase(run: PackRun, over: Partial<Schemas["Case"]> = {}) {
     http.get("/v1/cases/:caseId/process", () => json({ job: null })),
     http.get("/v1/me/stats/balance", () => json({ counts: { other_side: 14, instructing_side: 9 }, months: 12 })),
     http.get("/v1/cases/:caseId/focus-choice", () => json(focusChoice())),
+    http.get("/v1/cases/:caseId/focus/core-count", () => json(coreCount())),
   );
   // Everything off unless the test already said otherwise (a flags handler set before `inCase` stays).
   if (!server.listHandlers().some((h) => (h as { info?: { path?: unknown } }).info?.path === "/v1/feature-flags")) {
@@ -153,6 +155,11 @@ type Focus = Schemas["FocusOut"] & { fingerprint: string; unticked_for_you: numb
 /** The issues step as the server works it out: the two cards, the confirmed version and whether suggesting words is on. */
 export function focus(over: Partial<Focus> = {}): Focus {
   return { fingerprint: "a".repeat(64), unticked_for_you: 0, issues: [focusIssue()], version: null, reading: false, ai_terms_available: false, pending_changes: false, index_date: null, period: { start: "2024-01-01", end: "2024-06-30" }, ...over };
+}
+
+/** How many entries the dates asked about mean must be read in full, and whether every entry has been found. */
+export function coreCount(over: Partial<CoreCountOut> = {}): CoreCountOut {
+  return { total: 3, period: 2, undated: 1, kind: 0, source: 0, pages_not_listed: 0, all_found: true, ...over };
 }
 
 export function nowFocus(over: Partial<Focus>): void {
