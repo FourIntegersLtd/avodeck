@@ -49,17 +49,21 @@ async def test_the_sort_is_not_ready_until_the_ai_read_has_finished(
     assert await status(api_db, world) == "ready"
 
 
-async def test_a_read_job_that_died_is_a_failed_sort(
+async def test_a_read_job_that_died_never_fails_the_sort(
     api_db: Database,
     admin: psycopg.Connection,
     seed: Seed,
     world: dict[str, Any],  # noqa: F811
 ) -> None:
+    """The sort writes the AI read's run record before it queues the job, so a job that died is stated as a search that
+    failed. Only the sort's own job can fail the sort."""
     version = add_focus_version(admin, world["case"], 1, world["expert"], frozen("words", "ai_read"))
     score(admin, world, version)
     ran(admin, world, version, "words")
     read_job(admin, seed, world["case"], "running", "failed")
-    assert await status(api_db, world) == "failed"
+    assert await status(api_db, world) == "idle", "no run record: the sort is offered again"
+    ran(admin, world, version, "ai_read", "failed")
+    assert await status(api_db, world) == "ready"
 
 
 async def test_a_version_that_did_not_freeze_the_ai_read_does_not_wait_for_an_old_job(
