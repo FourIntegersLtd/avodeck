@@ -1,0 +1,107 @@
+"""Slice B, focused review (decision 0048): the order the records are to be read in, in one place.
+
+The lists the expert sees and "the next entry" are both cut from it, so they cannot disagree. It orders and names;
+it leaves nothing out: every entry is in exactly one group, and those with no score yet are a group of their own.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from typing import cast, get_args
+
+from psycopg import AsyncConnection
+
+from app.core.contracts.focus import (
+    CoreReason,
+    EntryRaise,
+    MatchedWords,
+    core_entries,
+    entry_bands,
+    entry_raises,
+    scoring_status,
+)
+from app.features.reader import repo
+from app.features.reader.focus_schemas import Pile, ScoringState
+
+PILES: tuple[Pile, ...] = get_args(Pile)  # in the order they are read
+
+
+@dataclass(frozen=True)
+class PlacedEntry:
+    entry_id: uuid.UUID
+    band: Pile
+    score: float = 0.0
+    matched: tuple[MatchedWords, ...] = ()
+    core_reason: CoreReason | None = None  # set: it is in the must-read core, whatever its group
+    raises: tuple[EntryRaise, ...] = ()
+
+    @property
+    def _place(self) -> tuple[int, float]:
+        """In a group: the core, then those a search raised, then the rest; in each, the highest score first."""
+        return (0 if self.core_reason else 1 if self.raises else 2, -self.score)
+
+
+@dataclass(frozen=True)
+class ReadingOrder:
+    """With a status other than `ready` or `partial` it holds no entry: the reader shows page order."""
+
+    status: ScoringState
+    version: int | None
+    counts: dict[str, int]
+    core: tuple[uuid.UUID, ...] = ()
+    entries: tuple[PlacedEntry, ...] = field(default=(), repr=False)  # in page order, those with no score last
+
+    def by_page(self) -> list[PlacedEntry]:
+        return list(self.entries)
+
+    def in_core(self) -> list[PlacedEntry]:
+        """The must-read core, in page order."""
+        return [e for e in self.entries if e.core_reason]
+
+    def in_pile(self, pile: Pile) -> list[PlacedEntry]:
+        """One group with its part of the core. A stable sort: page order where nothing else tells two apart."""
+        return sorted((e for e in self.entries if e.band == pile), key=lambda e: e._place)
+
+    def going_on_from(self, after: uuid.UUID | None) -> list[PlacedEntry]:
+        """Every entry once, from the one after `after`: the rest of its list, the other lists in order, then its own
+        list up to it, itself last. An entry of the core counts in the core only. From the start when there is no such
+        entry."""
+        lists = [self.in_core(), *([e for e in self.in_pile(p) if not e.core_reason] for p in PILES)]
+        for own in lists:
+            at = next((i for i, e in enumerate(own) if e.entry_id == after), None)
+            if at is not None:
+                others = [e for other in lists if other is not own for e in other]
+                return [*own[at + 1 :], *others, *own[: at + 1]]
+        return [e for one in lists for e in one]
+
+
+async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrder:
+    """The order of the case's current focus version, read through the focus contract as the person asking."""
+    status = await scoring_status(conn, case_id)
+    bands = await entry_bands(conn, case_id)
+    if status != "ready" or bands.focus_version_id is None:
+        return ReadingOrder(status=status, version=bands.version, counts={**bands.counts, "unsorted": 0})
+    waiting = await repo.unsorted_entries(conn, case_id, bands.focus_version_id)
+    must_read = {c.entry_id: c.reason for c in await core_entries(conn, case_id, bands.version)}
+    raised: dict[uuid.UUID, list[EntryRaise]] = {}
+    for found in await entry_raises(conn, case_id, bands.version):
+        raised.setdefault(found.entry_id, []).append(found)
+    entries = [
+        PlacedEntry(
+            r.entry_id,
+            cast(Pile, r.band),
+            r.score,
+            r.matched,
+            must_read.get(r.entry_id),
+            tuple(raised.get(r.entry_id, ())),
+        )
+        for r in bands.rows
+    ] + [PlacedEntry(e, "unsorted", raises=tuple(raised.get(e, ()))) for e in waiting]
+    return ReadingOrder(
+        status="partial" if waiting else "ready",  # those with no score yet are shown as their own group
+        version=bands.version,
+        counts={**bands.counts, "unsorted": len(waiting)},
+        core=tuple(must_read),
+        entries=tuple(entries),
+    )

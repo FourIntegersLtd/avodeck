@@ -1087,6 +1087,11 @@ async def _load_page(
     return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), failure)
 
 
+def _different_facts(kept: Sequence[Mapping[str, Any]]) -> int:
+    """How many facts an answer gives, one it lists again counted once, as they are stored."""
+    return len({repo.fact_key(str(f["kind"]), str(f["value"]), f["word_ids"], f.get("fields") or {}) for f in kept})
+
+
 def _entries_of(
     output: Mapping[str, Any] | None,
     ordered: list[tuple[str, str]],
@@ -1300,8 +1305,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 if again is not None:
                     again_result = extract.sort_facts(again, texts, struck)
                     again_entries, again_rejected = _entries_of(again, ordered, struck, pack, who.dates_of_birth, lines)
-                    more_facts = len(again_result.kept) > len(kept)
-                    wider = len(again_result.kept) >= len(kept) and coverage.entry_coverage(
+                    first_count, again_count = _different_facts(kept), _different_facts(again_result.kept)
+                    more_facts = again_count > first_count
+                    wider = again_count >= first_count and coverage.entry_coverage(
                         ordered=ordered, struck=struck, entries=again_entries
                     ) > coverage.entry_coverage(ordered=ordered, struck=struck, entries=entries or [])
                     if not again_result.refused and (more_facts or (thin_entries and wider)):
@@ -2025,7 +2031,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
             for a, b in ranges
             if a <= len(ordered)
         ]
-        split = False
+        sort_again = False  # an entry was split, or its date is another one now
         async with ctx.transaction() as conn:
             for fact in facts:
                 when, basis, extra = date_repair.resolve_dated(
@@ -2085,6 +2091,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
                         if await repo.set_entry_event_date(conn, row.entry_id, when, basis):
                             repaired += 1
+                            sort_again = True
                     continue
                 await repo.replace_entry(
                     conn,
@@ -2097,8 +2104,10 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     ],
                 )
                 repaired += 1
-                split = split or len(pieces) > 1
-            if split:  # the pieces have no pile yet, and what was found in words that moved is gone from the kept one
+                sort_again = sort_again or len(pieces) > 1 or dated[0][0] != row.event_date
+            # New pieces have no pile yet, and what was found in words that moved is gone from the kept one. An entry
+            # with another date, or none now, may have to be read in full.
+            if sort_again:
                 await focus_job.queue_scoring_with(conn, ctx.case_id)
         done += len(facts) + len(undated)
         if done == total or done % 50 == 0:

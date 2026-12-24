@@ -2,10 +2,10 @@
 
 `POST /cases/{id}/focus/confirm` records a numbered focus version from the issues that are not removed and the
 words that are ticked, then queues the scoring of the records against it (`score_focus`, owned by the pipeline
-slice; the queue is a no-op until that slice registers it). A suggested issue and a pack word the expert left
-ticked are confirmed with it; a word the model suggested is used only if the expert ticked it. Confirming the same
-thing again changes nothing. Only the named expert confirms (`question.confirm`, no step-up); a confirmed version
-is never edited, so a later change is a new version (state-machines.md).
+slice; the queue is a no-op until that slice registers it). A suggested issue is confirmed with it; a word
+the pack or the model suggested is used only if the expert ticked it: confirming ticks nothing (audit row FR-02).
+Confirming the same thing again changes nothing. Only the named expert confirms (`question.confirm`, no step-up); a
+confirmed version is never edited, so a later change is a new version (state-machines.md).
 """
 
 # ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
@@ -21,7 +21,7 @@ import psycopg
 import pytest
 
 from app.core.contracts.focus import SCORE_FOCUS, accepted_terms, current_focus_version
-from app.features.setup import focus
+from app.features.setup import routes_focus
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
     crypto,
@@ -62,7 +62,10 @@ def arrange(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> dict[str,
         "letter": letter,
         "own": own,
         "gone": gone,
-        "pack": add_focus_term(admin, case, letter, "fever", origin="pack", topic="sepsis"),
+        "pack": add_focus_term(admin, case, letter, "fever", origin="pack", topic="sepsis", status="accepted"),
+        "pack_waiting": add_focus_term(
+            admin, case, letter, "shivering", origin="pack", topic="sepsis", status="suggested"
+        ),
         "ai_ticked": add_focus_term(admin, case, letter, "bowel symptoms", origin="ai", status="accepted"),
         "ai_unticked": add_focus_term(admin, case, letter, "colonoscopy", origin="ai", status="suggested"),
         "expert": add_focus_term(admin, case, own, "review letter", origin="expert"),
@@ -89,6 +92,7 @@ async def test_confirming_records_a_version_of_the_issues_and_ticked_words(
         admin.execute("select id, status from app.focus_terms where case_id = %s", (world["case"],)).fetchall()
     )
     assert terms[rows["pack"]] == "accepted" and terms[rows["ai_ticked"]] == "accepted"
+    assert terms[rows["pack_waiting"]] == "suggested"  # nobody ticked it, so confirming does not
     assert terms[rows["ai_unticked"]] == "suggested" and terms[rows["unticked_pack"]] == "removed"
     version = admin.execute(
         "select version, snapshot, confirmed_by from app.focus_versions where case_id = %s", (world["case"],)
@@ -205,13 +209,13 @@ async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(
     error when the first wins. It is told nothing changed."""
     give_period(admin, world)
     add_focus_issue(admin, world["case"], origin="expert", text="Whether the follow-up was arranged")
-    real = focus.add_pack_terms
+    real = routes_focus._snapshot
 
-    async def slow(*args: Any, **kwargs: Any) -> int:
+    async def slow(*args: Any, **kwargs: Any) -> dict[str, Any]:
         await asyncio.sleep(0.2)  # every request is past its first read before any of them records its version
         return await real(*args, **kwargs)
 
-    monkeypatch.setattr(focus, "add_pack_terms", slow)
+    monkeypatch.setattr(routes_focus, "_snapshot", slow)
     client = await client_for(world["expert"])
     done = await asyncio.gather(*(client.post(url(world, "focus/confirm")) for _ in range(4)))
     assert [d.status_code for d in done] == [200, 200, 200, 200]

@@ -10,6 +10,7 @@ page numbers and word ids, never page text (rule 6). Added to the reader router.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from typing import Annotated, Any
 
 from fastapi import Depends, Query, Request
@@ -24,10 +25,10 @@ from app.core.contracts.focus import (
     core_entries,
     current_focus_version,
     entry_bands,
-    entry_raises,
     require_focus_on,
     route_runs,
     scoring_status,
+    unticked_for_you_count,
     version_settings,
 )
 from app.core.contracts.pipeline import EntryPointMissing
@@ -45,6 +46,7 @@ from app.features.reader.focus_schemas import (
     FocusSpotCheckOut,
     FocusTermOut,
     MatchedOut,
+    NextEntryOut,
     Pile,
     PileEntry,
     PileList,
@@ -53,6 +55,7 @@ from app.features.reader.focus_schemas import (
     SpotAnswerOut,
     SpotEntry,
 )
+from app.features.reader.reading_order import PlacedEntry, ReadingOrder, reading_order
 from app.features.reader.router import router
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -81,76 +84,94 @@ async def list_piles(
     cursor: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> PileList:
-    """One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.
+    """One pile in the order it is to be read or, with `core`, the must-read core whatever the pile, in page order with
+    how much of it is read (`reading_order`).
     With `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks."""
-    status: str = await scoring_status(conn, case_id)
-    bands = await entry_bands(conn, case_id)
+    order = await reading_order(conn, case_id)
     terms = [FocusTermOut(id=t.id, term=t.term) for t in await accepted_terms(conn, case_id)]
-    waiting: list[uuid.UUID] = []
-    if status == "ready" and bands.focus_version_id is not None:
-        waiting = await repo.unsorted_entries(conn, case_id, bands.focus_version_id)
-        if waiting:
-            status = "partial"  # some entries have no score yet: they are shown as their own group, never in no pile
-    ready = status in ("ready", "partial")  # until the sorting is ready the reader shows page order
-    must_read = {c.entry_id: c.reason for c in await core_entries(conn, case_id, bands.version)} if ready else {}
-    scored = [r for r in bands.rows if pile is None or r.band == pile] if ready else []
-    if core:
-        scored = [r for r in scored if r.entry_id in must_read]
-    elif pile is not None:
-        scored.sort(key=lambda r: -r.score)  # stable: page order inside a score
-    listed: list[tuple[uuid.UUID, str, tuple[Any, ...]]] = [(r.entry_id, r.band, r.matched) for r in scored]
-    if ready and not core and pile in (None, "unsorted"):
-        listed += [(waits, "unsorted", ()) for waits in waiting]
+    listed = order.in_core() if core else order.in_pile(pile) if pile else order.by_page()
+    if core and pile:
+        listed = [e for e in listed if e.band == pile]
     if entry_id is not None:
-        listed = [row for row in listed if row[0] == entry_id]
+        listed = [e for e in listed if e.entry_id == entry_id]
     shown = listed[cursor : cursor + limit]
     more = cursor + limit < len(listed)
-    meta = await _entry_rows(conn, case_id, scope.person_id, [shown_id for shown_id, _, _ in shown])
-    page_nos = await _page_numbers(conn, case_id, {m.page_id for _, _, matched in shown for m in matched})
-    raised: dict[uuid.UUID, list[EntryRaise]] = {}
-    for found in await entry_raises(conn, case_id, bands.version) if shown else []:
-        raised.setdefault(found.entry_id, []).append(found)
-    pack = await _case_pack(request, conn, case_id) if raised else None
-    entries = [
+    entries = await _pile_entries(request, conn, case_id, scope.person_id, order, shown)
+    about_core: dict[str, int] = {}
+    if core:
+        all_core = await _entry_rows(conn, case_id, scope.person_id, list(order.core))
+        about_core = {"core_total": len(order.core), "core_read": sum(1 for e in all_core.values() if e["read"])}
+    unticked = await unticked_for_you_count(conn, case_id)
+    return PileList(
+        status=order.status,
+        focus_version=order.version,
+        counts=order.counts,
+        terms=terms,
+        entries=entries,
+        next_cursor=cursor + limit if more else None,
+        **({"unticked_for_you": unticked} if unticked else {}),
+        **about_core,
+    )
+
+
+@router.get("/entries/next", response_model=NextEntryOut)
+async def next_entry(
+    request: Request,
+    case_id: uuid.UUID,
+    access: View,
+    _on: On,
+    conn: DbConn,
+    scope: CurrentScope,
+    after: uuid.UUID | None = None,
+) -> NextEntryOut:
+    """The first entry the person asking has not read, going on from `after` in the order the lists are sent in."""
+    order = await reading_order(conn, case_id)
+    ahead = order.going_on_from(after)
+    rows = await _entry_rows(conn, case_id, scope.person_id, [e.entry_id for e in ahead])
+    unread = next((e for e in ahead if e.entry_id in rows and not rows[e.entry_id]["read"]), None)
+    found = await _pile_entries(request, conn, case_id, scope.person_id, order, [unread]) if unread else []
+    return NextEntryOut(status=order.status, entry=found[0] if found else None)
+
+
+async def _pile_entries(
+    request: Request,
+    conn: DbConn,
+    case_id: uuid.UUID,
+    person_id: uuid.UUID,
+    order: ReadingOrder,
+    shown: list[PlacedEntry],
+) -> list[PileEntry]:
+    """The entries as they are sent: reasons and word ids only for those the person asking has read (rule 3)."""
+    meta = await _entry_rows(conn, case_id, person_id, [e.entry_id for e in shown])
+    page_nos = await _page_numbers(conn, case_id, {m.page_id for e in shown for m in e.matched})
+    pack = await _case_pack(request, conn, case_id) if any(e.raises for e in shown) else None
+    return [
         PileEntry(
-            id=shown_id,
-            kind=meta[shown_id]["kind"],
-            event_date=meta[shown_id]["event_date"],
-            band=band,  # type: ignore[arg-type]
-            first_page=meta[shown_id]["page"],
-            last_page=meta[shown_id]["page"],
-            read=meta[shown_id]["read"],
+            id=e.entry_id,
+            kind=row["kind"],
+            event_date=row["event_date"],
+            band=e.band,
+            first_page=row["page"],
+            last_page=row["page"],
+            read=row["read"],
             matched=[
                 MatchedOut(
                     term_id=m.term_id,
                     page_no=page_nos[m.page_id],
-                    word_ids=list(m.word_ids) if meta[shown_id]["read"] else [],
+                    word_ids=list(m.word_ids) if row["read"] else [],
                 )
-                for m in matched
+                for m in e.matched
                 if m.page_id in page_nos
             ],
-            core=shown_id in must_read,
-            core_reason=must_read.get(shown_id),
-            routes=list(dict.fromkeys(r.route for r in raised.get(shown_id, []))),
-            locked=not meta[shown_id]["read"],
-            raises=_reasons(raised.get(shown_id, []), pack, read=meta[shown_id]["read"]),
+            core=e.core_reason is not None,
+            core_reason=e.core_reason,
+            routes=list(dict.fromkeys(r.route for r in e.raises)),
+            locked=not row["read"],
+            raises=_reasons(e.raises, pack, read=row["read"]),
         )
-        for shown_id, band, matched in shown
-        if shown_id in meta
+        for e in shown
+        if (row := meta.get(e.entry_id)) is not None
     ]
-    about_core: dict[str, int] = {}
-    if core:
-        all_core = await _entry_rows(conn, case_id, scope.person_id, list(must_read))
-        about_core = {"core_total": len(must_read), "core_read": sum(1 for e in all_core.values() if e["read"])}
-    return PileList(
-        status=status,  # type: ignore[arg-type]
-        focus_version=bands.version,
-        counts={**bands.counts, "unsorted": len(waiting)},
-        terms=terms,
-        entries=entries,
-        next_cursor=cursor + limit if more else None,
-        **about_core,
-    )
 
 
 @router.get("/focus/searches", response_model=FocusSearchesOut)
@@ -194,7 +215,7 @@ async def _case_pack(request: Request, conn: DbConn, case_id: uuid.UUID) -> Merg
         return None
 
 
-def _reasons(raised: list[EntryRaise], pack: MergedPack | None, *, read: bool) -> list[RaiseOut]:
+def _reasons(raised: Sequence[EntryRaise], pack: MergedPack | None, *, read: bool) -> list[RaiseOut]:
     """Why the searches raised the entry: nothing until the person asking has read its page (rule 3)."""
     if not read:
         return []

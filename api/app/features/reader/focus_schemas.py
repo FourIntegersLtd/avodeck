@@ -66,6 +66,17 @@ class PileList(BaseModel):
     # Sent only when the must-read core is asked for (`core=true`): about all of it, whatever part is shown.
     core_total: int = 0
     core_read: int = 0  # how many of them the person asking has read
+    # Words we had ticked for the expert and unticked: the order rests on them until the issues are confirmed again.
+    # Sent only when there are any.
+    unticked_for_you: int = 0
+
+
+class NextEntryOut(BaseModel):
+    """The entry to read next. With none, everything is read only when `status` is `ready` or `partial`; any other
+    status means there is no reading order at the moment."""
+
+    status: ScoringState
+    entry: PileEntry | None
 
 
 class FocusSearchOut(BaseModel):
@@ -115,7 +126,8 @@ class FocusSpotCheckOut(BaseModel):
     intended_size: int = 0
     drawn_size: int = 0
     answered_count: int = 0  # how many of the whole draw have an answer, whatever part of it is shown
-    waiting_words: list[str] = []  # the expert's own words added during the check and not applied yet
+    # The expert's own words added during the check and not applied yet; none are sent before there is a draw.
+    waiting_words: list[str] | None = None
     next_cursor: int | None = None
 
 

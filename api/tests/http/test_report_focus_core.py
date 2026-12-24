@@ -312,7 +312,7 @@ async def test_an_entry_the_sort_never_reached_has_to_be_read_like_a_must_read_o
     assert failures(run) == {KEY}
     assert (result(run, KEY)["checked"], result(run, KEY)["total"]) == (0, 1)
     assert result(run, KEY)["fix"] == {"screen": "S09", "item": "3"}
-    assert "Entries that were not sorted, so no search looked at them: 1. I read 0 of them." in " ".join(
+    assert "Entries that were not sorted, so no search looked at them: 1. I marked 0 of them as read." in " ".join(
         await scope_text(client_for, ready)
     )
     reads.rows.add((ready.case, ready.pages[2], 3, ready.expert))
@@ -466,6 +466,46 @@ async def test_a_must_read_entry_no_search_raised_is_not_missing_from_the_spot_c
     assert "smaller than intended" not in " ".join(await scope_text(client_for, ready))
 
 
+async def test_a_search_that_missed_an_entry_on_a_page_set_aside_says_so_in_the_report(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    version = confirm_focus(admin, ready.case, ready.expert, runs={})
+    score_none_pile(admin, ready.case, version, ready.pages[0], 2)
+    score_none_pile(admin, ready.case, version, ready.pages[2], 1)
+    admin.execute("update app.pages set quarantined = true where id = %s", (ready.pages[2],))
+    record_runs(admin, ready.case, version, {"words": "partial"}, considered=2, raised=1, not_covered=1)
+    await steps["build"]()
+    shown = " ".join(await scope_text(client_for, ready))
+    assert "The records hold 2 entries on the pages that were not set aside." in shown
+    assert (
+        "it looked at 2 entries and put forward 1, not counting pages already set aside then. It could not look at"
+        " 1 entry. This can include entries on" in shown
+    )
+
+
+async def test_a_page_set_aside_after_the_sort_does_not_make_the_numbers_of_a_search_untrue(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """Setting a page aside queues no sort, so the numbers stay those of the last one: the search looked at 2 entries,
+    and only 1 of them is on a page that is not set aside now. The report says when it was, never where."""
+    version = confirm_focus(admin, ready.case, ready.expert, runs={})
+    score_none_pile(admin, ready.case, version, ready.pages[0], 2)
+    score_none_pile(admin, ready.case, version, ready.pages[2], 1)
+    record_runs(admin, ready.case, version, {"words": "partial"}, considered=2, raised=1, not_covered=1)
+    admin.execute("update app.pages set quarantined = true where id = %s", (ready.pages[2],))
+    await steps["build"]()
+    shown = " ".join(await scope_text(client_for, ready))
+    assert "The records hold 2 entries on the pages that were not set aside." in shown
+    assert "ran in part. When the records were last sorted, it looked at 2 entries" in shown
+    assert "On the pages that were not set aside, it looked at" not in shown
+
+
 async def test_a_search_that_failed_is_stated_and_does_not_block_signing(
     client_for: ClientFor,
     admin: psycopg.Connection,
@@ -499,7 +539,7 @@ async def test_the_appendix_states_the_entries_and_an_earlier_versions_find(
     joined = "\n".join(text)
     assert "version 1" in joined and "I marked 1 as relevant and 1 as not relevant." in joined
     assert "2019: 1 opened, 0 not opened" in joined and "no date: 0 opened, 1 not opened" in joined
-    assert "I read 1 of them" in joined
+    assert "I marked 1 of them as read" in joined
 
 
 async def test_who_may_sign_and_the_recent_second_factor_are_unchanged(
@@ -573,7 +613,7 @@ async def test_entries_looked_at_that_are_no_longer_in_the_records_are_stated_an
     found = result(run, "spot_check_done")
     assert (found["checked"], found["total"], found["unit"]) == (live + gone, live + gone, "entry")
     assert (await scope_text(client_for, ready))[2] == (
-        f"I looked at {live + gone} entries from the records that did not match my issues. "
+        f"I looked at {live + gone} entries from the records the searches did not pick up. "
         f"I marked 0 as relevant and {live + gone} as not relevant. "
         f"No longer in the records: {gone} {'entry' if gone == 1 else 'entries'}."
     )

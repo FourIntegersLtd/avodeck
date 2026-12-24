@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -753,6 +754,22 @@ class NewFact:
     date_basis: str | None = None
 
 
+def fact_key(kind: str, value: str, word_ids: Iterable[str], fields: Mapping[str, Any]) -> tuple[Any, ...]:
+    """What makes two facts of one answer the same: kind, value, words and details (blank details do not count, nor do
+    case and spacing of the value)."""
+    details = {k: v for k, v in fields.items() if v not in (None, "")}
+    return kind, " ".join(value.split()).casefold(), frozenset(word_ids), json.dumps(details, sort_keys=True)
+
+
+def _each_once(facts: list[NewFact]) -> list[NewFact]:
+    """The facts without those an answer lists again: the same `fact_key` and date. The first stays. Any difference
+    makes another fact."""
+    seen: dict[tuple[Any, ...], NewFact] = {}
+    for f in facts:
+        seen.setdefault((fact_key(f.kind, f.value, f.word_ids, f.fields), f.event_date, f.date_basis), f)
+    return list(seen.values())
+
+
 @dataclass(frozen=True)
 class NewEntry:
     kind: str
@@ -883,7 +900,7 @@ async def store_extraction(
                     model_id,
                     prompt_version,
                 )
-                for f in facts
+                for f in _each_once(facts)
             ],
         )
     if source_type is not None:

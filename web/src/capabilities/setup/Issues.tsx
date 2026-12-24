@@ -12,11 +12,18 @@ import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Checkbox, LinkButton, LoadError, Loading, Notice, TextField, useBusy } from "../../foundation/ui";
+import { EventDate, ReadingDates, useEventDate, useReadingDates } from "./ReadingDates";
 import { TextArea, versionTag } from "./shared";
+import { useTicks } from "./useTicks";
 import { sw } from "./words";
 
 type Issue = Schemas["FocusIssueOut"];
 type Term = Schemas["IssueTermOut"];
+type Focus = Schemas["FocusOut"];
+
+/** Everything the expert attests to when they confirm, as one text: the issues with their wording and ticked words, and the dates. */
+const attested = (issues: Issue[], start: string, end: string, event: string) =>
+  JSON.stringify([issues.map((i) => [i.id, i.confirmed_text ?? i.text_verbatim, i.status === "removed", i.terms.map((w) => `${w.ticked} ${w.term}`).sort()]), start, end, event]);
 
 export function Issues() {
   const { caseId = "" } = useParams();
@@ -49,45 +56,70 @@ function IssuesLoaded({ caseId }: { caseId: string }) {
   return <IssuesView caseId={caseId} focus={found.data} reload={reload} />;
 }
 
-function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas["FocusOut"]; reload: () => void }) {
+function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; reload: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
+  const [stops, setStops] = useState(0); // how often Confirm stopped at something typed and not saved
   const confirming = useBusy();
-  const dates = useReadingDates(focus.period);
-  const live = focus.issues.filter((i) => i.status !== "removed");
+  const [saved, setSaved] = useState(false);
+  const dates = useReadingDates(caseId, focus.period);
+  const event = useEventDate(caseId, focus.index_date ?? "");
+  const typing = dates.unsaved || event.unsaved;
+  const ticks = useTicks(caseId, reload);
+  const issues = focus.issues.map((i) => ({ ...i, terms: i.terms.map(ticks.shown) }));
+  const live = issues.filter((i) => i.status !== "removed");
   const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
   // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
   // Without the dates to read in full a version confirmed earlier must be confirmed again (decision 0048).
-  const done = focus.version !== null && focus.period !== null && !focus.pending_changes && live.length > 0 && live.every((i) => i.status !== "suggested");
-  const unconfirmed = focus.version !== null && focus.pending_changes && live.length > 0;
+  const done = focus.version !== null && focus.period !== null && !focus.pending_changes && !typing && live.length > 0 && live.every((i) => i.status !== "suggested");
+  const unconfirmed = focus.version !== null && (focus.pending_changes || typing) && live.length > 0;
 
-  const stale = () => {
-    setNotice(sw("issues.changed"));
+  const unticked = focus.unticked_for_you;
+
+  const stale = (message = sw("issues.changed")) => {
+    setNotice(message);
     reload();
   };
+  // One button saves everything: the dates as typed, then the issues and ticked words. A date refused stops it there.
+  // It confirms only what was on the screen when it was pressed: anything else is shown first (audit row FR-02).
   const confirm = () =>
     confirming.run(async () => {
       setNotice(null);
-      if (dates.unsaved) return dates.ask(sw("issues.dates_unsaved"));
-      try {
-        await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { params: { path: { case_id: caseId } } }));
-        reload();
-      } catch (err) {
-        if (err instanceof ApiError && err.code === "stale") return stale();
-        if (err instanceof ApiError && err.status === 422 && !focus.period) return dates.ask(sw("issues.dates_needed"));
-        setNotice(errorMessage(err));
+      setSaved(false);
+      const draft = page.current?.querySelector<HTMLElement>("form[data-unsaved] :is(input, textarea)");
+      if (draft) {
+        setStops((n) => n + 1);
+        return draft.focus();
       }
+      if (!(await ticks.settled())) return; // the issue says why
+      if (!(await dates.save())) return;
+      if (!(await event.save())) return reload();
+      try {
+        const path = { params: { path: { case_id: caseId } } };
+        const now: Focus = await unwrap(api.GET("/v1/cases/{case_id}/focus", path));
+        const seen = attested(issues, dates.typed.start, dates.typed.end, event.typed);
+        if (seen !== attested(now.issues, now.period?.start ?? "", now.period?.end ?? "", now.index_date ?? "")) return stale(sw("issues.changed_check"));
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint } }));
+        setSaved(true);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "focus_changed") return stale(sw("issues.changed_check"));
+        if (err instanceof ApiError && err.code === "stale") return stale();
+        if (err instanceof ApiError && err.status === 422 && !dates.typed.start) dates.ask(sw("issues.dates_needed"), "start");
+        else setNotice(errorMessage(err));
+      }
+      reload();
     });
 
   return (
-    <div className="av-page av-page--wide av-stack">
+    <div ref={page} className="av-page av-page--wide av-stack">
       <div>
         <h1>{sw("issues.title")}</h1>
         <p className="av-muted">{sw("issues.intro")}</p>
       </div>
       {focus.reading && (
         <Notice>
-          <p>{sw("issues.reading")}</p>
+          <p>{sw(live.length > 0 ? "issues.reading_more" : "issues.reading")}</p>
         </Notice>
       )}
       {notice && (
@@ -100,9 +132,14 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
           <p>{sw("issues.none")}</p>
         </Notice>
       )}
-      {unconfirmed && (
+      {unticked > 0 && (
         <Notice tone="warning">
-          <p>{sw("issues.pending")}</p>
+          <p>{sw("issues.unticked_for_you", { count: unticked })}</p>
+        </Notice>
+      )}
+      {unconfirmed && unticked === 0 && (
+        <Notice tone="warning">
+          <p>{sw(focus.packs_updated && !typing ? "issues.packs_updated" : "issues.pending")}</p>
         </Notice>
       )}
       {done && (
@@ -110,17 +147,18 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
           <p>{sw("issues.confirmed_done")}</p>
         </Notice>
       )}
-      <ReadingDates caseId={caseId} dates={dates} fromEvent={!focus.period && !!focus.index_date} reload={reload} />
-      <EventDate caseId={caseId} saved={focus.index_date ?? ""} reload={reload} />
-      {focus.issues.map((issue) => (
-        <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} reload={reload} onStale={stale} />
+      <ReadingDates caseId={caseId} dates={dates} fromEvent={!focus.period && !!focus.index_date} busy={confirming.busy} />
+      <EventDate date={event} busy={confirming.busy} />
+      {issues.map((issue) => (
+        <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} onTick={ticks.tick} reload={reload} onStale={stale} stops={stops} />
       ))}
-      {adding && <AddIssue caseId={caseId} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); reload(); }} />}
+      {adding && <AddIssue caseId={caseId} stops={stops} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); reload(); }} />}
       <div className="av-row av-row--spread av-setup-footer">
         {!adding && <Button variant="secondary" onClick={() => setAdding(true)}>{sw("issues.add_issue")}</Button>}
         <span className="av-setup-count">
           {sw("issues.summary_issues", { count: live.length })} · {sw("issues.summary_words", { count: ticked })}
         </span>
+        <strong role="status" className="av-setup-confirmed">{saved && done && sw("issues.saved")}</strong>
         {done ? (
           <>
             <Button variant="secondary" busy={confirming.busy} onClick={confirm}>{sw("issues.confirm")}</Button>
@@ -134,106 +172,19 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Schemas[
   );
 }
 
-/** The two days as typed, beside the saved ones, with the message to show about them. */
-function useReadingDates(period: Schemas["FocusOut"]["period"]) {
-  const saved = { start: period?.start ?? "", end: period?.end ?? "" };
-  const [typed, setTyped] = useState(saved);
-  const [seen, setSeen] = useState(saved);
-  const [error, setError] = useState<string | null>(null);
-  const form = useRef<HTMLFormElement>(null);
-  const differs = (a: typeof saved, b: typeof saved) => a.start !== b.start || a.end !== b.end;
-  if (differs(saved, seen)) {
-    // a reload brought different saved dates: show them (a reload with the same dates leaves what is typed alone)
-    setSeen(saved);
-    setTyped(saved);
-  }
-  const ask = (message: string) => {
-    setError(message);
-    form.current?.querySelector("input")?.focus();
-  };
-  return { typed, setTyped, unsaved: differs(typed, saved), error, setError, ask, form };
-}
-
-/** The first and last day the expert reads in full (decision 0048). Only the server checks them. */
-function ReadingDates({ caseId, dates, fromEvent, reload }: { caseId: string; dates: ReturnType<typeof useReadingDates>; fromEvent: boolean; reload: () => void }) {
-  const { typed, setTyped, unsaved, error, setError, ask, form } = dates;
-  const saving = useBusy();
-  const save = () =>
-    saving.run(async () => {
-      if (!typed.start || !typed.end) return ask(sw("issues.dates_both"));
-      setError(null);
-      try {
-        await unwrap(api.PUT("/v1/cases/{case_id}/focus/period", { params: { path: { case_id: caseId } }, body: typed }));
-        reload();
-      } catch (err) {
-        ask(err instanceof ApiError && err.status === 422 ? sw("issues.dates_invalid") : errorMessage(err));
-      }
-    });
+/** Says that something typed is not saved yet, once Confirm has stopped at it. */
+function Unsaved({ dirty, stops }: { dirty: boolean; stops: number }) {
+  const [before] = useState(stops); // the box was opened after these
+  if (!dirty || stops === before) return null;
   return (
-    <form ref={form} noValidate aria-labelledby="setup-reading-dates" className="av-card av-stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <h2 id="setup-reading-dates">{sw("issues.dates_title")}</h2>
-      {fromEvent && (
-        <Notice tone="warning">
-          <p>{sw("issues.dates_from_event")}</p>
-        </Notice>
-      )}
-      <p>{sw("issues.dates_lead")}</p>
-      <ul>
-        <li>{sw("issues.dates_inside")}</li>
-        <li>{sw("issues.dates_undated")}</li>
-        <li>{sw("issues.dates_kinds")}</li>
-      </ul>
-      <p>{sw("issues.dates_rest")}</p>
-      {error && (
-        <Notice tone="error">
-          <p>{error}</p>
-        </Notice>
-      )}
-      <div className="av-setup-two">
-        <TextField label={sw("issues.dates_first")} name="period_start" type="date" value={typed.start} onChange={(e) => setTyped({ ...typed, start: e.currentTarget.value })} />
-        <TextField label={sw("issues.dates_last")} name="period_end" type="date" value={typed.end} onChange={(e) => setTyped({ ...typed, end: e.currentTarget.value })} />
-      </div>
-      <div>
-        <Button type="submit" variant="secondary" busy={saving.busy} disabled={!unsaved}>{sw("issues.dates_save")}</Button>
-      </div>
-    </form>
+    <Notice tone="warning">
+      <p>{sw("issues.unsaved_draft")}</p>
+    </Notice>
   );
 }
 
-/** One optional date: when given, the records from the days around it are always shown. Only the server checks it (not in the future). */
-function EventDate({ caseId, saved, reload }: { caseId: string; saved: string; reload: () => void }) {
-  const [value, setValue] = useState(saved);
-  const [seen, setSeen] = useState(saved);
-  if (saved !== seen) {
-    // a reload brought a different saved date: show it (a reload with the same date leaves what is typed alone)
-    setSeen(saved);
-    setValue(saved);
-  }
-  const [error, setError] = useState<string | null>(null);
-  const saving = useBusy();
-  const save = () =>
-    saving.run(async () => {
-      setError(null);
-      try {
-        await unwrap(api.PUT("/v1/cases/{case_id}/focus/index-date", { params: { path: { case_id: caseId } }, body: { index_date: value || null } }));
-        reload();
-      } catch (err) {
-        setError(err instanceof ApiError && err.status === 422 ? sw("issues.date_invalid") : errorMessage(err));
-      }
-    });
-  return (
-    <form className="av-card av-stack av-setup-eventdate" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <TextField label={sw("issues.date_label")} hint={sw("issues.date_hint")} error={error ?? undefined} name="index_date" type="date" value={value} onChange={(e) => setValue(e.currentTarget.value)} />
-      <div>
-        <Button type="submit" variant="secondary" busy={saving.busy} disabled={value === saved}>{sw("issues.date_save")}</Button>
-      </div>
-    </form>
-  );
-}
-
-function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: string; issue: Issue; suggestions: boolean; reload: () => void; onStale: () => void }) {
+function IssueCard({ caseId, issue, suggestions, onTick, reload, onStale, stops }: { caseId: string; issue: Issue; suggestions: boolean; onTick: (term: Term, ticked: boolean) => Promise<void>; reload: () => void; onStale: () => void; stops: number }) {
   const [editing, setEditing] = useState(false);
-  const [wording, setWording] = useState(issue.confirmed_text ?? issue.text_verbatim);
   const [addingWord, setAddingWord] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -243,26 +194,21 @@ function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: st
   const reworded = issue.confirmed_text && issue.confirmed_text !== issue.text_verbatim;
   const base = { params: { path: { case_id: caseId } } };
 
-  const attempt = (work: () => Promise<void>) =>
-    working.run(async () => {
-      setError(null);
-      setMessage(null);
-      try {
-        await work();
-      } catch (err) {
-        if (err instanceof ApiError && err.code === "stale") return onStale();
-        setError(errorMessage(err, { conflict: "setup.issues.word_exists" }));
-      }
-    });
+  const trying = async (work: () => Promise<void>) => {
+    setError(null);
+    setMessage(null);
+    try {
+      await work();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "stale") return onStale();
+      setError(errorMessage(err, { conflict: "setup.issues.word_exists" }));
+    }
+  };
+  const attempt = (work: () => Promise<void>) => working.run(() => trying(work));
   const change = (body: Schemas["IssueUpdate"]) =>
     attempt(async () => {
       await unwrap(api.PATCH("/v1/cases/{case_id}/focus/issues/{issue_id}", { params: { path: { case_id: caseId, issue_id: issue.id } }, body, headers: ifMatch(versionTag(issue.version)) }));
       setEditing(false);
-      reload();
-    });
-  const tick = (term: Term, ticked: boolean) =>
-    attempt(async () => {
-      await unwrap(api.PATCH("/v1/cases/{case_id}/focus/terms/{term_id}", { params: { path: { case_id: caseId, term_id: term.id } }, body: { ticked }, headers: ifMatch(versionTag(term.version)) }));
       reload();
     });
   const suggest = () =>
@@ -304,7 +250,7 @@ function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: st
               <div className="av-setup-chips">
                 {issue.terms.map((term) => (
                   <span key={term.id} className={`av-setup-word${term.ticked ? " av-setup-word--on" : ""}`}>
-                    <Checkbox label={term.term} checked={term.ticked} disabled={working.busy} onChange={(e) => void tick(term, e.target.checked)} />
+                    <Checkbox label={term.term} checked={term.ticked} onChange={(e) => void trying(() => onTick(term, e.target.checked))} />
                   </span>
                 ))}
               </div>
@@ -320,17 +266,11 @@ function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: st
               <p>{message}</p>
             </Notice>
           )}
-          {addingWord && <AddWord busy={working.busy} onAdd={addWord} onCancel={() => setAddingWord(false)} />}
+          {addingWord && <AddWord stops={stops} busy={working.busy} onAdd={addWord} onCancel={() => setAddingWord(false)} />}
         </div>
       )}
       {editing && (
-        <form className="av-stack" onSubmit={(e) => { e.preventDefault(); void change({ text: wording.trim() }); }}>
-          <TextArea label={sw("issues.your_wording")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
-          <div className="av-row">
-            <Button type="submit" variant="secondary" busy={working.busy} disabled={!wording.trim()}>{sw("issues.save_wording")}</Button>
-            <Button variant="quiet" onClick={() => setEditing(false)}>{t("setup.cancel")}</Button>
-          </div>
-        </form>
+        <EditWording current={issue.confirmed_text ?? issue.text_verbatim} stops={stops} busy={working.busy} onSave={(text) => change({ text })} onCancel={() => setEditing(false)} />
       )}
       {error && (
         <Notice tone="error">
@@ -344,7 +284,7 @@ function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: st
           <>
             {suggestions && !issue.topic_covered && <Button variant="secondary" busy={working.busy} onClick={suggest}>{sw("issues.suggest")}</Button>}
             {!addingWord && <Button variant="secondary" onClick={() => setAddingWord(true)}>{sw("issues.add_word")}</Button>}
-            {!editing && <Button variant="quiet" onClick={() => { setWording(issue.confirmed_text ?? issue.text_verbatim); setEditing(true); }}>{sw("issues.edit")}</Button>}
+            {!editing && <Button variant="quiet" onClick={() => setEditing(true)}>{sw("issues.edit")}</Button>}
             <Button variant="quiet" busy={working.busy} onClick={() => change({ remove: true })}>{sw("issues.remove")}</Button>
           </>
         )}
@@ -353,18 +293,34 @@ function IssueCard({ caseId, issue, suggestions, reload, onStale }: { caseId: st
   );
 }
 
-function AddWord({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (term: string) => void; onCancel: () => void }) {
+function EditWording({ current, stops, busy, onSave, onCancel }: { current: string; stops: number; busy: boolean; onSave: (text: string) => void; onCancel: () => void }) {
+  const [wording, setWording] = useState(current);
+  const dirty = wording.trim() !== current.trim();
+  return (
+    <form className="av-stack" data-unsaved={dirty || undefined} onSubmit={(e) => { e.preventDefault(); onSave(wording.trim()); }}>
+      <TextArea label={sw("issues.your_wording")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
+      <Unsaved dirty={dirty} stops={stops} />
+      <div className="av-row">
+        <Button type="submit" variant="secondary" busy={busy} disabled={!wording.trim()}>{sw("issues.save_wording")}</Button>
+        <Button variant="quiet" onClick={onCancel}>{t("setup.cancel")}</Button>
+      </div>
+    </form>
+  );
+}
+
+function AddWord({ stops, busy, onAdd, onCancel }: { stops: number; busy: boolean; onAdd: (term: string) => void; onCancel: () => void }) {
   const [term, setTerm] = useState("");
   return (
-    <form className="av-row av-setup-addword" onSubmit={(e) => { e.preventDefault(); onAdd(term.trim()); }}>
+    <form className="av-row av-setup-addword" data-unsaved={!!term.trim() || undefined} onSubmit={(e) => { e.preventDefault(); onAdd(term.trim()); }}>
       <TextField name="term" label={sw("issues.your_word")} value={term} onChange={(e) => setTerm(e.target.value)} />
+      <Unsaved dirty={!!term.trim()} stops={stops} />
       <Button type="submit" variant="secondary" busy={busy} disabled={!term.trim()}>{sw("issues.add_word_submit")}</Button>
       <Button variant="quiet" onClick={onCancel}>{t("setup.cancel")}</Button>
     </form>
   );
 }
 
-function AddIssue({ caseId, onClose, onAdded }: { caseId: string; onClose: () => void; onAdded: () => void }) {
+function AddIssue({ caseId, stops, onClose, onAdded }: { caseId: string; stops: number; onClose: () => void; onAdded: () => void }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const saving = useBusy();
@@ -379,8 +335,9 @@ function AddIssue({ caseId, onClose, onAdded }: { caseId: string; onClose: () =>
       }
     });
   return (
-    <form className="av-card av-stack av-setup-addissue" aria-label={sw("issues.add_issue")} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form className="av-card av-stack av-setup-addissue" data-unsaved={!!text.trim() || undefined} aria-label={sw("issues.add_issue")} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <TextArea label={sw("issues.issue_text")} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+      <Unsaved dirty={!!text.trim()} stops={stops} />
       {error && (
         <Notice tone="error">
           <p>{error}</p>

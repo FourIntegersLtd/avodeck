@@ -3,7 +3,7 @@
 // Every action sends the version it loaded (If-Match). The server decides; this screen shows.
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
@@ -19,7 +19,8 @@ import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./spli
 import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
-import { useFocusOn } from "../../foundation/lib/focus";
+import { useFocusChoice, useFocusOn } from "../../foundation/lib/focus";
+import { checkLink, checkPart, nextEntry, PAGE_ORDER } from "./entryLinks";
 import { MyNotes } from "./MyNotes";
 import { NoPages } from "./NoPages";
 import { AgainstDialog } from "./AgainstDialog";
@@ -33,7 +34,7 @@ import { loadSearch, loadTools, saveSearch, saveTools, type SearchResult, type T
 import { loadStripHidden, loadView, saveStripHidden, saveView, loadSaveKeys, setSaveKeys } from "./viewer";
 import { inPageOrder, TypedWordToggles, WordToggles, type PageWord } from "./WordPicker";
 import { foundWords, useOpenedEntry, Why } from "./Why";
-import { w } from "./words";
+import { w, type WordKey } from "./words";
 import { ChevronIcon, ClipIcon, EyeIcon, SidebarIcon, FindIcon, FullScreenIcon, SlidersIcon, TickIcon, TurnIcon, DotsIcon, TurnLeftIcon, UpsideDownIcon, UndoIcon, FitWidthIcon, WholePageIcon, TwoPagesIcon, ClearerCopyIcon, NotPatientIcon, KeyboardIcon } from "./icons";
 
 
@@ -74,7 +75,7 @@ export function Reader() {
   const [focusFind, setFocusFind] = useState(false);
   const [host] = useState(() => document.createElement("div"));
   const n = Number(pageNo);
-  if (!pageNo) return <FirstUnread caseId={caseId} />;
+  if (!pageNo) return <StartReading caseId={caseId} />;
   if (!Number.isInteger(n) || n <= 0) return <Navigate to={`/cases/${caseId}/read`} replace />;
   const find: Find = {
     found,
@@ -108,7 +109,19 @@ export function Reader() {
   );
 }
 
-/** `read` with no page: open the first page not yet read (else page 1). */
+/** `read` with no page: the reading order when focused review is on for the case, unless page order was asked for. */
+function StartReading({ caseId }: { caseId: string }) {
+  const state: unknown = useLocation().state;
+  const pages = typeof state === "object" && state !== null && "order" in state && state.order === PAGE_ORDER.order;
+  const choice = useFocusChoice(caseId);
+  if (!pages && !choice.error) {
+    if (!choice.data) return <Loading />;
+    if (choice.data.on) return <Navigate to={`/cases/${caseId}/read/piles`} replace />;
+  }
+  return <FirstUnread caseId={caseId} />;
+}
+
+/** In page order: open the first page not yet read (else page 1). */
 function FirstUnread({ caseId }: { caseId: string }) {
   const first = useResource(
     () => unwrap(api.GET("/v1/cases/{case_id}/pages", { params: { path: { case_id: caseId }, query: { filter: "unread", limit: 1 } } })),
@@ -161,8 +174,14 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const clipList = useClips(caseId);
   useEffect(() => forgetClipImages, [caseId]); // the pictures kept for this case are let go on leaving it
   const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
-  const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
-  const openedEntry = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
+  const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this page" reads that entry
+  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
+  const openedFrom: unknown = useLocation().state;
+  // Opened from the reading order, going forward means on in that order (or back to the check it came from), for the button
+  // and the keys alike. An entry that is gone once its page is read leaves an ordinary page.
+  const check = entryId ? checkPart(openedFrom) : null;
+  const inOrder = entryId !== null && (check !== null || openedEntry !== null || !entryLookedFor);
+  const [orderNote, setOrderNote] = useState<{ say: WordKey; ordered: boolean } | null>(null);
   const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : []);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
   const [pictureHere, setPictureHere] = useState(false);
@@ -298,6 +317,24 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       caseProgressChanged(caseId);
       await loadFacts();
       progress.reload();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Goes forward from an entry of the reading order: to the next one the server names, or back to the check. */
+  async function goOnInOrder() {
+    if (busy || !entryId) return;
+    if (check !== null) return navigate(checkLink(caseId, check));
+    setBusy(true);
+    setNotice(null);
+    setOrderNote(null);
+    try {
+      const next = await nextEntry(caseId, entryId);
+      if ("to" in next) navigate(next.to);
+      else setOrderNote(next);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -684,7 +721,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const nextPage = following.data ?? null;
   const go = (n: number) => n >= 1 && (n <= pageNo || n === nextPage) && navigate(`/cases/${caseId}/read/${n}`);
   const loading = !detail.error && (!detail.data || flags.data === undefined || (detail.data.read && facts === null));
-  const nextUnknown = following.data === undefined && !following.error;
+  const forwardWaits = inOrder ? busy : following.data === undefined && !following.error;
 
   /** Do what a key asks; false when the key has nothing to do here. */
   function runKey({ key, shift }: KeyPress): boolean {
@@ -701,7 +738,10 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     else if (key === "[") toggleStrip();
     else if (key === "f") setFull(!tools.full);
     else if (key === "escape" && tools.full) setFull(false);
-    else if (key === "j" || key === "arrowright") go(nextPage ?? 0);
+    else if (key === "j" || key === "arrowright") {
+      if (inOrder) void goOnInOrder();
+      else go(nextPage ?? 0);
+    }
     else if (key === "k" || key === "arrowleft") go(pageNo - 1);
     else if (key === "r") void markRead();
     else if ((key === "1" || key === "c") && target && allowed(target).correct) void act(target, "correct");
@@ -710,8 +750,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     else return false;
     return true;
   }
-  const latest = useRef({ runKey, loading, nextUnknown, more, closeMore, openKeys });
-  latest.current = { runKey, loading, nextUnknown, more, closeMore, openKeys };
+  const latest = useRef({ runKey, loading, forwardWaits, more, closeMore, openKeys });
+  latest.current = { runKey, loading, forwardWaits, more, closeMore, openKeys };
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -731,7 +771,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         return;
       }
       const press = { key: e.key.toLowerCase(), shift: e.shiftKey };
-      const waits = s.loading || (s.nextUnknown && (press.key === "j" || press.key === "arrowright")) || pending.current.length > 0;
+      const waits = s.loading || (s.forwardWaits && (press.key === "j" || press.key === "arrowright")) || pending.current.length > 0;
       if (waits && PAGE_KEYS.has(press.key)) pending.current.push(press);
       else if (!s.runKey(press)) return;
       e.preventDefault();
@@ -744,7 +784,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     if (loading || busy) return;
     while (pending.current.length > 0) {
       const next = pending.current[0]!;
-      if (nextUnknown && (next.key === "j" || next.key === "arrowright")) return;
+      if (forwardWaits && (next.key === "j" || next.key === "arrowright")) return;
       pending.current.shift();
       if (runKey(next)) return;
     }
@@ -895,6 +935,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     </Menu>
   );
 
+  const forward = w(check === null ? "read.keys.next_entry" : "read.keys.to_check");
   const shortcuts = keys && (
     <Dialog title={w("read.keys.heading")} onClose={() => setKeys(false)}>
       <Checkbox label={w("read.keys.switch")} checked={saveKeys} onChange={() => { setSaveKeys(!saveKeys); setKeysOn(!saveKeys); }} />
@@ -902,9 +943,9 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
         <p className="rd-hints">
           <span><kbd>C</kbd> {w("read.keys.correct")}</span>
           <span><kbd>N</kbd> {w("read.keys.not_right")}</span>
-          <span><kbd>→</kbd> {w("read.keys.next")}</span>
+          <span><kbd>→</kbd> {inOrder ? forward : w("read.keys.next")}</span>
         </p>
-        <p>{w("read.keys.more")}</p>
+        <p>{inOrder ? w("read.keys.more_entry", { forward }) : w("read.keys.more")}</p>
       </div>
       <Button variant="secondary" onClick={() => setKeys(false)}>{w("read.done")}</Button>
     </Dialog>
@@ -1124,6 +1165,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
 
         <aside className="rd-side" aria-label={w("read.found")}>
           {notice && <Notice tone="error">{notice}</Notice>}
+          {orderNote && !notice && (
+            <Notice>
+              {w(orderNote.say)}{" "}
+              {!orderNote.ordered && <Link to={`/cases/${caseId}/read`} state={PAGE_ORDER}>{w("piles.page_order")}</Link>}
+            </Notice>
+          )}
           {info && !notice && <Notice tone="success">{info}</Notice>}
           {/* The queue has moved on, so the check just made can be taken back from here. */}
           {checkedJustNow && (
@@ -1193,14 +1240,18 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             </>
           )}
         </div>
-        {read ? (
+        {read && inOrder ? (
+          <Button arrow={check === null} disabled={busy || (check === null && !openedEntry)} onClick={() => void goOnInOrder()}>
+            {w(check === null ? "piles.next_entry" : "piles.spot_back")}
+          </Button>
+        ) : read ? (
           <Button arrow disabled={nextPage === null} onClick={() => nextPage !== null && go(nextPage)}>
             {w("read.next")}
           </Button>
         ) : (
           <Button disabled={busy || (entryId !== null && !pictureHere)} onClick={() => void markRead()}>
             <TickIcon />
-            {w(entryId ? "piles.read" : "read.mark_read")}
+            {w("read.mark_read")}
           </Button>
         )}
       </footer>

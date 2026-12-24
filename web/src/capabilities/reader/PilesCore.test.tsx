@@ -92,7 +92,8 @@ describe.each([
     expect(links[0]).toHaveAttribute("aria-current", "page");
     expect(links[0]).toHaveAttribute("href", `${PATH}?pile=core`);
     expect(links.filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
-    expect(within(screen.getByRole("region", { name: "Read these in full" })).getAllByRole("article")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Must read in full" })).getAllByRole("article")).toHaveLength(2);
+    expect(screen.getByText(/The entries you must read in full are in the first group/)).toBeVisible(); // one name for them
     expect(await axeViolations(container)).toEqual([]);
   });
 });
@@ -234,7 +235,7 @@ describe("Why an entry is here, on its own page", () => {
       ),
     );
     const { user } = renderAt(AT);
-    const button = await screen.findByRole("button", { name: "I've read this" });
+    const button = await screen.findByRole("button", { name: "I've read this page" });
     await waitFor(() => expect(button).toBeEnabled());
     expect(asked).toEqual([]);
     expect(screen.queryByRole("list", { name: "Why this is here" })).toBeNull();
@@ -250,7 +251,7 @@ describe("Why an entry is here, on its own page", () => {
       forgetPages();
       const { api, asked } = openPage(() => [wrong]);
       const { user, unmount } = renderAt(AT);
-      const button = await screen.findByRole("button", { name: "I've read this" });
+      const button = await screen.findByRole("button", { name: "I've read this page" });
       await waitFor(() => expect(button).toBeEnabled());
       await user.click(button);
       await waitFor(() => expect(asked.length).toBeGreaterThan(0));

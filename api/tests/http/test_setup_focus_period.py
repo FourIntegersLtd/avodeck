@@ -5,8 +5,9 @@
 before it starts, reaches past today or is not two dates is refused with 422 and changes nothing. Like a word, it
 takes effect only in the next version: `POST /focus/confirm` freezes the period with the pack versions, the rule set
 and the routes, as `version_settings` reads them, and the focus says `pending_changes` while the saved period differs
-from the last version's. A pack that has since moved on is not a change the expert made. The date of the event stays as
-it was, beside the period. No date is ever logged or echoed back.
+from the last version's. A pack that has since moved on waits to be confirmed too, because it decides what is always
+read in full (FR-17): `packs_updated` says that is the only reason. Only a confirm makes the new version, never a look.
+The date of the event stays as it was, beside the period. No date is ever logged or echoed back.
 """
 
 # ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
@@ -243,7 +244,7 @@ async def test_a_changed_period_is_pending_until_confirmed_and_the_earlier_versi
     ]
 
 
-async def test_a_pack_that_has_moved_on_is_not_a_change_but_new_sorting_rules_are(
+async def test_a_pack_that_has_moved_on_waits_to_be_confirmed_and_only_a_confirm_makes_the_new_version(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
     arrange(admin, world)
@@ -253,13 +254,50 @@ async def test_a_pack_that_has_moved_on_is_not_a_change_but_new_sorting_rules_ar
     stored = snapshots(admin, world)[0]
     older_pack = {**stored, "pack_versions": {k: "earlier@0" for k in stored["pack_versions"]}}
     add_focus_version(admin, world["case"], 2, world["expert"], older_pack)
-    assert (await client.get(url(world, "focus"))).json()["pending_changes"] is False
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
-    assert snapshots(admin, world)[1] == older_pack  # what it froze stays
 
-    add_focus_version(admin, world["case"], 3, world["expert"], {**stored, "rule_set": FOCUS_RULE_SET - 1})
+    async def waiting() -> tuple[bool, bool]:
+        now = (await client.get(url(world, "focus"))).json()
+        return now["pending_changes"], now["packs_updated"]
+
+    assert await waiting() == (True, True)
+    assert len(snapshots(admin, world)) == 2  # looking makes no version
+    await client.put(url(world, PATH), json=LONGER)
+    assert await waiting() == (True, False)  # the expert's own change is the reason to give
+    await client.put(url(world, PATH), json=PERIOD)
+    admin.execute("delete from app.jobs where case_id = %s", (world["case"],))
+    done = (await client.post(url(world, "focus/confirm"))).json()
+    # the same issues, words and dates: the group to read in full is still worked out again, under today's packs
+    assert (done["version"], done["changed"], done["scoring_queued"]) == (3, True, True)
+    assert snapshots(admin, world)[1:] == [older_pack, stored]  # what the earlier one froze stays
+    assert await waiting() == (False, False)
+    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+
+
+async def test_a_version_from_before_pack_versions_were_kept_is_not_a_change_by_itself(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    await client.put(url(world, PATH), json=PERIOD)
+    await client.post(url(world, "focus/confirm"))
+    without = {**snapshots(admin, world)[0], "pack_versions": None}
+    add_focus_version(admin, world["case"], 2, world["expert"], without)
+    now = (await client.get(url(world, "focus"))).json()
+    assert (now["pending_changes"], now["packs_updated"]) == (False, False)
+    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+
+
+async def test_new_sorting_rules_are_pending_and_confirm_as_a_new_version(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    await client.put(url(world, PATH), json=PERIOD)
+    await client.post(url(world, "focus/confirm"))
+    older = {**snapshots(admin, world)[0], "rule_set": FOCUS_RULE_SET - 1}
+    add_focus_version(admin, world["case"], 2, world["expert"], older)
     assert (await client.get(url(world, "focus"))).json()["pending_changes"] is True
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 4
+    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 3
 
 
 async def test_a_case_confirmed_with_only_the_date_of_the_event_keeps_working(

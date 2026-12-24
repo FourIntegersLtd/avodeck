@@ -86,6 +86,8 @@ EXCUSED = {
     "7c0be75fa7db8449e475d564ff5bfe76b8569983": "feat/focus-union-routes: slices worked side by side on one branch, so this feat does not directly follow its own test commit (97fc65c8, whose tests were run red there and green here), history kept (no force push)",
     "a8e9706b6482250d1332333496b40cf2abde5467": "feat/focus-union-routes: a foundation change made for the reader slice, whose failing tests came first in its own commit 01928b3a; run red there; the sample-size test passes here and all of them pass only from the reader's own feat, d322d7f6, history kept (no force push)",
     "9d7382940c13ab04657a758f8acc7f15127386ab": "feat/focus-union-routes: a foundation change made for the pipeline slice, whose failing tests came first in its own commit e6ac629b; run red there and green here, history kept (no force push)",
+    "2d5fc16d9c0cead3ea09957ea080ecba6fd6e350": "feat/focus-union-routes: two foundation test commits (18bfea02, 6f552f77) were made before their two feats, so this feat follows the other's tests; its own tests from 18bfea02 pass here and 6f552f77's pass at 8622ec04, branch head tested as a whole (#400), history kept (no force push)",
+    "f4e7b889b8b9dca3b09f61fbff4b324b3f47eb9b": "feat/focus-union-routes: server feat (1403d317) and screen feat both follow one test commit (d04f60b4); branch head tested as a whole (#400), history kept (no force push)",
 }
 
 

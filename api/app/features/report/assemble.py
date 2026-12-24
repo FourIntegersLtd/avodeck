@@ -526,7 +526,7 @@ async def review_scope(
 ) -> list[Para] | None:
     """What the expert reviewed, in words: the records read in full, those read through an entry, those opened and
     not read and those not opened (page numbers only), the issues and words used, the spot check, the facts of the
-    sort (`scope_facts`: must-read entries, entries opened, searches, earlier checks) and what the AI did.
+    sort (`scope_facts`: entries to read in full, entries opened, searches, earlier checks) and what the AI did.
     None when the appendix does not apply. It holds the expert's own issue words, which they confirmed, and no record
     text."""
     version = await review_scope_active(conn, case_id)
@@ -609,9 +609,14 @@ async def review_scope(
     out.append(Para(await _spot_check_line(conn, case_id, language, gone)))
     out += [Para(line) for line in fact_lines(facts, pack)]
     out.append(Para(word(language, "scope_ai")))
-    # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept
-    if any(t.origin == "ai" for t in terms):
-        out.append(Para(word(language, "scope_ai_terms")))
+    # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept. It says where
+    # a word came from, not that the expert was shown it or ticked it, so neither does the report (FR-03).
+    origins = {t.origin for t in terms}
+    out += [
+        Para(word(language, key))
+        for origin, key in (("pack", "scope_pack_terms"), ("ai", "scope_ai_terms"))
+        if origin in origins
+    ]
     if opened_unread:
         out.append(Para(word(language, "scope_opened_not_read", pages=page_ranges(opened_unread))))
     if unopened:

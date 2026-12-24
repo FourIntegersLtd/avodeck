@@ -26,6 +26,7 @@ from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.focus import (
     PERIOD,
+    add_core,
     confirm_focus,
     draw_sample,
     person_flag,
@@ -74,7 +75,7 @@ SAMPLE_LIMIT = (
 )
 # What decision 0048 adds before the AI statement, for a case with no entries and no period and the fixture's runs
 FACTS = [
-    "No must-read period was set. No entry was on the list I had to read whatever the searches found.",
+    "No dates to read in full were set. No entry was on the list I had to read in full whatever the searches found.",
     "The records hold 0 entries on the pages that were not set aside. I opened 0 and did not open 0. An entry counts as"
     " opened when its page was opened.",
     "Search for the words above: ran. It looked at 9 entries and put forward 4.",
@@ -305,7 +306,7 @@ async def test_an_empty_not_matched_pile_counts_as_checked_and_the_appendix_says
 
     assert failed(run) == {} and run["passed"] is True
     text = await appendix(client_for, world)
-    assert text[2] == "There was nothing in the records that did not match my issues to sample."
+    assert text[2] == "No sample was checked, because there were no entries to choose one from."
     assert "I have not yet checked" not in " ".join(text)
 
 
@@ -327,8 +328,8 @@ async def test_the_appendix_says_the_whole_pile_when_every_entry_of_the_not_matc
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I looked at the whole pile of 2 entries that did not match my issues. "
-        "I marked 1 as relevant and 1 as not relevant."
+        "I looked at every entry there was to choose a sample from: 2 entries "
+        "the searches did not pick up. I marked 1 as relevant and 1 as not relevant."
     )
     assert "chosen at random" not in " ".join(text)
 
@@ -436,7 +437,7 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
         "I received 7 pages. I read 2 pages in full. I did not open 5 pages; their page numbers are listed at the end"
         " of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
-        "I looked at 3 entries chosen at random from the records that did not match my issues. "
+        "I looked at 3 entries chosen at random from the records the searches did not pick up. "
         "I marked 1 as relevant and 2 as not relevant. "
         "No longer in the records: 3 entries.",  # the drawn ids belong to no entry here
         SAMPLE_LIMIT,
@@ -447,6 +448,33 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
     sections = (await (await client_for(world.expert)).get(world.url("report"))).json()["sections"]
     scope = [s for s in sections if s["key"] == SCOPE]
     assert len(scope) == 1 and scope[0]["generated"] is True and scope[0]["written"] is False
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_what_i_reviewed_is_not_done_until_a_report_was_built_with_it(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    """FR-10: a draft built before the issues were confirmed holds no such appendix, so the section is still to do."""
+
+    async def done() -> bool:
+        body = (await (await client_for(world.expert)).get(world.url("report"))).json()
+        [scope] = [s for s in body["sections"] if s["key"] == SCOPE]
+        return bool(scope["generated"])
+
+    await ready(seed, admin, aconn, world, reads)
+    await build_now(client_for, worker_db, world)
+    confirm_focus(admin, world.case, world.expert)
+    assert await appendix(client_for, world) == []
+    assert await done() is False
+    await build_now(client_for, worker_db, world)
+    assert await appendix(client_for, world) != []
+    assert await done() is True
 
 
 @pytest.mark.usefixtures("flag_on")
@@ -466,7 +494,7 @@ async def test_the_appendix_claims_a_full_read_only_when_every_page_was_read_and
     assert await appendix(client_for, world) == [
         "I received 3 pages and read all of them in full.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
-        "I have not yet checked a sample of the records that did not match my issues.",
+        "I have not yet checked a sample of the records the searches did not pick up.",
         *FACTS,
         AI_STATEMENT,
     ]
@@ -733,11 +761,12 @@ async def test_the_appendix_tells_pages_read_in_full_from_pages_read_through_an_
     await build_now(client_for, worker_db, world)
 
     assert await appendix(client_for, world) == [
-        "I received 6 pages. I read 3 pages in full. I read 1 page through the entries that matched my issues, not page"
-        " by page. I opened 1 page but did not read it; its page number is listed at the end of this appendix. I did"
+        "I received 6 pages. I read 3 pages in full. I marked 1 page as read from an entry"
+        " on the page. I opened 1 page but did not read it; "
+        "its page number is listed at the end of this appendix. I did"
         " not open 1 page; its page number is listed at the end of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
-        "I have not yet checked a sample of the records that did not match my issues.",
+        "I have not yet checked a sample of the records the searches did not pick up.",
         *FACTS,
         AI_STATEMENT,
         "Pages opened but not read: 5",
@@ -763,8 +792,37 @@ async def test_pages_only_read_through_entries_never_make_the_appendix_claim_a_f
     await build_now(client_for, worker_db, world)
 
     head = (await appendix(client_for, world))[0]
-    assert head.startswith("I received 3 pages. I read 0 pages in full. I read 3 pages through the entries")
+    assert head.startswith("I received 3 pages. I read 0 pages in full. I marked 3 pages as read from an entry")
     assert "read all of them" not in head
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_pages_only_read_through_entries_are_called_marked_as_read_everywhere_in_the_report(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    for no, page in enumerate(world.pages, 1):
+        reads.rows.add((world.case, page, no, world.expert))
+        read_via_entry(admin, world.case, page, world.expert)
+        add_core(admin, world.case, version, page)
+    await build_now(client_for, worker_db, world)
+
+    said = await appendix(client_for, world)
+    assert said[0].startswith("I received 3 pages. I read 0 pages in full. I marked 3 pages as read from an entry")
+    core = next(line for line in said if "whatever the searches found" in line)
+    assert core.endswith("I marked 3 of them as read. An entry counts as read when its page was marked as read.")
+    listed = await (await client_for(world.expert)).get(world.url("report/paragraphs"))
+    method = [p["text"] for p in listed.json()["paragraphs"] if p["section"] == "methodology"]
+    assert "Pages marked as read: 3 / 3" in method
+    everything = "\n".join([*said, *method])
+    assert "I read 3" not in everything and "Pages read:" not in everything
 
 
 @pytest.mark.usefixtures("flag_on")
@@ -815,7 +873,7 @@ async def test_the_appendix_says_when_the_spot_check_was_smaller_than_intended_b
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I looked at 2 entries from the records that did not match my issues. "
+        "I looked at 2 entries from the records the searches did not pick up. "
         "I marked 1 as relevant and 1 as not relevant. "
         "This check was smaller than intended: it was meant to cover 5 entries, "
         "and the others are on pages that were set aside."
@@ -841,7 +899,7 @@ async def test_the_appendix_never_says_nothing_to_sample_when_the_whole_not_matc
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I could not check a sample of the records that did not match my issues. "
+        "I could not check a sample of the records the searches did not pick up. "
         "The check was meant to cover 3 entries, and all of them are on pages that were set aside."
     )
     assert "nothing in the records" not in " ".join(text)
@@ -865,7 +923,7 @@ async def test_a_sample_short_of_its_intended_size_for_any_other_reason_is_still
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I looked at 2 entries chosen at random from the records that did not match my issues. "
+        "I looked at 2 entries chosen at random from the records the searches did not pick up. "
         "I marked 0 as relevant and 2 as not relevant. "
         "This check was smaller than intended: it was meant to cover 3 entries."
     )
@@ -933,8 +991,8 @@ async def test_a_whole_pile_looked_at_before_one_of_its_pages_was_set_aside_is_n
 
     assert failed(run) == {}
     assert (await appendix(client_for, world))[2] == (
-        "I looked at the whole pile of 3 entries that did not match my issues. "
-        "I marked 0 as relevant and 3 as not relevant."
+        "I looked at every entry there was to choose a sample from: 3 entries "
+        "the searches did not pick up. I marked 0 as relevant and 3 as not relevant."
     )
 
 
@@ -960,7 +1018,7 @@ async def test_a_shrunk_draw_that_keeps_an_answered_entry_on_a_set_aside_page_st
 
     assert failed(run) == {}
     assert (await appendix(client_for, world))[2] == (
-        "I looked at 3 entries from the records that did not match my issues. "
+        "I looked at 3 entries from the records the searches did not pick up. "
         "I marked 1 as relevant and 2 as not relevant. "
         "This check was smaller than intended: it was meant to cover 4 entries, "
         "and the others are on pages that were set aside."

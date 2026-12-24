@@ -65,11 +65,10 @@ export function CaseLayout() {
   useEffect(() => onCaseProgressChanged((id) => id === caseId && recount.current()), [caseId]);
   // Time is kept on every screen a pack step holds; the server decides what counts and which step it is.
   useTimeHeartbeat(caseId, found.data && screenKey && stepFor(found.data.pack, screenKey) ? screenKey : null);
-  // The issues screen has something to show only when focused review is on; asked only where its tab would be.
-  const loadedPack = found.data?.pack;
-  const atStep = loadedPack ? stepFor(loadedPack, screenKey) : null;
-  const hasIssuesTab = loadedPack?.workflow_steps.some((s) => s.key === atStep && (s.screens as string[] | undefined)?.includes("issues"));
-  const issuesOn = useFocusOn(hasIssuesTab ? caseId : undefined);
+  // The issues and their dates are at hand from every step while focused review is on (FR-15); asked only when the
+  // case's pack has that screen.
+  const hasIssues = found.data?.pack.workflow_steps.some((s) => (s.screens as string[] | undefined)?.includes("issues"));
+  const issuesOn = useFocusOn(hasIssues ? caseId : undefined);
   const me = useContext(SessionContext)?.me;
   const person = me && (me.person.full_name || me.person.email);
   // While the case loads (or fails to) the bar still shows the logo and the avatar: it is the only bar.
@@ -108,6 +107,7 @@ export function CaseLayout() {
         screen={screenKey}
         served={item.ever_served}
         hidden={issuesOn || screenKey === "issues" ? [] : ["issues"]}
+        always={issuesOn ? ["issues"] : []}
         title={
           <h1 className="av-case-bar__title">
             {homePath ? (

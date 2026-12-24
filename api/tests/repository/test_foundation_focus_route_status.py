@@ -7,7 +7,7 @@ A version confirmed before routes were recorded (rule set 1) has none to wait fo
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 import pytest
@@ -18,6 +18,7 @@ from tests.repository.test_foundation_focus_status import score, sort_job, statu
 from tests.support.db import scope_for
 from tests.support.focus import add_focus_version
 from tests.support.seed import Seed
+from tests.support.set_aside import SET_ASIDE, SetAside, mark_page
 
 pytestmark = pytest.mark.anyio
 
@@ -129,3 +130,35 @@ async def test_an_entry_on_a_page_set_aside_is_not_in_the_core_or_the_raises(
     async with api_db.request(scope_for(world["expert"])) as conn:
         assert await focus.core_entries(conn, world["case"]) == []
         assert await focus.entry_raises(conn, world["case"]) == []
+
+
+@pytest.mark.parametrize("how", [*SET_ASIDE, "suggested copy"])
+async def test_only_a_page_a_person_set_aside_leaves_the_reading_order_and_the_core(
+    api_db: Database,
+    admin: psycopg.Connection,
+    seed: Seed,
+    world: dict[str, Any],  # noqa: F811
+    how: SetAside | Literal["suggested copy"],
+) -> None:
+    """A copy the computer only suggested must still be read: it stays in the core and in its group."""
+    version = add_focus_version(admin, world["case"], 1, world["expert"], frozen("words"))
+    entry = world["entries"][0]
+    score(admin, world, version)
+    admin.execute("update app.entry_focus_scores set core = true, core_reason = 'period' where entry_id = %s", (entry,))
+    admin.execute(
+        "insert into app.entry_focus_raises (entry_id, case_id, focus_version_id, route, term_id, word_ids)"
+        " values (%s, %s, %s, 'words', %s, '{w1}')",
+        (entry, world["case"], version, uuid.uuid4()),
+    )
+    page = admin.execute("select page_id from app.record_entries where id = %s", (entry,)).fetchone()
+    assert page is not None
+    mark_page(admin, page[0], how, seed.page(world["case"], seed.document(world["case"]), 99))
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        bands = await focus.entry_bands(conn, world["case"])
+        core = await focus.core_entries(conn, world["case"])
+        raises = await focus.entry_raises(conn, world["case"])
+    left: set[uuid.UUID] = {entry} if how == "suggested copy" else set()
+    assert {r.entry_id for r in bands.rows} == left
+    assert sum(bands.counts.values()) == len(left)
+    assert {c.entry_id for c in core} == left
+    assert {r.entry_id for r in raises} == left

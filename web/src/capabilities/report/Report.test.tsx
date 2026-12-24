@@ -230,7 +230,7 @@ describe("the preview", () => {
     const asked: string[] = [];
     server.use(http.get("/v1/cases/:caseId/report/preview/:page", ({ params }) => (asked.push(String(params.page)), new Response(new Blob(["x"], { type: "image/png" }), { headers: { "content-type": "image/png" } }))));
     const { user, unmount } = renderAt(url);
-    expect(await screen.findByText("1,231 of 1,231 pages read by you")).toBeInTheDocument();
+    expect(await screen.findByText("1,231 of 1,231 pages marked as read")).toBeInTheDocument();
     const img = await screen.findByRole("img", { name: "Page 1 of your report" });
     await waitFor(() => expect(img.getAttribute("src")).toMatch(/^blob:/));
     expect(asked).toEqual(["1"]);
@@ -280,7 +280,7 @@ test("keeps what the software did, page by page, behind a Read the wording discl
   const summary = await screen.findByText(M["report.report.wording"]!);
   const details = summary.closest("details");
   expect(details).not.toBeNull();
-  expect(await within(details as HTMLElement).findByText("1,231 of 1,231 pages read by you")).toBeInTheDocument();
+  expect(await within(details as HTMLElement).findByText("1,231 of 1,231 pages marked as read")).toBeInTheDocument();
 });
 
 test("shows how far through the opinion section you are, and only there", async () => {
@@ -330,6 +330,39 @@ describe("after the report is served (rule 8)", () => {
   });
 });
 
+describe("Read the wording (FR-10)", () => {
+  const open = async () => {
+    const { user } = renderAt(url);
+    await user.click(await screen.findByText(M["report.report.wording"]!));
+    return { user, card: within(screen.getByRole("region", { name: M["report.report.methodology"]! })) };
+  };
+
+  test("shows the words that go in the report", async () => {
+    const said = "The software picked out facts from the pages, each linked to the words on the page.";
+    serve("launch", { paragraphs: [{ para_no: 40, section: "methodology", text: said, question_id: null }] });
+    const { card } = await open();
+    expect(await card.findByText(said)).toBeVisible();
+    expect(card.getByText("1,231 of 1,231 pages marked as read")).toBeVisible();
+  });
+
+  test("the line above it does not say that every page was checked", () => {
+    expect(M["report.report.methodology_body"]).toBe("Added to your methodology appendix: how many pages you read, and what the software did.");
+  });
+
+  test("says when there is no wording yet", async () => {
+    serve("launch");
+    const { card } = await open();
+    expect(await card.findByText("The wording is written when your report is built.")).toBeVisible();
+  });
+
+  test("a wording that cannot be loaded says so and can be tried again", async () => {
+    serve("launch");
+    server.use(http.get("/v1/cases/:caseId/report/methodology", () => apiError(500, "server_error")));
+    const { card } = await open();
+    expect(await card.findByRole("button", { name: /try again/i })).toBeVisible();
+  });
+});
+
 /** Never a percentage, a score, a claim about how well the searches work, or the word the screens avoid (0048). */
 const CLAIMS = /%|per ?cent|\brecall|accura|sensitiv|reliab|probab|\bscor(e|ing)|relevant/i;
 
@@ -353,10 +386,30 @@ describe("the review-scope appendix (decision 0039)", () => {
     expect(screen.queryByRole("button", { name: new RegExp(`^(${M["report.report.section.write"]}|${M["report.report.section.edit"]}) `) })).toBeNull();
   });
 
+  test("a draft built without it is not done, and says to build again rather than that nothing was cited (FR-10)", async () => {
+    const base = reportOut("launch");
+    serve("launch", { report: reportOut("launch", { sections: [...base.sections, { ...scope, generated: false }] }) });
+    const { user } = renderAt(url);
+    const name = M["report.report.section.review_scope"]!;
+    const row = await screen.findByRole("listitem", { name });
+    expect(within(row).queryByText(M["report.report.section.done"]!)).toBeNull();
+    await user.click(within(row).getByRole("button", { name }));
+    expect(await screen.findByText("This part is not in your report yet. Choose “Build it again” to add it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Build it again" })).toBeInTheDocument();
+    expect(screen.queryByText("Nothing cited.")).toBeNull();
+  });
+
+  test("is named with the other appendices (FR-10)", async () => {
+    const base = reportOut("launch");
+    serve("launch", { report: reportOut("launch", { sections: [...base.sections, scope] }) });
+    renderAt(url);
+    expect((await screen.findByText(/^Appendices: /)).textContent).toMatch(/, What I reviewed$/);
+  });
+
   test("each fact is a line of its own, word for word as the server wrote it, with no claim about how well it worked", async () => {
     const marks = "I marked 3 as relevant and 97 as not relevant.";
     const lines = [
-      `I looked at 100 entries chosen at random from the records that did not match my issues. ${marks}`,
+      `I looked at 100 entries chosen at random from the records the searches did not pick up. ${marks}`,
       "Search for the words above: ran. It looked at 40 entries and put forward 12.",
       "Search for codes in the records: did not run. It could not look at 40 entries.",
       "Search for entries close in meaning to the issues above and to set questions: ran. It looked at 40 entries and put forward 5.",

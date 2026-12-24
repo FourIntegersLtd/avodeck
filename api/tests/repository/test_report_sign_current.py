@@ -23,6 +23,7 @@ from app.core.errors import ApiError
 from app.core.jobs import JobContext
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
+from app.features.report import routes_sign
 from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import final_check
 from app.features.report.routes_final_check import latest_final_check, run_final_check
@@ -248,3 +249,47 @@ async def test_the_court_number_and_the_conflicts_section_are_printed_and_checke
     ready.admin.execute("update app.cases set court_number = 'ZZ-45/7' where id = %s", (w.case,))
     assert await ready.refused() == "final_check_needed"
     assert (await ready.latest()).current is False
+
+
+# a thing to look at that turned up after the check was never decided ------------------------------------------
+
+
+def add_finding(case: Case) -> uuid.UUID:
+    """What a re-run of the "Things to look at" checks does: a new open finding that nobody has decided."""
+    row = case.admin.execute(
+        "insert into app.findings (case_id, check_key, rule, evidence_fact_ids, evidence_page_ids, pack_version)"
+        " select case_id, 'found_later', rule, evidence_fact_ids, evidence_page_ids, pack_version from app.findings"
+        " where case_id = %s limit 1 returning id",
+        (case.world.case,),
+    ).fetchone()
+    assert row is not None
+    return uuid.UUID(str(row[0]))
+
+
+async def test_a_finding_made_after_the_check_refuses_signing_and_is_not_current(ready: Case) -> None:
+    add_finding(ready)
+    assert await ready.refused() == "final_check_needed"
+    w = ready.world
+    for person in (w.expert, w.viewer):
+        run = await ready.latest(person)
+        assert run.current is False and run.ready is False, person
+    await ready.check()
+    assert [r.key for r in (await ready.latest()).failed] == ["findings_decided"]
+    assert (await ready.latest()).current is True, "the new check knows about it"
+
+
+async def test_a_finding_made_while_the_report_is_being_signed_is_not_sealed_over(
+    ready: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = routes_sign.frozen  # type: ignore[attr-defined]
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        add_finding(ready)  # committed by another session after the first look, before the seal
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(routes_sign, "frozen", slow)
+    assert await ready.refused() == "final_check_needed"
+    row = ready.admin.execute(
+        "select count(*) from app.report_versions where case_id = %s and status <> 'draft'", (ready.world.case,)
+    ).fetchone()
+    assert row == (0,)

@@ -222,6 +222,46 @@ async def test_an_entry_of_the_must_read_core_is_never_asked_about(
     assert (await run_numbers(h))["ai_read"] == ("ran", 1, 0, 0)
 
 
+async def copied_entry(rows: Dated) -> tuple[uuid.UUID, uuid.UUID]:
+    """An entry no search raises, on a page the expert confirmed as a copy of a page whose entry the words raise."""
+    _, kept_page = await rows.entry("zzword zz")
+    copied, page = await rows.entry("zz zzclear")
+    rows.admin.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (kept_page, page))
+    rows.admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, stage, duplicate_status)"
+        " select id, bundle_id, 'extract', 'confirmed' from app.pages where id = %s"
+        " on conflict (page_id) do update set duplicate_status = excluded.duplicate_status",
+        (page,),
+    )
+    return copied, page
+
+
+async def test_the_read_job_is_queued_when_the_only_entry_left_to_ask_about_is_on_a_page_set_aside(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    copied, _ = await copied_entry(Dated(admin, seed, h))
+    freeze(admin, h)
+    await run(h)
+    assert jobs_of(admin, h) == ["done"] and reader.asked() == [1]
+    assert reads(admin, h) == {copied: ("read", "clear")}, "it has its answer when the page comes back"
+    assert (await run_numbers(h))["ai_read"] == ("ran", 0, 0, 0)
+    await run(h)
+    assert jobs_of(admin, h) == ["done"], "nothing is left to ask about, so no second job"
+
+
+async def test_an_entry_with_no_answer_on_a_page_set_aside_keeps_the_search_from_saying_it_ran(
+    h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader
+) -> None:
+    rows = Dated(admin, seed, h)
+    _, page = await copied_entry(rows)
+    freeze(admin, h)
+    reader.script = [ModelUnavailable("zz")] * 10
+    await run(h)
+    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 1)
+    admin.execute("update app.page_analysis set duplicate_status = 'kept' where page_id = %s", (page,))
+    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 1), "no new sort is made, and it still says so"
+
+
 async def test_identifiers_never_reach_the_model_and_no_word_reaches_a_log(
     h: Any, admin: psycopg.Connection, seed: Seed, reader: Reader, caplog: pytest.LogCaptureFixture
 ) -> None:

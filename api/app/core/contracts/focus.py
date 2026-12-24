@@ -16,6 +16,9 @@ the reader and the report read what was confirmed through these functions:
 - `enabled_routes(conn, case_id)`: the searches a confirm freezes now, and `meaning_by_entry_on(conn, case_id)`: whether
   the meaning search is the one of each entry. Each new search has its own flag beneath `focus_filter`.
 - `focus_issues(conn, case_id, version=None)`: the issues the expert confirmed in a version, in number order.
+- `unticked_for_you_count(conn, case_id)`: how many words we unticked for the expert (migration 0384) that they have not
+  looked at since. Until they confirm, the records may still be sorted by those words. The report passes
+  `include_removed_issues=True`: the version in force holds an issue taken out until the next confirm.
 - `spot_check_intended(conn, case_id)`: how many entries that spot check is meant to cover (the sample size
   `SPOT_CHECK_SAMPLE_SIZE`, or the whole not-matched pile when smaller, pages set aside counted): more than the
   outcome's `drawn` when pages set aside left too few to draw.
@@ -32,6 +35,9 @@ the reader and the report read what was confirmed through these functions:
   (default: the current one), written by slice A's sort. `entry_raises` holds each place found, with the label of a
   mention that reads as absent, past or about the family: show neither the words nor the label of an entry before its
   page is recorded as read (rule 3). Empty for a version sorted before the records existed.
+- `core_reason(...)`: the one rule for why an entry is in the must-read core. `core_preview(conn, case_id, start, end)`:
+  how many entries it gives for a period not confirmed yet, by reason, and how many pages have to be read because
+  their entries could not be listed (`CorePreview`). It writes nothing.
 
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
@@ -57,7 +63,7 @@ None, False and []. The words are the case's own, so nothing here is logged.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal, Self, get_args
 
@@ -65,6 +71,8 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, StringConstraints, model_validator
 
 from app.core import packs
+from app.core.contracts.record_entries import entries_unread_pages
+from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import JobRegistry, registry
@@ -184,7 +192,8 @@ class AcceptedTerm(BaseModel):
     """One accepted term. `origin` is `pack`, `ai` or `expert` as stored on `focus_terms.origin`: the snapshot's own
     value, else (a version confirmed before the snapshot carried it) the term row's, else None. `topic_key` is None
     for the expert's own words; `abbreviations` and `fact_kinds` are the pack topic's (empty for the expert's own
-    words, and for a topic the pack no longer has)."""
+    words, and for a topic the pack no longer has). `chosen`: the expert `typed` the word or `ticked` it; None for a
+    version confirmed before that was recorded, which must not be read as either."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -195,6 +204,7 @@ class AcceptedTerm(BaseModel):
     abbreviations: tuple[str, ...] = ()
     fact_kinds: tuple[str, ...] = ()
     origin: str | None = None
+    chosen: Literal["typed", "ticked"] | None = None
 
 
 class FocusIssue(BaseModel):
@@ -494,6 +504,7 @@ async def accepted_terms(conn: AsyncConnection, case_id: uuid.UUID, version: int
                 term=item["term"],
                 topic_key=item.get("pack_topic_key"),
                 origin=item.get("origin") or stored.get(str(item["id"])),
+                chosen=item.get("chosen"),
                 abbreviations=tuple(topic.get("abbreviations", ())),
                 fact_kinds=tuple(topic.get("fact_kinds", ())),
             )
@@ -645,8 +656,9 @@ class EntryPile(BaseModel):
 
 
 class EntryBands(BaseModel):
-    """The piles of one focus version: a count for each band (zero when empty) and every scored entry in page order.
-    `version` is None when the case has no such version."""
+    """The piles of one focus version: a count for each band (zero when empty) and every scored entry in page order,
+    pages set aside left out (`set_aside.py`: a copy only suggested is still here). `version` is None when the
+    case has no such version."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -680,7 +692,9 @@ async def entry_bands(conn: AsyncConnection, case_id: uuid.UUID, version: int | 
     cur = await conn.execute(
         "select s.entry_id, s.band, s.score, s.matched from app.entry_focus_scores s"
         " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
-        " where s.case_id = %s and s.focus_version_id = %s and not p.quarantined order by p.bundle_page_no, e.first_n",
+        " where s.case_id = %s and s.focus_version_id = %s and "
+        + not_set_aside_sql("p")
+        + " order by p.bundle_page_no, e.first_n",
         (case_id, found.id),
     )
     rows: list[EntryPile] = []
@@ -719,11 +733,112 @@ async def core_entries(conn: AsyncConnection, case_id: uuid.UUID, version: int |
     cur = await conn.execute(
         "select s.entry_id, s.core_reason from app.entry_focus_scores s"
         " join app.record_entries e on e.id = s.entry_id join app.pages p on p.id = e.page_id"
-        " where s.case_id = %s and s.focus_version_id = %s and s.core and not p.quarantined"
-        " order by p.bundle_page_no, e.first_n",
+        " where s.case_id = %s and s.focus_version_id = %s and s.core and "
+        + not_set_aside_sql("p")
+        + " order by p.bundle_page_no, e.first_n",
         (case_id, await _version_id(conn, case_id, version)),
     )
     return [CoreEntry(entry_id=r[0], reason=r[1]) for r in await cur.fetchall()]
+
+
+async def unticked_for_you_count(
+    conn: AsyncConnection, case_id: uuid.UUID, *, include_removed_issues: bool = False
+) -> int:
+    """How many words of the issues in play Avodeck had ticked by itself, has unticked (migration 0384), and the expert
+    has not looked at since. 0 when the caller cannot see the case's content.
+
+    `include_removed_issues` also counts those on issues the expert has taken out. The report needs it: the version in
+    force still holds such an issue and its words until the next confirm, which clears the mark on all of them."""
+    cur = await conn.execute(
+        "select count(*) from app.focus_terms t join app.focus_issues i on i.id = t.issue_id"
+        " where t.case_id = %s and t.unticked_for_you and t.status = 'removed' and (%s or i.status <> 'removed')",
+        (case_id, include_removed_issues),
+    )
+    row = await cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+def core_reason(
+    event_date: date | None,
+    kind: str,
+    source_type: str | None,
+    period: FocusPeriod | None,
+    *,
+    always_kinds: Collection[str],
+    always_source_types: Collection[str],
+) -> CoreReason | None:
+    """Why the expert must read an entry whatever the searches find: the first reason that applies, or None.
+    `always_kinds` and `always_source_types` are what the case's pack always shows (`focus_always_show`)."""
+    if event_date is None:
+        return "undated"
+    if period is not None and period.start <= event_date <= period.end:
+        return "period"
+    if kind in always_kinds:
+        return "kind"
+    if source_type is not None and source_type in always_source_types:
+        return "source"
+    return None
+
+
+class CorePreview(BaseModel):
+    """How many entries would be in the must-read core. Each is counted once, under its first reason (`core_reason`),
+    so the four add up to `total`. `pages_not_listed` counts pages, not entries, and is not in `total`: pages whose
+    entries could not be listed have no entry to be in the core, and must be read too (decision 0048)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    total: NonNegativeInt = 0
+    period: NonNegativeInt = 0
+    undated: NonNegativeInt = 0
+    kind: NonNegativeInt = 0
+    source: NonNegativeInt = 0
+    pages_not_listed: NonNegativeInt = 0
+
+
+async def core_preview(conn: AsyncConnection, case_id: uuid.UUID, start: date, end: date) -> CorePreview | None:
+    """How much the expert would have to read in full with this period, pages set aside left out. Read only.
+
+    It promises the core that a sort run now would store for this period, under the case's packs as they are loaded
+    now. It does not promise what is stored later: entries still being found are not counted yet, a page tried again
+    may gain entries, the packs may change before the confirm, and a confirm that writes no new version sorts nothing
+    and keeps the core stored earlier. It counts what must be read, whether or not it has been read.
+
+    None when the caller may not see the case's records (`case.view_content`; seeing that the case exists is not
+    enough) or its packs are not loaded: that is not a count of nothing. ValueError when the period ends before it
+    starts."""
+    if start > end:
+        raise ValueError("the period ends before it starts")
+    cur = await conn.execute("select app.can_access_case(%s, 'case.view_content')", (case_id,))
+    allowed = await cur.fetchone()
+    if not (allowed and allowed[0]):
+        return None
+    pack = await _pack_for_case(conn, case_id)
+    if pack is None:
+        return None
+    always = pack.focus_always_show()
+    period = FocusPeriod(start=start, end=end, source="expert")
+    cur = await conn.execute(
+        "select e.event_date, e.kind, p.source_type, count(*)"
+        " from app.record_entries e join app.pages p on p.id = e.page_id"
+        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + not_set_aside_sql("p")
+        + " group by e.event_date, e.kind, p.source_type",
+        (case_id,),
+    )
+    counts: dict[CoreReason, int] = dict.fromkeys(get_args(CoreReason), 0)
+    for event_date, kind, source_type, entries in await cur.fetchall():
+        reason = core_reason(
+            event_date,
+            kind,
+            source_type,
+            period,
+            always_kinds=always["entry_kinds"],
+            always_source_types=always["source_types"],
+        )
+        if reason is not None:
+            counts[reason] += entries
+    not_listed = len(await entries_unread_pages(conn, case_id))
+    return CorePreview(total=sum(counts.values()), **counts, pages_not_listed=not_listed)
 
 
 async def entry_raises(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[EntryRaise]:
@@ -734,8 +849,9 @@ async def entry_raises(conn: AsyncConnection, case_id: uuid.UUID, version: int |
         " from app.entry_focus_raises r"
         " join app.record_entries e on e.id = r.entry_id join app.pages p on p.id = e.page_id"
         " left join app.ocr_words w on w.page_id = e.page_id and w.word_id = r.word_ids[1]"
-        " where r.case_id = %s and r.focus_version_id = %s and not p.quarantined"
-        " order by p.bundle_page_no, e.first_n, array_position(%s::text[], r.route), w.n, r.term_id, r.reason_key,"
+        " where r.case_id = %s and r.focus_version_id = %s and "
+        + not_set_aside_sql("p")
+        + " order by p.bundle_page_no, e.first_n, array_position(%s::text[], r.route), w.n, r.term_id, r.reason_key,"
         " r.id",
         (case_id, await _version_id(conn, case_id, version), list(ROUTES)),
     )

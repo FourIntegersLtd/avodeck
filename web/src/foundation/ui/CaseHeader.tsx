@@ -25,6 +25,8 @@ export interface CaseHeaderProps {
   served?: boolean;
   /** Screen keys with nothing to show for this case: no tab, and no step pill leads to them. */
   hidden?: string[];
+  /** Screen keys listed from every step, after the current step's own screens. */
+  always?: string[];
   /** Screen names the case's pack words itself (`vocabulary`), by screen key. */
   screenWords?: Record<string, string>;
   /** The signed-in person's name, for the initials. */
@@ -149,6 +151,7 @@ export function CaseHeader({
   actions,
   served,
   hidden = [],
+  always = [],
   screenWords,
 }: CaseHeaderProps) {
   // Inside the reader and on narrow windows the bar is one line: steps and tabs open from one button.
@@ -232,11 +235,13 @@ export function CaseHeader({
       </nav>
     );
   const notYet = served === false ? [...hidden, ...AFTER_SERVING_ONLY] : hidden;
-  const here = bar ? stepScreens(steps[currentIndex], caseId, notYet) : [];
+  const own = bar ? stepScreens(steps[currentIndex], caseId, notYet) : [];
+  const kept = bar && currentIndex >= 0 ? stepScreens({ screens: always }, caseId, own.map((x) => x.key)) : [];
+  const here = [...own, ...kept];
   const row =
-    here.length < 2 ? null : (
+    here.length < 2 && !here.some((x) => always.includes(x.key)) ? null : (
       <nav
-        aria-label={t("ui.case_header.screens")}
+        aria-label={t(kept.length > 0 ? "ui.case_header.screens_case" : "ui.case_header.screens")}
         className="av-case-bar__screens"
       >
         <ul>

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -62,4 +62,19 @@ test("on a wide window outside the reader the steps and tabs are always on the p
   expect(steps()).toBeInTheDocument();
   expect(tabs()).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Steps" })).toBeNull();
+});
+
+test("the Steps button also lists the screens kept at hand from every step, with a name for the row that is true", async () => {
+  windowIs(false);
+  for (const key of ["issues", "reader", "couldnt_read"]) registerScreen(key, ({ caseId }) => `/cases/${caseId}/${key}`);
+  renderUi(
+    <MemoryRouter>
+      <CaseHeader bar caseId="c1" steps={STEPS} current="read" screen="reader" title={<h1>Case A</h1>} always={["issues"]} />
+    </MemoryRouter>,
+  );
+  await userEvent.setup().click(screen.getByRole("button", { name: "Steps" }));
+  expect(tabs()).toBeNull();
+  const row = screen.getByRole("navigation", { name: "Screens for this case" });
+  const names = within(row).getAllByRole("link").map((a) => a.textContent);
+  expect(names).toEqual(["Reading", "Pages we couldn't read", "Issues and the dates you will read in full"]);
 });

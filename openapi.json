@@ -4437,6 +4437,57 @@
         "title": "Consultation",
         "type": "object"
       },
+      "CoreCountOut": {
+        "description": "What the contract counts, as it is, and whether the count can still grow.",
+        "properties": {
+          "all_found": {
+            "description": "Every entry has been found. While false the count may still go up.",
+            "title": "All Found",
+            "type": "boolean"
+          },
+          "kind": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Kind",
+            "type": "integer"
+          },
+          "pages_not_listed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pages Not Listed",
+            "type": "integer"
+          },
+          "period": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Period",
+            "type": "integer"
+          },
+          "source": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Source",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "undated": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Undated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all_found"
+        ],
+        "title": "CoreCountOut",
+        "type": "object"
+      },
       "CorrectedWordsIn": {
         "description": "What some of the cited words really say, when the computer misread them (decision 0018).",
         "properties": {
@@ -7163,6 +7214,22 @@
         "title": "FocusChoiceOut",
         "type": "object"
       },
+      "FocusConfirmIn": {
+        "additionalProperties": false,
+        "properties": {
+          "seen": {
+            "description": "The `fingerprint` of the `GET /focus` the expert was shown.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Seen",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seen"
+        ],
+        "title": "FocusConfirmIn",
+        "type": "object"
+      },
       "FocusConfirmedOut": {
         "properties": {
           "changed": {
@@ -7313,6 +7380,11 @@
             "title": "Ai Terms Available",
             "type": "boolean"
           },
+          "fingerprint": {
+            "description": "Stands for what this answer shows: the issues, their words with each tick, and the dates. Send it back as `seen` when confirming.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
           "index_date": {
             "anyOf": [
               {
@@ -7333,8 +7405,13 @@
             "title": "Issues",
             "type": "array"
           },
+          "packs_updated": {
+            "description": "Changes are pending only because the packs have moved on since the newest confirmed version: the expert changed nothing, but the records are still sorted by the earlier lists.",
+            "title": "Packs Updated",
+            "type": "boolean"
+          },
           "pending_changes": {
-            "description": "What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, and only a confirm puts them in force.",
+            "description": "What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, or the packs moved on, and only a confirm puts them in force.",
             "title": "Pending Changes",
             "type": "boolean"
           },
@@ -7353,6 +7430,11 @@
             "description": "A letter is still being read, so issues may still appear.",
             "title": "Reading",
             "type": "boolean"
+          },
+          "unticked_for_you": {
+            "description": "Words of the issues in play that Avodeck itself had ticked and has unticked (migration 0384), and that are still unticked. Back to 0 once the expert confirms what they see; until then the records may still be sorted by them.",
+            "title": "Unticked For You",
+            "type": "integer"
           },
           "version": {
             "anyOf": [
@@ -7374,7 +7456,10 @@
           "version",
           "reading",
           "ai_terms_available",
-          "pending_changes"
+          "pending_changes",
+          "packs_updated",
+          "fingerprint",
+          "unticked_for_you"
         ],
         "title": "FocusOut",
         "type": "object"
@@ -7558,12 +7643,18 @@
             "type": "integer"
           },
           "waiting_words": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Waiting Words",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Words"
           }
         },
         "required": [
@@ -9067,7 +9158,7 @@
             "type": "string"
           },
           "ticked": {
-            "description": "Whether the word will be used: accepted, or a pack word not yet unticked.",
+            "description": "Whether the word will be used: the expert typed it or ticked it.",
             "title": "Ticked",
             "type": "boolean"
           },
@@ -12032,6 +12123,39 @@
           "term"
         ],
         "title": "NewTerm",
+        "type": "object"
+      },
+      "NextEntryOut": {
+        "description": "The entry to read next. With none, everything is read only when `status` is `ready` or `partial`; any other\nstatus means there is no reading order at the moment.",
+        "properties": {
+          "entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PileEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "none",
+              "idle",
+              "scoring",
+              "failed",
+              "partial",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "entry"
+        ],
+        "title": "NextEntryOut",
         "type": "object"
       },
       "NoFacts": {
@@ -15334,6 +15458,11 @@
             },
             "title": "Terms",
             "type": "array"
+          },
+          "unticked_for_you": {
+            "default": 0,
+            "title": "Unticked For You",
+            "type": "integer"
           }
         },
         "required": [
@@ -20328,12 +20457,18 @@
             "type": "integer"
           },
           "waiting_words": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Waiting Words",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Words"
           }
         },
         "required": [
@@ -28614,7 +28749,7 @@
     },
     "/v1/cases/{case_id}/entries": {
       "get": {
-        "description": "One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.\nWith `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks.",
+        "description": "One pile in the order it is to be read or, with `core`, the must-read core whatever the pile, in page order with\nhow much of it is read (`reading_order`).\nWith `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks.",
         "operationId": "list_piles_v1_cases__case_id__entries_get",
         "parameters": [
           {
@@ -28735,6 +28870,77 @@
           }
         },
         "summary": "List Piles",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/entries/next": {
+      "get": {
+        "description": "The first entry the person asking has not read, going on from `after` in the order the lists are sent in.",
+        "operationId": "next_entry_v1_cases__case_id__entries_next_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextEntryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Next Entry",
         "tags": [
           "reader"
         ]
@@ -30975,7 +31181,7 @@
     },
     "/v1/cases/{case_id}/focus/confirm": {
       "post": {
-        "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.",
+        "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.\n`seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that. The\nbody may be left out only until every client sends it.",
         "operationId": "confirm_focus_v1_cases__case_id__focus_confirm_post",
         "parameters": [
           {
@@ -30989,6 +31195,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FocusConfirmIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -31022,6 +31245,80 @@
           }
         },
         "summary": "Confirm Focus",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/core-count": {
+      "get": {
+        "description": "How many entries this period would mean reading in full, before it is confirmed (FR-17). Saves nothing.",
+        "operationId": "count_core_v1_cases__case_id__focus_core_count_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "End",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreCountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Count Core",
         "tags": [
           "setup"
         ]

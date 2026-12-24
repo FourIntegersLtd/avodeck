@@ -875,10 +875,31 @@ export interface paths {
         };
         /**
          * List Piles
-         * @description One pile or, with `core`, the must-read core whatever the pile, in page order with how much of it is read.
+         * @description One pile in the order it is to be read or, with `core`, the must-read core whatever the pile, in page order with
+         *     how much of it is read (`reading_order`).
          *     With `entry_id`, that entry alone (none when it is not in the list asked for), with the same reasons and locks.
          */
         get: operations["list_piles_v1_cases__case_id__entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/entries/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Next Entry
+         * @description The first entry the person asking has not read, going on from `after` in the order the lists are sent in.
+         */
+        get: operations["next_entry_v1_cases__case_id__entries_next_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1417,8 +1438,30 @@ export interface paths {
         /**
          * Confirm Focus
          * @description Record the issues and ticked words as the next focus version, unless they are what the last version holds.
+         *     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that. The
+         *     body may be left out only until every client sends it.
          */
         post: operations["confirm_focus_v1_cases__case_id__focus_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/core-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Core
+         * @description How many entries this period would mean reading in full, before it is confirmed (FR-17). Saves nothing.
+         */
+        get: operations["count_core_v1_cases__case_id__focus_core_count_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7471,6 +7514,47 @@ export interface components {
             visible: components["schemas"]["Entry"][];
         };
         /**
+         * CoreCountOut
+         * @description What the contract counts, as it is, and whether the count can still grow.
+         */
+        CoreCountOut: {
+            /**
+             * All Found
+             * @description Every entry has been found. While false the count may still go up.
+             */
+            all_found: boolean;
+            /**
+             * Kind
+             * @default 0
+             */
+            kind: number;
+            /**
+             * Pages Not Listed
+             * @default 0
+             */
+            pages_not_listed: number;
+            /**
+             * Period
+             * @default 0
+             */
+            period: number;
+            /**
+             * Source
+             * @default 0
+             */
+            source: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Undated
+             * @default 0
+             */
+            undated: number;
+        };
+        /**
          * CorrectedWordsIn
          * @description What some of the cited words really say, when the computer misread them (decision 0018).
          */
@@ -8522,6 +8606,14 @@ export interface components {
             /** Set By */
             set_by: string | null;
         };
+        /** FocusConfirmIn */
+        FocusConfirmIn: {
+            /**
+             * Seen
+             * @description The `fingerprint` of the `GET /focus` the expert was shown.
+             */
+            seen: string;
+        };
         /** FocusConfirmedOut */
         FocusConfirmedOut: {
             /**
@@ -8593,6 +8685,11 @@ export interface components {
              */
             ai_terms_available: boolean;
             /**
+             * Fingerprint
+             * @description Stands for what this answer shows: the issues, their words with each tick, and the dates. Send it back as `seen` when confirming.
+             */
+            fingerprint: string;
+            /**
              * Index Date
              * @description The date of the event the case is about, as the expert gave it (none if not); it takes effect with the next confirm.
              */
@@ -8600,8 +8697,13 @@ export interface components {
             /** Issues */
             issues: components["schemas"]["FocusIssueOut"][];
             /**
+             * Packs Updated
+             * @description Changes are pending only because the packs have moved on since the newest confirmed version: the expert changed nothing, but the records are still sorted by the earlier lists.
+             */
+            packs_updated: boolean;
+            /**
              * Pending Changes
-             * @description What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, and only a confirm puts them in force.
+             * @description What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, or the packs moved on, and only a confirm puts them in force.
              */
             pending_changes: boolean;
             /** @description The period the expert reads in full, as they set it (none if not); it takes effect with the next confirm. */
@@ -8611,6 +8713,11 @@ export interface components {
              * @description A letter is still being read, so issues may still appear.
              */
             reading: boolean;
+            /**
+             * Unticked For You
+             * @description Words of the issues in play that Avodeck itself had ticked and has unticked (migration 0384), and that are still unticked. Back to 0 once the expert confirms what they see; until then the records may still be sorted by them.
+             */
+            unticked_for_you: number;
             /**
              * Version
              * @description The newest confirmed focus version, or none.
@@ -8708,11 +8815,8 @@ export interface components {
             next_cursor?: number | null;
             /** Sample Size */
             sample_size: number;
-            /**
-             * Waiting Words
-             * @default []
-             */
-            waiting_words: string[];
+            /** Waiting Words */
+            waiting_words?: string[] | null;
         };
         /** FocusSuggestedOut */
         FocusSuggestedOut: {
@@ -9268,7 +9372,7 @@ export interface components {
             term: string;
             /**
              * Ticked
-             * @description Whether the word will be used: accepted, or a pack word not yet unticked.
+             * @description Whether the word will be used: the expert typed it or ticked it.
              */
             ticked: boolean;
             /**
@@ -10381,6 +10485,19 @@ export interface components {
         NewTerm: {
             /** Term */
             term: string;
+        };
+        /**
+         * NextEntryOut
+         * @description The entry to read next. With none, everything is read only when `status` is `ready` or `partial`; any other
+         *     status means there is no reading order at the moment.
+         */
+        NextEntryOut: {
+            entry: components["schemas"]["PileEntry"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "none" | "idle" | "scoring" | "failed" | "partial" | "ready";
         };
         /**
          * NoFacts
@@ -11590,6 +11707,11 @@ export interface components {
             status: "none" | "idle" | "scoring" | "failed" | "partial" | "ready";
             /** Terms */
             terms: components["schemas"]["FocusTermOut"][];
+            /**
+             * Unticked For You
+             * @default 0
+             */
+            unticked_for_you: number;
         };
         /** Pin */
         Pin: {
@@ -13409,11 +13531,8 @@ export interface components {
             offer_add_word: boolean;
             /** Sample Size */
             sample_size: number;
-            /**
-             * Waiting Words
-             * @default []
-             */
-            waiting_words: string[];
+            /** Waiting Words */
+            waiting_words?: string[] | null;
         };
         /** SpotCheckAnswer */
         SpotCheckAnswer: {
@@ -17612,6 +17731,48 @@ export interface operations {
             };
         };
     };
+    next_entry_v1_cases__case_id__entries_next_get: {
+        parameters: {
+            query?: {
+                after?: string | null;
+            };
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextEntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     read_entry_v1_cases__case_id__entries__entry_id__read_post: {
         parameters: {
             query?: never;
@@ -19092,7 +19253,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FocusConfirmIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -19101,6 +19266,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FocusConfirmedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    count_core_v1_cases__case_id__focus_core_count_get: {
+        parameters: {
+            query: {
+                start: string;
+                end: string;
+            };
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreCountOut"];
                 };
             };
             /** @description Validation Error */

@@ -29,7 +29,12 @@ export const routes: RouteObject[] = [
         // Capability routes come from each src/capabilities/<feature>/index.tsx (capabilityRoutes.ts).
         children: [
           ...capabilityRoutes,
-          { path: "cases/:caseId", element: <CaseLayout />, children: capabilityCaseRoutes },
+          {
+            path: "cases/:caseId",
+            element: <CaseLayout />,
+            // Each has its own error page, so a screen that crashes leaves the case bar in place.
+            children: capabilityCaseRoutes.map((route) => ({ errorElement: <RouteError inCase />, ...route })),
+          },
         ],
       },
       { path: "*", element: <NotFound /> },

@@ -156,6 +156,20 @@ test("tone and expertise warnings are places in the report, with the flagged wor
   expect(within(list).getByText(M["report.check.warning.loaded_language"]!)).toBeInTheDocument();
   expect(within(list).getByText(`Section ${sectionLabel("launch", "opinion")}, paragraph 14`)).toBeInTheDocument();
   expect(within(list).getByText("clearly negligent")).toBeInTheDocument();
+  // Rule 1 (FR-23): it points at the expert's own words and never offers others, nor a way to swap them.
+  const item = within(list).getByText("clearly negligent").closest("li")!;
+  expect([...item.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+    M["report.check.warning.loaded_language"], `Section ${sectionLabel("launch", "opinion")}, paragraph 14`, "clearly negligent",
+  ]);
+  expect(within(list).queryAllByRole("textbox")).toEqual([]);
+  expect(list.textContent).not.toMatch(/instead|replace|try saying|better/i);
+  for (const button of within(list).queryAllByRole("button")) expect(button.textContent).not.toMatch(/accept|apply|use|change/i);
+});
+
+test("asking a colleague is never called a spot check, which is another check on this screen (FR-16)", () => {
+  expect(M["report.check.spot"]).toBe("Ask a colleague to check 10 facts");
+  const said = Object.entries(M).filter(([key, text]) => /^report\.(check\.spot|spot)/.test(key) && /spot.?check/i.test(text));
+  expect(said).toEqual([]);
 });
 
 test("a colleague spot-check sends the email, shows the link once and says the code goes by email", async () => {
@@ -357,6 +371,19 @@ describe("the focused review's checks (decision 0048)", () => {
   const failing = (over: Parameters<typeof checkResult>[0]) => finalCheck({ passed: false, results: [checkResult({ text: null, outcome: "failed", count: 1, ...over })] });
   const card = (key: string) => screen.findByRole("listitem", { name: M[`report.check.name.${key}`]! });
 
+  test("the entries that must be read are called what the reading screens call them", () => {
+    expect(M["report.check.name.core_read_in_full"]).toBe("You have read every entry you must read in full");
+    for (const key of ["", ".pages_unlisted"]) expect(M[`report.check.explain.core_read_in_full${key}`]).toMatch(/^There are entries you must read in full whatever your issues are\./);
+    expect(M["report.check.explain.core_read_in_full.sort_again_needed"]).toContain("the dates you will read in full");
+  });
+
+  test("words unticked for the expert are said in plain words, with what to do (R9-04)", () => {
+    expect(M["report.check.name.words_confirmed"]).toBe("You have confirmed the words we use to sort your records");
+    expect(M["report.check.explain.words_confirmed"]).toBe(
+      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them. If no issue is left there, put one back or add one of your own first.",
+    );
+  });
+
   test.each<PackRun>(["launch", "fixture"])("must-read entries show how many were read and a link to every page still to read (%s)", async (run) => {
     const fixes = pages(12, 3);
     serve(run, { check: failing({ key: "core_read_in_full", count: 3, checked: 1204, total: 1208, unit: "entry", fix: fixes[0], fixes }) });
@@ -394,6 +421,7 @@ describe("the focused review's checks (decision 0048)", () => {
   });
 
   test.each([
+    ["words_confirmed", null, { screen: "issues", item: "confirm" }, "/issues"],
     ["core_read_in_full", "pages_unlisted", { screen: "S09", item: "7" }, "/read/7"],
     ["core_read_in_full", "sorting", { screen: "S07", item: "processing" }, "/preparing"],
     ["core_read_in_full", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
@@ -443,5 +471,28 @@ describe("the focused review's checks (decision 0048)", () => {
     const rows = within(screen.getByRole("list", { name: M["report.check.passed"]! })).getAllByRole("listitem");
     expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual(keys.map((key) => M[`report.check.name.${key}`]));
     expect(within(rows[0]!).getByText("5 of 5 entries")).toBeInTheDocument();
+  });
+});
+
+describe("pages still to read when every page has to be read (FR-05)", () => {
+  const check = (over: Parameters<typeof checkResult>[0]) =>
+    finalCheck({ passed: false, results: [checkResult({ key: "all_pages_read", text: null, outcome: "failed", unit: "page", ...over })] });
+  // 51 of 900 pages read, one of the unread pages also has to be typed in, and the report has to be built again:
+  // the server names 853 places to go, but 849 pages are still to read.
+  const fixes = [{ screen: "S09", item: "27" }, { screen: "S10", item: "27" }];
+
+  test("the card counts pages the way the reader does, never the places to fix", async () => {
+    serve("launch", { check: check({ count: 853, checked: 51, total: 900, fix: fixes[0], fixes }) });
+    renderAt(url);
+    const card = await screen.findByRole("listitem", { name: M["report.check.name.all_pages_read"]! });
+    expect(within(card).getByText("51 of 900 pages read. 849 to go.")).toBeInTheDocument();
+    expect(card.textContent).not.toMatch(/853|found/);
+  });
+
+  test("with every page read it does not say pages are to go", async () => {
+    serve("launch", { check: check({ count: 1, checked: 900, total: 900, fix: { screen: "S10", item: "27" }, fixes: [{ screen: "S10", item: "27" }] }) });
+    renderAt(url);
+    const card = await screen.findByRole("listitem", { name: M["report.check.name.all_pages_read"]! });
+    expect(card.textContent).not.toMatch(/to go/);
   });
 });

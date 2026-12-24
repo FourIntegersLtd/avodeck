@@ -17,6 +17,7 @@ import pytest
 from app.core.contracts.focus import ROUTES, FocusPeriod, RouteRun, VersionSpotCheck
 from app.core.packs import MergedPack, default_library
 from app.features.report.scope_facts import EntryOpened, ScopeFacts, fact_lines
+from app.features.report.words import _WORDS, word
 from tests.support.packs import BOTH, Combo
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -86,7 +87,8 @@ def text(facts: ScopeFacts, pack: MergedPack) -> str:
 def test_the_core_its_dates_how_it_was_defined_and_how_much_was_read(pack: MergedPack, facts: ScopeFacts) -> None:
     said = text(facts, pack)
     assert "2019" in said and "2020" in said and "January" in said and "June" in said
-    assert "5 entries" in said and "I read 4 of them" in said
+    assert "I was to read 5 entries in full whatever the searches found" in said
+    assert "I marked 4 of them as read" in said
     assert "2 dated in that period, 1 with no date, 1 of a kind that is always read, 1 from a source" in said
 
 
@@ -94,9 +96,9 @@ def test_the_core_its_dates_how_it_was_defined_and_how_much_was_read(pack: Merge
 def test_who_set_the_period_is_stated(source: str | None, pack: MergedPack, facts: ScopeFacts) -> None:
     period = None if source is None else FocusPeriod.model_validate({**dict(facts.period or ()), "source": source})
     said = text(replace(facts, period=period), pack)
-    assert ("I set the must-read period" in said) is (source == "expert")
+    assert ("I set the dates I would read in full: " in said) is (source == "expert")
     assert ("either side of the date of the event" in said) is (source == "index_date")
-    assert ("No must-read period was set" in said) is (source is None)
+    assert ("No dates to read in full were set." in said) is (source is None)
 
 
 def test_entries_opened_and_not_opened_by_type_and_by_year(pack: MergedPack, facts: ScopeFacts) -> None:
@@ -134,14 +136,14 @@ def test_the_search_by_meaning_says_what_it_compared(pack: MergedPack, facts: Sc
 
 
 def test_reading_is_by_page_and_the_appendix_says_so(pack: MergedPack, facts: ScopeFacts) -> None:
-    assert "An entry counts as read when its page was read." in text(facts, pack)
+    assert "An entry counts as read when its page was marked as read." in text(facts, pack)
 
 
 def test_entries_the_sort_did_not_reach_and_pages_with_no_entries_are_stated(
     pack: MergedPack, facts: ScopeFacts
 ) -> None:
     said = text(replace(facts, unsorted=3, unsorted_read=2, unlisted=(4, 5, 9)), pack)
-    assert "Entries that were not sorted, so no search looked at them: 3. I read 2 of them." in said
+    assert "Entries that were not sorted, so no search looked at them: 3. I marked 2 of them as read." in said
     assert "The entries on these pages could not be listed by computer, so no search looked at them: 4-5, 9" in said
     assert "not sorted" not in text(facts, pack) and "could not be listed" not in text(facts, pack)
 
@@ -149,7 +151,12 @@ def test_entries_the_sort_did_not_reach_and_pages_with_no_entries_are_stated(
 def test_a_version_with_no_record_of_its_searches_says_so(pack: MergedPack, facts: ScopeFacts) -> None:
     said = text(replace(facts, runs=(), core=(), core_read=0), pack)
     assert "No record was kept of which searches ran" in said
-    assert "must-read" in said and "I read 0 of them" not in said
+    assert "No list of entries to read in full was made" in said and "I marked 0 of them" not in said
+
+
+def test_no_sentence_of_the_report_uses_a_name_the_screens_do_not(pack: MergedPack) -> None:
+    """The screens say "The dates you will read in full" and "Must read in full" (glossary)."""
+    assert not [key for key, said in _WORDS["en"].items() if "must-read" in said.lower()]
 
 
 def test_every_earlier_check_is_stated_with_its_size_and_finds(pack: MergedPack, facts: ScopeFacts) -> None:
@@ -157,6 +164,23 @@ def test_every_earlier_check_is_stated_with_its_size_and_finds(pack: MergedPack,
     assert "(version 1)" in said and "5 entries" in said and "I marked 1 as relevant and 4 as not relevant" in said
     assert "(version 2)" in said and "I marked 3 of 8 entries: 2 as relevant and 1 as not relevant" in said
     assert "(version 3)" not in said  # the current one has its own line, above these
+
+
+def test_the_appendix_says_what_the_searches_did_and_never_judges_the_records(
+    pack: MergedPack, facts: ScopeFacts
+) -> None:
+    """FR-13: an entry is one "the searches did not pick up", never one that "did not match my issues"."""
+    assert "I looked at 5 entries the searches did not pick up. I marked 1 as relevant" in text(facts, pack)
+    ours = [said for key, said in _WORDS["en"].items() if key.startswith("scope_")]
+    assert ours and not [said for said in ours if re.search(r"\bmatch", said)]
+
+
+def test_no_sentence_claims_more_than_was_recorded() -> None:
+    """The must-read list, unsorted and unreadable entries are left out of the sample whether or not a search raised
+    them, so an empty or fully checked sample says nothing about every entry; and marking one entry marks its page."""
+    ours = " ".join(said for key, said in _WORDS["en"].items() if key.startswith("scope_"))
+    for claim in ("picked up every", "every entry the searches", "entry by entry"):
+        assert claim not in ours, claim
 
 
 def test_what_a_sample_does_not_show(pack: MergedPack, facts: ScopeFacts) -> None:
@@ -213,6 +237,40 @@ def test_the_ai_read_states_its_run_what_it_missed_and_that_it_only_suggested_an
     assert not [s for s in lines if CLAIMS.search(s)]
 
 
+@pytest.mark.parametrize("route", ["words", "ai_read"])
+def test_with_pages_set_aside_a_search_says_when_its_numbers_were_counted(
+    route: str, pack: MergedPack, facts: ScopeFacts
+) -> None:
+    """The numbers are those of the last sort, and setting a page aside later queues none. What a search looked at was
+    counted without the pages set aside then, what it could not look at with them. So the line says when it was
+    counted, never that all of it is on pages not set aside now. A search whose only gap is on a page set aside is not
+    said to have failed to run."""
+
+    def said(status: str, considered: int, raised: int, missed: int) -> str:
+        found = replace(
+            facts, aside=1, routes=("words", "ai_read"), runs=(run(route, status, considered, raised, missed),)
+        )
+        lines = fact_lines(found, pack)
+        assert not [s for s in lines if CLAIMS.search(s)]
+        return next(s for s in lines if "looked at" in s and s.startswith("Search "))
+
+    assert said("partial", 2, 1, 1).endswith(
+        ": ran in part. When the records were last sorted, it looked at 2 entries and put forward 1, not counting"
+        " pages already set aside then. It could not look at 1 entry. This can include entries on pages that were set"
+        " aside."
+    )
+    failed = said("failed", 0, 0, 1)
+    assert "did not run" not in failed
+    assert failed.endswith(
+        ": when the records were last sorted, it looked at no entries, not counting pages already set aside then. It"
+        " could not look at 1 entry. This can include entries on pages that were set aside."
+    )
+    assert said("ran", 2, 1, 0).endswith(
+        ": ran. When the records were last sorted, it looked at 2 entries and put forward 1, not counting pages already"
+        " set aside then."
+    )
+
+
 def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_counted(
     pack: MergedPack, facts: ScopeFacts
 ) -> None:
@@ -221,3 +279,8 @@ def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_count
     assert first.endswith("1 as relevant and 4 as not relevant. No longer in the records: 2 entries.")
     assert second.endswith("2 as relevant and 1 as not relevant. No longer in the records: 1 entry.")
     assert "No longer in the records" not in text(facts, pack)
+
+
+def test_the_picture_sent_to_a_colleague_carries_the_name_the_screens_use() -> None:
+    """The screens say "Checks by colleagues"; "spot check" is the expert's own sample of the records."""
+    assert word("en", "spot_check_watermark", ref="1a2b3c4d") == "Check by a colleague 1a2b3c4d"

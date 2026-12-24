@@ -116,7 +116,7 @@ function mockPiles(pack: Schemas["CasePack"], state: Partial<Piles> = {}): { log
       const body = (await request.json()) as { term: string };
       log.adds.push(body);
       if (now.addStatus === 503) return apiError(503, "not_available");
-      now.spot = { ...now.spot, waiting_words: [...now.spot.waiting_words, body.term] };
+      now.spot = { ...now.spot, waiting_words: [...(now.spot.waiting_words ?? []), body.term] };
       return json({ focus_version: 1, waiting_words: now.spot.waiting_words });
     }),
   );
@@ -176,9 +176,9 @@ describe.each([
     const { log } = mockPiles(pack);
     renderAt(PATH);
     const first = await screen.findByLabelText("Entry on page 11");
-    expect(within(first).queryByRole("button", { name: "I've read this" })).toBeNull();
+    expect(within(first).queryByRole("button", { name: "I've read this page" })).toBeNull();
     expect(within(first).getByText("Not read yet")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "I've read this" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "I've read this page" })).toBeNull();
     expect(log.reads).toEqual([]);
   });
 
@@ -187,7 +187,7 @@ describe.each([
     renderAt(PATH);
     const first = await screen.findByLabelText("Entry on page 11");
     expect(within(first).getByText("You've read this")).toBeVisible();
-    expect(within(first).queryByRole("button", { name: "I've read this" })).toBeNull();
+    expect(within(first).queryByRole("button", { name: "I've read this page" })).toBeNull();
   });
 
   test.each([

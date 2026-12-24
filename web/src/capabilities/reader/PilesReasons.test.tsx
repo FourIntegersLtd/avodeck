@@ -55,20 +55,20 @@ describe.each([
   { name: "launch packs", pack: launchPack },
   { name: "fixture packs", pack: fixturePack },
 ])("What to read in full, under the $name", ({ pack }) => {
-  test("comes first with a plain reason for each, then what a search raised, then the rest", async () => {
+  test("comes first with a plain reason for each, then what a search raised, then the rest, as the server sends them", async () => {
     mock(pack, [
-      entry(1),
-      entry(2, { routes: ["codes"] }),
       entry(3, { core: true, core_reason: "period", routes: ["words"] }),
       entry(4, { core: true, core_reason: "undated", event_date: null }),
       entry(5, { core: true, core_reason: "kind" }),
       entry(6, { core: true, core_reason: "source" }),
+      entry(2, { routes: ["codes"] }),
+      entry(1),
     ]);
     const { container } = renderAt(PATH);
-    const full = await screen.findByRole("region", { name: "Read these in full" });
+    const full = await screen.findByRole("region", { name: "Must read in full" });
     expect(within(full).getAllByRole("article")).toHaveLength(4);
     for (const [n, why] of [
-      [3, "In the dates you set"],
+      [3, "In the dates you will read in full"],
       [4, "It has no date"],
       [5, "This kind of record is always read in full"],
       [6, "Records from this source are always read in full"],
@@ -87,7 +87,7 @@ describe("What to read in full", () => {
     mock(launchPack, [entry(2, { routes: ["codes"] })]);
     renderAt(PATH);
     await row(2);
-    expect(screen.queryByRole("region", { name: "Read these in full" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Must read in full" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Other entries in this group" })).toBeNull();
   });
 

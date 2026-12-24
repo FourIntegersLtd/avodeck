@@ -18,7 +18,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "supplementary": "Supplementary report {n}",
         "question": "Question {n}",
         "references": "References",
-        "pages_read": "Pages read: {read} / {total}",
+        "pages_read": "Pages marked as read: {read} / {total}",
         # What the software did, one sentence per kind of help: the technical list stays in the audit record.
         "help_read_one": "The software read the text on 1 scanned page.",
         "help_read_other": "The software read the text on {n} scanned pages.",
@@ -62,7 +62,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "invoice_bank_account_number": "Account number",
         "invoice_bank_iban": "IBAN",
         "invoice_bank_bic": "SWIFT/BIC",
-        "spot_check_watermark": "Spot check {ref}",
+        "spot_check_watermark": "Check by a colleague {ref}",
         "page_one": "{n} page",
         "page_other": "{n} pages",
         "entry_one": "{n} entry",
@@ -70,7 +70,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_records": "I received {total}.{aside} I read {read} in full.",
         "scope_set_aside": " Set aside (copies, removed or replaced) and not counted below: {n}.",
         "scope_all_read_aside": "I received {total}.{aside} I read in full every page that was not set aside.",
-        "scope_via_entry": " I read {via} through the entries that matched my issues, not page by page.",
+        "scope_via_entry": " I marked {via} as read from an entry on the page.",
         "scope_opened_unread": " I opened {opened} but did not read {them}; {listed}.",
         "scope_not_opened": " I did not open {unopened}; {listed}.",
         "scope_not_readable": " I could not read {unreadable}; {listed}.",
@@ -81,38 +81,41 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "them_other": "them",
         "scope_issue": "Issue {number}: {text} (words used: {words})",
         "scope_issue_no_words": "Issue {number}: {text} (no words used)",
-        "scope_spot": "I looked at {drawn} chosen at random from the records that did not match my issues. I marked"
+        "scope_spot": "I looked at {drawn} chosen at random from the records the searches did not pick up. I marked"
         " {relevant} as relevant and {not_relevant} as not relevant.",
-        "scope_spot_whole": "I looked at the whole pile of {drawn} that did not match my issues. I marked {relevant}"
+        "scope_spot_whole": "I looked at every entry there was to choose a sample from: {drawn}"
+        " the searches did not pick up. I marked {relevant}"
         " as relevant and {not_relevant} as not relevant.",
-        "scope_spot_short": "I looked at {drawn} from the records that did not match my issues. I marked {relevant}"
+        "scope_spot_short": "I looked at {drawn} from the records the searches did not pick up. I marked {relevant}"
         " as relevant and {not_relevant} as not relevant.",
         "scope_spot_smaller": " This check was smaller than intended: it was meant to cover {intended}.",
         "scope_spot_smaller_aside": " This check was smaller than intended: it was meant to cover {intended}, and the"
         " others are on pages that were set aside.",
-        "scope_spot_all_aside": "I could not check a sample of the records that did not match my issues. The check"
+        "scope_spot_all_aside": "I could not check a sample of the records the searches did not pick up. The check"
         " was meant to cover {intended}, and all of them are on pages that were set aside.",
         "scope_spot_gone": " No longer in the records: {gone}.",
-        "scope_spot_nothing": "There was nothing in the records that did not match my issues to sample.",
-        "scope_spot_none": "I have not yet checked a sample of the records that did not match my issues.",
+        "scope_spot_nothing": "No sample was checked, because there were no entries to choose one from.",
+        "scope_spot_none": "I have not yet checked a sample of the records the searches did not pick up.",
         "scope_ai": "Avodeck numbered and read the pages by computer and suggested facts, each linked to the words on"
         " the page. It sorted the records using the issues and words above. It wrote none of my opinion. I checked"
         " every fact I cite against the page.",
-        "scope_ai_terms": "Some of the words above were suggested by Avodeck. I accepted each one.",
+        "scope_pack_terms": "Some of the words above came from a list kept in Avodeck.",
+        "scope_ai_terms": "Some of the words above were suggested by Avodeck.",
         # the facts of a focused review (decision 0048): counts and dates only, never how well the searches work
-        "scope_period_expert": "I set the must-read period: {start} to {end}.",
-        "scope_period_index_date": "The must-read period was {start} to {end}: a set number of days either side of the"
-        " date of the event.",
-        "scope_period_none": "No must-read period was set.",
-        "scope_core": "{period} I was to read {total} whatever the searches found: {in_period} dated in that period,"
-        " {undated} with no date, {kind} of a kind that is always read, {source} from a source that is always read."
-        " I read {read} of them. An entry counts as read when its page was read.",
-        "scope_core_no_period": "{period} I was to read {total} whatever the searches found: {undated} with no date,"
-        " {kind} of a kind that is always read, {source} from a source that is always read. I read {read} of them. An"
-        " entry counts as read when its page was read.",
-        "scope_core_empty": "{period} No entry was on the list I had to read whatever the searches found.",
-        "scope_core_not_sorted": "No list of must-read entries was made when these records were sorted.",
-        "scope_unsorted": "Entries that were not sorted, so no search looked at them: {total}. I read {read} of them.",
+        "scope_period_expert": "I set the dates I would read in full: {start} to {end}.",
+        "scope_period_index_date": "The dates I was to read in full were {start} to {end}: a set number of days either"
+        " side of the date of the event.",
+        "scope_period_none": "No dates to read in full were set.",
+        "scope_core": "{period} I was to read {total} in full whatever the searches found: {in_period} dated in that"
+        " period, {undated} with no date, {kind} of a kind that is always read, {source} from a source that is always"
+        " read. I marked {read} of them as read. An entry counts as read when its page was marked as read.",
+        "scope_core_no_period": "{period} I was to read {total} in full whatever the searches found: {undated} with no"
+        " date, {kind} of a kind that is always read, {source} from a source that is always read. I marked {read} of"
+        " them as read. An entry counts as read when its page was marked as read.",
+        "scope_core_empty": "{period} No entry was on the list I had to read in full whatever the searches found.",
+        "scope_core_not_sorted": "No list of entries to read in full was made when these records were sorted.",
+        "scope_unsorted": "Entries that were not sorted, so no search looked at them: {total}. I marked {read} of them"
+        " as read.",
         "scope_unlisted": "The entries on these pages could not be listed by computer, so no search looked at them:"
         " {pages}",
         "scope_entries": "The records hold {total} on the pages that were not set aside. I opened {opened} and did not"
@@ -132,12 +135,20 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_run_partial": "{search}: ran in part. It looked at {considered} and put forward {raised}. It could not"
         " look at {missed}.",
         "scope_run_failed": "{search}: did not run. It could not look at {missed}.",
+        "scope_run_ran_aside": "{search}: ran. When the records were last sorted, it looked at {considered} and put"
+        " forward {raised}, not counting pages already set aside then.",
+        "scope_run_partial_aside": "{search}: ran in part. When the records were last sorted, it looked at {considered}"
+        " and put forward {raised}, not counting pages already set aside then. It could not look at {missed}. This can"
+        " include entries on pages that were set aside.",
+        "scope_run_failed_aside": "{search}: when the records were last sorted, it looked at no entries, not counting"
+        " pages already set aside then. It could not look at {missed}. This can include entries on pages that were set"
+        " aside.",
         "scope_run_off": "{search}: switched off.",
         "scope_run_nothing": "{search}: did not run. It had nothing to look for.",
         "scope_run_missing": "{search}: there is no record that it ran.",
         "scope_runs_none": "No record was kept of which searches ran.",
-        "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} that did not match my"
-        " issues. I marked {relevant} as relevant and {not_relevant} as not relevant.",
+        "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} the searches did not"
+        " pick up. I marked {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_earlier_unfinished": "An earlier check (version {version}) was not finished. I marked {answered} of"
         " {drawn}: {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_sample_limit": "A sample shows only what is in the entries I looked at. It does not show what is in the"

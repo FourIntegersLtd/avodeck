@@ -10,7 +10,7 @@ const entry = (n: number, over: Record<string, unknown> = {}) => ({
   id: id(n), kind: "consultation", event_date: "2024-02-19", band: "none", first_page: n, last_page: n, read: false, matched: [], core: false, core_reason: null, routes: [], locked: true, raises: [], ...over,
 });
 const LIST = {
-  status: "ready", focus_version: 1, counts: { match: 4, possible: 12, always: 3, unreadable: 2, none: 180, unsorted: 0 }, terms: [{ id: TERM, term: "tiredness" }], next_cursor: 500, core_total: 12, core_read: 3,
+  status: "ready", focus_version: 1, counts: { match: 4, possible: 12, always: 3, unreadable: 2, none: 180, unsorted: 0 }, terms: [{ id: TERM, term: "tiredness" }], next_cursor: 500, core_total: 12, core_read: 3, unticked_for_you: 12,
   entries: [
     entry(1, { core: true, core_reason: "period", routes: ["words"], matched: [{ term_id: TERM, page_no: 1, word_ids: [] }] }),
     entry(2, { core: true, core_reason: "undated", event_date: null }),
@@ -39,9 +39,13 @@ for (const { name, pack } of PACKS) {
       await page.route(`${C}/focus/spot-check?**`, reply(SPOT));
       for (const pile of ["core", "match", "none"]) {
         await page.goto(`/cases/${CASE_A}/read/piles?pile=${pile}`);
-        await expect(page.getByRole("heading", { name: "Read these in full" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Must read in full" })).toBeVisible();
         await expect(page.getByText("3 of 12 read")).toBeVisible();
         await expect(page.getByText("Search by meaning: This search ran on part of the records")).toBeVisible();
+        await expect(page.getByRole("link", { name: "Check your issues" })).toBeVisible();
+        const colour = (text: string) => page.getByText(text, { exact: true }).first().evaluate((el) => getComputedStyle(el).color);
+        expect(await colour("Not read yet")).toBe("rgb(79, 89, 83)"); // slate, never the green of what is done
+        expect(await colour("You've read this")).toBe("rgb(30, 107, 78)");
         if (pile === "none") {
           await expect(page.getByText("100 of 100 answered")).toBeVisible();
           await expect(page.getByRole("button", { name: "Use these words and sort again" })).toBeVisible();
