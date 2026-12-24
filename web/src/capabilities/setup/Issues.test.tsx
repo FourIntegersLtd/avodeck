@@ -531,12 +531,13 @@ describe("changes made after the first confirm", () => {
   });
 
   test("lists updated since then wait for a confirm too, and the screen says so, not that the expert changed something", async () => {
-    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true, packs_updated: true });
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: false, packs_updated: true });
     renderAt(PATH);
     expect(await screen.findByText("The lists Avodeck uses have been updated. Confirm again so your reading order is sorted with them.")).toBeInTheDocument();
     expect(screen.queryByText(/You have changes/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Your issues are confirmed/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm issues" })).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
   });
 
   test("Confirm records them, and only then is the screen done and Continue offered", async () => {

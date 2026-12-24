@@ -6,8 +6,8 @@ before it starts, reaches past today or is not two dates is refused with 422 and
 takes effect only in the next version: `POST /focus/confirm` freezes the period with the pack versions, the rule set
 and the routes, as `version_settings` reads them, and the focus says `pending_changes` while the saved period differs
 from the last version's. A pack that has since moved on waits to be confirmed too, because it decides what is always
-read in full (FR-17): `packs_updated` says that is the only reason. Only a confirm makes the new version, never a look.
-The date of the event stays as it was, beside the period. No date is ever logged or echoed back.
+read in full (FR-17): `packs_updated` says so, and `pending_changes` is then false (R10-16). Only a confirm makes the
+new version, never a look. The date of the event stays as it was, beside the period. No date is ever logged or echoed back.
 """
 
 # ruff: noqa: F811  (the shared fixtures are imported from the questions tests)
@@ -204,7 +204,8 @@ async def test_confirming_freezes_a_new_search_only_when_its_flag_is_on(
     seed = Seed(admin)
     seed.flag("focus_rules", "person", world["expert"])
     seed.flag("focus_meaning", "person", world["expert"])
-    assert (await client.get(url(world, "focus"))).json()["pending_changes"] is True
+    now = (await client.get(url(world, "focus"))).json()
+    assert (now["pending_changes"], now["packs_updated"]) == (False, True)  # not the expert's own change (R10-16)
     assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 2
     assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
     async with api_db.request(scope_for(world["expert"])) as conn:
@@ -259,7 +260,7 @@ async def test_a_pack_that_has_moved_on_waits_to_be_confirmed_and_only_a_confirm
         now = (await client.get(url(world, "focus"))).json()
         return now["pending_changes"], now["packs_updated"]
 
-    assert await waiting() == (True, True)
+    assert await waiting() == (False, True)  # the expert changed nothing: only the lists did (R10-16)
     assert len(snapshots(admin, world)) == 2  # looking makes no version
     await client.put(url(world, PATH), json=LONGER)
     assert await waiting() == (True, False)  # the expert's own change is the reason to give
@@ -271,6 +272,30 @@ async def test_a_pack_that_has_moved_on_waits_to_be_confirmed_and_only_a_confirm
     assert snapshots(admin, world)[1:] == [older_pack, stored]  # what the earlier one froze stays
     assert await waiting() == (False, False)
     assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+
+
+async def test_a_word_the_packs_moved_to_another_topic_is_not_the_experts_change(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """R10-16: a release that moves a ticked word to another topic changes the version's topic for it, never what the
+    expert did. It still waits for a confirm, which sorts under the new topic."""
+    arrange(admin, world)
+    client = await client_for(world["expert"])
+    await client.put(url(world, PATH), json=PERIOD)
+    await client.post(url(world, "focus/confirm"))
+    stored = snapshots(admin, world)[0]
+    assert any(t["pack_topic_key"] for t in stored["terms"])
+    moved = {
+        **stored,
+        "pack_versions": {k: "earlier@0" for k in stored["pack_versions"]},
+        "terms": [{**t, "pack_topic_key": t["pack_topic_key"] and "earlier_topic"} for t in stored["terms"]],
+    }
+    add_focus_version(admin, world["case"], 2, world["expert"], moved)
+    now = (await client.get(url(world, "focus"))).json()
+    assert (now["pending_changes"], now["packs_updated"]) == (False, True)
+    done = (await client.post(url(world, "focus/confirm"))).json()
+    assert (done["version"], done["changed"]) == (3, True)
+    assert snapshots(admin, world)[2] == stored
 
 
 async def test_a_version_from_before_pack_versions_were_kept_is_not_a_change_by_itself(
@@ -287,7 +312,7 @@ async def test_a_version_from_before_pack_versions_were_kept_is_not_a_change_by_
     assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
 
 
-async def test_new_sorting_rules_are_pending_and_confirm_as_a_new_version(
+async def test_new_sorting_rules_wait_as_ours_and_confirm_as_a_new_version(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
     arrange(admin, world)
@@ -296,7 +321,8 @@ async def test_new_sorting_rules_are_pending_and_confirm_as_a_new_version(
     await client.post(url(world, "focus/confirm"))
     older = {**snapshots(admin, world)[0], "rule_set": FOCUS_RULE_SET - 1}
     add_focus_version(admin, world["case"], 2, world["expert"], older)
-    assert (await client.get(url(world, "focus"))).json()["pending_changes"] is True
+    now = (await client.get(url(world, "focus"))).json()
+    assert (now["pending_changes"], now["packs_updated"]) == (False, True)
     assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 3
 
 
