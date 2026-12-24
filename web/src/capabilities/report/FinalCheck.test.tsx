@@ -445,3 +445,26 @@ describe("the focused review's checks (decision 0048)", () => {
     expect(within(rows[0]!).getByText("5 of 5 entries")).toBeInTheDocument();
   });
 });
+
+describe("pages still to read when every page has to be read (FR-05)", () => {
+  const check = (over: Parameters<typeof checkResult>[0]) =>
+    finalCheck({ passed: false, results: [checkResult({ key: "all_pages_read", text: null, outcome: "failed", unit: "page", ...over })] });
+  // 51 of 900 pages read, one of the unread pages also has to be typed in, and the report has to be built again:
+  // the server names 853 places to go, but 849 pages are still to read.
+  const fixes = [{ screen: "S09", item: "27" }, { screen: "S10", item: "27" }];
+
+  test("the card counts pages the way the reader does, never the places to fix", async () => {
+    serve("launch", { check: check({ count: 853, checked: 51, total: 900, fix: fixes[0], fixes }) });
+    renderAt(url);
+    const card = await screen.findByRole("listitem", { name: M["report.check.name.all_pages_read"]! });
+    expect(within(card).getByText("51 of 900 pages read. 849 to go.")).toBeInTheDocument();
+    expect(card.textContent).not.toMatch(/853|found/);
+  });
+
+  test("with every page read it does not say pages are to go", async () => {
+    serve("launch", { check: check({ count: 1, checked: 900, total: 900, fix: { screen: "S10", item: "27" }, fixes: [{ screen: "S10", item: "27" }] }) });
+    renderAt(url);
+    const card = await screen.findByRole("listitem", { name: M["report.check.name.all_pages_read"]! });
+    expect(card.textContent).not.toMatch(/to go/);
+  });
+});
