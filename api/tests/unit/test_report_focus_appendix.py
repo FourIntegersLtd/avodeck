@@ -87,7 +87,8 @@ def text(facts: ScopeFacts, pack: MergedPack) -> str:
 def test_the_core_its_dates_how_it_was_defined_and_how_much_was_read(pack: MergedPack, facts: ScopeFacts) -> None:
     said = text(facts, pack)
     assert "2019" in said and "2020" in said and "January" in said and "June" in said
-    assert "I was to read 5 entries in full whatever the searches found" in said and "I marked 4 of them as read" in said
+    assert "I was to read 5 entries in full whatever the searches found" in said
+    assert "I marked 4 of them as read" in said
     assert "2 dated in that period, 1 with no date, 1 of a kind that is always read, 1 from a source" in said
 
 
