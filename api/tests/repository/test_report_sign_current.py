@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 import io
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any, cast
 
 import anyio
@@ -302,10 +302,12 @@ async def test_a_finding_made_while_the_report_is_being_signed_is_not_sealed_ove
 # FR-08, FR-09: a draft or a check made before the wording changed is out of date ------------------------------
 
 
-def older_draft(case: Case, marker: str | None) -> None:
+def older_draft(case: Case, marker: str | None, *, signed: bool = True) -> None:
     """The latest draft as an earlier version of the builder left it (no marker: built before there was one)."""
     case.admin.execute(
-        "update app.report_builds set builder_version = %s where case_id = %s", (marker, case.world.case)
+        "update app.report_builds b set builder_version = %s from app.report_versions v"
+        " where v.id = b.report_version_id and b.case_id = %s and (%s or v.locked_at is null)",
+        (marker, case.world.case, signed),
     )
 
 
@@ -351,6 +353,16 @@ async def test_a_signed_report_made_by_an_older_builder_is_left_as_it_is(ready: 
     assert (await on_screen(ready)).older_wording is False
 
 
+async def test_a_served_report_never_asks_for_a_later_draft_to_be_built_again(ready: Case) -> None:
+    """The way to build it again is gone once the report is served, so nothing asks for it."""
+    signed = (await ready.sign()).version
+    await ready.check()
+    older_draft(ready, None, signed=False)
+    assert (await on_screen(ready)).older_wording is True
+    serve(ready, signed.id)
+    assert (await on_screen(ready)).older_wording is False
+
+
 def reworded(pack: MergedPack) -> MergedPack:
     """The case's pack after a release that names one of its checks in other words."""
     other = copy.deepcopy(pack)
@@ -367,6 +379,46 @@ async def test_a_check_that_shows_the_packs_old_words_is_run_again(ready: Case) 
         assert run.current is False and run.ready is False, person
 
 
+def asks_for_more(pack: MergedPack) -> MergedPack:
+    """The case's pack after a release that requires one more thing in the report."""
+    other = copy.deepcopy(pack)
+    items = other._files["report.yaml"]["required_contents"]
+    items.append({**items[0], "key": "zz_added"})
+    assert len(other.compliance_checklist()["items"]) == len(pack.compliance_checklist()["items"]) + 1
+    return other
+
+
+def allows_fewer_pages(pack: MergedPack) -> MergedPack:
+    """The case's pack after a release that lowers the report's page limit."""
+    other = copy.deepcopy(pack)
+    other._files["report.yaml"]["page_limit"] = {k: v - 1 for k, v in pack.page_limits().items()}
+    assert other.compliance_checklist()["page_limit"] != pack.compliance_checklist()["page_limit"]
+    return other
+
+
+@pytest.mark.parametrize("release", [asks_for_more, allows_fewer_pages])
+async def test_a_check_made_under_the_packs_earlier_rules_is_run_again(
+    ready: Case, release: Callable[[MergedPack], MergedPack]
+) -> None:
+    ready.pack = release(ready.pack)
+    assert await ready.refused() == "final_check_needed"
+    for person in (ready.world.expert, ready.world.viewer):
+        run = await ready.latest(person)
+        assert run.current is False and run.ready is False, person
+
+
+async def test_a_check_stored_without_the_rules_it_used_is_run_again(ready: Case) -> None:
+    ready.admin.execute("update app.final_check_runs set rules_sha = null where case_id = %s", (ready.world.case,))
+    assert await ready.refused() == "final_check_needed"
+    assert (await ready.latest()).current is False
+
+
+async def test_a_signed_report_keeps_the_rules_it_was_checked_under(ready: Case) -> None:
+    await ready.sign()
+    ready.pack = asks_for_more(ready.pack)
+    assert (await ready.latest()).current is True
+
+
 async def test_a_check_made_before_one_of_todays_checks_existed_is_run_again(ready: Case) -> None:
     row = ready.admin.execute(
         "select id, results from app.final_check_runs where case_id = %s order by at desc limit 1", (ready.world.case,)
@@ -375,8 +427,8 @@ async def test_a_check_made_before_one_of_todays_checks_existed_is_run_again(rea
     fewer = [r for r in row[1] if r["key"] != "conflicts_declared"]
     ready.admin.execute(
         "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
-        " pack_versions, at) select case_id, report_version_id, %s, warnings, warnings_status, passed, pack_versions,"
-        " now() + interval '1 second' from app.final_check_runs where id = %s",
+        " pack_versions, rules_sha, at) select case_id, report_version_id, %s, warnings, warnings_status, passed,"
+        " pack_versions, rules_sha, now() + interval '1 second' from app.final_check_runs where id = %s",
         (Jsonb(fewer), row[0]),
     )
     assert await ready.refused() == "final_check_needed"

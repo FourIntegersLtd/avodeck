@@ -46,3 +46,11 @@ def test_a_corrected_declaration_changes_the_marker(pack: MergedPack, monkeypatc
     corrected = [{**d, "text": d["text"] + " Corrected."} for d in pack.declarations()]
     monkeypatch.setattr(MergedPack, "declarations", lambda self: corrected)
     assert assemble.builder_version(pack) != before
+
+
+def test_dates_printed_the_other_way_round_change_the_marker(pack: MergedPack) -> None:
+    other = copy.deepcopy(pack)
+    before = assemble.builder_version(other)
+    other._j["date_order"] = "".join(reversed(other.date_order))
+    assert other.date_order != pack.date_order
+    assert assemble.builder_version(other) != before
