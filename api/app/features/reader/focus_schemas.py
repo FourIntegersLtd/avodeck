@@ -69,6 +69,8 @@ class PileList(BaseModel):
     # Words we had ticked for the expert and unticked: the order rests on them until the issues are confirmed again.
     # Sent only when there are any.
     unticked_for_you: int = 0
+    # Sent only while true: this is the last finished order, and the records are being sorted again by the same focus.
+    updating: bool = False
 
 
 class NextEntryOut(BaseModel):

@@ -99,11 +99,14 @@ async def list_piles(
     shown = listed[cursor : cursor + limit]
     more = cursor + limit < len(listed)
     entries = await _pile_entries(request, conn, case_id, scope.person_id, order, shown)
-    about_core: dict[str, int] = {}
+    only_when: dict[str, Any] = {}  # left out of the answer when they do not apply
     if core:
         all_core = await _entry_rows(conn, case_id, scope.person_id, list(order.core))
-        about_core = {"core_total": len(order.core), "core_read": sum(1 for e in all_core.values() if e["read"])}
-    unticked = await unticked_for_you_count(conn, case_id)
+        only_when = {"core_total": len(order.core), "core_read": sum(1 for e in all_core.values() if e["read"])}
+    if unticked := await unticked_for_you_count(conn, case_id):
+        only_when["unticked_for_you"] = unticked
+    if order.updating:
+        only_when["updating"] = True
     return PileList(
         status=order.status,
         focus_version=order.version,
@@ -111,8 +114,7 @@ async def list_piles(
         terms=terms,
         entries=entries,
         next_cursor=cursor + limit if more else None,
-        **({"unticked_for_you": unticked} if unticked else {}),
-        **about_core,
+        **only_when,
     )
 
 

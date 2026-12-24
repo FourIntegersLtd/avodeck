@@ -117,9 +117,10 @@ function Unticked({ caseId, words }: { caseId: string; words: number }) {
   );
 }
 
-// Two answers the generated client does not know yet, declared here until regenerated.
+// Three answers the generated client does not know yet, declared here until regenerated.
 type Moved = { moved?: { earlier: number; later: number } }; // `EntriesMoved`, left out when there is no earlier sort
 type SortTimes = { sort?: { queued_at: string; started_at: string | null } | null }; // `SortUnderWay`
+type Updating = { updating?: boolean }; // of `PileList`: the last finished order, while the same focus is sorted again
 
 /** Every search there is, in the order they are named to the expert. */
 const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
@@ -157,7 +158,7 @@ function SortSince({ caseId, changed, locale }: { caseId: string; changed: numbe
   return <p>{w(sort.started_at ? "piles.sort_started" : "piles.sort_waiting", { when: formatMoment(sort.started_at ?? sort.queued_at, locale) })}</p>;
 }
 
-type Message = { tone: "error" | "success"; text: string };
+type Message = { tone: "error" | "success"; text: string; addIssue?: boolean };
 
 function SpotCheck({
   caseId,
@@ -196,7 +197,8 @@ function SpotCheck({
     try {
       await step();
     } catch (error) {
-      setMessage({ tone: "error", text: errorMessage(error, { conflict: "reader.piles.changed", ...own }) });
+      const addIssue = error instanceof ApiError && error.code === "no_issues";
+      setMessage({ tone: "error", text: errorMessage(error, { conflict: "reader.piles.changed", ...own }), addIssue });
       if (error instanceof ApiError && error.code === "conflict") {
         setMine(null);
         spot.reload();
@@ -241,15 +243,25 @@ function SpotCheck({
         setMessage({ tone: "success", text: w("piles.use_done") });
         onApplied();
       },
-      { focus_changed: "reader.piles.use_changed", not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", not_available: "reader.piles.use_unavailable" },
+      { focus_changed: "reader.piles.use_changed", not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", no_issues: "reader.piles.use_no_issues", not_available: "reader.piles.use_unavailable" },
     );
 
+  const issues = screenPath("issues", { caseId });
   const words: string[] = view.waiting_words ?? []; // none are sent before the draw they are kept with
   return (
     <section className="rd-spot" aria-labelledby="rd-spot-heading">
       <h2 id="rd-spot-heading">{w("piles.spot_heading")}</h2>
       <p>{w("piles.spot_lead", { size: count(view.sample_size, locale) })}</p>
-      {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      {message && (
+        <Notice tone={message.tone}>
+          <p>{message.text}</p>
+          {message.addIssue && issues && (
+            <LinkButton variant="secondary" to={issues}>
+              {w("piles.use_add_issue")}
+            </LinkButton>
+          )}
+        </Notice>
+      )}
       {!view.drawn && canAnswer && (
         <Button disabled={pending} onClick={draw}>
           {w("piles.spot_show")}
@@ -485,6 +497,7 @@ export function Piles() {
               </Link>
             ))}
           </nav>
+          {(data as Updating).updating && <Notice tone="info">{w("piles.updating")}</Notice>}
           {data.status === "partial" && <Notice tone="amber">{w("piles.partial")}</Notice>}
           {pile === "none" && (
             <SpotCheck

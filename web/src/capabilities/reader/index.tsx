@@ -11,8 +11,8 @@ const unreadable = ({ caseId }: { caseId: string }) => `/cases/${caseId}/read/co
 
 registerScreen("S09", read);
 registerScreen("S10", unreadable);
-// Other screens add `?pile=…` to this one (the final check's test pins it); the old address passes it on as the group.
-registerScreen("S09c", ({ caseId }: { caseId: string }) => `/cases/${caseId}/read/piles`);
+// Other screens add `?group=…` to this one.
+registerScreen("S09c", ({ caseId }: { caseId: string }) => `/cases/${caseId}/read/reading-order`);
 registerScreen("reader", read);
 registerScreen("couldnt_read", unreadable);
 

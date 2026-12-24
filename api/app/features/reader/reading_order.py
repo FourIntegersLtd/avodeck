@@ -21,6 +21,7 @@ from app.core.contracts.focus import (
     entry_bands,
     entry_raises,
     scoring_status,
+    sorting_again,
 )
 from app.features.reader import repo
 from app.features.reader.focus_schemas import Pile, ScoringState
@@ -52,6 +53,7 @@ class ReadingOrder:
     counts: dict[str, int]
     core: tuple[uuid.UUID, ...] = ()
     entries: tuple[PlacedEntry, ...] = field(default=(), repr=False)  # in page order, those with no score last
+    updating: bool = False  # the last finished order, while the same version is sorted again
 
     def by_page(self) -> list[PlacedEntry]:
         return list(self.entries)
@@ -78,10 +80,14 @@ class ReadingOrder:
 
 
 async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrder:
-    """The order of the case's current focus version, read through the focus contract as the person asking."""
+    """The order of the case's current focus version, read through the focus contract as the person asking. While that
+    version is sorted again, the last finished order is kept (`updating`); a first sort has none to keep."""
     status = await scoring_status(conn, case_id)
+    updating = status == "scoring" and await sorting_again(conn, case_id)
     bands = await entry_bands(conn, case_id)
-    if status != "ready" or bands.focus_version_id is None:
+    if not bands.rows:  # asked again: a version confirmed since then has no order yet, and must not pass for one
+        status, updating = await scoring_status(conn, case_id), False
+    if (status != "ready" and not updating) or bands.focus_version_id is None:
         return ReadingOrder(status=status, version=bands.version, counts={**bands.counts, "unsorted": 0})
     waiting = await repo.unsorted_entries(conn, case_id, bands.focus_version_id)
     must_read = {c.entry_id: c.reason for c in await core_entries(conn, case_id, bands.version)}
@@ -105,6 +111,7 @@ async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrd
         counts={**bands.counts, "unsorted": len(waiting)},
         core=tuple(must_read),
         entries=tuple(entries),
+        updating=updating,
     )
 
 
