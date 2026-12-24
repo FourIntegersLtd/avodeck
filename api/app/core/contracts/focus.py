@@ -33,7 +33,8 @@ the reader and the report read what was confirmed through these functions:
   mention that reads as absent, past or about the family: show neither the words nor the label of an entry before its
   page is recorded as read (rule 3). Empty for a version sorted before the records existed.
 - `core_reason(...)`: the one rule for why an entry is in the must-read core. `core_preview(conn, case_id, start, end)`:
-  how many entries it gives for a period not confirmed yet, by reason (`CorePreview`). It writes nothing.
+  how many entries it gives for a period not confirmed yet, by reason, and how many pages have to be read because
+  their entries could not be listed (`CorePreview`). It writes nothing.
 
 - `entry_bands(conn, case_id, version=None)`: the piles (match, possible, always, unreadable, none) of a version with
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
@@ -67,6 +68,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, StringConstraints, model_validator
 
 from app.core import packs
+from app.core.contracts.record_entries import entries_unread_pages
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.errors import ApiError
 from app.core.http import DbConn
@@ -760,7 +762,8 @@ def core_reason(
 
 class CorePreview(BaseModel):
     """How many entries would be in the must-read core. Each is counted once, under its first reason (`core_reason`),
-    so the four add up to `total`."""
+    so the four add up to `total`. `pages_not_listed` counts pages, not entries, and is not in `total`: pages whose
+    entries could not be listed have no entry to be in the core, and must be read too (decision 0048)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -769,16 +772,26 @@ class CorePreview(BaseModel):
     undated: NonNegativeInt = 0
     kind: NonNegativeInt = 0
     source: NonNegativeInt = 0
+    pages_not_listed: NonNegativeInt = 0
 
 
 async def core_preview(conn: AsyncConnection, case_id: uuid.UUID, start: date, end: date) -> CorePreview | None:
-    """The must-read core a version confirmed now with this period would have, pages set aside left out. Read only.
+    """How much the expert would have to read in full with this period, pages set aside left out. Read only.
 
-    It counts the entries found so far, so it is short while the bundle is still being read. None when the caller
-    cannot see the case or its packs are not loaded: that is not a count of nothing. ValueError when the period ends
-    before it starts."""
+    It promises the core that a sort run now would store for this period, under the case's packs as they are loaded
+    now. It does not promise what is stored later: entries still being found are not counted yet, a page tried again
+    may gain entries, the packs may change before the confirm, and a confirm that writes no new version sorts nothing
+    and keeps the core stored earlier. It counts what must be read, whether or not it has been read.
+
+    None when the caller may not see the case's records (`case.view_content`; seeing that the case exists is not
+    enough) or its packs are not loaded: that is not a count of nothing. ValueError when the period ends before it
+    starts."""
     if start > end:
         raise ValueError("the period ends before it starts")
+    cur = await conn.execute("select app.can_access_case(%s, 'case.view_content')", (case_id,))
+    allowed = await cur.fetchone()
+    if not (allowed and allowed[0]):
+        return None
     pack = await _pack_for_case(conn, case_id)
     if pack is None:
         return None
@@ -804,7 +817,8 @@ async def core_preview(conn: AsyncConnection, case_id: uuid.UUID, start: date, e
         )
         if reason is not None:
             counts[reason] += entries
-    return CorePreview(total=sum(counts.values()), **counts)
+    not_listed = len(await entries_unread_pages(conn, case_id))
+    return CorePreview(total=sum(counts.values()), **counts, pages_not_listed=not_listed)
 
 
 async def entry_raises(conn: AsyncConnection, case_id: uuid.UUID, version: int | None = None) -> list[EntryRaise]:
