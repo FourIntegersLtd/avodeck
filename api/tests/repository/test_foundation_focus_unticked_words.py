@@ -31,7 +31,7 @@ async def test_it_counts_the_words_unticked_for_the_expert_until_they_are_looked
     api_db: Database, admin: psycopg.Connection, seed: Seed
 ) -> None:
     expert, manager = seed.person(), seed.person()
-    org = seed.org(members={expert: "member", manager: "owner"})
+    org = seed.org(members={expert: "expert", manager: "owner"})
     case, other = seed.case(org, expert), seed.case(org, expert)
 
     def word(in_case: uuid.UUID, issue: uuid.UUID, term: str, *, status: str, marked: bool) -> uuid.UUID:
