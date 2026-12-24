@@ -361,6 +361,8 @@
 .rd-pile-entry__date { font-family: var(--font-mono); font-weight: 400; }
 .rd-pile-entry__actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 12px; }
 .rd-pile-entry__read { display: inline-flex; align-items: center; min-height: 52px; color: var(--green); font-weight: 700; }
+.rd-pile-entry__read--not { color: var(--slate); }
+.rd-piles__start { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 16px; }
 .rd-chips { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .rd-chip { background: var(--mint); color: var(--forest); border-radius: 14px; padding: 4px 12px; font-weight: 700; }
 .rd-searches, .rd-opened-why { margin-bottom: 16px; font-size: 17px; }

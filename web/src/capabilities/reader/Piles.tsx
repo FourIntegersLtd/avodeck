@@ -1,11 +1,11 @@
 // Screen 9c, the reading order (decisions 0039 and 0048, when focused review is on for the case): the entries in groups,
 // in each one first those to read in full, then those a search raised, then the rest; a way into each entry's page
-// (where "I've read this" is, after the page was opened); and the spot check of the entries with no link found. The
+// (where "I've read this page" is, after the page was opened); and the spot check of the entries with no link found. The
 // server sorts and records everything (which group, why, what was read, the draw and its answers); nothing is hidden and
 // page order is one tap away. Until a page is read only the names of the searches are shown (rule 3). The answers carry
 // ids and page numbers, never the words of a page, and the address carries term ids, never the expert's words (rule 6).
 import { useEffect, useState } from "react";
-import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { humanise } from "../../foundation/i18n";
@@ -16,30 +16,15 @@ import { useFocusChoice } from "../../foundation/lib/focus";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
 import { count } from "./data";
-import { foundWords, GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
+import { LIST_LIMIT, nextEntry, PAGE_ORDER, pageLink } from "./nextEntry";
+import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
 import { w, type WordKey } from "./words";
 
 type Entry = Schemas["PileEntry"];
 type Spot = Schemas["FocusSpotCheckOut"];
 type Pile = Schemas["PileList"];
 
-const LIST_LIMIT = 500; // the most the server gives at once, so the entries to read in full are together
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
-
-/** The address of an entry's page: the entry (so the page reads it), the matched word ids and the ids of the terms that
- * found them. The page names the terms itself from the expert's list: no word of theirs goes in the address. An entry
- * none of their words found carries the words another search pointed at (sent only once the page was read). */
-export function pageLink(
-  caseId: string,
-  entry: { id: string; first_page: number; matched?: Entry["matched"]; raises?: Entry["raises"] },
-): string {
-  const query = new URLSearchParams({ entry: entry.id });
-  const ids = foundWords(entry);
-  if (ids.length) query.set("match", ids.join(","));
-  const termIds = [...new Set((entry.matched ?? []).map((m) => m.term_id))];
-  if (termIds.length) query.set("term_id", termIds.join(","));
-  return `/cases/${caseId}/read/${entry.first_page}?${query.toString()}`;
-}
 
 function EntryHead({ kind, date, locale }: { kind: string; date: string | null; locale: string | null | undefined }) {
   return (
@@ -81,7 +66,7 @@ function EntryRow({
           <LinkButton variant="secondary" to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
           </LinkButton>
-          <span className="rd-pile-entry__read">{w(entry.read ? "piles.is_read" : "piles.not_read")}</span>
+          <span className={`rd-pile-entry__read${entry.read ? "" : " rd-pile-entry__read--not"}`}>{w(entry.read ? "piles.is_read" : "piles.not_read")}</span>
         </div>
       </article>
     </li>
@@ -110,18 +95,25 @@ function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: En
     ));
 }
 
-/** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped. */
+/** Every search there is, in the order they are named to the expert. */
+const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
+
+/** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped.
+ * One the server does not list was not part of this sort: it is switched off, and is said to be. */
 function Searches({ caseId, changed, stopped }: { caseId: string; changed: number; stopped: boolean }) {
   const { data, error } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })), [caseId, changed]);
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
-  const outcome = (s: Schemas["FocusSearchOut"]) => w(`piles.search_${s.status === "not_finished" && !stopped ? "running" : s.status}`);
+  const outcome = (route: (typeof SEARCHES)[number]) => {
+    const status = data.searches.find((s) => s.route === route)?.status ?? "off";
+    return w(`piles.search_${status === "not_finished" && !stopped ? "running" : status}`);
+  };
   return (
     <section className="rd-searches" aria-labelledby="rd-searches">
       <h2 id="rd-searches">{w("piles.searches")}</h2>
       <ul aria-labelledby="rd-searches">
-        {data.searches.map((s) => (
-          <li key={s.route}>{w("piles.why_detail", { search: w(`piles.route_${s.route}`), detail: outcome(s) })}</li>
+        {SEARCHES.map((route) => (
+          <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
         ))}
       </ul>
     </section>
@@ -286,7 +278,7 @@ function SpotCheck({
                   {e.answer ? (
                     <span className="rd-pile-entry__read">{w(e.answer === "relevant" ? "piles.spot_said_matters" : "piles.spot_said_not")}</span>
                   ) : !canAnswer ? null : !e.read ? (
-                    <span className="rd-pile-entry__read">{w("piles.spot_read_first")}</span>
+                    <span className="rd-pile-entry__read rd-pile-entry__read--not">{w("piles.spot_read_first")}</span>
                   ) : (
                     <>
                       <Button variant="secondary" disabled={pending} onClick={() => answer(e, "relevant")}>
@@ -324,6 +316,7 @@ function SpotCheck({
 export function Piles() {
   const { item, pack } = useCaseFrame();
   const caseId = item.id;
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const address = params.get("pile");
   const asked = isList(address) ? address : null;
@@ -340,6 +333,8 @@ export function Piles() {
   const [more, setMore] = useState<{ entries: Entry[]; next: number | null } | null>(null);
   const [changed, setChanged] = useState(0);
   const [moreProblem, setMoreProblem] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startMessage, setStartMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
   useEffect(() => {
     setMore(null);
     setMoreProblem(null);
@@ -372,6 +367,23 @@ export function Piles() {
       setMoreProblem(errorMessage(error));
     }
   }
+  /** Opens the first entry not read yet, in the order shown. */
+  async function start() {
+    if (starting) return;
+    setStarting(true);
+    setStartMessage(null);
+    try {
+      const first = await nextEntry(caseId, null);
+      if (first) navigate(pageLink(caseId, first));
+      else setStartMessage({ tone: "info", text: w("piles.all_read") });
+    } catch (error) {
+      setStartMessage({ tone: "error", text: errorMessage(error) });
+    } finally {
+      setStarting(false);
+    }
+  }
+  const total = Object.values(data.counts).reduce((sum, n) => sum + n, 0);
+  const totals = { total: count(total, locale), core: count(coreTotal, locale) };
   const notice: WordKey | null =
     data.status === "scoring" ? "piles.scoring" : data.status === "failed" ? "piles.failed" : data.status === "none" ? "piles.not_chosen" : data.status === "idle" ? "piles.not_started" : null;
 
@@ -379,7 +391,7 @@ export function Piles() {
     <div className="rd-piles">
       <div className="rd-piles__bar">
         <h1>{w("piles.heading")}</h1>
-        <LinkButton variant="secondary" to={`/cases/${caseId}/read`}>
+        <LinkButton variant="secondary" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>
           {w("piles.page_order")}
         </LinkButton>
       </div>
@@ -389,6 +401,20 @@ export function Piles() {
         <Notice tone={data.status === "failed" ? "amber" : "info"}>{w(notice)}</Notice>
       ) : (
         <>
+          {startMessage && <Notice tone={startMessage.tone}>{startMessage.text}</Notice>}
+          {pile !== "none" && (
+            <div className="rd-piles__start">
+              <Button disabled={starting} onClick={() => void start()}>
+                {w("piles.start")}
+              </Button>
+              {canSpotCheck && (data.counts.none ?? 0) > 0 && (
+                <LinkButton variant="secondary" to={`/cases/${caseId}/read/piles?pile=none`}>
+                  {w("piles.spot_heading")}
+                </LinkButton>
+              )}
+            </div>
+          )}
+          <p>{w(coreTotal > 0 ? "piles.total_core" : "piles.total", totals)}</p>
           <nav aria-label={w("piles.groups")} className="rd-piles__groups">
             <Link className="rd-pile-tab" to={`/cases/${caseId}/read/piles?pile=core`} aria-current={pile === "core" ? "page" : undefined}>
               <span>{w("piles.group_core")}</span>{" "}

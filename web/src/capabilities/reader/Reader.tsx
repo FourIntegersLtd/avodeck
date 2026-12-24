@@ -3,7 +3,7 @@
 // Every action sends the version it loaded (If-Match). The server decides; this screen shows.
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
@@ -19,7 +19,8 @@ import { loadSplitPct, MAX_SPLIT_PCT, MIN_SPLIT_PCT, saveSplitPct } from "./spli
 import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
-import { useFocusOn } from "../../foundation/lib/focus";
+import { useFocusChoice, useFocusOn } from "../../foundation/lib/focus";
+import { nextEntry, PAGE_ORDER, pageLink } from "./nextEntry";
 import { MyNotes } from "./MyNotes";
 import { NoPages } from "./NoPages";
 import { AgainstDialog } from "./AgainstDialog";
@@ -74,7 +75,7 @@ export function Reader() {
   const [focusFind, setFocusFind] = useState(false);
   const [host] = useState(() => document.createElement("div"));
   const n = Number(pageNo);
-  if (!pageNo) return <FirstUnread caseId={caseId} />;
+  if (!pageNo) return <StartReading caseId={caseId} />;
   if (!Number.isInteger(n) || n <= 0) return <Navigate to={`/cases/${caseId}/read`} replace />;
   const find: Find = {
     found,
@@ -108,7 +109,19 @@ export function Reader() {
   );
 }
 
-/** `read` with no page: open the first page not yet read (else page 1). */
+/** `read` with no page: the reading order when focused review is on for the case, unless page order was asked for. */
+function StartReading({ caseId }: { caseId: string }) {
+  const state: unknown = useLocation().state;
+  const pages = typeof state === "object" && state !== null && "order" in state && state.order === PAGE_ORDER.order;
+  const choice = useFocusChoice(caseId);
+  if (!pages && !choice.error) {
+    if (!choice.data) return <Loading />;
+    if (choice.data.on) return <Navigate to={`/cases/${caseId}/read/piles`} replace />;
+  }
+  return <FirstUnread caseId={caseId} />;
+}
+
+/** In page order: open the first page not yet read (else page 1). */
 function FirstUnread({ caseId }: { caseId: string }) {
   const first = useResource(
     () => unwrap(api.GET("/v1/cases/{case_id}/pages", { params: { path: { case_id: caseId }, query: { filter: "unread", limit: 1 } } })),
@@ -161,8 +174,8 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const clipList = useClips(caseId);
   useEffect(() => forgetClipImages, [caseId]); // the pictures kept for this case are let go on leaving it
   const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
-  const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this" reads that entry
-  const openedEntry = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
+  const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this page" reads that entry
+  const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
   const matched = useMatchMarks(caseId, pageNo, read, openedEntry ? foundWords(openedEntry.entry) : []);
   // From a group the server only accepts the read once it has sent this person the picture: wait for it (or its failure).
   const [pictureHere, setPictureHere] = useState(false);
@@ -298,6 +311,22 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
       caseProgressChanged(caseId);
       await loadFacts();
       progress.reload();
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Opened from the reading order: the main button goes on in that order, not to the next page of the bundle. */
+  async function goToNextEntry() {
+    if (busy || !openedEntry) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const next = await nextEntry(caseId, openedEntry.entry);
+      if (next) navigate(pageLink(caseId, next));
+      else setNotice(w("piles.all_read"));
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -1193,14 +1222,18 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
             </>
           )}
         </div>
-        {read ? (
+        {read && entryId && (openedEntry || !entryLookedFor) ? (
+          <Button arrow disabled={busy || !openedEntry} onClick={() => void goToNextEntry()}>
+            {w("piles.next_entry")}
+          </Button>
+        ) : read ? (
           <Button arrow disabled={nextPage === null} onClick={() => nextPage !== null && go(nextPage)}>
             {w("read.next")}
           </Button>
         ) : (
           <Button disabled={busy || (entryId !== null && !pictureHere)} onClick={() => void markRead()}>
             <TickIcon />
-            {w(entryId ? "piles.read" : "read.mark_read")}
+            {w("read.mark_read")}
           </Button>
         )}
       </footer>

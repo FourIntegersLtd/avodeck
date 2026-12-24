@@ -53,20 +53,26 @@ export function Why({ entry, terms }: { entry: Entry; terms: Terms }) {
   );
 }
 
+interface OpenedEntry {
+  opened: { entry: Entry; terms: Terms } | null;
+  /** The entry was looked for: with none `opened` it is gone, or could not be had. */
+  settled: boolean;
+}
+
 /** The entry this page was opened for, asked for by its id once the page is read, so its reasons and words are here
- * without going back, wherever the entry now is in the lists. Null before the read, and when the entry is gone. */
-export function useOpenedEntry(caseId: string, entryId: string | null, read: boolean): { entry: Entry; terms: Terms } | null {
-  const [found, setFound] = useState<{ entry: Entry; terms: Terms } | null>(null);
+ * without going back, wherever the entry now is in the lists. None before the read, and when the entry is gone. */
+export function useOpenedEntry(caseId: string, entryId: string | null, read: boolean): OpenedEntry {
+  const [found, setFound] = useState<OpenedEntry>({ opened: null, settled: false });
   useEffect(() => {
-    setFound(null);
+    setFound({ opened: null, settled: false });
     if (!read || !entryId) return;
     let current = true;
     unwrap(api.GET("/v1/cases/{case_id}/entries", { params: { path: { case_id: caseId }, query: { entry_id: entryId } } }))
       .then(({ entries, terms }) => {
         const entry = entries.find((e) => e.id === entryId && !e.locked);
-        if (current && entry) setFound({ entry, terms });
+        if (current) setFound({ opened: entry ? { entry, terms } : null, settled: true });
       })
-      .catch(() => undefined); // the page is still read; its reasons are on its row in the list
+      .catch(() => current && setFound({ opened: null, settled: true })); // the page is still read; its reasons are on its row in the list
     return () => {
       current = false;
     };

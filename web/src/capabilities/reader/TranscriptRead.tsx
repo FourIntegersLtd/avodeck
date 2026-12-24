@@ -13,6 +13,7 @@ import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-c
 import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, ProgressBar, Spinner } from "../../foundation/ui";
 import { count } from "./data";
 import { pageImage } from "../../foundation/lib/pageImageCache";
+import { PAGE_ORDER } from "./nextEntry";
 import { w } from "./words";
 import { saveBlob } from "../../foundation/lib/files";
 import { appendices as appendixLists, NO_ENTRIES, TranscriptContents, UNREAD } from "./TranscriptContents";
@@ -642,7 +643,7 @@ export function TranscriptRead() {
       <header className="rd-transcript__bar">
         <h1>{w("transcript.heading")}</h1>
         <div className="rd-transcript__actions">
-          <LinkButton variant="secondary" to={`/cases/${caseId}/read`}>{w("transcript.page_by_page")}</LinkButton>
+          <LinkButton variant="secondary" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>{w("transcript.page_by_page")}</LinkButton>
           <Menu label={w("transcript.download_menu")} trigger={w("transcript.download_menu")}>
             <MenuSection>
               <MenuItem onClick={() => void download("docx")} disabled={preparingFile || status !== "ready"}>
