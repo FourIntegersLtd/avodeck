@@ -23,7 +23,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
-from app.core.ai.kit import AiTask
+from app.core.ai.kit import AiTask, InvalidOutput
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.features.pipeline import extract
@@ -177,7 +177,9 @@ def raised(read: Read) -> Raise | None:
 
 async def read_batch(ask: Ask, items: Sequence[Item], reasons: Collection[str]) -> BatchRead:
     """Never raises for a failed call: what has no answer is left out, and the caller counts it as not covered. An
-    answer the schema refused was already asked for twice (`AiKit`), so it is not asked for again here."""
+    answer the schema refused was already asked for twice (`AiKit`), so it is not asked for again here. `asked` holds
+    the entries the model answered about, also when the answer was invalid or cut off: a failure before an answer
+    (the database, the connection) uses up no try."""
     reads: dict[uuid.UUID, Read] = {}
     asked: frozenset[uuid.UUID] = frozenset()
     for _ in range(2):
@@ -186,12 +188,14 @@ async def read_batch(ask: Ask, items: Sequence[Item], reasons: Collection[str]) 
             break
         ids = {item.entry_id for item in waiting}
         try:
-            reads |= checked(waiting, await ask(waiting), reasons)
+            answer = await ask(waiting)
+            asked |= ids
+            reads |= checked(waiting, answer, reasons)
         except ProcessingPaused as why:
             return BatchRead(reads, paused=why.reason, asked=asked)
         except Exception as exc:
             log.warning("a batch of entries has no AI read: %s", type(exc).__name__)
-            asked |= ids
+            if isinstance(exc, InvalidOutput):
+                asked |= ids
             break
-        asked |= ids
     return BatchRead(reads, asked=asked)
