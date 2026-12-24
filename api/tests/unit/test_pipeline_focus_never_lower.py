@@ -61,3 +61,22 @@ def test_a_possible_entry_from_before_raises_were_recorded_stays() -> None:
 def test_an_entry_a_search_raised_is_never_in_no_pile() -> None:
     got = never_lower(Scored("e", "none", 0.0, ()), None, raised=True, raises_recorded=True)
     assert (got.band, got.score) == ("possible", 0.5)
+
+
+@pytest.mark.parametrize(
+    ("same_rules", "now", "before", "raised", "band"),
+    [
+        (True, "none", Stored("unreadable", 0.0, ()), False, "none"),
+        (True, "none", Stored("unreadable", 0.0, ()), True, "possible"),
+        (True, "none", Stored("unreadable", 0.0, (), "source"), False, "always"),
+        (True, "match", Stored("unreadable", 0.0, ()), True, "match"),
+        (True, "unreadable", Stored("unreadable", 0.0, ()), False, "unreadable"),
+        (False, "none", Stored("unreadable", 0.0, ()), False, "unreadable"),
+        (True, "none", Stored("match", 0.75, (HIT,)), True, "match"),
+    ],
+)
+def test_only_a_page_that_can_be_read_now_under_the_same_rules_stops_being_unreadable(
+    same_rules: bool, now: str, before: Stored, raised: bool, band: str
+) -> None:
+    got = never_lower(Scored("e", now, 0.0, ()), before, raised=raised, raises_recorded=True, same_rules=same_rules)
+    assert got.band == band

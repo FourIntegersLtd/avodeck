@@ -152,3 +152,19 @@ async def test_the_run_says_that_the_rules_changed_since_the_focus_was_confirmed
     release()
     await run(h)
     assert set((await changed(h)).values()) == {True}
+
+
+async def test_a_page_too_faint_under_the_frozen_rules_is_not_readable_because_a_release_says_so(
+    h: Any, admin: psycopg.Connection, seed: Seed, release: Any
+) -> None:
+    faint, _ = await Rows(admin, seed, h).entry("zz nothing here", confidence=0.3)
+    freeze(admin, h, "words")
+    await run(h)
+    assert stored(admin, h.case_id)[faint][0] == "unreadable"
+    release()
+    admin.execute(
+        "update app.pages set ocr_confidence = 0.9 where bundle_id = (select bundle_id from app.cases where id = %s)",
+        (h.case_id,),
+    )
+    await run(h)
+    assert stored(admin, h.case_id)[faint][0] == "unreadable", "the packs changed, so nothing is lowered"
