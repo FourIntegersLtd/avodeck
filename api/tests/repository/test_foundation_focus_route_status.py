@@ -7,7 +7,7 @@ A version confirmed before routes were recorded (rule set 1) has none to wait fo
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 import pytest
@@ -138,15 +138,13 @@ async def test_only_a_page_a_person_set_aside_leaves_the_reading_order_and_the_c
     admin: psycopg.Connection,
     seed: Seed,
     world: dict[str, Any],  # noqa: F811
-    how: SetAside,
+    how: SetAside | Literal["suggested copy"],
 ) -> None:
     """A copy the computer only suggested must still be read: it stays in the core and in its group."""
     version = add_focus_version(admin, world["case"], 1, world["expert"], frozen("words"))
     entry = world["entries"][0]
     score(admin, world, version)
-    admin.execute(
-        "update app.entry_focus_scores set core = true, core_reason = 'period' where entry_id = %s", (entry,)
-    )
+    admin.execute("update app.entry_focus_scores set core = true, core_reason = 'period' where entry_id = %s", (entry,))
     admin.execute(
         "insert into app.entry_focus_raises (entry_id, case_id, focus_version_id, route, term_id, word_ids)"
         " values (%s, %s, %s, 'words', %s, '{w1}')",
@@ -159,7 +157,7 @@ async def test_only_a_page_a_person_set_aside_leaves_the_reading_order_and_the_c
         bands = await focus.entry_bands(conn, world["case"])
         core = await focus.core_entries(conn, world["case"])
         raises = await focus.entry_raises(conn, world["case"])
-    left = {entry} if how == "suggested copy" else set()
+    left: set[uuid.UUID] = {entry} if how == "suggested copy" else set()
     assert {r.entry_id for r in bands.rows} == left
     assert sum(bands.counts.values()) == len(left)
     assert {c.entry_id for c in core} == left
