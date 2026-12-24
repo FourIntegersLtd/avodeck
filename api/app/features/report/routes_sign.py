@@ -28,6 +28,7 @@ from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.email_address import is_email
+from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.errors import ApiError
 from app.core.http import DbConn
@@ -37,7 +38,6 @@ from app.features.report.checks import (
     named_expert,
     scope_problems,
     standing_problems,
-    undecided_findings,
 )
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
 from app.features.report.jobs import file_path, latest_draft
@@ -143,7 +143,7 @@ async def _scope_unchanged(
 
 async def _findings_decided(conn: Any, case_id: uuid.UUID) -> None:
     """The extra checks can run again after the final check passed: nothing they found since is sealed over."""
-    if await undecided_findings(conn, case_id):
+    if await undecided_finding_ids(conn, case_id):
         raise conflict("final_check_needed", "There are new things to look at since the final check. Run it again.")
 
 

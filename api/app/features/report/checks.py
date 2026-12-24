@@ -28,6 +28,7 @@ from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
+from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog
 from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
 from app.core.contracts.step_meters import answered_count
@@ -417,20 +418,13 @@ async def _report_built(i: Inputs, r: Result) -> Result:
     return r.failing([] if i.paragraphs and i.page_count is not None else [fix("S16", "build")])
 
 
-async def undecided_findings(conn: AsyncConnection, case_id: uuid.UUID) -> list[dict[str, Any]]:
-    """The things to look at that nobody has decided, as places to go. Signing asks again: the checks that make them
-    can run after the final check passed."""
-    cur = await conn.execute(
-        "select id from app.findings where case_id = %s and status = 'open' and decision is null"
-        " order by created_at, id",
-        (case_id,),
-    )
-    return [fix("S13", row[0]) for row in await cur.fetchall()]
+async def _to_decide(conn: AsyncConnection, case_id: uuid.UUID) -> list[dict[str, Any]]:
+    return [fix("S13", finding_id) for finding_id in await undecided_finding_ids(conn, case_id)]
 
 
 async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: Sequence[Mapping[str, Any]]) -> bool:
     """Whether a stored run's `findings_decided` is no longer the answer: one was made, decided or closed since."""
-    now = Result("findings_decided", "core").failing(await undecided_findings(conn, case_id)).out()
+    now = Result("findings_decided", "core").failing(await _to_decide(conn, case_id)).out()
     stored = [r for r in results if r["source"] == "core" and r["key"] == "findings_decided"]
     return [_said(r) for r in stored] != [_said(now)]
 
@@ -650,7 +644,7 @@ async def _spot_check_done(i: Inputs, r: Result) -> Result:
 
 
 async def _findings_decided(i: Inputs, r: Result) -> Result:
-    return r.failing(await undecided_findings(i.conn, i.case_id))
+    return r.failing(await _to_decide(i.conn, i.case_id))
 
 
 def _paragraphs(text: str) -> list[str]:
