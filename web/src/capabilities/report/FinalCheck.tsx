@@ -43,8 +43,9 @@ function useResultName() {
   return (r: Result) => r.text ?? (t(`report.check.name.${r.key}`, {}, "") || kindWord(pack, r.key));
 }
 const UNITS = ["fact", "quote", "page", "question", "guideline", "figure", "entry"] as const;
-/** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know). */
-const explanation = (r: Result) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, {}, "")) || t(`report.check.explain.${r.key}`, {}, ""));
+/** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know).
+ * `size`: how many entries the check of the entries with no link found asks for, as the server says. */
+const explanation = (r: Result, size: number) => r.explain ?? ((r.code && t(`report.check.explain.${r.key}.${r.code}`, { size }, "")) || t(`report.check.explain.${r.key}`, { size }, ""));
 
 /** "214 facts" or "1,231 of 1,231 pages"; just the number for a unit this screen has no word for. */
 function counted(r: Result, locale: string): string | null {
@@ -123,6 +124,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   if (version && version.status !== "draft") return <AfterSigning caseId={caseId} version={version} onChanged={report.reload} />;
   const check = found.data ?? null;
   const { declarations } = pack.data;
+  const size = check?.spot_check_sample_size ?? 0;
   const failed = check?.failed ?? [];
   const notRun = check?.not_run ?? [];
   const passed = check?.passed_checks ?? [];
@@ -178,14 +180,14 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
             r.key === "required_contents_present" && report.data ? (
               <Contents key={r.key} caseId={caseId} result={r} items={report.data.checklist.items} />
             ) : (
-              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} />
+              <Failed key={r.key} caseId={caseId} result={r} size={size} declarations={declarations} />
             ),
           )}
           {notRun.map((r) => (
             <li key={r.key} aria-label={nameOf(r)}>
               <Callout title={<Titled lead={w("check.unchecked_title")} name={nameOf(r)} />} icon={<AlertIcon />}>
                 <p>{w("check.not_run")}</p>
-                {explanation(r) && <p>{explanation(r)}</p>}
+                {explanation(r, size) && <p>{explanation(r, size)}</p>}
               </Callout>
             </li>
           ))}
@@ -215,7 +217,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
           <p className="av-muted">{w("check.warned_intro")}</p>
           <ul className="rp-fixes">
             {warned.map((r) => (
-              <Failed key={r.key} caseId={caseId} result={r} declarations={declarations} lead={w("check.warned_title")} />
+              <Failed key={r.key} caseId={caseId} result={r} size={size} declarations={declarations} lead={w("check.warned_title")} />
             ))}
           </ul>
         </section>
@@ -333,7 +335,7 @@ function PagesToRead({ caseId, result }: { caseId: string; result: Result }) {
   );
 }
 
-function Failed({ caseId, result, declarations, lead = w("check.failed_title") }: { caseId: string; result: Result; declarations: Schemas["CasePack"]["declarations"]; lead?: string }) {
+function Failed({ caseId, result, size, declarations, lead = w("check.failed_title") }: { caseId: string; result: Result; size: number; declarations: Schemas["CasePack"]["declarations"]; lead?: string }) {
   const nameOf = useResultName();
   const locale = useLocale();
   const fix = result.fixes[0] ?? result.fix;
@@ -342,7 +344,7 @@ function Failed({ caseId, result, declarations, lead = w("check.failed_title") }
   return (
     <li aria-label={nameOf(result)}>
       <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
-        {explanation(result) && <p>{explanation(result)}</p>}
+        {explanation(result, size) && <p>{explanation(result, size)}</p>}
         {result.unit === "entry" && !!result.total && <p>{counted(result, locale)}</p>}
         {pages ? <PagesToRead caseId={caseId} result={result} /> : result.count > 1 && <p>{w("check.count", { count: result.count })}</p>}
         {result.key === "declaration_acknowledged" && <Acknowledge caseId={caseId} declarations={declarations} />}
