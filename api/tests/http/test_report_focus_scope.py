@@ -25,8 +25,8 @@ from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.focus import (
-    add_core,
     PERIOD,
+    add_core,
     confirm_focus,
     draw_sample,
     person_flag,
