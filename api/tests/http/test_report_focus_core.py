@@ -481,8 +481,29 @@ async def test_a_search_that_missed_an_entry_on_a_page_set_aside_says_so_in_the_
     shown = " ".join(await scope_text(client_for, ready))
     assert "The records hold 2 entries on the pages that were not set aside." in shown
     assert (
-        "it looked at 2 entries and put forward 1. It could not look at 1 entry. This can include entries on" in shown
+        "it looked at 2 entries and put forward 1, not counting pages already set aside then. It could not look at"
+        " 1 entry. This can include entries on" in shown
     )
+
+
+async def test_a_page_set_aside_after_the_sort_does_not_make_the_numbers_of_a_search_untrue(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: Steps,  # noqa: F811
+) -> None:
+    """Setting a page aside queues no sort, so the numbers stay those of the last one: the search looked at 2 entries,
+    and only 1 of them is on a page that is not set aside now. The report says when it was, never where."""
+    version = confirm_focus(admin, ready.case, ready.expert, runs={})
+    score_none_pile(admin, ready.case, version, ready.pages[0], 2)
+    score_none_pile(admin, ready.case, version, ready.pages[2], 1)
+    record_runs(admin, ready.case, version, {"words": "partial"}, considered=2, raised=1, not_covered=1)
+    admin.execute("update app.pages set quarantined = true where id = %s", (ready.pages[2],))
+    await steps["build"]()
+    shown = " ".join(await scope_text(client_for, ready))
+    assert "The records hold 2 entries on the pages that were not set aside." in shown
+    assert "ran in part. When the records were last sorted, it looked at 2 entries" in shown
+    assert "On the pages that were not set aside, it looked at" not in shown
 
 
 async def test_a_search_that_failed_is_stated_and_does_not_block_signing(

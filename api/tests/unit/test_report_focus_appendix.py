@@ -238,12 +238,13 @@ def test_the_ai_read_states_its_run_what_it_missed_and_that_it_only_suggested_an
 
 
 @pytest.mark.parametrize("route", ["words", "ai_read"])
-def test_with_pages_set_aside_a_search_says_where_what_it_could_not_look_at_may_be(
+def test_with_pages_set_aside_a_search_says_when_its_numbers_were_counted(
     route: str, pack: MergedPack, facts: ScopeFacts
 ) -> None:
-    """What a search looked at is counted without the pages set aside, what it could not look at with them: the line
-    says so, or the two do not add up to the entries the report counts. A search whose only gap is on such a page is
-    not said to have failed to run."""
+    """The numbers are those of the last sort, and setting a page aside later queues none. What a search looked at was
+    counted without the pages set aside then, what it could not look at with them. So the line says when it was
+    counted, never that all of it is on pages not set aside now. A search whose only gap is on a page set aside is not
+    said to have failed to run."""
 
     def said(status: str, considered: int, raised: int, missed: int) -> str:
         found = replace(
@@ -254,16 +255,20 @@ def test_with_pages_set_aside_a_search_says_where_what_it_could_not_look_at_may_
         return next(s for s in lines if "looked at" in s and s.startswith("Search "))
 
     assert said("partial", 2, 1, 1).endswith(
-        ": ran in part. On the pages that were not set aside, it looked at 2 entries and put forward 1. It could not"
-        " look at 1 entry. This can include entries on pages that were set aside."
+        ": ran in part. When the records were last sorted, it looked at 2 entries and put forward 1, not counting"
+        " pages already set aside then. It could not look at 1 entry. This can include entries on pages that were set"
+        " aside."
     )
     failed = said("failed", 0, 0, 1)
     assert "did not run" not in failed
     assert failed.endswith(
-        ": it looked at no entries on the pages that were not set aside. It could not look at 1 entry. This can"
-        " include entries on pages that were set aside."
+        ": when the records were last sorted, it looked at no entries, not counting pages already set aside then. It"
+        " could not look at 1 entry. This can include entries on pages that were set aside."
     )
-    assert said("ran", 2, 1, 0).endswith(": ran. It looked at 2 entries and put forward 1.")
+    assert said("ran", 2, 1, 0).endswith(
+        ": ran. When the records were last sorted, it looked at 2 entries and put forward 1, not counting pages already"
+        " set aside then."
+    )
 
 
 def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_counted(
