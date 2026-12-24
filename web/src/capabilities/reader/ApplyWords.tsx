@@ -26,7 +26,7 @@ function Waiting({ caseId, focus, locale }: { caseId: string; focus: Focus; loca
             <span className="rd-spot__confirms-words">{i.status === "removed" ? w("piles.confirms_removed") : used(i.terms.filter((x) => x.ticked).map((x) => x.term))}</span>
           </li>
         ))}
-        {focus.index_date && <li>{w("piles.confirms_event", { date: formatDay(focus.index_date, locale) })}</li>}
+        <li>{focus.index_date ? w("piles.confirms_event", { date: formatDay(focus.index_date, locale) }) : w("piles.confirms_no_event")}</li>
         {focus.period && <li>{w("piles.confirms_period", { from: formatDay(focus.period.start, locale), to: formatDay(focus.period.end, locale) })}</li>}
         {focus.unticked_for_you > 0 && <li>{w("piles.confirms_unticked", { count: focus.unticked_for_you })}</li>}
       </ul>
