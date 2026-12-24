@@ -1470,6 +1470,8 @@ Decision 0039, flags `focus_filter` and `focus_ai_terms`.
 | topic_key | The pack topic it came from, if any |
 | status | `suggested`, `accepted` or `removed`; only accepted words are used, and a word is accepted only when the expert typed it or ticked it |
 | retired | True when a pack word is unticked because the expert reworded the issue (not because they unticked it); rewording back offers such a word again, unticked. Cleared by any tick or untick |
+| chosen | How the expert chose the word when they last did: `typed` or `ticked`; empty while it is not chosen, and for a word chosen before this was kept (then `expert` words count as typed, the others as ticked) |
+| unticked_for_you | True when migration 0384 unticked the word because an earlier confirm had ticked it by itself. The issues screen says so; cleared when the expert next confirms there |
 
 ### focus_versions
 Decision 0039, flag `focus_filter`.
