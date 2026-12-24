@@ -7,7 +7,7 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Pages you've read | Coverage, read progress |
 | Pages we couldn't read | OCR failures, low-confidence pages |
 | We couldn't get your transcript ready / Try again | Entries job failed, retry |
-| Your reading order / Must read in full, Read first, Read next, Always worth reading, Could not be read reliably, No link found by the computer | Pile, band, relevance score, bucket |
+| Your reading order / Must read in full, Read first, Read next, Listed whatever the searches found, Could not be read reliably, No link found by the computer | Pile, band, relevance score, bucket |
 | How the searches went / This search ran, This search ran on part of the records, This search did not run, This search had nothing to look for, This search is switched off, Still running, This search did not finish | Route run status, recall route |
 | Check the entries with no link found | Spot check, recall sample |
 | We have tried this several times and it has not worked. Your files and work are safe. Please contact support and we will look into it. | "Try again" refused after 5 retries of one job (`retry_limit`) |
@@ -51,14 +51,16 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Your trial pack needs rebuilding | Stale artefact |
 | Issues in this case | Focus topics, search terms, relevance filter |
 | Related words | Terms, synonyms, expansions, keywords |
+| The dates you will read in full | Must-read period, core period, index window, date range |
+| Must read in full (the group; in a sentence, "the entries you must read in full") | Core, must-read core, Read these in full, mandatory entries |
 | Read first | Relevant pile, positive hits |
 | Read next | Possible pile, low-confidence matches |
-| Always worth reading | Always-shown pile, whitelist |
+| Listed whatever the searches found | Always worth reading, always-shown pile, whitelist |
 | Could not be read reliably | Unreadable pile, low OCR confidence |
 | No link found by the computer | Not-matched pile, irrelevant, filtered out |
 | Why this is here | Match reason, score, rank |
 | Show all in page order | Remove filter, unsorted view |
-| I've read this entry | Mark entry processed |
+| I've read this page | I've read this, I've read this entry, mark entry processed |
 | Show me some entries | Spot check, elusion sample |
 | Check and cite | Verify and attach, citation workflow |
 | Not checked yet | Unverified, suggested (on the timeline and in lists) |
