@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import psycopg
+import pypdfium2
 import pytest
 from fastapi import FastAPI
 from reportlab.pdfgen.canvas import Canvas
@@ -21,7 +22,6 @@ from reportlab.pdfgen.canvas import Canvas
 from app.core.db import Database
 from app.core.pdf import PDFIUM_LOCK
 from app.core.storage import CaseFileStorage
-from app.features.report import pdf_out
 from tests.fixtures.report.world import CRYPTO, Reads, World, app_for, build
 from tests.support.db import ClientFor
 from tests.support.files import local_storage
@@ -84,13 +84,13 @@ async def test_the_page_is_drawn_off_the_event_loop_under_the_pdfium_lock(
     client_for: ClientFor, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[tuple[bool, bool]] = []
-    real = pdf_out.pypdfium2.PdfDocument
+    real = pypdfium2.PdfDocument
 
     def spy(*args: Any, **kwargs: Any) -> Any:
         seen.append((threading.current_thread() is threading.main_thread(), PDFIUM_LOCK.locked()))
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(pdf_out.pypdfium2, "PdfDocument", spy)
+    monkeypatch.setattr(pypdfium2, "PdfDocument", spy)
     got = await (await client_for(world.expert)).get(world.url("report/preview/2"))
     assert got.status_code == 200, got.text
     assert (got.headers["content-type"], got.headers["cache-control"]) == ("image/png", "private, no-store")
