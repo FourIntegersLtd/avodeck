@@ -11,6 +11,8 @@ as $$
 begin
   if session_user = 'app_api' and new.duplicate_status = 'confirmed'
      and (tg_op = 'INSERT' or old.duplicate_status is distinct from 'confirmed')
+     -- Until the matrix knows the action (9023) there is nothing to check: the guard may be live first.
+     and app.case_action_allowed('page.confirm_duplicate', 'named_expert', 'owner', 'personal')
      and not app.can_access_bundle(new.bundle_id, 'page.confirm_duplicate') then
     raise exception using errcode = '42501', message = 'only the named expert confirms a copy';
   end if;

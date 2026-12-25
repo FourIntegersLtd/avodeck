@@ -53,6 +53,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Request, Response
+from psycopg.errors import InsufficientPrivilege
 
 from app.core import audit, sandbox
 from app.core.ai import pii
@@ -126,6 +127,10 @@ def _not_found() -> ApiError:
     return ApiError("not_found", "Not found.", 404)
 
 
+def _forbidden() -> ApiError:
+    return ApiError("forbidden", "You cannot do that on this case.", 403)
+
+
 def _page(copy: repo.Copy) -> DuplicatePage:
     return DuplicatePage(
         page_id=copy.page_id,
@@ -160,7 +165,7 @@ async def review_duplicate(
     """Keep the copy set aside, or bring the page back. Confirming takes the page out of what is read and cited,
     so it is the named expert's alone (permissions.md)."""
     if body.action == "confirm" and not _confirms_copies(access):
-        raise ApiError("forbidden", "You cannot do that on this case.", 403)
+        raise _forbidden()
     current = await repo.copy_review(conn, case_id, page_id)
     if current is None:
         raise _not_found()
@@ -169,7 +174,10 @@ async def review_duplicate(
     if current.copy_of_page_id is None or current.status not in ("suggested", "confirmed"):
         raise ApiError("conflict", "This page is not set aside as a copy.", 409)
     status, action = _REVIEW[body.action]
-    moved = await repo.review_copy(conn, page_id, status, scope.person_id, version)
+    try:
+        moved = await repo.review_copy(conn, page_id, status, scope.person_id, version)
+    except InsufficientPrivilege:  # the database's own check of who confirms (0166)
+        raise _forbidden() from None
     if moved is None:
         raise stale()
     await audit.record(conn, action=action, target=f"page:{page_id}", case_id=case_id)
@@ -201,9 +209,12 @@ async def set_aside_page(
     if (await repo.copy_review(conn, case_id, original_id) or page).copy_of_page_id is not None:
         raise ApiError("conflict", "That page is itself a copy.", 409)
     decided = _confirms_copies(access)
-    moved = await repo.set_aside_as_copy(
-        conn, page_id, original_id, "confirmed" if decided else "suggested", scope.person_id
-    )
+    try:
+        moved = await repo.set_aside_as_copy(
+            conn, page_id, original_id, "confirmed" if decided else "suggested", scope.person_id
+        )
+    except InsufficientPrivilege:
+        raise _forbidden() from None
     if moved is None:
         raise _not_found()
     await audit.record(
