@@ -404,3 +404,18 @@ async def test_a_removed_issue_is_not_asked_about(
     assert sent.status_code == 409
     assert bedrock.requests == []
     assert term_audits(admin, world) == []
+
+
+async def test_a_word_that_is_too_long_is_said_to_be_too_long(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """ROUGH-020: the limit goes back with the refusal, so the screen can say it; the word itself never does."""
+    issue = add_focus_issue(admin, world["case"], origin="expert", text="Whether the follow-up was arranged")
+    client = await client_for(world["expert"])
+    path = url(world, f"focus/issues/{issue}/terms")
+    refused = await client.post(path, json={"term": "x" * 400})
+    assert refused.status_code == 422
+    assert (refused.json()["error"]["code"], refused.json()["error"]["longest"]) == ("word_too_long", 60)
+    assert "xxx" not in refused.text
+    assert (await client.post(path, json={"term": "  " + "y" * 60 + " "})).status_code == 201  # as it is kept
+    assert (await client.post(path, json={"term": "   "})).status_code == 422
