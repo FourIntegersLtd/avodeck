@@ -1,12 +1,12 @@
 """`app.report_ai_call_summary(case)` (migration 0620): the AI calls of a case for the methodology appendix.
 
 It is `security definer`, so that access is worked out once and not for each row. It must show each person exactly what
-row-level security on `ai_calls` shows them, a job its own case only, and nobody a case by naming it in a setting.
+row-level security on `ai_calls` shows them, and nobody a case by naming it in a setting. It is for requests only: the
+build's own policy on the table is quick, so the build reads the table.
 """
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
@@ -15,7 +15,7 @@ import pytest
 
 from app.core.contracts.ai_calls import ai_call_summary
 from app.core.db import Database
-from app.features.report.assemble import ai_tasks_used
+from app.features.report.assemble import ai_tasks_used, methodology
 from tests.fixtures.report.world import MODEL, Reads, World, build
 from tests.support.db import scope_for
 from tests.support.packs import BOTH
@@ -74,11 +74,17 @@ async def test_the_calls_are_grouped_and_in_order(api_db: Database, world: World
     assert (found[2].first_at.day, found[2].last_at.day) == (1, 3)
 
 
-async def test_a_job_sees_its_own_case_only(worker_db: Database, world: World) -> None:
+async def test_the_screen_and_the_built_report_state_the_same_calls(
+    api_db: Database, worker_db: Database, admin_dsn: str, world: World
+) -> None:
+    """The build reads the table itself, as its own job, or on a connection row-level security does not apply to."""
+    async with api_db.request(scope_for(world.expert)) as conn:
+        shown = await methodology(conn, world.case, None, ai_tasks_used)
+    assert len(shown.tasks) == 4
     async with worker_db.job(world.case) as conn:
-        assert len(await ai_tasks_used(conn, world.case)) == 4
-    async with worker_db.job(uuid.uuid4()) as conn:
-        assert await ai_tasks_used(conn, world.case) == []
+        assert await methodology(conn, world.case, None) == shown
+    async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as own:
+        assert await methodology(own, world.case, None) == shown
 
 
 async def test_a_request_cannot_pass_for_a_job(api_db: Database, world: World) -> None:
@@ -87,9 +93,9 @@ async def test_a_request_cannot_pass_for_a_job(api_db: Database, world: World) -
         assert await ai_tasks_used(conn, world.case) == []
 
 
-def test_only_the_two_app_roles_may_call_it(admin: psycopg.Connection) -> None:
+def test_only_the_apis_role_may_call_it(admin: psycopg.Connection) -> None:
     rows = admin.execute(
         "select r, has_function_privilege(r, 'app.report_ai_call_summary(uuid)', 'execute')"
         " from unnest(array['app_api', 'app_worker', 'anon', 'authenticated']) r"
     ).fetchall()
-    assert dict(rows) == {"app_api": True, "app_worker": True, "anon": False, "authenticated": False}
+    assert dict(rows) == {"app_api": True, "app_worker": False, "anon": False, "authenticated": False}

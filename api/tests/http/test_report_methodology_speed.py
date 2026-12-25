@@ -20,19 +20,19 @@ from psycopg import AsyncConnection
 from app.core.config import DEFAULT_API_STATEMENT_TIMEOUT_MS
 from app.core.contracts.reading import PageReads
 from app.core.db import Database
-from app.features.report.assemble import methodology
+from app.features.report.assemble import ai_tasks_used, methodology
 from tests.fixtures.report.world import CRYPTO, Reads, World, app_for, build
 from tests.support.db import ClientFor, scope_for
 from tests.support.files import local_storage
 from tests.support.packs import BOTH
-from tests.support.report_big_case import BigCase, drop_words, fill_big_case
+from tests.support.report_big_case import BigCase, analyze, drop_words, fill_big_case
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
 COMBO = BOTH[1]
 QUERIES = 17  # the whole request, with signing in and the access check
-MAX_DATABASE_PAGES = 5_000  # one statement; the slow one touched over 160,000
+PAGES = 900
 
 
 @pytest.fixture
@@ -69,7 +69,7 @@ async def test_the_panel_opens_on_900_pages_with_no_more_queries_than_on_ten(
     client_for: ClientFor, seed: Seed, admin: psycopg.Connection, admin_dsn: str
 ) -> None:
     counts = []
-    for pages in (10, 900):
+    for pages in (10, PAGES):
         w, big = await grown(seed, admin, admin_dsn, pages)
         got = await (await client_for(w.expert)).get(w.url("report/methodology"))
         assert got.status_code == 200, got.text
@@ -99,9 +99,17 @@ class Weighed:
 async def test_no_statement_of_the_panel_checks_access_once_for_each_row(
     api_db: Database, seed: Seed, admin: psycopg.Connection, admin_dsn: str
 ) -> None:
-    w, _ = await grown(seed, admin, admin_dsn, 900)
+    """One access check is weighed in the same database first. A statement that made one for each page (or AI call, of
+    which there are four a page) would weigh `PAGES` of them; reading the rows themselves is a small part of that."""
+    w, _ = await grown(seed, admin, admin_dsn, PAGES)
+    analyze(admin)
     async with api_db.request(scope_for(w.expert)) as conn:
         weighed = Weighed(conn)
-        await methodology(cast(AsyncConnection, weighed), w.case, PageReads())
+        for _ in range(2):  # the first also loads the catalogue
+            await weighed.execute("select app.can_access_case(%s, 'case.view_content')", (w.case,))
+        one_check = weighed.touched[-1]
+        weighed.touched.clear()
+        await methodology(cast(AsyncConnection, weighed), w.case, PageReads(), ai_tasks_used)
+    assert one_check > 20  # or the limit below would mean nothing
     assert len(weighed.touched) >= 6
-    assert max(weighed.touched) < MAX_DATABASE_PAGES, weighed.touched
+    assert max(weighed.touched) < one_check * PAGES / 2, (one_check, weighed.touched)
