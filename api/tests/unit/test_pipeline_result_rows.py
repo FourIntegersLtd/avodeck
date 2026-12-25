@@ -348,12 +348,12 @@ def test_a_finding_in_words_and_a_name_with_no_value_do_not_keep_another_rows_ra
         ("Cholesterol 7.9 0-5 High", "Serum ferritin", {"reference_range": "0-5", "flag": "High"}),
     ],
 )
-@pytest.mark.parametrize("start", [0, 1, 2])
+@pytest.mark.parametrize("words_in_front", [0, 1, 2])
 def test_on_a_typed_out_page_the_result_before_keeps_its_own_range_and_flag(
-    before: str, name: str, also: dict[str, str], start: int
+    before: str, name: str, also: dict[str, str], words_in_front: int
 ) -> None:
-    cited = f"{name} 8 ug/L".split()[start:]
-    got = typed(f"{before} {name} 8 ug/L").check(cited, name=name, unit="ug/L" if "ug/L" in cited else "", also=also)
+    cited = [*name.split()[-words_in_front or 9 :], "8", "ug/L"]  # the figure, and none, one or both words of the name
+    got = typed(f"{before} {name} 8 ug/L").check(cited, name=name, unit="ug/L", also=also)
     assert got.doubt == result_rows.OTHER_ROW and set(also) <= got.leave_out
 
 

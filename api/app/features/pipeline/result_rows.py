@@ -183,9 +183,9 @@ def _only_notes(row: list[str], words: Mapping[str, str], notes: Iterable[str]) 
     return not any(c.isalnum() for c in rest)
 
 
-def _notes_after(at: int, live: list[str], words: Mapping[str, str], notes: Iterable[str]) -> int:
-    """Where the words that follow a typed-out figure stop being its own: its unit, range and flag, each once and in
-    any order, or a range in figures."""
+def _notes_after(at: int, live: list[str], words: Mapping[str, str], unit: str, notes: Iterable[str]) -> int:
+    """Where the words that follow a typed-out figure stop being its own: its range and flag, each once and in any
+    order, its unit, or a range in figures."""
     left = [provenance.atoms(note) for note in notes if provenance.atoms(note)]
     while at < len(live):
         for size in range(1, 7):
@@ -195,6 +195,8 @@ def _notes_after(at: int, live: list[str], words: Mapping[str, str], notes: Iter
             atoms = provenance.atoms(said)
             if atoms in left:
                 left.remove(atoms)
+                break
+            if atoms and atoms == provenance.atoms(unit):  # said again inside the range: "(15 - 300 ug/L)"
                 break
             if size < 6 and not atoms or _RANGE.fullmatch(said.strip(" ,;()[]")):
                 break
@@ -245,14 +247,14 @@ def check_result(
     live = list(words)
     first, last = live.index(cited[0]), live.index(cited[-1])
     typed = not all(layout.placed(w) for w in cited)  # no place on the picture: only the order of the words counts
-    notes = [*([] if printed(unit, cited) else [unit]), *(what for what in beside.values() if not printed(what, cited))]
-    after = _notes_after(last + 1, live, words, notes) if typed else 0
+    notes = [what for what in beside.values() if not printed(what, cited)]
+    # Typed out, a range or flag follows the figure: one in front of the cited words is the result before's.
+    own = live[first : _notes_after(last + 1, live, words, unit, notes)] if typed else layout.row(cited[0], words)
     if not stated:
-        own = live[first:after] if typed else layout.row(cited[0], words)
         return Checked(NO_VALUE, frozenset(f for f, what in beside.items() if not printed(what, own)))
     numbers = _digits(stated)
     if typed:
-        row, whole = live[max(0, first - len(name.split())) : after], True
+        row, whole = [*live[max(0, first - len(name.split())) : first], *own], True
     elif numbers:
         row = layout.row(next((w for w in finding if set(numbers) & set(text([w]))), cited[0]), words)
         whole = set(cited) <= set(row)
@@ -281,7 +283,7 @@ def check_result(
 
     below, after_it = ([], []) if typed else layout.row_below(row[0], words)
     near = below if _only_notes(below, words, [*beside.values(), unit]) and not wants_a_range(after_it) else []
-    strays = {f for f, what in beside.items() if not printed(what, row) and not printed(what, near)}
+    strays = {f for f, what in beside.items() if not printed(what, own if typed else row) and not printed(what, near)}
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
     # The figure itself is in the cited words, wherever else on the page it may also be printed.
     leave_out = {result.value} if not printed(figure, cited) else set()
