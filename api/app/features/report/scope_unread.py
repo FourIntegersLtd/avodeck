@@ -29,7 +29,7 @@ from app.features.report.words import by_number, counted, word
 # left out (`SoftwareUnread.copies`). A copy only a person suggested stays counted until the expert decides. A confirmed
 # copy is set aside already. Needs `p` and `a`.
 _SHOWN_AS_COPY = (
-    "(p.duplicate_of_page_id is not null and a.duplicate_status = 'suggested' and a.duplicate_by is null"
+    "(p.duplicate_of_page_id is not null and coalesce(a.duplicate_status, '') = 'suggested' and a.duplicate_by is null"
     " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
 )
 
