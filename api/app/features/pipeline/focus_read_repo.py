@@ -1,5 +1,8 @@
 """SQL for the AI read of focused review (`focus_ai_reads`, migration 0156, decision 0048). Written by the
-`read_focus_entries` job. Ids, keys and counts only, never a word of the page (rule 6)."""
+`read_focus_entries` job. Ids, keys and counts only, never a word of the page (rule 6).
+
+Two of these jobs can run on a case at once: a sort queues one while an earlier one still asks. `claim` settles who asks
+about an entry, and counts the try, before the model is called; `store_batch` ends the claim."""
 
 from __future__ import annotations
 
@@ -7,6 +10,7 @@ import json
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from psycopg import AsyncConnection
 
@@ -29,18 +33,79 @@ _ASKED_ABOUT = (
 )
 
 
+def _open_to(row: str) -> str:
+    """The job may ask about the entry of a row: a try is left, and no other job is asking about it now. A job that
+    ran before had no answer (`not_read`), or died while it asked (`asking`, and it no longer runs)."""
+    return (
+        f"({row}.times_asked < %(most)s and (({row}.status = 'not_read' and {row}.job_id <> %(job)s)"
+        f" or ({row}.status = 'asking' and ({row}.job_id = %(job)s or not exists (select 1 from app.jobs j"
+        f" where j.id = {row}.job_id and j.status = 'running')))))"
+    )
+
+
 async def to_ask(
     conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID, job_id: uuid.UUID
 ) -> set[uuid.UUID]:
     """The entries still to ask about. One that was answered is never asked about again for the same version; one that
     was not is asked about again by the next job, but not by this one when it starts again, and not once `MOST_SORTS`
-    jobs have asked: it stays without an answer, counted as not covered."""
+    jobs have asked: it stays without an answer, counted as not covered. An entry this job was asking about when it
+    died is in the set even with no try left: `claim` refuses it, and `store_batch` says that it has no answer."""
     cur = await conn.execute(
-        "select s.entry_id" + _ASKED_ABOUT + " and (a.id is null or (a.status = 'not_read'"
-        " and a.job_id <> %(job)s and a.times_asked < %(most)s))",
+        "select s.entry_id"
+        + _ASKED_ABOUT
+        + f" and (a.id is null or {_open_to('a')} or (a.status = 'asking' and a.job_id = %(job)s))",
         {"case": case_id, "version": focus_version_id, "job": job_id, "most": MOST_SORTS},
     )
     return {row[0] for row in await cur.fetchall()}
+
+
+async def claim(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    focus_version_id: uuid.UUID,
+    rows: Sequence[EntryRow],
+    *,
+    prompt_version: str,
+    job_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    """The entries of a batch this job may ask about now, each marked `asking` with its try counted. Commit it before
+    the model is called: what happens after that, the try is used, unless `store_batch` gives it back. Claims on a
+    version are made in turn, so each sees the ones before it."""
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"ai_read_claim:{focus_version_id}",))
+    cur = await conn.execute(
+        "insert into app.focus_ai_reads as held (entry_id, case_id, focus_version_id, status, times_asked,"
+        " prompt_version, batch_id, job_id)"
+        " select s.entry_id, s.case_id, s.focus_version_id, 'asking', 1, %(prompt)s, %(batch)s, %(job)s"
+        + _ASKED_ABOUT
+        + " and exists (select 1 from jsonb_to_recordset(%(places)s::jsonb)"
+        " as r(entry_id uuid, page_id uuid, first_n int, last_n int) where e.id = r.entry_id and e.page_id = r.page_id"
+        " and e.first_n = r.first_n and e.last_n = r.last_n)"
+        f" and (a.id is null or {_open_to('a')}) order by s.entry_id"
+        " on conflict (entry_id, focus_version_id) do update set status = excluded.status,"
+        " times_asked = held.times_asked + 1, prompt_version = excluded.prompt_version,"
+        " batch_id = excluded.batch_id, job_id = excluded.job_id, updated_at = now()"
+        f" where {_open_to('held')} returning held.entry_id",
+        {
+            "case": case_id,
+            "version": focus_version_id,
+            "job": job_id,
+            "most": MOST_SORTS,
+            "prompt": prompt_version,
+            "batch": uuid.uuid4(),
+            "places": json.dumps([_place(row) for row in rows]),
+        },
+    )
+    return {row[0] for row in await cur.fetchall()}
+
+
+def _place(row: EntryRow) -> dict[str, Any]:
+    """An entry and where its words were when they were read."""
+    return {
+        "entry_id": str(row.entry_id),
+        "page_id": str(row.page_id),
+        "first_n": row.first_n,
+        "last_n": row.last_n,
+    }
 
 
 async def store_batch(
@@ -51,43 +116,41 @@ async def store_batch(
     reads: Mapping[uuid.UUID, Read],
     models: Mapping[uuid.UUID, str],
     *,
-    asked: Collection[uuid.UUID],
+    unused: Collection[uuid.UUID],
     prompt_version: str,
     job_id: uuid.UUID,
 ) -> None:
     """One row for each entry of a batch, `not_read` for one with no usable answer, and a raise for each link found.
-    An entry that has gone, or whose words changed since they were read, is skipped, and an answer already stored is
-    never replaced. `asked`: the entries the model was asked about, counted in `times_asked`."""
+    An entry that has gone, or whose words changed since they were read, is skipped. An answer already stored is never
+    replaced, nor is the row of an entry another job is asking about. `unused`: the entries claimed for a call that
+    never got an answer, whose try is given back."""
     answers = [
-        {
-            "entry_id": str(row.entry_id),
-            "page_id": str(row.page_id),
-            "first_n": row.first_n,
-            "last_n": row.last_n,
+        _place(row)
+        | {
             "status": "read" if read is not None else "not_read",
             "grade": read.grade if read is not None else None,
             "reason_key": read.reason_key if read is not None else None,
             "word_ids": list(read.word_ids) if read is not None else [],
             "model_id": models[row.entry_id] if read is not None else None,
-            "times_asked": int(row.entry_id in asked),
         }
         for row in rows
         for read in (reads.get(row.entry_id),)
     ]
     cur = await conn.execute(
         "insert into app.focus_ai_reads as a (entry_id, case_id, focus_version_id, status, grade, reason_key, word_ids,"
-        " model_id, times_asked, prompt_version, batch_id, job_id)"
-        " select e.id, %s, %s, r.status, r.grade, r.reason_key, r.word_ids, r.model_id, r.times_asked, %s, %s, %s"
+        " model_id, prompt_version, batch_id, job_id)"
+        " select e.id, %s, %s, r.status, r.grade, r.reason_key, r.word_ids, r.model_id, %s, %s, %s"
         " from jsonb_to_recordset(%s::jsonb) as r(entry_id uuid, page_id uuid, first_n int, last_n int, status text,"
-        " grade text, reason_key text, word_ids text[], model_id text, times_asked int)"
+        " grade text, reason_key text, word_ids text[], model_id text)"
         " join app.record_entries e on e.id = r.entry_id and e.page_id = r.page_id and e.first_n = r.first_n"
-        " and e.last_n = r.last_n for share of e"
+        " and e.last_n = r.last_n order by e.id for share of e"
         " on conflict (entry_id, focus_version_id) do update set status = excluded.status, grade = excluded.grade,"
         " reason_key = excluded.reason_key, word_ids = excluded.word_ids, model_id = excluded.model_id,"
-        " times_asked = a.times_asked + excluded.times_asked,"
+        " times_asked = a.times_asked - (a.status = 'asking' and a.entry_id = any(%s))::int,"
         " prompt_version = excluded.prompt_version, batch_id = excluded.batch_id, job_id = excluded.job_id,"
-        " updated_at = now() where a.status = 'not_read' returning a.entry_id",
-        (case_id, focus_version_id, prompt_version, uuid.uuid4(), job_id, json.dumps(answers)),
+        " updated_at = now() where a.status = 'not_read' or (a.status = 'asking' and a.job_id = excluded.job_id)"
+        " returning a.entry_id",
+        (case_id, focus_version_id, prompt_version, uuid.uuid4(), job_id, json.dumps(answers), list(unused)),
     )
     stored = {row[0] for row in await cur.fetchall()}
     links = [

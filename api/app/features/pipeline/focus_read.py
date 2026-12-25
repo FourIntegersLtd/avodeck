@@ -23,7 +23,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
-from app.core.ai.kit import AiTask, InvalidOutput
+from app.core.ai.bedrock import ModelRequestRefused
+from app.core.ai.kit import AiTask, InvalidOutput, TooLargeForFallback
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.features.pipeline import extract
@@ -67,11 +68,13 @@ class Read:
 @dataclass(frozen=True)
 class BatchRead:
     """The entries of a batch that were answered. `paused` is why the model could not be asked, if it could not.
-    `asked`: the entries a call was made about that was not paused, whatever came of it: those cost money."""
+    `asked`: the entries the model answered about, whatever came of it: those cost money. `unanswered`: the entries
+    whose call is known to have ended before any answer. An entry in neither may have cost money."""
 
     reads: dict[uuid.UUID, Read]
     paused: str | None = None
     asked: frozenset[uuid.UUID] = frozenset()
+    unanswered: frozenset[uuid.UUID] = frozenset()
 
 
 Ask = Callable[[Sequence[Item]], Awaitable[Mapping[str, Any]]]
@@ -178,8 +181,9 @@ def raised(read: Read) -> Raise | None:
 async def read_batch(ask: Ask, items: Sequence[Item], reasons: Collection[str]) -> BatchRead:
     """Never raises for a failed call: what has no answer is left out, and the caller counts it as not covered. An
     answer the schema refused was already asked for twice (`AiKit`), so it is not asked for again here. `asked` holds
-    the entries the model answered about, also when the answer was invalid or cut off: a failure before an answer
-    (the database, the connection) uses up no try."""
+    the entries the model answered about, also when the answer was invalid or cut off. When the model was not there or
+    turned the request away, the others are `unanswered`; any other error (the database, the connection) does not say
+    whether there was an answer."""
     reads: dict[uuid.UUID, Read] = {}
     asked: frozenset[uuid.UUID] = frozenset()
     for _ in range(2):
@@ -192,10 +196,12 @@ async def read_batch(ask: Ask, items: Sequence[Item], reasons: Collection[str]) 
             asked |= ids
             reads |= checked(waiting, answer, reasons)
         except ProcessingPaused as why:
-            return BatchRead(reads, paused=why.reason, asked=asked)
+            return BatchRead(reads, paused=why.reason, asked=asked, unanswered=frozenset(ids - asked))
         except Exception as exc:
             log.warning("a batch of entries has no AI read: %s", type(exc).__name__)
             if isinstance(exc, InvalidOutput):
                 asked |= ids
+            if isinstance(exc, TooLargeForFallback | ModelRequestRefused):
+                return BatchRead(reads, asked=asked, unanswered=frozenset(ids - asked))
             break
     return BatchRead(reads, asked=asked)
