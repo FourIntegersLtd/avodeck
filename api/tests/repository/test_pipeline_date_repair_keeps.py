@@ -222,7 +222,5 @@ async def test_a_possible_century_is_not_swapped_when_later_records_arrive(
 ) -> None:
     """The day the records were received moves on as records are added; the pages did not get any later."""
     case.admin.execute("update app.documents set received_on = %s where id = %s", (dt.date(2024, 1, 1), case.document))
-    got = await case.run(
-        ["06/09/10 TSH 4"], "TSH 4", dt.date(1910, 9, 6), "printed_century", fields=fields, **env
-    )
+    got = await case.run(["06/09/10 TSH 4"], "TSH 4", dt.date(1910, 9, 6), "printed_century", fields=fields, **env)
     assert got == (dt.date(1910, 9, 6), "printed_century")

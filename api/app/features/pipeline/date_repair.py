@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import itertools
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -414,14 +415,33 @@ def repaired(
         kind, fields, word_ids, ordered, struck, lines, pack,
         anchor=anchor, line_above=not checked, dates_of_birth=dates_of_birth,
     )  # fmt: skip
+    another_century = (
+        stored is not None and got.when is not None and got.when != stored and _written(got.when) == _written(stored)
+    )
+    if (
+        another_century
+        and basis == dates.PRINTED_CENTURY
+        and stored is not None
+        and not dates.doubtful(stored, dates_of_birth, anchor)
+    ):
+        return None  # the century it was given still stands: later records do not move the page on
     if stored is None:
         if got.when is None:
             return None
-    elif marked and got.when != stored:
-        words = None if pointed else _dated_above(stored, word_ids, ordered, struck, lines, pack, anchor=anchor)
+    elif marked and not pointed:
+        words = _dated_above(
+            stored, word_ids, ordered, struck, lines, pack, anchor=anchor, dates_of_birth=dates_of_birth
+        )
         if words is None:
-            return None  # possible now, but not read again: the date stays, and so does its mark
-        got = Dated(stored, dates.LINE_ABOVE, (), words)
+            return None  # not read again with nothing dated between: the date stays, and so does its mark
+        if got.when != stored:
+            got = Dated(stored, dates.LINE_ABOVE, (), words)
+        elif got.basis in (dates.PRINTED, dates.PRINTED_CENTURY) and borrowed(
+            kind, fields, word_ids, ordered, struck, lines, pack
+        ):
+            got = replace(got, basis=dates.LINE_ABOVE)
+    elif marked and got.when != stored:
+        return None  # possible now, but the pointer does not give it: the date stays, and so does its mark
     elif marked:
         if got.basis == dates.PLEASE_CHECK and has_words:
             return None
@@ -434,9 +454,7 @@ def repaired(
             kind, fields, stored, word_ids, ordered, struck, lines, pack,
             anchor=anchor, dates_of_birth=dates_of_birth,
         )  # fmt: skip
-        other_century = (
-            basis == dates.PRINTED_CENTURY and got.when is not None and _written(got.when) == _written(stored)
-        )
+        other_century = basis == dates.PRINTED_CENTURY and another_century
         pointed_to = bool(pointed) and got.when is not None and got.basis != dates.LINE_ABOVE
         if held is not None:
             got = held
@@ -480,9 +498,48 @@ def _printed_at_all(
     *,
     anchor: dt.date,
 ) -> tuple[str, ...] | None:
-    """The words that print `day` anywhere on the page, or None."""
+    """The words that print `day` anywhere on the page, or None: as a date the software reads, or else as its day,
+    month and year side by side in a form it does not. A loose match only ever keeps a date, marked."""
     found = _dates_but_births(ordered, struck, lines, pack, anchor)
-    return next((d.word_ids for d in found if _prints(d, day)), None)
+    read = next((d.word_ids for d in found if _prints(d, day)), None)
+    return read or _written_loosely(day, ordered, struck, lines, pack)
+
+
+_PARTS = re.compile(r"\d+(?:[^\W\d_]{1,3}(?![^\W\d_]))?|[^\W\d_]+")  # "12th" is one part, 12
+
+
+def _written_loosely(
+    day: dt.date, ordered: Sequence[tuple[str, str]], struck: set[str], lines: Mapping[str, int], pack: MergedPack
+) -> tuple[str, ...] | None:
+    parts: list[tuple[str, str]] = []
+    for word_id, text in ordered:
+        if word_id not in struck:
+            parts += [(word_id, part) for part in _PARTS.findall(text)]
+
+    def number(part: str) -> int | None:
+        digits = "".join(itertools.takewhile(str.isdigit, part))
+        return int(digits) if digits else None
+
+    def month(part: str) -> int | None:
+        if part[0].isdigit():
+            return number(part)
+        if len(part) < 3:
+            return None
+        named = dates.read_date(f"1 {part} 2000", pack)
+        return named.month if named else None
+
+    for i in range(len(parts) - 2):
+        three = parts[i : i + 3]
+        if len({lines.get(w) for w, _ in three}) != 1:
+            continue
+        a, b, c = (part for _, part in three)
+        first, second = (b, a) if pack.date_order == "MDY" else (a, b)
+        orders = [(first, second), (b, a) if not a[0].isdigit() else (a, b)]  # a month named first
+        if number(c) in (day.year, day.year % 100) and any(
+            number(d) == day.day and month(m) == day.month for d, m in orders
+        ):
+            return tuple(dict.fromkeys(w for w, _ in three))
+    return None
 
 
 def _dated_above(
@@ -494,16 +551,21 @@ def _dated_above(
     pack: MergedPack,
     *,
     anchor: dt.date,
+    dates_of_birth: Collection[dt.date] = (),
 ) -> tuple[str, ...] | None:
     """The words printing `day` on the nearest dated line at or above the fact, when that line prints no other date:
     nothing dated stands between the two."""
     last = max((lines[w] for w in word_ids if w in lines), default=None)
     if last is None:
         return None
-    found = _dates_but_births(ordered, struck, lines, pack, anchor)
+    found = [
+        d for d in _dates_but_births(ordered, struck, lines, pack, anchor) if not dates.is_birth(d, dates_of_birth)
+    ]
     above = [(lines[d.word_ids[-1]], d) for d in found if lines.get(d.word_ids[-1], last + 1) <= last]
     if not above:
         return None
     nearest = max(line for line, _ in above)
     there = [d for line, d in above if line == nearest]
-    return there[0].word_ids if all(_prints(d, day) for d in there) else None
+    # Read the pack's way round: a day and month that only match swapped do not take a mark off.
+    same = all(d.value == day or d.ambiguous and _written(d.value) == _written(day) for d in there)
+    return there[0].word_ids if same else None
