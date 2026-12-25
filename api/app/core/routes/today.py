@@ -18,6 +18,8 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import Query, Request
+from psycopg.errors import InFailedSqlTransaction
+from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
@@ -159,14 +161,18 @@ async def today(
     items: list[NeedsYouItem] = []
     waiting = list(registry.providers.items()) if cards else []
     while waiting:  # one savepoint for them all; one that fails undoes it, and the rest go on in the next
-        name = ""
+        name, before = "", len(waiting)
         try:
             async with conn.transaction():
                 while waiting:
                     name, provider = waiting.pop(0)
                     found = await provider(conn, list(cards))
+                    if conn.info.transaction_status == TransactionStatus.INERROR:  # it hid its own failure
+                        raise InFailedSqlTransaction
                     items.extend([i for i in found if isinstance(i, NeedsYouItem) and i.case_id in shown])
         except Exception as exc:  # noqa: BLE001 - one slice's failure must not stop Today
+            if conn.closed or len(waiting) == before:  # no connection, or no savepoint: the rest cannot be asked
+                raise
             logger.warning("needs-you provider %s failed: %s", name, type(exc).__name__)
     items.sort(key=lambda i: (i.rank, i.due_at or _LAST))
     return Today(
