@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 
 from app.core.ai import pii
+from app.core.ai.bedrock import ModelRequestRefused
+from app.core.ai.cell import EndpointNotAllowed, ModelNotAllowed
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.errors import ProcessingPaused
 from app.core.packs import default_library
@@ -141,6 +143,31 @@ async def test_a_failure_before_the_model_answered_uses_up_no_try(failure: Excep
     wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
     second = await focus_read.read_batch(Asked(wrong, failure), ITEMS, REASONS)
     assert second.asked == {i.entry_id for i in ITEMS}, "the first call was answered"
+
+
+@pytest.mark.parametrize(
+    ("failure", "given_back"),
+    [
+        (ProcessingPaused("cost_guard"), True),
+        (ProcessingPaused("model_unavailable"), True),
+        (ProcessingPaused("key_service_unreachable"), True),
+        (ModelNotAllowed("zz"), True),
+        (EndpointNotAllowed("zz"), True),
+        (ProcessingPaused("service_busy"), False),
+        (ProcessingPaused("zz_another_reason"), False),
+        (ModelRequestRefused("malformed_reply"), False),
+        (TooLargeForFallback(2), False),
+        (ConnectionError("zz"), False),
+        (TimeoutError(), False),
+    ],
+)
+async def test_a_try_is_given_back_only_when_the_request_cannot_have_been_answered(
+    failure: Exception, given_back: bool
+) -> None:
+    ids = {i.entry_id for i in ITEMS}
+    assert (await focus_read.read_batch(Asked(failure), ITEMS, REASONS)).unanswered == (ids if given_back else set())
+    wrong = {"entries": recorded("wrong_word_ids")["entries"][:1]}
+    assert (await focus_read.read_batch(Asked(wrong, failure), ITEMS, REASONS)).unanswered == set(), "one was answered"
 
 
 NOT_WORDS = {"entries": [{"entry": "e1", "grade": "clear", "reason": REASONS[0], "word_ids": [["w1"]]}]}

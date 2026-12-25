@@ -4,7 +4,8 @@ decision 0048).
 - A page decision while the AI read runs queues a second read beside it: the two share the entries that are left, never
   ask about the same entry at the same time, and never go past the two tries together.
 - A try is counted before the model is called, so an answer that was paid for counts also when its cost could not be
-  written, when the connection went on the second question, and when the worker died before the answer was stored.
+  written, when the connection went on the second question, when the worker died before the answer was stored, and
+  when the service was busy or timed out. It is given back only when nothing can have been sent.
 The model is a stand-in that answers from made-up words; no model is ever called.
 """
 
@@ -22,7 +23,8 @@ from typing import Any
 import psycopg
 import pytest
 
-from app.core.ai.bedrock import ModelRequest, ModelResponse, ModelUnavailable
+from app.core.ai import pii
+from app.core.ai.bedrock import ModelRequest, ModelRequestRefused, ModelResponse, ModelUnavailable, ServiceBusy
 from app.core.ai.kit import AiKit
 from app.features.pipeline import focus_read, focus_read_job, focus_read_repo
 from tests.repository.test_pipeline_focus_job import (
@@ -222,3 +224,51 @@ async def test_a_worker_that_dies_before_it_stores_an_answer_has_used_a_try(
     await h.drain()
     assert reader.asked() == [2, 2], "the next sort does not pay for a third"
     assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2)
+
+
+@pytest.mark.parametrize("failure", [ServiceBusy(), ModelRequestRefused("malformed_reply")], ids=["busy", "refused"])
+async def test_a_call_that_may_have_been_paid_for_is_a_try_though_no_answer_came(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Held,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+) -> None:
+    """A read timeout and a dropped connection reach the pipeline as a busy service."""
+    monkeypatch.setattr("app.core.ai.kit.backoff_delays", lambda *_: [])  # the kit asks once, and does not wait
+    entries = await named_entries(Dated(admin, seed, h), "ab")
+    freeze(admin, h)
+    calls = []
+    for _ in range(4):
+        reader.script = [failure] * 50
+        before = len(reader.requests)
+        await run(h)
+        calls.append(len(reader.requests) - before)
+    assert calls[0] == calls[1] > 0, "control: the first two sorts asked"
+    assert calls[2:] == [0, 0], "the batch was sent again"
+    assert reads(admin, h) == dict.fromkeys(entries.values(), ("not_read", None))
+    assert (await run_numbers(h))["ai_read"] == ("failed", 0, 0, 2)
+
+
+async def test_text_that_could_not_be_stripped_was_never_sent_and_uses_up_no_try(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Held,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await named_entries(Dated(admin, seed, h), "a")
+    freeze(admin, h)
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("zz")
+
+    with monkeypatch.context() as breaking:
+        breaking.setattr(pii, "strip", broken)
+        for _ in range(3):
+            await run(h)
+    assert reader.requests == []
+    await run(h)
+    assert reader.calls == {"zzentrya": 1}
+    assert (await run_numbers(h))["ai_read"] == ("ran", 1, 0, 0)
