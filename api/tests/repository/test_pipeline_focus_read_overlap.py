@@ -3,6 +3,8 @@ decision 0048).
 
 - A page decision while the AI read runs queues a second read beside it: the two share the entries that are left, never
   ask about the same entry at the same time, and never go past the two tries together.
+- When a sort ran beside a read, and that read ends without an answer for an entry that has a try left, one more read
+  follows without waiting for a later sort.
 - A run of a job that comes back late, after another run of it took over, changes nothing of what that one asked.
 - A try is counted before the model is called, so an answer that was paid for counts also when its cost could not be
   written, when the connection went on the second question, when the worker died before the answer was stored, and
@@ -83,8 +85,8 @@ def reader() -> Held:
 
 
 @contextlib.asynccontextmanager
-async def two_at_a_time(h: Any) -> AsyncIterator[None]:  # noqa: F811
-    async with open_worker(h.registry, h.worker_db, h.worker_dsn) as worker:
+async def two_at_a_time(h: Any, **options: Any) -> AsyncIterator[None]:  # noqa: F811
+    async with open_worker(h.registry, h.worker_db, h.worker_dsn, **options) as worker:
         task = asyncio.create_task(worker.run(concurrency=2))
         try:
             yield
@@ -274,6 +276,78 @@ async def test_text_that_could_not_be_stripped_was_never_sent_and_uses_up_no_try
     await run(h)
     assert reader.calls == {"zzentrya": 1}
     assert (await run_numbers(h))["ai_read"] == ("ran", 1, 0, 0)
+
+
+async def sorted_beside(h: Any, admin: psycopg.Connection, reader: Held) -> None:  # noqa: F811
+    """A read is held in its call while a second sort runs from start to end, and finds nothing free to ask about."""
+    reader.gate.clear()
+    await h.enqueue("score_focus")
+    await until(lambda: len(reader.waiting) == 1, "the read did not ask")
+    await h.enqueue("score_focus")
+    done = "select count(*) from app.jobs where case_id = %s and kind = 'score_focus' and status = 'done'"
+    await until(lambda: admin.execute(done, (h.case_id,)).fetchone() == (2,), "the second sort did not end")
+    assert jobs_of(admin, h) == ["running"], "control: the second sort queued no read"
+
+
+async def test_a_sort_that_left_an_entry_to_a_read_without_an_answer_gets_one_more_read(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Held,
+) -> None:
+    entries = await named_entries(Dated(admin, seed, h), "a")
+    freeze(admin, h)
+    reader.script = [recorded("unknown_reason")] * 2
+    async with two_at_a_time(h):
+        await sorted_beside(h, admin, reader)
+        reader.gate.set()
+        await until(lambda: jobs_of(admin, h) == ["done", "done"], "no second read followed")
+    assert reads(admin, h) == {entries["zzentrya"]: ("read", "none")}
+    assert (await run_numbers(h))["ai_read"] == ("ran", 1, 0, 0)
+
+
+async def test_one_more_read_follows_only_once_while_the_model_is_not_there(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Held,
+) -> None:
+    await named_entries(Dated(admin, seed, h), "a")
+    freeze(admin, h)
+    reader.script = [ModelUnavailable("zz")] * 50
+    async with two_at_a_time(h):
+        await sorted_beside(h, admin, reader)
+        reader.gate.set()
+        await until(lambda: jobs_of(admin, h) == ["done", "done"], "no second read followed")
+        await asyncio.sleep(0.5)
+    assert jobs_of(admin, h) == ["done", "done"], "each try is given back, so nothing else would end this"
+
+
+async def test_one_more_read_follows_a_read_that_failed_for_good_beside_a_sort(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+    reader: Held,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entries = await named_entries(Dated(admin, seed, h), "a")
+    freeze(admin, h)
+    keep, stored = focus_read_repo.store_batch, 0
+
+    async def dies_first(*args: Any, **kwargs: Any) -> None:
+        nonlocal stored
+        stored += 1
+        if stored == 1:
+            raise ConnectionError("zz")
+        await keep(*args, **kwargs)
+
+    monkeypatch.setattr(focus_read_repo, "store_batch", dies_first)
+    async with two_at_a_time(h, max_attempts=1):
+        await sorted_beside(h, admin, reader)
+        reader.gate.set()
+        await until(lambda: jobs_of(admin, h) == ["failed", "done"], "no second read followed")
+    assert reads(admin, h) == {entries["zzentrya"]: ("read", "none")}
+    assert reader.calls == {"zzentrya": 2}
 
 
 async def test_a_run_that_comes_back_late_changes_nothing_of_the_run_that_took_over(
