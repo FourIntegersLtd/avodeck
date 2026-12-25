@@ -6,8 +6,8 @@ Every function runs on the request's or job's connection, so row-level security 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
 from array import array
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
