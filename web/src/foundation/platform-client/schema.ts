@@ -8990,6 +8990,29 @@ export interface components {
             /** Version Label */
             version_label: string;
         };
+        /**
+         * GuidanceDates
+         * @description Days the guidance was looked up for, both ends included, and where they came from: `period` the one confirmed
+         *     for the issues, `case` the case's own period of care, `question` the question's wording, `event` the days around
+         *     the confirmed date of the event, `entry` the date of one entry, `asked` the day the request named.
+         */
+        GuidanceDates: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "period" | "case" | "question" | "event" | "entry" | "asked";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -15314,6 +15337,11 @@ export interface components {
             chips: components["schemas"]["Chip"][];
             /** Guidance */
             guidance: components["schemas"]["WorkspaceGuidance"][];
+            /**
+             * Guidance Dates
+             * @default []
+             */
+            guidance_dates: components["schemas"]["GuidanceDates"][];
             /** Guidance On */
             guidance_on: string | null;
             /** Legal Test */

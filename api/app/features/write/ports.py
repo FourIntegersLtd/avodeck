@@ -100,9 +100,10 @@ Guidance = WorkspaceGuidance  # the name slice D's consultation Guidance already
 
 class GuidanceInForce(Protocol):
     async def in_force(
-        self, conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, on: date
+        self, conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, start: date, end: date
     ) -> list[WorkspaceGuidance]:
-        """The guidance for the case's jurisdiction and specialty in force on `on`."""
+        """The guidance for the case's jurisdiction and specialty in force on any day from `start` to `end`: two
+        versions of one title when it changed in that time."""
         ...
 
 
@@ -120,7 +121,7 @@ class AllLinked:
 
 class NoGuidance:
     async def in_force(
-        self, conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, on: date
+        self, conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, start: date, end: date
     ) -> list[WorkspaceGuidance]:
         return []
 
@@ -144,12 +145,12 @@ def _day(value: object) -> date | None:
 
 class PackGuidance:
     async def in_force(
-        self, conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, on: date
+        self, conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, start: date, end: date
     ) -> list[WorkspaceGuidance]:
         out = []
         for row in pack.guidelines():
-            start, end = _day(row.get("in_force_from")), _day(row.get("in_force_to"))
-            if start is None or start > on or (end is not None and on >= end):
+            since, until = _day(row.get("in_force_from")), _day(row.get("in_force_to"))
+            if since is None or since > end or (until is not None and start >= until):  # `until` is the day it stopped
                 continue
             out.append(
                 WorkspaceGuidance(
@@ -157,8 +158,8 @@ class PackGuidance:
                     code=str(row["code"]),
                     title=str(row["title"]),
                     version_label=str(row["version_label"]),
-                    in_force_from=start,
-                    in_force_to=end,
+                    in_force_from=since,
+                    in_force_to=until,
                     url=None if row.get("url") is None else str(row["url"]),
                 )
             )

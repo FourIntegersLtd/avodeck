@@ -7967,6 +7967,40 @@
         "title": "Guidance",
         "type": "object"
       },
+      "GuidanceDates": {
+        "description": "Days the guidance was looked up for, both ends included, and where they came from: `period` the one confirmed\nfor the issues, `case` the case's own period of care, `question` the question's wording, `event` the days around\nthe confirmed date of the event, `entry` the date of one entry, `asked` the day the request named.",
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "period",
+              "case",
+              "question",
+              "event",
+              "entry",
+              "asked"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "source"
+        ],
+        "title": "GuidanceDates",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -24955,6 +24989,14 @@
               "$ref": "#/components/schemas/WorkspaceGuidance"
             },
             "title": "Guidance",
+            "type": "array"
+          },
+          "guidance_dates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GuidanceDates"
+            },
+            "title": "Guidance Dates",
             "type": "array"
           },
           "guidance_on": {

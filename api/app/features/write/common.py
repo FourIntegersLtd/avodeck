@@ -6,7 +6,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from datetime import date
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import psycopg
 from fastapi import Depends, Request
@@ -89,19 +89,37 @@ def short_titles(texts: list[str]) -> list[str]:
     return titles
 
 
-async def question_header(conn: DbConn, pack: MergedPack, case_id: uuid.UUID, question_id: uuid.UUID) -> QuestionHeader:
+class AskedQuestion(NamedTuple):
+    """The columns of a question the writing screens use, read together."""
+
+    number: int
+    kind: str
+    text: str
+    para_ref: str | None
+    outside_expertise: bool
+
+    def header(self, pack: MergedPack) -> QuestionHeader:
+        labels = {str(q["key"]): q.get("label_key") for q in pack.question_types()}
+        return QuestionHeader(
+            number=self.number,
+            short_title=short_title(self.text),
+            kind=self.kind,
+            kind_label_key=labels.get(self.kind),
+            para_ref=self.para_ref,
+        )
+
+
+async def asked_question(conn: DbConn, case_id: uuid.UUID, question_id: uuid.UUID) -> AskedQuestion:
+    """The question; 404 unless it is the case's and confirmed (an unconfirmed question has no opinion yet)."""
     cur = await conn.execute(
-        "select number, kind, coalesce(confirmed_text, text_verbatim), para_ref from app.questions"
-        " where id = %s and case_id = %s",
-        (question_id, case_id),
+        "select number, kind, coalesce(confirmed_text, text_verbatim), para_ref, outside_expertise"
+        " from app.questions where id = %s and case_id = %s and status = any(%s)",
+        (question_id, case_id, list(ANSWERABLE)),
     )
     row = await cur.fetchone()
     if row is None:
         raise not_found()
-    labels = {str(q["key"]): q.get("label_key") for q in pack.question_types()}
-    return QuestionHeader(
-        number=row[0], short_title=short_title(row[2]), kind=row[1], kind_label_key=labels.get(row[1]), para_ref=row[3]
-    )
+    return AskedQuestion(*row)
 
 
 class Queued(BaseModel):

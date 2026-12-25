@@ -702,7 +702,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 
 | Method | Path | Does | Notes |
 |---|---|---|---|
-| GET | `/cases/{case_id}/questions/{q_id}/workspace` | Verified facts as chips, guidance on the day, points summary, current text | |
+| GET | `/cases/{case_id}/questions/{q_id}/workspace` | Verified facts as chips, guidance in force across the dates the question is about, points summary, current text | `guidance_dates` (`{start, end, source}`) says which dates and where they came from: the period confirmed for the issues, else the case's own period, plus the dates in the question; else the question's wording, the confirmed date of the event, and last the date of one entry. `guidance_on` is the first day |
 | PUT | `/cases/{case_id}/questions/{q_id}/opinion` | Save text, citation objects, `clip_refs`, view, provisional flag; 409 `clip_markers` (with `reason` and `marker` of the first problem, and `problems`, every one as `{code, marker}`) or `clip_unknown` (with `clip`, its place in the list) | Autosave |
 | POST | `/cases/{case_id}/questions/{q_id}/opinion/lint` | T-15a | Real-time, <2 s |
 | PATCH | `/cases/{case_id}/lint-issues/{issue_id}` | Dismiss with reason | |

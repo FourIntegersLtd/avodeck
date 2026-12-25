@@ -225,7 +225,7 @@ U-012, U-013, U-015, U-022, U-027, U-037, U-042, U-045, U-054, U-055, U-059, U-0
 - **N-033** · ROUGH · fixed 921376be, 7b5fac24, bf253f67, 891f8929 (the more-time line says "you"; read in code, not seen in a browser) · The 14-more-days box does nothing while the email is being edited; its line names the recipient in the third person. Slice A.
 - **N-034** · ROUGH · fixed 204c7f16 · Currency lists every world currency. Slices F, C.
 - **N-035** · ROUGH · fixed `6a44f552` · "A note to send" has no Copy, Send or Close. Slice C.
-- **N-036** · ROUGH · fixed c53d2c5f, 2cfbfe53, cbc48e69 (a date named in the question's own wording is not yet used for the day) · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
+- **N-036** · ROUGH · fixed c53d2c5f, 2cfbfe53, cbc48e69; the question's own dates and the confirmed period are used since WRONG-014 (`fix/qa-wrong-014`) · Unrelated guidance shown as "In force on the day"; the day is taken from the one checked fact, not the question's period. Slices D, E.
 - **N-037** · ROUGH · fixed `84ad58cc` · Points against says "Points done" with one neutral fact and nothing on either side. Slice E.
 - **N-045** · ROUGH · fixed 204c7f16 · "Download PDF" replaces Avodeck in the same tab, titled "(anonymous)"; "Download Word" gives no sign. Slice F.
 - **N-046** · ROUGH · fixed e5692130, ca9fb90b, 75812eb1, e2e7f748, 8225dc20, 2f975434, c4953a3e · Court shows two tabs on some screens and ten on others; before sending, "New records" says "since you served" and court actions are open. Slices G, H, I, foundation.

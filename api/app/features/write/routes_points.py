@@ -35,13 +35,13 @@ from app.features.write.common import (
     Queued,
     View,
     Write,
+    asked_question,
     case_pack,
     citable,
     hold_facts,
     invalid,
     limit_model_calls,
     not_found,
-    question_header,
     refused,
     require_question,
 )
@@ -153,7 +153,7 @@ async def list_points(
     case_id: uuid.UUID, question_id: uuid.UUID, request: Request, access: View, conn: DbConn, crypto: Crypto
 ) -> Points:
     """The points on one question, flagged facts first, then by side; and the citable facts not yet used."""
-    await require_question(conn, case_id, question_id)
+    asked = await asked_question(conn, case_id, question_id)
     pack = await case_pack(request, conn, case_id)
     sides = pack.point_sides()
     order = {s["code"]: i for i, s in enumerate(sides)}
@@ -185,7 +185,7 @@ async def list_points(
         claims=claims,
         comparisons=await comparison_states(conn, case_id, pack),
         range_note=note,
-        question=await question_header(conn, pack, case_id, question_id),
+        question=asked.header(pack),
     )
 
 
