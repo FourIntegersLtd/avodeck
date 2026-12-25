@@ -99,10 +99,11 @@ async def _refused(
     admin: psycopg.Connection, w: dict[str, Any], pairs: list[tuple[Any, int]], status: int, keep: list[uuid.UUID]
 ) -> None:
     before = _statuses(admin, keep)
+    logged = [log(admin, str(i)) for i in keep]
     response = await check(w["client"], w, pairs)
     assert response.status_code == status, response.text
     assert _statuses(admin, keep) == before
-    assert all(log(admin, str(i)) == [] for i in keep)
+    assert [log(admin, str(i)) for i in keep] == logged
 
 
 async def test_one_wrong_id_refuses_the_whole_request(
@@ -137,6 +138,33 @@ async def test_a_fact_already_checked_is_not_in_the_set(
     assert _statuses(admin, results) == ["suggested", "verified"]
 
 
+async def test_a_suggestion_marked_to_check_is_never_in_a_set(
+    admin: psycopg.Connection, world: dict[str, Any], results: list[uuid.UUID]
+) -> None:
+    """The reading job doubted it (BLOCKS-003): it is checked by itself, and that takes the mark away."""
+    client = world["client"]
+    await read(client, world)
+    admin.execute(
+        "insert into app.fact_flags (case_id, fact_id, flagged_for, at)"
+        " select case_id, id, 'recheck', created_at from app.facts where id = %s",  # stored with the fact
+        (results[1],),
+    )
+    await _refused(admin, world, _rows(admin, results), 409, results)
+    marked = next(f for f in await facts(client, world) if f["id"] == str(results[1]))
+    assert marked["needs_recheck"] is True
+    done = await act(client, world, marked, action="correct")
+    assert done.status_code == 200 and done.json()["needs_recheck"] is False
+    undone = await act(client, world, done.json(), "undo")
+    assert undone.status_code == 200 and undone.json()["needs_recheck"] is True, "undo brings the mark back"
+    await _refused(admin, world, _rows(admin, results), 409, results)
+    wrong = await act(client, world, undone.json(), action="not_right")
+    assert wrong.status_code == 200, wrong.text
+    back = await act(client, world, wrong.json(), "undo")
+    assert back.status_code == 200 and back.json()["status"] == "suggested"
+    assert back.json()["needs_recheck"] is True, "and so does undoing 'not right'"
+    await _refused(admin, world, _rows(admin, results), 409, results)
+
+
 async def test_only_the_named_expert_checks_a_set(
     admin: psycopg.Connection, client_for: Any, world: dict[str, Any], results: list[uuid.UUID]
 ) -> None:
@@ -156,3 +184,15 @@ async def test_checking_a_set_queues_link_suggestions(
         "select count(*) from app.jobs where case_id = %s and kind = 'suggest_links'", (world["case"],)
     ).fetchone()
     assert row == (1,)
+
+
+async def test_a_date_to_check_is_not_among_the_results_that_are_all_right(
+    admin: psycopg.Connection, world: dict[str, Any], results: list[uuid.UUID]
+) -> None:
+    await read(world["client"], world)
+    value, words = _cited(admin, results[0])
+    unsure = insert_fact(
+        admin, world["case"], world["page_id"], "result", {}, value, words, date(2024, 5, 15), "suggested",
+        date_basis="please_check",
+    )  # fmt: skip
+    await _refused(admin, world, _rows(admin, [*results, unsure]), 409, [*results, unsure])

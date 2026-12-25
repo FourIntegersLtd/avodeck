@@ -1,4 +1,4 @@
-"""`facts.value` sealed with the case key, like page text (ADR 0032; decided 2026-10-18; migration 0241).
+"""`facts.value` sealed with the case key, like page text (ADR 0032; decided 2026-10-18; migration 0242).
 
 The value is copied from the page and can hold names, so it is written to `facts.value_sealed` under the purpose
 `facts/{fact_id}/value` and `value` is left null. Rows from before are plain until the `seal_fact_values` job
@@ -6,7 +6,7 @@ reaches them, so every reader takes the sealed copy when there is one and else t
 sorts or searches the value in SQL. The check log keeps copies of the sealed blob
 (`fact_verifications.old_value_sealed` / `new_value_sealed`), opened under the same purpose.
 
-The code may be running before 0241 is applied: then everything is written and read plain.
+The code may be running before 0242 is applied: then everything is written and read plain.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def value_purpose(fact_id: uuid.UUID) -> str:
 
 
 async def sealing_ready(conn: AsyncConnection) -> bool:
-    """Whether 0241 is applied. Once it is, that is remembered; until then it is asked again."""
+    """Whether 0242 is applied. Once it is, that is remembered; until then it is asked again."""
     global _ready
     if not _ready:
         cur = await conn.execute(
@@ -43,7 +43,7 @@ async def sealing_ready(conn: AsyncConnection) -> bool:
 
 
 async def value_columns(conn: AsyncConnection, alias: str = "f") -> str:
-    """`value, value_sealed` of `app.facts` (as `alias`) for a select list, before 0241 too."""
+    """`value, value_sealed` of `app.facts` (as `alias`) for a select list, before 0242 too."""
     sealed = f"{alias}.value_sealed" if await sealing_ready(conn) else "null::bytea as value_sealed"
     return f"{alias}.value, {sealed}"
 

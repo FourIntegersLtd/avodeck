@@ -42,3 +42,14 @@ def test_only_a_date_outside_the_subjects_life_is_doubted() -> None:
 def test_a_pages_dates_leave_out_the_impossible_ones() -> None:
     found = [dates.Printed((), d, None, False) for d in (dt.date(1960, 1, 1), BORN, TODAY + dt.timedelta(days=9))]
     assert dates.printed_dates(found, [BORN]) == [BORN]
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)
+def test_in_the_future_is_judged_against_the_day_the_records_were_received(combo: Combo) -> None:
+    pack = pack_of(combo)
+    received, day = dt.date(2020, 1, 1), dt.date(2020, 1, 2)
+    assert dates.checked(day, dates.PRINTED, [], received) == (day, dates.PLEASE_CHECK)
+    assert dates.checked(received, dates.PRINTED, [], received) == (received, dates.PRINTED)
+    ordered, lines = laid_out([f"Seen {written(pack, day)} by the nurse"])
+    got = extract.entry_date(whole(ordered), ordered, set(), pack, [], lines, received=received)
+    assert got == (day, dates.PLEASE_CHECK)

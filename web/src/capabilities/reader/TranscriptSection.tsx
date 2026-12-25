@@ -15,6 +15,10 @@ type Year = Schemas["OutlineYear"];
 /** How many entries one press of "Show the next" brings. */
 export const PAGE_SIZE = 50;
 
+/** A year's name on its buttons: a year whose every date needs checking says so. */
+const yearLabel = (year: Year) =>
+  year.year === null ? w("transcript.undated_heading") : year.date_to_check ? w("transcript.heading_date_unclear", { heading: String(year.year) }) : String(year.year);
+
 const yearOf = (entry: Entry) => (entry.event_date ? Number(entry.event_date.slice(0, 4)) : null);
 const monthOf = (entry: Entry) => (entry.event_date ? Number(entry.event_date.slice(5, 7)) : null);
 export const yearId = (year: number | null) => `year-${year ?? "none"}`;
@@ -50,7 +54,7 @@ function Rail({ sections, appendices, current, locale, onYear, years }: RailProp
                   {years.map((year) => (
                     <li key={year.offset}>
                       <button type="button" className="rd-rail__year" onClick={() => onYear(year)}>
-                        {year.year ?? w("transcript.undated_heading")}
+                        {yearLabel(year)}
                       </button>
                     </li>
                   ))}
@@ -107,22 +111,31 @@ export function TranscriptSection({ section, number, sections, appendices: lists
   const body: ReactNode[] = [];
   let lastYear: number | null | undefined;
   let lastMonth: number | null | undefined;
+  let lastUnsure = false;
+  const headed = new Set<number | null>();
+  // An entry whose date needs checking has a heading that says so, never the plain year or month.
+  const heading = (text: string | number, unsure: boolean) => (unsure ? w("transcript.heading_date_unclear", { heading: String(text) }) : text);
   for (const entry of entries ?? []) {
     const year = yearOf(entry);
     const month = monthOf(entry);
-    if (year !== lastYear) {
+    const unsure = year !== null && entry.date_basis === "please_check";
+    if (year !== lastYear || unsure !== lastUnsure) {
+      // The year's address is on its first heading only.
+      const first = !headed.has(year);
+      headed.add(year);
       body.push(
-        <h3 key={`y-${body.length}`} id={yearId(year)} tabIndex={-1} className="rd-year-heading">
-          {year ?? w("transcript.undated_heading")}
+        <h3 key={`y-${body.length}`} id={first ? yearId(year) : undefined} tabIndex={-1} className="rd-year-heading">
+          {year === null ? w("transcript.undated_heading") : heading(year, unsure)}
         </h3>,
       );
       lastYear = year;
+      lastUnsure = unsure;
       lastMonth = undefined;
     }
     if (month !== null && month !== lastMonth) {
       body.push(
         <h4 key={`m-${body.length}`} className="rd-month-heading">
-          {monthName(month)}
+          {heading(monthName(month), unsure)}
         </h4>,
       );
       lastMonth = month;
@@ -165,7 +178,7 @@ export function TranscriptSection({ section, number, sections, appendices: lists
           <div role="group" aria-label={w("transcript.years")} className="rd-years">
             {section.years.map((year) => (
               <button key={year.offset} type="button" className="rd-year" onClick={() => onYear(year)}>
-                {year.year ?? w("transcript.undated_heading")}
+                {yearLabel(year)}
               </button>
             ))}
           </div>

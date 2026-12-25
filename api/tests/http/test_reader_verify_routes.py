@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Any
 
 import httpx
@@ -38,6 +39,7 @@ from tests.support.contracts import add_question
 from tests.support.db import scope_for
 from tests.support.fact_values import log_as_read
 from tests.support.facts_seed import insert_fact
+from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.packs import BOTH, LAUNCH, Combo
 from tests.support.seed import Seed
 
@@ -818,6 +820,26 @@ async def test_a_fact_whose_words_went_while_it_was_not_right_comes_back_to_be_c
     assert fact["id"] not in await _citable(api_db, world)
 
 
+async def test_undoing_not_right_asks_for_a_check_when_the_words_do_not_show_the_value(
+    admin: psycopg.Connection, api_db: Database, world: dict[str, Any]
+) -> None:
+    """Rule 2: the undo checks nothing itself. A checked fact whose cited words do not show its value (a row changed
+    outside the app, with no page read again to say so) comes back asking for a check, and cannot be cited."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"] and f["word_ids"])
+    checked = (await act(client, world, fact, action="correct")).json()
+    rejected = (await act(client, world, checked, action="not_right")).json()
+    changed = admin.execute(
+        "update app.facts set value = value || ' never printed' where id = %s returning version", (fact["id"],)
+    ).fetchone()
+    assert changed is not None
+    undone = await act(client, world, {**rejected, "version": changed[0]}, "undo")
+    assert undone.status_code == 200, undone.text
+    assert (undone.json()["status"], undone.json()["needs_recheck"]) == ("verified", True)
+    assert fact["id"] not in await _citable(api_db, world)
+
+
 async def test_only_the_named_expert_undoes_a_check(client_for: Any, world: dict[str, Any]) -> None:
     checked = await _checked(world)
     assistant = await client_for(world["assistant"])
@@ -1076,3 +1098,110 @@ async def test_no_link_suggestions_without_a_checked_fact_and_a_confirmed_questi
     add_question(admin, world["case"], status="confirmed")
     assert (await act(client, world, second, action="not_right")).status_code == 200
     assert _queued_link_jobs(admin, world) == 0
+
+
+async def test_not_right_waits_for_a_page_being_read_again_and_undo_then_asks_for_a_check(
+    admin_dsn: str, api_db: Database, world: dict[str, Any]
+) -> None:
+    """Not right holds the page as Undo does, so a re-read comes wholly before or after it. One that was being saved
+    as the fact was marked must not leave Undo giving the fact back as checked."""
+    client = world["client"]
+    checked = await _checked(world)
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as rereading:  # commits at the end of the block
+        await rereading.execute("update app.pages set ocr_confidence = 0.9 where id = %s", (world["page_id"],))
+        rejecting = asyncio.create_task(act(client, world, checked, action="not_right"))
+        waited = await queued_behind_a_lock(rejecting, admin_dsn)
+        await rereading.execute(_READ_AGAIN, (world["page_id"], checked["word_ids"]))
+    rejected = (await asyncio.wait_for(rejecting, 10)).json()
+    assert waited, "Not right did not wait for the re-read"
+    undone = (await act(client, world, rejected, "undo")).json()
+    assert (undone["status"], undone["needs_recheck"]) == ("verified", True)
+    assert checked["id"] not in await _citable(api_db, world)
+
+
+@pytest.mark.parametrize("action", ["correct", "move", "check"])
+async def test_every_fact_action_waits_for_a_page_being_set_aside(
+    seed: Seed,
+    admin_dsn: str,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: dict[str, Any],
+    action: str,
+) -> None:
+    """One lock order, the page row before its facts and the audit trail: a fact action that took them in another
+    order while the page was being set aside could be ended by the database with an error."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"] and f["word_ids"])
+    if action == "move":
+        await clearer_copy(seed, admin, aconn, world, 901)
+        await read(client, world, 901)
+        call = act(client, world, fact, "move", to_page_no=901, word_ids=fact["word_ids"])
+    elif action == "check":
+        result = insert_fact(
+            admin,
+            world["case"],
+            world["page_id"],
+            "result",
+            {},
+            fact["value"],
+            fact["word_ids"],
+            date(2024, 5, 15),
+            "suggested",
+        )
+        body = {"facts": [{"id": str(result), "version": 1}]}
+        call = client.post(f"{base(world)}/pages/118/facts/check", json=body)
+    else:
+        call = act(client, world, fact, action="correct")
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as setting_aside:
+        await setting_aside.execute("select 1 from app.pages where id = %s for update", (world["page_id"],))
+        pressing = asyncio.create_task(call)
+        waited = await queued_behind_a_lock(pressing, admin_dsn)
+    done = await asyncio.wait_for(pressing, 10)
+    assert waited, f"{action} did not wait for the page"
+    assert done.status_code == 200, done.text
+
+
+async def test_checking_a_set_takes_every_fact_before_it_writes_the_audit_trail(
+    admin_dsn: str, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    """One order for a set too: facts, then the audit trail. Else it can hold the trail while it waits for a fact
+    whose holder is waiting for the trail."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"] and f["word_ids"])
+    ids = sorted(
+        insert_fact(
+            admin,
+            world["case"],
+            world["page_id"],
+            "result",
+            {},
+            fact["value"],
+            fact["word_ids"],
+            date(2024, 5, 15),
+            "suggested",
+        )
+        for _ in range(2)
+    )
+    body = {"facts": [{"id": str(i), "version": 1} for i in ids]}
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as holder:
+        await holder.execute("select 1 from app.facts where id = %s for update", (ids[1],))
+        pressing = asyncio.create_task(client.post(f"{base(world)}/pages/118/facts/check", json=body))
+        waited = await queued_behind_a_lock(pressing, admin_dsn)
+        cur = await holder.execute("select pg_try_advisory_xact_lock(7410001)")
+        free = await cur.fetchone()
+    done = await asyncio.wait_for(pressing, 10)
+    assert waited and free == (True,)
+    assert done.status_code == 200, done.text
+
+
+async def test_another_record_of_the_day_says_when_its_date_needs_checking(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    client = world["client"]
+    await read(client, world)
+    admin.execute("update app.facts set date_basis = 'please_check' where kind = 'examination'")
+    listed = await facts(client, world)
+    related = next(f for f in listed if f["kind"] == "prescription")["related"]
+    assert {r["kind"]: r["date_to_check"] for r in related} == {"examination": True, "safety_netting": False}

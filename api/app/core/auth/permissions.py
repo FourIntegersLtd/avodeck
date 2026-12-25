@@ -58,6 +58,7 @@ CASE_ACTIONS: dict[str, ActionRule] = {
     "page.replace": ActionRule(_HELPERS),
     "page.rotate": ActionRule(_HELPERS),
     "page.review_duplicate": ActionRule(_HELPERS),
+    "page.confirm_duplicate": ActionRule(_NAMED),
     "page.transcribe": ActionRule(_HELPERS),
     "fact.verify": ActionRule(_NAMED),
     "undo_check": ActionRule(_NAMED),

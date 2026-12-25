@@ -38,6 +38,7 @@ class Evidence(BaseModel):
     page_no: int
     event_date: date | None
     summary: str | None
+    date_to_check: bool = False  # a suggestion whose date needs checking on the page
 
 
 class FindingOut(BaseModel):
@@ -110,7 +111,8 @@ async def _with_evidence(conn: DbConn, case_id: uuid.UUID, rows: list[dict[str, 
         async with conn.cursor(row_factory=dict_row) as cur:
             columns = await value_columns(conn)
             await cur.execute(
-                f"select f.id as fact_id, f.kind, p.bundle_page_no as page_no, f.event_date, {columns}"  # noqa: S608
+                f"select f.id as fact_id, f.kind, p.bundle_page_no as page_no, f.event_date, {columns},"  # noqa: S608
+                " coalesce(f.status = 'suggested' and f.date_basis = 'please_check', false) as date_to_check"
                 " from app.facts f join app.pages p on p.id = f.page_id where f.id = any (%s)",
                 (list(ids),),
             )

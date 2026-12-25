@@ -97,6 +97,15 @@ async def take_report_turn(conn: AsyncConnection, case_id: uuid.UUID) -> None:
     await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report_build:{case_id}",))
 
 
+def cited_in_served_sql(facts: str = "facts") -> str:
+    """A SQL condition that is true for a row of `app.facts` aliased `facts` that a served (or later withdrawn)
+    report version cites: `cited_in_served` for a whole statement."""
+    return (
+        "exists (select 1 from app.citations sc join app.report_versions sv on sv.id = sc.report_version_id"
+        f" where sc.fact_id = {facts}.id and sv.status in ('served', 'withdrawn'))"
+    )
+
+
 async def cited_in_served(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> bool:
     """Whether a served (or later withdrawn) report version cites the fact; such a fact changes only
     through a supplementary report (rule 8). Runs on the caller's connection."""

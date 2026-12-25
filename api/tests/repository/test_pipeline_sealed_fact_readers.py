@@ -1,4 +1,4 @@
-"""Sealed `facts.value`: the readers open it, nothing reads it empty, and the code runs before 0241 too.
+"""Sealed `facts.value`: the readers open it, nothing reads it empty, and the code runs before 0242 too.
 
 Values are made up."""
 
@@ -136,3 +136,20 @@ def test_every_caller_of_the_citable_facts_hands_over_the_case_key_service() -> 
             if name in wanted and len(node.args) + len(node.keywords) < wanted[name]:
                 short.append(f"{path.name}:{node.lineno}")
     assert not short
+
+
+async def test_a_handwritten_figure_of_a_sealed_value_is_still_marked_unsure(
+    admin: psycopg.Connection, worker_db: Database, seed: Any
+) -> None:
+    from app.features.reader import repo as reader_repo
+
+    _, case, page = a_page(admin, seed)
+    admin.execute("update app.ocr_words set handwritten = true where page_id = %s and word_id in ('w1', 'w2')", (page,))
+    insert_fact(admin, case, page, "zz_visit", {}, "zz 42", ["w1", "w2"], status="suggested")
+    async with worker_db.job(case) as conn:
+        [before] = await reader_repo.page_facts(conn, case, page, cell_crypto())
+    await seal(worker_db, case)
+    async with worker_db.job(case) as conn:
+        [after] = await reader_repo.page_facts(conn, case, page, cell_crypto())
+    assert before["unsure_word_ids"] == after["unsure_word_ids"] == ["w2"]
+    assert after["value"] == "zz 42"

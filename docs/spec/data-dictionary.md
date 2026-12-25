@@ -535,11 +535,11 @@ A joint expert is one with two or more current instructing parties; no separate 
 | page_id | The page it was found on |
 | kind | What sort of thing it is (consultation, result, prescription…) from the pack |
 | fields | The details (e.g. test name, units) |
-| value | The key value (e.g. "9 ug/L"), as plain text only on rows stored before it was sealed (0241); empty once sealed. A later migration drops the column |
-| value_sealed | The same value sealed with the case key, like page text (purpose `facts/{fact_id}/value`); it can hold names. New rows are written here; the `seal_fact_values` job moves older ones without changing anything else about the fact (no new version, no line in the check log). A row never holds both (0241) |
+| value | The key value (e.g. "9 ug/L"), as plain text only on rows stored before it was sealed (0242); empty once sealed. A later migration drops the column |
+| value_sealed | The same value sealed with the case key, like page text (purpose `facts/{fact_id}/value`); it can hold names. New rows are written here; the `seal_fact_values` job moves older ones without changing anything else about the fact (no new version, no line in the check log). A row never holds both (0242) |
 | word_ids[] | The exact words on the page it came from, the proof |
 | bbox | The box drawn around it on the page |
-| event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear and none was set (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
+| event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear or not printed where the fact is, and none was set; or a date is set that may belong to another entry, or cannot be right, for the expert to check (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
 | date_word_ids | The words on the page that print the date: in the words the fact cites, or above them. Empty when the date was stored before this was kept (0165), was typed by the expert, or the page was read again |
 | available_at / availability_basis | When the clinician could first have seen it, and how we know. Set through `app.set_fact_availability()`, which keeps the fact version |
 | status | Suggested, checked by the expert, not right, or changed |
@@ -552,9 +552,9 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | person_id | Who checked it; empty only for `remapped` rows, which the reading job writes (0207) |
 | seq | Its place in the case's list of checks |
-| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check, or the "not right", was taken back (decision 0042, 0237, 0240), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
+| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check, or the "not right", was taken back (decision 0042, 0237, 0240), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207). Rows with reason `repair_0241` were written by the repair of checks the old Undo made (0241) |
 | old_value / new_value / reason | What it was, what it became, and why. The two values are plain only when the fact stored them plain; earlier rows are never rewritten |
-| old_value_sealed / new_value_sealed | What it was and what it became, when the fact stored them sealed: copies of `facts.value_sealed`, opened the same way. Part of the row's hash (0241) |
+| old_value_sealed / new_value_sealed | What it was and what it became, when the fact stored them sealed: copies of `facts.value_sealed`, opened the same way. Part of the row's hash (0242) |
 | (shown to the client) | A fact read by the client carries `verified_by` and `verified_at`: the person and time of its latest check, taken from this log; empty while the fact is only suggested |
 | old_fields / new_fields | The details before and after a change |
 | old_word_ids / new_word_ids | The words it pointed to before and after a change |
@@ -601,7 +601,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | Field | In plain words |
 |---|---|
 | fact_id / person_id | Which fact, flagged by whom; no person for `recheck` flags, which the reading job writes (0205) |
-| flagged_for | Why it was flagged: `points` (to consider under points against), or `recheck` ("Please check": its page was read again and its words were not found; the flag goes when the expert checks the fact again) (0205) |
+| flagged_for | Why it was flagged: `points` (to consider under points against), or `recheck` ("Please check": its page was read again and its words were not found; the flag goes when the expert checks the fact again; also set on a new result whose name, figure and unit are not printed on one row, or that has a name and no value) (0205) |
 | at | When it was flagged |
 
 ### word_corrections

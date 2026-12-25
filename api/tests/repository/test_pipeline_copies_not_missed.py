@@ -107,3 +107,29 @@ async def test_a_copy_of_a_page_taken_out_of_the_records_is_listed(
     async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
         assert await repo.unread_page_numbers(conn, case_id) == [2]
         assert await repo.unread_copy_count(conn, case_id) == 0
+
+
+async def test_a_copy_with_no_review_status_is_still_listed(
+    seed: Seed, admin: psycopg.Connection, admin_dsn: str
+) -> None:
+    """A page points at an original but nothing says the copy was suggested or confirmed (no status, or no notes at
+    all): the screens do not call it set aside, so it must not drop out of the pages still to read."""
+    expert = seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, status="active")
+    document = seed.document(case_id)
+    pages = {n: seed.page(case_id, document, n) for n in (1, 2, 3, 4)}
+    for n in (2, 3, 4):
+        admin.execute(
+            "update app.pages set text_source = 'ocr', duplicate_of_page_id = %s where id = %s", (pages[1], pages[n])
+        )
+    for n, read in ((2, False), (4, True)):  # page 3 has no notes row
+        admin.execute(
+            "insert into app.page_analysis (page_id, bundle_id, extracted_at)"
+            " values (%s, (select bundle_id from app.cases where id = %s), case when %s then now() end)",
+            (pages[n], case_id, read),
+        )
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        assert (await repo.summary_counts(conn, case_id))[0] == 0
+        assert await repo.unread_page_numbers(conn, case_id) == [2, 3]
+        assert await repo.unread_copy_count(conn, case_id) == 0
+        assert await repo.no_fact_pages(conn, case_id) == ([], [4])

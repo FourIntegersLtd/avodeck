@@ -153,6 +153,7 @@ async def _pile_entries(
             id=e.entry_id,
             kind=row["kind"],
             event_date=row["event_date"],
+            date_basis=row["date_basis"],
             band=e.band,
             first_page=row["page"],
             last_page=row["page"],
@@ -243,17 +244,20 @@ async def _entry_rows(
     conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, entry_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, dict[str, Any]]:
     cur = await conn.execute(
-        "select e.id, e.kind, e.event_date, p.bundle_page_no,"
+        "select e.id, e.kind, e.event_date, p.bundle_page_no, e.date_basis,"
         " exists (select 1 from app.page_reads r where r.case_id = %s and r.page_id = p.id and r.person_id = %s)"
         " from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s)"
         " and e.id = any(%s)",
         (case_id, person_id, case_id, entry_ids),
     )
-    return {
-        row[0]: {"kind": row[1], "event_date": row[2], "page": row[3], "read": bool(row[4])}
+    found = {
+        row[0]: {"kind": row[1], "event_date": row[2], "page": row[3], "date_basis": row[4], "read": bool(row[5])}
         for row in await cur.fetchall()
     }
+    for entry_id in await repo.checked_date_entries(conn, case_id, list(found)):
+        found[entry_id]["date_basis"] = None  # the expert has checked what gives the date
+    return found
 
 
 async def _page_numbers(conn: DbConn, case_id: uuid.UUID, page_ids: set[uuid.UUID]) -> dict[uuid.UUID, int]:
@@ -316,6 +320,7 @@ async def _spot_view(
             id=r["id"],
             kind=r["kind"],
             event_date=r["event_date"],
+            date_basis=r["date_basis"],
             first_page=r["page"],
             last_page=r["page"],
             answer=answers.get(str(r["id"])),  # type: ignore[arg-type]

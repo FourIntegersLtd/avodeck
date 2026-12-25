@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -14,9 +14,11 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
 from app.core.contracts import fact_dates, record_entries
+from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_values import open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
 from app.core.contracts.pipeline import PROCESS_BUNDLE
+from app.core.contracts.served import cited_in_served_sql
 from app.core.crypto import CaseCrypto, key_provider_from_env
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
@@ -36,7 +38,8 @@ NOT_SET_ASIDE = (
 # out ("not this patient"), which may be the only one left. Needs `p` and `a`.
 SHOWN_AS_COPY = (
     "(p.duplicate_of_page_id is not null"
-    " and (a.duplicate_status = 'confirmed' or a.duplicate_status = 'suggested' and a.duplicate_by is null)"
+    " and (coalesce(a.duplicate_status, '') = 'confirmed'"
+    " or coalesce(a.duplicate_status, '') = 'suggested' and a.duplicate_by is null)"
     " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
 )
 _UNREAD = (
@@ -276,10 +279,13 @@ async def straightened_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
 async def checked_facts(
     conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, crypto: CaseCrypto
 ) -> list[tuple[uuid.UUID, list[str], str | None]]:
-    """(fact, cited words, value) for the page's checked facts, the value opened."""
+    """(fact, cited words, value) for the page's facts that a new reading must carry: the checked ones, and any a
+    served report cites, whatever its status (it stays, so it must go on naming the words that show it, rule 2). The
+    value is opened."""
     cur = await conn.execute(
-        f"select f.id, f.word_ids, {await value_columns(conn)} from app.facts f"  # noqa: S608 (fixed fragment)
-        " where f.page_id = %s and f.status in ('verified', 'edited') order by f.created_at",
+        f"select facts.id, facts.word_ids, {await value_columns(conn, 'facts')} from app.facts"  # noqa: S608
+        " where page_id = %s and (status in ('verified', 'edited')"
+        " or withdrawn_reason is null and " + cited_in_served_sql() + ") order by created_at",
         (page_id,),
     )
     return [(r[0], list(r[1]), await open_value(conn, crypto, case_id, r[0], r[2], r[3])) for r in await cur.fetchall()]
@@ -292,12 +298,13 @@ async def settle_facts(
     suggestions are superseded (rejected), and the page is extracted again."""
     for fact_id, (word_ids, bbox) in moved.items():
         await conn.execute(
-            "update app.facts set word_ids = %s, bbox = %s where id = %s",
+            # The words that printed its date are gone with the old reading.
+            "update app.facts set word_ids = %s, bbox = %s, date_word_ids = '{}' where id = %s",
             (word_ids, Jsonb(bbox) if bbox is not None else None, fact_id),
         )
     await conn.execute(
         "update app.facts set status = 'rejected', withdrawn_reason = 'reread'"
-        " where page_id = %s and status = 'suggested'",
+        " where page_id = %s and status = 'suggested' and not " + cited_in_served_sql(),
         (page_id,),
     )
     await conn.execute("update app.page_analysis set extracted_at = null where page_id = %s", (page_id,))
@@ -793,6 +800,8 @@ class NewFact:
     bbox: dict[str, float]
     event_date: dt.date | None = None
     date_basis: str | None = None
+    date_word_ids: Sequence[str] = ()  # the words that print the date
+    doubtful: bool = False  # kept, but flagged "Please check": what it joins may not belong together
 
 
 def fact_key(kind: str, value: str, word_ids: Iterable[str], fields: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -807,7 +816,10 @@ def _each_once(facts: list[NewFact]) -> list[NewFact]:
     makes another fact."""
     seen: dict[tuple[Any, ...], NewFact] = {}
     for f in facts:
-        seen.setdefault((fact_key(f.kind, f.value, f.word_ids, f.fields), f.event_date, f.date_basis), f)
+        key = (fact_key(f.kind, f.value, f.word_ids, f.fields), f.event_date, f.date_basis)
+        first = seen.setdefault(key, f)
+        if f.doubtful and not first.doubtful:  # one doubt is enough
+            seen[key] = replace(first, doubtful=True)
     return list(seen.values())
 
 
@@ -925,19 +937,18 @@ async def store_extraction(
 ) -> None:
     """The page's facts and reading. Each value is sealed with the case key (`crypto`; the cell's own if none is
     given), after the provenance check the caller has run on the plain words."""
-    unique = _each_once(facts)
-    ids = [uuid.uuid4() for _ in unique]
+    new = [(uuid.uuid4(), f) for f in _each_once(facts)]
     column = "value"
-    values: list[str | bytes] = [f.value for f in unique]
-    if unique and await sealing_ready(conn):
+    values: list[str | bytes] = [f.value for _, f in new]
+    if new and await sealing_ready(conn):
         crypto = crypto or CaseCrypto(key_provider_from_env())
         column = "value_sealed"
-        values = [await seal_value(conn, crypto, case_id, i, f.value) for i, f in zip(ids, unique, strict=True)]
+        values = [await seal_value(conn, crypto, case_id, i, f.value) for i, f in new]
     async with conn.cursor() as cur:
         await cur.executemany(
             f"insert into app.facts (id, case_id, page_id, kind, fields, {column}, word_ids, bbox, event_date,"  # noqa: S608
-            " date_basis, model_task, model_id, prompt_version)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " date_basis, date_word_ids, model_task, model_id, prompt_version)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
                     fact_id,
@@ -950,13 +961,17 @@ async def store_extraction(
                     Jsonb(f.bbox),
                     f.event_date,
                     f.date_basis,
+                    list(f.date_word_ids),
                     task,
                     model_id,
                     prompt_version,
                 )
-                for fact_id, f, value in zip(ids, unique, values, strict=True)
+                for (fact_id, f), value in zip(new, values, strict=True)
             ],
         )
+    doubtful = [fact_id for fact_id, f in new if f.doubtful]
+    if doubtful:
+        await flag_for_recheck(conn, case_id, doubtful)
     if source_type is not None:
         await conn.execute("update app.pages set source_type = %s where id = %s", (source_type, page_id))
     await conn.execute(
@@ -988,14 +1003,21 @@ async def store_extraction(
 # Copies set aside (increment 5) -----------------------------------------------------------------
 
 
+def stored_by(pages: str = "p") -> str:
+    """A SQL condition for the pages whose picture this case stored (the parameter is the case id as text). A case
+    opens only its own files and words, so it hashes and compares only these (ADR 0034: a bundle can be shared)."""
+    return f"split_part({pages}.image_path, '/', 2) = %s"
+
+
 async def pages_to_hash(conn: AsyncConnection, case_id: uuid.UUID) -> list[uuid.UUID]:
-    """Pages with their words read and no picture or word hash yet."""
+    """This case's pages with their words read and no picture or word hash yet."""
     cur = await conn.execute(
         "select a.page_id from app.page_analysis a join app.pages p on p.id = a.page_id"
         " where a.bundle_id = (select bundle_id from app.cases where id = %s)"
-        " and a.word_count is not null and a.phash is null and not p.quarantined"
-        " order by p.bundle_page_no",
-        (case_id,),
+        " and a.word_count is not null and a.phash is null and not p.quarantined and "
+        + stored_by()
+        + " order by p.bundle_page_no",
+        (case_id, str(case_id)),
     )
     return [r[0] for r in await cur.fetchall()]
 
@@ -1048,9 +1070,32 @@ async def copy_states(conn: AsyncConnection, case_id: uuid.UUID) -> list[CopySta
     ]
 
 
+async def pages_stored_by(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
+    cur = await conn.execute(
+        "select p.id from app.pages p where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + stored_by(),
+        (case_id, str(case_id)),
+    )
+    return {r[0] for r in await cur.fetchall()}
+
+
 async def set_aside(conn: AsyncConnection, copies: dict[uuid.UUID, uuid.UUID]) -> None:
-    """Each copy points at the page it copies; nothing on it is removed."""
+    """Each copy points at the page it copies; nothing on it is removed.
+
+    A page hashed late may already have copies of its own. A copy never points at a copy: those the software only
+    suggested move to the new original; if a person has said something of one, the page is left as it is."""
     for page_id, original in copies.items():
+        cur = await conn.execute(
+            "select 1 from app.pages c join app.page_analysis a on a.page_id = c.id"
+            " where c.duplicate_of_page_id = %s"
+            " and (coalesce(a.duplicate_status, '') <> 'suggested' or a.duplicate_by is not null)",
+            (page_id,),
+        )
+        if await cur.fetchone() is not None:
+            continue
+        await conn.execute(
+            "update app.pages set duplicate_of_page_id = %s where duplicate_of_page_id = %s", (original, page_id)
+        )
         await conn.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (original, page_id))
         await conn.execute(
             "update app.page_analysis set duplicate_status = 'suggested', updated_at = now() where page_id = %s",
@@ -1423,6 +1468,12 @@ async def activate_case(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
 async def settle_cases(conn: AsyncConnection, resumable: Sequence[str]) -> None:
     """The housekeeping sweep over cases left in `draft` or `processing` (`app.pipeline_settle_cases`)."""
     await conn.execute("select app.pipeline_settle_cases(%s)", (list(resumable),))
+
+
+async def queue_copy_compares(conn: AsyncConnection, queue: str, code_version: str | None) -> None:
+    """The housekeeping sweep over bundles marked compared without a picture hash
+    (`app.pipeline_queue_copy_compare`)."""
+    await conn.execute("select app.pipeline_queue_copy_compare(%s, %s)", (queue, code_version))
 
 
 async def case_people(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
@@ -1963,7 +2014,7 @@ async def reset_for_reprocess(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     if stale:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'replaced'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (stale,),
         )
         await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (stale,))
@@ -1979,7 +2030,7 @@ async def reset_unread(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
     if ids:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'replaced'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (ids,),
         )
         await conn.execute(
@@ -2107,6 +2158,13 @@ async def quarantines(conn: AsyncConnection, case_id: uuid.UUID) -> list[Quarant
         (case_id,),
     )
     return [Quarantine(*r) for r in await cur.fetchall()]
+
+
+async def lock_page(conn: AsyncConnection, page_id: uuid.UUID) -> None:
+    """Holds the page's row until this transaction ends. Setting a page aside and putting it back take it before
+    anything else, as the reader's fact actions do (page, then facts, then the audit trail), so neither can hold what
+    the other waits for. A person whose role may not change pages locks nothing: they only suggest."""
+    await conn.execute("select 1 from app.pages where id = %s for update", (page_id,))
 
 
 async def live_quarantine(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> Quarantine | None:
@@ -2356,7 +2414,7 @@ async def link_splits(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     if originals:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'split'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (originals,),
         )
     return len(originals)
@@ -2380,12 +2438,20 @@ class UndatedFact:
     fields: dict[str, Any]
     word_ids: list[str]
     status: str
+    event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
+    date_has_words: bool = False  # the words that print it are kept with it (0165)
+    date_basis: str | None = None
 
 
 async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedFact]:
+    """The case's facts the repair job looks at: every one without a date, and every suggestion nobody has checked
+    whose date was read from print (it may not be printed where the fact is, or its century may not fit) or is marked
+    (the mark may be needless now)."""
     cur = await conn.execute(
-        "select id, page_id, kind, fields, word_ids, status from app.facts"
-        " where case_id = %s and event_date is null and status <> 'rejected' order by page_id, id",
+        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis"
+        " from app.facts where case_id = %s and (event_date is null and status <> 'rejected'"
+        " or status = 'suggested' and date_basis in ('printed', 'printed_century', 'please_check'))"
+        " order by page_id, id",
         (case_id,),
     )
     return [
@@ -2396,6 +2462,9 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
             fields=dict(r[3] or {}),
             word_ids=list(r[4] or []),
             status=str(r[5]),
+            event_date=r[6],
+            date_has_words=bool(r[7]),
+            date_basis=r[8],
         )
         for r in await cur.fetchall()
     ]
@@ -2409,19 +2478,21 @@ class UndatedEntry:
     first_n: int
     last_n: int
     event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
+    date_basis: str | None = None
 
 
 async def undated_entries(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedEntry]:
     """The case's entries the repair job looks at, page by page: every entry without a date, and every dated
     entry too, since the job re-dates one whose date is a birth date and splits a card at its dated lines."""
     cur = await conn.execute(
-        "select e.id, e.page_id, e.kind, e.first_n, e.last_n, e.event_date from app.record_entries e"
+        "select e.id, e.page_id, e.kind, e.first_n, e.last_n, e.event_date, e.date_basis"
+        " from app.record_entries e"
         " join app.cases c on c.bundle_id = e.bundle_id"
         " where c.id = %s order by e.page_id, e.first_n",
         (case_id,),
     )
     return [
-        UndatedEntry(uuid.UUID(str(r[0])), uuid.UUID(str(r[1])), str(r[2]), int(r[3]), int(r[4]), r[5])
+        UndatedEntry(uuid.UUID(str(r[0])), uuid.UUID(str(r[1])), str(r[2]), int(r[3]), int(r[4]), r[5], r[6])
         for r in await cur.fetchall()
     ]
 
@@ -2462,30 +2533,54 @@ async def set_entry_event_date(conn: AsyncConnection, entry_id: uuid.UUID, when:
     return (await cur.fetchone()) is not None
 
 
+async def mark_impossible_facts(
+    conn: AsyncConnection, case_id: uuid.UUID, born: dt.date | None, received: dt.date
+) -> int:
+    """Marks every unchecked suggestion dated before the birth or after the day the records were `received`
+    `please_check`, and returns how many; one
+    whose century the software chose (`printed_century`) is left to the job. The date is kept, so it can be listed:
+    nothing here ever takes one away (the job reads each fact again first and changes its date only through
+    `set_fact_event_date`)."""
+    cur = await conn.execute(
+        "update app.facts set date_basis = 'please_check'"
+        " where case_id = %s and status = 'suggested' and date_basis in ('printed', 'line_above')"
+        " and (event_date < %s::date or event_date > %s)",
+        (case_id, born, received),
+    )
+    return cur.rowcount
+
+
 async def set_fact_event_date(
     conn: AsyncConnection,
     case_id: uuid.UUID,
     fact_id: uuid.UUID,
-    when: dt.date,
+    when: dt.date | None,
     basis: str,
     word_ids: Sequence[str] | None = None,
+    *,
+    date_word_ids: Sequence[str] = (),
+    was: dt.date | None = None,
 ) -> bool:
-    """Dates a fact that has none; `word_ids`, when given, replace what it cites (now with the date's words).
+    """Dates a fact whose date is still `was` (none, or a suggestion's date that does not hold). `word_ids`, when
+    given, replace what it cites (now with the date's words).
 
     The new run always contains the fact's own words (`date_repair.cited_with`), so it only widens them. A fact the
     expert has checked (`verified`, `edited`) changes only with a row in the check log, in the same transaction."""
     cur = await conn.execute(
-        "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s and event_date is null"
-        " for update",
-        (case_id, fact_id),
+        "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s "
+        " and event_date is not distinct from %s and (event_date is null or status = 'suggested') for update",
+        (case_id, fact_id, was),
     )
     before = await cur.fetchone()
     if before is None:
         return False
     await conn.execute(
-        "update app.facts set event_date = %s, date_basis = %s, word_ids = coalesce(%s::text[], word_ids)"
-        " where case_id = %s and id = %s",
-        (when, basis, list(word_ids) if word_ids is not None else None, case_id, fact_id),
+        "update app.facts set event_date = %s, date_basis = %s, word_ids = coalesce(%s::text[], word_ids),"
+        " date_word_ids = %s,"
+        # When it reached the clinician was worked out from the old date: the screens work it out again (slice D).
+        " available_at = case when availability_basis = 'own_record' then null else available_at end,"
+        " availability_basis = nullif(availability_basis, 'own_record') where case_id = %s and id = %s",
+        (when, basis, list(word_ids) if word_ids is not None else None, list(date_word_ids), case_id, fact_id),
     )
     if before[0] in ("verified", "edited"):
         await verification_log.log_date_repair(

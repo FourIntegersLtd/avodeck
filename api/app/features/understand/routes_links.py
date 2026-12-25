@@ -48,6 +48,7 @@ class LinkOut(BaseModel):
     kind: str
     page_no: int
     event_date: date | None
+    date_to_check: bool = False  # a suggestion whose date needs checking on the page
 
 
 class Links(BaseModel):
@@ -70,7 +71,8 @@ class Queued(BaseModel):
 _L = (
     "select l.id, l.fact_id, l.question_id, l.source,"
     " case when f.status = 'rejected' or l.question_id is null then 'stale' else l.status end as status,"
-    " l.reason, l.version, f.kind, p.bundle_page_no as page_no, f.event_date"
+    " l.reason, l.version, f.kind, p.bundle_page_no as page_no, f.event_date,"
+    " coalesce(f.status = 'suggested' and f.date_basis = 'please_check', false) as date_to_check"
     " from app.fact_question_links l join app.facts f on f.id = l.fact_id join app.pages p on p.id = f.page_id"
 )
 

@@ -2,7 +2,7 @@
 
     poetry run python -m app.features.pipeline.seal_values_cli [CASE_ID ...]
 
-Run once per cell after migration 0241 and this code are deployed everywhere, as the worker role
+Run once per cell after migration 0242 and this code are deployed everywhere, as the worker role
 (`DATABASE_URL_DIRECT`). With no case ids it takes every case still holding a plain value. Safe to run again: a case
 with a sealing job waiting, or with nothing left plain, gets no new one. The worker does the sealing with the case's
 key; this command never reads a value.
@@ -33,7 +33,7 @@ async def queue(database: Database, case_ids: list[uuid.UUID] | None = None) -> 
     cannot take a job is left for the next run."""
     async with database.anonymous() as conn:
         if not await sealing_ready(conn):
-            raise ConfigError("migration 0241 is not applied")
+            raise ConfigError("migration 0242 is not applied")
         if case_ids is None:
             cur = await conn.execute("select app.cases_with_plain_fact_values()")
             case_ids = [r[0] for r in await cur.fetchall()]

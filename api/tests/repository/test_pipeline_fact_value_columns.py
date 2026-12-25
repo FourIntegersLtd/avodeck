@@ -1,4 +1,4 @@
-"""0241: the database side of a sealed `facts.value`, before any code writes one.
+"""0242: the database side of a sealed `facts.value`, before any code writes one.
 
 The check log keeps the sealed copies and hashes them, the guards treat a sealed value like a plain one, and only
 the worker may move a value from the plain column to the sealed one without counting it as a change. The

@@ -122,7 +122,7 @@ The queue names in the metrics are `interactive`, `bulk` and, until it drains af
 Not run by Railway. From the founder's Mac, before deploying code that needs them:
 `supabase db push --linked`
 
-**Sealing old fact values (0241), once per cell.** After migration 0241 is applied and the API and both workers run code that knows `facts.value_sealed`, run `poetry run python -m app.features.pipeline.seal_values_cli` with `DATABASE_URL_DIRECT` set. It queues one `seal_fact_values` job for each case that still holds a plain value and prints a count only. Safe to run again, and while people are working. Do not run it while any older API or worker is still up: that code cannot read a sealed value and would show the fact with none. The work is finished when `select count(*) from app.facts where value is not null` is 0.
+**Sealing old fact values (0242), once per cell.** After migration 0242 is applied and the API and both workers run code that knows `facts.value_sealed`, run `poetry run python -m app.features.pipeline.seal_values_cli` with `DATABASE_URL_DIRECT` set. It queues one `seal_fact_values` job for each case that still holds a plain value and prints a count only. Safe to run again, and while people are working. Do not run it while any older API or worker is still up: that code cannot read a sealed value and would show the fact with none. The work is finished when `select count(*) from app.facts where value is not null` is 0.
 
 ## Web app (Vercel)
 

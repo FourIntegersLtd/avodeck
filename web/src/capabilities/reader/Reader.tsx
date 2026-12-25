@@ -57,6 +57,9 @@ type EditDraft = { id: string; text: string; words: string[]; fields: Record<str
 
 type MoveDraft = { id: string; page: number; words: PageWord[] | null; chosen: string[]; problem: string | null; readFirst: boolean };
 
+/** Only a checked fact whose page was read again: its old words may be gone. A marked suggestion still has its own. */
+const mustChooseWords = (fact: Fact) => fact.needs_recheck === true && fact.status !== "suggested";
+
 function fieldDraft(fact: Fact, pack: Schemas["CasePack"]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const row of editableFields(fact, pack)) out[row.key] = row.value;
@@ -298,7 +301,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   }, [caseId, pageNo, factFromUrl]);
 
   // The words behind "we weren't sure": asked for only when a suggestion has some (the page is then read).
-  const unsureIds = (facts ?? []).flatMap((f) => (f.status === "suggested" ? (f.unsure_word_ids ?? []) : []));
+  const unsureIds = (facts ?? []).flatMap((f) => (f.status !== "rejected" ? (f.unsure_word_ids ?? []) : []));
   const wantWords = unsureIds.length > 0 && pageWords === null;
   useEffect(() => {
     if (!wantWords) return;
@@ -379,7 +382,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   // chosen again (the server refuses its change without them). The page's words load once.
   async function startEdit(fact: Fact) {
     setFormError(null);
-    setEditing({ id: fact.id, text: fact.value ?? "", words: fact.needs_recheck ? [] : fact.word_ids, fields: fieldDraft(fact, pack), eventDate: hasDate(fact) ? suggestTimelineDate(fact, pack, receivedDay) : null, misread: false });
+    setEditing({ id: fact.id, text: fact.value ?? "", words: mustChooseWords(fact) ? [] : fact.word_ids, fields: fieldDraft(fact, pack), eventDate: hasDate(fact) ? suggestTimelineDate(fact, pack, receivedDay) : null, misread: false });
     if (pageWords !== null) return;
     try {
       const { words } = await unwrap(api.GET("/v1/cases/{case_id}/pages/{page_no}/words", { params: { path: { case_id: caseId, page_no: String(pageNo) } } }));
@@ -465,7 +468,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
       setFormError({ text: w(key), typeOut: false });
     if ((valueChanged || editing.misread) && !headline) return stop("read.error.headline_needed");
     if (!valueChanged && !misread && !fieldsChanged && !wordsChanged && !dayChanged) return stop("read.error.nothing_changed");
-    if (editing.words.length === 0 && (valueChanged || f.needs_recheck)) return stop("read.error.words_needed");
+    if (editing.words.length === 0 && (valueChanged || mustChooseWords(f))) return stop("read.error.words_needed");
     setFormError(null);
     const body: { new_value?: string; word_ids?: string[]; fields?: Record<string, unknown>; event_date?: string; corrected_words?: { word_ids: string[]; text: string } } = {};
     if (misread) {
@@ -556,7 +559,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const editCanSave = (f: Fact) => {
     if (!editing || editing.id !== f.id) return false;
     const valueChanged = editing.text.trim() !== (f.value ?? "").trim();
-    return !(editing.words.length === 0 && (valueChanged || f.needs_recheck) && editing.text.trim() !== "");
+    return !(editing.words.length === 0 && (valueChanged || mustChooseWords(f)) && editing.text.trim() !== "");
   };
 
   async function undoCheck(fact: Fact) {

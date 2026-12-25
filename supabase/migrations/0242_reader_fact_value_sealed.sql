@@ -1,4 +1,4 @@
--- 0241 reader (for slice A): `facts.value` is sealed with the case key, like page text (decided 2026-10-18).
+-- 0242 reader (for slice A): `facts.value` is sealed with the case key, like page text (decided 2026-10-18).
 --
 -- The value holds names (`pipeline/masked.py` puts them back), so the application writes it to `value_sealed`
 -- (purpose `facts/{fact_id}/value`) and leaves `value` null. Rows written before are sealed by the
@@ -59,7 +59,7 @@ begin
   if session_user not in ('app_api', 'app_worker') then
     return null;
   end if;
-  -- 0241: the backfill moving a value to the sealed column is no change (and only the worker runs it).
+  -- 0242: the backfill moving a value to the sealed column is no change (and only the worker runs it).
   if tg_op = 'UPDATE' and session_user = 'app_worker' and app.fact_only_sealed(old, new) then
     return null;
   end if;
@@ -145,7 +145,7 @@ as $$
                         coalesce(to_char(r.new_event_date, 'YYYY-MM-DD'), ''),
                         coalesce(r.old_date_basis, ''), coalesce(r.new_date_basis, ''))
     end,
-    -- 0241: the sealed values. Nothing is appended for a row without them, so earlier rows still verify.
+    -- 0242: the sealed values. Nothing is appended for a row without them, so earlier rows still verify.
     case when r.old_value_sealed is null and r.new_value_sealed is null then null
          else concat_ws(chr(30), coalesce(encode(r.old_value_sealed, 'hex'), ''),
                         coalesce(encode(r.new_value_sealed, 'hex'), ''))

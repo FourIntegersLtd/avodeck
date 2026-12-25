@@ -154,3 +154,77 @@ def test_a_fact_dropped_for_a_crossed_out_word_leaves_a_code() -> None:
 def test_a_page_with_no_words_has_nothing_to_read_back() -> None:
     answer: dict[str, Any] = {"facts": [], "entries": []}
     assert Masked([], "").restore(answer) == answer
+
+
+@pytest.mark.parametrize("on_case", ["ANNA MARIA TESTCASE", "Anna Maria Testcase", "Anna Testcase"])
+def test_the_value_is_spelled_as_the_page_prints_it_however_the_case_spells_the_name(on_case: str) -> None:
+    """Rule 2: a stored value is the words on the page. So a name corrected on the case later does not rewrite a
+    fact already stored: reading it back takes the page's words, never the case's spelling."""
+    words = [(f"p1w{n}", t) for n, t in enumerate("I saw anna Testcase in clinic".split(), start=1)]
+    stripped = pii.strip(
+        extract.plain_text(words), pack=default_library().combine(*LAUNCH.codes), names=[on_case], dates_of_birth=[]
+    )
+    lines = [line.partition(" ") for line in extract.page_text(words, stripped.text).split("\n")]
+    fact = {"kind": "k", "value": " ".join(t for _, _, t in lines), "word_ids": [w for w, _, _ in lines]}
+    back = Masked(words, extract.page_text(words, stripped.text)).restore({"facts": [fact], "entries": []})
+    assert back["facts"][0]["value"] == "I saw anna Testcase in clinic"
+
+
+TWO = ["Anna Testcase", "Paul Sample"]
+
+
+def two_people(text: str) -> tuple[list[tuple[str, str]], str, Masked]:
+    """A page naming two people, stripped and read back the way the pipeline does it."""
+    words = [(f"p1w{n}", t) for n, t in enumerate(text.split(), start=1)]
+    pack = default_library().combine(*LAUNCH.codes)
+    plain = extract.plain_text(words)
+    shown = extract.page_text(words, pii.strip(plain, pack=pack, names=TWO).text)
+    return words, shown, Masked(words, shown, pii.spans(plain, pack=pack, names=TWO))
+
+
+@pytest.mark.parametrize(
+    ("page_says", "copied", "printed"),
+    [
+        ("Seen with Anna Testcase Paul Sample today", "[NAME_2] today", "Paul Sample today"),
+        ("Seen with Anna Testcase Paul Sample today", "Seen with [NAME_1]", "Seen with Anna Testcase"),
+        ("Seen with Anna Testcase Paul Sample today", "with [NAME_1] [NAME_2]", "with Anna Testcase Paul Sample"),
+        ("Paul Sample, Anna Testcase attended", "[NAME_2] attended", "Anna Testcase attended"),
+        ("Re Anna Testcase Anna attended", "[NAME_1] attended", "Anna attended"),
+    ],
+)
+def test_one_of_two_names_printed_side_by_side_is_read_back(page_says: str, copied: str, printed: str) -> None:
+    """Two masked names with nothing but space or a comma between them are one line under one id; a sentence that
+    quotes only one of them is still the page's words."""
+    words, shown, hidden = two_people(page_says)
+    ids = [line.partition(" ")[0] for line in shown.split("\n")]
+    texts = [line.partition(" ")[2] for line in shown.split("\n")]
+    shared = next(i for i, t in enumerate(texts) if t.count("[NAME_") == 2)
+    cited = ids[: shared + 1] if copied.startswith(("Seen", "with")) else ids[shared:]
+    fact = {"kind": "k", "value": copied, "word_ids": cited, "fields": {}}
+    back = hidden.restore({"facts": [fact], "entries": []})
+    assert back["facts"][0]["value"] == printed
+    assert extract.sort_facts(back, dict(words), set()).refused == 0
+
+
+def test_a_field_naming_one_of_two_adjacent_people_is_filled_in() -> None:
+    _, shown, hidden = two_people("Seen with Anna Testcase Paul Sample today")
+    fact = {"kind": "k", "value": "today", "word_ids": ["p1w7"], "fields": {"clinician": "[NAME_2]"}}
+    assert hidden.restore({"facts": [fact], "entries": []})["facts"][0]["fields"]["clinician"] == "Paul Sample"
+
+
+@pytest.mark.parametrize(
+    ("page_says", "field", "filled"),
+    [
+        ("Seen by Sample Paul today", "[NAME_1] [NAME_1]", "Sample Paul"),
+        ("Seen by Paul Sample, Anna Testcase today", "[NAME_1], [NAME_2]", "Paul Sample, Anna Testcase"),
+        ("Sample Paul record. Later Paul Sample attended", "[NAME_1]", "Paul Sample"),
+    ],
+    ids=["one person, surname first", "two people together", "a surname-first heading"],
+)
+def test_a_name_only_field_still_takes_the_whole_of_what_one_line_printed(
+    page_says: str, field: str, filled: str
+) -> None:
+    """A field naming a whole line, or a name one line printed alone, is filled in as before the line was split."""
+    words, shown, hidden = two_people(page_says)
+    fact = {"kind": "k", "value": words[-1][1], "word_ids": [words[-1][0]], "fields": {"clinician": field}}
+    assert hidden.restore({"facts": [fact], "entries": []})["facts"][0]["fields"]["clinician"] == filled, shown

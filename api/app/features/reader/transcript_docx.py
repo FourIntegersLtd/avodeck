@@ -21,7 +21,14 @@ from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
 from app.features.reader.transcript import TranscriptEntry
-from app.features.reader.transcript_document import appendix_letters, by_year, ensure_complete, numbered, summary
+from app.features.reader.transcript_document import (
+    appendix_letters,
+    by_year,
+    ensure_complete,
+    numbered,
+    summary,
+    year_heading,
+)
 from app.features.reader.transcript_layout import Layout
 from app.features.reader.transcript_words import label_text, month_name, set_aside_lines, show_date, word
 
@@ -40,8 +47,10 @@ def entry_heading(entry: TranscriptEntry, *, date_order: str, language: str, rec
     parts = [
         word(language, "page", number=entry.page_no),
         show_date(entry.event_date, date_order, language),
-        label_text(entry.kind_label),
     ]
+    if entry.date_basis == "please_check":
+        parts.append(word(language, "date_check"))
+    parts.append(label_text(entry.kind_label))
     if entry.author_label:
         parts.append(label_text(entry.author_label))
     if entry.specialty_label:
@@ -332,7 +341,7 @@ def build(
         line = f"{word(language, 'col_entries')}: {row.entries} · {word(language, 'col_pages')}: {row.pages}{span}"
         _run(doc.add_paragraph(), line, color=_SLATE)
         for year in by_year(section.entries):
-            _heading(doc, str(year.year) if year.year is not None else word(language, "undated"), 2)
+            _heading(doc, year_heading(year, language), 2)
             for month in year.months:
                 if month.month is not None:
                     _heading(doc, month_name(language, month.month), 3)

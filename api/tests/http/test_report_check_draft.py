@@ -199,6 +199,10 @@ async def confirm_a_copy(c: Case) -> None:
     mark_page(c.admin, c.world.pages[2], "confirmed copy", c.world.pages[0])
 
 
+async def suggest_a_copy(c: Case) -> None:
+    mark_page(c.admin, c.world.pages[2], "suggested copy", c.world.pages[0])
+
+
 async def replace_a_page(c: Case) -> None:
     mark_page(c.admin, c.world.pages[2], "replaced", c.world.pages[0])
 
@@ -261,6 +265,7 @@ async def forget_what_it_printed(c: Case) -> None:
         add_a_template,
         set_a_page_aside,
         confirm_a_copy,
+        suggest_a_copy,
         replace_a_page,
         read_a_scanned_page,
         find_fewer_pages_than_the_file_said,

@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, Query, Request, Response
+from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -20,6 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
 from app.core.case_hold import release_case_hold
+from app.core.contracts.case_identity import identity_for
 from app.core.contracts.email_address import EMAIL_MAX, is_email
 from app.core.contracts.instructing_parties import ORAL_INSTRUCTION_PURPOSE
 from app.core.contracts.members import case_member_names
@@ -828,12 +830,25 @@ async def save_subject_identity(
         if born is None:
             raise invalid("date_of_birth")
     waiting = not await name_recorded(conn, case_id)
+    before = list((await identity_for(conn, crypto, case_id)).dates_of_birth)
     await save_identity(conn, crypto, case_id, name=name, other_names=others, date_of_birth=born)
     await audit.record(conn, action="subject.identity_set", target=f"case:{case_id}", case_id=case_id)
     if waiting and await latest_letter(conn, case_id):  # a letter added before the name was held back (rule 7)
         await registry.enqueue(conn, case_id, "extract_questions")
         await registry.enqueue(conn, case_id, "prefill_case")
+    if before != ([born] if born else []):
+        await _queue_date_repair(conn, case_id)
     return Response(status_code=204)
+
+
+async def _queue_date_repair(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """The marks on the pages' dates depend on the date of birth (slice A's job reads them again). One waiting is
+    enough."""
+    waiting = await conn.execute(
+        "select 1 from app.jobs where case_id = %s and kind = 'repair_fact_dates' and status = 'queued'", (case_id,)
+    )
+    if await waiting.fetchone() is None:
+        await registry.enqueue(conn, case_id, "repair_fact_dates")
 
 
 @router.post("/cases/duplicate-check", response_model=DuplicateCheck)

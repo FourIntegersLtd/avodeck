@@ -5,8 +5,11 @@ Every function runs on the request's or job's connection, so row-level security 
 
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from array import array
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -204,7 +207,7 @@ async def page_facts(
         {"case": case_id, "page": page_id, **_FLAGS},
     )
     facts = [_row(cur, r) for r in await cur.fetchall()]
-    await open_rows(conn, crypto, case_id, facts, keep_sealed=True)
+    await _opened(conn, crypto, case_id, facts)
     for f in facts:
         f["related"] = [
             {
@@ -213,6 +216,7 @@ async def page_facts(
                 "value": o["value"],
                 "event_date": o["event_date"],
                 "status": o["status"],
+                "date_to_check": o["status"] == "suggested" and o["date_basis"] == "please_check",
             }
             for o in facts
             if o is not f
@@ -222,6 +226,27 @@ async def page_facts(
             and o["status"] != "rejected"
         ][:3]
     return facts
+
+
+async def checked_date_entries(
+    conn: AsyncConnection, case_id: uuid.UUID, entry_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Of the entries whose date is to check, those where the expert has checked every fact that gives the date: a
+    fact of this case citing words of the entry, with the entry's date. An entry no fact dates is not among them.
+    Worked out on reading: the stored entry is never rewritten (entries are shared between cases, ADR 0034)."""
+    if not entry_ids:
+        return set()
+    cur = await conn.execute(
+        "select e.id from app.record_entries e"
+        " join app.facts f on f.case_id = %s and f.page_id = e.page_id and f.event_date = e.event_date"
+        " and f.status <> 'rejected'"
+        " where e.id = any(%s) and e.date_basis = 'please_check' and exists (select 1 from app.ocr_words o"
+        " where o.page_id = e.page_id and o.word_id = any(f.word_ids) and o.n between e.first_n and e.last_n)"
+        " group by e.id having bool_and(f.status <> 'suggested' and not exists (select 1 from app.fact_flags g"
+        " where g.fact_id = f.id and g.flagged_for = %s))",
+        (case_id, list(entry_ids), RECHECK),
+    )
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def page_reassigned(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> bool:
@@ -304,9 +329,37 @@ async def progress_many(
 
 def _row(cur: Any, row: tuple[Any, ...]) -> dict[str, Any]:
     got = {d.name: v for d, v in zip(cur.description, row, strict=True)}
-    if "unsure_word_ids" in got:
-        got["unsure_words"] = bool(got["unsure_word_ids"])
     return got
+
+
+_WHOLE_DATE = re.compile(r"^\W*\d+[-/. ]([0-9]{1,2}|[^\W\d_]{3,})[-/. ]\d+\W*$")
+_DIGIT = re.compile("[0-9]")
+
+
+def _figures(word_ids: list[str], date_word_ids: list[str], value: str | None, fields: dict[str, Any]) -> set[str]:
+    """The cited words that carry a figure (and the date's words): where the value's words match the cited ones one
+    for one, a word's own part of the value; else the whole value. Also every cited word when a detail holds a figure,
+    not a whole date, that the value does not print."""
+    if value is None:
+        return set(date_word_ids)
+    said = [v if isinstance(v, str) else json.dumps(v) for v in fields.values() if v is not None]
+    detail = any(_DIGIT.search(x) and not _WHOLE_DATE.search(x) and x not in value for x in said)
+    parts = re.split(r"\s+", value)
+    matched = len(parts) == len(word_ids)
+    cited = {w for n, w in enumerate(word_ids) if detail or _DIGIT.search(parts[n] if matched else value)}
+    return cited | set(date_word_ids)
+
+
+async def _opened(
+    conn: AsyncConnection, crypto: CaseCrypto | None, case_id: uuid.UUID, rows: list[dict[str, Any]]
+) -> None:
+    """Opens each row's value and then says which of its words are unsure."""
+    await open_rows(conn, crypto, case_id, rows, keep_sealed=True)
+    for row in rows:
+        figures = _figures(row["word_ids"], row.pop("date_word_ids"), row["value"], row["fields"])
+        low = set(row.pop("low_word_ids"))
+        row["unsure_word_ids"] = [w for w in row.pop("doubted_word_ids") if w in low or w in figures]
+        row["unsure_words"] = bool(row["unsure_word_ids"])
 
 
 # How a date the expert typed is labelled (not a date read from the page). Foundation: add the same constant
@@ -315,16 +368,26 @@ DATE_BASIS_EXPERT = "expert_entered"
 
 # Checking facts (S09) ------------------------------------------------------------------------------
 
-# `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read again.
+# `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read
+# again, or on a suggestion the reading job doubted.
 # The check a fact stands on. After "Not right" is undone (0240) that is the check from before it, not the undo.
 _LATEST_CHECK = """from app.fact_verifications v where v.fact_id = f.id and v.action not in ('reset', 'undo')
+        and v.reason is distinct from 'repair_0241'
         and (f.status = 'rejected' or v.action <> 'not_right') order by v.seq desc limit 1"""
-_FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status,
-    f.version, array(select u.word_id from unnest(f.word_ids) with ordinality as u(word_id, i)
+_DOUBTED = """array(select u.word_id from (select w.word_id, min(w.i) as i from (
+            select t.word_id, t.i from unnest(f.word_ids) with ordinality as t(word_id, i)
+            union all select d.word_id, 10000 + d.i from unnest(f.date_word_ids) with ordinality as d(word_id, i)
+          ) w group by w.word_id) u
           where exists (select 1 from app.ocr_words o where o.page_id = f.page_id and o.word_id = u.word_id
-            and o.confidence < %(unsure)s) and not exists (select 1 from app.word_corrections c
+            and {doubt}) and not exists (select 1 from app.word_corrections c
             where c.page_id = f.page_id and c.superseded_at is null and u.word_id = any (c.word_ids))
-          order by u.i) as unsure_word_ids,
+          order by u.i)"""
+# Which of the cited words (and the date's) the computer may have misread. A handwritten one counts only where it is a
+# figure, which `_figures` decides in code: the value may be sealed, so SQL never looks at it.
+_FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.word_ids, f.date_word_ids, f.bbox, f.event_date, f.date_basis, f.status,
+    f.version,
+    {_DOUBTED.format(doubt="(o.confidence < %(unsure)s or o.handwritten)")} as doubted_word_ids,
+    {_DOUBTED.format(doubt="o.confidence < %(unsure)s")} as low_word_ids,
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(points)s) as flagged,
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(recheck)s) as needs_recheck,
     exists (select 1 from app.word_corrections c where c.page_id = f.page_id and c.superseded_at is null
@@ -333,7 +396,10 @@ _FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.word_ids, f.bbox, f.event_date, f.
          then app.fact_status_before_rejection(f.id) is not null else false end as can_undo_not_right,
     case when f.status <> 'suggested' then (select v.person_id {_LATEST_CHECK}) end as verified_by,
     case when f.status <> 'suggested' then (select v.at {_LATEST_CHECK}) end as verified_at"""
-UNSURE_BELOW = 0.6  # a cited word read with less confidence than this is said to be unsure (U-067)
+# A cited word read with less confidence than this is said to be unsure (U-067). So is a handwritten word that gives a
+# figure or the fact's date, whatever its confidence: "8.9" read as "89" is read with confidence (BLOCKS-004). The
+# words are sealed, so a figure is told from the fact's value, word by word when it has as many words as it cites.
+UNSURE_BELOW = 0.6
 _FLAGS = {"points": POINTS, "recheck": RECHECK, "unsure": UNSURE_BELOW}
 
 
@@ -357,7 +423,7 @@ async def fact(
     if row is None:
         return None
     found = _row(cur, row)
-    await open_rows(conn, crypto, case_id, [found], keep_sealed=True)
+    await _opened(conn, crypto, case_id, [found])
     return found
 
 
@@ -487,6 +553,17 @@ async def flag_unsupported(
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
 
 
+async def doubted_when_read(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
+    """Whether the reading job marked the suggestion as it stored it (F149), before any check took the mark away."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.fact_flag_history h join app.facts f on f.id = h.fact_id where f.id = %s"
+        " and h.flagged_for = %s and h.flagged_by is null and h.flagged_at = f.created_at)",
+        (fact_id, RECHECK),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
     """Whether something written rests on the fact: a citation, a point or the Points against flag (0237)."""
     cur = await conn.execute("select app.fact_relied_on(%s)", (fact_id,))
@@ -496,13 +573,28 @@ async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
 
 async def hold_page_of(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> None:
     """Hold the row of the fact's page until this transaction ends, so that a page being read again (`store_words`
-    changes the row, then settles the checked facts) comes wholly before or wholly after it. First the page, then the
-    fact: the order a re-read and a page set aside take them in."""
+    changes the row, then settles the checked facts) comes wholly before or wholly after it. Every fact action takes
+    it first: the page, then the fact, then the audit trail, the order a re-read and a page set aside take them in."""
     await conn.execute(
         "select 1 from app.pages p join app.facts f on f.page_id = p.id where f.id = %s and f.case_id = %s"
         " for share of p",
         (fact_id, case_id),
     )
+
+
+async def hold_page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int) -> None:
+    """`hold_page_of` for a set of facts of one page."""
+    await conn.execute(
+        "select 1 from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and bundle_page_no = %s for share",
+        (case_id, page_no),
+    )
+
+
+async def hold_facts(conn: AsyncConnection, fact_ids: Sequence[uuid.UUID]) -> None:
+    """Holds a set's facts, in one order, before the first check is logged: the log's and the audit trail's locks
+    last to the end of the transaction, and someone holding one of the facts may be waiting for them."""
+    await conn.execute("select 1 from app.facts where id = any(%s) order by id for update", (list(fact_ids),))
 
 
 class BeforeRejection(NamedTuple):
@@ -516,10 +608,12 @@ async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeR
 
     A page read again stores its words anew and keeps none of the earlier reading, so whether they still read the
     same cannot be known: that asks for a check, as it does for a checked fact whose words are not found. A move to
-    the clearer copy chose the words afresh, so only what came after it counts."""
+    the clearer copy chose the words afresh, so only what came after it counts. A "not right" row the repair added
+    (0241, reason `repair_0241`) is not a press: the time is the expert's own."""
     cur = await conn.execute(
         """with f as (select x.page_id, x.word_ids, (select max(v.at) from app.fact_verifications v
-                        where v.fact_id = x.id and v.action in ('not_right', 'move')) as since
+                        where v.fact_id = x.id and v.action in ('not_right', 'move')
+                          and v.reason is distinct from 'repair_0241') as since
                       from app.facts x where x.id = %(fact)s),
              again as (select exists (select 1 from f cross join unnest(f.word_ids) w
                          left join app.ocr_words o on o.page_id = f.page_id and o.word_id = w
@@ -527,7 +621,8 @@ async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeR
            select app.fact_status_before_rejection(%(fact)s), exists (
              select 1 from app.fact_flag_history h where h.fact_id = %(fact)s and h.flagged_for = %(recheck)s
                and h.at = (select v.at from app.fact_verifications v where v.fact_id = %(fact)s
-                           and v.action = 'not_right' order by v.seq desc limit 1))
+                           and v.action = 'not_right' and v.reason is distinct from 'repair_0241'
+                           order by v.seq desc limit 1))
              or again.yes or exists (
              select 1 from f join app.word_corrections c on c.page_id = f.page_id and c.word_ids && f.word_ids
              where c.created_at > f.since or c.superseded_at > f.since), again.yes
@@ -570,7 +665,9 @@ async def change_fact(
             value_sql = ", value = %(value)s"
     cur = await conn.execute(
         f"""update app.facts f set status = %(status)s{value_sql}, word_ids = %(word_ids)s,
-                page_id = %(page)s, bbox = %(bbox)s, fields = %(fields)s, event_date = %(event_date)s{basis_sql}
+                page_id = %(page)s, bbox = %(bbox)s, fields = %(fields)s, event_date = %(event_date)s{basis_sql},
+                date_word_ids = case when f.page_id = %(page)s and f.event_date is not distinct from %(event_date)s
+                                     then f.date_word_ids else '{{}}' end
             where f.id = %(fact)s and f.version = %(version)s returning {await _fact_columns(conn)}""",  # noqa: S608
         {
             "status": status,
@@ -591,7 +688,7 @@ async def change_fact(
     if row is None:
         return None
     after = _row(cur, row)
-    await open_rows(conn, crypto, case_id, [after], keep_sealed=True)
+    await _opened(conn, crypto, case_id, [after])
     return after
 
 

@@ -1,5 +1,5 @@
 // Screen 09: "These are all right" checks one set of results on the page in one press (decision 0041).
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { onCaseProgressChanged } from "../../foundation/lib/caseProgress";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
@@ -59,4 +59,29 @@ test("a set the server refuses says so and stays unchecked", async () => {
   await user.click(await screen.findByRole("button", { name: NAME }));
   expect(await screen.findByText("These could not be checked together. Check them one at a time.")).toBeVisible();
   expect(screen.getByRole("button", { name: NAME })).toBeVisible();
+});
+
+test("a result whose date needs checking is not among those that are all right", async () => {
+  const api = mockReader(launchPack, {
+    alreadyRead: true,
+    facts: [fact(1, { kind: "result" }), fact(2, { kind: "result" }), fact(3, { kind: "result", date_basis: "please_check" })],
+  });
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: NAME }));
+  await vi.waitFor(() => expect(api.sets[0]?.facts.map((f) => f.id)).toEqual([fact(1).id, fact(2).id]));
+});
+
+test("a result the reading marked says what to look at, stays out of the set, and keeps its words when changed", async () => {
+  const kind = "result";
+  mockReader(launchPack, { alreadyRead: true, facts: [fact(1, { kind, needs_recheck: true }), fact(2, { kind })] });
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: /Dr P consultation/ });
+  expect(within(card).getByText(/range or flag here may not belong together.*left out/)).toBeVisible();
+  expect(within(card).queryByText(/read again/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: NAME })).not.toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Change a detail" }));
+  const headline = await within(card).findByLabelText("The right words");
+  await user.clear(headline);
+  await user.type(headline, "consultation");
+  expect(within(card).getByRole("button", { name: "Save change" })).toBeEnabled();
 });

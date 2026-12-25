@@ -2,7 +2,7 @@
 
 Each batch is its own short transaction that takes only rows still plain, locked, and moves the value to
 `value_sealed` under the case's key. Nothing else about the fact changes (no new version, no row in the check log;
-0241), so it may stop anywhere, run again, and run while the case is being used. Counts only are logged.
+0242), so it may stop anywhere, run again, and run while the case is being used. Counts only are logged.
 """
 
 from __future__ import annotations

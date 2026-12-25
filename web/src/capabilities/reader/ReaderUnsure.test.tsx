@@ -32,6 +32,35 @@ test("once the expert has checked it, the warning goes", async () => {
   expect(screen.queryByText(SHAKY)).not.toBeInTheDocument();
 });
 
+test("once checked, the card still says the words were hard to read; one marked not right does not", async () => {
+  mockReader(launchPack, { alreadyRead: true, facts: [shaky({ status: "verified" })] });
+  const { unmount } = renderAt(`/cases/${CASE_ID}/read/118`);
+  const card = await screen.findByRole("article", { name: /Dr P consultation/ });
+  expect(within(card).getByText(/hard to read. You have checked them/)).toBeVisible();
+  unmount();
+  mockReader(launchPack, { alreadyRead: true, facts: [shaky({ status: "rejected" })] });
+  renderAt(`/cases/${CASE_ID}/read/118`);
+  await screen.findByRole("button", { name: /Dr P consultation/ });
+  expect(screen.queryByText(/hard to read/)).not.toBeInTheDocument();
+});
+
+test("a date we were not sure of says so on the card", async () => {
+  mockReader(launchPack, { alreadyRead: true, facts: [fact(1, { event_date: null, date_basis: "please_check" }), fact(2, { date_basis: "printed" })] });
+  const { user } = renderAt(`/cases/${CASE_ID}/read/118`);
+  const card = await screen.findByRole("article", { name: /Dr P consultation/ });
+  expect(within(card).getByText("We weren't sure of this date. Please check it on the page.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /Anusol HC/ }));
+  await screen.findByRole("article", { name: /Anusol/ });
+  expect(screen.queryByText(/weren't sure of this date/)).not.toBeInTheDocument();
+});
+
+test("once the expert has checked a fact, the note about its date goes", async () => {
+  mockReader(launchPack, { alreadyRead: true, facts: [fact(1, { status: "verified", date_basis: "please_check" })] });
+  renderAt(`/cases/${CASE_ID}/read/118`);
+  const card = await screen.findByRole("article", { name: /Dr P consultation/ });
+  expect(within(card).queryByText(/weren't sure of this date/)).not.toBeInTheDocument();
+});
+
 test("with no page we couldn't read, the screen says so and counts nothing", async () => {
   mockReader(launchPack, { queue: [] });
   renderAt(`/cases/${CASE_ID}/read/couldnt-read`);

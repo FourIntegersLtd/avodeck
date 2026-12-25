@@ -22,7 +22,7 @@ DATE_REPAIR = "date_repair"
 
 
 async def _sealed(conn: AsyncConnection) -> tuple[str, str]:
-    """The log's sealed value columns and what goes in them (nothing before 0241): the fact's own, on both sides."""
+    """The log's sealed value columns and what goes in them (nothing before 0242): the fact's own, on both sides."""
     if not await sealing_ready(conn):
         return "", ""
     return ", old_value_sealed, new_value_sealed", ", f.value_sealed, f.value_sealed"
