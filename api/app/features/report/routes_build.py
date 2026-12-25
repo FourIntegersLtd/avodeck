@@ -12,18 +12,19 @@ Once the main report is served (or withdrawn) build, final check and sign return
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import Query, Response
+from fastapi import Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts import profile
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.contracts.step_meters import answered_count
 from app.core.errors import ApiError
-from app.core.http import DbConn, IfMatch, etag, stale
+from app.core.http import DbConn, IfMatch, etag, release_connection, stale
 from app.core.jobs import registry
 from app.features.report.assemble import (
     GENERATED,
@@ -338,7 +339,7 @@ async def change_settings(
     responses={200: {"content": {"image/png": {}}}},
 )
 async def preview(
-    case_id: uuid.UUID, page: int, access: View, conn: DbConn, crypto: Crypto, storage: Storage
+    case_id: uuid.UUID, page: int, access: View, request: Request, conn: DbConn, crypto: Crypto, storage: Storage
 ) -> Response:
     cur = await conn.execute(
         "select pdf_path from app.report_versions where case_id = %s and pdf_path is not null"
@@ -348,8 +349,11 @@ async def preview(
     row = await cur.fetchone()
     if row is None:
         raise not_found()
-    pdf = await crypto.decrypt(conn, case_id, await storage.get(row[0]), purpose=row[0])
-    image = page_png(pdf, page)
+    path = row[0]
+    key = await crypto.key(conn, case_id)
+    await release_connection(request)  # fetching and drawing take a while: no connection meanwhile
+    pdf = await crypto.open_with(key, case_id, await storage.get(path), purpose=path)
+    image = await asyncio.to_thread(page_png, pdf, page)  # off the event loop, so no other request waits for it
     if image is None:
         raise not_found()
     return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
