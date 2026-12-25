@@ -216,7 +216,7 @@ def test_a_field_naming_one_of_two_adjacent_people_is_filled_in() -> None:
     ("page_says", "field", "filled"),
     [
         ("Seen by Sample Paul today", "[NAME_1] [NAME_1]", "Sample Paul"),
-        ("Seen by Sample Paul, Testcase Anna today", "[NAME_1], [NAME_2]", "Sample Paul, Testcase Anna"),
+        ("Seen by Paul Sample, Anna Testcase today", "[NAME_1], [NAME_2]", "Paul Sample, Anna Testcase"),
         ("Sample Paul record. Later Paul Sample attended", "[NAME_1]", "Paul Sample"),
     ],
     ids=["one person, surname first", "two people together", "a surname-first heading"],
