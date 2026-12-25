@@ -411,8 +411,10 @@ async def test_issues_still_to_find_are_said_and_found_when_the_expert_asks(
     assert again.json() == {"found": 0, "reading": True}
     assert len(jobs(admin, world)) == before + 1
 
-    await run_job(worker_db, world, str(jobs(admin, world)[-1][0]))
-    finish_jobs(admin, world)
+    letter_pass = jobs(admin, world)[-1][0]
+    await run_job(worker_db, world, str(letter_pass))
+    for status in ("running", "done"):
+        admin.execute("update app.jobs set status = %s where id = %s", (status, letter_pass))
     shown = (await client.get(url(world, "focus"))).json()
     assert len(shown["issues"]) == 3 and (shown["reading"], shown["issues_to_find"]) == (False, False)
     assert (await client.post(url(world, "focus/find-issues"))).json() == {"found": 0, "reading": False}
