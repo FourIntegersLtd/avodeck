@@ -48,6 +48,7 @@ from app.features.reader.transcript_document import (
     ensure_complete,
     numbered,
     summary,
+    year_heading,
 )
 from app.features.reader.transcript_docx import entry_heading
 from app.features.reader.transcript_layout import Layout
@@ -492,7 +493,7 @@ def build_pdf(
             Paragraph(escape(stats), _META),
         ]
         for y, year in enumerate(by_year(section.entries)):
-            year_text = str(year.year) if year.year is not None else word(language, "undated")
+            year_text = year_heading(year, language)
             story += [
                 CondPageBreak(45 * mm),
                 _Heading(escape(year_text), _H2, key=f"sec-{number}-y{y}", title=year_text, level=1, rule=True),

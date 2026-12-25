@@ -5948,6 +5948,11 @@
             "title": "Checked",
             "type": "boolean"
           },
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -6306,6 +6311,11 @@
       },
       "Evidence": {
         "properties": {
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -10035,6 +10045,11 @@
             ],
             "title": "Available At"
           },
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -10233,6 +10248,11 @@
       },
       "LinkOut": {
         "properties": {
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -13896,6 +13916,12 @@
             "title": "Count",
             "type": "integer"
           },
+          "date_to_check": {
+            "default": false,
+            "description": "Every entry of the year has a date to check.",
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -15410,6 +15436,17 @@
             ],
             "title": "Core Reason"
           },
+          "date_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Basis"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -15480,6 +15517,7 @@
           "id",
           "kind",
           "event_date",
+          "date_basis",
           "band",
           "first_page",
           "last_page",
@@ -17619,6 +17657,12 @@
       "RelatedFact": {
         "description": "Another record found on the same page for the same day (a visit and its prescription).",
         "properties": {
+          "date_to_check": {
+            "default": false,
+            "description": "A suggestion whose date needs checking on the page.",
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -20832,6 +20876,17 @@
             ],
             "title": "Answer"
           },
+          "date_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Basis"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -20870,6 +20925,7 @@
           "id",
           "kind",
           "event_date",
+          "date_basis",
           "first_page",
           "last_page",
           "answer",

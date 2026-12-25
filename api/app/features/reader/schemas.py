@@ -61,6 +61,7 @@ class RelatedFact(BaseModel):
     value: str | None
     event_date: date | None
     status: str
+    date_to_check: bool = Field(default=False, description="A suggestion whose date needs checking on the page.")
 
 
 class FactOut(BaseModel):
@@ -364,6 +365,7 @@ class OutlineYear(BaseModel):
     year: int | None  # None: the entries with no date, always last
     offset: int  # position of the year's first entry in the paged list (same scale as OutlineSection.offset)
     count: int
+    date_to_check: bool = Field(default=False, description="Every entry of the year has a date to check.")
 
 
 class OutlineSection(BaseModel):

@@ -209,6 +209,7 @@ async def page_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UU
                 "value": o["value"],
                 "event_date": o["event_date"],
                 "status": o["status"],
+                "date_to_check": o["status"] == "suggested" and o["date_basis"] == "please_check",
             }
             for o in facts
             if o is not f

@@ -365,7 +365,8 @@ class SectionDetail:
     first_date: date | None
     last_date: date | None
     pages: int  # distinct bundle pages the section's entries come from
-    years: list[tuple[int | None, int, int]]  # (year or None, position of its first entry in the paged list, count)
+    # (year or None, position of its first entry in the paged list, count, every one of them is a date to check)
+    years: list[tuple[int | None, int, int, bool]]
 
 
 @dataclass(frozen=True)
@@ -387,14 +388,16 @@ def _details(wanted: list[RecordEntry], sections: list[tuple[str, str]]) -> dict
         found.setdefault(key, []).append((position, e))
     out: dict[str, SectionDetail] = {}
     for key, members in found.items():
-        dated = [e.event_date for _, e in members if e.event_date is not None]
-        years: list[tuple[int | None, int, int]] = []
+        # A date to check is never an end of the range: it would be read as certain.
+        dated = [e.event_date for _, e in members if e.event_date is not None and e.date_basis != "please_check"]
+        years: list[tuple[int | None, int, int, bool]] = []
         for position, e in members:
             year = e.event_date.year if e.event_date is not None else None
+            unsure = year is not None and e.date_basis == "please_check"
             if years and years[-1][0] == year:
-                years[-1] = (year, years[-1][1], years[-1][2] + 1)
+                years[-1] = (year, years[-1][1], years[-1][2] + 1, years[-1][3] and unsure)
             else:
-                years.append((year, position, 1))
+                years.append((year, position, 1, unsure))
         out[key] = SectionDetail(
             min(dated, default=None), max(dated, default=None), len({e.page_id for _, e in members}), years
         )

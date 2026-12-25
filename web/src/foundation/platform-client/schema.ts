@@ -8115,6 +8115,11 @@ export interface components {
             available_at: string | null;
             /** Checked */
             checked: boolean;
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -8230,6 +8235,11 @@ export interface components {
         };
         /** Evidence */
         Evidence: {
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -9676,6 +9686,11 @@ export interface components {
         LaterNote: {
             /** Available At */
             available_at: string | null;
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -9765,6 +9780,11 @@ export interface components {
         };
         /** LinkOut */
         LinkOut: {
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -11182,6 +11202,12 @@ export interface components {
         OutlineYear: {
             /** Count */
             count: number;
+            /**
+             * Date To Check
+             * @description Every entry of the year has a date to check.
+             * @default false
+             */
+            date_to_check: boolean;
             /** Offset */
             offset: number;
             /** Year */
@@ -11716,6 +11742,8 @@ export interface components {
             core: boolean;
             /** Core Reason */
             core_reason: ("period" | "undated" | "kind" | "source") | null;
+            /** Date Basis */
+            date_basis: string | null;
             /** Event Date */
             event_date: string | null;
             /** First Page */
@@ -12482,6 +12510,12 @@ export interface components {
          * @description Another record found on the same page for the same day (a visit and its prescription).
          */
         RelatedFact: {
+            /**
+             * Date To Check
+             * @description A suggestion whose date needs checking on the page.
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -13708,6 +13742,8 @@ export interface components {
         SpotEntry: {
             /** Answer */
             answer: ("relevant" | "not_relevant") | null;
+            /** Date Basis */
+            date_basis: string | null;
             /** Event Date */
             event_date: string | null;
             /** First Page */
