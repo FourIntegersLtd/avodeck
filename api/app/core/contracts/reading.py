@@ -36,6 +36,13 @@ class PageReadLog(Protocol):
         """The ids of the case's pages `person_id` has marked read."""
         ...
 
+    async def own_read_page_ids(
+        self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
+    ) -> set[uuid.UUID]:
+        """`has_read` for every page at once: the case's pages `person_id` has read themselves, whether or not the
+        read counts for citing."""
+        ...
+
 
 class PageReads:
     """`PageReadLog` on slice B's `page_reads`, for code with no app to ask (the worker).
@@ -58,6 +65,14 @@ class PageReads:
         cur = await conn.execute(
             "select distinct page_id from app.page_reads where case_id = %s and person_id = %s and counts_for_citing",
             (case_id, person_id),
+        )
+        return {r[0] for r in await cur.fetchall()}
+
+    async def own_read_page_ids(
+        self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
+    ) -> set[uuid.UUID]:
+        cur = await conn.execute(
+            "select distinct page_id from app.page_reads where case_id = %s and person_id = %s", (case_id, person_id)
         )
         return {r[0] for r in await cur.fetchall()}
 
