@@ -221,6 +221,7 @@ function EntryCard({ entry, caseId, onSeen, level }: { entry: Entry; caseId: str
       <div className="rd-entry__gutter">
         <Link className="rd-entry__page" to={`/cases/${caseId}/read/${entry.page_no}`}>{w("read.page_ref", { page: entry.page_no })}</Link>
         <span className="rd-entry__date">{day}</span>
+        {entry.date_basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
       </div>
       <div className="rd-entry__body">
         <Head className="rd-entry__head">
