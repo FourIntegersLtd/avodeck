@@ -138,6 +138,56 @@ async def test_pages_set_aside_are_not_left_to_read_but_a_suggested_copy_is(
     assert await pages_read() == (2, 2)
 
 
+def withdraw(admin: psycopg.Connection, fact: uuid.UUID, reason: str) -> None:
+    """The system takes a suggestion back (a duplicate, a page read again): stored as rejected, by nobody."""
+    admin.execute("update app.facts set status = 'rejected', withdrawn_reason = %s where id = %s", (reason, fact))
+
+
+async def facts_decided(api_dsn: str, expert: uuid.UUID, case: uuid.UUID) -> tuple[int, int]:
+    async with await as_person(api_dsn, expert) as conn:
+        return (await meter_counts(conn, case, ["facts_decided"]))["facts_decided"]
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.case_type)
+async def test_a_fact_the_system_withdrew_is_not_the_experts_progress(
+    api_dsn: str, seed: Seed, admin: psycopg.Connection, combo: Combo
+) -> None:
+    """WRONG-013: facts withdrawn as duplicates made the step say 49% with hardly a page read."""
+    expert, case = case_for(seed, combo)
+    page = seed.page(case, seed.document(case), 1)
+    for reason in ("reread", "replaced", "split", "duplicate"):
+        withdraw(admin, add_fact(admin, case, page), reason)
+    assert await facts_decided(api_dsn, expert, case) == (0, 0)
+    step = step_with(combo, "facts_decided")
+    assert (await counted(api_dsn, expert, case, combo))[step]["finished"] is False
+
+    jurisdiction, case_type, specialty = admin.execute(
+        "select jurisdiction, case_type, specialty from app.cases where id = %s", (case,)
+    ).fetchone()  # type: ignore[misc]
+    row = {"id": case, "status": "active", "jurisdiction": jurisdiction, "case_type": case_type, "specialty": specialty}
+    async with await as_person(api_dsn, expert) as conn:
+        reached = await furthest_steps(conn, load_library(LAUNCH_ROOT, FIXTURE_ROOT), [row])
+    assert case not in reached, "nobody has done any work, so the case has not moved on"
+
+    for status in ("suggested", "verified", "edited", "rejected"):
+        add_fact(admin, case, page, status=status)
+    assert await facts_decided(api_dsn, expert, case) == (3, 4), "the expert's own Not right is a decision"
+
+
+async def test_facts_on_pages_set_aside_are_not_counted(api_dsn: str, seed: Seed, admin: psycopg.Connection) -> None:
+    """Setting a page aside rejects its facts, and a confirmed copy shows none: neither is there to decide."""
+    expert, case = case_for(seed, BOTH[0])
+    document = seed.document(case)
+    kept, *aside = (seed.page(case, document, n) for n in range(1, 2 + len(SET_ASIDE)))
+    add_fact(admin, case, kept, status="verified")
+    add_fact(admin, case, kept)
+    for page, how in zip(aside, SET_ASIDE, strict=True):
+        add_fact(admin, case, page, status="rejected")
+        add_fact(admin, case, page)
+        mark_page(admin, page, how, kept)
+    assert await facts_decided(api_dsn, expert, case) == (1, 2)
+
+
 class _Steps:
     """A workflow whose writing step counts only answered questions, then one more step."""
 
