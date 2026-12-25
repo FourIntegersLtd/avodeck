@@ -169,6 +169,10 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_software_each_other": "each is",
         "scope_software_about": "These figures are about Avodeck's reading, not mine. They leave out pages set aside"
         " and the entries on them. Pages and entries are counted separately, and one page can hold several entries.",
+        "scope_software_copies_one": "Avodeck suggested 1 page with no facts listed as a copy of another page, which"
+        " I have not confirmed. The page figures here do not count it; any entries on it are counted.",
+        "scope_software_copies_other": "Avodeck suggested {n} pages with no facts listed as copies of other pages,"
+        " which I have not confirmed. The page figures here do not count them; any entries on them are counted.",
         "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} the searches did not"
         " pick up. I marked {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_earlier_unfinished": "An earlier check (version {version}) was not finished. I marked {answered} of"
