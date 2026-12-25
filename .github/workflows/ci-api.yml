@@ -9,7 +9,7 @@ name: CI api
 # only docs changed (the spec check still runs), or on main when the code is byte-for-byte what a pull request
 # already passed. Coverage is measured on every run that tests, with the 85% floor.
 #
-# OpenAPI fuzzing (6 to 8 minutes) runs when a pull request changes openapi.json or this file, and every Monday on
+# OpenAPI fuzzing (five processes at once: api/Makefile) runs when a pull request changes openapi.json or this file, and every Monday on
 # main. So a route that starts to answer 500 to odd input, with no change to the schema, can be on main for up to
 # seven days before the Monday run finds it.
 on:

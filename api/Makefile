@@ -52,9 +52,25 @@ openapi:        ## write ../openapi.json and the pack data the web tests use
 	poetry run python -m app.export_openapi --pack-fixtures > ../web/src/foundation/platform-client/pack-fixtures.json
 
 # The API must be running (CI starts it with scripts/local_api_env.sh). Settings: schemathesis.toml.
+# Nearly all the time goes on inventing the input, in Python, so Schemathesis's own `--workers` (threads) saves
+# nothing. These are separate processes instead, all at once: `phases` is every phase but fuzzing, over every
+# operation; the other four share the fuzzing phase, each operation in exactly one of them. Three take a range of the
+# letter after /v1/cases/{case_id}/, and `rest` takes whatever they leave, a new kind of route too. Each prints its
+# report when it ends. One that fails fails the target; `-k` lets the others finish and report first.
 API_URL ?= http://localhost:8000
+case_routes = '^/v1/cases/\{case_id\}/[$(1)]'
+fuzz_parts = $(addprefix schemathesis-,phases a-f g-p q-z rest)
+schemathesis-phases: part = --phases examples,coverage,stateful
+schemathesis-a-f: part = --phases fuzzing --include-path-regex $(call case_routes,a-f)
+schemathesis-g-p: part = --phases fuzzing --include-path-regex $(call case_routes,g-p)
+schemathesis-q-z: part = --phases fuzzing --include-path-regex $(call case_routes,q-z)
+schemathesis-rest: part = --phases fuzzing --exclude-path-regex $(call case_routes,a-z)
+.PHONY: $(fuzz_parts)
 schemathesis:
-	poetry run schemathesis run ../openapi.json --url $(API_URL)
+	$(MAKE) -k -j$(words $(fuzz_parts)) $(fuzz_parts)
+$(fuzz_parts):
+	@mkdir -p .schemathesis; poetry run schemathesis run ../openapi.json --url $(API_URL) $(part) > .schemathesis/$@.log 2>&1; \
+	rc=$$?; echo "== $@: exit $$rc"; cat .schemathesis/$@.log; exit $$rc
 
 eval: eval-links  ## live models against synthetic bundles (and the in-process links models)
 	poetry run python -m app.evals.run --threshold 0.95
