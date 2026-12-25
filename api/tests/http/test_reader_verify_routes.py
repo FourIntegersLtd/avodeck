@@ -1081,3 +1081,23 @@ async def test_no_link_suggestions_without_a_checked_fact_and_a_confirmed_questi
     add_question(admin, world["case"], status="confirmed")
     assert (await act(client, world, second, action="not_right")).status_code == 200
     assert _queued_link_jobs(admin, world) == 0
+
+
+async def test_not_right_waits_for_a_page_being_read_again_and_undo_then_asks_for_a_check(
+    admin_dsn: str, api_db: Database, world: dict[str, Any]
+) -> None:
+    """Not right holds the page as Undo does, so a re-read comes wholly before or after it. One that was being saved
+    as the fact was marked must not leave Undo giving the fact back as checked."""
+    client = world["client"]
+    checked = await _checked(world)
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as rereading:  # commits at the end of the block
+        await rereading.execute("update app.pages set ocr_confidence = 0.9 where id = %s", (world["page_id"],))
+        rejecting = asyncio.create_task(act(client, world, checked, action="not_right"))
+        await asyncio.wait({rejecting}, timeout=1)
+        waited = not rejecting.done()
+        await rereading.execute(_READ_AGAIN, (world["page_id"], checked["word_ids"]))
+    rejected = (await asyncio.wait_for(rejecting, 10)).json()
+    assert waited, "Not right did not wait for the re-read"
+    undone = (await act(client, world, rejected, "undo")).json()
+    assert (undone["status"], undone["needs_recheck"]) == ("verified", True)
+    assert checked["id"] not in await _citable(api_db, world)
