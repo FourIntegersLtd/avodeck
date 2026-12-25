@@ -142,7 +142,8 @@ async def test_the_strip_picture_is_never_noted_as_the_page_having_been_sent(
     async def on(*_: Any) -> bool:
         return True
 
-    monkeypatch.setattr("app.features.reader.router.on_for_case", on)
+    # only where the route asks for it: noting the full picture need not depend on focused review being on
+    monkeypatch.setattr("app.features.reader.router.on_for_case", on, raising=False)
 
     def noted() -> Any:
         found = admin.execute("select count(*) from app.page_pictures_served where page_id = %s", (world["page"],))
