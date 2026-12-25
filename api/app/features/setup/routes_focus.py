@@ -52,9 +52,10 @@ from app.core.jobs import registry
 from app.core.packs import MergedPack, default_library
 from app.features.setup import ai_tasks, focus, services
 from app.features.setup.common import not_found
+from app.features.setup.identity import name_recorded
 from app.features.setup.router import router
 from app.features.setup.routes_case import Crypto, ViewContent, _case_packs, _pack, conflict
-from app.features.setup.routes_questions import _latest
+from app.features.setup.routes_questions import _issues_failed, _latest
 
 FOCUS_AI = "focus_ai_terms"
 Confirm = Annotated[CaseAccess, Depends(require_case_access("question.confirm"))]
@@ -582,9 +583,10 @@ async def _find_issues(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> in
     return made
 
 
-async def _issues_to_find(conn: DbConn, case_id: uuid.UUID) -> bool:
+async def _issues_to_find(conn: DbConn, case_id: uuid.UUID, latest: dict[str, Any] | None) -> bool:
     """`_find_issues` has something to do and nothing is doing it: focused review can be on in a case without the
-    case's own switch having been pressed, which is what runs it (WRONG-009)."""
+    case's own switch having been pressed, which is what runs it (WRONG-009). Not after a letter pass that failed:
+    "What you've been asked" says so and offers to read the letter again."""
     cur = await conn.execute(
         "select exists (select 1 from app.questions where case_id = %s and status in ('confirmed', 'edited')"
         " and seeded_issue_id is null)",
@@ -593,7 +595,7 @@ async def _issues_to_find(conn: DbConn, case_id: uuid.UUID) -> bool:
     row = await cur.fetchone()
     if row and row[0]:
         return True
-    return await _issues_awaited(conn, case_id) and not await _reading_issues(conn, case_id)
+    return await _issues_awaited(conn, case_id) and not await _issues_failed(conn, case_id, latest)
 
 
 async def _scoring_wanted(conn: DbConn, case_id: uuid.UUID) -> bool:
@@ -648,9 +650,9 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
     latest = await _latest(conn, case_id)
     last = await _last_version(conn, case_id)
     unread = bool(latest and latest["unread"])
-    reading = (unread and not bool(latest and (latest["failed"] or latest["blocked"]))) or await _reading_issues(
-        conn, case_id
-    )
+    held = bool(latest and (latest["failed"] or latest["blocked"]))
+    # nothing reads a letter before the person it is about is named: "What you've been asked" says so
+    reading = (unread and not held and await name_recorded(conn, case_id)) or await _reading_issues(conn, case_id)
     snapshot = await _snapshot(conn, case_id, pack)
     shown = await _shown(conn, case_id, pack)
     issues, period, index_date, _ = shown
@@ -664,7 +666,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         issues=issues,
         version=int(last["version"]) if last else None,
         reading=reading,
-        issues_to_find=not reading and await _issues_to_find(conn, case_id),
+        issues_to_find=not reading and await _issues_to_find(conn, case_id, latest),
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
         pending_changes=recorded and not unchanged,
         packs_updated=unchanged and ours_moved,
@@ -681,6 +683,7 @@ async def find_issues(case_id: uuid.UUID, access: Confirm, _on: On, request: Req
     """Look for the issues that were never looked for (`FocusOut.issues_to_find`): what the case's own switch does when
     it is pressed, for a case where focused review is on and nobody pressed it. The switch itself is not touched."""
     found = await _find_issues(conn, case_id, await _pack(request, conn, case_id))
+    await audit.record(conn, action="focus.issues_looked_for", target=f"case:{case_id}", case_id=case_id)
     return FocusFoundOut(found=found, reading=await _reading_issues(conn, case_id))
 
 
