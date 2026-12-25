@@ -610,7 +610,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 |---|---|---|---|
 | GET | `/cases/{case_id}/pages?cursor=&filter=unread|period|source` | Page list for navigation + progress | |
 | GET | `/cases/{case_id}/pages/{page_no}` | Source, period-in-question flag and the period itself (start, end), read state | Facts **not** included |
-| GET | `/cases/{case_id}/pages/{page_no}/image?size=page\|small` | Page image streamed by the API; `small` is the page strip's picture (240 px wide) | `no-store` |
+| GET | `/cases/{case_id}/pages/{page_no}/image?size=page\|small` | Page image streamed by the API; `small` is the page strip's picture: the thumbnail the pipeline stored (200 px wide), or, when none is stored, a 240 px copy made from the page image | `no-store` |
 | PUT | `/cases/{case_id}/pages/{page_no}/turn` | `{degrees: 0\|90\|180\|270}` clockwise: how the page is shown for reading (`page_turns`); no reading again, words and facts unchanged; answers the page | B; `page.rotate` |
 | POST | `/cases/{case_id}/pages/{page_no}/clips` | `{region: {x0,y0,x1,y1}, label?, turn?}` (fractions 0 to 1 of the page as shown, at least 2% each way; label up to 120; `turn` is 0, 90, 180 or 270, the turn the page was shown in where the box was drawn, else the page's saved turn): cuts and keeps the clip, stored as its `rotation`; 201 with the clip (`id, page_no, region, rotation, label, width_px, height_px, sha256, created_by, created_at, removed_at`); 422 for a bad box or a `turn` other than those four, 409 with no picture to cut from, 503 if it cannot be stored | B; `page.read` |
 | GET | `/cases/{case_id}/clips` | The case's clips, newest first, no picture bytes; `?include_removed=true` adds removed ones | B; `case.view_content` |
