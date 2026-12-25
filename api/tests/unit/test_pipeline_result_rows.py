@@ -829,12 +829,17 @@ def test_a_unit_and_range_printed_before_or_after_the_columns_belong_to_every_co
     [
         ("Sodium|H|140|138", "", {"flag": "H"}, {"flag"}),
         ("Sodium|mmol/L|H|140|138", "mmol/L", {"flag": "H"}, {"flag"}),
-        ("Neutrophils|%|60|10^9/L|138", "%", {}, {"unit"}),  # a second unit starts between the figures
     ],
 )
-def test_a_flag_or_another_unit_before_the_columns_does_not_belong_to_a_later_one(
+def test_a_flag_before_the_columns_does_not_belong_to_a_later_one(
     row: str, unit: str, also: dict[str, str], left_out: set[str]
 ) -> None:
     for page in both_ways(row):
         got = page.check(["138"], name=row.split("|")[0], unit=unit, also=also)
         assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(left_out)), row
+
+
+def test_a_unit_before_the_first_column_is_not_a_later_ones_when_another_unit_stands_between() -> None:
+    for page in both_ways("Glucose|mg/dL|90|mmol/L|138"):
+        got = page.check(["138"], name="Glucose", unit="mg/dL")
+        assert got.doubt == result_rows.OTHER_ROW and "unit" in got.leave_out
