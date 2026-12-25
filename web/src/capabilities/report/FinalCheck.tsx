@@ -1,5 +1,5 @@
-// S17 Final check (docs/design/screens/S17-FinalCheck.dc.html) with S18 on the same screen: "Check my report" builds
-// the report when it is out of date and checks it; what failed, each with a way to the exact
+// S17 Final check (docs/design/screens/S17-FinalCheck.dc.html) with S18 on the same screen: "Check my report" checks the
+// report, first making a new draft (and saying which) only when it is out of date; what failed, each with a way to the exact
 // place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
 // spot-check behind one link; and, once nothing fails, signing.
 import { useEffect, useRef, useState } from "react";
@@ -160,6 +160,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
       </div>
       {error && <Notice tone="error"><p>{error}</p>{action && <LinkButton to={action.to}>{action.label}</LinkButton>}</Notice>}
       {wait.waiting && <Notice tone="mint"><p>{w("check.running")}</p></Notice>}
+      {check?.new_draft_no != null && !wait.waiting && <Notice tone="mint"><p>{w(check.new_draft_no === 1 ? "check.first_draft" : "check.new_draft", { n: check.new_draft_no })}</p></Notice>}
       {!check && !wait.waiting && <Notice tone="mint"><p>{w("check.none")}</p></Notice>}
       {check && !check.current && <Notice tone="amber"><p>{w("check.out_of_date")}</p></Notice>}
       {check?.declaration_changed && <Notice tone="amber"><p>{w("check.declaration_changed")}</p></Notice>}
