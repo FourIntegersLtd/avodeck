@@ -423,10 +423,51 @@ async def test_repair_job_takes_back_a_suggestions_date_that_is_not_printed_wher
             "select event_date, date_basis, date_word_ids from app.facts where id = %s", (fact_id,)
         ).fetchone()
 
-    assert row(bad) == (dt.date(1986, 5, 12), "line_above", ["w1"])
-    assert row(other_line) == (None, "please_check", [])
+    assert row(bad) == (None, "please_check", []), "a stored date is never swapped for the line above's"
+    assert row(other_line) == (dt.date(1986, 5, 12), "please_check", ["w1"]), "printed, but on another visit's line"
     assert row(good) == (dt.date(1986, 9, 19), "printed_century", ["w4"]), "the date holds and now has its words"
     assert row(spoken) == (dt.date(2024, 2, 3), "printed", ["w6", "w7", "w8"])
     arrived = admin.execute("select available_at, availability_basis from app.facts where id = %s", (other_line,))
-    assert arrived.fetchone() == (None, None), "the date taken back no longer places it on the timeline"
+    assert arrived.fetchone() == (None, None), "worked out again from the date as it is now"
     assert row(checked) == (wrong, "printed_century", []), "the expert's own check is never rewritten"
+
+
+@pytest.mark.parametrize(
+    ("page", "basis"),
+    [
+        (["12/05/2021 Consultation", "Review: 14/06/2021", "Amoxicillin 500mg"], "please_check"),
+        (["Collected: 12/05/2021", "Reported: 13/05/2021 14:20", "TSH 4"], "printed"),
+        (["12/05/2021 Consultation", "01/02/2020 previous BP 150/95"], "please_check"),
+    ],
+)
+async def test_repair_job_never_swaps_a_stored_date_for_the_one_on_the_line_above(
+    page: list[str],
+    basis: str,
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    """The fact's pointer was dropped when it was stored, so the job has only the date itself to go by."""
+    expert = seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
+    page_id = seed.page(case_id, seed.document(case_id), 1)
+    texts = [(text, 100 * line) for line, row in enumerate(page) for text in row.split()]
+    rows = [(f"w{n}", text, top) for n, (text, top) in enumerate(texts, start=1)]
+    day = dt.date(2021, 5, 12)
+    stored = insert_fact(
+        admin, case_id, page_id, "result", value="x", word_ids=[f"w{n}" for n in range(len(rows) - 1, len(rows) + 1)],
+        event_date=day, date_basis="printed", status="suggested",
+    )  # fmt: skip
+    async with harness(
+        admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
+        expert=expert, case_id=case_id, ocr_store=None,
+    ) as h:  # fmt: skip
+        await _store_words(h, admin, api_db, expert, case_id, page_id, rows)
+        for _ in range(2):
+            assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
+            assert set((await h.drain()).values()) == {"done"}
+            got = admin.execute("select event_date, date_basis from app.facts where id = %s", (stored,)).fetchone()
+            assert got == (day, basis)

@@ -2,8 +2,9 @@
 
 The model only points at a date. The date is stored when it is found printed in the words the fact cites or, given
 the lines of the page, printed above the fact: those words are then kept with the fact as the date's own citation
-(`facts.date_word_ids`). A pointer that is printed in neither place, or that disagrees with the date printed in or
-beside the fact, gives no date and `please_check`. The model's own writing of a date is never turned into one.
+(`facts.date_word_ids`). When another dated line stands between them the date is kept and marked `please_check`. A
+pointer that is printed in neither place gives no date and `please_check`. The model's own writing of a date is never
+turned into one.
 Without a pointer, a single unambiguous date in the cited words is used, then the line above.
 """
 
@@ -85,8 +86,14 @@ def _opens_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, in
     return not before or len(before) == 1 and (before[0].endswith(":") or dates.names_a_day(before[0], pack))
 
 
-def _ends_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:
-    return at + 1 == len(live) or lines.get(live[at + 1][0]) != lines.get(live[at][0])
+def _heading_line(date: dates.Printed, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:
+    """Whether a date's line reads as part of a heading: it ends with the date, or opens with a label ("Reported:")."""
+    place = {w: i for i, (w, _) in enumerate(live)}
+    first, last = place[date.word_ids[0]], place[date.word_ids[-1]]
+    line = lines.get(live[first][0])
+    ends = last + 1 == len(live) or lines.get(live[last + 1][0]) != line
+    labelled = first > 0 and lines.get(live[first - 1][0]) == line and live[first - 1][1].endswith(":")
+    return ends or labelled
 
 
 def _pointed(
@@ -96,40 +103,41 @@ def _pointed(
     lines: Mapping[str, int] | None,
     pack: MergedPack,
     births: Collection[dt.date],
-) -> dates.Printed | None:
-    """The printed date the model points at, when it stands in the cited words or (with `lines`) on their line or above
-    them. A birth date dates nothing.
+) -> tuple[dates.Printed | None, bool]:
+    """The printed date the model points at, and whether it is surely the fact's: it stands in the cited words or
+    (with `lines`) on their line or above them. A birth date dates nothing.
 
-    A line that opens with a date, bare or after a label or the day of the week, is dated by it: a pointer to a date
-    elsewhere is refused for a fact on that line, and so is one that skips over such a line above the fact, as on a
-    card with a line a visit. Lines right above it that end with a date too (requested, collected, reported) are one
-    heading with it. Any other date near the fact ("previous 01/02/2020", "review due 14/06/2021") refuses nothing."""
+    It is not sure when a line that opens with another date (bare, after a label or after the day of the week) stands
+    between the two, or is the fact's own: on a card with a line a visit that is another visit's date, but the line may
+    as well say "Review: 14/06/2021". The page cannot tell, so the date is kept for the expert to check. Dated heading
+    lines right above each other (requested, collected, reported) are one heading, and any other date near the fact
+    ("previous 01/02/2020") raises no doubt."""
     position = {w: i for i, (w, _) in enumerate(live)}
     cited = [position[w] for w in word_ids if w in position]
     printed = [d for d in _printed(live, lines, pack) if not dates.is_birth(d, births)]
     hits = _hits(pointed, [d for d in printed if set(d.word_ids) <= set(word_ids)], pack, cited=True)
     if hits:
-        return hits[0] if len({(d.value, d.ambiguous) for d in hits}) == 1 else None
+        return (hits[0] if len({(d.value, d.ambiguous) for d in hits}) == 1 else None), True
     if lines is None or live[min(cited)][0] not in lines:
-        return None
+        return None, False
     here = {lines[live[i][0]] for i in cited if live[i][0] in lines}
     beside = [d for d in printed if lines.get(d.word_ids[0]) in here]
     hits = _hits(pointed, beside, pack, cited=False)
-    if hits or any(_opens_line(position[d.word_ids[0]], live, lines, pack) for d in beside):
-        return hits[0] if hits else None
+    if hits:
+        return hits[0], True
     above = [d for d in printed if position[d.word_ids[-1]] < min(cited) and d not in beside]
-    opens = [n for n, d in enumerate(above) if _opens_line(position[d.word_ids[0]], live, lines, pack)]
-    if opens:
-        first = opens[-1]
-        while first > 0 and all(
-            _ends_line(position[d.word_ids[-1]], live, lines) for d in above[first - 1 : first + 1]
-        ):
-            if lines[above[first].word_ids[0]] - lines[above[first - 1].word_ids[0]] > 1:
-                break
-            first -= 1
-        above = above[first:]
     hits = _hits(pointed, above, pack, cited=False)
-    return hits[-1] if hits else None
+    if not hits:
+        return None, False
+    if any(_opens_line(position[d.word_ids[0]], live, lines, pack) for d in beside):
+        return hits[-1], False
+    opens = [n for n, d in enumerate(above) if _opens_line(position[d.word_ids[0]], live, lines, pack)]
+    first = opens[-1] if opens else 0
+    while first > 0 and all(_heading_line(d, live, lines) for d in above[first - 1 : first + 1]):
+        if lines[above[first].word_ids[0]] - lines[above[first - 1].word_ids[0]] > 1:
+            break
+        first -= 1
+    return hits[-1], hits[-1] in above[first:]
 
 
 def resolve_fact_event_date(
@@ -171,15 +179,16 @@ def _resolve(
     field = dates.date_field(pack, kind)
     pointed = str((fields.get(field) if field else None) or "").strip()
     if pointed:
-        printed = _pointed(pointed, ids, live, lines, pack, births)
+        printed, sure = _pointed(pointed, ids, live, lines, pack, births)
     else:
         found = dates.find(cited, pack)
-        printed = found[0] if len(found) == 1 else None
+        printed, sure = found[0] if len(found) == 1 else None, True
     if printed is not None and printed.ambiguous and allow_century:
         printed = dates.resolve_century(printed, anchor or dt.date.today())
     if printed is None or printed.ambiguous:
         return Dated()
-    return Dated(printed.value, dates.PRINTED_CENTURY if printed.century else dates.PRINTED, (), printed.word_ids)
+    basis = dates.PLEASE_CHECK if not sure else dates.PRINTED_CENTURY if printed.century else dates.PRINTED
+    return Dated(printed.value, basis, (), printed.word_ids)
 
 
 def line_above_date(

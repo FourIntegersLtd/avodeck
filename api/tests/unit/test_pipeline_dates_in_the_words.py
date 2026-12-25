@@ -132,6 +132,34 @@ def test_a_date_read_as_two_or_three_words_is_found(pack: MergedPack, line: str)
     assert read("12/06/86").basis == dates.PLEASE_CHECK
 
 
+@pytest.mark.parametrize(
+    "between",
+    [
+        ["LMP: 01/05/2021"],
+        ["Onset: 01/05/2021 chest pain"],
+        ["Review: 14/06/2021"],
+        ["chest pain since", "01/05/2021 and cough"],
+        ["Tue 01/06/2021 seen"],
+    ],
+)
+def test_a_dated_line_between_keeps_the_pointed_date_and_marks_it(pack: MergedPack, between: list[str]) -> None:
+    got = date_of(pack, ["12/05/2021 Consultation", *between, "BP 140/90"], "BP 140/90", "12/05/2021")
+    assert (got.when, got.basis) == (dt.date(2021, 5, 12), dates.PLEASE_CHECK)
+
+
+@pytest.mark.parametrize(
+    ("heading", "basis"),
+    [
+        (["Collected: 12/05/2021", "Reported: 13/05/2021 14:20"], dates.PRINTED),
+        (["Collected: 12/05/2021", "Reported: 13/05/2021 Dr B"], dates.PRINTED),
+        (["Collected: 12/05/2021", "Lab No 1234", "Reported: 13/05/2021"], dates.PLEASE_CHECK),
+    ],
+)
+def test_a_collected_date_is_never_lost_to_the_reported_one(pack: MergedPack, heading: list[str], basis: str) -> None:
+    got = date_of(pack, [*heading, "TSH 4"], "TSH 4", "12/05/2021")
+    assert (got.when, got.basis) == (dt.date(2021, 5, 12), basis)
+
+
 def test_dated_lines_of_one_heading_are_all_read(pack: MergedPack) -> None:
     page = ["Requested 08/02/2021", "Examination date 15/02/2021", "Reported 16/02/2021", "Findings", "Normal"]
     for printed, day in (("08/02/2021", 8), ("15/02/2021", 15), ("16/02/2021", 16)):

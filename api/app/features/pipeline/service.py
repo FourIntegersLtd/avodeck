@@ -2056,21 +2056,22 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
                 )
                 if fact.event_date is not None and got.when != fact.event_date:
-                    got = (
-                        date_repair.still_printed(
-                            fact.kind,
-                            fact.fields,
-                            fact.event_date,
-                            fact.word_ids,
-                            ordered,
-                            struck,
-                            lines,
-                            pack,
-                            anchor=anchor,
-                            dates_of_birth=who.dates_of_birth,
-                        )
-                        or got
+                    held = date_repair.still_printed(
+                        fact.kind,
+                        fact.fields,
+                        fact.event_date,
+                        fact.word_ids,
+                        ordered,
+                        struck,
+                        lines,
+                        pack,
+                        anchor=anchor,
+                        dates_of_birth=who.dates_of_birth,
                     )
+                    if held is not None:
+                        got = held
+                    elif got.basis == dates.LINE_ABOVE:  # a guess for a fact with no date, never instead of one
+                        got = date_repair.Dated(basis=dates.PLEASE_CHECK)
                 if got.when == fact.event_date and (got.when is None or fact.date_has_words):
                     continue  # nothing found for an undated fact, or the date it has holds
                 cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
