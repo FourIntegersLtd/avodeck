@@ -8079,9 +8079,20 @@ export interface components {
         };
         /**
          * EntriesMoved
-         * @description Entries in another group than under the last version that was sorted: counts only (rule 6).
+         * @description Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the
+         *     must-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart.
          */
         EntriesMoved: {
+            /**
+             * Core Joined
+             * @default 0
+             */
+            core_joined: number;
+            /**
+             * Core Left
+             * @default 0
+             */
+            core_left: number;
             /** Earlier */
             earlier: number;
             /** Later */

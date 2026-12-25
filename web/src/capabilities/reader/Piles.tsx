@@ -127,6 +127,8 @@ function Searches({ caseId, changed, stopped, locale }: { caseId: string; change
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
   const moved = data.moved; // left out when there is no earlier sort
+  const movedCount = moved ? moved.earlier + moved.later : 0;
+  const coreChanged = moved ? (moved.core_joined ?? 0) + (moved.core_left ?? 0) : 0; // said apart: it changes no group's count
   const outcome = (route: (typeof SEARCHES)[number]) => {
     const status = data.searches.find((s) => s.route === route)?.status ?? "off";
     return w(`piles.search_${status === "not_finished" && !stopped ? "running" : status}`);
@@ -139,7 +141,9 @@ function Searches({ caseId, changed, stopped, locale }: { caseId: string; change
           <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
         ))}
       </ul>
-      {moved && <p>{w(moved.earlier + moved.later > 0 ? "piles.moved" : "piles.moved_none", { earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
+      {moved && movedCount > 0 && <p>{w("piles.moved", { count: movedCount, earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
+      {moved && coreChanged > 0 && <p>{w("piles.moved_core", { joined: count(moved.core_joined ?? 0, locale), left: count(moved.core_left ?? 0, locale) })}</p>}
+      {moved && movedCount + coreChanged === 0 && <p>{w("piles.moved_none")}</p>}
     </section>
   );
 }

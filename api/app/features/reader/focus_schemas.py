@@ -93,10 +93,13 @@ class FocusSearchOut(BaseModel):
 
 
 class EntriesMoved(BaseModel):
-    """Entries in another group than under the last version that was sorted: counts only (rule 6)."""
+    """Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the
+    must-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart."""
 
     earlier: int
     later: int
+    core_joined: int = 0
+    core_left: int = 0
 
 
 class FocusSearchesOut(BaseModel):
