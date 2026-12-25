@@ -496,13 +496,26 @@ def check_result(
             return "unit"
         return "unit" if _UNIT_SHAPE.match(words[w]) else None
 
+    def figures_of(line: list[str]) -> list[int]:
+        """Where the figures of the row are, this result's and others'. A limit with no name in front is a range."""
+        figures, worded = [], False
+        for n, w in enumerate(line):
+            if w in on_value or is_other(w) and (worded or not _LIMIT.match(words[w])):  # a limit alone is a range
+                figures.append(n)
+                worded = False
+            else:
+                # A unit or flag that was read is no name, and neither is a word shaped like a unit before any figure.
+                noted = tuple(text([w])) in {*known_units, *known_flags} or (not figures and kind_of(w) is not None)
+                worded = worded or w in own_name or (is_word(line, n) and not noted)
+        return figures
+
     def settled(held: list[str]) -> list[str]:
         """`held` without the ranges, flags and units at its end that may be those of the next result on the row.
 
         Where the row has them before its first name, those before the next name are the next result's. Where it has
         them after its last figure, or one is closed off by a comma, or stands beside its figure with a gap after it,
-        they are this result's. Otherwise it cannot be told. A unit right after a figure is the figure's, unless units
-        come first, or a cell that nothing is known of."""
+        they are this result's. Otherwise it cannot be told. A unit right after a figure is the figure's, unless
+        any of them, or a cell that nothing is known of, comes before the first name."""
         first_kinds, last_kinds, unknown_first = columns
         ending = {run[-1]: run for what in (unit, given["range"], given["flag"]) for run in _run_of(held, words, what)}
         end, dropped = len(held), set()
@@ -516,7 +529,7 @@ def check_result(
                 break
             end -= len(run)
             beside_it = held[end - 1] if end else tail
-            its_unit = kind == "unit" and beside_it in on_value and not unknown_first
+            its_unit = kind == "unit" and beside_it in on_value and not unknown_first and first_kinds <= {None}
             follows = row[order[tail] + 1]
             if kind in first_kinds or not (
                 its_unit
@@ -527,18 +540,9 @@ def check_result(
                 dropped |= set(run)
         return [w for w in held if w not in dropped]
 
-    def columns_of(line: list[str]) -> tuple[set[str | None], set[str | None], bool]:
+    def columns_of(line: list[str], figures: list[int]) -> tuple[set[str | None], set[str | None], bool]:
         """What the row has before its first name and after its last figure, and whether a cell of its own before the
         first name is none of these."""
-        figures, worded = [], False
-        for n, w in enumerate(line):
-            if w in on_value or is_other(w) and (worded or not _LIMIT.match(words[w])):  # a limit alone is a range
-                figures.append(n)
-                worded = False
-            else:
-                # A unit or flag that was read is no name, and neither is a word shaped like a unit before any figure.
-                noted = tuple(text([w])) in {*known_units, *known_flags} or (not figures and kind_of(w) is not None)
-                worded = worded or w in own_name or (is_word(line, n) and not noted)
         first, final = (figures[0], figures[-1]) if figures else (0, len(line))
         first_name = max((n for n in range(first) if is_word(line, n) or line[n] in own_name), default=0)
         unknown = any(
@@ -547,8 +551,9 @@ def check_result(
         )
         return {kind_of(w) for w in line[:first_name]}, {kind_of(w) for w in line[final + 1 :]}, unknown
 
-    columns = columns_of(row) if not typed else (set(), set(), False)
-    others = [n for n, w in enumerate(row) if is_other(w)]
+    figures = figures_of(row)
+    columns = columns_of(row, figures) if not typed else (set(), set(), False)
+    others = [n for n in figures if row[n] not in on_value]
     shared = own
     crowded = False
     if others and not typed:
