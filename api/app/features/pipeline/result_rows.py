@@ -160,7 +160,8 @@ def check_result(
 
     def of_another_row(what: str) -> bool:
         """Whether `what` is printed on a row that has a figure of its own, beside or around it."""
-        rows = (layout.row(w, words) for w in words if layout.placed(w))
+        parts = set(provenance.atoms(what))  # only the rows that hold a word of it: a page has hundreds of words
+        rows = (layout.row(w, words) for w in words if layout.placed(w) and parts & set(text([w])))
         return any(printed(what, r) and _digits(text(_without(r, words, what))) for r in rows)
 
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
