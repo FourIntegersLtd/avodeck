@@ -71,7 +71,7 @@ The loaded-language word list and opinion `view` options come from the case-type
 - [x] Dismissing a lint issue requires a reason and is kept for the final check.
 - [x] Autosave every 5 s and on blur. Two tabs editing the same opinion: the later save with a stale integer `version` (sent as the If-Match ETag) gets 412 `stale` with both versions (decision 2026-10-18).
 - [x] The workspace returns verified facts linked to the question as chips, the guidance in force on the consultation date, and the points summary.
-- [x] The guidance is that of the time the question is about (WRONG-014): every version in force across the confirmed period (the issues', else the case's), with a date in the question's wording outside it added; else across the dates in the question, read by code in the pack's date order; else the days around the confirmed event. The date of one entry is the last resort and the screen says so. `guidance_dates` names the dates and their source; no AI is asked.
+- [x] The guidance is that of the time the question is about (WRONG-014): every version in force across the confirmed period (the issues', else the case's), with the dates in the question's wording named beside it; else across the dates in the question, read by code in the pack's date order; else the days around the confirmed event. The date of one entry is the last resort and the screen says so. `guidance_dates` names the dates and their source; no AI is asked.
 - [x] No slice code contains a clinician title, party or instructing-party word, or a fixed side or view list (core scan); the screens work unchanged with the fixture packs.
 - [ ] Screens 14 and 15 pass Playwright + axe and match their canvas boards.
 

@@ -2,14 +2,14 @@
 none of the questions asked set apart (`core/contracts/guidance`).
 
 `dates_for` says which dates and where they came from. A period of care someone confirmed comes first: the one the
-named expert set for the issues (while focused review is on), else the case's own. A date in the question's wording
-outside it is added, never dropped. With no such period: the question's wording, then the date of the event the expert
-confirmed. The date of one entry is the last resort, and the screen says that it is only that."""
+named expert set for the issues (while focused review is on), else the case's own. The dates in the question's wording
+are named beside it. With no such period: the question's wording, then the date of the event the expert confirmed. The
+date of one entry is the last resort, and the screen says that it is only that."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Sequence
 from datetime import date
 from typing import Literal
 
@@ -54,21 +54,15 @@ def consultation_day(
 
 
 async def dates_for(
-    conn: AsyncConnection,
-    case_id: uuid.UUID,
-    pack: MergedPack,
-    question: Question | None,
-    births: Callable[[], Awaitable[Collection[date]]],
+    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, question: Question | None
 ) -> list[GuidanceDates]:
     """The dates the question is about, or none when nothing but an entry could give one."""
     period, event = await _confirmed(conn, case_id)
     named = days_named(question.wording, pack) if question else None
-    if question and named:  # the dates of birth are sealed: opened only when there is a date to compare
-        named = days_named(question.wording, pack, births=await births())
     asked = GuidanceDates(start=named[0], end=named[1], source="question") if named else None
     if period:
-        outside = asked and not (period.start <= asked.start and asked.end <= period.end)
-        return [period, asked] if asked and outside else [period]
+        same = asked and (asked.start, asked.end) == (period.start, period.end)
+        return [period, asked] if asked and not same else [period]
     found = asked or event
     return [found] if found else []
 

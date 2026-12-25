@@ -788,7 +788,7 @@ function Editor({
               onClose={() => setFinding(null)}
             />
           )}
-          {space.guidance.length + otherGuidance.length > 0 && space.guidance_on && (
+          {space.guidance.length + otherGuidance.length + guidanceDates.length > 0 && space.guidance_on && (
             <section
               className="av-card av-stack"
               aria-labelledby="guidance-title"
@@ -813,6 +813,7 @@ function Editor({
                   </p>
                 );
               })}
+              {space.guidance.length + otherGuidance.length === 0 && <p>{w("opinion.guidance_none")}</p>}
               {space.guidance.map(guidanceEntry)}
               {otherGuidance.length > 0 && (
                 <div className="av-stack">
