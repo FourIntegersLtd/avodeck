@@ -66,7 +66,7 @@ test("a result the reading marked says what to look at, stays out of the set, an
   mockReader(launchPack, { alreadyRead: true, facts: [fact(1, { kind, needs_recheck: true }), fact(2, { kind })] });
   const { user } = renderAt(PATH);
   const card = await screen.findByRole("article", { name: /Dr P consultation/ });
-  expect(within(card).getByText(/may not belong together/)).toBeVisible();
+  expect(within(card).getByText(/range here may not belong together.*left out/)).toBeVisible();
   expect(within(card).queryByText(/read again/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: NAME })).not.toBeInTheDocument();
   await user.click(within(card).getByRole("button", { name: "Change a detail" }));

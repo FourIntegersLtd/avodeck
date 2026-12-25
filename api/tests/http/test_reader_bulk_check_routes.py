@@ -157,6 +157,12 @@ async def test_a_suggestion_marked_to_check_is_never_in_a_set(
     undone = await act(client, world, done.json(), "undo")
     assert undone.status_code == 200 and undone.json()["needs_recheck"] is True, "undo brings the mark back"
     await _refused(admin, world, _rows(admin, results), 409, results)
+    wrong = await act(client, world, undone.json(), action="not_right")
+    assert wrong.status_code == 200, wrong.text
+    back = await act(client, world, wrong.json(), "undo")
+    assert back.status_code == 200 and back.json()["status"] == "suggested"
+    assert back.json()["needs_recheck"] is True, "and so does undoing 'not right'"
+    await _refused(admin, world, _rows(admin, results), 409, results)
 
 
 async def test_only_the_named_expert_checks_a_set(

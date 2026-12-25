@@ -13,6 +13,7 @@ import pytest
 from app.core.focus_rules import ResultFields
 from app.core.packs import default_library
 from app.features.pipeline import result_rows
+from app.features.pipeline.words import typed as typed_words
 from tests.support.packs import BOTH, LAUNCH, Combo
 
 HEIGHT = 0.12
@@ -188,7 +189,6 @@ def test_a_range_or_flag_from_another_row_is_left_out_and_marked() -> None:
         ("(15-300)", {"reference_range": "(15-300)"}),
         ("15-300", {"reference_range": "15-300"}),
         ("(15 - 300) Low", {"flag": "Low"}),
-        ("(15 - 300) Low", {"reference_range": "15 - 300"}),
         ("(15 - 300) Low", {"reference_range": "(15 - 300)", "flag": "Low"}),
         ("15 - 300 Low", {"flag": "Low"}),
     ],
@@ -211,6 +211,11 @@ def test_a_range_or_flag_under_its_own_figure_stays_and_raises_no_doubt(
         ([("Cholesterol", "7.9mmol/L"), ("", "High")], {"flag": "High"}),
         ([("Platelets", "123456", "Low")], {"flag": "Low"}),
         ([("Potassium", "", "3.5-5.3")], {"reference_range": "3.5-5.3"}),
+        ([("High", "sensitivity troponin", "<3", "ng/L")], {"flag": "High"}),
+        ([("High", "sensitivity CRP", "<5")], {"flag": "High", "reference_range": "<5"}),
+        ([("H", "pylori", "Negative")], {"flag": "H"}),
+        ([("-", "Urate", "<0.1", "Low")], {"flag": "Low"}),
+        ([("%", "saturation", "<10", "Low")], {"flag": "Low"}),
     ],
 )
 def test_a_range_or_flag_of_the_next_result_is_never_stored_and_the_result_is_marked(
@@ -265,3 +270,71 @@ def test_on_a_typed_out_page_a_range_must_follow_the_figure() -> None:
     assert page.check(["8", "ug/L"], name="Ferritin", also=also) == result_rows.Checked()
     other = page.check(["8", "ug/L"], name="Ferritin", also={"reference_range": "3.5-5.3"})
     assert other == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))
+
+
+def typed(text: str) -> Page:
+    """A page the expert typed out, as `words.typed` stores it: words in order, with no place on the picture."""
+    page = Page([])
+    page.words = {w.id: w.text for w in typed_words(text).words}
+    page.layout = result_rows.Layout((w.id, w.polygon) for w in typed_words(text).words)
+    return page
+
+
+@pytest.mark.parametrize(
+    ("following", "also"),
+    [
+        ("Potassium 4.1mmol/L 3.5-5.3", {"reference_range": "3.5-5.3"}),
+        ("Cholesterol 7.9 High", {"flag": "High"}),
+        ("High sensitivity CRP <5", {"flag": "High"}),
+    ],
+)
+@pytest.mark.parametrize("cited", [["Ferritin", "8", "ug/L"], ["8", "ug/L"], ["8"]])
+def test_on_a_typed_out_page_the_next_results_range_or_flag_is_never_stored_clean(
+    following: str, also: dict[str, str], cited: list[str]
+) -> None:
+    got = typed(f"Ferritin 8 ug/L {following}").check(cited, name="Ferritin", unit="ug/L", also=also)
+    if following.startswith("High"):  # typed on, "High" may be Ferritin's own flag: the words alone cannot tell
+        assert got == result_rows.Checked()
+    else:
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+
+
+@pytest.mark.parametrize("notes", ["(15 - 300) Low", "Low (15 - 300)", "(15 - 300), Low"])
+@pytest.mark.parametrize("cited", [["Ferritin", "8", "ug/L"], ["8", "ug/L"], ["8"]])
+def test_on_a_typed_out_page_a_results_own_range_and_flag_stay(notes: str, cited: list[str]) -> None:
+    page = typed(f"Ferritin 8 ug/L {notes} Potassium 4.1 mmol/L 3.5-5.3 High")
+    for also in ({"flag": "Low"}, {"reference_range": "15 - 300"}, {"flag": "Low", "reference_range": "(15 - 300)"}):
+        got = page.check(cited, name="Ferritin", unit="ug/L", also=also)
+        assert got == result_rows.Checked() or (notes.startswith("Low") and "flag" not in also), notes
+
+
+def test_on_a_typed_out_page_the_next_results_name_is_not_this_ones() -> None:
+    got = typed("Ferritin 8 ug/L Potassium 4.1 mmol/L").check(["8", "ug/L"], name="Potassium", unit="ug/L")
+    assert got.doubt == result_rows.OTHER_ROW
+
+
+def test_a_flag_far_down_the_page_or_nearer_the_next_row_is_not_this_ones() -> None:
+    blank = [("",)] * 10
+    far = Page([("Ferritin", "8", "ug/L"), *blank, ("", "High")])
+    assert far.check(["8"], name="Ferritin", also={"flag": "High"}).leave_out == {"flag"}
+    for between in ([("",)], []):  # nearer to the cholesterol, or midway: it has no other range, so it may be its own
+        rows = [("Ferritin", "8", "ug/L"), *between, ("", "<5.0"), ("Cholesterol", "7.9"), ("", "desirable")]
+        got = Page(rows).check(["8"], name="Ferritin", also={"reference_range": "<5.0"})
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))
+    listed = Page([("Ferritin", "8"), ("", "15-300"), ("Cholesterol", "7.9"), ("", "0-5.0"), ("Reported", "by")])
+    for name, figure, its in (("Ferritin", "8", "15-300"), ("Cholesterol", "7.9", "0-5.0")):
+        assert listed.check([figure], name=name, also={"reference_range": its}) == result_rows.Checked()
+
+
+def test_words_in_brackets_under_a_figure_are_not_a_range() -> None:
+    page = Page([("Ferritin", "8", "ug/L"), ("", "(Urate) Low")])
+    assert page.check(["8"], name="Ferritin", also={"flag": "Low"}).leave_out == {"flag"}
+
+
+def test_a_finding_in_words_and_a_name_with_no_value_do_not_keep_another_rows_range_or_flag() -> None:
+    page = Page([("Protein", "Trace"), ("Cholesterol", "7.9", "High", "0-5")])
+    also = {"flag": "High", "reference_range": "0-5"}
+    got = page.check(["Trace"], name="Protein", also=also)
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+    empty = Page([("Protein",), ("Cholesterol", "7.9", "High", "0-5")]).check(["Protein"], name="Protein", also=also)
+    assert empty == result_rows.Checked(result_rows.NO_VALUE, frozenset(also))
