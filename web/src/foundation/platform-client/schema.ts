@@ -8605,7 +8605,7 @@ export interface components {
         FocusChoiceOut: {
             /**
              * Account Default
-             * @description The expert's default for their cases.
+             * @description What the expert's next new case will start with.
              */
             account_default: boolean;
             /**
@@ -8615,7 +8615,7 @@ export interface components {
             available: boolean;
             /**
              * Case Choice
-             * @description The expert's choice for this case; none while none was made.
+             * @description The choice saved on this case.
              */
             case_choice: boolean | null;
             /**

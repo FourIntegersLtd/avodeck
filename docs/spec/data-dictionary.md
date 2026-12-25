@@ -19,7 +19,7 @@ A field ending in `_id` points to a row in another table (e.g. `page_id` → a p
 | timezone | Their local time zone, used to show dates and deadlines |
 | home_region | Which country's system they belong to (UK, Australia, Canada) |
 | records_custodian | Someone they nominate to look after their served cases if they die or can't work (name and email, both or neither; `PUT /me/custodian`, step-up) |
-| focus_review_default | Whether they want focused review (decision 0039) in their cases unless a case says otherwise. Off until they choose. Shown on Account and security only while the staff flag is on for them; `PUT /me/focus-default`, no step-up |
+| focus_review_default | Whether their new cases start with focused review on (decision 0039). Each case keeps the setting it was made with, so changing this changes no case that exists. Off until they choose. Shown on Account and security only while the staff flag is on for them; `PUT /me/focus-default`, no step-up |
 | closed_at | When they closed their account (empty if active). From then on they can only sign in to read the served cases they are named on |
 | email_bounced_at | When an email to them bounced; no more emails until the address changes |
 | must_change_password | They signed in with a temporary password from Avodeck support and must choose their own before anything else (cleared when they change or reset it; the app cannot set it directly) |
@@ -1497,10 +1497,10 @@ Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's. The period works the same way: confirming freezes it into the version with the pack versions, the rule set and the routes (all left out when no period is set). A pack, a rule set or a set of routes that has changed since the last confirm is not the expert's change: `pending_changes` stays false and `packs_updated` is true until they confirm again.
 
 ### focus_case_choices
-Decision 0039 (amended), flag `focus_filter`. One row per case, made the first time the named expert switches focused review on or off for it.
+Decision 0039 (amended), flag `focus_filter`. One row per case, made with the case (migration 0092; cases made before it got theirs then).
 | Field | In plain words |
 |---|---|
-| enabled | On or off for this case. With no row the case follows the expert's own default (their account setting), and that is off until they choose |
-| set_by | The person who made the choice (always the named expert) |
-| created_at / set_at | When the choice was first made and when it last changed |
+| enabled | On or off for this case. It starts as the expert's account setting on the day the case is made, and only the case's own switch changes it |
+| set_by | The named expert, in whose name the choice stands: carried over from their account setting, or made with the case's own switch (that leaves an audit row, `focus.choice_changed`) |
+| created_at / set_at | When the row was made and when it last changed |
 Switching it off deletes nothing: confirmed focus versions, scores and spot checks stay, and a served report stays locked. The staff flag is still the kill switch: with it off for the named expert, focused review is off whatever is chosen here.

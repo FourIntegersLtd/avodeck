@@ -7187,7 +7187,7 @@
       "FocusChoiceOut": {
         "properties": {
           "account_default": {
-            "description": "The expert's default for their cases.",
+            "description": "What the expert's next new case will start with.",
             "title": "Account Default",
             "type": "boolean"
           },
@@ -7205,7 +7205,7 @@
                 "type": "null"
               }
             ],
-            "description": "The expert's choice for this case; none while none was made.",
+            "description": "The choice saved on this case.",
             "title": "Case Choice"
           },
           "on": {

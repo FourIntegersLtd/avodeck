@@ -37,7 +37,7 @@ export function Issues() {
     return (
       <div className="av-page av-stack">
         <Notice>
-          <p>{sw(choice.data.case_choice === false ? "issues.off" : "issues.never_on")}</p>
+          <p>{sw("issues.off")}</p>
         </Notice>
         <div>
           <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>
