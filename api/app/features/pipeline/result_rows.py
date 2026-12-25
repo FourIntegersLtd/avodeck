@@ -187,6 +187,7 @@ _FIGURE = re.compile(r"^[<>≤≥+-]?=?(?!(?:19|20)\d\d$)\d{1,6}(?:[.,]\d+)?(?:%
 _LIMITS = r"[<>≤≥]=?\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:-|\u2013|\u2014)\s*\d+(?:[.,]\d+)?"
 _RANGE = re.compile(_LIMITS)
 _LIMIT = re.compile(r"[^\w<>≤≥]*[<>≤≥]")
+_SIGN = re.compile(r"^[^\w<>≤≥]*[<>≤≥]=?$")
 _LIMIT_AHEAD = re.compile(r"[<>≤≥][^\w<>≤≥]*\d+(?:[.,]\d+)?[^\w<>≤≥]*$")
 # Another result's figure, however it is printed ("(7.9)", "120/80", "1,250,000"), but not a time or a long code.
 _OTHER_FIGURE = re.compile(r"^\W*(?!\d{1,2}:\d\d|\d{7,}\W*$)\d")
@@ -485,10 +486,16 @@ def check_result(
         held = (text(row[n : n + named_by + 2]) for n in range(at + 1))
         return any(a[: len(wanted)] == wanted and a[len(wanted) :][:1] == numbers[:1] for a in held)
 
+    # A limit may be printed in two words: "< 5".
+    signs = {b for a, b in zip(row, row[1:], strict=False) if _SIGN.match(words[a]) and words[b][:1].isdigit()}
+
+    def is_limit(w: str) -> bool:
+        return w in signs or bool(_LIMIT.match(words[w]))
+
     def kind_of(w: str) -> str | None:
         """What a word beside the figures is: a "range", a "flag" or a "unit"."""
         said = tuple(text([w]))
-        if w in two_ends or w in its_range or _LIMIT.match(words[w]):
+        if w in two_ends or w in its_range or is_limit(w):
             return "range"
         if said and (said == tuple(provenance.atoms(given["flag"])) or said in known_flags):
             return "flag"
@@ -500,7 +507,7 @@ def check_result(
         """Where the figures of the row are, this result's and others'. A limit with no name in front is a range."""
         figures, worded = [], False
         for n, w in enumerate(line):
-            if w in on_value or is_other(w) and (worded or not _LIMIT.match(words[w])):  # a limit alone is a range
+            if w in on_value or is_other(w) and (worded or not is_limit(w)):  # a limit alone is a range
                 figures.append(n)
                 worded = False
             else:
@@ -549,6 +556,10 @@ def check_result(
             is_word(line, n) and not kind_of(line[n]) and not layout.touching(line[n], line[n + 1])
             for n in range(first_name)
         )
+        # A row that opens with a figure has a column in front too, whatever it is ("3.5 to 5.3 | K | 4.1").
+        unknown |= line[first : first + 1] != [starts_at] and not any(
+            line[n] in own_name or (is_word(line, n) and not kind_of(line[n])) for n in range(first)
+        )
         return {kind_of(w) for w in line[:first_name]}, {kind_of(w) for w in line[final + 1 :]}, unknown
 
     figures = figures_of(row)
@@ -563,7 +574,7 @@ def check_result(
         name_next = [n for n in range(last + 1, len(row)) if is_word(row, n) or _NAME_AND_FIGURE.match(words[row[n]])]
         stop = min([*after[:1], *(name_next[:1] if after else []), len(row)])
         own = row[begins:stop]
-        if after and stop not in after:
+        if after and (name_next or not columns[0] <= {None}):  # "Low | 60 to 90 | eGFR": a figure may be of a range
             own = settled(own)
         # Columns of one test ("140 138 139 mmol/L 133-146"): figures with nothing between share a unit and a range,
         # printed after the last of them or between the name and the first.
