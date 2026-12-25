@@ -19,7 +19,7 @@ async def test_pages_with_no_facts_are_named_and_told_apart(
     expert = seed.person()
     case_id = seed.case(seed.org(members={expert: "owner"}), expert, status="active")
     document = seed.document(case_id)
-    pages = {n: seed.page(case_id, document, n) for n in range(1, 13)}
+    pages = {n: seed.page(case_id, document, n) for n in range(1, 16)}
 
     def analysed(n: int, reason: str | None = None, *, failed_marker: bool = False) -> None:
         admin.execute(
@@ -58,13 +58,20 @@ async def test_pages_with_no_facts_are_named_and_told_apart(
     admin.execute("update app.pages set quarantined = true where id = %s", (pages[10],))
     analysed(11, "not_in_words")
     fact(11)  # some refused, some kept: not listed
+    analysed(13, "no_facts")
+    fact(13, "rejected", "reread")  # turned and read again, and the new reading listed nothing
+    analysed(14)
+    fact(14, "rejected", "split")  # its two halves list the facts
+    analysed(15)
+    fact(15, "rejected", "duplicate")
+    fact(15)  # the one of the two that stays
     # page 12 is not read yet: it is in `unread_pages`, not here
 
     async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
         failed, empty = await repo.no_fact_pages(conn, case_id)
 
     assert failed == [3, 4, 9]
-    assert empty == [2, 5, 6, 8]
+    assert empty == [2, 5, 6, 8, 13]
 
 
 async def test_a_case_with_no_pages_lists_none(seed: Seed, admin_dsn: str) -> None:
