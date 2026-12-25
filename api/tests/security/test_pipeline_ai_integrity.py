@@ -472,7 +472,7 @@ async def test_I12_a_suggestion_is_never_citable_and_a_steered_status_is_refused
 
     async def citable() -> set[Any]:
         async with h.api_db.request(scope_for(h.expert)) as conn:
-            return {f.id for f in await citable_facts(conn, h.case_id, ReaderPageReadLog())}
+            return {f.id for f in await citable_facts(conn, h.case_id, ReaderPageReadLog(), h.crypto)}
 
     page_id = next(p["id"] for p in h.pages() if p["bundle_page_no"] == 2)
     assert await citable() == set(), "nothing is citable before the page is read"

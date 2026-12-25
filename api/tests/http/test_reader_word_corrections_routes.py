@@ -25,6 +25,7 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.http import etag
 from tests.fixtures.stub_facts import load_stub_facts
+from tests.support.fact_values import log_as_read
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -131,9 +132,7 @@ async def test_a_misread_reading_is_corrected_and_the_value_cites_the_correction
     word_ids, sealed, person, superseded = saved[0]
     assert word_ids == fact["word_ids"] and person == world["expert"] and superseded is None
     assert READING.encode() not in bytes(sealed), "the expert's reading is sealed under the case key"
-    old = admin.execute(
-        "select old_value, new_value from app.fact_verifications where fact_id = %s", (fact["id"],)
-    ).fetchone()
+    [old] = log_as_read(admin, CRYPTO, fact["id"], "old_value, new_value")
     assert old == (fact["value"], "Tetanus booster given")
 
 
