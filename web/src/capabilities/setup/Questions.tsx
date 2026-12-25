@@ -58,8 +58,8 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
   const choice = useFocusChoice(caseId);
   const issuesNext = choice.data?.on === true;
   const noLetter = asked.version_no == null;
-  // A letter not read yet (it waits for a name, or was blocked) holds no "none": the warnings above say why.
-  const empty = total === 0 && !asked.reading && !asked.read_failed && !asked.unread;
+  // A letter not read yet (it waits for a name, was blocked or has no file) holds no "none": the warnings above say why.
+  const empty = total === 0 && !asked.reading && !asked.read_failed && !asked.unread && !asked.warnings.includes("setup.questions.warning.letter_without_file");
 
   const confirmAll = async () => {
     setError(null);
@@ -218,7 +218,7 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
         />
       ))}
       {note && <NoteView note={note} onClose={() => setNote(null)} />}
-      {!asked.locked && (
+      {!asked.locked && !noLetter && (
         <AddQuestion
           open={adding}
           onOpen={() => setAdding(true)}
