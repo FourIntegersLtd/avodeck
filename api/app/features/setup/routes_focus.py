@@ -52,9 +52,10 @@ from app.core.jobs import registry
 from app.core.packs import MergedPack, default_library
 from app.features.setup import ai_tasks, focus, services
 from app.features.setup.common import not_found
+from app.features.setup.identity import name_recorded
 from app.features.setup.router import router
 from app.features.setup.routes_case import Crypto, ViewContent, _case_packs, _pack, conflict
-from app.features.setup.routes_questions import _latest
+from app.features.setup.routes_questions import _issues_failed, _latest
 
 FOCUS_AI = "focus_ai_terms"
 Confirm = Annotated[CaseAccess, Depends(require_case_access("question.confirm"))]
@@ -69,7 +70,7 @@ def _collapse(value: object) -> object:
 
 
 Wording = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
-Word = Annotated[str, BeforeValidator(_collapse), StringConstraints(min_length=1, max_length=focus.MAX_WORD_LENGTH)]
+Word = Annotated[str, BeforeValidator(_collapse), StringConstraints(min_length=1)]  # the longest is the route's to say
 
 
 class IssueTermOut(BaseModel):
@@ -114,6 +115,14 @@ class FocusOut(BaseModel):
     issues: list[FocusIssueOut]
     version: int | None = Field(description="The newest confirmed focus version, or none.")
     reading: bool = Field(description="A letter is still being read, so issues may still appear.")
+    issues_to_find: bool = Field(
+        description="Issues were never looked for in a letter already read, or a question the expert confirmed has"
+        " given none: `POST /focus/find-issues` does both. False while a letter is being read."
+    )
+    letter_failed: bool = Field(
+        description="The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again`"
+        " tries once more. False while one is being read."
+    )
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
     pending_changes: bool = Field(
         description="The expert has issues, words or dates that are not in the newest confirmed version (or there is"
@@ -141,6 +150,16 @@ class FocusConfirmIn(BaseModel):
     seen: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] = Field(
         description="The `fingerprint` of the `GET /focus` the expert was shown."
     )
+    without_words: StrictBool | None = Field(
+        default=None,
+        description="The expert was told which issues have no ticked word, so no word is looked for on them, and goes"
+        " on. Without it such a confirm is refused: 409 `no_words`, with the numbers of those `issues`.",
+    )
+
+
+class FocusFoundOut(BaseModel):
+    found: int = Field(description="How many issues the questions already confirmed gave now.")
+    reading: bool = Field(description="A letter is being read for its issues, so more may appear.")
 
 
 class FocusSuggestedOut(BaseModel):
@@ -524,8 +543,8 @@ class FocusChoiceIn(BaseModel):
 
 class FocusChoiceOut(BaseModel):
     available: bool = Field(description="The staff flag is on for the case's named expert, so the switch is shown.")
-    case_choice: bool | None = Field(description="The expert's choice for this case; none while none was made.")
-    account_default: bool = Field(description="The expert's default for their cases.")
+    case_choice: bool | None = Field(description="The choice saved on this case.")
+    account_default: bool = Field(description="What the expert's next new case will start with.")
     on: bool = Field(description="Focused review is on for this case: the flag AND the choice.")
     set_by: uuid.UUID | None
     set_at: datetime | None
@@ -565,6 +584,29 @@ async def _reading_issues(conn: DbConn, case_id: uuid.UUID) -> bool:
     return bool(row and row[0])
 
 
+async def _find_issues(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> int:
+    """Questions confirmed while focused review was off give their issues now; the letter pass still owed is queued
+    after, so it finds them already there. Returns how many issues the questions gave. Safe to repeat."""
+    made = await focus.seed_issues_from_questions(conn, case_id, pack)
+    await _queue_awaited_issues(conn, case_id)
+    return made
+
+
+async def _issues_to_find(conn: DbConn, case_id: uuid.UUID, latest: dict[str, Any] | None) -> bool:
+    """`_find_issues` has something to do and nothing is doing it: focused review can be on in a case without the
+    case's own switch having been pressed, which is what runs it (WRONG-009). Not after a letter pass that failed:
+    "What you've been asked" says so and offers to read the letter again."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.questions where case_id = %s and status in ('confirmed', 'edited')"
+        " and seeded_issue_id is null)",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    if row and row[0]:
+        return True
+    return await _issues_awaited(conn, case_id) and not await _issues_failed(conn, case_id, latest)
+
+
 async def _scoring_wanted(conn: DbConn, case_id: uuid.UUID) -> bool:
     """A confirmed focus version exists and no scoring job is waiting, running or paused for the case."""
     if await scoring_status(conn, case_id) == "none":
@@ -595,10 +637,7 @@ async def put_focus_choice(
         raise not_found()
     await audit.record(conn, action="focus.choice_changed", target=f"focus_choice:{case_id}", case_id=case_id)
     if found.on:
-        # questions confirmed while it was off give their issues now; the letter pass still owed is queued after, so
-        # it finds them already there
-        await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
-        await _queue_awaited_issues(conn, case_id)
+        await _find_issues(conn, case_id, await _pack(request, conn, case_id))
         # records read while it was off were not scored (the bundle-finish hook is skipped while off) though the status
         # may still read ready; scores are rewritten when an entry is scored again, so a confirmed version is scored
         # in full now, unless that job is already waiting or running
@@ -620,9 +659,9 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
     latest = await _latest(conn, case_id)
     last = await _last_version(conn, case_id)
     unread = bool(latest and latest["unread"])
-    reading = (unread and not bool(latest and (latest["failed"] or latest["blocked"]))) or await _reading_issues(
-        conn, case_id
-    )
+    held = bool(latest and (latest["failed"] or latest["blocked"]))
+    # nothing reads a letter before the person it is about is named: "What you've been asked" says so
+    reading = (unread and not held and await name_recorded(conn, case_id)) or await _reading_issues(conn, case_id)
     snapshot = await _snapshot(conn, case_id, pack)
     shown = await _shown(conn, case_id, pack)
     issues, period, index_date, _ = shown
@@ -636,6 +675,9 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         issues=issues,
         version=int(last["version"]) if last else None,
         reading=reading,
+        issues_to_find=not reading and await _issues_to_find(conn, case_id, latest),
+        letter_failed=not reading
+        and (bool(latest and latest["unread"] and latest["failed"]) or await _issues_failed(conn, case_id, latest)),
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
         pending_changes=recorded and not unchanged,
         packs_updated=unchanged and ours_moved,
@@ -645,6 +687,15 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
             conn, case_id, include_removed_issues=before is not None and not snapshot["issues"]
         ),
     )
+
+
+@router.post("/cases/{case_id}/focus/find-issues", response_model=FocusFoundOut)
+async def find_issues(case_id: uuid.UUID, access: Confirm, _on: On, request: Request, conn: DbConn) -> FocusFoundOut:
+    """Look for the issues that were never looked for (`FocusOut.issues_to_find`): what the case's own switch does when
+    it is pressed, for a case where focused review is on and nobody pressed it. The switch itself is not touched."""
+    found = await _find_issues(conn, case_id, await _pack(request, conn, case_id))
+    await audit.record(conn, action="focus.issues_looked_for", target=f"case:{case_id}", case_id=case_id)
+    return FocusFoundOut(found=found, reading=await _reading_issues(conn, case_id))
 
 
 @router.put("/cases/{case_id}/focus/index-date", response_model=IndexDateOut)
@@ -768,6 +819,9 @@ async def add_term(
     case_id: uuid.UUID, issue_id: uuid.UUID, body: NewTerm, access: Confirm, _on: On, response: Response, conn: DbConn
 ) -> IssueTermOut:
     issue = await _issue_row(conn, case_id, issue_id)
+    if len(body.term) > focus.MAX_WORD_LENGTH:
+        longest = focus.MAX_WORD_LENGTH
+        raise ApiError("word_too_long", f"Please keep it to {longest} characters or fewer.", 422, longest=longest)
     if issue["status"] == "removed":
         raise conflict("This issue has been removed.")
     async with conn.cursor(row_factory=dict_row) as cur:
@@ -898,8 +952,11 @@ async def confirm_focus(
 ) -> FocusConfirmedOut:
     """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.
-    A case confirmed before may be confirmed with every issue taken out: the version then holds none."""
-    done = await _confirm(conn, case_id, await _pack(request, conn, case_id), seen=body.seen)
+    A case confirmed before may be confirmed with every issue taken out: the version then holds none.
+    An issue with no ticked word is confirmed only `without_words` (409 `no_words`): no word is looked for on it."""
+    done = await _confirm(
+        conn, case_id, await _pack(request, conn, case_id), seen=body.seen, without_words=body.without_words is True
+    )
     await _unticked_words_seen(conn, case_id)
     return done
 
@@ -950,7 +1007,9 @@ async def _must_read(conn: DbConn, case_id: uuid.UUID, version: int) -> int | No
     return counted.total if counted else None
 
 
-async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str) -> FocusConfirmedOut:
+async def _confirm(
+    conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str, without_words: bool = False
+) -> FocusConfirmedOut:
     await _take_turns(conn, case_id)
     last, period = await _last_version(conn, case_id), await _period(conn, case_id)
     if (last is None or period is None) and not await _in_play(conn, case_id):
@@ -971,6 +1030,10 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
         return FocusConfirmedOut(
             version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=queued
         )
+    with_words = {t["issue_id"] for t in terms}
+    bare = [i["number"] for i in issues if i["id"] not in with_words]
+    if bare and not without_words:  # the refusal undoes the request, so no issue is confirmed on the way
+        raise ApiError("no_words", "No words are ticked for some issues.", 409, issues=bare)
     must_read_before = await _must_read(conn, case_id, last["version"]) if last else None  # while it is the newest
     counted = await core_preview(conn, case_id, period.start, period.end) if must_read_before is not None else None
     number = (last["version"] if last else 0) + 1

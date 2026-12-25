@@ -95,7 +95,9 @@ def world(admin: psycopg.Connection, seed: Seed, monkeypatch: pytest.MonkeyPatch
     for person in (expert, assistant, viewer, stranger):
         seed.flag("focus_filter", "person", person)
     admin.execute(  # the expert's own choice for the case: on (the flag alone no longer turns focused review on)
-        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (case, expert)
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (case, expert),
     )
     return {
         "case": case,

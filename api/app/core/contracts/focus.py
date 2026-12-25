@@ -48,8 +48,9 @@ the reader and the report read what was confirmed through these functions:
   Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
 - `on_for_case(conn, case_id)`: whether focused review is on for the case: the staff flag `focus_filter` is on for the
-  case's named expert AND the choice resolves to on (the case's own choice if one was made, else the named expert's
-  account default, else off). Routes and jobs both call it; a job reads the same answer as the expert's own request.
+  case's named expert AND the case's own choice is on. That choice is saved with the case when it is made, from the
+  named expert's account default (migration 0092), so changing the default later changes no case that exists. Routes
+  and jobs both call it; a job reads the same answer as the expert's own request.
 - `case_focus(conn, case_id)`: the parts of that answer (`CaseFocus`: flag on, the case's choice and who set it and
   when, the account default, and `on`), for the screens that show the switch.
 - `require_focus_on`: a route dependency, like `flags.require_flag`: 404 until `on_for_case` is true for the
@@ -85,9 +86,11 @@ FOCUS_FLAG = "focus_filter"  # the staff kill switch; the user's choice sits ben
 
 
 class CaseFocus(BaseModel):
-    """Focused review for one case, in parts and resolved. `flag_on`: the staff flag is on for the case's named
-    expert. `case_choice`: the expert's choice for this case (None while none was made), with `set_by` and `set_at`.
-    `account_default`: the named expert's default for their cases. `on`: the flag is on AND the choice is on."""
+    """Focused review for one case, in parts and resolved. `flag_on`: the staff flag is on for the case's named expert.
+    `case_choice`: the choice saved on this case, with `set_by` and `set_at` (None only for someone who cannot see the
+    case). `account_default`: what the named expert's next new case will start with. `on`: the flag is on AND the
+    case's choice is on. Every case has a row once migration 0092 has run; the default stands in for a missing one only
+    so that this code, live a moment before that migration, turns no case off."""
 
     model_config = ConfigDict(frozen=True)
 
