@@ -213,6 +213,58 @@ test("confirming sends one request, then offers to carry on", async () => {
   expect(next).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
 });
 
+// WRONG-015: nothing is searched for an issue with no ticked word, so the expert is told before it is confirmed.
+describe("confirming an issue with no ticked word", () => {
+  /** A server that warns first and records only once the expert says to go on. */
+  function warns(): unknown[] {
+    const sent: unknown[] = [];
+    shown("launch", { issues: [focusIssue(), NO_WORDS] });
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", async ({ request }) => {
+        const body = (await request.json()) as { without_words?: boolean };
+        sent.push(body);
+        if (!body.without_words) return apiError(409, "no_words", { issues: [2] });
+        nowFocus({ issues: [focusIssue({ status: "confirmed" }), { ...NO_WORDS, status: "confirmed" }], version: 1 });
+        return json({ version: 1, issues: 2, words: 2, changed: true, scoring_queued: true });
+      }),
+    );
+    return sent;
+  }
+
+  test("warns which issue it is, and going back confirms nothing", async () => {
+    const sent = warns();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    const warning = await screen.findByRole("dialog", { name: "Confirm with no words ticked?" });
+    expect(within(warning).getByText(/^No words are ticked for: Issue 2\. Our searches will have nothing to look for there/)).toBeInTheDocument();
+    await user.click(within(warning).getByRole("button", { name: "Go back and choose words" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull(); // a choice, not a fault
+  });
+
+  test("going on confirms what was on the screen", async () => {
+    const sent = warns();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm without words" }));
+    expect(await screen.findByRole("link", { name: "Continue" })).toBeInTheDocument();
+    expect(sent[1]).toEqual({ ...(sent[0] as object), without_words: true });
+  });
+});
+
+test("the screen says that one press also confirms the issues still waiting", async () => {
+  const both = (second: "suggested" | "confirmed") => [focusIssue(), { ...focusIssue({ status: second }), id: NO_WORDS.id, number: 2 }];
+  shown("launch", { issues: both("suggested") });
+  const first = renderAt(PATH);
+  expect(await screen.findByText('"Confirm issues" also confirms the 2 issues still marked "Waiting for you".')).toBeInTheDocument();
+  first.unmount();
+  shown("launch", { issues: both("confirmed") });
+  renderAt(PATH);
+  expect(await screen.findByText('"Confirm issues" also confirms the issue still marked "Waiting for you".')).toBeInTheDocument();
+});
+
 test("there is nothing to confirm without an issue, and the screen says so", async () => {
   shown("launch", { issues: [] });
   renderAt(PATH);
