@@ -235,7 +235,7 @@ async def test_the_named_expert_is_not_told_404_on_their_own_objects(case, iso_w
         url, params = stored.url(iso_world.victim), {**params, **stored.params}
     who = _control_person(iso_world, case.path)
     try:
-        response = await iso_send(who, "GET", url, params=params, timeout=3)
+        response = await iso_send(who, "GET", url, params=params, timeout=3, opened_is_enough=True)
     except TimeoutError:
         if case.path in STREAMING:
             return
@@ -340,7 +340,13 @@ async def test_a_member_of_the_victims_team_gets_what_the_permissions_matrix_say
     before = victim_fingerprint(admin, w.victim) if mutating else {}
     try:
         response = await iso_send(
-            w.victim.people[org_role], case.method, url, json=body, params=sample_query(case.route), timeout=10
+            w.victim.people[org_role],
+            case.method,
+            url,
+            json=body,
+            params=sample_query(case.route),
+            timeout=10,
+            opened_is_enough=True,
         )
     except TimeoutError:
         assert holds, f"{persona} {case.method} {case.path}: a stream opened for a person the matrix refuses"
