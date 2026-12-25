@@ -44,10 +44,10 @@ GUIDE = Guidance(
 
 class Guidebook:
     def __init__(self) -> None:
-        self.asked: list[tuple[uuid.UUID, date]] = []
+        self.asked: list[tuple[uuid.UUID, date, date]] = []
 
-    async def in_force(self, conn: Any, case_id: uuid.UUID, pack: Any, on: date) -> list[Guidance]:
-        self.asked.append((case_id, on))
+    async def in_force(self, conn: Any, case_id: uuid.UUID, pack: Any, start: date, end: date) -> list[Guidance]:
+        self.asked.append((case_id, start, end))
         return [GUIDE]
 
 
@@ -144,11 +144,11 @@ async def test_guidance_is_asked_for_the_consultations_date_or_the_date_given(
     got = (await workspace(expert, world)).json()
     assert got["guidance_on"] == "2024-02-10"  # the first linked entry, not the latest (N-036)
     assert (got["guidance"], got["other_guidance"]) == ([GUIDE.model_dump(mode="json")], [])
-    assert guidebook.asked == [(world.case, date(2024, 2, 10))]
+    assert guidebook.asked == [(world.case, date(2024, 2, 10), date(2024, 2, 10))]
 
     got = (await workspace(expert, world, "?on=2024-03-01")).json()
     assert got["guidance_on"] == "2024-03-01"
-    assert guidebook.asked[-1] == (world.case, date(2024, 3, 1))
+    assert guidebook.asked[-1] == (world.case, date(2024, 3, 1), date(2024, 3, 1))
     assert (await workspace(expert, world, "?on=soon")).status_code == 422
 
 
