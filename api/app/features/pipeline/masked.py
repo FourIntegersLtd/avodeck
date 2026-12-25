@@ -43,6 +43,7 @@ class Masked:
         self._words = dict(ordered)
         self._run: dict[str, list[str]] = {}  # the first id of a masked run -> every id of it
         self._names: dict[str, list[tuple[str, str]]] = {}  # the same id -> each name as sent and as printed
+        self._lines: list[tuple[str, str]] = []  # each such line's names together, as sent and as printed
         spans: list[pii.Span] = [s for s in found if s.kind == pii.NAME]
         texts = [" ".join(text.split()) for _, text in ordered]
         offsets = [0]  # where each word starts in the plain text, and where one more would
@@ -62,13 +63,15 @@ class Masked:
                 and printed.startswith(before)
                 and printed.endswith(after)
             ):
+                names = shown[len(before) : len(shown) - len(after)]
+                line = (names, printed[len(before) : len(printed) - len(after)])
+                self._lines.append(line)
                 here = [s for s in spans if offsets[start] <= s.start and s.end < offsets[end]]
                 if len(marks) > 1 and len(here) == len(marks):
                     pairs = zip(marks, here, strict=True)
                     self._names[word_id] = [(m.group(), plain[s.start : s.end]) for m, s in pairs]
                 else:
-                    names = shown[len(before) : len(shown) - len(after)]
-                    self._names[word_id] = [(names, printed[len(before) : len(printed) - len(after)])]
+                    self._names[word_id] = [line]
 
     def restore(self, answer: Mapping[str, Any]) -> dict[str, Any]:
         """The page's answer with its facts and entries as the page prints them; the rest is unchanged."""
@@ -95,7 +98,11 @@ class Masked:
         everywhere = [name for names in self._names.values() for name in names]
         if _NAME.sub("", text).strip(" ,.;:"):  # other words with the name say which of its places is meant
             return self._read(text, everywhere, list(self._words))
-        printed = {there for names, there in everywhere if names == text.strip(" ,.;:")}
+        wanted = text.strip(" ,.;:")
+        # What a whole line printed says it first; a name that only ever shared a line is taken from its own part.
+        printed = {there for names, there in self._lines if names.strip(" ,.;:") == wanted}
+        if not printed:
+            printed = {there for names, there in everywhere if names == wanted}
         return printed.pop() if len(printed) == 1 else text
 
     def _read(self, text: str, names: Sequence[tuple[str, str]], word_ids: Sequence[str]) -> str:

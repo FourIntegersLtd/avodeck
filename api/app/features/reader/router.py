@@ -525,6 +525,7 @@ async def check_set(
     if len({item.id for item in body.facts}) != len(body.facts):
         raise _invalid()
     await repo.hold_page(conn, case_id, page_no)  # before anything is read of the facts
+    await repo.hold_facts(conn, [item.id for item in body.facts])
     found = []
     for item in body.facts:
         before = await repo.fact(conn, case_id, item.id)

@@ -27,13 +27,20 @@ declare
   to_add text[];
   step text;
 begin
+  -- Every fact that may change is held before the first row is written: a write to the check log or the audit trail
+  -- takes a lock that lasts to the end, and someone holding a fact may be waiting for it.
+  perform 1 from app.facts x
+   where x.status in ('verified', 'edited', 'rejected') and x.withdrawn_reason is null
+     and exists (select 1 from app.fact_verifications l where l.fact_id = x.id and l.action = 'not_right')
+   order by x.id
+     for update;
+
   for f in
     select x.id, x.case_id, x.status, x.value, x.fields, x.word_ids, x.event_date, x.date_basis, c.organisation_id
       from app.facts x join app.cases c on c.id = x.case_id
      where x.status in ('verified', 'edited', 'rejected') and x.withdrawn_reason is null
        and exists (select 1 from app.fact_verifications l where l.fact_id = x.id and l.action = 'not_right')
      order by x.id
-     for update of x
   loop
     truth := 'suggested';
     before := null;
@@ -88,6 +95,9 @@ begin
     continue when to_add = '{}';
     if f.status <> 'rejected' then
       update app.facts set status = truth where id = f.id;
+      if truth = 'suggested' then  -- "Please check" is about a check, as Undo leaves it
+        delete from app.fact_flags where fact_id = f.id and flagged_for = 'recheck';
+      end if;
     end if;
     foreach step in array to_add
     loop

@@ -1033,8 +1033,22 @@ async def copy_states(conn: AsyncConnection, case_id: uuid.UUID) -> list[CopySta
 
 
 async def set_aside(conn: AsyncConnection, copies: dict[uuid.UUID, uuid.UUID]) -> None:
-    """Each copy points at the page it copies; nothing on it is removed."""
+    """Each copy points at the page it copies; nothing on it is removed.
+
+    A page hashed late may already have copies of its own. A copy never points at a copy: those the software only
+    suggested move to the new original; if a person has said something of one, the page is left as it is."""
     for page_id, original in copies.items():
+        cur = await conn.execute(
+            "select 1 from app.pages c join app.page_analysis a on a.page_id = c.id"
+            " where c.duplicate_of_page_id = %s"
+            " and (coalesce(a.duplicate_status, '') <> 'suggested' or a.duplicate_by is not null)",
+            (page_id,),
+        )
+        if await cur.fetchone() is not None:
+            continue
+        await conn.execute(
+            "update app.pages set duplicate_of_page_id = %s where duplicate_of_page_id = %s", (original, page_id)
+        )
         await conn.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (original, page_id))
         await conn.execute(
             "update app.page_analysis set duplicate_status = 'suggested', updated_at = now() where page_id = %s",

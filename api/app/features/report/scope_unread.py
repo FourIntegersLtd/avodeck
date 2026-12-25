@@ -46,7 +46,7 @@ class SoftwareUnread:
 
 async def _no_fact_rows(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple[int, bool, bool]]:
     """Each page with no facts listed that is not set aside, as (page number, not read properly, shown as a copy set
-    aside). A page for which `_SHOWN_AS_COPY` has no answer is left out, as the bundle screen leaves it out."""
+    aside)."""
     cur = await conn.execute(
         "select p.bundle_page_no, p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
         " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words'), "
@@ -54,10 +54,7 @@ async def _no_fact_rows(conn: AsyncConnection, case_id: uuid.UUID) -> list[tuple
         + " from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
         + not_set_aside_sql("p")
-        + " and "
-        + _SHOWN_AS_COPY
-        + " is not null"
-        " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
+        + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
         " and not exists (select 1 from app.facts f where f.page_id = p.id and f.case_id = %s"
         " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread', 'duplicate'))"
         " order by p.bundle_page_no",

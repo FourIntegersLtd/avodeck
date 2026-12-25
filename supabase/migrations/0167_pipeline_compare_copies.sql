@@ -6,7 +6,7 @@
 
 set role app_migrator;
 
-insert into app.job_kind_actions (kind, action) values ('compare_copies', 'case.upload');
+insert into app.job_kind_actions (kind, action, interactive) values ('compare_copies', 'case.upload', false);
 
 create index page_analysis_compared_without_hash on app.page_analysis (bundle_id)
   where phash is null and duplicate_checked_at is not null;
@@ -30,10 +30,11 @@ begin
          and exists (select 1 from app.cases c where c.bundle_id = a.bundle_id and c.status <> 'deleted')
       returning a.bundle_id
     )
-    -- One job for each bundle, on its oldest case still there (ADR 0034: cases can share a bundle).
+    -- One job for each bundle, on its oldest case not on hold, else its oldest (a job of a held case waits).
+    -- ADR 0034: cases can share a bundle.
     select distinct on (c.bundle_id) c.id as case_id from app.cases c
      where c.bundle_id in (select bundle_id from unmarked) and c.status <> 'deleted'
-     order by c.bundle_id, c.created_at, c.id
+     order by c.bundle_id, c.on_hold, c.created_at, c.id
   loop
     insert into app.jobs (case_id, kind, priority, code_version)
       values (r.case_id, 'compare_copies', 0, p_code_version)

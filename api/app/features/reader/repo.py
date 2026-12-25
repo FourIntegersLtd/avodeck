@@ -6,6 +6,7 @@ Every function runs on the request's or job's connection, so row-level security 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from array import array
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -492,6 +493,12 @@ async def hold_page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int) -> 
         " and bundle_page_no = %s for share",
         (case_id, page_no),
     )
+
+
+async def hold_facts(conn: AsyncConnection, fact_ids: Sequence[uuid.UUID]) -> None:
+    """Holds a set's facts, in one order, before the first check is logged: the log's and the audit trail's locks
+    last to the end of the transaction, and someone holding one of the facts may be waiting for them."""
+    await conn.execute("select 1 from app.facts where id = any(%s) order by id for update", (list(fact_ids),))
 
 
 class BeforeRejection(NamedTuple):
