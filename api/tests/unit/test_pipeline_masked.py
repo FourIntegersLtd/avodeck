@@ -152,5 +152,5 @@ def test_a_fact_dropped_for_a_crossed_out_word_leaves_a_code() -> None:
 
 
 def test_a_page_with_no_words_has_nothing_to_read_back() -> None:
-    answer = {"facts": [], "entries": []}
+    answer: dict[str, Any] = {"facts": [], "entries": []}
     assert Masked([], "").restore(answer) == answer
