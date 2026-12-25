@@ -265,3 +265,47 @@ async def test_a_century_taken_back_takes_what_was_worked_out_from_it(
                 ).fetchone()
                 for f in (own, received)
             ] == [(None, "please_check", None, None), (None, "please_check", came, "received_stamp")]
+
+
+async def test_a_mark_that_comes_off_still_says_the_date_was_on_the_line_above(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    """A borrowed date's words were added to what the fact cites, so the re-read finds the date among them."""
+    expert = seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
+    page_id = seed.page(case_id, seed.document(case_id), 1)
+    above, beside = (
+        insert_fact(
+            admin, case_id, page_id, "consultation", value=value, word_ids=cites, status="suggested",
+            event_date=day, date_basis="please_check",
+        )
+        for value, cites, day in (
+            ("Amoxicillin 500mg", ["w1", "w2", "w3"], WAS),
+            ("cough", ["w4", "w5"], dt.date(1981, 6, 14)),
+        )
+    )  # fmt: skip
+    async with harness(
+        admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
+        expert=expert, case_id=case_id, dates_of_birth=[BORN],
+    ) as h:  # fmt: skip
+        words = [("12/05/1980", 0), ("Amoxicillin", 1), ("500mg", 1), ("14/06/1981", 2), ("cough", 2)]
+        async with api_db.request(scope_for(expert)) as conn:
+            for n, (text, line) in enumerate(words, start=1):
+                sealed = await h.crypto.encrypt(conn, case_id, text.encode(), purpose=word_purpose(page_id, f"w{n}"))
+                top = 10 * line
+                admin.execute(
+                    "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+                    " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
+                    (page_id, case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
+                )
+        assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
+        assert set((await h.drain()).values()) == {"done"}
+        assert [
+            admin.execute("select event_date, date_basis from app.facts where id = %s", (f,)).fetchone()
+            for f in (above, beside)
+        ] == [(WAS, "line_above"), (dt.date(1981, 6, 14), "printed")]
