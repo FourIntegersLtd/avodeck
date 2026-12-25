@@ -141,6 +141,11 @@ class FocusConfirmIn(BaseModel):
     seen: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] = Field(
         description="The `fingerprint` of the `GET /focus` the expert was shown."
     )
+    without_words: StrictBool = Field(
+        default=False,
+        description="The expert was told which issues have no ticked word, so nothing is searched for them, and goes"
+        " on. Without it such a confirm is refused: 409 `no_words`, with the numbers of those `issues`.",
+    )
 
 
 class FocusSuggestedOut(BaseModel):
@@ -898,8 +903,11 @@ async def confirm_focus(
 ) -> FocusConfirmedOut:
     """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.
-    A case confirmed before may be confirmed with every issue taken out: the version then holds none."""
-    done = await _confirm(conn, case_id, await _pack(request, conn, case_id), seen=body.seen)
+    A case confirmed before may be confirmed with every issue taken out: the version then holds none.
+    An issue with no ticked word is confirmed only `without_words` (409 `no_words`): nothing is searched for it."""
+    done = await _confirm(
+        conn, case_id, await _pack(request, conn, case_id), seen=body.seen, without_words=body.without_words
+    )
     await _unticked_words_seen(conn, case_id)
     return done
 
@@ -950,7 +958,9 @@ async def _must_read(conn: DbConn, case_id: uuid.UUID, version: int) -> int | No
     return counted.total if counted else None
 
 
-async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str) -> FocusConfirmedOut:
+async def _confirm(
+    conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str, without_words: bool = False
+) -> FocusConfirmedOut:
     await _take_turns(conn, case_id)
     last, period = await _last_version(conn, case_id), await _period(conn, case_id)
     if (last is None or period is None) and not await _in_play(conn, case_id):
@@ -971,6 +981,10 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
         return FocusConfirmedOut(
             version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=queued
         )
+    with_words = {t["issue_id"] for t in terms}
+    bare = [i["number"] for i in issues if i["id"] not in with_words]
+    if bare and not without_words:  # the refusal undoes the request, so no issue is confirmed on the way
+        raise ApiError("no_words", "No words are ticked for some issues.", 409, issues=bare)
     must_read_before = await _must_read(conn, case_id, last["version"]) if last else None  # while it is the newest
     counted = await core_preview(conn, case_id, period.start, period.end) if must_read_before is not None else None
     number = (last["version"] if last else 0) + 1

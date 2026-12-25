@@ -1440,6 +1440,7 @@ export interface paths {
          * @description Record the issues and ticked words as the next focus version, unless they are what the last version holds.
          *     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.
          *     A case confirmed before may be confirmed with every issue taken out: the version then holds none.
+         *     An issue with no ticked word is confirmed only `without_words` (409 `no_words`): nothing is searched for it.
          */
         post: operations["confirm_focus_v1_cases__case_id__focus_confirm_post"];
         delete?: never;
@@ -8651,6 +8652,12 @@ export interface components {
              * @description The `fingerprint` of the `GET /focus` the expert was shown.
              */
             seen: string;
+            /**
+             * Without Words
+             * @description The expert was told which issues have no ticked word, so nothing is searched for them, and goes on. Without it such a confirm is refused: 409 `no_words`, with the numbers of those `issues`.
+             * @default false
+             */
+            without_words: boolean;
         };
         /** FocusConfirmedOut */
         FocusConfirmedOut: {
