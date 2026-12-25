@@ -240,3 +240,23 @@ async def test_setting_aside_needs_pages_in_the_case_and_the_right_role(bundle: 
     assert (await put_aside(bundle, pages[3]["id"], 99)).status_code == 404
     assert (await put_aside(bundle, pages[3]["id"], 1, headers=stranger(bundle))).status_code == 404
     assert (await put_aside(bundle, pages[3]["id"], 1, headers=member(bundle, "viewer"))).status_code == 403
+
+
+async def test_an_assistant_cannot_confirm_a_copy_but_the_named_expert_can(bundle: Harness) -> None:
+    """Confirming takes the page out of what is read and cited, so it is the named expert's (permissions.md). An
+    assistant still suggests a copy, or brings one back."""
+    assistant = member(bundle, "assistant")
+    copy = pages_of(bundle)[2]
+    refused = await review(bundle, copy["id"], "confirm", 0, headers=assistant)
+    assert refused.status_code == 403, refused.status_code
+    assert (await listed(bundle)).json()["duplicates"][0]["status"] == "suggested"
+    assert "page.duplicate_confirmed" not in audited(bundle)
+    done = await review(bundle, copy["id"], "confirm", 0)
+    assert done.status_code == 200, done.status_code
+    assert done.json()["status"] == "confirmed"
+
+
+async def test_an_assistant_may_still_bring_a_copy_back(bundle: Harness) -> None:
+    got = await review(bundle, pages_of(bundle)[2]["id"], "undo", 0, headers=member(bundle, "assistant"))
+    assert got.status_code == 200, got.status_code
+    assert got.json()["status"] == "kept"

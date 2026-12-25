@@ -14,6 +14,7 @@ export const EXPERT_ACTIONS = [
   "page.quarantine",
   "page.read",
   "page.review_duplicate",
+  "page.confirm_duplicate",
   "request.draft",
 ];
 export const VIEWER_ACTIONS = ["case.view_metadata", "case.view_content"];
