@@ -683,8 +683,8 @@ async def unread_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list
 
 async def no_fact_pages(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[int], list[int]]:
     """Page numbers with no facts, as (read failed, nothing found). Pages still waiting to be read are
-    `unread_page_numbers`. A fact the expert rejected was still listed; one a re-read took back was not.
-    A split page keeps counting as listed: its two halves list what it said."""
+    `unread_page_numbers`. A fact the expert rejected was still listed; one a re-read took back, or a
+    second copy of the same fact, was not. A split page keeps counting as listed: its two halves list what it said."""
     cur = await conn.execute(
         "select p.bundle_page_no, p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
         " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words')"
@@ -693,7 +693,7 @@ async def no_fact_pages(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list
         + NOT_SET_ASIDE
         + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
         " and not exists (select 1 from app.facts f where f.page_id = p.id"
-        " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread'))"
+        " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread', 'duplicate'))"
         " order by p.bundle_page_no",
         (case_id,),
     )
