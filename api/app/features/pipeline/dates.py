@@ -142,16 +142,20 @@ def is_birth(printed: Printed, births: Collection[dt.date]) -> bool:
     return any((d.day, d.month, d.year % 100) == (b.day, b.month, b.year % 100) for d in readings for b in births)
 
 
-def doubtful(day: dt.date, dates_of_birth: Collection[dt.date] = ()) -> bool:
-    """Whether a date cannot be one in the subject's records: after today, or before they were born."""
-    return day > dt.date.today() or (bool(dates_of_birth) and day < min(dates_of_birth))
+def doubtful(day: dt.date, dates_of_birth: Collection[dt.date] = (), received: dt.date | None = None) -> bool:
+    """Whether a date cannot be one in the subject's records: after the day the records were `received` (today when
+    that is not known), or before they were born. Judged against that day, a mark does not come off as time passes."""
+    return day > (received or dt.date.today()) or (bool(dates_of_birth) and day < min(dates_of_birth))
 
 
 def checked(
-    when: dt.date | None, basis: str | None, dates_of_birth: Collection[dt.date] = ()
+    when: dt.date | None,
+    basis: str | None,
+    dates_of_birth: Collection[dt.date] = (),
+    received: dt.date | None = None,
 ) -> tuple[dt.date | None, str | None]:
     """A date and its basis, with an impossible date kept (so it can be listed) but marked `please_check`."""
-    if when is not None and doubtful(when, dates_of_birth):
+    if when is not None and doubtful(when, dates_of_birth, received):
         return when, PLEASE_CHECK
     return when, basis
 

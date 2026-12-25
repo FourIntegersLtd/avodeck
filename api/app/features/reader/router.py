@@ -534,7 +534,11 @@ async def check_set(
         found.append(before)
     kinds = await _results_kinds(request, conn, case_id)
     one_set = {(f["kind"], f["event_date"]) for f in found}
-    if len(one_set) != 1 or found[0]["kind"] not in kinds or any(f["status"] != "suggested" for f in found):
+    if (
+        len(one_set) != 1
+        or found[0]["kind"] not in kinds
+        or any(f["status"] != "suggested" or f["date_basis"] == "please_check" for f in found)
+    ):
         raise ApiError("conflict", "These cannot be checked together.", 409)
     out = []
     for before in found:

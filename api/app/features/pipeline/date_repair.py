@@ -379,3 +379,131 @@ def still_printed(
         if got.when == when:
             return got
     return None
+
+
+def repaired(
+    kind: str,
+    fields: Mapping[str, Any],
+    word_ids: Sequence[str],
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    *,
+    stored: dt.date | None,
+    basis: str | None,
+    has_words: bool,
+    checked: bool,
+    anchor: dt.date,
+    dates_of_birth: Collection[dt.date] = (),
+) -> Dated | None:
+    """What the repair job writes for a fact, or None to leave it as it is. `stored` and `basis` are what it has,
+    `has_words` whether the words printing its date are kept with it, `checked` whether the expert has checked it.
+
+    A date is never dropped while it is printed on the page, only marked `please_check`. Another date takes its place
+    only when the pointer kept with the fact says so, or it is the same printed day read in the other century. A date
+    the software refused is never filled in without a pointer, so a second run gives the same answer."""
+    field = dates.date_field(pack, kind)
+    pointed = str((fields.get(field) if field else None) or "").strip()
+    marked = stored is not None and basis == dates.PLEASE_CHECK
+    if stored is not None and marked and dates.doubtful(stored, dates_of_birth, anchor):
+        return None  # marked and still impossible
+    if stored is None and basis == dates.PLEASE_CHECK and not pointed:
+        return None  # refused before: nothing says which date it is
+    got = date_a_fact(
+        kind, fields, word_ids, ordered, struck, lines, pack,
+        anchor=anchor, line_above=not checked, dates_of_birth=dates_of_birth,
+    )  # fmt: skip
+    if stored is None:
+        if got.when is None:
+            return None
+    elif marked and got.when != stored:
+        words = None if pointed else _dated_above(stored, word_ids, ordered, struck, lines, pack, anchor=anchor)
+        if words is None:
+            return None  # possible now, but not read again: the date stays, and so does its mark
+        got = Dated(stored, dates.LINE_ABOVE, (), words)
+    elif marked:
+        if got.basis == dates.PLEASE_CHECK and has_words:
+            return None
+        if got.basis in (dates.PRINTED, dates.PRINTED_CENTURY) and borrowed(
+            kind, fields, word_ids, ordered, struck, lines, pack
+        ):
+            got = replace(got, basis=dates.LINE_ABOVE)
+    elif got.when != stored or got.basis == dates.LINE_ABOVE:
+        held = still_printed(
+            kind, fields, stored, word_ids, ordered, struck, lines, pack,
+            anchor=anchor, dates_of_birth=dates_of_birth,
+        )  # fmt: skip
+        other_century = (
+            basis == dates.PRINTED_CENTURY and got.when is not None and _written(got.when) == _written(stored)
+        )
+        pointed_to = bool(pointed) and got.when is not None and got.basis != dates.LINE_ABOVE
+        if held is not None:
+            got = held
+        elif got.when != stored and not other_century and not pointed_to:
+            words = _printed_at_all(stored, ordered, struck, lines, pack, anchor=anchor)
+            if words is None:
+                got = Dated(basis=dates.PLEASE_CHECK)  # printed nowhere on the page: it was never read from it
+            else:
+                got = Dated(stored, dates.PLEASE_CHECK, (), words)
+    if stored is not None and not marked and got.when == stored and has_words:
+        return None  # the date it has holds
+    _, checked_basis = dates.checked(got.when, got.basis, dates_of_birth, anchor)
+    return replace(got, basis=checked_basis)
+
+
+def _dates_but_births(
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    anchor: dt.date,
+) -> list[dates.Printed]:
+    """The page's printed dates, without those printed after a birth label."""
+    live = [(w, t) for w, t in ordered if w not in struck]
+    births, _ = dates.labelled_births(live, pack, anchor)
+    return [d for d in _printed(live, lines, pack) if not set(d.word_ids) & births]
+
+
+def _prints(date: dates.Printed, day: dt.date) -> bool:
+    if date.ambiguous:
+        return any(d is not None and _written(d) == _written(day) for d in (date.value, date.other))
+    return day in (date.value, date.other)
+
+
+def _printed_at_all(
+    day: dt.date,
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    *,
+    anchor: dt.date,
+) -> tuple[str, ...] | None:
+    """The words that print `day` anywhere on the page, or None."""
+    found = _dates_but_births(ordered, struck, lines, pack, anchor)
+    return next((d.word_ids for d in found if _prints(d, day)), None)
+
+
+def _dated_above(
+    day: dt.date,
+    word_ids: Sequence[str],
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    *,
+    anchor: dt.date,
+) -> tuple[str, ...] | None:
+    """The words printing `day` on the nearest dated line at or above the fact, when that line prints no other date:
+    nothing dated stands between the two."""
+    last = max((lines[w] for w in word_ids if w in lines), default=None)
+    if last is None:
+        return None
+    found = _dates_but_births(ordered, struck, lines, pack, anchor)
+    above = [(lines[d.word_ids[-1]], d) for d in found if lines.get(d.word_ids[-1], last + 1) <= last]
+    if not above:
+        return None
+    nearest = max(line for line, _ in above)
+    there = [d for line, d in above if line == nearest]
+    return there[0].word_ids if all(_prints(d, day) for d in there) else None

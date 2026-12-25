@@ -39390,7 +39390,7 @@
     },
     "/v1/cases/{case_id}/repair-fact-dates": {
       "post": {
-        "description": "Fills missing fact dates from printed words on each page, without guessing from free text.",
+        "description": "Reads dates again from the printed words on each page, without guessing from free text: fills missing dates,\nand marks to check (or takes back, when the page does not print it) the date of a suggestion nobody has checked.",
         "operationId": "repair_fact_dates_route_v1_cases__case_id__repair_fact_dates_post",
         "parameters": [
           {

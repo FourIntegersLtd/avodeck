@@ -315,7 +315,8 @@ DATE_BASIS_EXPERT = "expert_entered"
 # The check a fact stands on. After "Not right" is undone (0240) that is the check from before it, not the undo.
 _LATEST_CHECK = """from app.fact_verifications v where v.fact_id = f.id and v.action not in ('reset', 'undo')
         and (f.status = 'rejected' or v.action <> 'not_right') order by v.seq desc limit 1"""
-_FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status, f.version,
+_FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status,
+    f.version,
     array(select u.word_id from (select w.word_id, min(w.i) as i, bool_or(w.figure) as figure from (
             select t.word_id, t.i,
                 case when cardinality(f.word_ids) = cardinality(regexp_split_to_array(f.value, '\\s+')) then

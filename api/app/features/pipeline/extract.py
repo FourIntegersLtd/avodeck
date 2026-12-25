@@ -508,10 +508,11 @@ def entry_date(
     lines: Mapping[str, int] | None = None,
     page_size: int | None = None,
     anchor: dt.date | None = None,
+    received: dt.date | None = None,
 ) -> tuple[Any, str | None]:
-    """`_read_entry_date`, with a date before birth or after today marked to check (U-052)."""
+    """`_read_entry_date`, with a date before birth or after the records were received marked to check (U-052)."""
     when, basis = _read_entry_date(entry, ordered, struck, pack, dates_of_birth, lines, page_size, anchor)
-    return dates.checked(when, basis, dates_of_birth)
+    return dates.checked(when, basis, dates_of_birth, received or anchor)
 
 
 def _read_entry_date(
@@ -597,7 +598,7 @@ def repair_entry_date(
         blocked=[(e.first_n, e.last_n) for e in page_entries],
     )
     if above is not None:
-        return dates.checked(above, above_basis, births)
+        return dates.checked(above, above_basis, births, anchor)
     return when, basis
 
 

@@ -26,7 +26,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import dataclasses
 import hashlib
 import hmac
 import json
@@ -1102,6 +1101,7 @@ def _entries_of(
     pack: Any,
     dates_of_birth: Sequence[date] = (),
     lines: Mapping[str, int] | None = None,
+    received: date | None = None,
 ) -> tuple[list[repo.NewEntry], int]:
     """The page's entries that pass provenance (overlaps trimmed), an entry that holds two or more lines that
     start with different printed dates split into one entry per dated line, each dated from the dates printed
@@ -1113,7 +1113,9 @@ def _entries_of(
     entries = []
     for whole in sorted_entries.kept:
         for e in extract.split_at_dated_lines(whole, ordered, struck, lines, pack, dates_of_birth):
-            when, basis = extract.entry_date(e, ordered, struck, pack, dates_of_birth, lines, len(ordered))
+            when, basis = extract.entry_date(
+                e, ordered, struck, pack, dates_of_birth, lines, len(ordered), received=received
+            )
             entries.append(
                 repo.NewEntry(
                     kind=e.kind,
@@ -1282,7 +1284,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             evidence = extract.sort_evidence(output, ordered, struck, pack)
             lines = dates.line_numbers([(w.word_id, w.polygon) for w in stored])
             entries: list[Any] | None
-            entries, entries_rejected = _entries_of(output, ordered, struck, pack, who.dates_of_birth, lines)
+            entries, entries_rejected = _entries_of(output, ordered, struck, pack, who.dates_of_birth, lines, received)
             if stored and output is None:
                 entries = None  # no usable answer: not "no entries"; the page is left for a person
             if reason is None and stored and output is not None:
@@ -1307,7 +1309,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
                     again_result = extract.sort_facts(again, texts, struck)
-                    again_entries, again_rejected = _entries_of(again, ordered, struck, pack, who.dates_of_birth, lines)
+                    again_entries, again_rejected = _entries_of(
+                        again, ordered, struck, pack, who.dates_of_birth, lines, received
+                    )
                     first_count, again_count = _different_facts(kept), _different_facts(again_result.kept)
                     more_facts = again_count > first_count
                     wider = again_count >= first_count and coverage.entry_coverage(
@@ -1332,7 +1336,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     anchor=received,
                     dates_of_birth=who.dates_of_birth,
                 )
-                when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth)
+                when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
                 extra = dated.cite
                 facts.append(
                     repo.NewFact(
@@ -1951,6 +1955,7 @@ async def extract_entries(ctx: JobContext) -> None:
             return
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
+        received = await repo.received_day(conn, ctx.case_id)
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     task = extract.task_for(pack)
@@ -1968,7 +1973,9 @@ async def extract_entries(ctx: JobContext) -> None:
         answer = extract.pages_of(raw).get(1) if raw is not None else None
         output = dict(answer) if answer is not None else None
         lines = dates.line_numbers([(w.word_id, w.polygon) for w in loaded.stored])
-        entries, rejected = _entries_of(output, loaded.ordered, loaded.struck, pack, who.dates_of_birth, lines)
+        entries, rejected = _entries_of(
+            output, loaded.ordered, loaded.struck, pack, who.dates_of_birth, lines, received
+        )
         async with ctx.transaction() as conn:
             if loaded.stored and output is None:
                 await repo.leave_entries_for_person(conn, page_id)
@@ -1996,17 +2003,17 @@ async def repair_fact_dates(ctx: JobContext) -> None:
     into one entry per dated line. A birth date is never used as an entry's date. The date of birth is often recorded
     after the pages were read, so an entry or an unchecked fact dated before it (or after today) is read again
     with it known: a two-digit year may fit the other century, and what still cannot be right is `please_check`, never
-    shown as a plain date. A mark that a corrected date of birth makes needless comes off when the same date is read
-    again; when it is not, the date and its mark both stay: a marked date that became possible is never taken away."""
+    shown as a plain date. A printed date is never dropped, only marked, and a mark comes off only when the same date
+    is read again (facts: `date_repair.repaired`). A second run changes nothing."""
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
-        await repo.mark_impossible_facts(conn, ctx.case_id, min(who.dates_of_birth, default=None))
+        anchor = await repo.received_day(conn, ctx.case_id)
+        await repo.mark_impossible_facts(conn, ctx.case_id, min(who.dates_of_birth, default=None), anchor)
         rows = await repo.undated_facts(conn, ctx.case_id)
         entry_rows = await repo.undated_entries(conn, ctx.case_id)
-        anchor = await repo.received_day(conn, ctx.case_id)
     if not rows and not entry_rows:
         await ctx.progress(100, step="repair")
         return
@@ -2049,10 +2056,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         sort_again = False  # an entry was split, or its date is another one now
         async with ctx.transaction() as conn:
             for fact in facts:
-                marked = fact.event_date is not None and fact.date_basis == dates.PLEASE_CHECK
-                if marked and fact.event_date and dates.doubtful(fact.event_date, who.dates_of_birth):
-                    continue  # marked and still impossible
-                got = date_repair.date_a_fact(
+                got = date_repair.repaired(
                     fact.kind,
                     fact.fields,
                     fact.word_ids,
@@ -2060,47 +2064,22 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     struck,
                     lines,
                     pack,
+                    stored=fact.event_date,
+                    basis=fact.date_basis,
+                    has_words=fact.date_has_words,
+                    checked=fact.status in ("verified", "edited"),
                     anchor=anchor,
                     dates_of_birth=who.dates_of_birth,
-                    line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
                 )
-                if marked and got.when != fact.event_date:
-                    continue  # possible now, but not read again: the date stays, and so does its mark
-                if fact.event_date is not None and not marked and (
-                    got.when != fact.event_date or got.basis == dates.LINE_ABOVE
-                ):
-                    held = date_repair.still_printed(
-                        fact.kind,
-                        fact.fields,
-                        fact.event_date,
-                        fact.word_ids,
-                        ordered,
-                        struck,
-                        lines,
-                        pack,
-                        anchor=anchor,
-                        dates_of_birth=who.dates_of_birth,
-                    )
-                    if held is not None:
-                        got = held
-                    elif got.basis == dates.LINE_ABOVE:  # a guess for a fact with no date, never instead of one
-                        got = date_repair.Dated(basis=dates.PLEASE_CHECK)
-                if got.when == fact.event_date and (
-                    got.when is None or fact.date_has_words and not (marked and got.basis != dates.PLEASE_CHECK)
-                ):
-                    continue  # nothing found for an undated fact, or the date it has holds
+                if got is None:
+                    continue
                 cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
-                if marked and got.basis == dates.PRINTED and date_repair.borrowed(
-                    fact.kind, fact.fields, fact.word_ids, ordered, struck, lines, pack
-                ):
-                    got = dataclasses.replace(got, basis=dates.LINE_ABOVE)
-                _, basis = dates.checked(got.when, got.basis, who.dates_of_birth)
                 if await repo.set_fact_event_date(
                     conn,
                     ctx.case_id,
                     fact.fact_id,
                     got.when,
-                    basis or dates.PLEASE_CHECK,
+                    got.basis or dates.PLEASE_CHECK,
                     cited,
                     date_word_ids=got.date_word_ids,
                     was=fact.event_date,
@@ -2117,7 +2096,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 marked = row.date_basis == dates.PLEASE_CHECK
                 read_again = row.event_date is not None and (
-                    dates.doubtful(row.event_date, who.dates_of_birth) != marked
+                    dates.doubtful(row.event_date, who.dates_of_birth, anchor) != marked
                 )  # not marked and impossible, or marked and possible (the date of birth was put right since)
                 if row.event_date is not None and not birth_dated and not read_again:
                     # a dated entry is changed only when its date is a birth date or cannot be one in the records
@@ -2154,8 +2133,14 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     continue
                 if read_again and marked and not birth_dated and row.event_date not in [when for when, _ in dated]:
                     continue  # possible now, but not read again: the date stays, and so does its mark
-                if read_again and dated[0] == (None, None):
-                    dated[0] = (None, dates.PLEASE_CHECK)  # the date taken back leaves its mark
+                if (
+                    read_again
+                    and not marked
+                    and not birth_dated
+                    and row.event_date not in [when for when, _ in dated]
+                    and (dated[0][0] is None or dated[0][1] == dates.PLEASE_CHECK)
+                ):
+                    dated[0] = (row.event_date, dates.PLEASE_CHECK)  # no better date: kept, and marked to check
                 await repo.replace_entry(
                     conn,
                     row.entry_id,

@@ -2328,12 +2328,13 @@ class UndatedFact:
 
 async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedFact]:
     """The case's facts the repair job looks at: every one without a date, and every suggestion nobody has checked
-    whose date is marked (the mark may be needless now), and every suggestion nobody has checked whose date was read
-    from print, since the job takes back a date that is not printed where the fact is or whose century no longer fits."""
+    whose date was read from print (it may not be printed where the fact is, or its century may not fit) or is marked
+    (the mark may be needless now)."""
     cur = await conn.execute(
-        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis from app.facts"
-        " where case_id = %s and (event_date is null and status <> 'rejected'"
-        " or status = 'suggested' and date_basis in ('printed', 'printed_century', 'please_check')) order by page_id, id",
+        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis"
+        " from app.facts where case_id = %s and (event_date is null and status <> 'rejected'"
+        " or status = 'suggested' and date_basis in ('printed', 'printed_century', 'please_check'))"
+        " order by page_id, id",
         (case_id,),
     )
     return [
@@ -2415,8 +2416,11 @@ async def set_entry_event_date(conn: AsyncConnection, entry_id: uuid.UUID, when:
     return (await cur.fetchone()) is not None
 
 
-async def mark_impossible_facts(conn: AsyncConnection, case_id: uuid.UUID, born: dt.date | None) -> int:
-    """Marks every unchecked suggestion dated before the birth or after today `please_check`, and returns how many; one
+async def mark_impossible_facts(
+    conn: AsyncConnection, case_id: uuid.UUID, born: dt.date | None, received: dt.date
+) -> int:
+    """Marks every unchecked suggestion dated before the birth or after the day the records were `received`
+    `please_check`, and returns how many; one
     whose century the software chose (`printed_century`) is left to the job. The date is kept, so it can be listed:
     nothing here ever takes one away (the job reads each fact again first and changes its date only through
     `set_fact_event_date`)."""
@@ -2424,7 +2428,7 @@ async def mark_impossible_facts(conn: AsyncConnection, case_id: uuid.UUID, born:
         "update app.facts set date_basis = 'please_check'"
         " where case_id = %s and status = 'suggested' and date_basis in ('printed', 'line_above')"
         " and (event_date < %s::date or event_date > %s)",
-        (case_id, born, dt.date.today()),
+        (case_id, born, received),
     )
     return cur.rowcount
 
