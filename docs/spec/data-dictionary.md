@@ -535,7 +535,8 @@ A joint expert is one with two or more current instructing parties; no separate 
 | page_id | The page it was found on |
 | kind | What sort of thing it is (consultation, result, prescription…) from the pack |
 | fields | The details (e.g. test name, units) |
-| value | The key value (e.g. "9 ug/L") |
+| value | The key value (e.g. "9 ug/L"), as plain text only on rows stored before it was sealed (0241); empty once sealed. A later migration drops the column |
+| value_sealed | The same value sealed with the case key, like page text (purpose `facts/{fact_id}/value`); it can hold names. New rows are written here; the `seal_fact_values` job moves older ones without changing anything else about the fact (no new version, no line in the check log). A row never holds both (0241) |
 | word_ids[] | The exact words on the page it came from, the proof |
 | bbox | The box drawn around it on the page |
 | event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear and none was set (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
@@ -552,7 +553,8 @@ A joint expert is one with two or more current instructing parties; no separate 
 | person_id | Who checked it; empty only for `remapped` rows, which the reading job writes (0207) |
 | seq | Its place in the case's list of checks |
 | action | Correct, not right, changed, moved to a clearer copy, `undo`: the check, or the "not right", was taken back (decision 0042, 0237, 0240), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
-| old_value / new_value / reason | What it was, what it became, and why |
+| old_value / new_value / reason | What it was, what it became, and why. The two values are plain only when the fact stored them plain; earlier rows are never rewritten |
+| old_value_sealed / new_value_sealed | What it was and what it became, when the fact stored them sealed: copies of `facts.value_sealed`, opened the same way. Part of the row's hash (0241) |
 | (shown to the client) | A fact read by the client carries `verified_by` and `verified_at`: the person and time of its latest check, taken from this log; empty while the fact is only suggested |
 | old_fields / new_fields | The details before and after a change |
 | old_word_ids / new_word_ids | The words it pointed to before and after a change |

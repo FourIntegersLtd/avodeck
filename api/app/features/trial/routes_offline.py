@@ -143,7 +143,7 @@ async def content(conn: Any, request: Request, crypto: Any, pack: Any, case_id: 
     assert served is not None  # require_served refused otherwise
     refs = await repo.page_refs(conn, case_id)
     reads = getattr(request.app.state, "page_reads", None) or current().reads
-    facts = await citable_facts(conn, case_id, reads)
+    facts = await citable_facts(conn, case_id, reads, crypto)
     numbers = await repo.page_numbers(conn, list({f.page_id for f in facts}))
     sources = await repo.page_sources(conn, list({f.page_id for f in facts}))
     case = await repo.one(conn, "select label from app.cases where id = %s", (case_id,))

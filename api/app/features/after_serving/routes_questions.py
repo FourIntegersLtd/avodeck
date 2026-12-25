@@ -346,7 +346,7 @@ async def change_question(
         if not set(body.paragraph_ids) <= known:
             raise invalid("paragraph_ids")
     if body.citation_refs is not None:
-        await check_citations(conn, case_id, reads, body.citation_refs)
+        await check_citations(conn, case_id, reads, body.citation_refs, crypto)
     sets: list[str] = []
     params: list[Any] = []
     if body.classification is not None:
@@ -506,7 +506,7 @@ async def sign_answers(
     if not rows or any(r["answer_text"] is None for r in rows):
         raise conflict("answers_missing", "Answer every question before signing.")
     served = await require_served(conn, case_id)
-    if not await signing.citations_stand(conn, case_id, reads, [r["citation_refs"] for r in rows]):
+    if not await signing.citations_stand(conn, case_id, reads, [r["citation_refs"] for r in rows], crypto):
         raise conflict("citation_problems", "A cited fact has changed since you wrote the answer.")
     lang = pack.language
     name, served_on = await served_details(conn, case_id, served)

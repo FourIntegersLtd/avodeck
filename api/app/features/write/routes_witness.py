@@ -19,6 +19,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict
 
 from app.core import audit
+from app.core.contracts.fact_values import open_rows, value_columns
 from app.core.crypto import CaseCrypto
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
@@ -114,11 +115,13 @@ async def _claims(
         )
         rows = await cur.fetchall()
         await cur.execute(
-            "select f.id, f.page_id, pg.bundle_page_no as page_no, f.kind, f.value, f.event_date from app.facts f"
-            " join app.pages pg on pg.id = f.page_id where f.id = any(%s)",
+            f"select f.id, f.page_id, pg.bundle_page_no as page_no, f.kind, {await value_columns(conn)}, f.event_date"  # noqa: S608
+            " from app.facts f join app.pages pg on pg.id = f.page_id where f.id = any(%s)",
             ([f for r in rows for f in r["fact_ids"]],),
         )
-        facts = {r["id"]: PointFact(**r) for r in await cur.fetchall()}
+        found = await cur.fetchall()
+        await open_rows(conn, crypto, case_id, found)
+        facts = {r["id"]: PointFact(**r) for r in found}
     out = []
     for r in rows:
         sealed = bytes(r["text_verbatim"])

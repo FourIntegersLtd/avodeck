@@ -17,6 +17,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.fact_flags import RECHECK
+from app.core.contracts.fact_values import CryptoSource, open_rows
 from app.core.contracts.reading import PageReadLog
 from app.core.contracts.set_aside import not_set_aside_sql
 
@@ -49,8 +50,11 @@ class Fact(BaseModel):
     cites_correction: bool = False  # cites words the expert read differently from the computer (decision 0018)
 
 
-async def citable_facts(conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None) -> list[Fact]:
-    """The facts a report may cite. Without a read log nothing is citable (fail closed)."""
+async def citable_facts(
+    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, crypto: CryptoSource = None
+) -> list[Fact]:
+    """The facts a report may cite. Without a read log nothing is citable (fail closed). `crypto` opens the sealed
+    values: without it a sealed value is refused, never returned empty."""
     if reads is None:
         return []
     cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
@@ -71,4 +75,6 @@ async def citable_facts(conn: AsyncConnection, case_id: uuid.UUID, reads: PageRe
             " order by f.created_at, f.id",
             (case_id, sorted(CITABLE_STATUSES), list(read), RECHECK),
         )
-        return [Fact(**r) for r in await rows.fetchall()]
+        found = await rows.fetchall()
+    await open_rows(conn, crypto, case_id, found)
+    return [Fact(**r) for r in found]

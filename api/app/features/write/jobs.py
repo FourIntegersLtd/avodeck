@@ -90,7 +90,7 @@ async def _sort(
     question: str,
 ) -> None:
     linked = await services.links.linked(
-        conn, ctx.case_id, question_id, await citable_facts(conn, ctx.case_id, services.reads)
+        conn, ctx.case_id, question_id, await citable_facts(conn, ctx.case_id, services.reads, services.case_crypto)
     )
     cur = await conn.execute("select fact_id from app.points where question_id = %s", (question_id,))
     used = {r[0] for r in await cur.fetchall()}
@@ -155,7 +155,7 @@ async def _relevant(
     cur = await conn.execute("select fact_id from app.relevant_facts where question_id = %s", (question_id,))
     asked = {r[0] for r in await cur.fetchall()}
     linked = await services.links.linked(
-        conn, ctx.case_id, question_id, await citable_facts(conn, ctx.case_id, services.reads)
+        conn, ctx.case_id, question_id, await citable_facts(conn, ctx.case_id, services.reads, services.case_crypto)
     )
     spare = (f for f in linked if str(f.id) not in cited and f.id not in asked)
     refs = {f"f{i}": f for i, f in enumerate(spare, 1)}
@@ -254,7 +254,10 @@ async def _compare(
         for ref, text in await services.statement_words().words(conn, ctx.case_id, document_id)
         if ref.split("/", 1)[0] in pages
     ]
-    refs = {f"f{i}": f for i, f in enumerate(await citable_facts(conn, ctx.case_id, services.reads), 1)}
+    refs = {
+        f"f{i}": f
+        for i, f in enumerate(await citable_facts(conn, ctx.case_id, services.reads, services.case_crypto), 1)
+    }
     if not words or not refs:
         await _finish(conn, comparison_id, "done", 0)
         return

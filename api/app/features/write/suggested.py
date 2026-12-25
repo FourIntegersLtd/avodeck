@@ -17,9 +17,11 @@ from pydantic import BaseModel
 
 from app.core import flags
 from app.core.contracts.fact_flags import RECHECK
+from app.core.contracts.fact_values import open_value, sealing_ready, value_columns
 from app.core.contracts.reading import PageReadLog, page_read_log
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.http import DbConn
+from app.features.write.common import _crypto
 
 FLAG = "verify_at_cite"
 # A page-ordered list the screen shows in a folded section; no bundle has more suggestions than this to cite from.
@@ -54,27 +56,33 @@ async def suggested_facts(request: Request, conn: DbConn, case_id: uuid.UUID) ->
     read = await reads.read_page_ids(conn, case_id, named)  # reads that count for citing: the named expert's
     if not read:
         return []
+    has_value = "f.value is not null"
+    if await sealing_ready(conn):
+        has_value = "(f.value is not null or f.value_sealed is not null)"
     cur = await conn.execute(
-        "select f.id, f.page_id, p.bundle_page_no, f.kind, f.value, f.event_date, f.word_ids, f.version"
-        " from app.facts f join app.pages p on p.id = f.page_id"
-        " where f.case_id = %s and f.status = 'suggested' and f.value is not null and f.page_id = any(%s) and "
+        f"select f.id, f.page_id, p.bundle_page_no, f.kind, {await value_columns(conn)}, f.event_date, f.word_ids,"  # noqa: S608
+        " f.version from app.facts f join app.pages p on p.id = f.page_id"
+        " where f.case_id = %s and f.status = 'suggested' and "
+        + has_value
+        + " and f.page_id = any(%s) and "
         + not_set_aside_sql("p")
         + " and not exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %s)"
         " order by p.bundle_page_no, f.created_at, f.id limit %s",
         (case_id, list(read), RECHECK, MOST_OFFERED),
     )
+    rows = await cur.fetchall()
     offered = [
         SuggestedFact(
             fact_id=r[0],
             page_id=r[1],
             page_no=r[2],
             kind=r[3],
-            value=r[4],
-            event_date=r[5],
-            word_ids=r[6],
-            fact_version=r[7],
+            value=str(await open_value(conn, lambda: _crypto(request), case_id, r[0], r[4], r[5])),
+            event_date=r[6],
+            word_ids=r[7],
+            fact_version=r[8],
         )
-        for r in await cur.fetchall()
+        for r in rows
     ]
     if person == named:
         return offered

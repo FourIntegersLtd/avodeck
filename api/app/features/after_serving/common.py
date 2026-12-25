@@ -227,11 +227,13 @@ async def pages_words(
 # --- citations ------------------------------------------------------------------------------------------
 
 
-async def check_citations(conn: Any, case_id: uuid.UUID, reads: PageReadLog | None, refs: Sequence[Citation]) -> None:
+async def check_citations(
+    conn: Any, case_id: uuid.UUID, reads: PageReadLog | None, refs: Sequence[Citation], crypto: CaseCrypto
+) -> None:
     """Every citation names a citable fact on its own page, quoting words of its value (rule 2)."""
     if not refs:
         return
-    facts = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    facts = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     for ref in refs:
         fact = facts.get(ref.fact_id)
         if fact is None or fact.page_id != ref.page_id or not quote_within(ref.quote_verbatim, fact.value):

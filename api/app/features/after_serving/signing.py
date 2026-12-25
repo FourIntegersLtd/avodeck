@@ -48,13 +48,13 @@ def snapshot_purpose(kind: str) -> str:
 
 
 async def citations_stand(
-    conn: Any, case_id: uuid.UUID, reads: PageReadLog | None, saved: Iterable[Sequence[Any]]
+    conn: Any, case_id: uuid.UUID, reads: PageReadLog | None, saved: Iterable[Sequence[Any]], crypto: CaseCrypto
 ) -> bool:
     """Whether every citation in `saved` (lists of citation JSON) still stands."""
     refs = [Citation.model_validate(c) for group in saved for c in group]
     if not refs:
         return True
-    citable = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    citable = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     if any(differs(c, citable.get(c.fact_id)) for c in refs):
         return False
     unusable = await fetch_all(conn, _UNUSABLE, (sorted({c.page_id for c in refs}), case_id))

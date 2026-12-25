@@ -189,7 +189,7 @@ async def sign_report(
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
     await _findings_decided(conn, case_id)
-    if await citation_problems(conn, case_id, reads) or await standing_problems(conn, case_id, crypto, reads):
+    if await citation_problems(conn, case_id, reads, crypto) or await standing_problems(conn, case_id, crypto, reads):
         raise conflict("citation_problems", "A cited fact has changed since the final check.")
     cur = await conn.execute(
         "select acknowledged_declaration_version from app.report_settings where case_id = %s", (case_id,)

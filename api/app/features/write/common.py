@@ -157,7 +157,8 @@ async def require_question(conn: DbConn, case_id: uuid.UUID, question_id: uuid.U
 
 async def citable(request: Request, conn: DbConn, case_id: uuid.UUID) -> list[Fact]:
     """The facts an opinion may cite: slice B's read log decides which pages count (fail closed)."""
-    return await citable_facts(conn, case_id, getattr(request.app.state, "page_reads", None))
+    reads = getattr(request.app.state, "page_reads", None)
+    return await citable_facts(conn, case_id, reads, lambda: _crypto(request))
 
 
 async def hold_facts(conn: DbConn, case_id: uuid.UUID, fact_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:

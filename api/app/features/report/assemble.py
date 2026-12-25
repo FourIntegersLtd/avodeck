@@ -448,7 +448,7 @@ async def assemble(
 ) -> Assembly:
     language = pack.language
     page_nos = usable_pages(await page_states(conn, case_id))  # a citation to any other page is `[?]` (PV-14)
-    citable = await citable_facts(conn, case_id, reads)
+    citable = await citable_facts(conn, case_id, reads, crypto)
     writing = await _writing(conn, case_id, crypto)
     texts = writing.texts
     found = writing.opinions if OPINION in section_keys(pack) else []

@@ -99,7 +99,7 @@ async def pack_document(
         elif section == "chronology":
             doc.section("chronology")
             doc.heading(word(lang, "chronology"))
-            facts = await citable_facts(conn, case_id, services.reads)
+            facts = await citable_facts(conn, case_id, services.reads, services.case_crypto)
             numbers = await repo.page_numbers(conn, list({f.page_id for f in facts}))
             facts = sorted(facts, key=lambda f: (f.event_date or date.max, numbers.get(f.page_id, 0)))
             if not facts:

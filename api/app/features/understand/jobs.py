@@ -34,6 +34,7 @@ from app.core.ai import pii
 from app.core.ai.embed import embed_batches
 from app.core.contracts import document_words, questions
 from app.core.contracts.case_identity import Identity, identity_for
+from app.core.contracts.fact_values import open_value, value_columns
 from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.features.understand import ai_tasks, arrival, guidelines, links
@@ -87,12 +88,26 @@ async def cited_words(
 
 async def _checked_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[CheckFact]:
     cur = await conn.execute(
-        "select f.id, f.page_id, f.kind, f.fields, f.value, f.event_date, (f.available_at at time zone 'UTC')::date,"
+        f"select f.id, f.page_id, f.kind, f.fields, {await value_columns(conn)}, f.event_date,"  # noqa: S608
+        " (f.available_at at time zone 'UTC')::date,"
         " f.status, exists (select 1 from app.fact_question_links l where l.fact_id = f.id and l.status = 'confirmed')"
         " from app.facts f where f.case_id = %s and f.status = any (%s) order by f.event_date nulls last, f.id",
         (case_id, list(CHECKED)),
     )
-    return [CheckFact(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[8]), r[7]) for r in await cur.fetchall()]
+    return [
+        CheckFact(
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            await open_value(conn, lambda: current().words(), case_id, r[0], r[4], r[5]),
+            r[6],
+            r[7],
+            bool(r[9]),
+            r[8],
+        )
+        for r in await cur.fetchall()
+    ]
 
 
 async def _expert_settings(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, dict[str, Any]]:

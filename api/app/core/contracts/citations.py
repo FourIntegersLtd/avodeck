@@ -19,6 +19,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.ai.provenance import atoms, contains_whole, has_hidden_characters
+from app.core.contracts.fact_values import CryptoSource
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.reading import PageReadLog
 
@@ -73,11 +74,11 @@ def differs(citation: Citation, fact: Fact | None) -> bool:
 
 
 async def citation_problems(
-    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None
+    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, crypto: CryptoSource = None
 ) -> list[CitationProblem]:
     """Every saved citation that is `missing`, `not_citable` or `changed_since_cited`, in question order
     then citation order. Empty means every citation still stands. Without a read log nothing is citable."""
-    citable = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    citable = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     cur = await conn.execute(
         "select o.question_id, o.id, o.citation_refs from app.opinions o"
         " join app.questions q on q.id = o.question_id where o.case_id = %s order by q.number, q.id",

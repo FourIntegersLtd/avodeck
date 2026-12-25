@@ -14,8 +14,10 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
 from app.core.contracts import fact_dates, record_entries
+from app.core.contracts.fact_values import open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
 from app.core.contracts.pipeline import PROCESS_BUNDLE
+from app.core.crypto import CaseCrypto, key_provider_from_env
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
 
@@ -271,14 +273,16 @@ async def straightened_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     return int(row[0])
 
 
-async def checked_facts(conn: AsyncConnection, page_id: uuid.UUID) -> list[tuple[uuid.UUID, list[str], str | None]]:
-    """(fact, cited words, value) for the page's checked facts."""
+async def checked_facts(
+    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, crypto: CaseCrypto
+) -> list[tuple[uuid.UUID, list[str], str | None]]:
+    """(fact, cited words, value) for the page's checked facts, the value opened."""
     cur = await conn.execute(
-        "select id, word_ids, value from app.facts where page_id = %s and status in ('verified', 'edited')"
-        " order by created_at",
+        f"select f.id, f.word_ids, {await value_columns(conn)} from app.facts f"  # noqa: S608 (fixed fragment)
+        " where f.page_id = %s and f.status in ('verified', 'edited') order by f.created_at",
         (page_id,),
     )
-    return [(r[0], list(r[1]), r[2]) for r in await cur.fetchall()]
+    return [(r[0], list(r[1]), await open_value(conn, crypto, case_id, r[0], r[2], r[3])) for r in await cur.fetchall()]
 
 
 async def settle_facts(
@@ -917,18 +921,31 @@ async def store_extraction(
     entries: list[NewEntry] | None = None,
     entries_rejected: int = 0,
     refusal_codes: list[str] | None = None,
+    crypto: CaseCrypto | None = None,
 ) -> None:
+    """The page's facts and reading. Each value is sealed with the case key (`crypto`; the cell's own if none is
+    given), after the provenance check the caller has run on the plain words."""
+    unique = _each_once(facts)
+    ids = [uuid.uuid4() for _ in unique]
+    column = "value"
+    values: list[str | bytes] = [f.value for f in unique]
+    if unique and await sealing_ready(conn):
+        crypto = crypto or CaseCrypto(key_provider_from_env())
+        column = "value_sealed"
+        values = [await seal_value(conn, crypto, case_id, i, f.value) for i, f in zip(ids, unique, strict=True)]
     async with conn.cursor() as cur:
         await cur.executemany(
-            "insert into app.facts (case_id, page_id, kind, fields, value, word_ids, bbox, event_date, date_basis,"
-            " model_task, model_id, prompt_version) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            f"insert into app.facts (id, case_id, page_id, kind, fields, {column}, word_ids, bbox, event_date,"  # noqa: S608
+            " date_basis, model_task, model_id, prompt_version)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
+                    fact_id,
                     case_id,
                     page_id,
                     f.kind,
                     Jsonb(f.fields),
-                    f.value,
+                    value,
                     f.word_ids,
                     Jsonb(f.bbox),
                     f.event_date,
@@ -937,7 +954,7 @@ async def store_extraction(
                     model_id,
                     prompt_version,
                 )
-                for f in _each_once(facts)
+                for fact_id, f, value in zip(ids, unique, values, strict=True)
             ],
         )
     if source_type is not None:
