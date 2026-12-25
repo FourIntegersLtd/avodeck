@@ -204,6 +204,63 @@ describe.each([
     expect(screen.getAllByTestId("clip-mark")).toHaveLength(1);
   });
 
+  test("a clips list that failed to come back up to date is asked for again on the next page", async () => {
+    const api = mockReader(pack, { alreadyRead: true, clips: [clip(1, 119)] });
+    const { user, turnTo } = await open(118);
+    await openTab(user, "My clips");
+    await user.click(await screen.findByRole("button", { name: "Rename or remove Blood test" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    let refused = 0;
+    server.use(
+      http.get(`${CASE_PATH}/clips`, () => {
+        refused += 1;
+        return refused <= 2 ? apiError(503, "unavailable") : json({ clips: [] });
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove clip" }));
+    await waitFor(() => expect(api.clipRemoves).toHaveLength(1));
+    await waitFor(() => expect(refused).toBe(2), { timeout: 3000 }); // the request, and the one more try
+    await turnTo(119);
+    expect(times("GET /clips")).toBe(1);
+    expect(screen.queryByTestId("clip-mark")).not.toBeInTheDocument();
+  });
+
+  test("the count of pages we couldn't read stays when asking again fails, and is asked for again on the next page", async () => {
+    mockReader(pack, { alreadyRead: true });
+    const { turnTo } = await open(118);
+    expect(hardLink(3)).toBeInTheDocument();
+    let failing = true;
+    let refused = 0;
+    server.use(
+      http.get(`${CASE_PATH}/pages/unreadable`, () => {
+        if (failing) refused += 1;
+        return failing ? apiError(503, "unavailable") : json({ pages: [queuePage(612)], done: 0, total: 1, hard_pages: [] });
+      }),
+    );
+    fireEvent.focus(window);
+    await waitFor(() => expect(refused).toBeGreaterThan(0));
+    await settled();
+    expect(hardLink(3)).toBeInTheDocument();
+    await waitFor(() => expect(refused).toBe(2), { timeout: 3000 });
+    await settled();
+    expect(hardLink(3)).toBeInTheDocument();
+    failing = false;
+    await turnTo(119);
+    expect(hardLink(1)).toBeInTheDocument();
+  });
+
+  test("flags that fail to come back up to date keep their last answer: no finding opens by itself", async () => {
+    mockReader(pack, { alreadyRead: true, flags: { verify_at_cite: true } });
+    const { turnTo } = await open(118);
+    const real = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => real() + 60_000); // past the time the flags are kept for
+    server.use(http.get("/v1/feature-flags", () => apiError(503, "unavailable")));
+    await turnTo(119);
+    expect(times("GET /v1/feature-flags")).toBeGreaterThan(0);
+    expect(await screen.findByRole("list", { name: "What we found on this page" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Correct" })).not.toBeInTheDocument();
+  });
+
   test("another case never shows this case's clips or count, even while its own are on their way", async () => {
     mockReader(pack, { alreadyRead: true, clips: [clip(1, 118)] });
     const { router } = await open(118);
