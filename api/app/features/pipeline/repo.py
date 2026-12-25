@@ -27,12 +27,14 @@ NOT_SET_ASIDE = (
     " and (p.duplicate_of_page_id is null or coalesce(a.duplicate_status, '') <> 'confirmed'))"
 )
 
-# A copy the bundle and copies screens show as "set aside", suggested or confirmed (`summary_counts`), whose original is
-# still in the records. Those screens never also list it as missed (WRONG-008): the page it copies carries what it
-# says, and is listed itself when it was not read. A copy of a page taken out ("not this patient") may be the only one
-# left, so it is listed. Needs `p` and `a`.
+# A copy the bundle and copies screens show as "set aside" (`summary_counts`), whose original is still in the records:
+# confirmed by the expert, or suggested by the software, which matched the words. Those screens never also list it as
+# missed (WRONG-008): the page it copies carries what it says, and is listed itself when it was not read. A copy only a
+# person suggested stays listed until the expert decides, since no words were compared. So does a copy of a page taken
+# out ("not this patient"), which may be the only one left. Needs `p` and `a`.
 SHOWN_AS_COPY = (
-    "(p.duplicate_of_page_id is not null and coalesce(a.duplicate_status, '') in ('suggested', 'confirmed')"
+    "(p.duplicate_of_page_id is not null"
+    " and (a.duplicate_status = 'confirmed' or a.duplicate_status = 'suggested' and a.duplicate_by is null)"
     " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
 )
 _UNREAD = (

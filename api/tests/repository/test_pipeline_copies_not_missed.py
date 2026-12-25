@@ -58,6 +58,37 @@ async def test_a_copy_shown_as_set_aside_is_not_listed_as_missed(
         assert await repo.unread_page_numbers(conn, case_id) == [1, 2, 3]
 
 
+async def test_a_copy_only_a_person_suggested_stays_listed_until_the_expert_confirms_it(
+    seed: Seed, admin: psycopg.Connection, admin_dsn: str
+) -> None:
+    """An assistant's suggestion compares no words: a wrong one must not take a page off "Read these yourself"."""
+    expert, assistant = seed.person(), seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, status="active")
+    document = seed.document(case_id)
+    pages = {n: seed.page(case_id, document, n) for n in (1, 2, 3)}
+    for n, read in ((2, True), (3, False)):
+        admin.execute(
+            "update app.pages set text_source = 'ocr', duplicate_of_page_id = %s where id = %s", (pages[1], pages[n])
+        )
+        admin.execute(
+            "insert into app.page_analysis"
+            " (page_id, bundle_id, duplicate_status, duplicate_by, duplicate_at, extracted_at)"
+            " values (%s, (select bundle_id from app.cases where id = %s), 'suggested', %s, now(),"
+            " case when %s then now() end)",
+            (pages[n], case_id, assistant, read),
+        )
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        assert await repo.no_fact_pages(conn, case_id) == ([], [2])
+        assert await repo.unread_page_numbers(conn, case_id) == [3]
+        assert await repo.unread_copy_count(conn, case_id) == 0
+        await conn.execute(
+            "update app.page_analysis set duplicate_status = 'confirmed' where page_id = any(%s)",
+            ([pages[2], pages[3]],),
+        )
+        assert await repo.no_fact_pages(conn, case_id) == ([], [])
+        assert await repo.unread_page_numbers(conn, case_id) == []
+
+
 async def test_a_copy_of_a_page_taken_out_of_the_records_is_listed(
     seed: Seed, admin: psycopg.Connection, admin_dsn: str
 ) -> None:
