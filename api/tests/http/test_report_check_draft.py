@@ -394,7 +394,7 @@ async def test_a_check_that_could_not_read_a_rewritten_opinion_checks_a_draft_th
 async def test_a_draft_already_read_stays_as_it_is_when_a_later_check_of_it_cannot_run(
     case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Its words were read, so what it says stays true: a later answer changes nothing printed."""
+    """Its words were read, so what it says stays true: no later answer, or lack of one, changes anything printed."""
     with_wording_check(reads, storage)
     assert (await case.check())["passed"] is True
     before = case.versions()
@@ -402,6 +402,12 @@ async def test_a_draft_already_read_stays_as_it_is_when_a_later_check_of_it_cann
     found = await case.check()
     assert found["passed"] is True and found["new_draft_no"] is None and case.versions() == before
     assert await methodology_says(case)
+    third = await case.check()
+    assert third["new_draft_no"] is None and case.versions() == before and await methodology_says(case)
+    monkeypatch.undo()
+    with_wording_check(reads, storage)
+    fourth = await case.check()
+    assert fourth["new_draft_no"] is None and case.versions() == before and await methodology_says(case)
 
 
 async def test_a_check_that_runs_on_a_draft_saying_nothing_of_it_checks_one_that_does(
@@ -429,6 +435,79 @@ async def test_the_first_check_of_a_case_that_cannot_run_the_wording_check_still
     assert found["passed"] is True and found["new_draft_no"] == 2 and case.versions() == [1, 2]
     assert not await methodology_says(case)
     assert (await case.check())["new_draft_no"] is None
+
+
+OPINION_ONLY = (
+    "The software checked the wording of my opinion while I wrote it and pointed out phrases to look at again."
+)
+
+
+def used_on_the_opinion_screen(c: Case) -> None:
+    c.admin.execute(
+        "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens, output_tokens,"
+        " outcome) values (%s, 'T-15a', 'zz.model', 'eu-west-2', 'zz', 1, 1, 'ok')",
+        (c.world.case,),
+    )
+
+
+async def methodology_lines(c: Case) -> list[str]:
+    client = await c.client_for(c.world.expert)
+    found = await client.get(c.world.url("report/paragraphs"), params={"section": "methodology"})
+    assert found.status_code == 200, found.text
+    return [p["text"] for p in found.json()["paragraphs"]]
+
+
+async def test_the_report_says_the_wording_check_on_the_opinion_screen_was_used_when_its_own_could_not_run(
+    case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report never says less than the panel of what was used on the case."""
+    used_on_the_opinion_screen(case)
+    with_wording_check(reads, storage)
+    monkeypatch.setattr(report_jobs, "tone_warnings", paused)
+    assert (await case.check())["passed"] is True
+    lines = await methodology_lines(case)
+    assert OPINION_ONLY in lines and SAID not in lines
+    assert (await case.check())["new_draft_no"] is None
+    monkeypatch.undo()
+    with_wording_check(reads, storage)
+    assert (await case.check())["passed"] is True
+    lines = await methodology_lines(case)
+    assert SAID in lines and OPINION_ONLY not in lines, "the check of the report's own words says both"
+
+
+def only_words_left(c: Case) -> None:
+    """No section of the expert's own, so what the opinion screen holds is all they have written."""
+    c.admin.execute("delete from app.report_section_texts where case_id = %s", (c.world.case,))
+
+
+async def test_an_opinion_on_a_question_taken_out_is_not_words_the_wording_check_would_read(
+    case: Case, reads: Reads, storage: CaseFileStorage
+) -> None:
+    with_wording_check(reads, storage)
+    only_words_left(case)
+    with case.admin.transaction():
+        case.admin.execute("set local session_replication_role = replica")
+        case.admin.execute("update app.questions set status = 'suggested' where id = %s", (case.world.question,))
+    await case.check()
+    made = case.versions()
+    assert len(made) == 1 and (await case.check())["new_draft_no"] is None and case.versions() == made
+    assert not await methodology_says(case)
+
+
+async def test_a_picture_that_cannot_be_opened_is_not_words_the_wording_check_would_read(
+    case: Case, reads: Reads, storage: CaseFileStorage
+) -> None:
+    w = case.world
+    with_wording_check(reads, storage)
+    clip = await add_clip(case.admin, case.aconn, case.storage, w)
+    only_words_left(case)
+    await save_opinion(case.aconn, w.case, w.question, figure_line(1), [])
+    case.admin.execute("update app.opinions set clip_refs = %s where case_id = %s", (Jsonb([ref(clip)]), w.case))
+    await spoil(case.storage, case.aconn, w, clip, None)
+    await case.check()
+    made = case.versions()
+    assert len(made) == 1 and (await case.check())["new_draft_no"] is None and case.versions() == made
+    assert not await methodology_says(case)
 
 
 async def test_a_draft_made_as_the_page_is_reloaded_is_still_named_by_the_check_that_follows(
