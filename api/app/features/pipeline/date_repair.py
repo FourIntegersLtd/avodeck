@@ -45,7 +45,8 @@ def _hits(pointed: str, found: Sequence[dates.Printed], pack: MergedPack) -> lis
 def _opens_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:
     """Whether the date starting at `at` opens its line, bare or after one short word ("Date:", a weekday)."""
     line = lines.get(live[at][0])
-    return at < 2 or lines.get(live[at - 1][0]) != line or lines.get(live[at - 2][0]) != line
+    before = [text for word_id, text in live[max(0, at - 2) : at] if lines.get(word_id) == line]
+    return len(before) < 2 and not any(c.isdigit() for text in before for c in text)  # a second date opens nothing
 
 
 def _ends_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:

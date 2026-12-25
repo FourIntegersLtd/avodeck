@@ -62,7 +62,7 @@ async def test_a_figure_or_date_in_handwriting_is_unsure_however_sure_the_readin
     detail = fact("seen well", ids[0:2], [])
     dated_only = fact("seen well", ids[0:2], [])
     for fact_id, fields in (
-        (detail, '{"examination": "BP 189"}'),
+        (detail, '{"examination": "1 x 28"}'),
         (dated_only, '{"date": "12.5.86", "seen": "12 May 1986"}'),
     ):
         admin.execute("update app.facts set fields = %s where id = %s", (fields, fact_id))

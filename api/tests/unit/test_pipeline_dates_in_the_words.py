@@ -101,6 +101,12 @@ def test_dated_lines_of_one_heading_are_all_read(pack: MergedPack) -> None:
         assert date_of(pack, page, "Normal", printed).when == dt.date(2021, 2, day)
 
 
+def test_each_columns_date_in_a_heading_of_dates_is_read(pack: MergedPack) -> None:
+    page = ["12/03/2024 13/04/2024", "TSH 4.1 4.3"]
+    assert date_of(pack, page, "TSH 4.1", "12/03/2024").when == dt.date(2024, 3, 12)
+    assert date_of(pack, page, "TSH 4.1", "13/04/2024").when == dt.date(2024, 4, 13)
+
+
 def test_a_birth_date_never_dates_a_fact(pack: MergedPack) -> None:
     ordered, lines = laid_out(["DOB 14/03/1969", "TSH 4.1"])
     field = dates.date_field(pack, KIND)

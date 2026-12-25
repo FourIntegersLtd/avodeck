@@ -318,7 +318,7 @@ _FACT_COLUMNS = """f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_
                 case when cardinality(f.word_ids) = cardinality(regexp_split_to_array(f.value, '\\s+')) then
                 (regexp_split_to_array(f.value, '\\s+'))[t.i] else f.value end ~ '[0-9]' or exists (
                   select 1 from jsonb_each_text(f.fields) as x(name, said)  -- a figure in a detail, not a whole date
-                  where x.said ~ '[0-9]' and x.said !~ '^\\W*\\d+[-/. ][[:alnum:]]+[-/. ]\\d+\\W*$'
+                  where x.said ~ '[0-9]' and x.said !~ '^\\W*\\d+[-/. ]([0-9]{1,2}|[[:alpha:]]{3,})[-/. ]\\d+\\W*$'
                     and strpos(f.value, x.said) = 0) as figure
               from unnest(f.word_ids) with ordinality as t(word_id, i)
             union all select d.word_id, 10000 + d.i, true from unnest(f.date_word_ids) with ordinality as d(word_id, i)
