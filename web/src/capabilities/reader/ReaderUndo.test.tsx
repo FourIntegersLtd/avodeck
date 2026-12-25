@@ -61,6 +61,31 @@ test("a fact that something rests on says why it stays checked", async () => {
   expect(await screen.findByText("This is used in your points or report, so it stays checked.")).toBeVisible();
 });
 
+test("a fact marked not right that cannot be put back shows no Undo", async () => {
+  mockReader(launchPack, { alreadyRead: true, facts: [fact(1, { status: "rejected", can_undo_not_right: false }), fact(2)] });
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: /Dr P consultation/ }));
+  expect(within(await card()).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+});
+
+test("Undo that is refused says there is nothing to undo", async () => {
+  const api = mockReader(launchPack, { alreadyRead: true, facts: [checked()] });
+  api.verifyStatus = 409;
+  api.verifyCode = "nothing_to_undo";
+  const { user } = renderAt(PATH);
+  await user.click(within(await card()).getByRole("button", { name: "Undo" }));
+  expect(await screen.findByText("This can't be undone: there is no record of it being marked as not right.")).toBeVisible();
+});
+
+test("Correct on a fact marked not right in another tab says to press Undo first", async () => {
+  const api = mockReader(launchPack, { alreadyRead: true, facts: [fact(1)] });
+  api.verifyStatus = 409;
+  api.verifyCode = "undo_first";
+  const { user } = renderAt(PATH);
+  await user.click(within(await card()).getByRole("button", { name: "Correct" }));
+  expect(await screen.findByText("You marked this as not right. Press Undo first, then check it.")).toBeVisible();
+});
+
 test("marking a page as read and checking a fact tell the step bar to count again", async () => {
   mockReader(launchPack, { facts: [fact(1)] });
   const calls = progressCalls();

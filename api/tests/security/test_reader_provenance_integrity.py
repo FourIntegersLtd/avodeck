@@ -346,6 +346,24 @@ def test_a_fact_marked_not_right_does_not_become_a_suggestion_without_a_log_row(
     assert attempt(api_conn, move, log_row(db_world, fact_id, action="undo")) is None
 
 
+def test_an_earlier_undo_of_a_page_set_aside_does_not_check_a_fact_marked_not_right_since(
+    admin: psycopg.Connection, api_conn: psycopg.Connection, db_world: dict[str, Any]
+) -> None:
+    """Only the undo being made now may use the list it kept (`prior_facts`), not one from before."""
+    fact_id = _fact(admin, db_world, "rejected")
+    admin.execute(*log_row(db_world, fact_id, action="not_right"))
+    admin.execute(
+        "insert into app.page_quarantines (case_id, bundle_id, page_id, status, reason, closed_at, prior_facts)"
+        " select %s, p.bundle_id, p.id, 'undone', 'not_this_person', now() - interval '1 day',"
+        " jsonb_build_array(jsonb_build_object('id', %s::uuid, 'status', 'verified')) from app.pages p where p.id = %s",
+        (db_world["case"], fact_id, db_world["page"]),
+    )
+    admin.execute("update app.pages set quarantined = true where id = %s", (db_world["page"],))
+    as_expert(api_conn, db_world)
+    move = ("update app.facts set status = 'verified' where id = %s", (fact_id,))
+    assert attempt(api_conn, move, log_row(db_world, fact_id, action="correct")) == REFUSED
+
+
 def test_a_withdrawn_suggestion_is_not_put_back_by_the_running_app(
     admin: psycopg.Connection, api_conn: psycopg.Connection, db_world: dict[str, Any]
 ) -> None:
