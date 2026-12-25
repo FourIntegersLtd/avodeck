@@ -536,7 +536,9 @@ def check_result(
                 figures.append(n)
                 worded = False
             else:
-                worded = worded or w in own_name or is_word(line, n)
+                # A unit or flag that was read is no name, and neither is a word shaped like a unit before any figure.
+                noted = tuple(text([w])) in {*known_units, *known_flags} or (not figures and kind_of(w) is not None)
+                worded = worded or w in own_name or (is_word(line, n) and not noted)
         first, final = (figures[0], figures[-1]) if figures else (0, len(line))
         first_name = max((n for n in range(first) if is_word(line, n) or line[n] in own_name), default=0)
         unknown = any(
