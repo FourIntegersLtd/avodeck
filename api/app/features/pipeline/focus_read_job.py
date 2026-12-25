@@ -42,6 +42,7 @@ from app.core.contracts.focus import (
 from app.core.jobs import JobContext, checkout_cap
 from app.features.pipeline import extract, focus_raises_repo, focus_read, focus_read_repo, focus_repo, repo
 from app.features.pipeline.focus_read import BatchRead, Item
+from app.features.pipeline.focus_read_repo import Claim
 from app.features.pipeline.focus_repo import EntryRow
 from app.features.pipeline.focus_text import open_words, words_of
 from app.features.pipeline.service import bounded
@@ -140,13 +141,13 @@ async def read_focus_entries(ctx: JobContext) -> None:
     async def one(batch: list[EntryRow]) -> None:
         nonlocal finished
         done, models = BatchRead({}), dict[uuid.UUID, str]()
-        claimed, sent, billed = set[uuid.UUID](), set[uuid.UUID](), set[uuid.UUID]()
+        claim, sent, billed = Claim(uuid.uuid4(), frozenset()), set[uuid.UUID](), set[uuid.UUID]()
         if kit is not None and not stop.now:
             async with ctx.transaction() as conn:
                 stop.now = stop.now or not await _wanted(conn, ctx.case_id, version.id)
                 items = [] if stop.now else await _items(conn, ctx.case_id, services, batch)
                 if with_words := {item.entry_id for item in items}:
-                    claimed = await focus_read_repo.claim(
+                    claim = await focus_read_repo.claim(
                         conn,
                         ctx.case_id,
                         version.id,
@@ -154,7 +155,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
                         prompt_version=task.prompt_version,
                         job_id=ctx.job_id,
                     )
-                    items = [item for item in items if item.entry_id in claimed]
+                    items = [item for item in items if item.entry_id in claim.entry_ids]
             if items:
                 done = await focus_read.read_batch(lambda some: ask(kit, some, models, sent, billed), items, reasons)
                 stop.after(done)
@@ -168,7 +169,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 batch,
                 done.reads,
                 models,
-                unused=(done.unanswered | (claimed - sent)) - billed,
+                batch_id=claim.batch_id,
+                unused=(done.unanswered | (claim.entry_ids - sent)) - billed,
                 prompt_version=task.prompt_version,
                 job_id=ctx.job_id,
             )

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -43,13 +44,23 @@ def _open_to(row: str) -> str:
     )
 
 
+@dataclass(frozen=True)
+class Claim:
+    """The entries a run of a job asks about now. Two runs of one job (it stalled and was started again) share the job
+    id, so a claim has an id of its own: the `batch_id` of its rows."""
+
+    batch_id: uuid.UUID
+    entry_ids: frozenset[uuid.UUID]
+
+
 async def to_ask(
     conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID, job_id: uuid.UUID
 ) -> set[uuid.UUID]:
     """The entries still to ask about. One that was answered is never asked about again for the same version; one that
     was not is asked about again by the next job, but not by this one when it starts again, and not once `MOST_SORTS`
     jobs have asked: it stays without an answer, counted as not covered. An entry this job was asking about when it
-    died is in the set even with no try left: `claim` refuses it, and `store_batch` says that it has no answer."""
+    died is in the set even with no try left: `claim` refuses it, and it stays `asking`, so that a run which was only
+    slow can still store its answer."""
     cur = await conn.execute(
         "select s.entry_id"
         + _ASKED_ABOUT
@@ -67,10 +78,11 @@ async def claim(
     *,
     prompt_version: str,
     job_id: uuid.UUID,
-) -> set[uuid.UUID]:
+) -> Claim:
     """The entries of a batch this job may ask about now, each marked `asking` with its try counted. Commit it before
     the model is called: what happens after that, the try is used, unless `store_batch` gives it back. Claims on a
     version are made in turn, so each sees the ones before it."""
+    batch_id = uuid.uuid4()
     await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"ai_read_claim:{focus_version_id}",))
     cur = await conn.execute(
         "insert into app.focus_ai_reads as held (entry_id, case_id, focus_version_id, status, times_asked,"
@@ -91,11 +103,11 @@ async def claim(
             "job": job_id,
             "most": MOST_SORTS,
             "prompt": prompt_version,
-            "batch": uuid.uuid4(),
+            "batch": batch_id,
             "places": json.dumps([_place(row) for row in rows]),
         },
     )
-    return {row[0] for row in await cur.fetchall()}
+    return Claim(batch_id, frozenset(row[0] for row in await cur.fetchall()))
 
 
 def _place(row: EntryRow) -> dict[str, Any]:
@@ -116,13 +128,14 @@ async def store_batch(
     reads: Mapping[uuid.UUID, Read],
     models: Mapping[uuid.UUID, str],
     *,
+    batch_id: uuid.UUID,
     unused: Collection[uuid.UUID],
     prompt_version: str,
     job_id: uuid.UUID,
 ) -> None:
     """One row for each entry of a batch, `not_read` for one with no usable answer, and a raise for each link found.
     An entry that has gone, or whose words changed since they were read, is skipped. An answer already stored is never
-    replaced, nor is the row of an entry another job is asking about. `unused`: the entries claimed for a request
+    replaced, nor is the row of an entry claimed under another `batch_id`. `unused`: the entries claimed for a request
     that cannot have reached the model, whose try is given back."""
     answers = [
         _place(row)
@@ -148,9 +161,9 @@ async def store_batch(
         " reason_key = excluded.reason_key, word_ids = excluded.word_ids, model_id = excluded.model_id,"
         " times_asked = a.times_asked - (a.status = 'asking' and a.entry_id = any(%s))::int,"
         " prompt_version = excluded.prompt_version, batch_id = excluded.batch_id, job_id = excluded.job_id,"
-        " updated_at = now() where a.status = 'not_read' or (a.status = 'asking' and a.job_id = excluded.job_id)"
+        " updated_at = now() where a.status = 'not_read' or (a.status = 'asking' and a.batch_id = excluded.batch_id)"
         " returning a.entry_id",
-        (case_id, focus_version_id, prompt_version, uuid.uuid4(), job_id, json.dumps(answers), list(unused)),
+        (case_id, focus_version_id, prompt_version, batch_id, job_id, json.dumps(answers), list(unused)),
     )
     stored = {row[0] for row in await cur.fetchall()}
     links = [
