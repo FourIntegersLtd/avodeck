@@ -26,8 +26,8 @@ pytestmark = pytest.mark.anyio
 UUID = re.compile(r"[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}")
 # (the builder's marker, what it prints) for each pack set
 GOLDEN = {
-    "launch": ("5ca48fe754c045f00019c0a852df8854", "bcf964d312b4aa2f2c79bc5c8d7470aa"),
-    "fixture": ("5e77faffe0a35db09bb9a5f2035bc80c", "5677673950266914c5007b8d5ffcf379"),
+    "launch": ("34969a2a5cdd47715bf514aef4f49aba", "bcf964d312b4aa2f2c79bc5c8d7470aa"),
+    "fixture": ("44d68906b728e41811dd39ed79f6a8ad", "5677673950266914c5007b8d5ffcf379"),
 }
 
 

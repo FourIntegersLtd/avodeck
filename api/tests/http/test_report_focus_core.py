@@ -506,6 +506,51 @@ async def test_a_page_set_aside_after_the_sort_does_not_make_the_numbers_of_a_se
     assert "On the pages that were not set aside, it looked at" not in shown
 
 
+async def test_the_report_says_its_totals_include_pages_only_suggested_as_copies(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    """WRONG-010: the screens list a suggested copy with the copies, but it is not set aside until the expert confirms
+    it. Its entries stay in the totals and on the list to read in full, and the report says so. Confirming the copy
+    after the build makes the draft untrue: the check and signing ask for it to be built again."""
+    copy = ready.pages[2]
+    reads.rows.add((ready.case, copy, 3, ready.expert))
+    version = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    add_core(admin, ready.case, version, ready.pages[0])
+    add_core(admin, ready.case, version, copy)
+    admin.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (ready.pages[0], copy))
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, duplicate_status)"
+        " select id, bundle_id, 'suggested' from app.pages where id = %s"
+        " on conflict (page_id) do update set duplicate_status = 'suggested'",
+        (copy,),
+    )
+    await steps["build"]()
+    lines = await scope_text(client_for, ready)
+    assert lines[0].endswith(
+        " Pages that Avodeck suggested are copies, which I have not confirmed and so did not set aside: 1."
+    )
+    core = next(s for s in lines if "I was to read 2 entries in full" in s)
+    assert "includes 1 entry on pages that Avodeck suggested are copies" in core
+    entries = next(s for s in lines if s.startswith("The records hold 2 entries"))
+    assert "includes 1 entry on pages that Avodeck suggested are copies" in entries
+    assert (await steps["check"]())["passed"] is True
+
+    admin.execute("update app.page_analysis set duplicate_status = 'confirmed' where page_id = %s", (copy,))
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert failures(await steps["check"]()) == {"review_scope_stated"}
+    await steps["build"]()
+    lines = await scope_text(client_for, ready)
+    assert "Set aside (copies, removed or replaced) and not counted below: 1 page." in lines[0]
+    assert "suggested are copies" not in " ".join(lines)
+    assert any(s.startswith("The records hold 1 entry on the pages that were not set aside.") for s in lines)
+
+
 async def test_a_search_that_failed_is_stated_and_does_not_block_signing(
     client_for: ClientFor,
     admin: psycopg.Connection,
