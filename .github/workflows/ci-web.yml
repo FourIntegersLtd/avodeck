@@ -3,26 +3,33 @@ name: CI web
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", "scripts/already_tested.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
+    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", "scripts/already_tested.sh", "scripts/check_web_tests_ran.py", ".github/workflows/ci-web.yml", ".github/actions/api-install/**", ".github/actions/web-install/**"]
   push:
     branches: [main]
-    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", "scripts/already_tested.sh", ".github/workflows/ci-web.yml", ".github/actions/api-install/**"]
+    paths: ["web/**", "openapi.json", "scripts/check_frontend_hosts.sh", "scripts/already_tested.sh", "scripts/check_web_tests_ran.py", ".github/workflows/ci-web.yml", ".github/actions/api-install/**", ".github/actions/web-install/**"]
 
 # A newer push cancels the older, now-pointless run, on main too: the newer run tests everything the older one would.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Parallel jobs, so the result arrives in the time of the slowest one. The repository is public, so standard runners
+# are free of charge; if it becomes private, each job is billed for its whole minutes, rounded up.
+#
+#   decide -> static, unit (4 shards), e2e -> web
+#
+# Draft pull requests skip everything; the suite runs when the pull request is marked ready for review. On main it is
+# skipped when the code is byte-for-byte what a pull request already passed: `web`, the last job, leaves a marker
+# named after the git tree, and it can only do so when every other job passed.
 jobs:
-  # One job (a second one paid for its own checkout, install and rounding up to the minute): lint, types, unit
-  # tests, build, the generated client, then the browser tests. Draft pull requests skip it to save minutes; it
-  # runs when the pull request is marked ready for review. On main it is skipped when the code is byte-for-byte
-  # what a pull request already passed (the last step leaves a marker named after the git tree).
-  web:
+  decide:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     permissions: { contents: read, actions: read }
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      tree: ${{ steps.decide.outputs.tree }}
     steps:
       - uses: actions/checkout@v7
       - id: decide
@@ -33,57 +40,129 @@ jobs:
         run: |
           set -euo pipefail
           tree=$(git rev-parse 'HEAD^{tree}')
-          echo "TREE=$tree" >> "$GITHUB_ENV"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
           # A failed look-up runs everything.
           if [ "$EVENT" = "push" ] && run=$(scripts/already_tested.sh "tested-web-$tree" ci-web.yml) && [ -n "$run" ]; then
-            echo "RUN=false" >> "$GITHUB_ENV"
+            echo "run=false" >> "$GITHUB_OUTPUT"
             echo "not run: this exact code already passed on a pull request (run $run)" | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "RUN=true" >> "$GITHUB_ENV"
+            echo "run=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: pnpm/action-setup@v4
-        if: env.RUN == 'true'
-        with: { package_json_file: web/package.json }
-      - uses: actions/setup-node@v7
-        if: env.RUN == 'true'
-        with: { node-version: "20", cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
-      - run: pnpm install --frozen-lockfile
-        if: env.RUN == 'true'
-        working-directory: web
+
+  static:
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/web-install
       # Report only (audit 15, BG-15): high and critical advisories are listed in the run summary and do not fail the build.
       - name: pnpm audit
-        if: env.RUN == 'true'
         run: pnpm audit --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: web
         continue-on-error: true
-      - run: pnpm lint && pnpm typecheck && pnpm vitest run --coverage --exclude src/capabilities/understand/Timeline.test.tsx
-        if: env.RUN == 'true'
+      - run: pnpm lint && pnpm typecheck
         working-directory: web
       # The timeline's 1,500-event time budget is measured alone and without coverage instrumentation.
-      - run: pnpm vitest run src/capabilities/understand/Timeline.test.tsx
-        if: env.RUN == 'true'
+      - run: >-
+          pnpm vitest run src/capabilities/understand/Timeline.test.tsx
+          --reporter=default --reporter=github-actions --reporter=json --outputFile.json=unit-results/ran/timeline.json
         working-directory: web
+      - uses: actions/upload-artifact@v7
+        with: { name: unit-timeline, path: web/unit-results, retention-days: 1, if-no-files-found: error, overwrite: true }
       - run: pnpm build
-        if: env.RUN == 'true'
         working-directory: web
       - run: scripts/check_frontend_hosts.sh web/dist
-        if: env.RUN == 'true'
       - uses: ./.github/actions/api-install
-        if: env.RUN == 'true'
       - name: Check generated API client is up to date
-        if: env.RUN == 'true'
         run: make api-client && git diff --exit-code web/src/foundation/platform-client openapi.json
+
+  # Every unit test file but the timeline's, split between the shards by vitest. `web` proves none was missed.
+  unit:
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false   # one run shows every failing test
+      matrix: { shard: [1, 2, 3, 4] }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/web-install
+      - run: >-
+          pnpm vitest run --coverage --coverage.reporter=text-summary
+          --exclude src/capabilities/understand/Timeline.test.tsx
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --reporter=default --reporter=github-actions --reporter=blob --reporter=json
+          --outputFile.blob=unit-results/blob/${{ matrix.shard }}.json
+          --outputFile.json=unit-results/ran/${{ matrix.shard }}.json
+        working-directory: web
+      - uses: actions/upload-artifact@v7
+        with: { name: "unit-${{ matrix.shard }}", path: web/unit-results, retention-days: 1, if-no-files-found: error, overwrite: true }
+
+  # Runs against the production build, which Playwright's web server makes first (web/playwright.config.ts).
+  e2e:
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/web-install
       - name: Browser tests (Playwright; includes the axe accessibility checks)
-        if: env.RUN == 'true'
         working-directory: web
         run: pnpm exec playwright install --with-deps chromium && pnpm exec playwright test
-      # Last, so the marker means every step above passed.
+
+  # The result of the whole run. `always()` makes it run, and fail, when another job failed, was cancelled or was
+  # skipped: without it GitHub would skip this job, and a skipped job counts as passed.
+  web:
+    needs: [decide, static, unit, e2e]
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    env:
+      RUN: ${{ needs.decide.outputs.run }}
+    steps:
+      - name: Every other job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          # Nothing may be skipped, except everything when `decide` found this code already tested.
+          if [ "$RUN" = "false" ]; then allowed=skipped; else allowed=success; fi
+          jq -e --arg allowed "$allowed" \
+            '.decide.result == "success" and (del(.decide) | length == 3 and all(.[]; .result == $allowed))' <<< "$NEEDS"
+      - uses: actions/checkout@v7
+        if: env.RUN == 'true'
+      - uses: ./.github/actions/web-install
+        if: env.RUN == 'true'
+      - uses: actions/download-artifact@v8
+        if: env.RUN == 'true'
+        with: { pattern: "unit-*", path: web/unit-results, merge-multiple: true }
+      - name: Every unit test file ran exactly once
+        if: env.RUN == 'true'
+        run: |
+          (cd web && pnpm vitest list --filesOnly --json=unit-results/listed.json)
+          python3 scripts/check_web_tests_ran.py web/unit-results/listed.json web/unit-results/ran/*.json | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash   # with pipefail, so `tee` does not hide a failure
+      - name: Coverage of all the shards together
+        if: env.RUN == 'true'
+        run: pnpm vitest run --merge-reports=unit-results/blob --coverage --silent --reporter=dot
+        working-directory: web
+      # Last, so the marker means every job and every step above passed.
       - name: Mark this code as tested, so the same code is not tested again on main
         if: env.RUN == 'true' && github.event_name == 'pull_request'
         run: echo "run ${{ github.run_id }} passed" > tested-web.txt
       - if: env.RUN == 'true' && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: tested-web-${{ env.TREE }}
+          name: tested-web-${{ needs.decide.outputs.tree }}
           path: tested-web.txt
           retention-days: 30
+          overwrite: true
