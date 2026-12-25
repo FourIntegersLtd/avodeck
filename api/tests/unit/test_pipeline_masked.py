@@ -210,3 +210,21 @@ def test_a_field_naming_one_of_two_adjacent_people_is_filled_in() -> None:
     _, shown, hidden = two_people("Seen with Anna Testcase Paul Sample today")
     fact = {"kind": "k", "value": "today", "word_ids": ["p1w7"], "fields": {"clinician": "[NAME_2]"}}
     assert hidden.restore({"facts": [fact], "entries": []})["facts"][0]["fields"]["clinician"] == "Paul Sample"
+
+
+@pytest.mark.parametrize(
+    ("page_says", "field", "filled"),
+    [
+        ("Seen by Sample Paul today", "[NAME_1] [NAME_1]", "Sample Paul"),
+        ("Seen by Sample Paul, Testcase Anna today", "[NAME_1], [NAME_2]", "Sample Paul, Testcase Anna"),
+        ("Sample Paul record. Later Paul Sample attended", "[NAME_1]", "Paul Sample"),
+    ],
+    ids=["one person, surname first", "two people together", "a surname-first heading"],
+)
+def test_a_name_only_field_still_takes_the_whole_of_what_one_line_printed(
+    page_says: str, field: str, filled: str
+) -> None:
+    """A field naming a whole line, or a name one line printed alone, is filled in as before the line was split."""
+    words, shown, hidden = two_people(page_says)
+    fact = {"kind": "k", "value": words[-1][1], "word_ids": [words[-1][0]], "fields": {"clinician": field}}
+    assert hidden.restore({"facts": [fact], "entries": []})["facts"][0]["fields"]["clinician"] == filled, shown

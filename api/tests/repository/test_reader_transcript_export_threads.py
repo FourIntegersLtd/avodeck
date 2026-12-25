@@ -429,7 +429,12 @@ async def test_a_cancelled_build_under_way_is_told_to_stop_and_the_next_one_goes
 
 async def test_builds_run_on_one_thread_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
     names: list[str] = []
-    monkeypatch.setattr(transcript_pdf, "build_pdf", lambda **kw: names.append(threading.current_thread().name) or b"")
+
+    def build_pdf(**kw: Any) -> bytes:
+        names.append(threading.current_thread().name)
+        return b""
+
+    monkeypatch.setattr(transcript_pdf, "build_pdf", build_pdf)
     for _ in range(3):
         await transcript_jobs._build_pdf()
     assert len(set(names)) == 1 and names[0].startswith("transcript-pdf")

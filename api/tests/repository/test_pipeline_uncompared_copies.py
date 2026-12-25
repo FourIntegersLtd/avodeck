@@ -161,3 +161,38 @@ async def test_a_bundle_marked_compared_without_hashes_is_compared_by_its_own_jo
     assert len(model.requests) == asked, "no paid call"
     await sweep()
     assert len(h.job_ids()) == jobs_before + 1
+
+
+async def test_a_page_hashed_late_takes_its_copies_copies_with_it(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy never points at a page that is itself a copy, whichever page got its hash last."""
+    failing(monkeypatch, 1, 2)
+    await h.upload(text_pdf([LETTER, LETTER, LETTER]))
+    assert set((await h.drain()).values()) == {"done"}
+    monkeypatch.undo()
+    await h.enqueue("process_pages")
+    assert set((await h.drain()).values()) == {"done"}
+    pages = {p["bundle_page_no"]: p for p in h.pages()}
+    assert [pages[n]["duplicate_of_page_id"] for n in (1, 2, 3)] == [None, pages[1]["id"], pages[1]["id"]]
+
+
+async def test_a_bundle_two_cases_share_is_compared_on_one_that_is_not_on_hold(
+    h: Harness, seed: Seed, worker_dsn: str
+) -> None:
+    await read(h)
+    other = seed.case(seed.org(members={h.expert: "owner"}), h.expert, packs=LAUNCH.case_row())
+    h.admin.execute(
+        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s) where id = %s",
+        (h.case_id, other),
+    )
+    h.admin.execute("update app.cases set on_hold = true where id = %s", (h.case_id,))
+    h.admin.execute(
+        "update app.page_analysis set phash = null, duplicate_checked_at = now()"
+        " where bundle_id = (select bundle_id from app.cases where id = %s)",
+        (h.case_id,),
+    )
+    async with await psycopg.AsyncConnection.connect(worker_dsn, autocommit=True) as conn:
+        await h.registry.sweeps[SWEEP](conn)
+    queued = h.admin.execute(
+        "select case_id from app.jobs where kind = 'compare_copies' and case_id = any(%s)", ([h.case_id, other],)
+    ).fetchall()
+    assert queued == [(other,)]

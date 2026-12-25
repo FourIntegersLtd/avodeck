@@ -38,6 +38,7 @@ from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question
 from tests.support.db import scope_for
 from tests.support.facts_seed import insert_fact
+from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.packs import BOTH, LAUNCH, Combo
 from tests.support.seed import Seed
 
@@ -1094,8 +1095,7 @@ async def test_not_right_waits_for_a_page_being_read_again_and_undo_then_asks_fo
     async with await psycopg.AsyncConnection.connect(admin_dsn) as rereading:  # commits at the end of the block
         await rereading.execute("update app.pages set ocr_confidence = 0.9 where id = %s", (world["page_id"],))
         rejecting = asyncio.create_task(act(client, world, checked, action="not_right"))
-        await asyncio.wait({rejecting}, timeout=1)
-        waited = not rejecting.done()
+        waited = await queued_behind_a_lock(rejecting, admin_dsn)
         await rereading.execute(_READ_AGAIN, (world["page_id"], checked["word_ids"]))
     rejected = (await asyncio.wait_for(rejecting, 10)).json()
     assert waited, "Not right did not wait for the re-read"
@@ -1141,8 +1141,41 @@ async def test_every_fact_action_waits_for_a_page_being_set_aside(
     async with await psycopg.AsyncConnection.connect(admin_dsn) as setting_aside:
         await setting_aside.execute("select 1 from app.pages where id = %s for update", (world["page_id"],))
         pressing = asyncio.create_task(call)
-        await asyncio.wait({pressing}, timeout=1)
-        waited = not pressing.done()
+        waited = await queued_behind_a_lock(pressing, admin_dsn)
     done = await asyncio.wait_for(pressing, 10)
     assert waited, f"{action} did not wait for the page"
+    assert done.status_code == 200, done.text
+
+
+async def test_checking_a_set_takes_every_fact_before_it_writes_the_audit_trail(
+    admin_dsn: str, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    """One order for a set too: facts, then the audit trail. Else it can hold the trail while it waits for a fact
+    whose holder is waiting for the trail."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"] and f["word_ids"])
+    ids = sorted(
+        insert_fact(
+            admin,
+            world["case"],
+            world["page_id"],
+            "result",
+            {},
+            fact["value"],
+            fact["word_ids"],
+            date(2024, 5, 15),
+            "suggested",
+        )
+        for _ in range(2)
+    )
+    body = {"facts": [{"id": str(i), "version": 1} for i in ids]}
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as holder:
+        await holder.execute("select 1 from app.facts where id = %s for update", (ids[1],))
+        pressing = asyncio.create_task(client.post(f"{base(world)}/pages/118/facts/check", json=body))
+        waited = await queued_behind_a_lock(pressing, admin_dsn)
+        cur = await holder.execute("select pg_try_advisory_xact_lock(7410001)")
+        free = await cur.fetchone()
+    done = await asyncio.wait_for(pressing, 10)
+    assert waited and free == (True,)
     assert done.status_code == 200, done.text

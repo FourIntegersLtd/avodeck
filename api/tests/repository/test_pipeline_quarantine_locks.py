@@ -16,6 +16,7 @@ import pytest
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.db import ClientFor
+from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -57,8 +58,7 @@ async def while_a_fact_action_holds_the_page(
     async with await psycopg.AsyncConnection.connect(admin_dsn) as holder:
         await holder.execute("select 1 from app.pages where id = %s for share", (page_id,))
         running = asyncio.create_task(call)
-        await asyncio.wait({running}, timeout=1)
-        waited = not running.done()
+        waited = await queued_behind_a_lock(running, admin_dsn)
         cur = await holder.execute("select pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         audit_free = bool((await cur.fetchone() or [False])[0])
         try:

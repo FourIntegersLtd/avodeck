@@ -9,7 +9,9 @@ has decided on since is theirs and stays. Values are made up.
 
 from __future__ import annotations
 
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -137,3 +139,35 @@ async def test_a_fact_the_system_withdrew_is_left_alone(admin: psycopg.Connectio
     admin.execute("update app.facts set withdrawn_reason = 'reread' where id = %s", (fact_id,))
     repair(admin)
     assert rows(admin, fact_id) == ["not_right", "correct", "not_right"]
+
+
+async def test_a_fact_put_back_to_not_checked_loses_its_please_check_flag(
+    admin: psycopg.Connection, db_world: dict[str, Any]
+) -> None:
+    """As Undo and a new named expert leave it: the flag is about a check, and there is none any more."""
+    fact_id = history(admin, db_world, "verified", ["not_right", "correct"])
+    admin.execute(
+        "insert into app.fact_flags (case_id, fact_id, flagged_for, person_id) values (%s, %s, 'recheck', %s)",
+        (db_world["case"], fact_id, db_world["expert"]),
+    )
+    repair(admin)
+    held = admin.execute("select count(*) from app.fact_flags where fact_id = %s", (fact_id,)).fetchone()
+    assert held == (0,)
+
+
+async def test_the_repair_holds_every_fact_before_it_writes_the_audit_trail(
+    admin: psycopg.Connection, admin_dsn: str, db_world: dict[str, Any]
+) -> None:
+    """Taking them one at a time, it would hold the audit trail while it waits for a fact whose holder is waiting
+    for the audit trail."""
+    held = sorted(history(admin, db_world, "verified", ["not_right", "correct"]) for _ in range(2))[1]
+    with ThreadPoolExecutor(1) as pool, psycopg.connect(admin_dsn) as holder:
+        holder.execute("select 1 from app.facts where id = %s for update", (held,))
+        with psycopg.connect(admin_dsn, autocommit=True) as repairer:
+            running = pool.submit(repair, repairer)
+            time.sleep(1)
+            waited = not running.done()
+            free = holder.execute("select pg_try_advisory_xact_lock(7410001)").fetchone()
+            holder.commit()
+            running.result(timeout=30)
+    assert waited and free == (True,)
