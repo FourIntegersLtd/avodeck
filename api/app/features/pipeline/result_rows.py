@@ -354,10 +354,12 @@ def check_result(
                 or (said.count("(") > said.count(")") and after[:1].isalpha())
             ):
                 continue  # the end of a unit ("mmol / L"), or the start of a remark ("(High sensitivity)")
+            if may_be_unit:
+                continue
             if starts < at:
                 if starts > name_ends and len(lettered) <= len(run) and set(lettered) <= set(run):
                     return True
-            elif not may_be_unit and not beside_a_limit(ids, starts, ends):
+            elif not beside_a_limit(ids, starts, ends):
                 return True
         return False
 
@@ -405,11 +407,16 @@ def check_result(
         return w not in notes and w not in on_value and bool(_OTHER_FIGURE.match(words[w]))
 
     def is_word(line: list[str], n: int) -> bool:
-        """Whether the word may be part of a name. One shaped like a unit is a unit only right after a figure."""
+        """Whether the word may be part of a name. One shaped like a unit is a unit only right after a figure, and
+        when another figure follows ("INR 1.2 Chol/HDL 4.8") only if it stands a word space from its own."""
         w = line[n]
         if w in notes or not any(c.isalpha() for c in words[w]):
             return False
-        return not (_UNIT_SHAPE.match(words[w]) and n and any(c.isdigit() for c in words[line[n - 1]]))
+        if not _UNIT_SHAPE.match(words[w]) or not n or not any(c.isdigit() for c in words[line[n - 1]]):
+            return True
+        after = line[n + 1] if n + 1 < len(line) else None
+        follows = after is not None and (after in on_value or is_figure(after) and not _LIMIT.match(words[after]))
+        return follows and (typed or not layout.touching(line[n - 1], w))
 
     def figures_with_a_name(line: list[str]) -> list[int]:
         """The other figures of a row that have words in front of them, and may be another result's."""
@@ -431,10 +438,10 @@ def check_result(
     in_front = [said for said in _run_of(row, words, name) if order[said[-1]] < at]
     own_name: list[str] = []
     if in_front and not figures_with_a_name([*row[order[in_front[-1][-1]] + 1 : at], *said_in[:1]]):
-        between = row[order[in_front[-1][-1]] + 1 : at]
+        between = row[order[in_front[-1][-1]] + 1 : at + 1]
         figures = [n for n, w in enumerate(between) if is_figure(w)]
         # "TSH 2.6 Cholesterol 4.8": the figure after the name is its own, and the words after that another name.
-        if not figures or not any(is_word(between, n) for n in range(figures[0], len(between))):
+        if not figures or not any(is_word(between, n) for n in range(figures[0], len(between) - 1)):
             own_name = in_front[-1]
     rivals = figures_with_a_name(row)
     side_by_side = bool(rivals) and not typed
@@ -453,12 +460,15 @@ def check_result(
             held = [text(row[n : n + named_by + 2]) for n in range(at + 1)]
             return not any(a[: len(wanted)] == wanted and a[len(wanted) :][:1] == numbers[:1] for a in held)
         left, right = front.index(own_name[0]) - 1, front.index(own_name[-1]) + 1
+        percents = {w for w in front if "%" in words[w] and w not in notes} if "%" not in name else set()
+        if {front[n] for n in (left, right) if 0 <= n < len(front) - 1 and (n == right or not left)} & percents:
+            return True  # "Neutrophils %" is another test than "Neutrophils"
         while left > 0 and not text([front[left]]) and layout.touching(front[left], front[left + 1]):
             left -= 1
         while right < len(front) - 1 and not text([front[right]]):
             right += 1
         before = left >= 0 and is_word(front, left) and words[front[left]][-1:] not in _ENDS
-        after = right < len(front) - 1 and is_word(front, right)
+        after = right < len(front) - 1 and (is_word(front, right) or is_figure(front[right]))
         return (before and layout.touching(front[left], front[left + 1])) or (
             after and layout.touching(front[right - 1], front[right])
         )
