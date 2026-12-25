@@ -602,3 +602,12 @@ async def test_a_team_member_the_matrix_refuses_gets_403_whatever_the_focus_choi
     assert [(await c).status_code for c in calls] == [403] * 6
     stranger = await client_for(world["stranger"])
     assert (await stranger.get(f"{base(world)}/entries")).status_code == 404
+
+
+async def test_an_entry_whose_date_needs_checking_says_so(
+    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    admin.execute("update app.record_entries set date_basis = 'please_check' where id = %s", (world["entries"][1],))
+    client = await client_for(world["expert"])
+    got = (await client.get(f"{base(world)}/entries")).json()["entries"]
+    assert [e["date_basis"] for e in got] == ["please_check", *[None] * (len(got) - 1)]

@@ -182,3 +182,27 @@ async def test_any_reader_comments_only_the_author_edits_and_any_reader_resolves
 async def test_strangers_see_no_comments(client_for: ClientFor, case: Case) -> None:
     resp = await (await client_for(case.stranger)).get(f"/v1/cases/{case.id}/comments")
     assert resp.status_code == 404
+
+
+async def test_evidence_says_when_a_suggestions_date_needs_checking(
+    client_for: ClientFor, case: Case
+) -> None:
+    """Only while it is a suggestion: once the expert has checked the entry the note goes."""
+    unsure = case.admin.execute(
+        "insert into app.facts (case_id, page_id, kind, value, word_ids, event_date, date_basis)"
+        " values (%s, %s, 'zz', '9', '{w1}', '2024-02-14', 'please_check') returning id",
+        (case.id, case.page),
+    ).fetchone()
+    assert unsure is not None
+    finding = case.finding()
+    case.admin.execute(
+        "update app.findings set evidence_fact_ids = evidence_fact_ids || %s::uuid where id = %s", (unsure[0], finding)
+    )
+    client = await client_for(case.expert)
+    got = (await client.get(f"/v1/cases/{case.id}/findings")).json()
+    evidence = next(f for f in got["findings"] if f["id"] == str(finding))["evidence"]
+    assert [e["date_to_check"] for e in evidence] == [False, True]
+    case.admin.execute("update app.facts set status = 'verified' where id = %s", (unsure[0],))
+    got = (await client.get(f"/v1/cases/{case.id}/findings")).json()
+    evidence = next(f for f in got["findings"] if f["id"] == str(finding))["evidence"]
+    assert [e["date_to_check"] for e in evidence] == [False, False]

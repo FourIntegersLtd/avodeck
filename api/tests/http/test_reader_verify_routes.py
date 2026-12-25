@@ -1081,3 +1081,14 @@ async def test_no_link_suggestions_without_a_checked_fact_and_a_confirmed_questi
     add_question(admin, world["case"], status="confirmed")
     assert (await act(client, world, second, action="not_right")).status_code == 200
     assert _queued_link_jobs(admin, world) == 0
+
+
+async def test_another_record_of_the_day_says_when_its_date_needs_checking(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    client = world["client"]
+    await read(client, world)
+    admin.execute("update app.facts set date_basis = 'please_check' where kind = 'examination'")
+    listed = await facts(client, world)
+    related = next(f for f in listed if f["kind"] == "prescription")["related"]
+    assert {r["kind"]: r["date_to_check"] for r in related} == {"examination": True, "safety_netting": False}
