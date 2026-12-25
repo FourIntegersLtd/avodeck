@@ -110,9 +110,10 @@ async def test_the_repair_pass_catches_dates_before_the_birth(
                 )
 
         def dated(table: str, row: uuid.UUID) -> Any:
-    admin.execute(
-        "update app.facts set fields = '{\"date\": \"05/08/1980\"}', word_ids = '{w7,w8}' where id = %s", (cleared,)
-    )
+            return admin.execute(
+                f"select event_date, date_basis from app.{table} where id = %s",  # noqa: S608
+                (row,),
+            ).fetchone()
 
         for _ in range(2):  # a second run changes nothing more
             assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
