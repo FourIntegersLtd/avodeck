@@ -9,12 +9,16 @@ import asyncio
 import json
 from typing import Any
 
+import httpx2
 import pytest
 
+from app.core.ai.anthropic_live import LiveAnthropic
 from app.core.ai.bedrock import ModelRequest, ModelResponse
+from app.core.config import ai_settings
 from app.core.errors import ProcessingPaused
 from app.evals import extraction_live, live_sample, live_score, run
 from tests.support.ai import cell_env
+from tests.support.live_ai import sse_events
 from tests.support.packs import REPO
 
 EXPECTED = REPO / "evals" / "gb-eaw" / "clin-neg-breach" / "general-practice" / "expected"
@@ -101,6 +105,73 @@ def test_other_tasks_are_never_sent() -> None:
     assert inner.requests == []
     assert capped.calls == []
     assert capped.capped is False
+
+
+def refusing_strict(sent: list[bool]) -> LiveAnthropic:
+    """The real client over a stand-in model that answers 400 to a strict request: it then resends it plain,
+    inside the one call. `sent` gets whether each request that reached the model was strict."""
+    reply = {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "stand-in",
+        "content": [{"type": "tool_use", "id": "t1", "name": "record_output", "input": {"pages": []}}],
+        "stop_reason": "tool_use",
+        "stop_sequence": None,
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+    }
+
+    def handle(req: httpx2.Request) -> httpx2.Response:
+        strict = b'"strict":true' in req.content.replace(b" ", b"")
+        sent.append(strict)
+        if strict:
+            error = {"type": "invalid_request_error", "message": "refused"}
+            return httpx2.Response(400, json={"type": "error", "error": error})
+        return httpx2.Response(200, content=sse_events(reply), headers={"content-type": "text/event-stream"})
+
+    settings = ai_settings(cell_env(AI_PRIMARY_PROVIDER="anthropic", ANTHROPIC_API_KEY="test-key"))
+    return LiveAnthropic(settings, "test-key", transport=httpx2.MockTransport(handle))
+
+
+def live_request(capped: extraction_live.CappedClient, page: int = 1) -> ModelRequest:
+    model = next(iter(capped.inner.settings.direct_models.values()))  # type: ignore[attr-defined]
+    return ModelRequest(
+        model_id=model,
+        system="s",
+        context={},
+        text=f"=== PAGE {page} ===\nw1 word",
+        schema={"type": "object", "properties": {"pages": {"type": "array", "items": {"type": "string"}}}},
+        max_tokens=64,
+        task_id="T-07b",
+    )
+
+
+def test_a_resend_without_strict_counts_towards_the_cap() -> None:
+    sent: list[bool] = []
+    capped = extraction_live.CappedClient(refusing_strict(sent), max_calls=3)
+
+    async def go() -> None:
+        await capped.invoke(live_request(capped, 1))  # refused strict, then plain: two requests
+        await capped.invoke(live_request(capped, 2))  # remembered: plain at once
+        with pytest.raises(ProcessingPaused):
+            await capped.invoke(live_request(capped, 3))
+
+    asyncio.run(go())
+    assert sent == [True, False, False]
+    assert capped.sent == 3
+    assert capped.capped is True
+
+
+def test_a_resend_past_the_cap_is_not_sent() -> None:
+    sent: list[bool] = []
+    capped = extraction_live.CappedClient(refusing_strict(sent), max_calls=1)
+
+    with pytest.raises(ProcessingPaused):
+        asyncio.run(capped.invoke(live_request(capped)))
+
+    assert sent == [True]
+    assert capped.sent == 1
+    assert capped.capped is True
 
 
 @pytest.mark.parametrize(
