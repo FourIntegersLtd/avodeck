@@ -529,7 +529,8 @@ def check_result(
             front = row[begins - 1] if begins else ""
             range_first = front in two_ends or bool(_LIMIT.match(words.get(front, "")))
             own = _closed(own, row[stop:], words, layout, [given["flag"], *([given["range"]] if range_first else [])])
-        # Columns of one test ("140 138 139 mmol/L 133-146"): figures with nothing between share a unit and a range.
+        # Columns of one test ("140 138 139 mmol/L 133-146"): figures with nothing between share a unit and a range,
+        # printed after the last of them or between the name and the first.
         final = last
         for n in after:
             if any(c.isalpha() or c == "%" for w in row[final + 1 : n] for c in words[w]):
@@ -539,6 +540,11 @@ def check_result(
         if final > last:
             until = min([n for n in [*others, *name_next] if n > final], default=len(row))
             shared = row[begins:until]
+        if own_name and figures_between:
+            name_ends = order[own_name[-1]] + 1
+            column = name_ends + figures_between[0]
+            if not any(c.isalpha() or c == "%" for w in row[column + 1 : at] for c in words[w]):
+                shared = [*row[name_ends:column], *shared]
         crowded = names_apart(row, own_name) if own_name else False
 
     def part_of_a_name() -> bool:
