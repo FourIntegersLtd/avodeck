@@ -253,6 +253,17 @@ describe("issues that were never looked for", () => {
     expect(screen.getByRole("button", { name: "Find the issues" })).toBeInTheDocument();
   });
 
+  test.each([
+    ["some issues are there", [focusIssue()]],
+    ["there are none", []],
+  ])("when the letter could not be read for its issues it says so and leads to reading it again (%s)", async (_what, issues) => {
+    shown("launch", { issues, letter_failed: true });
+    renderAt(PATH);
+    expect(await screen.findByText("We couldn't read your letter for its issues, so some may be missing here. You can read it again under \"What you've been asked\".")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Back to what you've been asked" })).toHaveLength(1);
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
   test("a refusal is said and the button stays", async () => {
     shown("launch", { issues: [], issues_to_find: true });
     server.use(http.post("/v1/cases/:caseId/focus/find-issues", () => apiError(500, "internal")));
