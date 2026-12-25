@@ -18,6 +18,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.features.reader import repo
 from app.features.reader.repo import before_rejection
 from tests.security.test_reader_provenance_integrity import _fact, db_world  # noqa: F401
 from tests.support.seed import Seed
@@ -208,3 +209,18 @@ async def test_a_page_read_again_before_the_repair_still_asks_for_a_check_on_und
         repair(admin)
         after = await before_rejection(conn, fact_id)
     assert (after.status, after.please_check, after.read_again) == ("edited", True, True)
+
+
+@pytest.mark.parametrize("accepted", [[], ["edit"]])
+async def test_the_time_shown_for_a_fact_marked_not_right_stays_the_experts_own(
+    admin: psycopg.Connection, admin_dsn: str, db_world: dict[str, Any], accepted: list[str]
+) -> None:
+    """The repair's rows are not a decision of anybody's, so they are never shown as the latest one."""
+    fact_id = history(admin, db_world, "rejected", [*accepted, "not_right", "correct", "not_right"])
+    pressed = admin.execute("select max(at) from app.fact_verifications where fact_id = %s", (fact_id,)).fetchone()
+    time.sleep(0.05)
+    repair(admin)
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        shown = await repo.fact(conn, db_world["case"], fact_id)
+    assert shown is not None and pressed is not None
+    assert shown["verified_at"] == pressed[0]
