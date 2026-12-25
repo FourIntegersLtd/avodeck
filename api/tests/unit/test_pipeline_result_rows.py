@@ -873,6 +873,9 @@ def test_a_short_flag_with_no_unit_is_left_out_and_marked(row: str, figure: str,
         ("4.0-11.0|10^9/L|WBC|12.1|130-170|g/L|Hb|128", "12.1", "WBC", "g/L", {}, "unit"),
         ("4.0-11.0|10^9/L|WBC|12.1|130-170|g/L|Hb|128", "12.1", "WBC", "", {"reference_range": "130-170"}, "range"),
         ("<5|mg/L|CRP|45|130-170|g/L|Hb|128", "45", "CRP", "g/L", {}, "unit"),
+        ("mg/L|<5|CRP|45|g/L|130-170|Hb|128", "45", "CRP", "g/L", {}, "unit"),
+        ("mL/min|>60|eGFR|50|mmol/L|133-146|Na|140", "50", "eGFR", "mmol/L", {}, "unit"),
+        ("mg/L|<5|CRP|45|g/L|130-170|Hb|128|mmol/L|133-146|Na|140", "128", "Hb", "mmol/L", {}, "unit"),
         ("<5|CRP|45|mg/L|(130-170)|Hb|128|g/L", "45", "CRP", "mg/L", {"reference_range": "(130-170)"}, "range"),
         # Nothing before the first name and nothing after the last figure: it cannot be told.
         ("K|4.1|133-146|mmol/L|Na|140", "4.1", "K", "mmol/L", {"reference_range": "133-146"}, "range"),
@@ -898,6 +901,7 @@ def test_what_stands_right_before_the_next_name_may_be_the_next_results(
         ("K|4.1|mmol/L|3.5-5.3|Na|140|mmol/L|133-146", "4.1", "K", "mmol/L", {"reference_range": "3.5-5.3"}),
         ("Pulse|72|bpm|Temp|36.8", "72", "Pulse", "bpm", {}),
         ("Hb|180|g/L|130-170|CRP|45|mg/L|<5", "180", "Hb", "g/L", {"reference_range": "130-170"}),
+        ("Hb|180|g/L|H|CRP|45|mg/L|H|<5", "180", "Hb", "g/L", {"flag": "H"}),
         ("TSH|2.6|0.3-4.2|mU/L|K|4.1|3.5-5.3|mmol/L", "2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}),
         ("Biochemistry|Sodium|140|mmol/L|K|4.1|mmol/L", "140", "Sodium", "mmol/L", {}),
         ("Hb|180 g/L H|Ferritin|9|ug/L", "180", "Hb", "g/L", {"flag": "H"}),  # beside its figure, a gap before the name
