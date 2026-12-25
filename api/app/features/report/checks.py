@@ -29,7 +29,7 @@ from app.core.contracts.citations import Citation, CitationProblem, citation_pro
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
 from app.core.contracts.findings import undecided_finding_ids
-from app.core.contracts.reading import PageReadLog
+from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
 from app.core.contracts.step_meters import answered_count
 from app.core.crypto import CaseCrypto
@@ -44,8 +44,10 @@ from app.features.report.assemble import (
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
+    OpenedPages,
     builder_version,
     front_matter_sha,
+    opened_page_ids,
     pack_file,
     review_scope,
     review_scope_active,
@@ -186,13 +188,29 @@ class DraftCitation:
     quote: str
 
 
-@dataclass
-class Inputs:
+@dataclass(kw_only=True)
+class Reading:
+    """What the checks of what the expert has read need, and all they may use: nothing here opens the report's words
+    or the facts it may cite, so whether an old answer still stands can be asked without them."""
+
     conn: AsyncConnection
     case_id: uuid.UUID
     pack: MergedPack
-    crypto: CaseCrypto
     reads: PageReadLog | None
+    named_expert: uuid.UUID
+    scope_text: list[str]  # the built "What I reviewed" appendix, paragraph by paragraph; empty when it has none
+    states: dict[uuid.UUID, PageState]
+    completeness: Completeness
+    focused: bool = (
+        False  # the review-scope checks replace `all_pages_read` (focused review on for the case, confirmed focus)
+    )
+    unticked: int = 0  # words we unticked for the expert, waiting for them to confirm the issues again
+    opened_pages: OpenedPages = served_page_ids
+
+
+@dataclass(kw_only=True)
+class Inputs(Reading):
+    crypto: CaseCrypto
     version_id: uuid.UUID
     page_count: int | None
     paragraphs: list[Paragraph]
@@ -203,16 +221,9 @@ class Inputs:
     questions: list[questions.Question]
     sections: dict[str, str]
     section_refs: dict[str, list[Citation]]
-    states: dict[uuid.UUID, PageState]
-    completeness: Completeness
     addressed: list[str]
     acknowledged: str | None
     court_track: str | None
-    named_expert: uuid.UUID
-    focused: bool = (
-        False  # the review-scope checks replace `all_pages_read` (focused review on for the case, confirmed focus)
-    )
-    unticked: int = 0  # words we unticked for the expert, waiting for them to confirm the issues again
     clips: dict[str, Any] = field(default_factory=dict)  # what the draft printed of clips (`report_builds.clips`)
     storage: CaseFileStorage | None = None  # to open the pictures again (`clips_resolve`)
 
@@ -311,6 +322,7 @@ async def gather(
         version_id=version_id,
         page_count=page_count,
         paragraphs=paragraphs,
+        scope_text=[p.text for p in paragraphs if p.section == REVIEW_SCOPE],
         citations=citations,
         citable={f.id: f for f in await citable_facts(conn, case_id, reads)},
         problems=await citation_problems(conn, case_id, reads),
@@ -337,6 +349,43 @@ async def words_waiting(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     return await focus.unticked_for_you_count(conn, case_id, include_removed_issues=True)
 
 
+async def gather_reading(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    reads: PageReadLog | None,
+    version_id: uuid.UUID,
+) -> Reading:
+    """The part of `gather` the reading checks use, for a request of the named expert's."""
+    cur = await conn.execute(
+        "select text from app.report_paragraphs where report_version_id = %s and section = %s order by para_no",
+        (version_id, REVIEW_SCOPE),
+    )
+    scope_text = [
+        (await crypto.decrypt(conn, case_id, bytes(text), purpose=PARAGRAPH_PURPOSE)).decode()
+        for (text,) in await cur.fetchall()
+    ]
+    cur = await conn.execute("select named_expert_id from app.cases where id = %s", (case_id,))
+    case_row = await cur.fetchone()
+    assert case_row is not None
+    states = await page_states(conn, case_id)
+    focused = await review_scope_active(conn, case_id) is not None
+    return Reading(
+        conn=conn,
+        case_id=case_id,
+        pack=pack,
+        reads=reads,
+        named_expert=case_row[0],
+        scope_text=scope_text,
+        states=states,
+        completeness=await completeness(conn, case_id, states),
+        focused=focused,
+        unticked=await words_waiting(conn, case_id) if focused else 0,
+        opened_pages=opened_page_ids,
+    )
+
+
 async def scope_problems(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -350,9 +399,9 @@ async def scope_problems(
     `review_scope_stated` (the built appendix still says what the read log and the confirmed focus say) and
     `spot_check_done`, otherwise `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no
     longer true."""
-    i = await gather(conn, case_id, pack, crypto, reads, version_id)
+    i = await gather_reading(conn, case_id, pack, crypto, reads, version_id)
     keys = reading_keys(i.focused, i.unticked)
-    return any([(await CORE_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
+    return any([(await READING_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
 
 
 def _said(result: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -385,8 +434,8 @@ async def reading_moved_on(
         return True
     if not own_reads:
         return False
-    i = await gather(conn, case_id, pack, crypto, reads, version_id)
-    now = [(await CORE_CHECKS[key](i, Result(key, "core"))).out() for key in keys]
+    i = await gather_reading(conn, case_id, pack, crypto, reads, version_id)
+    now = [(await READING_CHECKS[key](i, Result(key, "core"))).out() for key in keys]
     return {_said(r) for r in now} != {_said(r) for r in stored}
 
 
@@ -510,7 +559,7 @@ async def _quotes_verbatim(i: Inputs, r: Result) -> Result:
     )
 
 
-async def _all_pages_read(i: Inputs, r: Result) -> Result:
+async def _all_pages_read(i: Reading, r: Result) -> Result:
     """Every page still in the records is read by the named expert, can be read (or the expert typed it in) and the
     records are fully processed (PV-15). A page set aside as a copy, quarantined or replaced is not one to read."""
     pages = {pid: s for pid, s in i.states.items() if not s.set_aside}
@@ -519,7 +568,7 @@ async def _all_pages_read(i: Inputs, r: Result) -> Result:
     fixes = unread + [fix("S10", no) for no in i.completeness.untyped]
     if i.completeness.processing_open:
         fixes.append(fix("S07", "processing"))
-    if any(p.section == REVIEW_SCOPE for p in i.paragraphs):
+    if i.scope_text:
         # Focused review (or the confirmed focus) went away after this build: its "What I reviewed" appendix is stale
         # and is sealed in the files, so the report is built again without it.
         fixes.append(fix("S16", "build"))
@@ -566,20 +615,19 @@ async def _clips_read(i: Inputs, r: Result) -> Result:
     return r.warning(unread)
 
 
-async def _words_confirmed(i: Inputs, r: Result) -> Result:
+async def _words_confirmed(i: Reading, r: Result) -> Result:
     """Suggested words that nobody ticked were unticked for the expert (migration 0384), but the version they confirmed
     still holds them: the records stay sorted by those words, and the report names them, until the expert confirms the
     issues again. That confirm clears the marks, and this row goes."""
     return r.failing([fix("issues", "confirm")] if i.unticked else [])
 
 
-async def _review_scope_stated(i: Inputs, r: Result) -> Result:
+async def _review_scope_stated(i: Reading, r: Result) -> Result:
     """The built report's "What I reviewed" appendix says what the read log and the focus say now, word for word:
     a page read, a spot-check mark or a new focus version since the build means the report must be built again.
     It also keeps the unreadable-page and records-still-processing guards of `all_pages_read`."""
-    stored = [p.text for p in i.paragraphs if p.section == REVIEW_SCOPE]
-    now = await review_scope(i.conn, i.case_id, i.reads, i.pack)
-    fixes = [] if now is not None and stored == [p.text for p in now] else [fix("S16", "build")]
+    now = await review_scope(i.conn, i.case_id, i.reads, i.pack, i.opened_pages)
+    fixes = [] if now is not None and i.scope_text == [p.text for p in now] else [fix("S16", "build")]
     # The page gate's other two guards stay (PV-15): a page that cannot be read and has no typing, and records that
     # are still being processed, block signing here as they do in `all_pages_read`.
     fixes += [fix("S10", no) for no in i.completeness.untyped]
@@ -588,7 +636,7 @@ async def _review_scope_stated(i: Inputs, r: Result) -> Result:
     return r.failing(fixes)
 
 
-async def _core_read_in_full(i: Inputs, r: Result) -> Result:
+async def _core_read_in_full(i: Reading, r: Result) -> Result:
     """Every entry to read in full (decision 0048) is on a page the named expert has read in this case, pages set aside
     left out. A version with no period set by the expert, one sorted before the core was worked out, or one whose sort
     failed or is under way, never passes: what an earlier sort left may not be the whole core. Two things are in no
@@ -628,7 +676,7 @@ def _sort_again(r: Result) -> Result:
     return r.failing([fix("issues", "confirm")])
 
 
-async def _spot_check_done(i: Inputs, r: Result) -> Result:
+async def _spot_check_done(i: Reading, r: Result) -> Result:
     """A sample of the records that did not match the issues was drawn for the current focus and the expert marked
     every item in it. It covers `SPOT_CHECK_SAMPLE_SIZE` entries or all that can be seen (a draw short only because
     pages are set aside is finished, and the appendix says so). A shorter one is not finished: opening the spot check
@@ -867,6 +915,13 @@ async def _guidance_in_force(i: Inputs, r: Result) -> Result:
 
 
 Check = Callable[[Inputs, Result], Awaitable[Result]]
+READING_CHECKS: dict[str, Callable[[Reading, Result], Awaitable[Result]]] = {
+    "all_pages_read": _all_pages_read,
+    "words_confirmed": _words_confirmed,
+    "core_read_in_full": _core_read_in_full,
+    "review_scope_stated": _review_scope_stated,
+    "spot_check_done": _spot_check_done,
+}
 CORE_CHECKS: dict[str, Check] = {
     "report_built": _report_built,
     "draft_current": _draft_current,
@@ -874,11 +929,7 @@ CORE_CHECKS: dict[str, Check] = {
     "citations_resolve": _citations_resolve,
     "facts_unchanged_since_cited": _facts_unchanged,
     "quotes_verbatim": _quotes_verbatim,
-    "all_pages_read": _all_pages_read,
-    "words_confirmed": _words_confirmed,
-    "core_read_in_full": _core_read_in_full,
-    "review_scope_stated": _review_scope_stated,
-    "spot_check_done": _spot_check_done,
+    **READING_CHECKS,
     "findings_decided": _findings_decided,
     "dates_cited": _dates_cited,
     "no_provisional_opinions": _no_provisional,

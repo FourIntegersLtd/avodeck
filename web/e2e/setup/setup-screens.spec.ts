@@ -68,3 +68,21 @@ test("S06b Issues and the dates you will read in full: confirming without the da
   await expect(dates.getByLabel("First day")).toBeFocused();
   await expectAccessible(page);
 });
+
+// ROUGH-020: the bar of buttons stays at the bottom of a tall window, and never covers the box just opened.
+for (const height of [560, 760]) {
+  test(`S06b the box for an issue of your own is clear of the button bar in a window ${height}px tall`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    await page.goto(`/cases/${CASE_A}/issues`);
+    await page.getByRole("button", { name: "Add an issue of your own" }).click();
+    const box = page.getByLabel("The issue, in your words");
+    await expect(box).toBeFocused();
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Add this issue" })).toBeInViewport({ ratio: 1 });
+    const form = (await page.getByRole("form", { name: "Add an issue of your own" }).boundingBox())!;
+    const bar = (await page.locator(".av-setup-footer").boundingBox())!;
+    expect(form.y + form.height).toBeLessThanOrEqual(bar.y + 1);
+    await page.keyboard.type("Whether the follow-up was arranged"); // the button is off until there is something to add
+    await page.getByRole("button", { name: "Add this issue" }).click({ trial: true }); // and nothing lies over it
+  });
+}

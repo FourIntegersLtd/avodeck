@@ -453,7 +453,7 @@ async def test_a_queued_job_does_nothing_and_finishes_cleanly_when_the_choice_is
 
 
 @pytest.mark.usefixtures("focus_on")
-async def test_the_account_default_decides_when_the_case_has_no_choice_of_its_own(
+async def test_the_account_default_moves_no_case_already_made(
     admin: psycopg.Connection,
     api_db: Database,
     worker_dsn: str,
@@ -462,14 +462,16 @@ async def test_the_account_default_decides_when_the_case_has_no_choice_of_its_ow
     storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
-        choose(admin, h.case_id, None)
+        choose(admin, h.case_id, False)
+        admin.execute("update app.people set focus_review_default = true where id = %s", (h.expert,))
         await Rows(admin, seed, h).entry("chest pain")
         add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
         await run(h)
-        assert stored(admin, h.case_id) == {}  # the default is off
-        admin.execute("update app.people set focus_review_default = true where id = %s", (h.expert,))
+        assert stored(admin, h.case_id) == {}  # the case is off, whatever the account says
+        choose(admin, h.case_id, True)
+        admin.execute("update app.people set focus_review_default = false where id = %s", (h.expert,))
         await run(h)
-        assert len(stored(admin, h.case_id)) == 1  # the worker reads the expert's default too
+        assert len(stored(admin, h.case_id)) == 1  # and on when the case is on
 
 
 @pytest.mark.usefixtures("focus_on")

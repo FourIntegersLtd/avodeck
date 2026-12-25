@@ -212,7 +212,7 @@ async def test_with_every_issue_taken_out_one_issue_and_a_confirm_clear_the_chec
 
     async def confirm() -> httpx.Response:
         seen = (await client.get(ready.url("focus"))).json()["fingerprint"]
-        return await client.post(ready.url("focus/confirm"), json={"seen": seen})
+        return await client.post(ready.url("focus/confirm"), json={"seen": seen, "without_words": True})
 
     refused = await confirm()
     assert refused.status_code == 409 and code(refused) == "no_issues", refused.text

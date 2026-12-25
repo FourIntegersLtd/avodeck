@@ -1,6 +1,6 @@
 # 0039 Focused review and checking a fact when it is cited
 
-Date: 2026-11-16 · Status: accepted, built and merged with all flags off (PRs #323, #324, #326, #336 to #341); amended by ADR 0048 (2026-12-23) · Decided by: foundation-owner, approved by the founder · Builds on: ADR 0004 (the AI never writes opinion), ADR 0028 (records transcript), ADR 0034 (bundle split and role gates), architecture rules 1, 2 and 3 · Flags, all off by default: `verify_at_cite`, `focus_filter`, `focus_ai_terms`
+Date: 2026-11-16 · Status: accepted, built and merged with all flags off (PRs #323, #324, #326, #336 to #341); amended by ADR 0048 (2026-12-23) and on 2026-12-25 · Decided by: foundation-owner, approved by the founder · Builds on: ADR 0004 (the AI never writes opinion), ADR 0028 (records transcript), ADR 0034 (bundle split and role gates), architecture rules 1, 2 and 3 · Flags, all off by default: `verify_at_cite`, `focus_filter`, `focus_ai_terms`
 
 **Context.** Experts have told us two things. They will not read every page of a 1,000 to 4,000 page bundle when the case turns on one or two issues, and they will not confirm every line the system found. The product today assumes both: the product paragraph in `AGENTS.md` and architecture section 1 say the expert reads every page and checks every suggestion, and the final check `all_pages_read` fails a report until every page is read. An expert who cannot honestly tick that box either stops using the product or ticks pages they did not read, which is the worse outcome for the court.
 
@@ -77,6 +77,18 @@ T-06c (flag `focus_ai_terms`, off) asks the model for related search words for a
 
 The staff flag `focus_filter` stays the kill switch. Focused review is on for a case only if the flag is on for the case's named expert **and** the expert's choice resolves to on. The choice resolves as: the case's own choice if one was made (`app.focus_case_choices`, set by the named expert, read by anyone who can view the case content); otherwise the named expert's account default (`app.people.focus_review_default`, changed on Account and security); otherwise off. Foundation owns the storage and one read contract (`core/contracts/focus.on_for_case`, route dependency `require_focus_on`, web hook `useFocusOn(caseId)` fed by `GET /cases/{case_id}/focus-choice`). Switching a case off after a version was confirmed keeps every row; nothing is deleted and a served report stays locked. Rules 1 to 11 hold; the intended-purpose statement is unchanged.
 
+*Superseded in part on 2026-12-25: the account default no longer reaches a case that already exists (below).*
+
 ## Amendment (2026-12-23): superseded in part by ADR 0048
 
 ADR 0048 adds a must-read core with a period the expert sets, and five searches that can only move a record up, one of them an AI read. It replaces the 95 percent gate and the five-entry spot check, and widens this record's reading of rule 1 to allow that AI read within stated limits. The evidence and status above were corrected on the same day. Everything else here stands: nothing is hidden, facts wait until the page is read, facts are checked when cited, the expert chooses, and the flags are off.
+
+## Amendment (2026-12-25): the choice is saved with the case
+
+**Why.** The browser audit of 25 December 2026 (BLOCKS-002) found that flipping the account switch, whose label is "Focus on the issues in my new cases", changed every older case whose own switch had never been pressed. A report rebuilt after that lost "What I reviewed", with no warning. Focused review could also come on in an older case with none of the steps that the case's own switch takes (WRONG-009).
+
+**What changes.** The choice is written on the case when the case is made, from the named expert's account default at that moment (migration 0092, a trigger on `app.cases`, so it holds for `POST /cases` and for a replacement case, which takes its new expert's default). After that only the case's own switch changes it. The resolution is now: the staff flag for the named expert **and** the choice saved on the case. After the migration every case has a row, so the account default no longer decides any case (the code still falls back to it for a case with no row, only so that code live a moment before the migration switches nothing off). A case whose named expert changes before serving keeps its own setting until the new expert presses the case's switch.
+
+**Cases that existed.** The migration gives each case without a row its named expert's account default as it stood when the migration ran, which is what the case resolved to. The staff flag was not folded in: it stays the kill switch above the choice, so switching it off and on again brings every case back as it was. A case the expert had already moved by flipping the account switch before that day keeps its setting of that day: nothing records what it was before, and the case's own switch puts it right.
+
+**What does not change.** Switching a case off with its own switch still takes the review-scope appendix out of the next build, as before. A served report stays locked.

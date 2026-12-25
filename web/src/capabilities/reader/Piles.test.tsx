@@ -193,13 +193,35 @@ describe.each([
   test.each([
     ["scoring", "We're putting your records in reading order. You can read in page order meanwhile."],
     ["failed", "We couldn't sort your records this time. You can read them in page order."],
-    ["none", "No words have been chosen yet, so your records are in page order."],
+    ["idle", "Your records have not been sorted yet. You can read them in page order."],
+    ["none", "You haven't confirmed the issues in this case yet, so there is no reading order to show. You can read every page in page order."],
   ] as const)("while the status is %s it says so, lists no entries and offers page order", async (status, words) => {
     mockPiles(pack, { status });
     renderAt(PATH);
     expect(await screen.findByText(words)).toBeVisible();
     expect(screen.queryByLabelText(/^Entry on page/)).toBeNull();
     expect(screen.getByRole("link", { name: "Show all in page order" })).toHaveAttribute("href", `/cases/${CASE_ID}/read`);
+  });
+
+  // WRONG-009: a list that cannot be shown always leads to the screen that can start it.
+  test.each([
+    ["none", "Go to the issues", null],
+    ["idle", "Check your issues", "We sort them when we have finished reading your records. If that is done, open your issues and choose \"Confirm issues\"."],
+    ["failed", "Check your issues", "To try again, open your issues and choose \"Confirm issues\"."],
+  ] as const)("while the status is %s it links to the issues and says what that does", async (status, link, how) => {
+    mockPiles(pack, { status });
+    const { container } = renderAt(PATH);
+    expect(await screen.findByRole("link", { name: link })).toHaveAttribute("href", `/cases/${CASE_ID}/issues`);
+    if (how) expect(screen.getByText(how)).toBeVisible();
+    expect(screen.queryByText(/every entry is in one of these groups/)).toBeNull(); // there are no groups to see
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("while the records are being sorted there is nothing to do on the issues", async () => {
+    mockPiles(pack, { status: "scoring" });
+    renderAt(PATH);
+    await screen.findByText("We're putting your records in reading order. You can read in page order meanwhile.");
+    expect(screen.queryByRole("link", { name: /issues/i })).toBeNull();
   });
 
   test("when the sorting finishes the case stream makes it load again, without asking over and over", async () => {

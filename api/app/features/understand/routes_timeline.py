@@ -75,11 +75,15 @@ async def _gaps(
     shown: list[repo.SeenFact],
     as_seen_on: date | None,
     bounds: tuple[date, date],
+    whole: list[repo.SeenFact] | None,
 ) -> list[Gap]:
-    """Gaps for the open things to look at; the whole dated record is read only when there is one."""
+    """Gaps for the open things to look at; the whole dated record is read only when there is one, and only when the
+    entries already read are not it (`whole`)."""
     found = await gaps.open_findings(conn, case_id)
     if not found:
         return []
+    if whole is not None:
+        return await gaps.assemble(conn, case_id, pack, found, shown, whole)
     within = repo.Filters(as_seen_on=as_seen_on, bounds=bounds)
     arrived = await repo.visible_facts(request, conn, case_id, within, dated_only=True)
     return await gaps.assemble(conn, case_id, pack, found, shown, arrived)
@@ -123,6 +127,7 @@ async def timeline(
     facts = await repo.visible_facts(
         request, conn, case_id, filters, limit=None if limit is None else limit + 1, after=after
     )
+    narrowed = any(x is not None for x in (since, until, status, question_id, only, limit))
     next_cursor = None
     if limit is not None and len(facts) > limit:
         facts = facts[:limit]
@@ -236,7 +241,7 @@ async def timeline(
             )
             for key, got in placed
         ],
-        gaps=await _gaps(request, conn, case_id, pack, kept, as_seen_on, bounds),
+        gaps=await _gaps(request, conn, case_id, pack, kept, as_seen_on, bounds, None if narrowed else facts),
         unplaced=[event(f) for f in unplaced],
         doubtful=[event(f) for f in doubtful],
         guidance_changed=await guidelines.changed(conn, case_id, pack.guidelines()),

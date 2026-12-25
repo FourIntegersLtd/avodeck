@@ -74,22 +74,24 @@ async def test_the_case_answer_gives_the_parts_and_the_resolved_value(
 ) -> None:
     path = f"/v1/cases/{world['case']}/focus-choice"
     client = await client_for(world["viewer"])
+    made_at = (await client.get(path)).json()["set_at"]
+    assert made_at is not None  # saved with the case
     assert (await client.get(path)).json() == {
         "available": False,
-        "case_choice": None,
+        "case_choice": False,
         "account_default": False,
         "on": False,
-        "set_by": None,
-        "set_at": None,
+        "set_by": str(world["expert"]),
+        "set_at": made_at,
     }
     seed.flag("focus_filter", "person", world["expert"])
     admin.execute("update app.people set focus_review_default = true where id = %s", (world["expert"],))
-    body = (await client.get(path)).json()  # the expert's default and flag count for the viewer too
-    assert (body["available"], body["case_choice"], body["account_default"], body["on"]) == (True, None, True, True)
-    async with api_db.request(scope_for(world["expert"])) as conn:
-        await focus.set_case_choice(conn, world["case"], False)
-    body = (await client.get(path)).json()
+    body = (await client.get(path)).json()  # the expert's default does not move a case already made (BLOCKS-002)
     assert (body["available"], body["case_choice"], body["account_default"], body["on"]) == (True, False, True, False)
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        await focus.set_case_choice(conn, world["case"], True)
+    body = (await client.get(path)).json()  # the expert's flag and the case's row count for the viewer too
+    assert (body["available"], body["case_choice"], body["account_default"], body["on"]) == (True, True, True, True)
     assert body["set_by"] == str(world["expert"]) and body["set_at"] is not None
 
 
@@ -111,10 +113,10 @@ async def test_a_route_behind_the_user_choice_is_404_until_it_is_on_for_the_case
     mount(app, gated)
     client = await client_for(world["expert"])
     path = f"/v1/cases/{world['case']}/zz-focused"
-    admin.execute("update app.people set focus_review_default = true where id = %s", (world["expert"],))
+    admin.execute("update app.focus_case_choices set enabled = true where case_id = %s", (world["case"],))
     assert (await client.get(path)).status_code == 404  # the choice is on but the staff flag is off
     seed.flag("focus_filter", "person", world["expert"])
     assert (await client.get(path)).status_code == 200
-    admin.execute("update app.people set focus_review_default = false where id = %s", (world["expert"],))
-    assert (await client.get(path)).status_code == 404  # the flag is on but nothing chose it
+    admin.execute("update app.focus_case_choices set enabled = false where case_id = %s", (world["case"],))
+    assert (await client.get(path)).status_code == 404  # the flag is on but the case's choice is off
     assert (await (await client_for(world["outsider"])).get(path)).status_code == 404

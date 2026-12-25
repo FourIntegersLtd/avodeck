@@ -260,6 +260,9 @@ def with_header(page: str, header: str) -> str:
 _PAGE_CODE = {"no_words": "no_cited_words"}
 
 
+CROSSED_OUT = "crossed_out"  # a fact was dropped because it cites a crossed-out word
+
+
 @dataclass(frozen=True)
 class Sorted:
     kept: list[Mapping[str, Any]]
@@ -273,6 +276,8 @@ def sort_facts(output: Mapping[str, Any], words: Mapping[str, str], struck: set[
     clean = [f for f in facts if not set(f.get("word_ids", [])) & struck]
     kept, refused = provenance.check_items(clean, words)
     codes = list(dict.fromkeys(_PAGE_CODE.get(r.reason, r.reason) for r in refused))
+    if len(clean) < len(facts):
+        codes.append(CROSSED_OUT)
     return Sorted(kept=list(kept), refused=len(refused), struck=len(facts) - len(clean), codes=codes)
 
 

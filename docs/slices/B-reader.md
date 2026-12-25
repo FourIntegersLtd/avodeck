@@ -8,7 +8,7 @@ The expert reads every page of the bundle themselves. AI suggestions for a page 
 ## Screens
 - 09 Reading (`S09-Reader`): page image, "Mark as read", suggestions with highlighted words, keyboard navigation, progress
 - 10 Pages we couldn't read (`S10-CouldntRead`): queue, expert transcription (typed or dictated), relevance, clearer-copy request, optional second reading
-- 09c Reading by what matters (S09c, at `/cases/{id}/read/reading-order?group=`; the old address `read/piles?pile=` leads there; ADR 0039, on for a case only when the staff flag `focus_filter` is on AND the expert's choice for the case resolves to on: the case's own choice, else the account default, else off; either off, the reader is as before): the entries in groups (matches, possible, always shown, could not be read reliably, not matched), nothing hidden and page order one tap away, one "I've read this" for each entry, the words that matched marked on the page once it is read, and the spot check of the "not matched" group
+- 09c Reading by what matters (S09c, at `/cases/{id}/read/reading-order?group=`; the old address `read/piles?pile=` leads there; ADR 0039, on for a case only when the staff flag `focus_filter` is on AND the choice saved on the case is on; either off, the reader is as before): the entries in groups (matches, possible, always shown, could not be read reliably, not matched), nothing hidden and page order one tap away, one "I've read this" for each entry, the words that matched marked on the page once it is read, and the spot check of the "not matched" group
 - Today cards: registers "pages left to read" and "pages to type out" via `NeedsYouItem`
 
 ## Endpoints (architecture 5.2)

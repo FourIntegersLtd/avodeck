@@ -257,3 +257,18 @@ async def test_a_date_received_in_the_future_is_refused_and_not_saved(
     assert (refused.status_code, refused.json()["error"]["field"]) == (422, "received_on")
     row = admin.execute("select received_on from app.documents where id = %s", (world["first"],)).fetchone()
     assert row is not None and row[0] != dt.date(2030, 1, 1)
+
+
+async def test_the_summary_says_how_many_suggested_copies_are_still_to_be_read(
+    admin: psycopg.Connection, world: dict[str, Any], client_for: ClientFor
+) -> None:
+    """The screen offers to read a copy nobody has confirmed only when the summary gives its count."""
+    admin.execute(
+        "update app.pages set text_source = 'ocr' where bundle_page_no = 5"
+        " and bundle_id = (select bundle_id from app.cases where id = %s)",
+        (world["case"],),
+    )
+    client = await client_for(world["viewer"])
+    body = (await client.get(f"/v1/cases/{world['case']}/bundle/summary")).json()
+    assert body["unread_copies"] == 1
+    assert 5 not in body["unread_pages"]
