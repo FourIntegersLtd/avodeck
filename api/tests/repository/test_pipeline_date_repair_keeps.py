@@ -187,3 +187,42 @@ async def test_a_date_after_the_records_were_received_stays_marked_as_time_passe
     case.admin.execute("update app.documents set received_on = %s where id = %s", (dt.date(2021, 1, 1), case.document))
     got = await case.run(["12/05/2021 Consultation", "Amoxicillin 500mg"], "Amoxicillin 500mg", DAY, basis, **env)
     assert got == (DAY, "please_check")
+
+
+@pytest.mark.parametrize(
+    ("lines", "stored", "basis", "born"),
+    [
+        (["Name A 14/03/1969", "TSH 4"], dt.date(1969, 3, 14), "printed", [dt.date(1969, 3, 14)]),
+        (["12/05/21 seen", "TSH 4"], dt.date(2021, 12, 5), "printed_century", []),  # day and month swapped
+        (["05/12/2021 Consultation", "TSH 4"], DAY, "printed", []),
+        (["note", "Signed 01/02/20", "12/05/ 21 TSH 4"], dt.date(2020, 2, 1), "printed", []),  # split over words
+    ],
+    ids=["birth date", "swapped, two-digit year", "swapped", "own line split"],
+)
+async def test_a_second_run_never_takes_the_mark_off_a_wrong_date(
+    case: Case, env: dict[str, Any], lines: list[str], stored: dt.date, basis: str, born: list[dt.date]
+) -> None:
+    assert await case.run(lines, "TSH 4", stored, basis, born=born, **env) == (stored, "please_check")
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["12th May 2021", "12 May 21", "12-May-21", "May 12, 2021", "12 / 05 / 2021", "Seen(12/05/2021)"],
+)
+async def test_a_date_printed_in_a_form_not_read_is_kept_and_marked(
+    case: Case, env: dict[str, Any], written: str
+) -> None:
+    got = await case.run([written, "take with food", "TSH 4"], "TSH 4", DAY, "printed", **env)
+    assert got == (DAY, "please_check")
+
+
+@pytest.mark.parametrize("fields", [{}, {"date": "06/09/10"}], ids=["no pointer", "pointer"])
+async def test_a_possible_century_is_not_swapped_when_later_records_arrive(
+    case: Case, env: dict[str, Any], fields: dict[str, str]
+) -> None:
+    """The day the records were received moves on as records are added; the pages did not get any later."""
+    case.admin.execute("update app.documents set received_on = %s where id = %s", (dt.date(2024, 1, 1), case.document))
+    got = await case.run(
+        ["06/09/10 TSH 4"], "TSH 4", dt.date(1910, 9, 6), "printed_century", fields=fields, **env
+    )
+    assert got == (dt.date(1910, 9, 6), "printed_century")
