@@ -869,7 +869,15 @@ def test_a_short_flag_with_no_unit_is_left_out_and_marked(row: str, figure: str,
         ("H|3.5-5.3|K|5.9|mmol/L|L|133-146|Na|130", "5.9", "K", "mmol/L", {"flag": "L"}, "flag"),
         ("3.5-5.3|K|4.1|mmol/L|133-146|Na|140|2.0-7.5|WBC|9", "140", "Na", "", {"reference_range": "2.0-7.5"}, "range"),
         ("3.5-5.3|K|4.1|4.2|133-146|Na|140", "4.1", "K", "", {"reference_range": "133-146"}, "range"),
+        ("10^9/L|WBC|12.1|g/L|Hb|128", "12.1", "WBC", "g/L", {}, "unit"),
+        ("4.0-11.0|10^9/L|WBC|12.1|130-170|g/L|Hb|128", "12.1", "WBC", "g/L", {}, "unit"),
+        ("4.0-11.0|10^9/L|WBC|12.1|130-170|g/L|Hb|128", "12.1", "WBC", "", {"reference_range": "130-170"}, "range"),
+        ("<5|mg/L|CRP|45|130-170|g/L|Hb|128", "45", "CRP", "g/L", {}, "unit"),
+        ("<5|CRP|45|mg/L|(130-170)|Hb|128|g/L", "45", "CRP", "mg/L", {"reference_range": "(130-170)"}, "range"),
         # Nothing before the first name and nothing after the last figure: it cannot be told.
+        ("K|4.1|133-146|mmol/L|Na|140", "4.1", "K", "mmol/L", {"reference_range": "133-146"}, "range"),
+        ("K|4.1|High|mmol/L|Na|150", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("K|4.1|mmol/L|(133-146)|Na|140|mmol/L", "4.1", "K", "mmol/L", {"reference_range": "(133-146)"}, "range"),
         ("Hb|180|g/L|L|Ferritin|9|ug/L", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
         ("K|4.1|mmol/L|133-146|Na|140", "4.1", "K", "mmol/L", {"reference_range": "133-146"}, "range"),
     ],
@@ -879,7 +887,7 @@ def test_what_stands_right_before_the_next_name_may_be_the_next_results(
 ) -> None:
     key = {"range": "reference_range"}.get(left_out, left_out)
     for page in both_ways(row):
-        got = page.check([figure], name=name, unit=unit, also=also)
+        got = page.check([figure], name=name, unit=unit, also=also, units=["g/L", "10^9/L", "mg/L", "mmol/L"])
         assert got.doubt == result_rows.OTHER_ROW and key in got.leave_out, row
 
 
@@ -889,6 +897,9 @@ def test_what_stands_right_before_the_next_name_may_be_the_next_results(
         ("Hb|180|g/L|H|Ferritin|9|ug/L|L", "180", "Hb", "g/L", {"flag": "H"}),
         ("K|4.1|mmol/L|3.5-5.3|Na|140|mmol/L|133-146", "4.1", "K", "mmol/L", {"reference_range": "3.5-5.3"}),
         ("Pulse|72|bpm|Temp|36.8", "72", "Pulse", "bpm", {}),
+        ("Hb|180|g/L|130-170|CRP|45|mg/L|<5", "180", "Hb", "g/L", {"reference_range": "130-170"}),
+        ("TSH|2.6|0.3-4.2|mU/L|K|4.1|3.5-5.3|mmol/L", "2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}),
+        ("Biochemistry|Sodium|140|mmol/L|K|4.1|mmol/L", "140", "Sodium", "mmol/L", {}),
         ("Hb|180 g/L H|Ferritin|9|ug/L", "180", "Hb", "g/L", {"flag": "H"}),  # beside its figure, a gap before the name
     ],
 )  # fmt: skip
@@ -897,3 +908,26 @@ def test_what_follows_the_last_figure_too_belongs_to_the_figure_before_it(
 ) -> None:
     got = Page([tuple(row.split("|"))]).check([figure], name=name, unit=unit, also=also, flags=["H", "L"])
     assert got == result_rows.Checked(), row
+
+
+def test_a_cell_before_the_name_that_no_result_was_read_with_may_be_a_unit() -> None:
+    page = Page([("fL", "MCV", "77", "g/L", "Hb", "128")])
+    got = page.check(["77"], name="MCV", unit="g/L", units=["g/L"])
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"unit"}))
+
+
+def test_a_row_of_many_ranges_takes_a_few_looks_at_each_word(monkeypatch: pytest.MonkeyPatch) -> None:
+    looked = 0
+    atoms = provenance.atoms
+
+    def counted(text: str) -> list[str]:
+        nonlocal looked
+        looked += len(text.split()) or 1
+        return atoms(text)
+
+    page = Page([("Ferritin", "8", *["1-2"] * 400, "Potassium", "4.1")])
+    r = fields_of()
+    monkeypatch.setattr(provenance, "atoms", counted)
+    fields = {str(r.test): "Ferritin", str(r.reference_range): "1-2"}
+    result_rows.check_result(r, fields, "8", page.ids("8"), page.words, page.layout)
+    assert looked < 400 * len(page.words)
