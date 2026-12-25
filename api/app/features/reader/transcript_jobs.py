@@ -11,10 +11,12 @@ Logs carry exception types only and never a word of the record (rule 6).
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import threading
 import uuid
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -37,7 +39,9 @@ KIND = "export_transcript"
 KIND_PDF = "export_transcript_pdf"
 PAGE = 200
 PICTURES_AT_ONCE = 6  # full-size page pictures fetched, opened and held at the same time
-_ONE_PDF = threading.Lock()  # the PDF library's fonts, with their read position, are shared by the whole process
+# One thread for every PDF build in the process: the PDF library's fonts, with their read position, are shared, so two
+# builds must never run at once, and the ones waiting hold no thread.
+_PDF_THREAD = ThreadPoolExecutor(max_workers=1, thread_name_prefix="transcript-pdf")
 DOWNLOADED = "case.transcript_downloaded"
 # Jobs made from this day on record the hash of what they build; a file with no recorded hash is not handed over.
 HASH_RECORDED_FROM = datetime(2026, 11, 12, tzinfo=UTC)
@@ -211,10 +215,16 @@ async def _pictures(
     return found
 
 
-def _build_pdf(*args: Any, **kwargs: Any) -> bytes:
-    """`build_pdf`, one at a time in the process. Runs on a thread, so waiting for a turn holds up nothing else."""
-    with _ONE_PDF:
-        return transcript_pdf.build_pdf(*args, **kwargs)
+async def _build_pdf(*args: Any, **kwargs: Any) -> bytes:
+    """`build_pdf`, one at a time on its own thread. A cancelled build that is waiting never starts; one under way is
+    told to stop, so the thread is soon free for the next."""
+    stop = threading.Event()
+    build = functools.partial(transcript_pdf.build_pdf, *args, stopped=stop.is_set, **kwargs)
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_PDF_THREAD, build)
+    except asyncio.CancelledError:
+        stop.set()
+        raise
 
 
 async def export_transcript_pdf(ctx: JobContext) -> None:
@@ -232,8 +242,8 @@ async def export_transcript_pdf(ctx: JobContext) -> None:
         case_label = await _case_label(conn, ctx.case_id)
         key = await crypto.key(conn, ctx.case_id, create=True)
     pictures = await _pictures(storage, crypto, key, ctx.case_id, pages)
-    document = await asyncio.to_thread(
-        _build_pdf, layout, pictures, date_order=pack.date_order, language=pack.language, received=received,
+    document = await _build_pdf(
+        layout, pictures, date_order=pack.date_order, language=pack.language, received=received,
         prepared_on=_today(pack), case_label=case_label,
     )  # fmt: skip
     path = transcript_path(ctx.case_id, ctx.job_id, "pdf")
