@@ -226,7 +226,7 @@ async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(
         return await real(*args, **kwargs)
 
     client = await client_for(world["expert"])
-    seen = {"seen": (await client.get(url(world, "focus"))).json()["fingerprint"]}
+    seen = {"seen": (await client.get(url(world, "focus"))).json()["fingerprint"], "without_words": True}
     monkeypatch.setattr(routes_focus, "_snapshot", slow)
     done = await asyncio.gather(*(client.post(url(world, "focus/confirm"), json=seen) for _ in range(4)))
     assert [d.status_code for d in done] == [200, 200, 200, 200]

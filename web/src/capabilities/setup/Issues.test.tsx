@@ -458,7 +458,7 @@ describe("Confirm says what the expert saw (review of FR-02)", () => {
     const sent = seenByServer();
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
-    await waitFor(() => expect(sent).toEqual([{ seen: "c".repeat(64) }]));
+    await waitFor(() => expect(sent).toEqual([{ seen: "c".repeat(64), without_words: false }]));
   });
 
   test.each([
@@ -477,7 +477,7 @@ describe("Confirm says what the expert saw (review of FR-02)", () => {
     expect(sent).toEqual([]);
     expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm issues" }));
-    await waitFor(() => expect(sent).toEqual([{ seen: "d".repeat(64) }]));
+    await waitFor(() => expect(sent).toEqual([{ seen: "d".repeat(64), without_words: false }]));
   });
 
   test("a change that lands at the last moment is refused by the server, and the screen shows it and says so", async () => {
