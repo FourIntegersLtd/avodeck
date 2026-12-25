@@ -338,3 +338,26 @@ def test_a_finding_in_words_and_a_name_with_no_value_do_not_keep_another_rows_ra
     assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
     empty = Page([("Protein",), ("Cholesterol", "7.9", "High", "0-5")]).check(["Protein"], name="Protein", also=also)
     assert empty == result_rows.Checked(result_rows.NO_VALUE, frozenset(also))
+
+
+@pytest.mark.parametrize(
+    ("before", "name", "also"),
+    [
+        ("Potassium 4.1 mmol/L 3.5-5.3", "Ferritin", {"reference_range": "3.5-5.3"}),
+        ("Cholesterol 7.9 High", "Ferritin", {"flag": "High"}),
+        ("Cholesterol 7.9 0-5 High", "Serum ferritin", {"reference_range": "0-5", "flag": "High"}),
+    ],
+)
+@pytest.mark.parametrize("start", [0, 1, 2])
+def test_on_a_typed_out_page_the_result_before_keeps_its_own_range_and_flag(
+    before: str, name: str, also: dict[str, str], start: int
+) -> None:
+    cited = f"{name} 8 ug/L".split()[start:]
+    got = typed(f"{before} {name} 8 ug/L").check(cited, name=name, unit="ug/L" if "ug/L" in cited else "", also=also)
+    assert got.doubt == result_rows.OTHER_ROW and set(also) <= got.leave_out
+
+
+def test_on_a_typed_out_page_a_range_that_repeats_the_unit_does_not_hide_the_flag() -> None:
+    page = typed("Ferritin 8 ug/L (15 - 300 ug/L) Low Potassium 4.1 mmol/L")
+    also = {"reference_range": "15 - 300", "flag": "Low"}
+    assert page.check(["Ferritin", "8", "ug/L"], name="Ferritin", unit="ug/L", also=also) == result_rows.Checked()
