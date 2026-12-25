@@ -114,6 +114,10 @@ class FocusOut(BaseModel):
     issues: list[FocusIssueOut]
     version: int | None = Field(description="The newest confirmed focus version, or none.")
     reading: bool = Field(description="A letter is still being read, so issues may still appear.")
+    issues_to_find: bool = Field(
+        description="Issues were never looked for in a letter already read, or a question the expert confirmed has"
+        " given none: `POST /focus/find-issues` does both. False while a letter is being read."
+    )
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
     pending_changes: bool = Field(
         description="The expert has issues, words or dates that are not in the newest confirmed version (or there is"
@@ -141,6 +145,11 @@ class FocusConfirmIn(BaseModel):
     seen: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] = Field(
         description="The `fingerprint` of the `GET /focus` the expert was shown."
     )
+
+
+class FocusFoundOut(BaseModel):
+    found: int = Field(description="How many issues the questions already confirmed gave now.")
+    reading: bool = Field(description="A letter is being read for its issues, so more may appear.")
 
 
 class FocusSuggestedOut(BaseModel):
@@ -565,6 +574,28 @@ async def _reading_issues(conn: DbConn, case_id: uuid.UUID) -> bool:
     return bool(row and row[0])
 
 
+async def _find_issues(conn: DbConn, case_id: uuid.UUID, pack: MergedPack) -> int:
+    """Questions confirmed while focused review was off give their issues now; the letter pass still owed is queued
+    after, so it finds them already there. Returns how many issues the questions gave. Safe to repeat."""
+    made = await focus.seed_issues_from_questions(conn, case_id, pack)
+    await _queue_awaited_issues(conn, case_id)
+    return made
+
+
+async def _issues_to_find(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """`_find_issues` has something to do and nothing is doing it: focused review can be on in a case without the
+    case's own switch having been pressed, which is what runs it (WRONG-009)."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.questions where case_id = %s and status in ('confirmed', 'edited')"
+        " and seeded_issue_id is null)",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    if row and row[0]:
+        return True
+    return await _issues_awaited(conn, case_id) and not await _reading_issues(conn, case_id)
+
+
 async def _scoring_wanted(conn: DbConn, case_id: uuid.UUID) -> bool:
     """A confirmed focus version exists and no scoring job is waiting, running or paused for the case."""
     if await scoring_status(conn, case_id) == "none":
@@ -595,10 +626,7 @@ async def put_focus_choice(
         raise not_found()
     await audit.record(conn, action="focus.choice_changed", target=f"focus_choice:{case_id}", case_id=case_id)
     if found.on:
-        # questions confirmed while it was off give their issues now; the letter pass still owed is queued after, so
-        # it finds them already there
-        await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
-        await _queue_awaited_issues(conn, case_id)
+        await _find_issues(conn, case_id, await _pack(request, conn, case_id))
         # records read while it was off were not scored (the bundle-finish hook is skipped while off) though the status
         # may still read ready; scores are rewritten when an entry is scored again, so a confirmed version is scored
         # in full now, unless that job is already waiting or running
@@ -636,6 +664,7 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         issues=issues,
         version=int(last["version"]) if last else None,
         reading=reading,
+        issues_to_find=not reading and await _issues_to_find(conn, case_id),
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
         pending_changes=recorded and not unchanged,
         packs_updated=unchanged and ours_moved,
@@ -645,6 +674,14 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
             conn, case_id, include_removed_issues=before is not None and not snapshot["issues"]
         ),
     )
+
+
+@router.post("/cases/{case_id}/focus/find-issues", response_model=FocusFoundOut)
+async def find_issues(case_id: uuid.UUID, access: Confirm, _on: On, request: Request, conn: DbConn) -> FocusFoundOut:
+    """Look for the issues that were never looked for (`FocusOut.issues_to_find`): what the case's own switch does when
+    it is pressed, for a case where focused review is on and nobody pressed it. The switch itself is not touched."""
+    found = await _find_issues(conn, case_id, await _pack(request, conn, case_id))
+    return FocusFoundOut(found=found, reading=await _reading_issues(conn, case_id))
 
 
 @router.put("/cases/{case_id}/focus/index-date", response_model=IndexDateOut)

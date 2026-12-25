@@ -64,6 +64,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const page = useRef<HTMLDivElement>(null);
   const [stops, setStops] = useState(0); // how often Confirm stopped at something typed and not saved
   const confirming = useBusy();
+  const finding = useBusy();
   const [saved, setSaved] = useState(false);
   const [mustRead, setMustRead] = useState<string | null>(null); // how the last confirm changed the number
   const dates = useReadingDates(caseId, focus.period);
@@ -87,6 +88,16 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
     setNotice(message);
     reload();
   };
+  const find = () =>
+    finding.run(async () => {
+      setNotice(null);
+      try {
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/find-issues", { params: { path: { case_id: caseId } } }));
+        reload();
+      } catch (err) {
+        setNotice(errorMessage(err));
+      }
+    });
   // One button saves everything: the dates as typed, then the issues and ticked words. A date refused stops it there.
   // It confirms only what was on the screen when it was pressed: anything else is shown first (audit row FR-02).
   const confirm = () =>
@@ -135,10 +146,18 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
           <p>{notice}</p>
         </Notice>
       )}
-      {focus.issues.length === 0 && !focus.reading && (
-        <Notice>
-          <p>{sw("issues.none")}</p>
+      {focus.issues_to_find ? (
+        <Notice tone="warning">
+          <p>{sw(focus.issues.length === 0 ? "issues.find_none" : "issues.find_some")}</p>
+          <Button variant="secondary" busy={finding.busy} onClick={find}>{sw("issues.find")}</Button>
         </Notice>
+      ) : (
+        focus.issues.length === 0 && !focus.reading && (
+          <Notice>
+            <p>{sw("issues.none")}</p>
+            <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>
+          </Notice>
+        )
       )}
       {unticked > 0 && (
         <Notice tone="warning">

@@ -117,6 +117,21 @@ function Unticked({ caseId, words }: { caseId: string; words: number }) {
   );
 }
 
+/** The way on when there is no order and none is being made: a confirm on the issues starts the sort, also once more after one that failed. */
+function ToIssues({ caseId, confirmed }: { caseId: string; confirmed: boolean }) {
+  const issues = screenPath("issues", { caseId });
+  return (
+    <>
+      {confirmed && <p>{w("piles.sort_how")}</p>}
+      {issues && (
+        <LinkButton variant="secondary" to={issues}>
+          {w(confirmed ? "piles.unticked_link" : "piles.to_issues")}
+        </LinkButton>
+      )}
+    </>
+  );
+}
+
 /** Every search there is, in the order they are named to the expert. */
 const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
 
@@ -461,7 +476,7 @@ export function Piles() {
       {notice ? (
         <Notice tone={data.status === "failed" ? "amber" : "info"}>
           <p>{w(notice)}</p>
-          {data.status === "scoring" && <SortSince caseId={caseId} changed={changed} locale={locale} />}
+          {data.status === "scoring" ? <SortSince caseId={caseId} changed={changed} locale={locale} /> : <ToIssues caseId={caseId} confirmed={data.status !== "none"} />}
         </Notice>
       ) : (
         <>
