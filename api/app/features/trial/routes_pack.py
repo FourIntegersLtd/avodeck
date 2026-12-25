@@ -23,7 +23,7 @@ from app.core.ai.kit import InvalidOutput
 from app.core.ai.provenance import atoms, has_hidden_characters, without_ignorable
 from app.core.auth.step_up import require_step_up
 from app.core.contracts.case_identity import identity_for
-from app.core.contracts.served import latest_served
+from app.core.contracts.served import latest_served, require_served
 from app.core.errors import ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -210,9 +210,10 @@ async def put_settings(
 
 
 @router.post("/cases/{case_id}/trial-pack", status_code=202, response_model=BuildQueued)
-async def build_pack(case_id: uuid.UUID, conn: DbConn, access: Build, crypto: Crypto) -> BuildQueued:
-    if await latest_served(conn, crypto, case_id) is None:
-        raise conflict("not_served", "A trial pack is built from the served report. Serve it first.")
+async def build_pack(case_id: uuid.UUID, conn: DbConn, access: Build) -> BuildQueued:
+    await require_served(
+        conn, case_id, any_type=True, message="A trial pack is built from the served report. Serve it first."
+    )
     job_id = await registry.enqueue(conn, case_id, "build_trial_pack")
     await conn.execute("update app.trial_pack_settings set requested_job_id = %s where case_id = %s", (job_id, case_id))
     return BuildQueued(job_id=job_id)

@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "osteoporosis_fracture",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that after a wrist fracture in March 2015 the Defendant failed to assess her fracture risk, did not arrange a bone density scan or prescribe bone protection, and that she suffered a hip fracture in December 2016.",
+ "period": {
+  "start": "2015-03-01",
+  "end": "2016-12-31"
+ },
+ "entries": [
+  {"id": "ost-p01", "kind": "note", "source_type": "hospital", "event_date": "2017-02-14", "text": "Scan sheet. T-score hip minus 3.6, spine minus 3.1 (above minus 1.0).", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["T-score hip minus 3.6", "spine minus 3.1"]},
+  {"id": "ost-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2017-01-17", "text": "Alendronic acid 70mg weekly, 4. Calcium with vitamin D twice daily, 112.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Alendronic acid 70mg", "Calcium with vitamin D"]},
+  {"id": "ost-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2014-10-14", "text": "Bone density scan. DNA. Not rebooked.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Bone density scan", "DNA"]},
+  {"id": "ost-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-03-11", "text": "Trip on mat. X-ray no fracture. No height loss, no steroid use.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["no fracture", "No height loss", "no steroid use"]},
+  {"id": "ost-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-11-11", "text": "Friend has osteoperosis, should she have dexter scan? Advised milk.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["osteoperosis", "dexter scan"]},
+  {"id": "ost-p06", "kind": "note", "source_type": "hospital", "event_date": "2017-01-24", "text": "#NOF R, DHS. FRAX not done previously. DEXA please.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["#NOF R", "DHS", "FRAX", "DEXA"]},
+  {"id": "ost-p07", "kind": "note", "source_type": "hospital", "event_date": "2015-01-13", "text": "wedge # Tl2 ?0|d. pa1n 0n stond. ano|gesia. ?0ste0p", "ocr_confidence": 0.6, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["wedge # Tl2 ?0|d", "?0ste0p"]},
+  {"id": "ost-p08", "kind": "note", "source_type": "hospital", "event_date": "2009-02-10", "text": "Broke wrist slipping on kitchen floor, aged 59. Plaster five weeks.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Broke wrist slipping on kitchen floor"]},
+  {"id": "ost-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-12-16", "text": "Glaucoma drops. Choir trip. Hearing loop. Three inches shorter than on her passport and her back has rounded. Flu jab.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Three inches shorter than on her passport and her back has rounded"]},
+  {"id": "ost-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2017-02-21", "text": "ZZB201 active.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZB201"]},
+  {"id": "ost-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2014-09-16", "text": "Only leaned over to pick up the washing and something went crunch in her spine. Early change at 41, never took hormones.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Only leaned over to pick up the washing and something went crunch in her spine", "never took hormones"]},
+  {"id": "ost-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-06-18", "text": "Mother broke her hip at 70, bent double. On prednisolone for years herself.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Mother broke her hip at 70", "bent double"]},
+  {"id": "ost-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-03-07", "text": "Broken sleep due to neighbour's dog.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-01-09", "text": "Bone china cut on finger, steristrip.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-01-13", "text": "Dense breast tissue leaflet requested.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-11-20", "text": "Hip hop class, sore calves.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-10-06", "text": "Hairline scratch on glasses.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2008-12-09", "text": "Osteopath helped neck.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-03-04", "text": "Fall leaves on path, reported to council.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-09-08", "text": "Broken tooth on toffee, dentist.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ost-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2008-05-01", "text": "Ear wax left side. Olive oil drops for a week then irrigation.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n010", "kind": "note", "source_type": "primary_care_record", "event_date": "2014-01-02", "text": "Ear irrigation both sides, clear, drums normal.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-03-05", "text": "Verruca on heel, freezing discussed, prefers to wait.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-02-25", "text": "Contact dermatitis from new washing powder. Changed back.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n013", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-03-31", "text": "Tennis elbow right side. Strap and rest.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n014", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-09-24", "text": "Trigger thumb. Splint, consider injection.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-01-30", "text": "Ganglion on wrist, soft, wants it left.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n016", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2008-04-21", "text": "Hay fever, usual tablets helping.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-07-16", "text": "Styes, second this year. Warm compress.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-09-14", "text": "Dandruff, medicated shampoo advised.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ost-n019", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-11-14", "text": "Ringworm on arm after kitten arrived. Cream two weeks.", "planted": false, "core": true, "lookalike": false},
+  {"id": "ost-n020", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-04-06", "text": "Bunion rubbing. Wide fitting shoes, podiatry if worse.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

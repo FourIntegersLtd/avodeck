@@ -99,6 +99,13 @@ def build(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> 
     )
 
 
+def of_the_packs_kind(admin: psycopg.Connection, w: World, combo: Combo) -> World:
+    """Gives the question the case type's first kind, the one whose entry names views and a legal test (N-016)."""
+    kind = str(default_library().combine(*combo.codes).question_types()[0]["key"])
+    admin.execute("update app.questions set kind = %s where case_id = %s", (kind, w.case))
+    return w
+
+
 def app_for(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads) -> FastAPI:
     """The API with case encryption, the real pack library and the stand-in read log."""
     from app.core.auth.supabase import SupabaseAuth

@@ -6,7 +6,7 @@ S ?= $(SLICE)
 # Run a command in web/ only once the web app has been set up.
 in_web = if [ -f web/package.json ]; then cd web && $(1); else echo "web: not set up yet, skipped"; fi
 
-.PHONY: install dev test test-core test-slice test-api test-web api-client schemathesis eval \
+.PHONY: install dev test test-core test-slice test-api test-web api-client schemathesis eval eval-focus \
 	lint lint-api lint-web eval-data eval-check setup-fixtures check-spec
 
 install:        ## Poetry env for api/ (and pnpm for web/ once it exists)
@@ -45,6 +45,9 @@ schemathesis:
 
 eval:           ## live models against synthetic bundles
 	$(MAKE) -C api eval
+
+eval-focus:     ## focused review searches over the planted bundles; offline and free, counts and row ids only
+	$(MAKE) -C api eval-focus
 
 lint: lint-api lint-web
 

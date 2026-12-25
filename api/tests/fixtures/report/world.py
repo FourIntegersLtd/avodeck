@@ -273,6 +273,11 @@ async def make_ready(
         (w.expert,),
     )
     admin.execute(
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%s, 'zz_type', 'A. Brook', 'abc', 'a.brook@abc.example')",
+        (w.case,),
+    )
+    admin.execute(
         "insert into app.conflict_declarations (case_id, outcome, declared_by) values (%s, 'none', %s)",
         (w.case, w.expert),
     )

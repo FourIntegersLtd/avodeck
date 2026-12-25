@@ -1,6 +1,7 @@
 """Slice B, focused review (decision 0039): a spot check smaller than intended is visible, and honest.
 
-The draw is meant to be 5 entries of the "not matched" pile (all of them when fewer). Setting pages aside can leave
+The draw is meant to be 100 entries of the "not matched" pile (all of them when fewer); `world` makes it 5 here.
+Setting pages aside can leave
 fewer live entries to draw from:
 
 - the view says the intended size and the number drawn, so the screen and the report can tell a short check;

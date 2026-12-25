@@ -84,7 +84,8 @@ export function CaseHome() {
   const total = progress.data?.total ?? 0;
   // Where the work actually stands, decided by the server.
   const carryOn = item.carry_on;
-  const reading = !!carryOn?.screens.includes("reader");
+  const allRead = total > 0 && read >= total; // no page is left to name
+  const reading = !!carryOn?.screens.includes("reader") && !allRead;
   const nextPage = Math.min(read + 1, Math.max(total, 1));
   const resume = reading ? reader(nextPage) : carryOnPath(carryOn, caseId);
   const questionsPath = screenPath("questions", { caseId });
@@ -121,7 +122,7 @@ export function CaseHome() {
                 <span className={`pl-group__swatch pl-group__swatch--${Math.min(i, 2)}`} aria-hidden="true" />
                 <span className="pl-group__name">
                   <strong>{title}</strong>
-                  <span>{wn("home.group_summary", g.files.length, locale, { pages: wn("home.pages", pages, locale) })}</span>
+                  <span>{pages === 0 ? wn("home.group_files", g.files.length, locale) : wn("home.group_summary", g.files.length, locale, { pages: wn("home.pages", pages, locale) })}</span>
                 </span>
                 <span className="pl-group__chev">{open ? w("home.hide") : w("home.show")}</span>
               </button>
@@ -144,8 +145,8 @@ export function CaseHome() {
                         )}
                         {can(item, "case.upload") && (
                           <Button
-                            variant="danger"
-                            className="pl-file__remove"
+                            variant="link"
+                            className="pl-file__remove pl-danger-link"
                             busy={deleting.has(f.id)}
                             onClick={() => removeFile(f.id)}
                             aria-label={w("home.delete_file", { name: f.filename })}
@@ -170,8 +171,8 @@ export function CaseHome() {
           <ol className="pl-home__steps" aria-label={w("home.steps")}>
             {steps.map((st, i) => (
               <li key={st.key} className="pl-home__step" aria-current={i === currentIndex ? "step" : undefined}>
-                {stepFinished(notes[st.key]) ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true" />}
-                <span>{stepLabel(st.key)}</span>
+                {stepFinished(notes[st.key]) ? <StatusMark status="checked" /> : <span className={`pl-home__dot${i === currentIndex ? " pl-home__dot--current" : ""}`} aria-hidden="true">{num(i + 1)}</span>}
+                <span>{stepLabel(st.key)}{i === currentIndex && <span className="pl-home__here">{w("home.here")}</span>}</span>
                 <span className="av-mono pl-file__meta">{note(st.key)}</span>
               </li>
             ))}
@@ -195,7 +196,7 @@ export function CaseHome() {
             <div><dt>{w("home.unreadable")}</dt><dd className="av-mono">{num(s.unreadable)}</dd></div>
           </dl>
           {questionsPath && <Link className="pl-file__open" to={questionsPath}>{w("home.see_questions")}</Link>}
-          {deleteCasePath && <Link className="pl-file__open pl-file__open--danger" to={deleteCasePath}>{w("home.delete_case")}</Link>}
+          {deleteCasePath && <Link className="pl-file__open pl-danger-link" to={deleteCasePath}>{w("home.delete_case")}</Link>}
         </section>
       </aside>
     </div>

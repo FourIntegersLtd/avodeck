@@ -106,7 +106,7 @@ test("dropping the letter makes the case, uploads it, records it as the letter a
   await waitFor(() => expect(calls).toEqual(["create", "start:instructions", "instruction", "prefill"]));
   expect(sent.create).toMatchObject({ organisation_id: TEAM_ORG, label: "Mrs B" });
   expect(sent.instruction).toEqual({ kind: "letter", document_id: "b7777777-7777-4777-8777-777777777777" });
-  expect(await screen.findByText("We're reading the letter. This takes a minute or two.")).toBeInTheDocument();
+  expect(await screen.findByText("We'll read the letter once the name of the person it is about is saved.")).toBeInTheDocument();
   expect(await within(zone).findByText("letter.pdf")).toBeInTheDocument();
 });
 

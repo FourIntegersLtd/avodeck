@@ -1,13 +1,12 @@
 // Messages: what the bell opens. Each kind's words come from the language files
 // (`notifications.kind.<kind>`, which a slice registers); unknown kinds get plain words.
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { formatRelative, hasMessage, t } from "../../foundation/i18n";
 import { useMessages } from "../../foundation/lib/messages";
 import { useSession } from "../../foundation/lib/session";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LoadError, Loading } from "../../foundation/ui";
+import { Button, LoadError, Loading, TextLink } from "../../foundation/ui";
 
 type Message = Schemas["Notification"];
 
@@ -51,7 +50,7 @@ export function Messages() {
                 <p className="av-muted">{formatRelative(new Date(m.created_at), me.person.locale)}</p>
               </div>
               <div className="av-row">
-                {m.case_id && m.case_label && <Link to={`/cases/${m.case_id}`}>{t("messages.open", { case: m.case_label })}</Link>}
+                {m.case_id && m.case_label && <TextLink to={`/cases/${m.case_id}`}>{t("messages.open", { case: m.case_label })}</TextLink>}
                 {!m.read_at && (
                   <Button variant="secondary" onClick={() => markRead(m.id)}>
                     {t("messages.mark_read")}

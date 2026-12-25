@@ -26,6 +26,8 @@ from app.core.db import Database
 from app.core.packs import load_library
 from app.features.setup.focus import pack_terms, seed_issues_from_questions
 from tests.http.test_setup_focus_choice_routes import choice, finish_jobs, jobs
+from tests.http.test_setup_focus_confirm import confirm as confirm_issues
+from tests.http.test_setup_focus_confirm import give_period
 from tests.http.test_setup_focus_issues import ISSUES
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     PARTY,
@@ -175,14 +177,14 @@ async def test_a_reworded_question_gives_the_experts_own_wording_as_their_issue_
     ).fetchall()
     pack = load_library(LAUNCH_ROOT, FIXTURE_ROOT).combine(*LAUNCH.codes)
     assert terms and {t[0] for t in terms} == {w for _, w in pack_terms(pack, text)}
-    # the words are offered, not yet in play: suggested until the expert confirms the issues
+    # the words are offered, not yet in play: suggested until the expert ticks them
     assert {t[1] for t in terms} == {"suggested"}
     assert admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone() == (
         0,
     )  # so nothing is sorted by them before a version is confirmed
 
 
-async def test_the_packs_words_of_a_seeded_expert_issue_are_accepted_and_sorted_by_only_once_confirmed(
+async def test_confirming_does_not_tick_the_packs_words_of_a_seeded_expert_issue(
     client_for: ClientFor,
     world: dict[str, uuid.UUID],
     worker_db: Database,
@@ -206,14 +208,15 @@ async def test_the_packs_words_of_a_seeded_expert_issue_are_accepted_and_sorted_
         ).fetchall()
     }
     assert words
-    done = await client.post(url(world, "focus/confirm"))
+    give_period(admin, world)
+    done = await confirm_issues(client, world)
     assert done.status_code == 200 and done.json()["version"] == 1
     after = admin.execute(
         "select term, status from app.focus_terms where issue_id = %s and origin = 'pack'", (issue[0],)
     ).fetchall()
-    assert {t[0] for t in after} == words and {t[1] for t in after} == {"accepted"}
+    assert {t[0] for t in after} == words and {t[1] for t in after} == {"suggested"}
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
-    assert snapshot is not None and words <= {t["term"] for t in snapshot[0]["terms"]}
+    assert snapshot is not None and snapshot[0]["terms"] == []
 
 
 async def test_a_question_the_expert_added_gives_an_expert_issue_once_it_is_confirmed(
@@ -415,3 +418,24 @@ async def test_no_question_or_issue_text_reaches_a_log(
     printed = "\n".join(r.getMessage() for r in caplog.records)
     assert PARTY not in printed
     assert not any(q["text_verbatim"][:30] in printed for q in got["questions"])
+
+
+async def test_deleting_the_experts_question_removes_the_issue_it_gave(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    body = {"text": "Was the safety netting advice enough?", "kind": got["questions"][0]["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    mine = await confirm(client, world, mine)
+    assert rows(admin, world)[-1][1:4] == (body["text"], "expert", "confirmed")
+    before = rows(admin, world)[:-1]
+    gone = await client.delete(url(world, f"questions/{mine['id']}"), headers={"if-match": f'"{mine["version"]}"'})
+    assert gone.status_code == 204, gone.status_code
+    assert rows(admin, world)[-1][1:4] == (body["text"], "expert", "removed")
+    assert rows(admin, world)[:-1] == before

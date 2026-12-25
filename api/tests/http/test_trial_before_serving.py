@@ -45,6 +45,17 @@ async def test_a_discussion_cannot_be_set_up_before_the_report_is_served(
     assert listed["meetings"] == [] and listed["served"] is False
 
 
+async def test_a_court_bundle_cannot_be_added_before_the_report_is_served(
+    client_for: ClientFor, unserved: World
+) -> None:
+    client = await client_for(unserved.expert)
+    resp = await client.post(
+        unserved.url("court-bundles"), content=b"%PDF-1", headers={"content-type": "application/pdf"}
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "not_served"
+
+
 async def test_the_statement_screen_is_told_the_report_is_served(client_for: ClientFor, world: World) -> None:
     resp = await (await client_for(world.expert)).get(world.url("expert-meetings"))
     assert resp.json()["served"] is True

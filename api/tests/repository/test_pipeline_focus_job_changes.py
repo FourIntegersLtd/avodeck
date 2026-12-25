@@ -3,7 +3,7 @@
 - An entry split by the date repair is scored again: every piece has a pile, and the kept piece does not keep the word
   ids of text that is now in another piece.
 - Scores are stored in one transaction at the end of a run, so a run that fails part way leaves nothing half-finished;
-  `entry_bands` says whether every entry has a pile (`complete`) and leaves out entries on set-aside pages.
+  every entry has a pile after a run that finished, and `entry_bands` leaves out entries on set-aside pages.
 - Confirming twice queues one `score_focus` job until it starts; a run whose version was replaced while it ran stores
   nothing for the old version.
 - The embedder is never asked while a database transaction is open.
@@ -21,9 +21,11 @@ import psycopg
 import pytest
 
 from app.core.ai.pii import Stripped
+from app.core.contracts import focus as contract
+from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.db import Database
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import focus_job, focus_repo
+from app.features.pipeline import focus_job, focus_text
 from app.features.pipeline.paths import word_purpose
 from tests.repository.test_pipeline_focus_job import (
     BANDS,
@@ -53,18 +55,39 @@ async def storage(auth_env: dict[str, str]) -> AsyncIterator[CaseFileStorage]:
         await store.aclose()
 
 
-async def write_words(h: Any, admin: psycopg.Connection, seed: Seed, lines: list[list[str]]) -> uuid.UUID:
-    """One page whose words are laid out one printed line per list, top to bottom."""
-    page = seed.page(h.case_id, seed.document(h.case_id), 1)
+def unsorted(admin: psycopg.Connection, case_id: uuid.UUID, version: uuid.UUID) -> set[uuid.UUID]:
+    """The entries on pages not set aside that have no pile for the version."""
+    found = admin.execute(
+        "select e.id from app.record_entries e join app.pages p on p.id = e.page_id"
+        " where e.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + not_set_aside_sql("p")
+        + " and not exists (select 1 from app.entry_focus_scores s"
+        " where s.entry_id = e.id and s.focus_version_id = %s)",
+        (case_id, version),
+    )
+    return {row[0] for row in found.fetchall()}
+
+
+async def write_words(
+    h: Any,
+    admin: psycopg.Connection,
+    seed: Seed,
+    lines: list[list[str]],
+    *,
+    n: int = 1,
+    document: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """One page (number `n`) whose words are laid out one printed line per list, top to bottom."""
+    page = seed.page(h.case_id, document or seed.document(h.case_id), n)
     words = [(text, row) for row, line in enumerate(lines) for text in line]
     async with h.api_db.request(scope_for(h.expert)) as conn:
-        for n, (text, row) in enumerate(words, start=1):
+        for at, (text, row) in enumerate(words, start=1):
             top = 10 * row
-            sealed = await h.crypto.encrypt(conn, h.case_id, text.encode(), purpose=word_purpose(page, f"w{n}"))
+            sealed = await h.crypto.encrypt(conn, h.case_id, text.encode(), purpose=word_purpose(page, f"w{at}"))
             admin.execute(
                 "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
                 " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
-                (page, h.case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
+                (page, h.case_id, at, f"w{at}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
             )
     return page
 
@@ -106,8 +129,7 @@ async def test_an_entry_split_by_the_date_repair_is_scored_again_so_no_entry_is_
         assert after[whole][0] == "none" and after[whole][2] == [], "the kept piece no longer holds the old word ids"
         middle = ranges[1][0]
         assert after[middle][0] == "match" and after[middle][2][0]["word_ids"] == ["w9"]
-        async with api_db.request(scope_for(h.expert)) as conn:
-            assert (await focus_repo.entry_bands(conn, h.case_id, version)).complete
+        assert unsorted(admin, h.case_id, version) == set()
 
 
 @pytest.mark.usefixtures("focus_on")
@@ -140,15 +162,15 @@ async def test_a_run_that_fails_part_way_leaves_no_scores_and_the_version_is_not
         assert "done" not in set((await h.drain()).values())
         assert stored(admin, h.case_id, version) == {}, "no half-finished piles"
         async with api_db.request(scope_for(h.expert)) as conn:
-            half = await focus_repo.entry_bands(conn, h.case_id, version)
-        assert not half.complete and half.rows == []
+            half = await contract.entry_bands(conn, h.case_id)
+        assert half.rows == [] and len(unsorted(admin, h.case_id, version)) == 3
 
         monkeypatch.setattr(h.crypto, "decrypt", real)
         again = await h.enqueue("score_focus")  # the failed job stays in the list, so look at the new one
         assert (await h.drain())[again] == "done"
         async with api_db.request(scope_for(h.expert)) as conn:
-            whole = await focus_repo.entry_bands(conn, h.case_id, version)
-        assert whole.complete and sum(whole.counts.values()) == 3
+            whole = await contract.entry_bands(conn, h.case_id)
+        assert unsorted(admin, h.case_id, version) == set() and sum(whole.counts.values()) == 3
 
 
 @pytest.mark.usefixtures("focus_on")
@@ -168,12 +190,12 @@ async def test_the_bands_are_not_complete_while_an_entry_has_no_row_and_leave_ou
         await run(h)
         admin.execute("update app.pages set quarantined = true where id = %s", (aside_page,))
         async with api_db.request(scope_for(h.expert)) as conn:
-            got = await focus_repo.entry_bands(conn, h.case_id, version)
+            got = await contract.entry_bands(conn, h.case_id)
         assert [r.entry_id for r in got.rows] == [kept], "an entry on a set-aside page is left out"
-        assert got.counts == {**dict.fromkeys(BANDS, 0), "match": 1} and got.complete
-        add_entry(admin, h.case_id, kept_page, 3, last=4, kind="note")
-        async with api_db.request(scope_for(h.expert)) as conn:
-            assert not (await focus_repo.entry_bands(conn, h.case_id, version)).complete
+        assert got.counts == {**dict.fromkeys(BANDS, 0), "match": 1}
+        assert unsorted(admin, h.case_id, version) == set()
+        added = add_entry(admin, h.case_id, kept_page, 3, last=4, kind="note")
+        assert unsorted(admin, h.case_id, version) == {added}
 
 
 @pytest.mark.usefixtures("focus_on")
@@ -213,7 +235,7 @@ async def test_a_run_whose_version_was_replaced_while_it_ran_stores_nothing_for_
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
         await Rows(admin, seed, h).entry("chest pain")
         one = add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
-        real = focus_job._open_words
+        real = focus_text.open_words
         confirmed: list[uuid.UUID] = []
 
         async def confirm_another(*args: Any, **kwargs: Any) -> Any:

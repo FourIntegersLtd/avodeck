@@ -57,3 +57,14 @@ test("S06 What you've been asked", async ({ page }) => {
   await expect(page.getByText("1 of 3 questions and assumptions confirmed")).toBeVisible();
   await expectAccessible(page);
 });
+
+test("S06b Issues and the dates you will read in full: confirming without the dates to read in full asks for them", async ({ page }) => {
+  await page.goto(`/cases/${CASE_A}/issues`);
+  await expect(page.getByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeVisible();
+  const dates = page.getByRole("form", { name: "Must read in full" });
+  await expect(dates.getByText("Every entry with no date")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm issues" }).click();
+  await expect(dates.getByRole("alert")).toBeVisible();
+  await expect(dates.getByLabel("First day")).toBeFocused();
+  await expectAccessible(page);
+});

@@ -14,10 +14,11 @@ from pydantic import BaseModel
 
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.config import cell_settings
+from app.core.contracts.step_meters import answered_count
 from app.core.errors import ApiError
 from app.core.http import DbConn, router
 from app.core.packs import MergedPack, Pack, PackLibrary
-from app.core.step_progress import step_counts
+from app.core.step_progress import NOT_YET_PREPARED, step_counts
 
 packs_router = router(prefix="/v1", tags=["packs"])
 case_pack_router = router(prefix="/v1/cases", tags=["packs"])
@@ -189,6 +190,7 @@ class StepProgress(BaseModel):
     done: int | None
     total: int | None
     percent: int | None
+    finished: bool = False  # the step is truly done: the only thing that earns a tick
 
 
 class CaseStepProgress(BaseModel):
@@ -204,8 +206,14 @@ async def get_case_step_progress(
 ) -> CaseStepProgress:
     """How far each step of the case's workflow is, counted from the case's own records (read-only)."""
     async with conn.cursor() as cur:
-        await cur.execute("select jurisdiction, case_type, specialty from app.cases where id = %s", (case_id,))
+        await cur.execute("select jurisdiction, case_type, specialty, status from app.cases where id = %s", (case_id,))
         row = await cur.fetchone()
     assert row is not None
-    steps = _library(request).combine(*row).workflow_steps()
-    return CaseStepProgress.model_validate({"steps": await step_counts(conn, case_id, steps)})
+    pack = _library(request).combine(*row[:3])
+    steps = pack.workflow_steps()
+    answered = None
+    crypto = request.app.state.crypto
+    if "case.view_content" in access.allowed_actions and crypto is not None and answered_count.registered:
+        answered = await answered_count.get()(conn, crypto, case_id, pack)
+    counted = await step_counts(conn, case_id, steps, prepared=row[3] not in NOT_YET_PREPARED, answered=answered)
+    return CaseStepProgress.model_validate({"steps": counted})

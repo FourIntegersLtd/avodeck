@@ -11,7 +11,7 @@ import {
 } from "react";
 import { humanise, t } from "../../foundation/i18n";
 import { useSession } from "../../foundation/lib/session";
-import { DEFAULT_LOCALE } from "../../foundation/i18n/dates";
+import { DEFAULT_LOCALE, todayIso } from "../../foundation/i18n/dates";
 import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
@@ -46,6 +46,7 @@ import {
   Section,
   Select,
   TextArea,
+  useRefused,
   versionTag,
   withEtag,
 } from "./shared";
@@ -368,7 +369,6 @@ function AboutYou({
   onSaved: (p: Schemas["Profile"]) => void;
   onRefused: (refused: boolean) => void;
 }) {
-  const [refusal, setRefusal] = useState<Record<string, string>>({});
   const locale = useSession().me.person.locale || DEFAULT_LOCALE;
   const professions =
     initial.data.professions ?? [];
@@ -382,6 +382,20 @@ function AboutYou({
   const specialties = [
     ...new Map(packs.map((p) => [p.specialty.code, p.specialty])).values(),
   ];
+  const {
+    errors: refusal,
+    refuse: setRefusal,
+    area: aboutArea,
+    fixed: aboutFixed,
+  } = useRefused({
+    full_name: form.full_name ?? "",
+    profession: form.profession ?? "",
+    registration_body: form.registration_body ?? "",
+    registration_number: form.registration_number ?? "",
+    currency: form.currency ?? "",
+    hourly_rate: String(form.hourly_rate ?? ""),
+    specialties: form.specialties.join(),
+  });
   const field = (name: AboutFields) => ({
     name,
     value: form[name] ?? "",
@@ -440,6 +454,18 @@ function AboutYou({
     const currency = form.currency ?? (rate ? packCurrency : "");
     if (currency && currency !== base.data.currency)
       changes.currency = currency;
+    // Nothing typed on a profile that still lacks these is not a save.
+    const needed: Record<string, string> = {
+      ...(form.full_name?.trim() ? {} : { full_name: sw("about.need_name") }),
+      ...(form.registration_number?.trim() ? {} : { registration_number: sw("about.need_number") }),
+    };
+    const lacking = Object.keys(needed).length > 0 || form.specialties.length === 0;
+    if (lacking && Object.values(changes).every((v) => !String(v ?? "").trim())) {
+      setRefusal(needed);
+      onRefused(true);
+      setMessage({ tone: "error", text: sw("about.nothing_saved") });
+      return;
+    }
     try {
       const next = await withEtag(
         api.PATCH("/v1/me/profile", {
@@ -466,8 +492,11 @@ function AboutYou({
       }
       const { fields, summary } = fieldErrors(err, {
         hourly_rate: "setup.about.rate_invalid",
+        registration_number: "setup.about.number_invalid",
+        registration_body: "setup.about.need_body",
       });
-      setRefusal(fields);
+      // With no profession chosen there is no body to pick from, so say that too.
+      setRefusal(fields.registration_body && !form.profession ? { ...fields, profession: sw("about.need_profession") } : fields);
       onRefused(true);
       setMessage({ tone: "error", text: summary ?? errorMessage(err) });
     }
@@ -520,7 +549,8 @@ function AboutYou({
       }
     >
       {editing ? (
-        <form className="av-stack" onSubmit={(e) => void save(e)}>
+        <div ref={aboutArea} className="av-setup-contents">
+        <form className="av-stack" noValidate onSubmit={(e) => void save(e)}>
           <div className="av-setup-two">
             <TextField
               label={t("setup.about.full_name")}
@@ -599,7 +629,7 @@ function AboutYou({
             </fieldset>
           )}
           <div className="av-row">
-            <Button type="submit" busy={sending.busy}>
+            <Button type="submit" variant="secondary" busy={sending.busy}>
               {t("setup.about.save")}
             </Button>
             {done && (
@@ -618,6 +648,7 @@ function AboutYou({
             )}
           </div>
         </form>
+        </div>
       ) : (
         <dl className="av-setup-summary av-setup-two">
           {summary(t("setup.about.full_name"), shown.full_name ?? "")}
@@ -637,7 +668,7 @@ function AboutYou({
             )}
         </dl>
       )}
-      {message && (
+      {message && !(message.tone === "error" && aboutFixed) && (
         <Notice tone={message.tone}>
           <p>{message.text}</p>
         </Notice>
@@ -691,9 +722,6 @@ const currencies = (...first: (string | null | undefined)[]) => [
   ]),
 ];
 
-/** Today on this computer, as a date box writes it. */
-const todayIso = () => new Date().toLocaleDateString("en-CA");
-
 type RoleForm = { role_title: string; started_on: string; ended_on: string };
 
 /** What is wrong with a role form, box by box, before it is sent. */
@@ -732,7 +760,6 @@ function Roles({
   onRefused: (refused: boolean) => void;
 }) {
   const confirm = useConfirm();
-  const [problems, setProblems] = useState<Record<string, string>>({});
   const refuse = (err: unknown) => {
     const { fields, summary } = fieldErrors(err, ROLE_WORDS, {
       invalid: "setup.roles.invalid",
@@ -791,6 +818,7 @@ function Roles({
     started_on: "",
     ended_on: "",
   });
+  const { errors: problems, refuse: setProblems, area, fixed } = useRefused(editing ? edit : form);
   const startEdit = (r: Schemas["Role"]) => {
     setError(null);
     setProblems({});
@@ -886,6 +914,7 @@ function Roles({
       intro={t("setup.roles.intro")}
       mark={<PartMark done={roles.length > 0} number={2} />}
     >
+      <div ref={area} className="av-setup-contents">
       {roles.length > 0 && (
         <ul className="av-setup-lines av-setup-plain">
           {roles.map((r) =>
@@ -930,7 +959,7 @@ function Roles({
                     }
                   />
                   <div className="av-row">
-                    <Button type="submit" busy={sending.busy}>
+                    <Button type="submit" variant="secondary" busy={sending.busy}>
                       {t("setup.roles.save")}
                     </Button>
                     <Button variant="quiet" onClick={closeForms}>
@@ -962,7 +991,7 @@ function Roles({
           )}
         </ul>
       )}
-      {error && (
+      {error && !fixed && (
         <Notice tone="error">
           <p>{error}</p>
         </Notice>
@@ -1001,7 +1030,7 @@ function Roles({
             onChange={(e) => setForm({ ...form, ended_on: e.target.value })}
           />
           <div className="av-row">
-            <Button type="submit" busy={adding_.busy}>
+            <Button type="submit" variant="secondary" busy={adding_.busy}>
               {t("setup.roles.add_this")}
             </Button>
             <Button variant="quiet" onClick={closeForms}>
@@ -1046,6 +1075,7 @@ function Roles({
           show={showRole}
         />
       )}
+      </div>
     </Section>
   );
 }
@@ -1064,10 +1094,10 @@ function Training({
   onRefused: (refused: boolean) => void;
 }) {
   const confirm = useConfirm();
-  const [problems, setProblems] = useState<Record<string, string>>({});
   const [managing, setManaging] = useState(false);
   const [form, setForm] = useState({ title: "", year: "" });
   const [error, setError] = useState<string | null>(null);
+  const { errors: problems, refuse: setProblems, area, fixed } = useRefused(form);
   const adding_ = useBusy();
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -1132,6 +1162,7 @@ function Training({
       intro={t("setup.training.why")}
       mark={<PartMark done={items.length > 0} number={3} />}
     >
+      <div ref={area} className="av-setup-contents">
       {items.length > 0 && (
         <ul className="av-setup-lines av-setup-plain">
           {items.map((i) => (
@@ -1147,7 +1178,7 @@ function Training({
           ))}
         </ul>
       )}
-      {error && (
+      {error && !fixed && (
         <Notice tone="error">
           <p>{error}</p>
         </Notice>
@@ -1203,6 +1234,7 @@ function Training({
           </LinkAction>
         </div>
       )}
+      </div>
     </Section>
   );
 }
@@ -1429,7 +1461,7 @@ function TemplateSection({
             <Button variant="secondary" onClick={suggest}>
               {t("setup.template.suggest")}
             </Button>
-            <Button onClick={save}>{t("setup.template.save")}</Button>
+            <Button variant="secondary" onClick={save}>{t("setup.template.save")}</Button>
           </div>
         </div>
       )}

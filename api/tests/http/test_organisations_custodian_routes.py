@@ -73,3 +73,15 @@ async def test_naming_a_custodian_needs_step_up_and_csrf(
     no_csrf = await (await client_for(world["dr_k"], csrf=False)).put(URL, json=body)
     assert no_csrf.status_code == 403
     assert stored(admin, world) == (None, None)
+
+
+async def test_reading_whether_a_custodian_is_set(client_for: ClientFor, world: World) -> None:
+    client = await client_for(world["dr_k"], mfa_age=STALE)  # reading needs no step-up
+    before = await client.get(URL)
+    assert before.status_code == 200, before.text
+    assert before.json() == {"set": False, "name": None}
+    await (await client_for(world["dr_k"])).put(URL, json={"name": "Dr P", "email": "p@example.test"})
+    assert (await client.get(URL)).json() == {"set": True, "name": "Dr P"}
+    # Only their own: another person sees theirs, never dr_k's.
+    other = await client_for(world["owner"])
+    assert (await other.get(URL)).json() == {"set": False, "name": None}

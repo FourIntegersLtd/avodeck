@@ -9,9 +9,10 @@ import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { screenPath } from "../../foundation/lib/screens";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
-import { api, ApiError, apiOrigin, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
+import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, ClipPlacingProvider, ClipsPanel, DictationBox, LinkButton, LoadError, Loading, Notice, PageViewer, ProseWithFigures, SegmentedControl, SplitDivider, StaleChoice, Updating, useBusy, type ClipRef } from "../../foundation/ui";
-import { downloadPath, REVIEW_SCOPE, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { reportFile, REVIEW_SCOPE, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
+import { DownloadLink } from "./download";
 import { useReportClips } from "./useReportClips";
 import { w } from "./words";
 
@@ -27,6 +28,7 @@ export function ReportScreen() {
   const { caseId = "" } = useParams();
   const { item, pack } = useCaseFrame();
   const locale = useLocale();
+  const nameOf = useSectionName();
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/Report#ReportScreen:found" });
   const settings = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/settings", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/Report#ReportScreen:settings" });
   const wait = useWaiting(found.reload, found.data?.version?.id ?? null);
@@ -37,6 +39,8 @@ export function ReportScreen() {
   const [search] = useSearchParams();
   const [chosen, setChosen] = useState<string | null>(search.get("item"));
   const [refused, setRefused] = useState(false);
+  // A case with no records yet says so on each section, never "to do" (N-047). Nothing waits for it.
+  const bundle = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/bundle/summary", { params: { path: { case_id: caseId } } })), [caseId]);
   const { busy: styling, run: guard } = useBusy();
   // Clips (decision 0040): always on, nothing reads a flag.
   const clips = useReportClips(caseId);
@@ -86,6 +90,7 @@ export function ReportScreen() {
   // Rule 8: once the main report is served (or withdrawn) it is locked; changes go in a supplementary report.
   const served = refused || data.locked;
   const appendices = ((pack.report_appendices ?? []) as Array<{ key: string; label?: string }>).map((a) => a.label ?? humanise(a.key));
+  if (data.sections.some((s) => s.key === REVIEW_SCOPE)) appendices.push(nameOf(REVIEW_SCOPE));
   const limits = ((pack.compliance_checklist as unknown as { page_limit?: Record<string, number> } | undefined)?.page_limit ?? {}) as Record<string, number>;
   const limit = item.court_track ? limits[item.court_track] : undefined;
   const limitWords = limit ? w("report.limit", { count: limit }) : w("report.no_limit");
@@ -120,7 +125,7 @@ export function ReportScreen() {
           <SegmentedControl label={w("report.style")} value={currentStyle} onChange={(next) => { void guard(() => changeStyle(next)); }} options={STYLES.map((key) => ({ value: key, label: w(`report.style.${key}`), disabled: styling }))} />
           <span className="av-visually-hidden">{w("report.style_changed")}</span>
           <Button variant="quiet" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>{panelOpen ? w("report.clips.hide") : w("report.clips.show")}</Button>
-          {version && <a className="av-button av-button--quiet" href={`${apiOrigin()}${downloadPath(caseId, version.id, "docx")}`}>{w("report.open_word")}</a>}
+          {version && <DownloadLink className="av-button av-button--quiet" {...reportFile(caseId, version.id, "docx")}>{w("report.open_word")}</DownloadLink>}
         </div>
       </div>
       {error && <Notice tone="error"><p>{error}</p></Notice>}
@@ -132,12 +137,13 @@ export function ReportScreen() {
       )}
       {wait.waiting && <Notice tone="mint"><p>{w("building")}</p></Notice>}
       {!version && <Notice tone="mint"><p>{w("report.empty")}</p></Notice>}
+      {data.older_wording && <Notice tone="amber"><p>{w("report.older_wording")}</p></Notice>}
       {version?.template_fallback && <Notice tone="amber"><p>{w("report.fallback")}</p></Notice>}
 
       <div className="rp-report">
         <div className="rp-side">
-          <Contents sections={data.sections} selected={selected?.key ?? null} onChoose={setChosen} appendices={appendices} />
-          <Methodology caseId={caseId} locale={locale} />
+          <Contents noRecords={!!bundle.data && !bundle.data.documents.some((d) => d.kind === "records")} sections={data.sections} selected={selected?.key ?? null} onChoose={setChosen} appendices={appendices} />
+          <Methodology caseId={caseId} locale={locale} versionId={version?.id ?? null} />
         </div>
         {centre}
       </div>
@@ -150,7 +156,7 @@ export function ReportScreen() {
           ) : (
             <Button onClick={() => build()} disabled={wait.waiting}>{w("report.build")}</Button>
           )) : null}
-          {version && <LinkButton arrow to={`/cases/${caseId}/final-check`}>{w("report.final_check")}</LinkButton>}
+          {version && <LinkButton arrow to={`/cases/${caseId}/final-check`} state={{ run: true }}>{w("report.final_check")}</LinkButton>}
         </div>
       </div>
     </div>
@@ -166,7 +172,7 @@ function TickIcon() {
   );
 }
 
-function Contents({ sections, selected, onChoose, appendices }: { sections: Report["sections"]; selected: string | null; onChoose: (key: string) => void; appendices: string[] }) {
+function Contents({ noRecords, sections, selected, onChoose, appendices }: { noRecords: boolean; sections: Report["sections"]; selected: string | null; onChoose: (key: string) => void; appendices: string[] }) {
   const nameOf = useSectionName();
   return (
     <nav className="rp-contents" aria-label={w("report.sections")}>
@@ -179,7 +185,9 @@ function Contents({ sections, selected, onChoose, appendices }: { sections: Repo
             <li key={section.key} aria-label={name} className={`rp-contents__row${section.key === selected ? " rp-contents__row--on" : ""}`}>
               <span className="rp-contents__no" aria-hidden="true">{index + 1}</span>{" "}
               <button type="button" className="rp-contents__name" aria-current={section.key === selected ? "true" : undefined} onClick={() => onChoose(section.key)}>{name}</button>
-              {partway ? (
+              {noRecords ? (
+                <span className="rp-contents__progress">{w("report.section.no_records")}</span>
+              ) : partway ? (
                 <span className="rp-contents__progress">{w("report.progress", { done: section.done ?? 0, total: section.total ?? 0 })}</span>
               ) : isDone ? (
                 <>
@@ -201,13 +209,19 @@ function Contents({ sections, selected, onChoose, appendices }: { sections: Repo
   );
 }
 
+/** A section's words in the latest built report. None built yet answers 404: that is an empty section, not a failure. */
+function useParagraphs(caseId: string, section: string, versionId: string | null) {
+  return useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/paragraphs", { params: { path: { case_id: caseId }, query: { section } } })).catch((err: unknown) => { if (err instanceof ApiError && err.status === 404) return { paragraphs: [] as Schemas["ParagraphOut"][] }; throw err; }), [caseId, section, versionId], { cache: "report/Report#Paper:found" });
+}
+
 function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: string; data: Report; section: Report["sections"][number]; number: number; onSaved: () => void; clips: ReportClips }) {
   const nameOf = useSectionName();
   const [editing, setEditing] = useState(false);
   const name = nameOf(section.key);
-  // No built report yet answers 404: that is the empty section, not a failure.
-  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/paragraphs", { params: { path: { case_id: caseId }, query: { section: section.key } } })).catch((err: unknown) => { if (err instanceof ApiError && err.status === 404) return { paragraphs: [] as Schemas["ParagraphOut"][] }; throw err; }), [caseId, section.key, data.version?.id], { cache: "report/Report#Paper:found" });
+  const found = useParagraphs(caseId, section.key, data.version?.id ?? null);
   const updating = found.loading && !!found.data;
+  // What goes in this section, in the pack's words, when the pack says (A-13).
+  const hint = (useCaseFrame().pack.report_sections as Array<{ key: string; hint?: string }>).find((s) => s.key === section.key)?.hint;
   const writable = section.key !== REVIEW_SCOPE && !data.locked;
   return (
     <div className="rp-centre">
@@ -215,17 +229,18 @@ function Paper({ caseId, data, section, number, onSaved, clips }: { caseId: stri
         {updating && <Updating label={w("report.updating")} />}
         <h2 className="rp-paper__heading">{`${number}. ${name}`}</h2>
         {section.key === REVIEW_SCOPE && <p className="rp-paper__note">{w("report.scope.intro")}</p>}
+        {hint && <p className="rp-paper__note">{hint}</p>}
         {editing ? (
           <SectionEditor key={section.key} caseId={caseId} sectionKey={section.key} onClose={() => setEditing(false)} onSaved={onSaved} clips={clips} />
         ) : found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : (
           // Clicking the page is a shortcut for the Write button below, which is the keyboard's way in.
           <div className={writable ? "rp-paper__body rp-paper__body--writable" : "rp-paper__body"} onClick={writable ? () => setEditing(true) : undefined}>
             {found.data.paragraphs.length === 0 ? (
-              <p className="rp-paper__empty">{w("report.section.empty")}</p>
+              <p className="rp-paper__empty">{w(section.key !== REVIEW_SCOPE ? "report.section.empty" : data.version ? "report.section.not_built" : "report.section.no_report")}</p>
             ) : (
-              found.data.paragraphs.map((p) => (
+              found.data.paragraphs.map((p, i) => (
                 <div key={p.para_no} className="rp-para">
-                  <span className="rp-para__no">{`${number}.${p.para_no}`}</span>
+                  <span className="rp-para__no">{`${number}.${i + 1}`}</span>
                   <span>{p.text}</span>
                 </div>
               ))
@@ -420,19 +435,32 @@ function SectionForm({ caseId, initial, onClose, onSaved, clips }: { caseId: str
   );
 }
 
-function Methodology({ caseId, locale }: { caseId: string; locale: string }) {
+function Methodology({ caseId, locale, versionId }: { caseId: string; locale: string; versionId: string | null }) {
   const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/report/methodology", { params: { path: { case_id: caseId } } })), [caseId], { cache: "report/Report#Methodology:found" });
+  const [open, setOpen] = useState(false);
   const count = (n: number) => new Intl.NumberFormat(locale).format(n);
   return (
     <section className="rp-card" aria-labelledby="method-title">
       <h2 id="method-title" className="rp-card__title">{w("report.methodology")}</h2>
       <p className="av-muted rp-small">{w("report.methodology_body")}</p>
-      <details className="rp-wording">
+      <details className="rp-wording" onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary className="av-text-link">{w("report.wording")}</summary>
-        {found.data && <p className="av-muted rp-small">{w("report.pages_read", { read: count(found.data.pages_read), total: count(found.data.pages_total) })}</p>}
+        {found.error ? <LoadError onRetry={found.reload} /> : !found.data ? <Loading inline /> : (
+          <p className="av-muted rp-small">{w("report.pages_read", { read: count(found.data.pages_read), total: count(found.data.pages_total) })}</p>
+        )}
+        {open && <MethodologyWording caseId={caseId} versionId={versionId} />}
       </details>
     </section>
   );
+}
+
+/** The methodology words of the latest built report, asked for only when "Read the wording" is opened. */
+function MethodologyWording({ caseId, versionId }: { caseId: string; versionId: string | null }) {
+  const found = useParagraphs(caseId, "methodology", versionId);
+  if (found.error) return <LoadError onRetry={found.reload} />;
+  if (!found.data) return <Loading inline />;
+  if (found.data.paragraphs.length === 0) return <p className="av-muted rp-small">{w("report.wording_none")}</p>;
+  return <>{found.data.paragraphs.map((p) => <p key={p.para_no} className="rp-small">{p.text}</p>)}</>;
 }
 
 function Preview({ caseId, pages }: { caseId: string; pages: number }) {

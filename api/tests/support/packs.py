@@ -63,6 +63,8 @@ class Combo:
 LAUNCH = Combo("gb-eaw", "clin-neg-breach", "general-practice", LAUNCH_ROOT)
 FIXTURE = Combo("zz-test", "zz-case", "zz-specialty", FIXTURE_ROOT)
 BOTH = [LAUNCH, FIXTURE]
+# The fixture specialty again with an overlay (`overlay/zz-test/zz-coded`): made-up codes and dated guidance.
+FIXTURE_CODED = Combo("zz-test", "zz-case", "zz-coded", FIXTURE_ROOT)
 
 
 def copy_packs(dest: Path) -> tuple[Path, Path]:

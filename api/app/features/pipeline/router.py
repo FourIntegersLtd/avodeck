@@ -12,7 +12,8 @@
 - `POST /v1/cases/{id}/instructing-party-requests/draft`: the pack's request wording listing the open
   missing items and the unreadable pages needing a clearer copy, with names, dates of birth and
   identifiers stripped. Plain code, no model.
-- `POST /v1/cases/{id}/instructing-party-requests`: logs the text as sent (sealed, append-only) and
+- `POST /v1/cases/{id}/instructing-party-requests`: with `sent=false` only returns the link and notes that a
+  draft was opened; with `sent=true` (the expert says it was sent) logs the text (sealed, append-only) and
   returns a `mailto:` link; the open items it lists become `requested`. Listing quarantined pages
   (`quarantined_page_ids`) lets their images and text be deleted on the next daily run.
 - `POST /v1/cases/{id}/pages/{page_id}/quarantine` `{reason}`: "not this person's record". An
@@ -65,7 +66,7 @@ from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn, IfMatch, etag, router, stale
 from app.core.jobs import BATCH_PRIORITY, INTERACTIVE_PRIORITY, RESUMABLE_PAUSES
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import missing, parser_calls, parsing, paths, repo, wiring
+from app.features.pipeline import focus_job, missing, parser_calls, parsing, paths, received_date, repo, wiring
 from app.features.pipeline.schemas import (
     Appended,
     AppendRecords,
@@ -84,6 +85,8 @@ from app.features.pipeline.schemas import (
     MissingItem,
     MissingItemChange,
     MissingItems,
+    NoFacts,
+    OpenedRequest,
     PageReplacement,
     PageShortfall,
     Processing,
@@ -102,6 +105,7 @@ from app.features.pipeline.schemas import (
     RetryProgress,
     SortedPage,
     SortedPages,
+    SortUnderWay,
     SourceCount,
     Split,
     SplitAsk,
@@ -164,6 +168,8 @@ async def review_duplicate(
     if moved is None:
         raise stale()
     await audit.record(conn, action=action, target=f"page:{page_id}", case_id=case_id)
+    if (status == "confirmed") != (current.status == "confirmed"):  # a suggested copy is counted like any other page
+        await focus_job.queue_scoring_with(conn, case_id)
     after = await repo.copy_review(conn, case_id, page_id)
     assert after is not None
     response.headers["etag"] = etag(moved)
@@ -201,6 +207,8 @@ async def set_aside_page(
         target=f"page:{page_id}",
         case_id=case_id,
     )
+    if decided or page.status == "confirmed":  # a copy that is only suggested is counted like any other page
+        await focus_job.queue_scoring_with(conn, case_id)
     after = await repo.copy_review(conn, case_id, page_id)
     assert after is not None
     response.headers["etag"] = etag(moved)
@@ -425,9 +433,11 @@ async def bundle_summary(
     set_aside = [_quarantine(q) for q in held if q.status in ("confirmed", "purged")]
     unopened = [_document(d) for d in docs if d.unreadable_reason]
     failed = await record_entries.retryable_unread_pages(conn, case_id)
+    unlisted_failed, unlisted_empty = await repo.no_fact_pages(conn, case_id)
+    unlisted = sorted(unlisted_failed + unlisted_empty)
     return BundleSummary(
-        pages=sum(n for _, n in sources),
-        by_source=[SourceCount(source_type=k, pages=n) for k, n in sources],
+        pages=sum(n for _, n, _ in sources),
+        by_source=[SourceCount(source_type=k, pages=n, first_page_no=first) for k, n, first in sources],
         duplicates=copies,
         unreadable=unreadable,
         straightened=await repo.straightened_count(conn, case_id),
@@ -451,6 +461,7 @@ async def bundle_summary(
         retry=_retry_progress(await repo.retry_progress(conn, case_id, cost_guard())),
         unread_pages=await repo.unread_page_numbers(conn, case_id),
         processing=await _processing_open(conn, case_id),
+        no_facts=NoFacts(count=len(unlisted), pages=unlisted, failed_pages=unlisted_failed, empty_pages=unlisted_empty),
     )
 
 
@@ -496,6 +507,10 @@ async def change_provenance(
     if await repo.document(conn, case_id, document_id) is None:
         raise _not_found()
     changes = body.model_dump(exclude_unset=True)
+    if body.received_on is not None:
+        zone = wiring.current().packs.for_case(await repo.case_codes(conn, case_id)).timezone
+        if received_date.in_future(body.received_on, zone, dt.datetime.now(dt.UTC)):
+            raise ApiError("invalid", "The date received is in the future.", 422, field="received_on")
     if changes:
         await repo.change_provenance(conn, document_id, changes)
         await audit.record(
@@ -515,6 +530,8 @@ async def delete_document(
     request: Request,
     conn: DbConn,
 ) -> None:
+    # Always 404 today: `app_api` has no DELETE policy on `app.documents`. Whoever adds one must queue the sort after
+    # the audit row (`focus_job.queue_scoring_with`) when a page of another document was replaced by one of this one.
     if await repo.document(conn, case_id, document_id) is None:
         raise _not_found()
     storage_path, page_ids = await repo.document_storage_paths(conn, case_id, document_id)
@@ -587,13 +604,14 @@ async def draft_request(
     parties = await instructing_party_contacts(conn, case_id)
     reference = next((p.reference.strip() for p in parties if p.reference and p.reference.strip()), "")
     greeting = {"greeting": await clean(parties[0].name)} if len(parties) == 1 else {}
-    wording = pack.instructing_party_request(
+    wording = missing.request_wording(
+        pack,
         case_reference=await clean(reference) if reference else "",
-        missing_items="\n".join(lines) or "-",
-        clearer_copies="\n".join(
-            [*(f"- {pack.page_reference(n)}" for _, n in unreadable), *[f"- {await clean(f)}" for _, f in unopened]]
-        )
-        or "-",
+        missing_lines=lines,
+        copy_lines=[
+            *(f"- {pack.page_reference(n)}" for _, n in unreadable),
+            *[f"- {await clean(f)}" for _, f in unopened],
+        ],
         expert_name=await repo.named_expert_name(conn, case_id),
         **greeting,
     )
@@ -609,6 +627,7 @@ async def draft_request(
     due = await repo.case_due_date(conn, case_id)
     extension = None
     today = dt.datetime.now(ZoneInfo(pack.timezone)).date()
+    nothing_to_ask = not (lines or unreadable or unopened or foreign or set_aside)
     if days is not None and due is not None and due >= today:  # an overdue report has no date left to protect
         after = max(due - dt.timedelta(days=days), today)
         extension = RequestExtension(days=days, due_date=due, after_date=after)
@@ -618,6 +637,11 @@ async def draft_request(
     head, _, sign_off = wording["body"].rpartition("\n\n")
     text = "\n\n".join([head, *notes, sign_off]) if notes and head else wording["body"]
     response.headers["cache-control"] = "private, no-store"
+    kept = await repo.opened_request(conn, case_id)
+    opened = None
+    if kept is not None:
+        plain = await crypto.decrypt(conn, case_id, kept, purpose=paths.opened_request_purpose(case_id))
+        opened = OpenedRequest.model_validate_json(plain)
     return RequestDraft(
         label=wording["label"],
         subject=await clean(wording["subject"]),
@@ -630,6 +654,8 @@ async def draft_request(
         translation_page_ids=[p for p, _, _ in foreign],
         translation_page_nos=[n for _, n, _ in foreign],
         extension=extension,
+        nothing_to_ask=nothing_to_ask,
+        opened=opened,
     )
 
 
@@ -666,6 +692,17 @@ async def log_request(
     told = list(dict.fromkeys(body.quarantined_page_ids))
     if await repo.count_quarantined(conn, case_id, told) != len(told):
         raise _not_found()
+    response.headers["cache-control"] = "private, no-store"
+    if not body.sent:  # the expert's email was only opened: nothing is recorded as sent (N-014)
+        kept = OpenedRequest.model_validate(body.model_dump())
+        sealed = await crypto.encrypt(
+            conn, case_id, kept.model_dump_json().encode(), purpose=paths.opened_request_purpose(case_id)
+        )
+        await repo.keep_opened_request(conn, case_id, sealed)
+        await audit.record(
+            conn, action="instructing_party_request.draft_opened", target=f"case:{case_id}", case_id=case_id
+        )
+        return RequestLogged(id=None, mailto=_mailto(body.to, body.subject, body.body))
     request_id = uuid.uuid4()
     subject = await crypto.encrypt(
         conn, case_id, body.subject.encode(), purpose=paths.request_subject_purpose(request_id)
@@ -684,13 +721,13 @@ async def log_request(
         quarantined_page_ids=told,
     )
     await repo.mark_requested(conn, case_id, items, scope.person_id)
+    await repo.forget_opened_request(conn, case_id)
     await audit.record(
         conn,
         action="instructing_party_request.logged",
         target=f"instructing_party_request:{request_id}",
         case_id=case_id,
     )
-    response.headers["cache-control"] = "private, no-store"
     return RequestLogged(id=request_id, mailto=_mailto(body.to, body.subject, body.body))
 
 
@@ -701,9 +738,14 @@ async def processing(
     conn: DbConn,
 ) -> Processing:
     """The latest processing job, so screen 07 can follow it after an upload (architecture 5.3). An upload
-    is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends."""
+    is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends. `sort` says
+    since when the records are being sorted for the focused review, for the screens that wait for it."""
     row = await repo.latest_processing(conn, case_id, (SCAN_DOCUMENT, PROCESS_BUNDLE, PROCESS_PAGES, REPROCESS_CASE))
-    return Processing(job=None if row is None else ProcessingJob(**row))  # type: ignore[arg-type]
+    sort = await repo.sort_under_way(conn, case_id)
+    return Processing(
+        job=None if row is None else ProcessingJob(**row),  # type: ignore[arg-type]
+        sort=None if sort is None else SortUnderWay(queued_at=sort[0], started_at=sort[1]),
+    )
 
 
 @pipeline_router.post("/{case_id}/process", status_code=202, response_model=JobQueued)
@@ -822,6 +864,7 @@ async def quarantine_page(
         return _quarantine(live)
     await repo.confirm_quarantine(conn, live, body.reason, scope.person_id)
     await audit.record(conn, action="page.quarantined", target=f"page:{page_id}", case_id=case_id)
+    await focus_job.queue_scoring_with(conn, case_id)
     return QuarantinePage(page_id=page_id, page_no=live.page_no, status="confirmed", reason=body.reason)
 
 
@@ -845,6 +888,7 @@ async def release_page(
     if status == "undone":
         job_id = await wiring.registry().enqueue(conn, case_id, PROCESS_PAGES)
         await audit.record(conn, action="page.quarantine_undone", target=f"page:{page_id}", case_id=case_id)
+        await focus_job.queue_scoring_with(conn, case_id)  # after the reading, so that it sorts what was read
     else:
         await audit.record(conn, action="page.quarantine_dismissed", target=f"page:{page_id}", case_id=case_id)
     return QuarantinePage(page_id=page_id, page_no=live.page_no, status=status, reason=live.reason, job_id=job_id)  # type: ignore[arg-type]
@@ -871,6 +915,8 @@ async def replace_page(
     await repo.ask_replacement(conn, case_id, page_id, body.document_id, scope.person_id)
     new_page_id, new_page_no = (await repo.link_replacements(conn, case_id)).get(page_id, (None, None))
     await audit.record(conn, action="page.replaced", target=f"page:{page_id}", case_id=case_id)
+    if new_page_id is not None:  # else the job that cuts the copy into pages links it and queues the sort
+        await focus_job.queue_scoring_with(conn, case_id)
     return PageReplacement(
         page_id=page_id, document_id=body.document_id, new_page_id=new_page_id, new_page_no=new_page_no
     )

@@ -52,7 +52,7 @@ const PATH = `/cases/${CASE_ID}/preparing`;
 function mockCase(pack: Schemas["CasePack"], opts: { job?: Schemas["ProcessingJob"] | null; item?: Schemas["Case"]; files?: number } = {}) {
   signedIn({ pack });
   const files = opts.files ?? 3;
-  const docs = Array.from({ length: files }, (_, i) => ({ id: `d${i}`, kind: "original", filename: `f${i}.pdf`, pages: 40, first_page_no: null, last_page_no: null, received_on: null, obtained_how: null, bundle_version: 1 }));
+  const docs = Array.from({ length: files }, (_, i) => ({ id: `d${i}`, kind: "records", filename: `f${i}.pdf`, pages: 40, first_page_no: null, last_page_no: null, received_on: null, obtained_how: null, bundle_version: 1 }));
   server.use(
     http.get(`/v1/cases/${CASE_ID}`, () => json(opts.item ?? theCase())),
     http.get(`/v1/cases/${CASE_ID}/process`, () => json({ job: opts.job === undefined ? processingJob() : opts.job })),
@@ -73,7 +73,7 @@ describe.each([
     mockCase(pack);
     const { container } = renderAt(PATH);
     expect(await screen.findByRole("heading", { level: 1, name: "Preparing your bundle" })).toBeVisible();
-    expect(await screen.findByText("120 pages from 3 files. About 4 minutes left.")).toBeVisible();
+    expect(await screen.findByText("120 pages of records from 3 files. About 4 minutes left.")).toBeVisible();
     await waitFor(() => expect(FakeEventSource.all.length).toBe(1));
     expect(latest().url).toMatch(new RegExp(`/v1/cases/${CASE_ID}/events$`));
     expect(latest().init?.withCredentials).toBe(true);
@@ -85,7 +85,7 @@ describe.each([
     expect(within(stepRow("Setting aside copies of the same page")).getByText("Not started yet")).toBeInTheDocument();
     expect(within(stepRow("Checking what looks missing")).getByText("Not started yet")).toBeInTheDocument();
     expect(screen.getByText("Your original files are kept exactly as you sent them.")).toBeVisible();
-    expect(screen.getByText("You can close this window. We'll email you when it's ready.")).toBeVisible();
+    expect(screen.getByText("You can close this window. When you come back, this page will show when your bundle is ready.")).toBeVisible();
     expect(await axeViolations(container)).toEqual([]);
   });
 
@@ -104,7 +104,7 @@ describe.each([
     renderAt(PATH);
     await waitFor(() => expect(FakeEventSource.all.length).toBe(1));
     act(() => latest().emit({ status: "running", step: "duplicates", pct: 60, eta_seconds: 50, error_code: null }));
-    expect(await screen.findByText("120 pages from 3 files. About 1 minute left.")).toBeVisible();
+    expect(await screen.findByText("120 pages of records from 3 files. About a minute left.")).toBeVisible();
     expect(within(stepRow("Sorting by where each page came from")).getByText("Done")).toBeInTheDocument();
     expect(within(stepRow("Setting aside copies of the same page")).getByText("Doing this now")).toBeInTheDocument();
   });
@@ -208,7 +208,7 @@ describe.each([
     server.use(http.post(`/v1/cases/${CASE_ID}/process/retry`, () => json({ requeued: 0, blocked: true })));
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Your bundle is still being worked on, so there was nothing to restart. You can leave this page; we'll email you when it's ready.")).toBeVisible();
+    expect(await screen.findByText("Your bundle is still being worked on, so there was nothing to restart. You can leave this page and come back later. It will show when your bundle is ready.")).toBeVisible();
   });
 
   test("Try again past the retry limit says plainly to contact support, never the API's own text", async () => {
@@ -244,7 +244,7 @@ describe.each([
     server.use(
       http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => {
         looked += 1;
-        return json(summary(pack, { pages: looked > 1 ? 120 : 0, documents: [{ id: "d0", kind: "original", filename: "f.pdf", pages: 40, first_page_no: null, last_page_no: null, received_on: null, obtained_how: null, bundle_version: 1 }] as unknown as Schemas["BundleSummary"]["documents"], quarantine_suggestions: [], foreign_language: [] }));
+        return json(summary(pack, { pages: looked > 1 ? 120 : 0, documents: [{ id: "d0", kind: "records", filename: "f.pdf", pages: 40, first_page_no: null, last_page_no: null, received_on: null, obtained_how: null, bundle_version: 1 }] as unknown as Schemas["BundleSummary"]["documents"], quarantine_suggestions: [], foreign_language: [] }));
       }),
     );
     renderAt(PATH);
@@ -254,7 +254,7 @@ describe.each([
     expect(await screen.findByText("10 of 120")).toBeVisible();
     act(() => latest().emit({ status: "running", step: "ocr", pct: 30, eta_seconds: 200, step_done: 0, step_total: 120, error_code: null }));
     await waitFor(() => expect(looked).toBeGreaterThan(1));
-    expect(await screen.findByText("120 pages from 1 file. About 4 minutes left.")).toBeVisible();
+    expect(await screen.findByText("120 pages of records from 1 file. About 4 minutes left.")).toBeVisible();
   });
 
   test("a failed job says so in plain words and offers to try again", async () => {
@@ -344,7 +344,7 @@ describe("Preparing, one count for everything (U-057)", () => {
     mockCase(launchPack, { job: processingJob({ step: "split", eta_seconds: null }) });
     unnumbered();
     renderAt(PATH);
-    expect(await screen.findByText("1 file.")).toBeVisible();
+    expect(await screen.findByText("1 file of records.")).toBeVisible();
     expect(screen.queryByText(/0 pages/)).toBeNull();
   });
 
@@ -352,7 +352,7 @@ describe("Preparing, one count for everything (U-057)", () => {
     mockCase(launchPack, { job: processingJob({ step: "ocr", pct: 42, eta_seconds: null, step_done: 6, step_total: 39 }) });
     unnumbered();
     renderAt(PATH);
-    expect(await screen.findByText("39 pages from 1 file.")).toBeVisible();
+    expect(await screen.findByText("39 pages of records from 1 file.")).toBeVisible();
     const bar = within(stepRow("Reading every page")).getByRole("progressbar");
     expect(bar).toHaveAttribute("aria-valuenow", "6");
     expect(bar).toHaveAttribute("aria-valuemax", "39");
@@ -373,5 +373,46 @@ describe("Preparing, the reasons the API gives", () => {
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Start preparing" }));
     expect(await screen.findByText("Preparing is paused for the moment. Your files and work are safe. Please try again in a little while.")).toBeVisible();
+  });
+});
+
+describe("Preparing, what is said stays true while time passes (N-020)", () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+  const wait = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+  const running = (over: Partial<Schemas["ProcessingJob"]> = {}) => processingJob({ status: "running", step: "sort", updated_at: new Date().toISOString(), ...over });
+
+  test("the pages are counted as records, and other files are counted apart", async () => {
+    mockCase(launchPack, { job: running({ eta_seconds: 220 }) });
+    const doc = (id: string, kind: string) => ({ id, kind, filename: `${id}.pdf`, pages: kind === "records" ? 31 : null, first_page_no: null, last_page_no: null, received_on: null, obtained_how: null, bundle_version: 1 });
+    server.use(http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => json(summary(launchPack, { pages: 31, documents: [doc("a", "records"), doc("b", "letter")] as unknown as Schemas["BundleSummary"]["documents"], quarantine_suggestions: [], foreign_language: [] }))));
+    renderAt(PATH);
+    expect(await screen.findByText("31 pages of records from 1 file. 1 other file is not in that count. About 4 minutes left.")).toBeVisible();
+  });
+
+  test("the time since the last change keeps moving", async () => {
+    mockCase(launchPack, { job: running() });
+    renderAt(PATH);
+    expect(await screen.findByText("Last change just now.")).toBeVisible();
+    await wait(20);
+    expect(screen.getByText("Last change 20 seconds ago.")).toBeVisible();
+  });
+
+  test("an estimate never stays on the same number: a minute, then nearly done, then longer than we thought", async () => {
+    mockCase(launchPack, { job: running({ eta_seconds: 55 }) });
+    renderAt(PATH);
+    expect(await screen.findByText(/About a minute left\./)).toBeVisible();
+    await wait(45);
+    expect(screen.getByText(/Nearly done\./)).toBeVisible();
+    expect(screen.queryByText(/minute left/)).toBeNull();
+    await wait(90);
+    expect(screen.getByText(/This is taking a little longer than we thought\./)).toBeVisible();
+    expect(screen.queryByText(/Nearly done/)).toBeNull();
+  });
+
+  test("before there is an estimate, it says so and where to look", async () => {
+    mockCase(launchPack, { job: running({ step: "split", eta_seconds: null }) });
+    renderAt(PATH);
+    expect(await screen.findByText("We can't tell how long is left yet. The steps below show how far we've got.")).toBeVisible();
   });
 });

@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "thyroid_disease",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that between May 2016 and October 2017 the Defendant failed to act on an abnormal thyroid function test and did not treat her underactive thyroid, so that she became severely unwell.",
+ "period": {
+  "start": "2016-05-01",
+  "end": "2017-10-31"
+ },
+ "entries": [
+  {"id": "thy-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-02-16", "text": "Stitches out of chin. On screen: TSH 64.2 mU/L (0.3 - 4.5), free T4 3.1 (9 - 24). Scar advice.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["TSH 64.2 mU/L", "free T4 3.1"]},
+  {"id": "thy-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2017-12-12", "text": "Levothyroxine 25 microgram tablets, one daily, 28. Increase in four weeks.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Levothyroxine 25 microgram"]},
+  {"id": "thy-p03", "kind": "appointment_booking", "source_type": "primary_care_record", "event_date": "2016-03-15", "text": "Repeat TFT, phlebotomy. DNA.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Repeat TFT", "DNA"]},
+  {"id": "thy-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-09-15", "text": "Hair thinning after baby. No goitre, no weight gain, no tremor.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No goitre", "no weight gain", "no tremor"]},
+  {"id": "thy-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-04-12", "text": "Asks is it her thiroid, tierd and constipaited. Iron tablets tried.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["thiroid", "tierd", "constipaited"]},
+  {"id": "thy-p06", "kind": "note", "source_type": "hospital", "event_date": "2017-11-28", "text": "TPO Ab >1300. Hashimoto's. Start T4, rpt TFTs 6/52.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["TPO Ab", "Hashimoto's", "T4", "TFTs"]},
+  {"id": "thy-p07", "kind": "result", "source_type": "results", "event_date": "2016-01-12", "text": "T5H 4l.8 H ... fT4 5.O L ... c0mment i||eg1b|e ... f1|ed", "ocr_confidence": 0.5, "planted": true, "core": true, "hard_case": "poor_scan", "must_raise": [], "mention": "none", "relevant_words": ["T5H 4l.8 H", "fT4 5.O L"]},
+  {"id": "thy-p08", "kind": "note", "source_type": "hospital", "event_date": "2003-10-14", "text": "Radioiodine given for overactive gland. Lifelong yearly blood test needed.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Radioiodine given for overactive gland"]},
+  {"id": "thy-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-04-19", "text": "Glasses broken. Lift out at work. Bunion. Wears a coat indoors in summer and her voice has dropped an octave. Nail file advice.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Wears a coat indoors in summer and her voice has dropped an octave"]},
+  {"id": "thy-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2017-12-19", "text": "ZZT201. Lifelong.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZT201"]},
+  {"id": "thy-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2016-03-29", "text": "Slowed right down like walking through treacle, eyebrows falling out, skin like sandpaper, always frozen. Husband says puffy.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Slowed right down like walking through treacle", "eyebrows falling out", "skin like sandpaper"]},
+  {"id": "thy-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-01-21", "text": "Mother and aunt on thyroxine. Coeliac herself.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Mother and aunt on thyroxine"]},
+  {"id": "thy-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-06-10", "text": "Neck chain rash, nickel.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-09-16", "text": "Butterfly tattoo sore.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-10-04", "text": "Cold hands from cycling, better gloves.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-08-22", "text": "Tired after night shift, slept, fine.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-01-29", "text": "Hair dye reaction, ears red.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n006", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2015-07-03", "text": "Thyroid charity poster offered for noticeboard.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-12-24", "text": "Underactive toddler? No, busy all day, grandmother reassured.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-11-18", "text": "Iodine stain on shirt after minor surgery.", "planted": false, "core": false, "lookalike": true},
+  {"id": "thy-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-02-16", "text": "Wrist ache from typing. Workstation advice.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n010", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-05-24", "text": "Corn on little toe. Pads from chemist.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-09-06", "text": "Mallet finger, splint for six weeks.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-06-24", "text": "Eyelid cyst, small, warm bathing.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n013", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-10-25", "text": "Dupuytren's little finger, table top test normal. Watch.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n014", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-07-05", "text": "Lipoma on forearm, no change in ten years.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-06-10", "text": "Frozen shoulder improving, reach now behind back.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n016", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-04-16", "text": "Ingrowing toenail, soaking and cotton wool.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-06-26", "text": "Tinnitus, long standing, managing well. Leaflet.", "planted": false, "core": true, "lookalike": false},
+  {"id": "thy-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-02-05", "text": "Sunburn on shoulders, cool showers.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n019", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-08-12", "text": "Impetigo at corner of nose, cream five days.", "planted": false, "core": false, "lookalike": false},
+  {"id": "thy-n020", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-05-26", "text": "Insect bites on ankles from garden. Steroid cream.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

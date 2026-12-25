@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.features.reader.search import searchable
 
@@ -39,6 +39,8 @@ class PageDetail(PageSummary):
     handwriting: bool | None
     has_transcription: bool
     first_read_at: datetime | None
+    # The day the papers were received: a two-digit year is read back from it (R2-09). Given by GET one page.
+    received_day: date | None = None
 
 
 class ReadIn(BaseModel):
@@ -78,7 +80,11 @@ class FactOut(BaseModel):
     cites_correction: bool = Field(
         default=False, description="Cites words the expert read differently from the computer ('Read by you')."
     )
+    can_undo_not_right: bool = Field(
+        default=False, description="Marked not right by the expert, so `undo` can put it back to what it was."
+    )
     unsure_words: bool = Field(default=False, description="The computer was not sure of a cited word.")
+    unsure_word_ids: list[str] = Field(default_factory=list, description="The cited words it was not sure of.")
     verified_by: uuid.UUID | None = Field(
         default=None, description="Who last checked it (right, changed or not right); none while it is only suggested."
     )
@@ -207,6 +213,9 @@ class UnreadableQueue(BaseModel):
     pages: list[UnreadablePage]
     done: int
     total: int
+    hard_pages: list[int] = Field(
+        default_factory=list, description="Pages that were read but hard to read, to be read carefully."
+    )
 
 
 class TranscriptionIn(BaseModel):
@@ -292,6 +301,17 @@ class MyNotes(BaseModel):
 # --- reading by transcript (ADR 0028): printed lines only, never a fact or a suggestion (rule 3) ---------
 
 
+class TranscriptUnsure(BaseModel):
+    """Where the computer was not sure of the printed words: a place in the entry's lines, never the words."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    part: Literal["before", "lines", "after"]
+    line: int  # which line of that part, from 0
+    start: int  # whole characters (code points) into the line
+    end: int  # just past the last one
+
+
 class TranscriptEntryOut(BaseModel):
     id: uuid.UUID
     page_no: int
@@ -309,6 +329,8 @@ class TranscriptEntryOut(BaseModel):
     section: str | None = None  # key of the pack section the entry is in
     before: list[str] = []  # words on the page before the entry that lie in no entry, as printed lines
     after: list[str] = []  # words after the last entry of the page that lie in no entry
+    # Read with low confidence and not typed by the expert since (the facts panel's threshold), cited or checked or not.
+    unsure: list[TranscriptUnsure] = []
 
 
 class TranscriptList(BaseModel):

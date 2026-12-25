@@ -34,3 +34,14 @@ def not_found() -> ApiError:
 def registry_keys(items: list[Any]) -> list[str]:
     """Keys of a pack registry whose entries are either plain keys or `{key: ...}` mappings."""
     return [str(i["key"]) if isinstance(i, dict) else str(i) for i in items]
+
+
+# The five parts of a profile, in the order of the profile screen's steps (`p` is app.people, `e` app.experts).
+# The profile screen and Today both count from this.
+STEPS_DONE = (
+    "array[coalesce(p.full_name <> '' and e.registration_number <> '' and cardinality(e.specialties) > 0, false),"
+    " exists (select 1 from app.expert_roles r where r.expert_id = p.id),"
+    " exists (select 1 from app.expert_training x where x.expert_id = p.id),"
+    " exists (select 1 from app.report_templates t where t.owner_type = 'person' and t.owner_id = p.id),"
+    " exists (select 1 from app.signatures g where g.expert_id = p.id)]"
+)

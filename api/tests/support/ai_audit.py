@@ -11,7 +11,7 @@ from psycopg import AsyncConnection
 from app.core.ai.kit import AiTask
 from app.core.packs import default_library
 from app.features.after_serving import ai_tasks as serving_tasks
-from app.features.pipeline import extract, missing
+from app.features.pipeline import extract, focus_read, missing
 from app.features.reader import second_reading
 from app.features.report import ai_tasks as report_tasks
 from app.features.setup import ai_tasks as setup_tasks
@@ -117,6 +117,7 @@ def all_tasks() -> list[AiTask]:
         understand_tasks.t11(pack),
         understand_tasks.t13a(pack),
         missing.task_for(pack),
+        focus_read.task_for(pack),
         extract.task_for(pack),
         second_reading.TASK,
     ]

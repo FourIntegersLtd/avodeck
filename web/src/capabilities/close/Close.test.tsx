@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { expect, test, vi } from "vitest";
 import { t } from "../../foundation/i18n";
+import { registerScreen } from "../../foundation/lib/screens";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, json, server, signedIn } from "../../test/api";
 import { FakeEventSource, liveJob } from "../../test/eventSource";
@@ -581,4 +582,84 @@ test("the header names the case type as its pack does", async () => {
   serve();
   renderClose();
   expect(await screen.findByText(new RegExp("a pack name"))).toBeInTheDocument();
+});
+
+// A-20: before the code is asked, the screen says what will be deleted and why the code is needed.
+test("deleting an empty draft says what goes and why the phone code is asked, before asking it", async () => {
+  const { sent } = serve({ item: theCase({ status: "draft" }), close: summary({ status: "draft", settled_at: null, ever_served: false }) });
+  const { user } = renderClose();
+  await user.click(await screen.findByRole("button", { name: CLOSE_MESSAGES["close.drop.button"] }));
+  const dialog = await screen.findByRole("dialog", { name: CLOSE_MESSAGES["close.keep.confirm_title"] });
+  expect(within(dialog).getByText(/Everything on this case is deleted/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/code from your phone.*because deleting can't be undone/)).toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: t("step_up.title") })).not.toBeInTheDocument();
+  expect(sent).toEqual([]);
+});
+
+// N-046: an unserved case says so, and offers only what makes sense there.
+const unsent = (over: Partial<Schemas["Case"]> = {}) => ({
+  item: theCase({ status: "active", ...over }),
+  close: summary({ status: "active", settled_at: null, ever_served: false, retention_policy: null, delete_after: null }),
+});
+const noReports = () =>
+  server.use(http.get(`/v1/cases/${CASE_A}/export/files`, () =>
+    json({ files: [
+      { kind: "reports", count: 0, selected: true }, { kind: "method", count: 5, selected: true },
+      { kind: "reads", count: 40, selected: true }, { kind: "invoice", count: 1, selected: false },
+    ] })));
+
+test("a case with no served report says so, and offers no report copies", async () => {
+  serve(unsent());
+  noReports();
+  const { container } = renderClose();
+  expect(await screen.findByText("No report has been served on this case. If the case has ended without one, you can still close it here.")).toBeInTheDocument();
+  const copies = screen.getByRole("heading", { name: CLOSE_MESSAGES["close.copies.heading"] }).closest("section")!;
+  await within(copies).findByRole("checkbox", { name: /Pages you read/ });
+  expect(within(copies).queryByRole("checkbox", { name: /Every version of your report/ })).not.toBeInTheDocument();
+  expect(within(copies).getByRole("button", { name: "Download 2 files" })).toBeInTheDocument();
+  expect(screen.getByText("Kept by you: only the copies you download")).toBeInTheDocument();
+  expect(screen.queryByText(/report and logs/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: CLOSE_MESSAGES["close.close.settle"] })).toBeInTheDocument();
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+test("an administrator on an unserved case is told no report was served, with no talk of closing", async () => {
+  serve(unsent({ allowed_actions: ADMIN_ACTIONS }));
+  renderClose();
+  expect(await screen.findByText("No report has been served on this case.")).toBeInTheDocument();
+});
+
+test("an unserved case with drafts keeps the report copies on offer", async () => {
+  serve(unsent());
+  renderClose();
+  expect(await screen.findByRole("checkbox", { name: /Every version of your report/ })).toBeInTheDocument();
+});
+
+test("a served case says nothing about a missing report", async () => {
+  serve();
+  renderClose();
+  await screen.findByRole("checkbox", { name: /Every version of your report/ });
+  expect(screen.queryByText(/No report has been served/)).not.toBeInTheDocument();
+});
+
+// R-12: no email is sent when the records are ready, so the screen must not promise one.
+test("a case still being prepared says this page will show when the records are ready, and promises no email", async () => {
+  serve({ item: theCase({ status: "processing" }), close: summary({ status: "processing", settled_at: null, ever_served: false }) });
+  renderClose();
+  expect(await screen.findByText("You can close this case once the records are ready. This page will show when they are.")).toBeInTheDocument();
+  expect(screen.queryByText(/email/i)).not.toBeInTheDocument();
+});
+
+test.each([
+  { served: false, middle: [] },
+  { served: true, middle: ["questions"] },
+])("the case bar marks closing; report served $served decides the court screens (N-046)", async ({ served, middle }) => {
+  registerScreen("after_serving", ({ caseId }) => `/cases/${caseId}/after-serving`);
+  registerScreen("written_questions", ({ caseId }) => `/cases/${caseId}/questions`);
+  const pack = { ...launchPack, workflow_steps: [{ key: "court", screens: ["after_serving", "written_questions", "close"] }] };
+  serve({ pack, item: theCase({ status: "active", ever_served: served }), close: summary({ status: "active", ever_served: served }) });
+  renderClose();
+  const links = within(await screen.findByRole("navigation", { name: t("ui.case_header.screens") })).getAllByRole("link");
+  expect(links.map((a) => a.getAttribute("href"))).toEqual(["after-serving", ...middle, "close"].map((end) => `/cases/${CASE_A}/${end}`));
+  expect(links.at(-1)).toHaveAttribute("aria-current", "page");
 });

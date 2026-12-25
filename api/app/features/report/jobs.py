@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.contracts import profile
 from app.core.contracts.reports import AFTER_SERVING_TYPES
+from app.core.contracts.served import take_report_turn
 from app.core.crypto import CaseCrypto, SecretBox
 from app.core.jobs import JobContext, registry
 from app.core.storage import CaseFileStorage, case_prefix
@@ -33,10 +34,11 @@ from app.features.report.assemble import (
     VALUE_PURPOSE,
     Assembly,
     assemble,
+    builder_version,
     template_mapping,
 )
-from app.features.report.checks import gather, run_checks, tone_warnings
-from app.features.report.common import pack_for
+from app.features.report.checks import gather, rules_sha, run_checks, tone_warnings
+from app.features.report.common import is_served, pack_for
 from app.features.report.docx_out import render_docx
 from app.features.report.pdf_out import render_pdf
 from app.features.report.services import current
@@ -142,8 +144,7 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     """Build a new draft of the case's report on the job's connection; returns its version id."""
     services = current()
     crypto, storage = services.case_crypto(), services.files()
-    # Builds of one case take turns (held to the end of the transaction), so each gets its own version number.
-    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report_build:{case_id}",))
+    await take_report_turn(conn, case_id)
     pack = await pack_for(conn, services.packs, case_id)
     cur = await conn.execute("select citation_style from app.report_settings where case_id = %s", (case_id,))
     row = await cur.fetchone()
@@ -178,7 +179,8 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     await _store_rows(conn, crypto, case_id, version_id, assembly)
     await conn.execute(
         "insert into app.report_builds (report_version_id, case_id, job_id, citation_style, template_id,"
-        " template_fallback, page_count, pack_versions, clips) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " template_fallback, page_count, pack_versions, clips, front_matter_sha,"
+        " writing_sha, builder_version) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             version_id,
             case_id,
@@ -189,6 +191,9 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             pages,
             Jsonb(pack.versions),
             Jsonb(build_clips(assembly)),
+            assembly.front_matter_sha,
+            assembly.writing_sha,
+            builder_version(pack),
         ),
     )
     return version_id
@@ -203,7 +208,10 @@ async def build_report(ctx: JobContext) -> None:
 
 
 async def latest_draft(conn: AsyncConnection, case_id: uuid.UUID) -> uuid.UUID | None:
-    """The newest draft of this slice's report; slice G's own versions (answers, supplementary) are skipped."""
+    """The newest draft of this slice's report; slice G's own versions (answers, supplementary) are skipped. None once
+    the report is served: a draft left over from before can be neither checked nor signed (rule 8)."""
+    if await is_served(conn, case_id):
+        return None
     cur = await conn.execute(
         "select id from app.report_versions where case_id = %s and status = 'draft' and type <> all(%s)"
         " order by version_no desc limit 1",
@@ -225,7 +233,7 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     warnings, status = await tone_warnings(inputs, services.kit)
     cur = await conn.execute(
         "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
-        " pack_versions, job_id) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        " pack_versions, rules_sha, job_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
         (
             case_id,
             version_id,
@@ -234,6 +242,7 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             status,
             all(r.outcome != "failed" for r in results),
             Jsonb(pack.versions),
+            rules_sha(pack),
             job_id,
         ),
     )

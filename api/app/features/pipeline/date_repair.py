@@ -67,6 +67,7 @@ def line_above_date(
     pack: MergedPack,
     *,
     anchor: dt.date | None = None,
+    skip: Collection[dt.date] = (),
 ) -> tuple[dt.date | None, str | None, list[str]]:
     """The date printed on the fact's own line, or the line immediately above it (never below).
 
@@ -75,7 +76,7 @@ def line_above_date(
     field = dates.date_field(pack, kind)
     if field is None or str(fields.get(field) or "").strip():
         return None, None, []
-    return line_above_of(word_ids, ordered, struck, lines, pack, anchor=anchor)
+    return line_above_of(word_ids, ordered, struck, lines, pack, anchor=anchor, skip=skip)
 
 
 def line_above_of(
@@ -119,6 +120,8 @@ def line_above_of(
     if printed.ambiguous:
         text = " ".join(t for w, t in live if w in printed.word_ids)
         when = dates.century_from_ambiguous_text(text, pack, anchor)
+        if when is not None and skip and when < min(skip):
+            when = None
     if when is None or when in skip:
         return None, None, []
     return when, dates.LINE_ABOVE, list(printed.word_ids)
@@ -147,6 +150,7 @@ def resolve_dated(
     *,
     anchor: dt.date,
     line_above: bool = True,
+    dates_of_birth: Collection[dt.date] = (),
 ) -> tuple[dt.date | None, str | None, list[str]]:
     """A fact's date at ingest and in the repair job: printed, century-read, or from the line above.
 
@@ -155,10 +159,15 @@ def resolve_dated(
     when, basis = resolve_fact_event_date(
         kind, fields, word_ids, ordered, struck, pack, allow_century=True, anchor=anchor
     )
+    born = min(dates_of_birth, default=None)
+    if basis == dates.PRINTED_CENTURY and when is not None and born is not None and when < born:
+        return None, dates.PLEASE_CHECK, []  # no century fits: never shown as a date before the birth
     if when is not None:
         return when, basis, []
     if line_above:
-        when, basis, extra = line_above_date(kind, fields, word_ids, ordered, struck, lines, pack, anchor=anchor)
+        when, basis, extra = line_above_date(
+            kind, fields, word_ids, ordered, struck, lines, pack, anchor=anchor, skip=dates_of_birth
+        )
         if when is not None:
             return when, basis, extra
     field = dates.date_field(pack, kind)

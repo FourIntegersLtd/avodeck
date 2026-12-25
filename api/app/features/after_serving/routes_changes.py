@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from app.core import audit
 from app.core.contracts.citations import Citation
 from app.core.contracts.profile import named_expert
+from app.core.contracts.served import require_served
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.features.after_serving import docs, signing, supplementary
@@ -183,9 +184,7 @@ async def change_out(conn: Any, crypto: Any, case_id: uuid.UUID, row: dict[str, 
 
 
 async def _served_or_conflict(conn: Any, case_id: uuid.UUID) -> uuid.UUID:
-    served = await served_version(conn, case_id)
-    if served is None:
-        raise conflict("not_served", "The report has not been served yet.")
+    served = await require_served(conn, case_id)
     return served
 
 

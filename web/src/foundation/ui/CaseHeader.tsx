@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { humanise, t } from "../i18n";
 import { firstScreenInCase, screenPath } from "../lib/screens";
+import { cx } from "./cx";
 import { initials } from "./initials";
 import { Logo } from "./Logo";
 
@@ -19,11 +20,13 @@ export interface CaseHeaderProps {
   /** Under the case name: "case type · due 30 Nov". */
   subtitle?: ReactNode;
   /** Whole-number percent done for the steps that can say (by step key), shown on the step's pill. */
-  progress?: Record<string, { done: number; total: number; percent: number }>;
+  progress?: Record<string, { done: number; total: number; percent: number; finished?: boolean }>;
   /** False until a report has been served: the court step then offers only its landing screen (and closing). */
   served?: boolean;
   /** Screen keys with nothing to show for this case: no tab, and no step pill leads to them. */
   hidden?: string[];
+  /** Screen keys listed from every step, after the current step's own screens. */
+  always?: string[];
   /** Screen names the case's pack words itself (`vocabulary`), by screen key. */
   screenWords?: Record<string, string>;
   /** The signed-in person's name, for the initials. */
@@ -46,8 +49,14 @@ function stepPath(
   return firstScreenInCase(step.screens, caseId);
 }
 
-/** A step is ticked only when its own count is complete; a step with nothing to count is never done. */
-export function stepFinished(counted: { done: number | null; total: number | null } | undefined): boolean {
+/**
+ * A step is ticked only when the server says it is finished; without that word, when its own count is
+ * complete. A step with nothing to count is never done.
+ */
+export function stepFinished(
+  counted: { done: number | null; total: number | null; finished?: boolean } | undefined,
+): boolean {
+  if (counted?.finished !== undefined) return counted.finished;
   return !!counted && counted.total !== null && counted.total > 0 && (counted.done ?? 0) >= counted.total;
 }
 
@@ -114,6 +123,20 @@ export function screenLabel(key: string, words: Record<string, string> = {}): st
   return word ? word.charAt(0).toUpperCase() + word.slice(1) : t(`screens.${key}`, {}, humanise(key));
 }
 
+// Below this the bar, the step pills and the screen tabs would take most of the window.
+const NARROW = "(max-width: 960px)";
+
+function useNarrowWindow(): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      const query = window.matchMedia?.(NARROW);
+      query?.addEventListener("change", changed);
+      return () => query?.removeEventListener("change", changed);
+    },
+    () => window.matchMedia?.(NARROW).matches ?? false,
+  );
+}
+
 export function CaseHeader({
   steps,
   current,
@@ -128,8 +151,27 @@ export function CaseHeader({
   actions,
   served,
   hidden = [],
+  always = [],
   screenWords,
 }: CaseHeaderProps) {
+  // Inside the reader and on narrow windows the bar is one line: steps and tabs open from one button.
+  const narrow = useNarrowWindow();
+  const compact = !!bar && (narrow || screen === "reader");
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const place = `${current ?? ""}|${screen ?? ""}`;
+  const open = openFor === place;
+  const stepsButton = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpenFor(null);
+      stepsButton.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
   const currentIndex = steps.findIndex((s) => s.key === current);
   const pills =
     steps.length === 0 ? null : (
@@ -193,11 +235,13 @@ export function CaseHeader({
       </nav>
     );
   const notYet = served === false ? [...hidden, ...AFTER_SERVING_ONLY] : hidden;
-  const here = bar ? stepScreens(steps[currentIndex], caseId, notYet) : [];
+  const own = bar ? stepScreens(steps[currentIndex], caseId, notYet) : [];
+  const kept = bar && currentIndex >= 0 ? stepScreens({ screens: always }, caseId, own.map((x) => x.key)) : [];
+  const here = [...own, ...kept];
   const row =
-    here.length < 2 ? null : (
+    here.length < 2 && !here.some((x) => always.includes(x.key)) ? null : (
       <nav
-        aria-label={t("ui.case_header.screens")}
+        aria-label={t(kept.length > 0 ? "ui.case_header.screens_case" : "ui.case_header.screens")}
         className="av-case-bar__screens"
       >
         <ul>
@@ -215,6 +259,17 @@ export function CaseHeader({
         </ul>
       </nav>
     );
+  // The rest of the app, which the case bar would otherwise hide.
+  const help = screenPath("help");
+  const places = (
+    <nav aria-label={t("ui.case_header.places")} className="av-case-bar__places">
+      <ul>
+        <li><Link className="av-text-link" to="/today">{t("app.nav.today")}</Link></li>
+        <li><Link className="av-text-link" to="/messages">{t("app.nav.messages")}</Link></li>
+        {help && <li><Link className="av-text-link" to={help}>{t("app.nav.help")}</Link></li>}
+      </ul>
+    </nav>
+  );
   if (!bar) {
     return (
       <div className="av-case-header">
@@ -226,19 +281,29 @@ export function CaseHeader({
   }
   return (
     <>
-      <header className="av-case-bar">
-        <span className="av-case-bar__home">
-          <Logo />
-        </span>
-        <span className="av-case-bar__divider" aria-hidden="true" />
+      <header className={cx("av-case-bar", compact && "av-case-bar--compact")}>
+        {!compact && (
+          <>
+            <span className="av-case-bar__home">
+              <Logo />
+            </span>
+            <span className="av-case-bar__divider" aria-hidden="true" />
+          </>
+        )}
         <Link to={screenPath("cases") ?? "/today"} className="av-text-link av-case-bar__back">
           {t("ui.case_header.cases")}
         </Link>
         <div className="av-case-bar__name">
           {title}
-          {subtitle && <span className="av-case-bar__sub">{subtitle}</span>}
+          {!compact && subtitle && <span className="av-case-bar__sub">{subtitle}</span>}
         </div>
-        {pills}
+        {!compact && pills}
+        {compact && (
+          <button ref={stepsButton} type="button" className="av-case-bar__toggle" aria-expanded={open} aria-controls={panelId} onClick={() => setOpenFor(open ? null : place)}>
+            {t("ui.case_header.steps_toggle")}
+          </button>
+        )}
+        {!compact && places}
         {actions && actions.length > 0 && caseId ? (
           <AvatarMenu person={person} settingsTo={`/cases/${caseId}/team`} />
         ) : (
@@ -251,7 +316,14 @@ export function CaseHeader({
         )}
         {children}
       </header>
-      {row}
+      {!compact && row}
+      {compact && open && (
+        <div id={panelId} className="av-case-bar__panel" onClick={(e) => (e.target as Element).closest("a") && setOpenFor(null)}>
+          {pills}
+          {row}
+          {places}
+        </div>
+      )}
     </>
   );
 }

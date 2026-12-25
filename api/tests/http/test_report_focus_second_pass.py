@@ -24,7 +24,15 @@ from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
-from tests.fixtures.report.focus import confirm_focus, draw_sample, read_via_entry, set_choice
+from tests.fixtures.report.focus import (
+    PERIOD,
+    add_core,
+    confirm_focus,
+    draw_sample,
+    read_via_entry,
+    record_runs,
+    set_choice,
+)
 from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready, store_signature
 from tests.support.ai import CELL_ENV, cell
 from tests.support.db import ClientFor
@@ -428,7 +436,8 @@ AI_STATEMENT = (
     "It sorted the records using the issues and words above. It wrote none of my opinion. "
     "I checked every fact I cite against the page."
 )
-AI_TERMS = "Some of the words above were suggested by Avodeck. I accepted each one."
+AI_TERMS = "Some of the words above were suggested by Avodeck."
+PACK_TERMS = "Some of the words above came from a list kept in Avodeck."
 
 
 def focus_with_origins(
@@ -448,6 +457,7 @@ def focus_with_origins(
     snapshot: dict[str, object] = {
         "issues": [{"id": issue, "number": 1, "text": "Whether the result was acted on"}],
         "terms": terms,
+        **PERIOD,
     }
     return add_focus_version(admin, world.case, version, world.expert, snapshot)
 
@@ -455,15 +465,17 @@ def focus_with_origins(
 @pytest.mark.parametrize(
     ("origins", "said"),
     [
-        ({"ferritin": "expert", "Hb": "ai"}, True),
-        ({"ferritin": "pack", "Hb": "expert"}, False),
-        ({"ferritin": None, "Hb": None}, False),
+        ({"ferritin": "expert", "Hb": "ai"}, [AI_TERMS]),
+        ({"ferritin": "pack", "Hb": "expert"}, [PACK_TERMS]),
+        ({"ferritin": "pack", "Hb": "ai"}, [PACK_TERMS, AI_TERMS]),
+        ({"ferritin": "expert"}, []),
+        ({"ferritin": None, "Hb": None}, []),
     ],
-    ids=["an_ai_word", "pack_and_expert_words", "older_version_no_origin"],
+    ids=["an_ai_word", "pack_and_expert_words", "pack_and_ai_words", "own_words", "older_version_no_origin"],
 )
-async def test_the_appendix_says_some_words_were_suggested_by_the_ai_only_when_one_was(
+async def test_the_appendix_says_where_the_words_came_from_and_never_that_the_expert_accepted_them(
     origins: dict[str, str | None],
-    said: bool,
+    said: list[str],
     client_for: ClientFor,
     seed: Seed,
     admin: psycopg.Connection,
@@ -479,8 +491,10 @@ async def test_the_appendix_says_some_words_were_suggested_by_the_ai_only_when_o
 
     text = await scope_text(client_for, world)
     at = text.index(AI_STATEMENT)
-    assert (text[at + 1 : at + 2] == [AI_TERMS]) is said
-    assert (AI_TERMS in text) is said
+    assert text[at + 1 : at + 1 + len(said)] == said
+    assert [line for line in text if line in (AI_TERMS, PACK_TERMS)] == said
+    # A stored word records where it came from, not that the expert ticked it (FR-03).
+    assert "accepted" not in " ".join(text)
 
 
 async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the_final_check(
@@ -497,14 +511,149 @@ async def test_a_report_built_before_an_ai_word_was_accepted_is_sent_back_to_the
     await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
     await store_signature(storage, admin, world)
     first = focus_with_origins(admin, world, 1, {"ferritin": "expert", "Hb": "expert"})
+    record_runs(admin, world.case, first)
     draw_sample(admin, world.case, first, world.expert, [])
     await steps["build"]()
     assert (await steps["check"]())["passed"] is True
     # the same words, but one of them is now the AI's suggestion the expert accepted
     second = focus_with_origins(admin, world, 2, {"ferritin": "expert", "Hb": "ai"})
+    record_runs(admin, world.case, second)
     draw_sample(admin, world.case, second, world.expert, [])
 
     resp = await (await client_for(world.expert)).post(world.url("report/sign"), json=SIGN)
     assert resp.status_code == 409 and code(resp) == "final_check_needed", resp.text
     run = await steps["check"]()
     assert [r["key"] for r in run["results"] if r["outcome"] == "failed"] == ["review_scope_stated"]
+
+
+# a check that answered another question is not shown as the current one (FR-04, FR-05, FR-10) -----------------------
+
+
+async def latest(client_for: ClientFor, world: World, person: uuid.UUID | None = None) -> dict[str, Any]:
+    client = await client_for(person or world.expert)
+    resp = await client.get(world.url("report/final-check/latest"))
+    assert resp.status_code == 200, resp.text
+    run: dict[str, Any] = resp.json()
+    return run
+
+
+async def test_a_check_from_before_the_issues_were_confirmed_is_out_of_date_and_the_next_asks_for_the_core(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
+    await steps["build"]()
+    before = await steps["check"]()
+    by_key = {r["key"]: r for r in before["results"]}
+    assert by_key["all_pages_read"]["outcome"] == "failed" and before["current"] is True
+
+    version = confirm_focus(admin, world.case, world.expert)
+    add_core(admin, world.case, version, world.pages[0])  # the one must-read entry, on a page already read
+    draw_sample(admin, world.case, version, world.expert, [])
+
+    # everyone who can see the check is told, not only the named expert
+    for person in (world.expert, world.viewer):
+        old = await latest(client_for, world, person)
+        assert old["current"] is False and old["ready"] is False
+
+    await steps["build"]()
+    now = await steps["check"]()
+    by_key = {r["key"]: r for r in now["results"]}
+    assert "all_pages_read" not in by_key  # an unread page that is not must-read does not stop signing (0048)
+    assert by_key["core_read_in_full"]["outcome"] == "passed"
+    assert now["current"] is True
+
+
+async def test_switching_focused_review_off_after_a_passed_check_makes_it_out_of_date(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    storage: CaseFileStorage,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await passed_check(seed, admin, aconn, world, reads, storage, steps)
+    assert (await latest(client_for, world))["ready"] is True
+    set_choice(admin, world.case, world.expert, False)
+
+    run = await latest(client_for, world)
+    assert run["current"] is False and run["ready"] is False
+
+
+@pytest.mark.parametrize("focused", [False, True], ids=["every_page", "focused_review"])
+async def test_a_page_read_since_the_check_makes_it_out_of_date_for_the_named_expert(
+    focused: bool,
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
+    if focused:
+        confirm_focus(admin, world.case, world.expert)
+    await steps["build"]()
+    assert (await steps["check"]())["current"] is True
+
+    reads.rows.add((world.case, world.pages[2], 3, world.expert))
+    assert (await latest(client_for, world))["current"] is False
+    # the read log is the expert's: someone else is not told the check is behind for a reason they cannot see
+    assert (await latest(client_for, world, world.viewer))["current"] is True
+
+
+async def test_a_check_that_found_the_appendix_behind_stays_current_until_something_changes(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)
+    confirm_focus(admin, world.case, world.expert)
+    await steps["build"]()
+    reads.rows.add((world.case, world.pages[2], 3, world.expert))
+    run = await steps["check"]()  # checked again without building again
+    assert {r["key"]: r for r in run["results"]}["review_scope_stated"]["outcome"] == "failed"
+    assert run["current"] is True
+
+
+async def test_a_new_order_that_swaps_the_unread_must_read_pages_makes_the_check_out_of_date(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    steps: dict[str, Callable[[], Any]],
+    flag: uuid.UUID,
+) -> None:
+    """The counts stay the same, so only the page "Fix it" opens tells the two answers apart."""
+    await make_ready(seed, admin, aconn, world, reads, read_all=False, body=CLEAN)  # page 3 is unread
+    page_4 = seed.page(world.case, world.document, 4)
+    version = confirm_focus(admin, world.case, world.expert, settings=PERIOD)
+    was, now = (add_core(admin, world.case, version, page) for page in (world.pages[2], page_4))
+    swap = "update app.entry_focus_scores set core = %s, core_reason = %s where entry_id = %s"
+    admin.execute(swap, (False, None, now))
+    await steps["build"]()
+    run = await steps["check"]()
+    core = {r["key"]: r for r in run["results"]}["core_read_in_full"]
+    assert core["fix"] == {"screen": "S09", "item": "3"} and run["current"] is True
+
+    admin.execute(swap, (False, None, was))
+    admin.execute(swap, (True, "period", now))
+    assert (await latest(client_for, world))["current"] is False

@@ -6,22 +6,35 @@ the entries drawn from the not-matched pile and the expert's answer for each.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import psycopg
 
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
 
+RAN = {"words": "ran", "meaning": "ran"}
+# The must-read period an expert sets before confirming (decision 0048), as a version freezes it.
+PERIOD = {"period_start": "2019-01-01", "period_end": "2019-12-31"}
+
 
 def confirm_focus(
-    admin: psycopg.Connection, case: uuid.UUID, expert: uuid.UUID, *, words: Sequence[str] = ("ferritin", "Hb")
+    admin: psycopg.Connection,
+    case: uuid.UUID,
+    expert: uuid.UUID,
+    *,
+    words: Sequence[str] = ("ferritin", "Hb"),
+    runs: Mapping[str, str] = RAN,
+    settings: Mapping[str, object] = PERIOD,
 ) -> uuid.UUID:
     """One confirmed issue with its words, as version 1; returns the version's id. The expert's choice for the case is
     on, as it is for an expert who switched focused review on and confirmed their issues: the tests of the choice
-    itself set it by hand after this."""
+    itself set it by hand after this. Its sort left a run record for each search in `runs` (decision 0048), with no
+    must-read entry; `runs={}` is a version sorted before those records existed. `settings`: what the version froze,
+    by default the expert's must-read period and nothing else; `{}` is a version confirmed before there was one."""
     set_choice(admin, case, expert, True)
     issue = add_focus_issue(admin, case, number=1, text="Whether the result was acted on", status="confirmed")
     terms = [(add_focus_term(admin, case, issue, word, origin="expert", topic=None), word) for word in words]
@@ -29,7 +42,70 @@ def confirm_focus(
         "issues": [{"id": str(issue), "number": 1, "text": "Whether the result was acted on"}],
         "terms": [{"id": str(t), "issue_id": str(issue), "term": word, "pack_topic_key": None} for t, word in terms],
     }
-    return add_focus_version(admin, case, 1, expert, snapshot)
+    version = add_focus_version(admin, case, 1, expert, {**snapshot, **settings})
+    record_runs(admin, case, version, runs)
+    return version
+
+
+def record_runs(
+    admin: psycopg.Connection,
+    case: uuid.UUID,
+    version: uuid.UUID,
+    runs: Mapping[str, str] = RAN,
+    *,
+    considered: int = 9,
+    raised: int = 4,
+    not_covered: int = 2,
+) -> None:
+    """What a finished sort records for each search (`focus_route_runs`, migration 0154): its status and counts."""
+    for route, status in runs.items():
+        looked = {"off": 0, "failed": 0}.get(status, considered)
+        admin.execute(
+            "insert into app.focus_route_runs (case_id, focus_version_id, route, status, considered, raised,"
+            " not_covered, pack_versions, rule_set, started_at, finished_at)"
+            " values (%s, %s, %s, %s, %s, %s, %s, '{}', 2, now(), now())",
+            (
+                case,
+                version,
+                route,
+                status,
+                looked,
+                raised if looked else 0,
+                not_covered if status in ("partial", "failed") else 0,
+            ),
+        )
+
+
+def add_core(
+    admin: psycopg.Connection,
+    case: uuid.UUID,
+    version: uuid.UUID,
+    page: uuid.UUID,
+    first: int = 1,
+    *,
+    reason: str = "period",
+    kind: str = "consultation",
+    event_date: dt.date | None = None,
+    band: str = "none",
+) -> uuid.UUID:
+    """A must-read entry on `page` (decision 0048), in the core whatever pile it is in; returns its id."""
+    entry = add_entry(admin, case, page, first, kind=kind, event_date=event_date)
+    admin.execute(
+        "insert into app.entry_focus_scores"
+        " (entry_id, case_id, focus_version_id, band, score, matched, core, core_reason)"
+        " values (%s, %s, %s, %s, 0, '[]'::jsonb, true, %s)",
+        (entry, case, version, band, reason),
+    )
+    return entry
+
+
+def add_unlisted(admin: psycopg.Connection, page: uuid.UUID) -> None:
+    """A page that was processed but whose entries could not be listed: it has no entry, so no search looked at it."""
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, stage, extracted_at, entries_failed_at)"
+        " select id, bundle_id, 'extract', now(), now() from app.pages where id = %s",
+        (page,),
+    )
 
 
 def set_choice(admin: psycopg.Connection, case: uuid.UUID, expert: uuid.UUID, enabled: bool) -> None:

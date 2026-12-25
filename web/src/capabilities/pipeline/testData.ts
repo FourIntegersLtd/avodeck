@@ -141,6 +141,7 @@ export function draft(over: Partial<Schemas["RequestDraft"]> = {}): Schemas["Req
     translation_page_nos: [],
     unreadable_document_ids: [],
     unreadable_document_names: [],
+    nothing_to_ask: false,
     ...over,
   };
 }

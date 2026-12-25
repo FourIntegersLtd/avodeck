@@ -23,7 +23,7 @@ from app.core.http import DbConn
 from app.core.packs import MergedPack
 from app.features.understand import availability, gaps, guidelines, named, overview, repo, series, services
 from app.features.understand.common import case_pack
-from app.features.understand.lanes import arrange, subtitle
+from app.features.understand.lanes import arrange_for, subtitle
 from app.features.understand.router import router
 from app.features.understand.timeline_models import (
     ChronologyRef,
@@ -144,6 +144,10 @@ async def timeline(
 
     def event(fact: repo.SeenFact, series_key: str | None = None) -> Event:
         rank = _rank(fact, flagged, links)
+        words = repo.summary_of(fact)
+        # an entry with no date is not named by a date the reader could not make sense of
+        if fact.event_date is None and fact.available_at is None and named.misread_date(words, date_order):
+            words = None
         return Event(
             fact_id=fact.fact_id,
             kind=fact.kind,
@@ -157,7 +161,7 @@ async def timeline(
             named_by_question_ids=[
                 q.id for q in named.naming(fact.event_date, asked if fact.kind in visits else [], date_order)
             ],
-            summary=repo.summary_of(fact),
+            summary=words,
             source=fact.source,
             date_basis=fact.date_basis,
             availability_basis=availability.basis_of(fact.kind, fact.stored_basis, fact.override, arriving),
@@ -168,7 +172,7 @@ async def timeline(
         )
 
     lanes = pack.lanes()
-    placed, unplaced = arrange(facts, lanes, kind=lambda f: f.kind, fields=lambda f: f.fields)
+    placed, unplaced = arrange_for(pack, facts)
     labels = pack.vocabulary.get("lanes", {})
     source_words = pack.vocabulary.get("source_types", {})
     counts = TimelineCounts(
@@ -228,6 +232,7 @@ async def timeline(
                 icon=icon_of.get(key),
                 subtitle=subtitle(pack.vocabulary, key, len(got)),
                 series=lane_series[key].bars,
+                grouped_by_day=series.by_day(pack, key),
             )
             for key, got in placed
         ],

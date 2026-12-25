@@ -172,6 +172,7 @@ def _template(settings: object, pack: object, good: RecordedBedrock, bad: Record
         context=pack.prompt_context(task.task_id),  # type: ignore[attr-defined]
         text=pii.strip(ai_tasks.t02_text(headings), pack=pack, names=(), dates_of_birth=()).text,  # type: ignore[arg-type]
         schema=task.schema,
+        max_tokens=task.max_tokens,
     )
     suggestions = [
         {
@@ -236,6 +237,7 @@ def main() -> None:
             context=pack.prompt_context(task.task_id),
             text=pii.strip(letter.prompt_text(), pack=pack, names=NAMES, dates_of_birth=()).text,
             schema=task.schema,
+            max_tokens=task.max_tokens,
         )
         output = {"questions": questions, "assumptions": assumptions}
         found_issues = [issue(letter, text) for text in ISSUES] if name == "letter" else []
@@ -246,6 +248,7 @@ def main() -> None:
             context=pack.prompt_context(issues_task.task_id),
             text=request.text,
             schema=issues_task.schema,
+            max_tokens=issues_task.max_tokens,
         )
         model.record(
             issues_request,
@@ -271,6 +274,7 @@ def main() -> None:
                 context=pack.prompt_context(prefill.task_id),
                 text=request.text,
                 schema=prefill.schema,
+                max_tokens=prefill.max_tokens,
             )
             model.record(
                 t04, ModelResponse(output=_prefill(letter), input_tokens=2400, output_tokens=200), "letter-t04"

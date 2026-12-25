@@ -152,3 +152,13 @@ describe("axisMarks", () => {
     for (let i = 1; i < marks.length; i++) expect(((marks[i]!.at - marks[i - 1]!.at) / (e - s)) * 400).toBeGreaterThanOrEqual(need(marks[i - 1]!.label));
   });
 });
+
+// A-11: a label that starts just before the right edge is sliced off by the chart's frame.
+test("no axis label runs past the end of the chart", () => {
+  const track = 1000;
+  const marks = axisMarks(Date.UTC(2015, 0, 1), Date.UTC(2024, 6, 1), "years", track);
+  const span = Date.UTC(2024, 6, 1) - Date.UTC(2015, 0, 1);
+  const rights = marks.map((m) => ((m.at - Date.UTC(2015, 0, 1)) / span) * track + m.label.length * AXIS_CHAR_PX + 16);
+  expect(marks.length).toBeGreaterThan(3);
+  expect(Math.max(...rights)).toBeLessThanOrEqual(track);
+});

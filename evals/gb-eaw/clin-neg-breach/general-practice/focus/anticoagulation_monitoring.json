@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "anticoagulation_monitoring",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "It is alleged that between February and June 2017 the Defendant failed to monitor the Deceased's warfarin, prescribed an interacting antibiotic without checking his INR, and that he died of a brain haemorrhage on 21 June 2017.",
+ "period": {
+  "start": "2017-02-01",
+  "end": "2017-06-21"
+ },
+ "entries": [
+  {"id": "ant-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-08-16", "text": "Toenail removed. In results tray, INR 7.9 (target 2.0 - 3.0). Dressing Friday.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["INR 7.9"]},
+  {"id": "ant-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2016-10-25", "text": "Clarithromycin 500mg twice daily 7 days, alongside warfarin 3mg and 1mg repeat.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Clarithromycin 500mg", "warfarin 3mg", "1mg"]},
+  {"id": "ant-p03", "kind": "appointment_booking", "source_type": "primary_care_record", "event_date": "2016-11-15", "text": "INR clinic. DNA. Third in a row. Dose unchanged in book.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["INR clinic", "DNA"]},
+  {"id": "ant-p04", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-06-14", "text": "Yellow book seen. No bleeding, no bruising, no missed doses. Next 4 weeks.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No bleeding", "no bruising", "no missed doses"]},
+  {"id": "ant-p05", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2016-12-06", "text": "Run out of warferin, took wife's. Brusing on arms. Told ask chemist.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["warferin", "Brusing"]},
+  {"id": "ant-p06", "kind": "note", "source_type": "hospital", "event_date": "2016-03-08", "text": "AF, CHA2DS2-VASc 4. Start VKA, TTR to be audited.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["AF", "CHA2DS2-VASc 4", "VKA", "TTR"]},
+  {"id": "ant-p07", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-09-20", "text": "y3||ow bk: lNR 5.?  d0se 4/3/4 0m1t x1 ... ncxt ?? s1gned", "ocr_confidence": 0.58, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": [], "mention": "none", "relevant_words": ["lNR 5.?", "4/3/4 0m1t x1"]},
+  {"id": "ant-p08", "kind": "note", "source_type": "hospital", "event_date": "2009-01-20", "text": "Bled from stomach while on blood thinners, two units given, restarted at lower dose.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Bled from stomach while on blood thinners"]},
+  {"id": "ant-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-12-13", "text": "Cataract done. New slippers. Fence blown down. Has not had his finger prick blood check since the clinic moved. Flu jab given.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Has not had his finger prick blood check since the clinic moved"]},
+  {"id": "ant-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-03-15", "text": "ZZW101 start date entered.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZW101"]},
+  {"id": "ant-p11", "kind": "home_visit", "source_type": "primary_care_record", "event_date": "2017-01-17", "text": "Purple blotches everywhere, takes the pink ones and the blue ones as he remembers. Little yellow book has nothing in it since summer.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Purple blotches everywhere", "takes the pink ones and the blue ones as he remembers", "Little yellow book has nothing in it since summer"]},
+  {"id": "ant-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-05-17", "text": "Summary. Clots 2001 and 2007, metal heart valve, tablets for life.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "historical", "relevant_words": ["Clots 2001 and 2007", "metal heart valve"]},
+  {"id": "ant-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-03-01", "text": "Bruised thumb from hammer. Nail may come off.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ant-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-05-22", "text": "Blood pressure monitor purchased, asks which arm.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ant-n003", "kind": "note", "source_type": "primary_care_record", "event_date": "2011-12-21", "text": "Baby monitor interfering with hearing aid, moved.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ant-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-04-27", "text": "Thin skin on hands, use moisturiser.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ant-n005", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2015-04-07", "text": "Yellow fever book lost, replacement from travel clinic.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ant-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-02-09", "text": "Antibiotic eye drops for sticky eye.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ant-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-10-04", "text": "Vitamin K cream seen online for dark circles.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ant-n008", "kind": "result", "source_type": "results", "event_date": "2014-07-06", "text": "Clotting screen normal before tooth extraction, no medicines taken.", "planted": false, "core": true, "lookalike": true},
+  {"id": "ant-n009", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2013-06-16", "text": "Cetirizine 10mg tablets, one daily, 30.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n010", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2010-06-25", "text": "Clotrimazole 1% cream, apply twice daily, 20 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n011", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2011-03-17", "text": "Emulsifying ointment, apply as needed, 500 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n012", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2012-05-11", "text": "Olive oil ear drops, 10 ml.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n013", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2012-01-22", "text": "Chloramphenicol 1% eye ointment, 4 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n014", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2014-05-28", "text": "Beclometasone nasal spray, two puffs each side daily.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n015", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2012-12-26", "text": "Salicylic acid 26% solution for warts, 10 ml.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n016", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2016-12-06", "text": "Ketoconazole 2% shampoo, 120 ml.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n017", "kind": "repeat_prescription_request", "source_type": "primary_care_record", "event_date": "2017-04-30", "text": "Request for moisturiser, large tub please.", "planted": false, "core": true, "lookalike": false},
+  {"id": "ant-n018", "kind": "repeat_prescription_request", "source_type": "primary_care_record", "event_date": "2016-02-27", "text": "Request for nasal spray, going away on Friday.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n019", "kind": "repeat_prescription_request", "source_type": "primary_care_record", "event_date": "2012-09-18", "text": "Hay fever tablets, repeat for season.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ant-n020", "kind": "referral", "source_type": "primary_care_record", "event_date": "2014-04-29", "text": "Refer podiatry, thick nails, cannot reach.", "planted": false, "core": true, "lookalike": false}
+ ]
+}

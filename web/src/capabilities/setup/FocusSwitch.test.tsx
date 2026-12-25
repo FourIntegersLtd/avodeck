@@ -109,7 +109,7 @@ describe("the Issues step with the choice off", () => {
     nowFocusChoice({ available: true, case_choice: true, on: true });
     nowFocus({});
     renderAt(`/cases/${CASE_A}/issues`);
-    expect(await screen.findByRole("heading", { level: 1, name: "Issues in this case" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeInTheDocument();
     expect(focus().issues.length).toBeGreaterThan(0);
   });
 });

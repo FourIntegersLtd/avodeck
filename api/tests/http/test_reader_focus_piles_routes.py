@@ -2,7 +2,8 @@
 
 - `GET /v1/cases/{id}/entries?pile=&cursor=&limit=`: `status` (`none`, `idle`, `scoring`, `failed`, `ready`), the
   focus version, a count for each pile, the confirmed terms (id and word, so the screen can name them) and the entries
-  of the pile with the words that matched as term id, page number and word ids. Never page text. When the scoring
+  of the pile with the words that matched as term id, page number and (once the page is read) word ids. Never page
+  text. When the scoring
   has not finished or failed it says so and lists no entries: the reader falls back to page order.
 - `POST /v1/cases/{id}/entries/{entry_id}/read` `{dwell_seconds}`: records the entry's page as read through the
   page read log (`via = 'entry'`), so the blind-read gate (423 on facts) opens exactly as for "Mark as read". It needs
@@ -152,8 +153,12 @@ async def test_the_piles_with_counts_terms_and_matched_word_ids(client_for: Any,
     first = got["entries"][0]
     assert first["id"] == str(world["entries"][1]) and first["kind"] == "consultation"
     assert (first["first_page"], first["last_page"], first["read"]) == (1, 1, False)
-    assert first["matched"] == [{"term_id": str(world["term"]), "page_no": 1, "word_ids": ["w1", "w2"]}]
+    # which word matched is the expert's own; where it stands on the page waits for the read (rule 3, decision 0048)
+    assert first["matched"] == [{"term_id": str(world["term"]), "page_no": 1, "word_ids": []}]
     assert got["next_cursor"] is None
+    assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
+    first = (await client.get(f"{base(world)}/entries")).json()["entries"][0]
+    assert first["matched"] == [{"term_id": str(world["term"]), "page_no": 1, "word_ids": ["w1", "w2"]}]
 
 
 async def test_one_pile_at_a_time_and_a_page_of_entries(client_for: Any, world: dict[str, Any]) -> None:
@@ -173,17 +178,21 @@ async def test_one_pile_at_a_time_and_a_page_of_entries(client_for: Any, world: 
 
 async def test_the_response_carries_no_page_text_only_ids_and_numbers(client_for: Any, world: dict[str, Any]) -> None:
     client = await client_for(world["expert"])
+    assert (await client.post(f"{base(world)}/pages/1/read", json={"dwell_seconds": 9})).status_code == 200
     got = (await client.get(f"{base(world)}/entries")).json()
     assert set(got) == {"status", "focus_version", "counts", "terms", "entries", "next_cursor"}
     assert all(set(t) == {"id", "term"} for t in got["terms"])  # the expert's own words, never the page's
     assert {t["term"] for t in got["terms"]} == {"anaemia"}
     for entry in got["entries"]:
-        assert set(entry) == {"id", "kind", "event_date", "band", "first_page", "last_page", "read", "matched"}
+        assert set(entry) == {
+            *("id", "kind", "event_date", "band", "first_page", "last_page", "read", "matched"),
+            *("core", "core_reason", "routes", "locked", "raises"),
+        }
         for m in entry["matched"]:
             assert set(m) == {"term_id", "page_no", "word_ids"}
             assert uuid.UUID(m["term_id"]) and isinstance(m["page_no"], int)
             assert all(re.fullmatch(r"w\d+", word_id) for word_id in m["word_ids"])  # ids, not words
-    assert any(e["matched"] for e in got["entries"])
+    assert any(m["word_ids"] for e in got["entries"] for m in e["matched"])
 
 
 async def test_with_the_flag_off_the_routes_are_not_there(
@@ -454,14 +463,33 @@ async def test_a_picture_that_could_not_be_fetched_writes_no_served_row(
     assert _served_rows(admin, page) == (0,)
 
 
-async def test_with_the_flag_off_a_picture_writes_no_served_row(
+async def test_with_the_flag_off_an_opened_page_is_still_recorded(
     client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
 ) -> None:
+    """BLOCKS-005: focused review may be switched on later, and the report then says which pages were opened."""
     admin.execute(
         "update app.feature_flags set enabled = false where key = 'focus_filter' and scope_id = %s", (world["expert"],)
     )
     await serve(world, world["expert"], 1)  # asserts the picture came back
-    assert _served_rows(admin, world["pages"][1]) == (0,)
+    await serve(world, world["expert"], 1)  # opened again: still the one row
+    assert _served_rows(admin, world["pages"][1]) == (1,)
+    await serve(world, world["assistant"], 2)  # another person's opening is their own
+    assert admin.execute(
+        "select page_id, person_id from app.page_pictures_served where page_id = any(%s) order by created_at",
+        ([world["pages"][1], world["pages"][2]],),
+    ).fetchall() == [(world["pages"][1], world["expert"]), (world["pages"][2], world["assistant"])]
+
+
+async def test_with_the_flag_off_the_small_picture_is_not_an_opening(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter'")
+    await serve(world, world["assistant"], 1)  # the picture is stored; the expert has not opened it
+    small = await (await client_for(world["expert"])).get(f"{base(world)}/pages/1/image", params={"size": "small"})
+    assert small.status_code == 200
+    assert admin.execute(
+        "select person_id from app.page_pictures_served where page_id = %s", (world["pages"][1],)
+    ).fetchall() == [(world["assistant"],)]
 
 
 async def test_a_failed_served_row_never_turns_a_good_picture_into_an_error(
@@ -508,12 +536,19 @@ async def test_with_the_flag_on_and_no_case_choice_the_account_default_decides(
     assert (await client.get(f"{base(world)}/entries")).status_code == 404
 
 
-async def test_with_the_case_choice_off_a_picture_writes_no_served_row(
-    admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+@pytest.mark.parametrize("chosen", [False, None], ids=["off", "no_choice"])
+async def test_with_the_case_choice_off_an_opened_page_is_still_recorded(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any], chosen: bool | None
 ) -> None:
-    _choose(admin, world, False)
+    _choose(admin, world, chosen)
     await serve(world, world["expert"], 1)  # asserts the picture came back
-    assert _served_rows(admin, world["pages"][1]) == (0,)
+    assert _served_rows(admin, world["pages"][1]) == (1,)
+    # switched on afterwards, the page counts as seen: an entry on it can be marked as read
+    _choose(admin, world, True)
+    read = await (await client_for(world["expert"])).post(
+        f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5}
+    )
+    assert read.status_code == 200, read.text
 
 
 async def test_with_the_flag_off_and_the_case_choice_on_it_stays_off(
@@ -523,7 +558,7 @@ async def test_with_the_flag_off_and_the_case_choice_on_it_stays_off(
     client = await client_for(world["expert"])
     assert (await client.get(f"{base(world)}/entries")).status_code == 404
     await serve(world, world["expert"], 1)
-    assert _served_rows(admin, world["pages"][1]) == (0,)
+    assert _served_rows(admin, world["pages"][1]) == (1,)  # the opening is recorded all the same
 
 
 async def test_switching_the_case_off_deletes_nothing_and_reads_already_recorded_stay(

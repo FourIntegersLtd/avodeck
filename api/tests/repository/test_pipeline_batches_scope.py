@@ -4,8 +4,8 @@ Given a `BatchScope` (the run, the batch, its page range and the plan-time date 
 
 - `_read_words`, `_extract` and `_embed` pass the range to the "what is left" queries, so only pages of the batch are
   touched, and call no function that looks across the whole case (`pages_without_language`, `reset_undone`,
-  `latest_printed_date`). Without a scope they call them as today (the control that keeps the spies honest).
-- `_load_page(anchor=...)` uses the anchor it is given, `None` included, and does not query the bundle's latest date.
+  `latest_printed_date`). Without a scope they call the first two (the control that keeps the spies honest);
+  extraction no longer asks for the latest printed date at all (N-005: a year is read back from the day received).
 - A refused guard (the run is closed) writes nothing at each of the store call sites; an allowed one writes as today.
 
 Ids, counts and page numbers only (rule 6).
@@ -14,7 +14,6 @@ Ids, counts and page numbers only (rule 6).
 from __future__ import annotations
 
 import datetime as dt
-import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -268,7 +267,7 @@ async def test_without_a_scope_the_extraction_looks_across_the_case(h: Harness, 
     ctx = JobContext(h.worker_db, seed.job(h.case_id), h.case_id, "process_bundle", 1)
     await service._extract(ctx, services_of(h))
     assert extracted_numbers(h) == [1, 2, 3]
-    assert {"reset_undone", "latest_printed_date"} <= set(spies.called)
+    assert spies.called == ["reset_undone"]
 
 
 async def test_a_closed_run_refuses_the_extraction_and_nothing_is_written(h: Harness, seed: Seed) -> None:
@@ -282,33 +281,6 @@ async def test_a_closed_run_refuses_the_extraction_and_nothing_is_written(h: Har
         (h.case_id,),
     ).fetchone()
     assert count == (0,)
-
-
-async def test_a_page_given_an_anchor_uses_it_and_does_not_ask_for_the_latest_date(
-    h: Harness, seed: Seed, spies: Spies
-) -> None:
-    services = services_of(h)
-    page = uuid.UUID(str(h.pages()[0]["id"]))
-    async with h.worker_db.job(h.case_id) as conn:
-        pack = services.packs.for_case(await repo.case_codes(conn, h.case_id))
-        who = await services.identity(conn, h.case_id)
-    ctx = JobContext(h.worker_db, seed.job(h.case_id), h.case_id, "read_page_batch", 1)
-    given = await service._load_page(ctx, services, pack, who, page, anchor=dt.date(2019, 5, 6))
-    none_planned = await service._load_page(ctx, services, pack, who, page, anchor=None)
-    assert given.latest == dt.date(2019, 5, 6)
-    assert none_planned.latest is None
-    assert spies.called == []
-
-
-async def test_a_page_without_an_anchor_still_asks_for_the_latest_date(h: Harness, seed: Seed, spies: Spies) -> None:
-    services = services_of(h)
-    page = uuid.UUID(str(h.pages()[0]["id"]))
-    async with h.worker_db.job(h.case_id) as conn:
-        pack = services.packs.for_case(await repo.case_codes(conn, h.case_id))
-        who = await services.identity(conn, h.case_id)
-    ctx = JobContext(h.worker_db, seed.job(h.case_id), h.case_id, "process_bundle", 1)
-    await service._load_page(ctx, services, pack, who, page)
-    assert spies.called == ["latest_printed_date"]
 
 
 # --- embedding -------------------------------------------------------------------------------------------------

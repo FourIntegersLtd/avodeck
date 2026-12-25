@@ -29,6 +29,7 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
     storage,
     world,
 )
+from tests.http.test_report_invoices import add_recipient
 from tests.support.db import ClientFor, scope_for
 
 pytestmark = pytest.mark.anyio
@@ -50,6 +51,7 @@ async def test_slice_f_names_who_served(
         seen.append(event)
 
     version = await make_version(admin, aconn, world, status="locked")
+    add_recipient(admin, world.case)  # an email serving needs someone to send to
     events.events.subscribe_in_transaction(events.ReportServed)(listen)
     try:
         resp = await (await client_for(world.expert)).post(

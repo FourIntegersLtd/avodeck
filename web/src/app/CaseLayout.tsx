@@ -3,13 +3,13 @@ import { Link, Navigate, useMatches, useOutlet, useParams } from "react-router-d
 import { t } from "../foundation/i18n";
 import { onCaseProgressChanged } from "../foundation/lib/caseProgress";
 import { caseSubtitle, stepFor, type CaseFrame, type CaseScreenHandle } from "../foundation/lib/caseFrame";
-import { firstScreenInCase } from "../foundation/lib/screens";
+import { firstScreenInCase, screenPath } from "../foundation/lib/screens";
 import { caseActions } from "../foundation/lib/slots";
 import { SessionContext } from "../foundation/lib/session";
 import { useTimeHeartbeat } from "../foundation/lib/timeHeartbeat";
 import { useResource } from "../foundation/lib/useResource";
 import { useFocusOn } from "../foundation/lib/focus";
-import { api, unwrap } from "../foundation/platform-client";
+import { api, ApiError, unwrap } from "../foundation/platform-client";
 import { CaseHeader, LinkButton, LoadError, Loading, Notice } from "../foundation/ui";
 import { WhereYouAre } from "./WhereYouAre";
 
@@ -21,6 +21,20 @@ export function caseHome(frame: Pick<CaseFrame, "item" | "pack">): string | null
   const stage = frame.item.stage;
   const steps = frame.pack.workflow_steps as Array<{ key: string; screens?: string[] }>;
   return firstScreenInCase(["case_home"], frame.item.id) ?? firstScreenInCase(steps.find((s) => s.key === stage)?.screens, frame.item.id);
+}
+
+/** The address names no case this person can see: 404, or 422 for an id that is not one (the only input). */
+const noSuchCase = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 422);
+
+function NoSuchCase() {
+  return (
+    <Notice tone="error">
+      <p>{t("app.case.not_found")}</p>
+      <Link to={screenPath("cases") ?? "/cases"} className="av-text-link">
+        {t("ui.case_header.cases")}
+      </Link>
+    </Notice>
+  );
 }
 
 export function CaseLayout() {
@@ -51,11 +65,10 @@ export function CaseLayout() {
   useEffect(() => onCaseProgressChanged((id) => id === caseId && recount.current()), [caseId]);
   // Time is kept on every screen a pack step holds; the server decides what counts and which step it is.
   useTimeHeartbeat(caseId, found.data && screenKey && stepFor(found.data.pack, screenKey) ? screenKey : null);
-  // The issues screen has something to show only when focused review is on; asked only where its tab would be.
-  const loadedPack = found.data?.pack;
-  const atStep = loadedPack ? stepFor(loadedPack, screenKey) : null;
-  const hasIssuesTab = loadedPack?.workflow_steps.some((s) => s.key === atStep && (s.screens as string[] | undefined)?.includes("issues"));
-  const issuesOn = useFocusOn(hasIssuesTab ? caseId : undefined);
+  // The issues and their dates are at hand from every step while focused review is on (FR-15); asked only when the
+  // case's pack has that screen.
+  const hasIssues = found.data?.pack.workflow_steps.some((s) => (s.screens as string[] | undefined)?.includes("issues"));
+  const issuesOn = useFocusOn(hasIssues ? caseId : undefined);
   const me = useContext(SessionContext)?.me;
   const person = me && (me.person.full_name || me.person.email);
   // While the case loads (or fails to) the bar still shows the logo and the avatar: it is the only bar.
@@ -63,7 +76,7 @@ export function CaseLayout() {
     return (
       <>
         <CaseHeader bar steps={[]} person={person} />
-        <div className="av-page">{found.error ? <LoadError onRetry={found.reload} /> : <Loading />}</div>
+        <div className="av-page">{!found.error ? <Loading /> : noSuchCase(found.error) ? <NoSuchCase /> : <LoadError onRetry={found.reload} />}</div>
       </>
     );
   }
@@ -72,7 +85,7 @@ export function CaseLayout() {
   if (home) return <Navigate to={home} replace />;
   const homePath = firstScreenInCase(["case_home"], caseId);
   const pills = Object.fromEntries(
-    (stepProgress.data?.steps ?? []).flatMap((s) => (s.percent === null || s.done === null || s.total === null ? [] : [[s.key, { done: s.done, total: s.total, percent: s.percent }]])),
+    (stepProgress.data?.steps ?? []).flatMap((s) => (s.percent === null || s.done === null || s.total === null ? [] : [[s.key, { done: s.done, total: s.total, percent: s.percent, finished: s.finished }]])),
   );
   const counts = progress.data;
   const actions = caseActions({
@@ -94,6 +107,7 @@ export function CaseLayout() {
         screen={screenKey}
         served={item.ever_served}
         hidden={issuesOn || screenKey === "issues" ? [] : ["issues"]}
+        always={issuesOn ? ["issues"] : []}
         title={
           <h1 className="av-case-bar__title">
             {homePath ? (

@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "aortic_aneurysm_dissection",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The claim is that on 7 May 2019 the Defendant attributed the Deceased's sudden severe back and abdominal pain to renal colic, did not examine for a pulsatile mass, and failed to call an ambulance for a ruptured abdominal aortic aneurysm.",
+ "period": {
+  "start": "2019-05-01",
+  "end": "2019-05-07"
+ },
+ "entries": [
+  {"id": "aor-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-02-12", "text": "Wax cleared. Scan letter in tray: infrarenal aorta 5.9 cm (under 3.0). Ears dry.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["infrarenal aorta 5.9 cm"]},
+  {"id": "aor-p02", "kind": "prescription", "source_type": "hospital", "event_date": "2018-12-04", "text": "Labetalol infusion titrated, target systolic 100 to 120, changed to tablets on day 4.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Labetalol infusion", "target systolic 100 to 120"]},
+  {"id": "aor-p03", "kind": "administrative_task", "source_type": "hospital", "event_date": "2019-01-22", "text": "Aneurysm screening programme: man aged 65 did not attend two invitations.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Aneurysm screening programme", "did not attend"]},
+  {"id": "aor-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-10-16", "text": "Back ache after digging. No pulsatile mass, foot pulses equal, no tearing pain.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No pulsatile mass", "foot pulses equal", "no tearing pain"]},
+  {"id": "aor-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-03-12", "text": "Told he has an anurism in belly by scan man abroad. Aeorta? Bring letter.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["anurism", "Aeorta"]},
+  {"id": "aor-p06", "kind": "note", "source_type": "hospital", "event_date": "2019-01-15", "text": "Vascular: AAA 5.4, EVAR v open at MDT. Rpt USS 3/12.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["AAA 5.4", "EVAR", "USS"]},
+  {"id": "aor-p07", "kind": "home_visit", "source_type": "out_of_hours", "event_date": "2019-03-26", "text": "suddcn tcar1ng pa1n t0 bock, grey, BP L l1O R l7O. ?? stone", "ocr_confidence": 0.61, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["tcar1ng pa1n t0 bock", "BP L l1O R l7O"]},
+  {"id": "aor-p08", "kind": "examination", "source_type": "hospital", "event_date": "2010-06-08", "text": "Kidney scan. Incidental: main artery in abdomen widened to 3.6 cm. Suggest yearly measurement.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["main artery in abdomen widened to 3.6 cm"]},
+  {"id": "aor-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-03-19", "text": "Shoes for wedding. Tax form. Grandson's exam. Can feel his heart beating in his stomach when lying in the bath. Cream for elbows.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Can feel his heart beating in his stomach when lying in the bath"]},
+  {"id": "aor-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2019-01-29", "text": "ZZQ101 noted.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZQ101"]},
+  {"id": "aor-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2019-04-09", "text": "Wife: ripped from his chest through to his shoulder blades, white as a sheet, one arm cold. Eased by evening.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["ripped from his chest through to his shoulder blades", "one arm cold"]},
+  {"id": "aor-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-11-14", "text": "Tall, long fingers. Brother died when his aorta split, Marfan in nephew.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Brother died when his aorta split", "Marfan in nephew"]},
+  {"id": "aor-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-10-22", "text": "Burst balloon at party, ringing ear.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-09-07", "text": "Renal diet leaflet, wrong envelope, returned.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-02-15", "text": "Back ache after long drive, gone.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-05-16", "text": "Dissection class at college, formalin splash, eye washed.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-10-30", "text": "Tearing hangnail. Trim.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-07-17", "text": "Stomach upset after oysters, one day.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-09-14", "text": "Pulse taken at gym, 62.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-03-01", "text": "Ripped trousers on gate, thigh scratch.", "planted": false, "core": false, "lookalike": true},
+  {"id": "aor-n009", "kind": "examination", "source_type": "hospital", "event_date": "2018-01-15", "text": "Knee X-ray. Minor wear. No loose body.", "planted": false, "core": false, "lookalike": false},
+  {"id": "aor-n010", "kind": "examination", "source_type": "primary_care_record", "event_date": "2012-05-14", "text": "Range of elbow movement full. Tender outer side only.", "planted": false, "core": false, "lookalike": false},
+  {"id": "aor-n011", "kind": "result", "source_type": "results", "event_date": "2012-06-11", "text": "Nail clippings. Fungal elements seen. Trichophyton grown.", "planted": false, "core": true, "lookalike": false},
+  {"id": "aor-n012", "kind": "result", "source_type": "results", "event_date": "2018-06-18", "text": "Skin swab. Normal skin flora only.", "planted": false, "core": true, "lookalike": false},
+  {"id": "aor-n013", "kind": "result", "source_type": "results", "event_date": "2014-02-01", "text": "Rubella immunity: immune.", "planted": false, "core": true, "lookalike": false},
+  {"id": "aor-n014", "kind": "result", "source_type": "results", "event_date": "2016-07-21", "text": "Hepatitis B surface antibody: adequate response.", "planted": false, "core": true, "lookalike": false},
+  {"id": "aor-n015", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2012-01-24", "text": "Cetirizine 10mg tablets, one daily, 30.", "planted": false, "core": false, "lookalike": false},
+  {"id": "aor-n016", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2019-02-01", "text": "Clotrimazole 1% cream, apply twice daily, 20 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "aor-n017", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2016-10-29", "text": "Emulsifying ointment, apply as needed, 500 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "aor-n018", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2018-09-13", "text": "Olive oil ear drops, 10 ml.", "planted": false, "core": false, "lookalike": false},
+  {"id": "aor-n019", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2013-07-09", "text": "Chloramphenicol 1% eye ointment, 4 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "aor-n020", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2016-06-16", "text": "Beclometasone nasal spray, two puffs each side daily.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

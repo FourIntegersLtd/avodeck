@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "endometriosis",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that during 2016 and 2017 the Defendant repeatedly dismissed her severe period pain and pain on intercourse, did not consider endometriosis, and delayed gynaecology referral.",
+ "period": {
+  "start": "2016-01-01",
+  "end": "2017-12-31"
+ },
+ "entries": [
+  {"id": "end-p01", "kind": "note", "source_type": "hospital", "event_date": "2018-06-05", "text": "Pre op bloods sheet. CA125 88 kU/L (less than 35). Hb 121. Filed in theatre pack.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["CA125 88 kU/L"]},
+  {"id": "end-p02", "kind": "prescription", "source_type": "hospital", "event_date": "2018-09-11", "text": "Goserelin 3.6mg implant every 28 days, three supplied, with tibolone 2.5mg daily.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Goserelin 3.6mg implant", "tibolone 2.5mg"]},
+  {"id": "end-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2018-02-20", "text": "Pelvic ultrasound, transvaginal. Did not attend. Referrer informed.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Pelvic ultrasound", "Did not attend"]},
+  {"id": "end-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-06-09", "text": "Painful periods, day 1 only. No pain with intercourse, no pain between periods. Mefenamic acid.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No pain with intercourse", "no pain between periods"]},
+  {"id": "end-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-03-13", "text": "Asks could it be endometreosis, sister in law has it. Dismenorrhoea since 13.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["endometreosis", "Dismenorrhoea"]},
+  {"id": "end-p06", "kind": "note", "source_type": "hospital", "event_date": "2018-08-14", "text": "Dx lap: endo stage III, POD obliterated. TAH/BSO not wanted, fertility.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Dx lap", "endo", "POD", "TAH/BSO"]},
+  {"id": "end-p07", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-09-22", "text": "pe|v1c pa1n w. cyc|e, dysparun1a, ?PlD. swobs", "ocr_confidence": 0.67, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["pe|v1c pa1n", "dysparun1a"]},
+  {"id": "end-p08", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2008-04-15", "text": "Aged 15. Misses two days of school every month with period cramps, vomits. Try the pill.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Misses two days of school every month with period cramps"]},
+  {"id": "end-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-11-10", "text": "Asthma check fine. Needs form for college. Rash on elbows. Has to lie on bathroom floor when she comes on. Hay fever tablets repeated.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Has to lie on bathroom floor when she comes on"]},
+  {"id": "end-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2018-09-18", "text": "ZZD101 added by summariser.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZD101"]},
+  {"id": "end-p11", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-04-24", "text": "Agony when she opens her bowels at that time of the month, avoids her husband at night because it feels like being stabbed inside.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Agony when she opens her bowels at that time of the month", "avoids her husband at night because it feels like being stabbed inside"]},
+  {"id": "end-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-03-03", "text": "Pill check. Mother had hysterectomy at 34 for endometriosis. BP fine.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Mother had hysterectomy at 34 for endometriosis"]},
+  {"id": "end-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-01-02", "text": "Period of notice at work, stressed about new job, sleeping well.", "planted": false, "core": false, "lookalike": true},
+  {"id": "end-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-05-14", "text": "Pelvic floor class after birth, enjoying it.", "planted": false, "core": true, "lookalike": true},
+  {"id": "end-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-05-06", "text": "Cyst on scalp, soft, wants removal.", "planted": false, "core": true, "lookalike": true},
+  {"id": "end-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-01-14", "text": "Cramp in foot at night.", "planted": false, "core": false, "lookalike": true},
+  {"id": "end-n005", "kind": "result", "source_type": "results", "event_date": "2015-09-07", "text": "Endomysial antibodies negative.", "planted": false, "core": true, "lookalike": true},
+  {"id": "end-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-08-19", "text": "Pain in big toe after stubbing it.", "planted": false, "core": false, "lookalike": true},
+  {"id": "end-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-10-11", "text": "Intercourse not discussed, here for travel vaccine only.", "planted": false, "core": true, "lookalike": true},
+  {"id": "end-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": null, "text": "Adhesive plaster allergy, red square on arm.", "planted": false, "core": true, "lookalike": true},
+  {"id": "end-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-03-23", "text": "Ear wax left side. Olive oil drops for a week then irrigation.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n010", "kind": "note", "source_type": "primary_care_record", "event_date": "2014-11-23", "text": "Ear irrigation both sides, clear, drums normal.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-01-11", "text": "Verruca on heel, freezing discussed, prefers to wait.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-09-05", "text": "Contact dermatitis from new washing powder. Changed back.", "planted": false, "core": true, "lookalike": false},
+  {"id": "end-n013", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-08-16", "text": "Tennis elbow right side. Strap and rest.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n014", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-09-23", "text": "Trigger thumb. Splint, consider injection.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-12-26", "text": "Ganglion on wrist, soft, wants it left.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n016", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-04-28", "text": "Hay fever, usual tablets helping.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-12-01", "text": "Styes, second this year. Warm compress.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-08-08", "text": "Dandruff, medicated shampoo advised.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n019", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-02-02", "text": "Ringworm on arm after kitten arrived. Cream two weeks.", "planted": false, "core": false, "lookalike": false},
+  {"id": "end-n020", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-10-15", "text": "Bunion rubbing. Wide fitting shoes, podiatry if worse.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

@@ -10,10 +10,10 @@ import json
 import uuid
 from datetime import date
 
-import dateparser
 from psycopg import AsyncConnection
 
 from app.core.crypto import CaseCrypto
+from app.core.dates import read_whole_date
 from app.core.packs import MergedPack
 
 SUBJECT_NAME = "subject_name"
@@ -22,17 +22,12 @@ SUBJECT_DOB = "subject_dob"
 
 
 def read_date_of_birth(text: str, pack: MergedPack) -> date | None:
-    """A whole date (day, month and year) written in `text`, read in the pack's date order; else None."""
-    got = dateparser.parse(
-        text.strip(),
-        languages=[pack.language],
-        settings={
-            "DATE_ORDER": pack.date_order,
-            "REQUIRE_PARTS": ["day", "month", "year"],
-            "STRICT_PARSING": True,
-        },
-    )
-    return got.date() if got else None
+    """A whole date of birth with a four-figure year, not in the future; else None.
+
+    Numbers are read in the pack's date order (or year first), never in another order when a month or day
+    cannot be: a guessed date would leave the real one in what the model is sent (rule 7)."""
+    born = read_whole_date(text, pack)
+    return born if born and born <= date.today() else None
 
 
 async def save_identity(
@@ -57,3 +52,10 @@ async def save_identity(
         " other_names = excluded.other_names, date_of_birth = excluded.date_of_birth",
         (case_id, sealed_name, sealed_other, sealed_dob),
     )
+
+
+async def name_recorded(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """The API's answer to whether the person the case is about is named, without reading who they are."""
+    cur = await conn.execute("select app.case_identity_recorded(%s)", (case_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])

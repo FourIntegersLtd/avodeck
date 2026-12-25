@@ -9,7 +9,7 @@ import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { chip, FACT_3, ok, opinionOut, PAGE_2, Q1, serve, suggestedFact, workspace } from "./testing";
+import { chip, FACT_3, ok, opinionOut, PAGE_2, Q1, serve, suggestedFact, workspace, seen } from "./testing";
 
 const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
 const CONFIRM = "Yes, this is right — use it";
@@ -91,7 +91,7 @@ describe("with verify_at_cite on", () => {
     const box = await openBox(user);
     await user.click(within(box).getByRole("button", { name: CONFIRM }));
     const area = await screen.findByLabelText("Your opinion on this question");
-    await waitFor(() => expect((area as HTMLTextAreaElement).value).toContain("[[cite:1]]"));
+    await waitFor(() => expect(seen((area as HTMLTextAreaElement).value)).toMatch(/\(page \d+\)/));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.tab(); // leaving the box saves
     await waitFor(() => expect(order).toHaveLength(2));
@@ -117,7 +117,7 @@ describe("with verify_at_cite on", () => {
     expect(order[0]).toContain('"new_value":"Weight loss of two stone"');
     expect(order[0]).toContain('"word_ids":["p214-w3","p214-w4"]');
     const area = await screen.findByLabelText("Your opinion on this question");
-    await waitFor(() => expect((area as HTMLTextAreaElement).value).toContain("[[cite:1]]"));
+    await waitFor(() => expect(seen((area as HTMLTextAreaElement).value)).toMatch(/\(page \d+\)/));
   });
 
   test("Not right sets the finding aside and nothing is cited", async () => {

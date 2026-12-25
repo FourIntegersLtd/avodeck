@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core import audit
 from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts import events
+from app.core.contracts.conflict_detail import CONFLICT_DETAIL_PURPOSE
 from app.core.http import DbConn
 from app.core.packs import MergedPack
 from app.features.setup.common import CODE, invalid
@@ -35,7 +36,6 @@ from app.features.setup.routes_case import Crypto, ViewContent, _pack, conflict
 Declare = Annotated[CaseAccess, Depends(require_case_access("conflict.declare"))]
 Withdraw = Annotated[CaseAccess, Depends(require_case_access("case.withdraw"))]
 
-_DETAIL = "conflict_detail"
 _REASON = "withdrawal_reason"
 _WORD = re.compile(r"\{([a-z_]+)\}")
 _ENDED = ("withdrawn", "archived", "deleted")
@@ -108,7 +108,7 @@ async def _answers(conn: DbConn, crypto: Any, case_id: uuid.UUID) -> dict[str, t
     for r in rows:
         detail = None
         if r["detail"] is not None:
-            detail = (await crypto.decrypt(conn, case_id, bytes(r["detail"]), purpose=_DETAIL)).decode()
+            detail = (await crypto.decrypt(conn, case_id, bytes(r["detail"]), purpose=CONFLICT_DETAIL_PURPOSE)).decode()
         out[r["question_key"]] = (r["answer"], detail)
     return out
 
@@ -214,7 +214,11 @@ async def put_conflicts(
     for a in body.answers:
         if given.get(a.key) == (a.answer, a.detail):
             continue  # the same answer again: nothing changes, so no history row
-        detail = None if a.detail is None else await crypto.encrypt(conn, case_id, a.detail.encode(), purpose=_DETAIL)
+        detail = (
+            None
+            if a.detail is None
+            else await crypto.encrypt(conn, case_id, a.detail.encode(), purpose=CONFLICT_DETAIL_PURPOSE)
+        )
         await conn.execute(
             "insert into app.conflict_answers (case_id, question_key, answer, detail) values (%s, %s, %s, %s)"
             " on conflict (case_id, question_key) do update set answer = excluded.answer, detail = excluded.detail,"

@@ -4,7 +4,7 @@
 // first sign-in. No support action asks for a new code (ADR 0023).
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, idempotencyKey, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, TextField } from "../../foundation/ui";
+import { Button, Loading, TextField } from "../../foundation/ui";
 import { MessageNotice, NotFoundPage, useAct, useRequestKey, type Message } from "./common";
 import { w } from "./words";
 
@@ -39,6 +39,7 @@ export function SupportAccounts() {
   }, []);
 
   if (hidden) return <NotFoundPage />;
+  if (!accounts) return <Loading />; // nothing of the screen until the server says this is staff
   const changed = (set: (v: string) => void) => (e: { target: { value: string } }) => {
     key.reset(); // a different form is a different request
     set(e.target.value);
@@ -86,8 +87,8 @@ export function SupportAccounts() {
       </form>
       <h2>{w("accounts.list")}</h2>
       <MessageNotice message={renew.message} />
-      {accounts && accounts.length === 0 && <p className="av-muted">{w("accounts.none")}</p>}
-      {accounts && accounts.length > 0 && (
+      {accounts.length === 0 && <p className="av-muted">{w("accounts.none")}</p>}
+      {accounts.length > 0 && (
         <ul className="av-rows av-org-results" role="list" aria-label={w("accounts.list")}>
           {accounts.map((a) => (
             <li key={a.id} className="av-row-item av-card av-org-result">

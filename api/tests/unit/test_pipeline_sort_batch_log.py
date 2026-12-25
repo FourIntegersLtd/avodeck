@@ -97,7 +97,8 @@ async def test_a_batch_line_has_the_token_fields_and_no_text(caplog: pytest.LogC
     assert (f["pages"], f["first"], f["last"], f["calls"]) == ("3", "10", "12", "1")
     assert (f["input_tokens"], f["output_tokens"], f["invalid"]) == ("1200", "3400", "0")
     assert (f["asked"], f["split"], f["retried"]) == ("3", "no", "no")
-    assert "Quillbrook" not in line and "943" not in line
+    # The number as a word of its own, or run together: a random id in the line may hold the three digits by chance.
+    assert "Quillbrook" not in line and not re.search(r"\b943\b|9434765919", line)
 
 
 @pytest.mark.anyio

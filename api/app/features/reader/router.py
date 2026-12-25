@@ -23,8 +23,8 @@ from app.core.auth.access import CaseAccess, require_case_access
 from app.core.contracts import served
 from app.core.contracts.document_words import Correction, apply_corrections
 from app.core.contracts.document_words import box as word_box
+from app.core.contracts.fact_dates import case_anchor
 from app.core.contracts.fact_flags import POINTS, RECHECK
-from app.core.contracts.focus import on_for_case
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
 from app.core.contracts.questions import confirmed_questions
 from app.core.contracts.reading import blind_read, require_page_read
@@ -34,7 +34,7 @@ from app.core.http import CurrentScope, DbConn, IfMatch, etag, release_connectio
 from app.core.http import router as make_router
 from app.core.jobs import registry
 from app.core.packs import PackLibrary
-from app.core.storage import CaseFileStorage, StorageError
+from app.core.storage import CaseFileStorage, StorageError, StorageNotFound
 from app.features.reader import fields as fact_fields
 from app.features.reader import repo, search_cache, timeline_date, today  # noqa: F401 (registers the Today providers)
 from app.features.reader import search as bundle_search
@@ -82,10 +82,10 @@ Undo = Annotated[CaseAccess, Depends(require_case_access("undo_check"))]
 BulkCheck = Annotated[CaseAccess, Depends(require_case_access("bulk_check"))]
 Transcribe = Annotated[CaseAccess, Depends(require_case_access("page.transcribe"))]
 
-# (from, action) -> to, as docs/spec/state-machines.md allows
+# (from, action) -> to, as docs/spec/state-machines.md allows. A rejected fact has no check of its own: it leaves
+# that status only by undoing "not right", so that nothing the expert did not check can become checked (BLOCKS-001).
 _CHECKS = {
     ("suggested", "correct"): "verified",
-    ("rejected", "correct"): "verified",
     ("suggested", "edit"): "edited",
     ("verified", "edit"): "edited",
     ("edited", "edit"): "edited",
@@ -139,12 +139,15 @@ async def unreadable_pages(case_id: uuid.UUID, access: View, conn: DbConn) -> Un
         )
         for r in await repo.unreadable_pages(conn, case_id)
     ]
-    return UnreadableQueue(pages=pages, done=sum(p.done for p in pages), total=len(pages))
+    hard = await repo.hard_page_numbers(conn, case_id)
+    return UnreadableQueue(pages=pages, done=sum(p.done for p in pages), total=len(pages), hard_pages=hard)
 
 
 @router.get("/pages/{page_no}", response_model=PageDetail)
 async def get_page(case_id: uuid.UUID, page_no: int, access: View, conn: DbConn, scope: CurrentScope) -> PageDetail:
-    return _detail(await _page(conn, case_id, page_no, scope))
+    detail = _detail(await _page(conn, case_id, page_no, scope))
+    detail.received_day = await case_anchor(conn, case_id)
+    return detail
 
 
 def _detail(r: dict) -> PageDetail:  # type: ignore[type-arg]
@@ -185,13 +188,25 @@ SMALL_WIDTH = 240
 
 
 def _small(picture: bytes) -> bytes:
-    """A small copy of the page picture for the page strip (made in memory, never stored)."""
+    """A small copy of the page picture, for a page whose thumbnail is not stored (made in memory, never stored)."""
     with Image.open(io.BytesIO(picture)) as im:
         im.draft("RGB", (SMALL_WIDTH, SMALL_WIDTH * 4))  # decode a JPEG at a fraction of its size
         im.thumbnail((SMALL_WIDTH, SMALL_WIDTH * 4))
         out = io.BytesIO()
         im.convert("RGB").save(out, "JPEG", quality=70)
     return out.getvalue()
+
+
+def _thumbnail_path(image_path: str) -> str:
+    """Where the pipeline stores the page's thumbnail: beside its picture, written each time the picture is. The name
+    is slice A's (`thumbnail_path` in its paths.py); tests/http/test_reader_strip_thumbnail.py keeps the two equal."""
+    return image_path.rpartition("/")[0] + "/thumbnail.jpg"
+
+
+async def _stored(storage: CaseFileStorage, crypto: CaseCrypto, key: bytes, case_id: uuid.UUID, path: str) -> bytes:
+    """A stored file, opened under its own path (not there: StorageNotFound; storage failed: another
+    StorageError; altered or swapped: CryptoError)."""
+    return await crypto.open_with(key, case_id, await storage.get(path), purpose=path)
 
 
 @router.get("/pages/{page_no}/image", response_class=Response)
@@ -214,22 +229,29 @@ async def page_image(
     path = r["image_path"]
     key = await crypto.key(conn, case_id)
     page_id = r["id"]
-    track_sight = size == "page" and await on_for_case(conn, case_id)  # only focused review (flag and choice) needs it
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
+    headers = {"cache-control": "private, no-store"}
     try:
-        sealed = await storage.get(path)
-    except StorageError:  # the picture is not there (a page lost to the parser, or a file moved): not available
+        if size == "small":
+            try:  # one that does not open is an error, as a full picture is: never quietly replaced
+                thumbnail = await _stored(storage, crypto, key, case_id, _thumbnail_path(path))
+                return Response(thumbnail, media_type="image/jpeg", headers=headers)
+            except StorageNotFound:  # none stored: make the small copy from the full picture instead
+                pass
+        picture = await _stored(storage, crypto, key, case_id, path)
+    except StorageError:  # not there (a page lost to the parser, or a file moved) or storage failed: not available
         raise _not_found() from None
-    picture = await crypto.open_with(key, case_id, sealed, purpose=path)
     if size == "small":
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
-    elif track_sight:  # a thumbnail is not the page seen: reading an entry needs the page itself to have been sent
-        try:  # a note that could not be written must not cost the expert the picture; they only open the page again
+    else:  # The page is opened: noted whether focused review is on or off, because it may be switched on later and the
+        # report then says which pages were opened. A thumbnail is not the page seen.
+        try:  # A note that could not be written must not cost the expert the picture. It is then missing until the
+            # browser asks for the page again, which it does not do while the page is among the few it keeps.
             async with request.app.state.database.request(scope) as fresh:
                 await repo.record_served(fresh, page_id, scope.person_id)
         except Exception as error:  # noqa: BLE001
             log.warning("served note not written (%s)", type(error).__name__)
-    return Response(picture, media_type="image/jpeg", headers={"cache-control": "private, no-store"})
+    return Response(picture, media_type="image/jpeg", headers=headers)
 
 
 @router.post("/pages/{page_no}/read", response_model=ReadOut)
@@ -572,6 +594,8 @@ async def verify_fact(
     if status is None and rechecking and body.action in ("correct", "edit"):
         # "Please check" after a re-read: confirm as it was, or change it to cite the words there now.
         status = before["status"] if body.action == "correct" else "edited"
+    if before["status"] == "rejected":
+        raise ApiError("undo_first", "This was marked as not right. Undo that first.", 409)
     if status is None:
         raise ApiError("conflict", "This suggestion cannot be changed that way.", 409)
     value, word_ids, bbox = before["value"], before["word_ids"], before["bbox"]
@@ -671,7 +695,9 @@ async def verify_fact(
     )
     if after["status"] in _CHECKED:
         await _queue_link_suggestions(conn, case_id)
-    return out.model_copy(update={"verified_by": scope.person_id, "verified_at": logged_at})
+    # The row was read before its log row was written, so it could not say yet that this can be undone.
+    done = {"verified_by": scope.person_id, "verified_at": logged_at, "can_undo_not_right": status == "rejected"}
+    return out.model_copy(update=done)
 
 
 @router.post("/facts/{fact_id}/move", response_model=FactOut)
@@ -724,34 +750,49 @@ async def undo_check(
     fact_id: uuid.UUID,
     access: Undo,
     version: IfMatch,
+    request: Request,
     response: Response,
     conn: DbConn,
     scope: CurrentScope,
 ) -> FactOut:
-    """Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact."""
+    """Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
+    the fact. "Not right": rejected to the status the check log says the fact had before."""
+    await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
     before = await _checkable(conn, case_id, fact_id, version, scope)
-    if before["status"] != "verified":
-        raise ApiError("conflict", "Only a fact marked as correct can be undone.", 409)
-    if await repo.relied_on(conn, fact_id):
+    rejection = before["status"] == "rejected"
+    status, recheck, bbox = "suggested", False, before["bbox"]
+    if rejection:
+        earlier = await repo.before_rejection(conn, fact_id)
+        if earlier.status is None or before["withdrawn_reason"]:
+            raise ApiError("nothing_to_undo", "There is no record of this being marked as not right.", 409)
+        status = earlier.status
+        # `needs_recheck`: a re-read under way as it was rejected can put the flag on afterwards.
+        recheck = status in _CHECKED and (earlier.please_check or before["needs_recheck"])
+        if earlier.read_again:  # a rejected fact is not moved with its words when its page is read again
+            bbox = await repo.word_box(conn, before["page_id"], before["word_ids"])
+    elif before["status"] != "verified":
+        raise ApiError("conflict", "Only a fact marked as correct or not right can be undone.", 409)
+    elif await repo.relied_on(conn, fact_id):
         raise ApiError("fact_relied_on", "This is used in your points or report, so it stays checked.", 409)
     after = await repo.change_fact(
         conn,
         fact_id,
         version,
-        status="suggested",
+        status=status,
         value=before["value"],
         word_ids=before["word_ids"],
         page_id=before["page_id"],
-        bbox=before["bbox"],
+        bbox=bbox,
         fields=before["fields"],
         event_date=before["event_date"],
     )
     out = _changed(response, after)
     assert after is not None
-    await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=False)
+    await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=recheck)
     await repo.log_check(conn, case_id, scope.person_id, "undo", before, after)
-    await audit.record(conn, action="fact.check_undone", target=f"fact:{fact_id}", case_id=case_id)
-    return out.model_copy(update={"needs_recheck": False})
+    action = "fact.rejection_undone" if rejection else "fact.check_undone"
+    await audit.record(conn, action=action, target=f"fact:{fact_id}", case_id=case_id)
+    return out.model_copy(update={"needs_recheck": recheck})
 
 
 @router.post("/facts/{fact_id}/flag-point", response_model=FlagOut)

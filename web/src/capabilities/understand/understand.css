@@ -74,6 +74,7 @@
 .av-understand-entry--compact > .av-understand-key { margin-top: 0; }
 .av-understand-entry__line { display: block; min-width: 0; }
 .av-understand-entry__summary { color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.av-understand-entry__summary--open { display: block; overflow: visible; }
 .av-understand-entry__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-top: var(--space-1); }
 .av-understand-entry__set-arrival { font-weight: 700; font-size: var(--text-body); min-height: var(--button-min-height); padding: 0; border: 0; background: none; color: var(--green); cursor: pointer; text-decoration: underline; }
 .av-understand-entry__set-arrival:hover { color: var(--green-dark); }
@@ -172,6 +173,8 @@
 .av-story-panel__icon:focus-visible { outline: 3px solid var(--green); outline-offset: 1px; }
 .av-story-panel__body { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) 18px 18px; overflow-y: auto; }
 .av-story-panel__body h3 { margin: 0; }
+/* The body scrolls; nothing in it is squeezed to fit, or its controls spill onto the ones below (N-027). */
+.av-story-panel__body > * { flex-shrink: 0; }
 .av-story-panel__summary, .av-story-panel__linked, .av-story-panel__finding { margin: 0; }
 .av-story-panel__badges, .av-story-panel__linked { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .av-story-panel__finding { color: var(--amber); font-weight: 700; }
@@ -262,3 +265,6 @@
 /* S11 phone panel picture */
 /* The controls take the screen, and "Open page in Read" already shows the whole page, so the picture gets the space at full width and natural height. */
 @media (max-width: 720px) { .av-story-panel .av-pageview__bar { display: none; } .av-story-panel .av-pageview__paper { max-height: none; overflow: visible; } }
+
+/* U-038: the list shows an entry's words whole; they wrap and are never cut with an ellipsis. */
+.av-understand-chronology .av-list-row__quote { white-space: normal; overflow: visible; overflow-wrap: anywhere; }

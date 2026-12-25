@@ -17,13 +17,20 @@ from typing import Any
 
 from pydantic import BaseModel, model_serializer
 
+from app.core.contracts.focus import SPOT_CHECK_SAMPLE_SIZE
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report.assemble import PARAGRAPH_PURPOSE
-from app.features.report.checks import declaration_version
-from app.features.report.common import Build, Crypto, Pack, Queued, View, Write, not_found, refuse_if_served
+from app.features.report.checks import (
+    checks_moved_on,
+    declaration_version,
+    draft_out_of_date,
+    findings_moved_on,
+    reading_moved_on,
+)
+from app.features.report.common import Build, Crypto, Pack, Queued, Reads, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
 from app.features.report.router import router
 
@@ -83,6 +90,8 @@ class FinalCheckOut(BaseModel):
     warned: list[CheckResult] = []
     warned_count: int = 0
     ready: bool = False
+    # How many entries `spot_check_done` asks the expert to look at; the screen says this number.
+    spot_check_sample_size: int = SPOT_CHECK_SAMPLE_SIZE
 
 
 class Acknowledged(BaseModel):
@@ -127,19 +136,20 @@ async def _acknowledged(conn: Any, case_id: uuid.UUID) -> str | None:
 
 @router.get("/cases/{case_id}/report/final-check/latest", response_model=FinalCheckOut)
 async def latest_final_check(
-    case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack
+    case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack, reads: Reads = None
 ) -> FinalCheckOut:
     cur = await conn.execute(
-        "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions"
+        "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions, rules_sha"
         " from app.final_check_runs where case_id = %s order by at desc, created_at desc limit 1",
         (case_id,),
     )
     row = await cur.fetchone()
     if row is None:
         raise not_found()
-    run_id, version_id, at, passed, results, warnings, status, versions = row
+    run_id, version_id, at, passed, results, warnings, status, versions, rules = row
     cur = await conn.execute(
-        "select id from app.report_versions where case_id = %s and type <> all(%s) order by version_no desc limit 1",
+        "select id, status from app.report_versions where case_id = %s and type <> all(%s)"
+        " order by version_no desc limit 1",
         (case_id, list(AFTER_SERVING_TYPES)),
     )
     newest = await cur.fetchone()
@@ -161,6 +171,18 @@ async def latest_final_check(
     acknowledged = await _acknowledged(conn, case_id)
     checks = [CheckResult.model_validate(r) for r in results]
     current = newest is not None and newest[0] == version_id
+    # a signed version keeps what it was signed with; only a draft can fall behind the case
+    if current and newest is not None and newest[1] == "draft":
+        # the added declaration wording is readable only with `report.build`: without it the details cannot be
+        # compared (and such a person cannot sign)
+        details = "report.build" in access.allowed_actions
+        current = await draft_out_of_date(conn, case_id, pack, crypto, version_id, details=details) is None
+        current = current and not checks_moved_on(pack, results, rules)
+        current = current and not await findings_moved_on(conn, case_id, results)
+        if current:
+            # with no read log to ask, only which checks apply can be compared; signing still re-runs them all
+            own = access.case_role == "named_expert" and reads is not None
+            current = not await reading_moved_on(conn, case_id, pack, crypto, reads, version_id, results, own_reads=own)
     return FinalCheckOut(
         id=run_id,
         report_version_id=version_id,

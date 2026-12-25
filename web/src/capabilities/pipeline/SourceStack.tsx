@@ -2,12 +2,15 @@
 // band. Colours and words come from the caller (the case's pack). Drawn as SVG because the CSP forbids
 // inline styles; a hidden list gives screen readers the same labels and counts.
 import { useId } from "react";
+import { Link } from "react-router-dom";
 
 export interface StackRow {
   key: string;
   label: string;
   pages: number;
   colour: string;
+  /** Where clicking this source goes, and what the link says to assistive technology. */
+  open?: { to: string; name: string };
 }
 
 const HEIGHT = 440;
@@ -74,9 +77,11 @@ export function SourceStack({ rows, label, unit, format }: Props) {
   const heights = bandHeights(rows.map((r) => r.pages));
   const tops = heights.map((_, i) => heights.slice(0, i).reduce((sum, h) => sum + h, 0));
   const blocks = labelBlocks(heights);
+  // A picture with links inside is a group: an image's children are hidden from assistive technology.
+  const linked = rows.some((r) => r.open);
   return (
     <div className="pl-stack">
-      <svg className="pl-stack__drawing" viewBox="0 0 370 452" role="img" aria-label={label}>
+      <svg className="pl-stack__drawing" viewBox="0 0 370 452" role={linked ? "group" : "img"} aria-label={label}>
         <defs>
           <clipPath id={clip}>
             <rect x="0" y="0" width={WIDTH} height={HEIGHT} rx="10" />
@@ -84,7 +89,7 @@ export function SourceStack({ rows, label, unit, format }: Props) {
         </defs>
         <rect className="pl-stack__shadow" x="12" y="12" width={WIDTH} height={HEIGHT} rx="10" />
         <rect className="pl-stack__page" x="6" y="6" width={WIDTH} height={HEIGHT} rx="10" />
-        <g clipPath={`url(#${clip})`}>
+        <g clipPath={`url(#${clip})`} aria-hidden="true">
           {rows.map((r, i) => (
             <rect key={r.key} x="0" y={tops[i]} width={WIDTH} height={heights[i]} fill={r.colour} />
           ))}
@@ -92,7 +97,7 @@ export function SourceStack({ rows, label, unit, format }: Props) {
         <rect className="pl-stack__edge" x="0.5" y="0.5" width={WIDTH - 1} height={HEIGHT - 1} rx="10" />
         {rows.map((r, i) => {
           const b = blocks[i]!;
-          return b.tall ? (
+          const words = b.tall ? (
             <g key={r.key} aria-hidden="true">
               <text className="pl-stack__name" x="184" y={b.top + 16}>{r.label}</text>
               <text className="pl-stack__count" x="184" y={b.top + 36}>{`${format(r.pages)} ${unit(r.pages)}`}</text>
@@ -103,15 +108,26 @@ export function SourceStack({ rows, label, unit, format }: Props) {
               <tspan className="pl-stack__count" dx="8">{`${format(r.pages)} ${unit(r.pages)}`}</tspan>
             </text>
           );
+          if (!r.open) return words;
+          // The band and its label are one link; the clear rectangles make the whole of each clickable.
+          return (
+            <Link key={r.key} className="pl-stack__link" to={r.open.to} aria-label={r.open.name}>
+              <rect className="pl-stack__hit" x="0" y={tops[i]} width={WIDTH} height={heights[i]} />
+              <rect className="pl-stack__hit" x="176" y={b.top} width="194" height={b.height} />
+              {words}
+            </Link>
+          );
         })}
       </svg>
-      <ul className="av-visually-hidden" aria-label={label}>
-        {rows.map((r) => (
-          <li key={r.key}>
-            {r.label} <span className="av-mono">{format(r.pages)}</span> {unit(r.pages)}
-          </li>
-        ))}
-      </ul>
+      {!linked && (
+        <ul className="av-visually-hidden" aria-label={label}>
+          {rows.map((r) => (
+            <li key={r.key}>
+              {r.label} <span className="av-mono">{format(r.pages)}</span> {unit(r.pages)}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

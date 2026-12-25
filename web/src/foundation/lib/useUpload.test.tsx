@@ -20,3 +20,12 @@ test("the phase shows in plain words while it is running, and clears when it end
   act(() => result.current.options().onProgress?.({ phase: "done", fraction: 1 }));
   expect(result.current.status).toBeNull();
 });
+
+test("how much of the file has gone is a whole percentage, starting again with each round", () => {
+  const { result } = renderHook(() => useUpload());
+  expect(result.current.percent).toBe(0);
+  act(() => result.current.options().onProgress?.({ phase: "uploading", fraction: 0.426 }));
+  expect(result.current.percent).toBe(43);
+  act(() => result.current.begin());
+  expect(result.current.percent).toBe(0);
+});

@@ -31,6 +31,7 @@ from app.core.config import ConfigError
 from app.core.contracts.case_identity import Identity, identity_for
 from app.core.contracts.facts import CITABLE_STATUSES
 from app.core.contracts.questions import confirmed_questions
+from app.core.contracts.served import take_report_turn
 from app.core.jobs import JobContext, registry
 from app.core.notifications import notify
 from app.core.packs import MergedPack
@@ -557,6 +558,7 @@ async def build_supplementary(ctx: JobContext) -> None:
     pack = await _pack(ctx)
     storage, crypto = current().files()
     async with ctx.transaction() as conn:
+        await take_report_turn(conn, ctx.case_id)
         served = await served_version(conn, ctx.case_id)
         if served is None:
             return

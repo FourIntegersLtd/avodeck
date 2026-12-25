@@ -22,7 +22,7 @@ import pytest
 
 from app.core.contracts.focus import SCORE_FOCUS
 from app.features.setup import focus
-from tests.http.test_setup_focus_confirm import arrange
+from tests.http.test_setup_focus_confirm import arrange, confirm
 from tests.http.test_setup_focus_terms import WORDING
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
@@ -64,15 +64,14 @@ async def test_nothing_is_confirmed_yet_so_the_changes_are_pending(
 async def test_right_after_confirming_nothing_is_pending_even_for_an_issue_the_pack_covers(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
-    """The server's comparison builds what a confirm would record, including the pack's words for a letter issue
-    that has none stored yet, so it agrees with the confirm that follows."""
+    """The words the pack offers for a letter issue are not ticked, so they are no change waiting to be confirmed."""
     arrange(admin, world)
     add_focus_issue(admin, world["case"], number=4, text=WORDING)  # a letter issue; its pack words are not stored yet
     client = await client_for(world["expert"])
     assert await pending(client, world) is True
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is True
+    assert (await confirm(client, world)).json()["changed"] is True
     assert await pending(client, world) is False
-    assert (await client.post(url(world, "focus/confirm"))).json()["changed"] is False
+    assert (await confirm(client, world)).json()["changed"] is False
 
 
 async def test_each_change_after_a_confirm_is_pending_until_it_is_confirmed(
@@ -80,25 +79,25 @@ async def test_each_change_after_a_confirm_is_pending_until_it_is_confirmed(
 ) -> None:
     rows = arrange(admin, world)
     client = await client_for(world["expert"])
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     assert await pending(client, world) is False
 
     added = await client.post(url(world, f"focus/issues/{rows['own']}/terms"), json={"term": "audit trail"})
     assert added.status_code == 201
     assert await pending(client, world) is True  # the word is not in the confirmed version
-    assert (await client.post(url(world, "focus/confirm"))).json()["version"] == 2
+    assert (await confirm(client, world)).json()["version"] == 2
     assert await pending(client, world) is False
 
     off = await client.patch(
         url(world, f"focus/terms/{rows['pack']}"), json={"ticked": False}, headers={"if-match": '"2"'}
     )
     assert off.status_code == 200 and await pending(client, world) is True
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     assert await pending(client, world) is False
 
     own = await client.post(url(world, "focus/issues"), json={"text": "Whether the records were kept"})
     assert own.status_code == 201 and await pending(client, world) is True
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     assert await pending(client, world) is False
 
     reworded = await client.patch(
@@ -107,7 +106,7 @@ async def test_each_change_after_a_confirm_is_pending_until_it_is_confirmed(
         headers={"if-match": own.headers["etag"]},
     )
     assert reworded.status_code == 200 and await pending(client, world) is True
-    out = (await client.post(url(world, "focus/confirm"))).json()
+    out = (await confirm(client, world)).json()
     assert out["changed"] is True and await pending(client, world) is False
 
 
@@ -116,7 +115,7 @@ async def test_a_change_undone_before_confirming_is_not_pending(
 ) -> None:
     rows = arrange(admin, world)
     client = await client_for(world["expert"])
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     path = url(world, f"focus/terms/{rows['pack']}")
     await client.patch(path, json={"ticked": False}, headers={"if-match": '"2"'})
     assert await pending(client, world) is True
@@ -131,7 +130,7 @@ async def test_someone_who_can_only_read_sees_the_same_answer(
     for person in ("assistant", "viewer"):
         seed.flag("focus_filter", "person", world[person])
     expert = await client_for(world["expert"])
-    await expert.post(url(world, "focus/confirm"))
+    await confirm(expert, world)
     await expert.post(url(world, f"focus/issues/{rows['own']}/terms"), json={"term": "audit trail"})
     for person in ("assistant", "viewer"):
         client = await client_for(world[person])
@@ -166,12 +165,12 @@ async def test_confirming_again_queues_scoring_again_when_it_failed_or_never_gav
 ) -> None:
     arrange(admin, world)
     client = await client_for(world["expert"])
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     move_job(admin, world, ended)
-    again = (await client.post(url(world, "focus/confirm"))).json()
+    again = (await confirm(client, world)).json()
     assert (again["version"], again["changed"], again["scoring_queued"]) == (1, False, True)
     assert jobs(admin, world) == [ended, "queued"]
-    third = (await client.post(url(world, "focus/confirm"))).json()  # one is waiting now: none is added
+    third = (await confirm(client, world)).json()  # one is waiting now: none is added
     assert (third["changed"], third["scoring_queued"]) == (False, False)
     assert jobs(admin, world) == [ended, "queued"]
 
@@ -182,9 +181,9 @@ async def test_confirming_again_does_not_queue_scoring_that_is_already_under_way
 ) -> None:
     arrange(admin, world)
     client = await client_for(world["expert"])
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     move_job(admin, world, state)
-    again = (await client.post(url(world, "focus/confirm"))).json()
+    again = (await confirm(client, world)).json()
     assert (again["changed"], again["scoring_queued"]) == (False, False)
     assert jobs(admin, world) == [state]
 

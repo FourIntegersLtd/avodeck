@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { errorMessage } from "../../foundation/lib/errors";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, ChoicePills, Dialog, LinkButton, LoadError, Loading } from "../../foundation/ui";
+import { Button, Dialog, LinkButton, LoadError, Loading, QuestionSidePicker } from "../../foundation/ui";
 import { w } from "./words";
 
 export function AgainstDialog({
@@ -71,9 +71,17 @@ export function AgainstDialog({
         </>
       ) : (
         <>
-          <ChoicePills label={w("against.question")} value={question} onChange={setQuestion} options={questions.map((q) => ({ value: q.id, label: `${q.number}. ${q.short_title}` }))} />
-          <ChoicePills label={w("against.side")} value={side} onChange={setSide} options={sides.map((s) => ({ value: s.code!, label: s.label! }))} />
-          {problem && <p role="alert">{problem}</p>}
+          <QuestionSidePicker
+            questionLabel={w("against.question")}
+            questions={questions.map((q) => ({ value: q.id, label: `${q.number}. ${q.short_title}` }))}
+            question={question}
+            onQuestion={setQuestion}
+            sideLabel={w("against.side")}
+            sides={sides.map((s) => ({ value: s.code!, label: s.label! }))}
+            side={side}
+            onSide={setSide}
+            problem={problem}
+          />
           <div className="rd-actions">
             <Button busy={busy} onClick={() => void send()}>{w("against.send")}</Button>
           </div>

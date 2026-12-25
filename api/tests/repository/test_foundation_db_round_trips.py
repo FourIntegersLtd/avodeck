@@ -168,16 +168,17 @@ async def test_counting_every_step_meter_is_one_round_trip(counted: tuple[Callab
     async def count() -> None:
         async with db.job(CASE) as conn:
             before = turns.count
-            out.extend(await step_progress.step_counts(conn, CASE, steps))
+            out.extend(await step_progress.step_counts(conn, CASE, steps, prepared=True, answered=(0, 0)))
             counted_trips.append(turns.count - before)
 
     counted_trips: list[int] = []
     await count()
     assert counted_trips == [1]  # one query for all five meters (it was one per meter)
     assert [s["key"] for s in out] == ["a", "b", "c", "d"]
-    assert out[1] == {"key": "b", "done": 0, "total": 0, "percent": None}
-    assert out[2] == {"key": "c", "done": 0, "total": 4, "percent": 0}
-    assert out[3] == {"key": "d", "done": None, "total": None, "percent": None}
+    assert out[1] == {"key": "b", "done": 0, "total": 0, "percent": None, "finished": False}
+    # N-010: no questions yet, so the step has no total, whatever its other meter counts.
+    assert out[2] == {"key": "c", "done": 0, "total": 0, "percent": None, "finished": False}
+    assert out[3] == {"key": "d", "done": None, "total": None, "percent": None, "finished": False}
 
 
 async def test_settings_are_visible_inside_and_gone_after_on_the_same_connection(api_dsn: str) -> None:

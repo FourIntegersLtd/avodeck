@@ -9,15 +9,16 @@ does not know fails as `unknown_check` so a new pack rule never passes silently.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import hashlib
 import json
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Any
+from datetime import date
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
@@ -27,7 +28,10 @@ from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.facts import Fact, citable_facts
+from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog
+from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
+from app.core.contracts.step_meters import answered_count
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
@@ -40,13 +44,19 @@ from app.features.report.assemble import (
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
+    builder_version,
+    front_matter_sha,
+    pack_file,
     review_scope,
     review_scope_active,
+    section_keys,
     section_texts,
     writable_keys,
+    writing_sha,
 )
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
-from app.features.report.words import months
+from app.features.report.scope_facts import current_spot_check, pile_in_sight, unsorted_entries
+from app.features.report.words import months, word
 
 CORE = (
     "report_built",
@@ -67,6 +77,8 @@ CORE = (
     "declaration_acknowledged",
     "age_consistent",
 )
+FOCUSED = ("core_read_in_full", "review_scope_stated", "spot_check_done")  # in `all_pages_read`'s place
+WORDS = "words_confirmed"  # before them, only while words we unticked wait for the expert to confirm again
 MAX_FIXES = 50
 
 _NUMERIC = re.compile(r"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-](\d{4}|\d{2}))\b")
@@ -98,16 +110,11 @@ def declaration_paragraphs(pack: MergedPack) -> list[str]:
     return [" ".join(c.split()) for d in pack.declarations() for c in re.split(r"\n\s*\n", d["text"]) if c.strip()]
 
 
-def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
-    # Foundation request (slice F brief): accessors for report.yaml page_limit and report_sections.yaml
-    # uses_points_against; until then read the merged file.
-    files: dict[str, Any] = getattr(pack, "_files", {})
-    content = files.get(name, {})
-    return content if isinstance(content, dict) else {}
-
-
 def fix(screen: str, item: object, sentence: int | None = None) -> dict[str, Any]:
     return {"screen": screen, "item": str(item)} | ({} if sentence is None else {"sentence": sentence})
+
+
+_CLIP_LINE = re.compile(r"^[ \t]*\[\[clip:\d+\]\][ \t]*$", re.M)
 
 
 @dataclass
@@ -187,7 +194,6 @@ class Inputs:
     crypto: CaseCrypto
     reads: PageReadLog | None
     version_id: uuid.UUID
-    version_at: datetime
     page_count: int | None
     paragraphs: list[Paragraph]
     citations: list[DraftCitation]
@@ -206,6 +212,7 @@ class Inputs:
     focused: bool = (
         False  # the review-scope checks replace `all_pages_read` (focused review on for the case, confirmed focus)
     )
+    unticked: int = 0  # words we unticked for the expert, waiting for them to confirm the issues again
     clips: dict[str, Any] = field(default_factory=dict)  # what the draft printed of clips (`report_builds.clips`)
     storage: CaseFileStorage | None = None  # to open the pictures again (`clips_resolve`)
 
@@ -249,13 +256,13 @@ async def gather(
     storage: CaseFileStorage | None = None,
 ) -> Inputs:
     cur = await conn.execute(
-        "select v.created_at, b.page_count, b.clips from app.report_versions v"
+        "select b.page_count, b.clips from app.report_versions v"
         " left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
         (version_id,),
     )
     row = await cur.fetchone()
     assert row is not None
-    version_at, page_count, built_clips = row
+    page_count, built_clips = row
     cur = await conn.execute(
         "select id, para_no, section, question_id, text from app.report_paragraphs"
         " where report_version_id = %s order by para_no",
@@ -294,6 +301,7 @@ async def gather(
     track, expert, addressed, acknowledged = case_row
     texts = await section_texts(conn, case_id, crypto)
     states = await page_states(conn, case_id)
+    focused = await review_scope_active(conn, case_id) is not None
     return Inputs(
         conn=conn,
         case_id=case_id,
@@ -301,7 +309,6 @@ async def gather(
         crypto=crypto,
         reads=reads,
         version_id=version_id,
-        version_at=version_at,
         page_count=page_count,
         paragraphs=paragraphs,
         citations=citations,
@@ -317,10 +324,17 @@ async def gather(
         acknowledged=acknowledged,
         court_track=track,
         named_expert=expert,
-        focused=await review_scope_active(conn, case_id) is not None,
+        focused=focused,
+        unticked=await words_waiting(conn, case_id) if focused else 0,
         clips=dict(built_clips or {}),
         storage=storage,
     )
+
+
+async def words_waiting(conn: AsyncConnection, case_id: uuid.UUID) -> int:
+    """The words we unticked for the expert, those of an issue they have taken out since included: until they confirm
+    again, the version in force still names that issue and its words, and so does the report."""
+    return await focus.unticked_for_you_count(conn, case_id, include_removed_issues=True)
 
 
 async def scope_problems(
@@ -331,12 +345,49 @@ async def scope_problems(
     reads: PageReadLog | None,
     version_id: uuid.UUID,
 ) -> bool:
-    """Whether the reading checks of the final check would fail now: for a focused review `review_scope_stated` (the
-    built appendix still says what the read log and the confirmed focus say) and `spot_check_done`, otherwise
-    `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no longer true."""
+    """Whether the reading checks of the final check would fail now: for a focused review `words_confirmed` (while
+    words we unticked wait to be confirmed), `core_read_in_full`,
+    `review_scope_stated` (the built appendix still says what the read log and the confirmed focus say) and
+    `spot_check_done`, otherwise `all_pages_read`. Signing re-runs them so an appendix is never sealed that is no
+    longer true."""
     i = await gather(conn, case_id, pack, crypto, reads, version_id)
-    keys = ("review_scope_stated", "spot_check_done") if i.focused else ("all_pages_read",)
+    keys = reading_keys(i.focused, i.unticked)
     return any([(await CORE_CHECKS[key](i, Result(key, "core"))).outcome == "failed" for key in keys])
+
+
+def _said(result: Mapping[str, Any]) -> tuple[Any, ...]:
+    """What a check tells the expert, where its "Fix it" goes included, as a stored run and a fresh result both hold
+    it."""
+    places = tuple((f["screen"], f["item"]) for f in result.get("fixes") or ())
+    return (*(result.get(k) for k in ("key", "outcome", "count", "code", "checked", "total")), places)
+
+
+async def reading_moved_on(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    reads: PageReadLog | None,
+    version_id: uuid.UUID,
+    results: Sequence[Mapping[str, Any]],
+    *,
+    own_reads: bool,
+) -> bool:
+    """Whether a stored run's reading checks are no longer the answer: it asked for every page and the case is now a
+    focused review with confirmed issues (or the other way round), or a page was read, a word added or a spot check
+    marked since. The gate itself does not change here (decision 0048); an old answer is only not shown as today's.
+    `own_reads=False` compares which checks apply and nothing else, for someone who is not the named expert: the read
+    log is the expert's."""
+    focused = await review_scope_active(conn, case_id) is not None
+    keys = reading_keys(focused, await words_waiting(conn, case_id) if focused else 0)
+    stored = [r for r in results if r["source"] == "core" and r["key"] in ("all_pages_read", WORDS, *FOCUSED)]
+    if {r["key"] for r in stored} != set(keys):
+        return True
+    if not own_reads:
+        return False
+    i = await gather(conn, case_id, pack, crypto, reads, version_id)
+    now = [(await CORE_CHECKS[key](i, Result(key, "core"))).out() for key in keys]
+    return {_said(r) for r in now} != {_said(r) for r in stored}
 
 
 async def standing_problems(
@@ -368,15 +419,59 @@ async def _report_built(i: Inputs, r: Result) -> Result:
     return r.failing([] if i.paragraphs and i.page_count is not None else [fix("S16", "build")])
 
 
-async def _draft_current(i: Inputs, r: Result) -> Result:
-    cur = await i.conn.execute(
-        "select greatest((select max(updated_at) from app.opinions where case_id = %s),"
-        " (select max(updated_at) from app.report_section_texts where case_id = %s))",
-        (i.case_id, i.case_id),
+async def _to_decide(conn: AsyncConnection, case_id: uuid.UUID) -> list[dict[str, Any]]:
+    return [fix("S13", finding_id) for finding_id in await undecided_finding_ids(conn, case_id)]
+
+
+async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a stored run's `findings_decided` is no longer the answer: one was made, decided or closed since."""
+    now = Result("findings_decided", "core").failing(await _to_decide(conn, case_id)).out()
+    stored = [r for r in results if r["source"] == "core" and r["key"] == "findings_decided"]
+    return [_said(r) for r in stored] != [_said(now)]
+
+
+async def draft_out_of_date(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    version_id: uuid.UUID,
+    *,
+    details: bool = True,
+) -> Literal["writing", "details", "builder"] | None:
+    """What has moved on since this draft was built.
+
+    `writing`: the opinions or report sections are not the ones it was built from (R4-02; R6-04: both times are
+    transaction starts, so a save in flight as the build starts is only seen by its words), or were saved after it.
+    `details`: the case or profile details printed in it (the expert's name among them) have changed.
+    `builder`: the wording or layout Avodeck builds with has changed (FR-08); a draft with no marker is older.
+    `details=False` leaves the second out, for a reader who cannot read the added declaration wording."""
+    cur = await conn.execute(
+        "select v.created_at, b.front_matter_sha, b.writing_sha, b.builder_version, greatest("
+        " (select max(updated_at) from app.opinions where case_id = v.case_id),"
+        " (select max(updated_at) from app.report_section_texts where case_id = v.case_id))"
+        " from app.report_versions v left join app.report_builds b on b.report_version_id = v.id where v.id = %s",
+        (version_id,),
     )
     row = await cur.fetchone()
-    changed = row[0] if row else None
-    return r.failing([fix("S16", "build")] if changed is not None and changed > i.version_at else [])
+    assert row is not None
+    built_at, printed_sha, written_sha, built_with, written_at = row
+    if written_at is not None and written_at > built_at:
+        return "writing"
+    if written_sha is not None and written_sha != await writing_sha(conn, case_id, crypto):
+        return "writing"
+    if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
+        return "details"
+    if built_with != builder_version(pack):
+        return "builder"
+    return None
+
+
+async def _draft_current(i: Inputs, r: Result) -> Result:
+    stale = await draft_out_of_date(i.conn, i.case_id, i.pack, i.crypto, i.version_id)
+    if stale == "builder":
+        r.code = "older_wording"
+    return r.failing([fix("S16", "build")] if stale else [])
 
 
 async def _questions_locked(i: Inputs, r: Result) -> Result:
@@ -471,12 +566,19 @@ async def _clips_read(i: Inputs, r: Result) -> Result:
     return r.warning(unread)
 
 
+async def _words_confirmed(i: Inputs, r: Result) -> Result:
+    """Suggested words that nobody ticked were unticked for the expert (migration 0384), but the version they confirmed
+    still holds them: the records stay sorted by those words, and the report names them, until the expert confirms the
+    issues again. That confirm clears the marks, and this row goes."""
+    return r.failing([fix("issues", "confirm")] if i.unticked else [])
+
+
 async def _review_scope_stated(i: Inputs, r: Result) -> Result:
     """The built report's "What I reviewed" appendix says what the read log and the focus say now, word for word:
     a page read, a spot-check mark or a new focus version since the build means the report must be built again.
     It also keeps the unreadable-page and records-still-processing guards of `all_pages_read`."""
     stored = [p.text for p in i.paragraphs if p.section == REVIEW_SCOPE]
-    now = await review_scope(i.conn, i.case_id, i.reads, i.pack.language)
+    now = await review_scope(i.conn, i.case_id, i.reads, i.pack)
     fixes = [] if now is not None and stored == [p.text for p in now] else [fix("S16", "build")]
     # The page gate's other two guards stay (PV-15): a page that cannot be read and has no typing, and records that
     # are still being processed, block signing here as they do in `all_pages_read`.
@@ -486,27 +588,69 @@ async def _review_scope_stated(i: Inputs, r: Result) -> Result:
     return r.failing(fixes)
 
 
+async def _core_read_in_full(i: Inputs, r: Result) -> Result:
+    """Every entry to read in full (decision 0048) is on a page the named expert has read in this case, pages set aside
+    left out. A version with no period set by the expert, one sorted before the core was worked out, or one whose sort
+    failed or is under way, never passes: what an earlier sort left may not be the whole core. Two things are in no
+    core and have to be read in full too: an entry the sort never reached (made after it), and a page whose
+    entries could not be listed. Two unread entries on one page are one place to go; `checked` and `total` count
+    entries, and are left out when only pages with no entries listed are still to read."""
+    settings = await focus.version_settings(i.conn, i.case_id)
+    if settings is None or settings.period is None or settings.period.source != "expert":
+        return _sort_again(r)
+    sort = await focus.scoring_status(i.conn, i.case_id)
+    if sort == "scoring":
+        r.code = "sorting"
+        return r.failing([fix("S07", "processing")])
+    if sort == "failed" or not await focus.route_runs(i.conn, i.case_id):
+        return _sort_again(r)
+    ids = {c.entry_id for c in await focus.core_entries(i.conn, i.case_id)}
+    ids |= await unsorted_entries(i.conn, i.case_id)
+    core = [
+        e
+        for e in await entries_for_case(i.conn, i.case_id)
+        if e.id in ids and (page := i.states.get(e.page_id)) is not None and not page.set_aside
+    ]
+    read = await i.reads.read_page_ids(i.conn, i.case_id, i.named_expert) if i.reads is not None else set()
+    unread = [e.page_no for e in core if e.page_id not in read]
+    read_nos = {page.no for pid, page in i.states.items() if pid in read}
+    unlisted = [no for no in await entries_unread_pages(i.conn, i.case_id) if no not in read_nos]
+    if unlisted:
+        r.code = "pages_unlisted"
+    if unread or not unlisted:
+        r.counted(len(core) - len(unread), "entry", len(core))
+    return r.failing([fix("S09", no) for no in sorted([*unread, *unlisted])])
+
+
+def _sort_again(r: Result) -> Result:
+    """The version follows the old rules: the expert sets the period and confirms the issues again (decision 0048)."""
+    r.code = "sort_again_needed"
+    return r.failing([fix("issues", "confirm")])
+
+
 async def _spot_check_done(i: Inputs, r: Result) -> Result:
     """A sample of the records that did not match the issues was drawn for the current focus and the expert marked
-    every item in it. A draw below its intended size while entries that can be seen are still undrawn is not finished:
-    opening the spot check draws them (a draw short only because pages are set aside is finished, and the appendix
-    says so)."""
-    outcome = await focus.spot_check_outcome(i.conn, i.case_id)
-    done = outcome.done
-    if done and outcome.drawn < await focus.spot_check_intended(i.conn, i.case_id):
-        done = (await focus.entry_bands(i.conn, i.case_id)).counts["none"] <= outcome.drawn
-    return r.counted(outcome.relevant + outcome.not_relevant, "entry", outcome.drawn).failing(
-        [] if done else [fix("S09", "spot_check")]
-    )
+    every item in it. It covers `SPOT_CHECK_SAMPLE_SIZE` entries or all that can be seen (a draw short only because
+    pages are set aside is finished, and the appendix says so). A shorter one is not finished: opening the spot check
+    draws the rest, unless it was made under the old, smaller size, which is never topped up. Words found during the
+    check must be applied first: they make a new version, with a draw of its own (decision 0048)."""
+    spot = await current_spot_check(i.conn, i.case_id)
+    if spot is None:
+        return r.counted(0, "entry", 0).failing([fix("S09", "spot_check")])
+    r.counted(spot.relevant + spot.not_relevant, "entry", spot.drawn)
+    if spot.words_waiting:
+        r.code = "words_waiting"
+        return r.failing([fix("S09", "spot_check")])
+    left = await pile_in_sight(i.conn, i.case_id) - set(spot.entry_ids)
+    if spot.done and (spot.drawn >= focus.SPOT_CHECK_SAMPLE_SIZE or not left):
+        return r
+    if spot.sample_size < focus.SPOT_CHECK_SAMPLE_SIZE and spot.drawn >= spot.sample_size:
+        return _sort_again(r)
+    return r.failing([fix("S09", "spot_check")])
 
 
 async def _findings_decided(i: Inputs, r: Result) -> Result:
-    cur = await i.conn.execute(
-        "select id from app.findings where case_id = %s and status = 'open' and decision is null"
-        " order by created_at, id",
-        (i.case_id,),
-    )
-    return r.failing([fix("S13", row[0]) for row in await cur.fetchall()])
+    return r.failing(await _to_decide(i.conn, i.case_id))
 
 
 def _paragraphs(text: str) -> list[str]:
@@ -582,10 +726,34 @@ async def _declaration_acknowledged(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S18", "declaration")] if changed else [])
 
 
+def _stated_ages(fact: Fact, pack: MergedPack) -> set[int]:
+    words = [fact.value, *(v for v in fact.fields.values() if isinstance(v, str))]
+    return {int(m.group("age")) for text in words if text for p in pack.age_patterns() for m in p.finditer(text)}
+
+
+def _years_old(born: date, on: date) -> int:
+    return on.year - born.year - ((on.month, on.day) < (born.month, born.day))
+
+
 async def _age_consistent(i: Inputs, r: Result) -> Result:
-    # No date of birth reaches slice F yet (contract request in the slice F brief).
-    r.outcome, r.code = "not_run", "no_date_of_birth"
-    return r
+    """An age a verified fact states agrees with the date of birth on the day of that entry, one year either way
+    (A-14). A warning, not a block: the words may give someone else's age, such as a relative's."""
+    born = (await identity_for(i.conn, i.crypto, i.case_id)).dates_of_birth
+    if not born:
+        r.outcome, r.code = "not_run", "no_date_of_birth"
+        return r
+    wrong: list[dict[str, str]] = []
+    undated = False
+    for fact in i.citable.values():
+        for age in _stated_ages(fact, i.pack):
+            if fact.event_date is None:
+                undated = True
+            elif all(abs(age - _years_old(day, fact.event_date)) > 1 for day in born):
+                state = i.states.get(fact.page_id)
+                wrong.append(fix("S09", state.no) if state is not None else fix("S16", "build"))
+    if undated and not wrong:
+        r.outcome, r.code = "not_run", "fact_undated"
+    return r.warning(wrong)
 
 
 # pack checks -------------------------------------------------------------------------------------------------
@@ -597,9 +765,29 @@ async def _statement_exact(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S16", DECLARATIONS)] if missing else [])
 
 
+# The required parts a build can find: each is looked for in the report section the pack names for it
+# (`section` on the required-content item). A part the pack names no section for, or names one the case's packs do not
+# have, cannot be detected, so it stays a tick the expert makes.
+def found_in(pack: MergedPack) -> dict[str, str]:
+    keys = set(section_keys(pack))
+    named = {str(item["key"]): item.get("section") for item in pack.compliance_checklist()["items"]}
+    return {part: str(section) for part, section in named.items() if section in keys}
+
+
+def built_sections(paragraphs: Iterable[tuple[str, str]]) -> set[str]:
+    """The sections of a built report (`section`, `text`) that say something: a single word is not content."""
+    words: collections.Counter[str] = collections.Counter()
+    for section, text in paragraphs:
+        words[section] += len(text.split())
+    return {section for section, n in words.items() if n > 1}
+
+
 async def _required_contents(i: Inputs, r: Result) -> Result:
     items = [str(item["key"]) for item in i.pack.compliance_checklist()["items"]]
-    return r.failing([fix("S16", key) for key in items if key not in i.addressed])
+    found = found_in(i.pack)
+    built = built_sections((p.section, p.text) for p in i.paragraphs)
+    met = [found[k] in built if k in found else k in i.addressed for k in items]
+    return r.failing([fix("S16", found.get(key, key)) for key, done in zip(items, met, strict=True) if not done])
 
 
 async def _page_limit(i: Inputs, r: Result) -> Result:
@@ -609,11 +797,35 @@ async def _page_limit(i: Inputs, r: Result) -> Result:
     return r.failing([fix("S16", "page_limit")] if over else [])
 
 
+def _views_offered(pack: MergedPack, kind: str, *, outside: bool) -> set[str]:
+    """The view codes a question is asked for, by the writing screens' rule (slice E's `views_for`): none outside
+    the expert's expertise; once any question type names views, a type that names none is offered none."""
+    if outside:
+        return set()
+    every = {v["code"] for v in pack.opinion_views()}
+    types = pack.question_types()
+    if not any("opinion_views" in t for t in types):
+        return every
+    return every & set(next((t.get("opinion_views", []) for t in types if t["key"] == kind), []))
+
+
 async def _questions_answered(i: Inputs, r: Result) -> Result:
-    answered = {o.question_id for o in i.opinions if o.body.strip()}
-    return r.counted(len(i.questions), "question").failing(
-        [fix("S15", q.id) for q in i.questions if q.id not in answered]
-    )
+    """Counted by the writing screens' rule (`answered_count`); the places to fix are worked out from the text."""
+    answered, total = await answered_count.get()(i.conn, i.crypto, i.case_id, i.pack)
+    r.counted(len(i.questions), "question")
+    if answered >= total:
+        return r
+    opinion = {o.question_id: o for o in i.opinions}
+    # a clip marker alone is not words
+    wordless = [q for q in i.questions if q.id not in opinion or not _CLIP_LINE.sub("", opinion[q.id].body).strip()]
+    no_view = [
+        q
+        for q in i.questions
+        if q.id in opinion
+        and (offered := _views_offered(i.pack, q.kind, outside=q.outside_expertise))
+        and opinion[q.id].view not in offered
+    ]
+    return r.failing([fix("S15", q.id) for q in wordless or no_view or i.questions])
 
 
 async def _points_considered(i: Inputs, r: Result) -> Result:
@@ -663,6 +875,8 @@ CORE_CHECKS: dict[str, Check] = {
     "facts_unchanged_since_cited": _facts_unchanged,
     "quotes_verbatim": _quotes_verbatim,
     "all_pages_read": _all_pages_read,
+    "words_confirmed": _words_confirmed,
+    "core_read_in_full": _core_read_in_full,
     "review_scope_stated": _review_scope_stated,
     "spot_check_done": _spot_check_done,
     "findings_decided": _findings_decided,
@@ -686,18 +900,42 @@ PACK_CHECKS: dict[str, Check] = {
 }
 
 
-def core_keys(focused: bool) -> list[str]:
-    """The core checks in order; with a confirmed focus the two review-scope checks stand in `all_pages_read`'s place
-    (the expert reviews the records the issues point to, not every page)."""
+def reading_keys(focused: bool, unticked: int) -> tuple[str, ...]:
+    """The checks of what the expert reviewed: every page, or with a confirmed focus the focused-review checks (the
+    expert reviews the records the issues point to, not every page), `words_confirmed` first while it applies."""
     if not focused:
-        return list(CORE)
-    return [
-        k for key in CORE for k in (("review_scope_stated", "spot_check_done") if key == "all_pages_read" else (key,))
-    ]
+        return ("all_pages_read",)
+    return (WORDS, *FOCUSED) if unticked else FOCUSED
+
+
+def core_keys(focused: bool, unticked: int = 0) -> list[str]:
+    """The core checks in order, the reading checks in `all_pages_read`'s place."""
+    return [k for key in CORE for k in (reading_keys(focused, unticked) if key == "all_pages_read" else (key,))]
+
+
+def pack_words(entry: dict[str, Any]) -> tuple[str | None, str | None]:
+    """A pack check's own name and explanation, as a run stores them."""
+    return str(entry.get("text") or "") or None, str(entry.get("explain") or "") or None
+
+
+def rules_sha(pack: MergedPack) -> str:
+    """A fingerprint of what the pack requires of a report (its contents and page limits), stored with each run."""
+    return hashlib.sha256(json.dumps(pack.compliance_checklist(), sort_keys=True).encode()).hexdigest()[:32]
+
+
+def checks_moved_on(pack: MergedPack, results: Sequence[dict[str, Any]], rules: str | None) -> bool:
+    """Whether a stored run was made with other checks, words for them or pack rules than today's (FR-09)."""
+    if rules != rules_sha(pack):  # none stored: made before there was one
+        return True
+    ran = {str(r["key"]) for r in results if r["source"] == "core"}
+    if set(CORE) - {"all_pages_read"} - ran:  # the reading checks depend on the case: `reading_moved_on`
+        return True
+    stored = [(r["key"], r.get("text"), r.get("explain")) for r in results if r["source"] == "pack"]
+    return stored != [(str(e["key"]), *pack_words(e)) for e in pack.final_checks()]
 
 
 async def run_checks(i: Inputs) -> list[Result]:
-    results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in core_keys(i.focused)]
+    results = [await CORE_CHECKS[key](i, Result(key, "core")) for key in core_keys(i.focused, i.unticked)]
     if i.has_clips():  # only a report that placed clips has these rows (decision 0040)
         results += [
             await _clips_resolve(i, Result("clips_resolve", "core")),
@@ -705,9 +943,8 @@ async def run_checks(i: Inputs) -> list[Result]:
         ]
     for entry in i.pack.final_checks():
         key = str(entry["key"])
-        result = Result(
-            key, "pack", text=str(entry.get("text") or "") or None, explain=str(entry.get("explain") or "") or None
-        )
+        text, explain = pack_words(entry)
+        result = Result(key, "pack", text=text, explain=explain)
         check = PACK_CHECKS.get(key)
         if check is None:
             result.outcome, result.code = "failed", "unknown_check"
@@ -725,8 +962,12 @@ def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
     own = set(writable_keys(i.pack))
     seen: set[uuid.UUID] = set()
     figure_lines = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
+    # the line naming the view is written by the build in the pack's words, not by the expert
+    views = {word(i.pack.language, "opinion_view", view=str(v["label"])) for v in i.pack.opinion_views()}
     out = []
     for p in i.paragraphs:
+        if p.section == OPINION and p.text in views:
+            continue
         if p.para_no in figure_lines:
             continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
         if p.section == OPINION and p.question_id is not None and p.question_id not in seen:

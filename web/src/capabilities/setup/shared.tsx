@@ -1,13 +1,13 @@
 // Parts shared by slice C's screens: choices, a labelled box, the balance of sides, a drafted note and
 // file uploads. Words come from keys or from the pack (rule 11); files go only to FastAPI (rule 4).
-import { useId, type ButtonHTMLAttributes, type ChangeEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { type ButtonHTMLAttributes, type ChangeEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useCallback, useEffect, useId, useRef, useState } from "react";
 import { hasMessage, humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { uploadInParts, type UploadOptions } from "../../foundation/lib/chunkedUpload";
 import { sw } from "./words";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { ChoicePills, cx, Segmented, Spinner, StackedBar } from "../../foundation/ui";
+import { Button, ChoicePills, cx, Segmented, SendOrCopy, Spinner, StackedBar } from "../../foundation/ui";
 import { bytesOf } from "../../foundation/lib/files";
 
 /** Waits for a client call and returns its body with the ETag it carried (for If-Match later). */
@@ -200,7 +200,14 @@ export function Balance({ words }: { words: Record<string, string> }) {
 }
 
 /** A note drafted for whoever instructed the expert: the words to send, for the expert to copy. */
-export function NoteView({ note }: { note: Schemas["NoteDraft"] }) {
+export function NoteView({ note, onClose }: { note: Schemas["NoteDraft"]; onClose: () => void }) {
+  const lines = note.items.map((item) =>
+    item.number != null
+      ? t("setup.notes.item", { number: item.number, text: item.text ?? "" })
+      : [item.label ?? (item.label_key && hasMessage(item.label_key) ? t(item.label_key) : null), item.text].filter(Boolean).join(": "),
+  );
+  const subject = t(note.subject_key);
+  const body = [t(note.body_key), lines.join("\n"), note.joint ? t("setup.notes.joint") : ""].filter(Boolean).join("\n\n");
   return (
     <section aria-labelledby="setup-note" className="av-card av-stack">
       <h2 id="setup-note">{t("setup.notes.title")}</h2>
@@ -219,18 +226,19 @@ export function NoteView({ note }: { note: Schemas["NoteDraft"] }) {
         </div>
       </div>
       <p>{t(note.body_key)}</p>
-      {note.items.length > 0 && (
+      {lines.length > 0 && (
         <ul className="av-setup-plain">
-          {note.items.map((item, i) => (
-            <li key={item.question_id ?? i}>
-              {item.number != null
-                ? t("setup.notes.item", { number: item.number, text: item.text ?? "" })
-                : [item.label ?? (item.label_key && hasMessage(item.label_key) ? t(item.label_key) : null), item.text].filter(Boolean).join(": ")}
-            </li>
+          {lines.map((line, i) => (
+            <li key={note.items[i]!.question_id ?? i}>{line}</li>
           ))}
         </ul>
       )}
       {note.joint && <p className="av-muted">{t("setup.notes.joint")}</p>}
+      <SendOrCopy subject={subject} body={body} to={note.recipients.map((r) => r.email)} sendLabel={sw("notes.send")} copyLabel={sw("notes.copy")}>
+        <Button variant="quiet" onClick={onClose}>
+          {sw("notes.close")}
+        </Button>
+      </SendOrCopy>
     </section>
   );
 }
@@ -298,4 +306,24 @@ export function FileButton({ label, accept, onChange, link, busy }: { label: str
       <input id={id} type="file" accept={accept} className="av-visually-hidden" disabled={busy} onChange={onChange} />
     </div>
   );
+}
+
+/**
+ * A refused save: `errors` holds each box's line until that box's value changes, focus moves to the first of
+ * them inside `area`, and `fixed` says every one has been typed over (so the line by the button can go too).
+ */
+export function useRefused(values: Record<string, string>) {
+  const [refused, setRefused] = useState<{ errors: Record<string, string>; at: Record<string, string> }>({ errors: {}, at: {} });
+  const latest = useRef(values);
+  latest.current = values;
+  const area = useRef<HTMLDivElement>(null);
+  const refuse = useCallback((errors: Record<string, string>) => setRefused({ errors, at: latest.current }), []);
+  useEffect(() => {
+    if (Object.values(refused.errors).some(Boolean)) area.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [refused]);
+  const errors: Record<string, string> = Object.fromEntries(
+    Object.entries(refused.errors).filter(([key, line]) => line && refused.at[key] === values[key]),
+  );
+  const fixed = Object.values(refused.errors).some(Boolean) && Object.keys(errors).length === 0;
+  return { errors, refuse, area, fixed };
 }

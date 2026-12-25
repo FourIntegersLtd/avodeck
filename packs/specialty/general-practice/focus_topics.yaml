@@ -7,6 +7,12 @@
 #   terms          words and phrases to look for on a page (drugs, tests, symptoms, procedures)
 #   abbreviations  short forms a page may use instead (shown to the expert with the terms)
 #   fact_kinds     the fact kinds (facts.yaml) where the topic's words are most likely to be recorded
+#   trigger_groups       words that select the topic when all of a group are in the issue, in any order
+#   exact_abbreviations  short forms that look like an ordinary word: matched in this case only, and not beside a guard
+#   sub_queries          questions for the meaning search; the `top` closest entries of each are raised
+#   result_rules, drug_rules, appointment_rules  what the rules search raises; `reason` is one of raise_reasons
+#   mention_cues         phrases added to the pack's own cues for this topic
+#   clinical_sign_off    awaiting: no clinician has approved the topic's content yet
 #   label          i18n key for the topic's name (web/src/foundation/i18n/en-GB.json)
 #
 # search_words: what the model's related-words prompt (T-06c) is told for an issue no topic covers. `records` is what
@@ -22,7 +28,12 @@ topics:
     fact_kinds: [consultation, phone_consultation, home_visit, result, examination, prescription, referral]
   - key: opiate_dependence
     label: focus.topic.opiate_dependence
-    triggers: ["opiate dependence", "opioid dependence", "opiate addiction", "opiate use", "opioid use", "opiates", "opioids", "analgesic dependence"]
+    triggers: ["opiate dependence", "opioid dependence", "opiate addiction", "opiate use", "opioid use", opiate, opiates, opioid, opioids, "analgesic dependence"]
+    trigger_groups:
+      - [painkillers, addiction]
+      - [painkillers, addicted]
+      - [painkillers, dependence]
+      - [painkillers, dependent]
     terms: [codeine, co-codamol, dihydrocodeine, tramadol, morphine, oxycodone, fentanyl, buprenorphine, methadone, naloxone, heroin, "drug misuse", "substance misuse", dependence, addiction, "opioid dependence", "controlled drug", "dose escalation", withdrawal, "drug and alcohol service", "pain clinic"]
     abbreviations: [MST, IVDU, OST, CD, DDS, "co-codamol 30/500"]
     fact_kinds: [prescription, consultation, phone_consultation, referral, letter]
@@ -40,7 +51,17 @@ topics:
     fact_kinds: [consultation, referral, result, prescription, letter]
   - key: cauda_equina
     label: focus.topic.cauda_equina
-    triggers: ["cauda equina", "back pain", "spinal cord compression", "saddle numbness"]
+    # "back pain" alone is not a trigger: it is also why many people are given painkillers.
+    triggers: ["cauda equina", "acute back pain", "sudden back pain", "worsening back pain", "spinal cord compression", "saddle numbness", "saddle anaesthesia"]
+    trigger_groups:
+      - [back, pain, saddle]
+      - [back, pain, numbness]
+      - [back, pain, weakness]
+      - [back, pain, bladder]
+      - [back, pain, incontinence]
+      - [back, pain, sciatica]
+      - [back, pain, red, flag]
+      - [back, pain, red, flags]
     terms: ["cauda equina", "back pain", "saddle numbness", "saddle anaesthesia", "urinary retention", incontinence, "bladder symptoms", "bowel symptoms", "leg weakness", sciatica, "perianal sensation", "anal tone", "MRI spine", "urgent MRI", "red flags"]
     abbreviations: [CES, MRI, PR, LBP, SLR]
     fact_kinds: [consultation, phone_consultation, examination, referral, safety_netting]
@@ -108,8 +129,54 @@ topics:
     label: focus.topic.cancer_referral
     triggers: ["cancer referral", "suspected cancer", "urgent referral", "two week wait", "2 week wait", "delay in diagnosis of cancer", "cancer"]
     terms: ["two week wait", "2 week wait", "suspected cancer", "urgent referral", "weight loss", lump, "rectal bleeding", "change in bowel habit", haemoptysis, "persistent cough", dysphagia, "iron deficiency", "raised PSA", biopsy, "red flag symptoms", "cancer pathway"]
-    abbreviations: [2WW, TWW, USC, PSA, FIT, CT, MRI, CA125]
+    abbreviations: [2WW, TWW, USC, PSA, CT, MRI, CA125]
+    exact_abbreviations:
+      - &stool_test
+        text: FIT
+        not_followed_by: [note, notes, "and well", "and healthy", "for work", "for duty", "for discharge", "for surgery", "for normal", "to work", "to return", "to drive", "to fly", "to travel", "to be", "to attend"]
+        not_preceded_by: [keep, keeps, keeping, kept, stay, stays, feels, feeling, physically, medically, otherwise, generally]
     fact_kinds: [consultation, referral, result, letter, safety_netting]
+  - key: colorectal_cancer
+    # AWAITING CLINICAL SIGN-OFF: every word, question and rule in this topic needs a clinician's approval.
+    clinical_sign_off: awaiting
+    label: focus.topic.colorectal_cancer
+    triggers: ["bowel cancer", "colorectal cancer", "colon cancer", "rectal cancer", "cancer of the bowel", "cancer of the colon", "cancer of the rectum", "rectal bleeding", anaemia, "iron deficiency"]
+    trigger_groups:
+      - [rectal, bleeding]
+      - [rectal, bleed]
+      - [bleeding, rectum]
+      - [bleeding, bowel]
+      - [blood, stool]
+      - [blood, stools]
+      - [blood, faeces]
+      - [change, bowel, habit]
+      - [bowel, tumour]
+      - [low, haemoglobin]
+    terms: ["bowel cancer", "colorectal cancer", "rectal bleeding", "bleeding from the back passage", "blood in stool", "blood in stools", "blood on the paper", "fresh red blood", "change in bowel habit", "altered bowel habit", "loose stools", "looser stools", diarrhoea, constipation, tenesmus, mucus, "weight loss", "abdominal mass", "rectal mass", "rectal examination", anaemia, anaemic, "iron deficiency", ferritin, haemoglobin, "tired all the time", "faecal immunochemical test", "faecal occult blood", "stool test", "bowel screening", colonoscopy, sigmoidoscopy, "CT colonography", polyp, haemorrhoids, piles, "family history of bowel cancer", "colorectal clinic"]
+    abbreviations: [qFIT, FOB, FOBT, IDA, CIBH, PRB, DRE, Hb, MCV, CEA, CTC, TATT]
+    exact_abbreviations: [*stool_test]
+    fact_kinds: [consultation, phone_consultation, examination, result, prescription, referral, letter, missed_appointment, safety_netting]
+    sub_queries:
+      - {key: bleeding, text: "bleeding from the back passage or blood seen in the stool", top: 20}
+      - {key: bowel_habit, text: "a lasting change in bowel habit, such as looser or more frequent stools", top: 20}
+      - {key: anaemia, text: "tiredness, looking pale, or a low blood count or low iron", top: 20}
+      - {key: weight_or_mass, text: "losing weight without trying, or a lump felt in the abdomen or rectum", top: 15}
+      - {key: bowel_tests, text: "stool test, camera test of the bowel or bowel screening, arranged, done or missed", top: 15}
+      - {key: piles, text: "piles or haemorrhoids given as the cause of bleeding", top: 10}
+      - {key: family_history, text: "bowel cancer or polyps in a parent, brother or sister", top: 10}
+    result_rules:
+      - {key: low_haemoglobin, reason: test_result, tests: [haemoglobin, "haemoglobin concentration", "haemoglobin estimation", Hb], outcomes: [below_range], words: [low, anaemia, anaemic]}
+      - {key: low_ferritin, reason: test_result, tests: [ferritin, "serum ferritin", "plasma ferritin", "serum iron", iron, "transferrin saturation"], outcomes: [below_range], words: [low, deficient, deficiency]}
+      - {key: small_red_cells, reason: test_result, tests: [MCV, MCH, "mean cell volume", "mean corpuscular volume", "mean cell haemoglobin"], outcomes: [below_range], words: [low, microcytic, hypochromic]}
+      - {key: raised_platelets, reason: test_result, tests: [platelets, "platelet count"], outcomes: [above_range], words: [high, raised]}
+      - {key: positive_faecal_test, reason: test_result, tests: ["faecal immunochemical test", FIT, qFIT, "faecal haemoglobin", "faecal occult blood", FOB, FOBT, "stool occult blood"], outcomes: [above_range], words: [positive, detected, abnormal, raised]}
+    drug_rules:
+      - {key: iron, reason: medicine, names: ["ferrous sulfate", "ferrous sulphate", "ferrous fumarate", "ferrous gluconate", "ferric maltol", "sodium feredetate", "iron tablets", "iron infusion"]}
+    appointment_rules:
+      - {key: bowel_referral, reason: referral, fact_kinds: [referral], words: [colorectal, colonoscopy, sigmoidoscopy, endoscopy, gastroenterology, "CT colonography", "lower GI", "bowel surgery"]}
+      - {key: bowel_missed, reason: appointment, fact_kinds: [missed_appointment], words: [colorectal, colonoscopy, sigmoidoscopy, endoscopy, gastroenterology, "CT colonography", "bowel screening", "blood test"]}
+    mention_cues:
+      negated: {before: ["no PR", "nil PR", "no blood or"]}
   - key: asthma_copd
     label: focus.topic.asthma_copd
     triggers: [asthma, COPD, "chronic obstructive pulmonary disease", "wheeze", "inhaler"]
@@ -155,6 +222,13 @@ topics:
   - key: child_fever_illness
     label: focus.topic.child_fever_illness
     triggers: ["febrile child", "child fever", "fever in a child", "unwell child", "poorly child", "infant"]
+    trigger_groups:
+      - [child, fever]
+      - [baby, fever]
+      - [toddler, fever]
+      - [child, high, temperature]
+      - [baby, high, temperature]
+      - [toddler, high, temperature]
     terms: [fever, "febrile child", "unwell child", "traffic light", "reduced feeding", "reduced wet nappies", drowsy, "cold hands and feet", "non-blanching rash", "paracetamol", "ibuprofen", "capillary refill", "respiratory rate", "safety net", "paediatric assessment unit"]
     abbreviations: [CRT, RR, HR, PAU, "A&E", "traffic light"]
     fact_kinds: [consultation, phone_consultation, home_visit, examination, safety_netting, referral]
@@ -167,8 +241,13 @@ topics:
   - key: epilepsy_seizure
     label: focus.topic.epilepsy_seizure
     triggers: [epilepsy, seizure, seizures, convulsion, "blackout"]
-    terms: [epilepsy, seizure, seizures, fit, convulsion, blackout, "tonic clonic", "loss of consciousness", "first fit", "driving advice", DVLA, carbamazepine, lamotrigine, levetiracetam, sodium valproate, "EEG", "neurology referral", "first seizure clinic"]
+    terms: [epilepsy, seizure, seizures, "had a fit", "having a fit", "having fits", fits, convulsion, blackout, "tonic clonic", "loss of consciousness", "first fit", "driving advice", DVLA, carbamazepine, lamotrigine, levetiracetam, sodium valproate, "EEG", "neurology referral", "first seizure clinic"]
     abbreviations: [EEG, DVLA, AED, ASM, LOC, GTCS, TLOC]
+    exact_abbreviations:
+      - text: fit
+        match_case: false
+        not_followed_by: [note, notes, "and well", "and healthy", "for work", "for duty", "for discharge", "for surgery", "for normal", "to work", "to return", "to drive", "to fly", "to travel", "to be", "to attend", test, tests, kit, sample, result, positive, negative]
+        not_preceded_by: [keep, keeps, keeping, kept, stay, stays, feels, feeling, physically, medically, otherwise, generally]
     fact_kinds: [consultation, prescription, referral, letter, safety_netting]
   - key: thyroid_disease
     label: focus.topic.thyroid_disease
@@ -187,9 +266,44 @@ search_words:
   records: "a patient's records"
   kinds: "symptoms, tests, treatments, referrals and the usual short forms for them"
 
+mention_cues:
+  negated:
+    before: ["no", not, nil, denies, denied, without, "no evidence of", "no history of", "no sign of", "no signs of", "negative for", "ruled out", never]
+    after: [absent, "not present", "not seen", "not reported", "ruled out", excluded, denied]
+  historical:
+    before: ["history of", "past history of", "previous", previously, "in the past", "past medical history", PMH, "old"]
+    after: ["years ago", "in the past", "as a child", "in childhood", resolved]
+  family:
+    before: ["family history of", FH, FHx, mother, father, brother, sister, parent, grandmother, grandfather, aunt, uncle, son, daughter]
+    after: ["in the family", "in mother", "in father", "in brother", "in sister"]
+  stops: [but, however, although, except, now, today]
+  within_words: 6
+
+# The closed list of reasons a rule or the AI read (T-07d) may give. Each names a subject, never the care given.
+raise_reasons:
+  - {key: symptom, label: focus.reason.symptom}
+  - {key: examination_finding, label: focus.reason.examination_finding}
+  - {key: test_result, label: focus.reason.test_result}
+  - {key: test_request, label: focus.reason.test_request}
+  - {key: medicine, label: focus.reason.medicine}
+  - {key: condition, label: focus.reason.condition}
+  - {key: past_history, label: focus.reason.past_history}
+  - {key: family_history, label: focus.reason.family_history}
+  - {key: referral, label: focus.reason.referral}
+  - {key: appointment, label: focus.reason.appointment}
+  - {key: advice, label: focus.reason.advice}
+
+# The fact kinds and fields (facts.yaml) the rules read.
+rule_facts:
+  results: {fact_kind: result, test: test, value: value, unit: unit, reference_range: reference_range, flag: flag}
+  drugs: {fact_kind: prescription, name: drug}
+  appointments:
+    - {fact_kind: referral, fields: [to, reason]}
+    - {fact_kind: missed_appointment, fields: [appointment_type]}
+
 always_show:
-  entry_kinds: [letter, referral]
-  source_types: [letters, witness_statement]
+  entry_kinds: [letter, referral, result]
+  source_types: [letters, witness_statement, results]
   days_around_index: 14
 
 unreadable:

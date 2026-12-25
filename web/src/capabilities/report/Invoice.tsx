@@ -10,10 +10,11 @@ import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
-import { api, apiOrigin, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
+import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Dialog, IconTile, LoadError, Loading, Notice, SectionIcon, stepLabel, TextField } from "../../foundation/ui";
 import { longDate, money, useLocale } from "./shared";
 import { w } from "./words";
+import { DownloadLink } from "./download";
 
 type Invoice = Schemas["InvoiceOut"];
 const ERROR_CODES = ["no_billing_profile", "no_hourly_rate", "already_sent", "invalid", "stale", "reason_needed"] as const;
@@ -53,9 +54,11 @@ export function InvoiceScreen() {
   );
 }
 
-function duration(seconds: number): string {
+function duration(seconds: number, short = false): string {
   const total = Math.max(0, Math.round(seconds));
-  return w("invoice.hours", { hours: Math.floor(total / 3600), minutes: Math.floor((total % 3600) / 60) });
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours || !short ? w("invoice.hours", { hours, minutes }) : w("invoice.minutes", { count: minutes });
 }
 
 type Billing = { profile: Schemas["BillingProfile"] | null; etag: string; known: Schemas["Profile"] | null };
@@ -100,7 +103,11 @@ function Workspace({ caseId }: { caseId: string }) {
   const missing = billing.data.profile === null && !saved;
   const from = billing.data.profile?.legal_name ?? null;
   const caseLabel = theCase.data?.label ?? null;
-  const pdf = (invoice: Invoice) => `${apiOrigin()}/v1/cases/${caseId}/invoices/${invoice.id}/pdf`;
+  const pdf = (invoice: Invoice) => ({
+    path: `/v1/cases/${caseId}/invoices/${invoice.id}/pdf`,
+    name: `invoice-${invoice.number_text ?? invoice.id.slice(0, 8)}.pdf`,
+    load: () => api.GET("/v1/cases/{case_id}/invoices/{invoice_id}/pdf", { params: { path: { case_id: caseId, invoice_id: invoice.id } }, parseAs: "blob" }),
+  });
   const send = async (invoice: Invoice) => {
     setError(null);
     try {
@@ -136,7 +143,7 @@ function Workspace({ caseId }: { caseId: string }) {
         <div className="rp-bar__actions">
           {latest ? (
             <>
-              <a className="av-button av-button--secondary" href={pdf(latest)}>{w("invoice.download")}</a>
+              <DownloadLink className="av-button av-button--secondary" {...pdf(latest)}>{w("invoice.download")}</DownloadLink>
               {latest.status === "draft" && <Button arrow onClick={() => send(latest)}>{w("invoice.send")}</Button>}
             </>
           ) : (
@@ -185,7 +192,7 @@ function TimeCard({ caseId }: { caseId: string }) {
           ))}
           <li className="rp-time__row rp-time__total">
             <strong>{w("invoice.total")}</strong>
-            <strong className="av-mono rp-time__value">{duration(time.total_seconds)}</strong>
+            <strong className="av-mono rp-time__value">{duration(time.total_seconds, true)}</strong>
           </li>
         </ul>
         {time.adjusted && <p className="av-muted rp-small">{w("invoice.adjusted")}</p>}
@@ -219,7 +226,7 @@ function BillingForm({ caseId, initial, onSaved }: { caseId: string; initial: Bi
   );
 }
 
-function InvoicePaper({ caseId, invoice, from, caseLabel, act, download }: { caseId: string; invoice: Invoice; from: string | null; caseLabel: string | null; act: (work: () => Promise<unknown>) => Promise<void>; download: string | null }) {
+function InvoicePaper({ caseId, invoice, from, caseLabel, act, download }: { caseId: string; invoice: Invoice; from: string | null; caseLabel: string | null; act: (work: () => Promise<unknown>) => Promise<void>; download: { path: string; name: string; load: Parameters<typeof DownloadLink>[0]["load"] } | null }) {
   const locale = useLocale();
   const [part, setPart] = useState("");
   const [crediting, setCrediting] = useState(false);
@@ -279,7 +286,7 @@ function InvoicePaper({ caseId, invoice, from, caseLabel, act, download }: { cas
         <details className="rp-fold rp-fold--inner">
           <summary className="av-text-link">{w("invoice.more_payment")}</summary>
           <div className="av-stack">
-            {download && <a className="av-button av-button--secondary" href={download}>{w("invoice.download")}</a>}
+            {download && <DownloadLink className="av-button av-button--secondary" {...download}>{w("invoice.download")}</DownloadLink>}
             {open && (
               <>
                 <div className="av-row">
@@ -434,15 +441,19 @@ function currencyName(code: string, locale: string): string {
   return w("invoice.currency_option", { name, symbol });
 }
 
-function currencies(first: string[]): string[] {
-  const all = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("currency") ?? [];
-  return [...new Set([...first, ...all])];
+const OTHER_CURRENCY = "other";
+
+/** The pack's, your profile's and the chosen currency; every other one only once you ask for it (N-034). */
+function currencies(first: (string | null | undefined)[], all: boolean): string[] {
+  const rest = all ? ((Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("currency") ?? []) : [];
+  return [...new Set([...first.filter((c): c is string => !!c), ...rest])];
 }
 
 function BillingDetails({ initial: p, known, packCurrency, etag, onSaved }: { initial: Schemas["BillingProfile"] | null; known: Schemas["Profile"] | null; packCurrency: string; etag: string; onSaved: (etag: string) => void }) {
   const locale = useLocale();
   const [name, setName] = useState(p?.legal_name ?? known?.full_name ?? "");
   const [address, setAddress] = useState(p?.address ?? "");
+  const [allCurrencies, setAllCurrencies] = useState(false);
   const [taxNumber, setTaxNumber] = useState(p?.tax_number ?? "");
   const [taxRate, setTaxRate] = useState(p?.tax_rate ?? "0");
   const [currency, setCurrency] = useState(p?.currency ?? known?.currency ?? packCurrency);
@@ -479,10 +490,11 @@ function BillingDetails({ initial: p, known, packCurrency, etag, onSaved }: { in
       <div className="av-field">
         <label className="av-field__label" htmlFor="billing-currency">{w("invoice.billing_currency")}</label>
         {fields.currency && <p className="av-field__error" id="billing-currency-error">{fields.currency}</p>}
-        <select id="billing-currency" name="currency" className="av-input" aria-invalid={fields.currency ? true : undefined} aria-describedby={fields.currency ? "billing-currency-error" : undefined} value={currency} onChange={(e) => setCurrency(e.target.value)}>
-          {currencies([packCurrency, currency]).map((code) => (
+        <select id="billing-currency" name="currency" className="av-input" aria-invalid={fields.currency ? true : undefined} aria-describedby={fields.currency ? "billing-currency-error" : undefined} value={currency} onChange={(e) => (e.target.value === OTHER_CURRENCY ? setAllCurrencies(true) : setCurrency(e.target.value))}>
+          {currencies([packCurrency, known?.currency, currency], allCurrencies).map((code) => (
             <option key={code} value={code}>{currencyName(code, locale)}</option>
           ))}
+          {!allCurrencies && <option value={OTHER_CURRENCY}>{w("invoice.currency_other")}</option>}
         </select>
       </div>
       <details className="rp-fold rp-fold--inner" open={optionalRefused || undefined}>

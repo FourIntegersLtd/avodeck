@@ -3,6 +3,7 @@ CI fetches them with `scripts/fetch_models.py` into a cached folder and sets MOD
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import uuid
@@ -21,7 +22,7 @@ from app.core.ai.embed import (
 from app.core.ai.rerank import OnnxReranker, reranker_from_env
 from app.core.config import ConfigError
 from app.core.packs import default_library
-from tests.support.packs import LAUNCH
+from tests.support.packs import LAUNCH, REPO
 
 MODELS = Path(os.environ.get("MODELS_DIR", "/opt/models"))
 EMBEDDER_DIR = MODELS / "bge-small-en-v1.5-int8"
@@ -67,6 +68,16 @@ def test_the_cell_config_builds_the_reranker_only_when_asked(tmp_path: Path) -> 
     assert isinstance(reranker_from_env({"RERANKER": "onnx", "MODELS_DIR": str(tmp_path)}), OnnxReranker)
     with pytest.raises(ConfigError):
         reranker_from_env({"RERANKER": "somewhere-else"})
+
+
+def test_the_reranker_stays_off_until_the_cell_switches_it_on_even_with_its_files_present(tmp_path: Path) -> None:
+    """The deployed image always has the files; ADR 0029 measured recall@10 0.38 with it, 0.40 without."""
+    lock = json.loads((REPO / "api" / "models.lock.json").read_text())
+    assert RERANKER_DIR.name in json.dumps(lock), "the pinned folder this test speaks of"
+    (tmp_path / RERANKER_DIR.name).mkdir()
+    for off in ({}, {"RERANKER": ""}, {"RERANKER": "off"}):
+        assert reranker_from_env({**off, "MODELS_DIR": str(tmp_path)}) is None
+    assert isinstance(reranker_from_env({"RERANKER": "onnx", "MODELS_DIR": str(tmp_path)}), OnnxReranker)
 
 
 @needs_embedder

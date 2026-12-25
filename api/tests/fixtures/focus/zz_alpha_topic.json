@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "zz_alpha_topic",
+ "pack": {
+  "jurisdiction": "zz-test",
+  "case_type": "zz-case",
+  "specialty": "zz-specialty"
+ },
+ "issue_text": "The zz party says that from March to May 2031 the zz practitioner failed to respond to falling zzalpha measurements and did not refer for zzalpha care.",
+ "period": {
+  "start": "2031-03-01",
+  "end": "2031-05-31"
+ },
+ "entries": [
+  {"id": "zza-p01", "kind": "zz_reading", "source_type": "clinic_notes", "event_date": "2030-11-04", "text": "zzcount 3 zz_low (zz range 10 to 20). Filed.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["zzcount 3 zz_low"]},
+  {"id": "zza-p02", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2030-12-02", "text": "Supplied zz syrup, two spoons a day.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["zz syrup"]},
+  {"id": "zza-p03", "kind": "zz_booking", "source_type": "clinic_notes", "event_date": "2031-01-13", "text": "zzscan booked. zz not present.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["zzscan", "zz not present"]},
+  {"id": "zza-p04", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2030-09-09", "text": "zz session, 20 minutes. zz no alphaterm seen.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["zz no alphaterm"]},
+  {"id": "zza-p05", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2030-10-07", "text": "Talked about alfaterm again. zz length 15.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["alfaterm"]},
+  {"id": "zza-p06", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2031-02-03", "text": "ZA down x2. zz review.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["ZA"]},
+  {"id": "zza-p07", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2031-02-10", "text": "a|phat3rm n0ted ... zz s1gned", "ocr_confidence": 0.55, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["a|phat3rm"]},
+  {"id": "zza-p08", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2019-06-03", "text": "alphaterm first noticed, settled without care.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["alphaterm"]},
+  {"id": "zza-p09", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2031-01-20", "text": "zz chair repaired. zz tea served. zz alpha worse since the winter. zz lamp moved. zz mat cleaned.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["zz alpha worse since the winter"]},
+  {"id": "zza-p10", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2031-02-17", "text": "ZZZ101", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZZ101"]},
+  {"id": "zza-p11", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2030-12-16", "text": "Says the blim has gone flat and cannot murn at dusk.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["blim has gone flat", "cannot murn at dusk"]},
+  {"id": "zza-p12", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2030-08-05", "text": "zz parent had alphaterm. zz length 30.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["zz parent had alphaterm"]},
+  {"id": "zza-n001", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2031-04-27", "text": "zz alphabet cards used in the session.", "planted": false, "core": true, "lookalike": true},
+  {"id": "zza-n002", "kind": "zz_booking", "source_type": "clinic_notes", "event_date": "2025-01-24", "text": "alphaterm room is being painted, use the other door.", "planted": false, "core": false, "lookalike": true},
+  {"id": "zza-n003", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2028-11-04", "text": "Loss of zz umbrella reported.", "planted": false, "core": false, "lookalike": true},
+  {"id": "zza-n004", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2030-07-29", "text": "zz bravo steady, no change.", "planted": false, "core": false, "lookalike": true},
+  {"id": "zza-n005", "kind": "zz_reading", "source_type": "clinic_notes", "event_date": "2026-06-07", "text": "zz bravo 14 (zz range 10 to 20).", "planted": false, "core": false, "lookalike": true},
+  {"id": "zza-n006", "kind": "zz_booking", "source_type": "clinic_notes", "event_date": "2027-10-28", "text": "zz referral form for parking.", "planted": false, "core": false, "lookalike": true},
+  {"id": "zza-n007", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2025-07-29", "text": "zz session, 25 minutes, zz stretch practised.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n008", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2029-09-15", "text": "zz session, 40 minutes, zz song learned.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n009", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2029-12-19", "text": "zz session cut short, zz bell rang.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n010", "kind": "zz_reading", "source_type": "clinic_notes", "event_date": "2025-02-08", "text": "zz height 88, unchanged.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n011", "kind": "zz_reading", "source_type": "clinic_notes", "event_date": "2028-04-24", "text": "zz colour score 12.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n012", "kind": "zz_booking", "source_type": "clinic_notes", "event_date": "2031-01-11", "text": "zz slot moved to Tuesday.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n013", "kind": "zz_booking", "source_type": "clinic_notes", "event_date": "2031-03-22", "text": "zz slot cancelled by the zz clinic.", "planted": false, "core": true, "lookalike": false},
+  {"id": "zza-n014", "kind": "zz_booking", "source_type": "clinic_notes", "event_date": "2029-03-17", "text": "zz taxi arranged.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n015", "kind": "zz_message", "source_type": "letters", "event_date": "2026-07-18", "text": "zz message about new opening hours.", "planted": false, "core": true, "lookalike": false},
+  {"id": "zza-n016", "kind": "zz_message", "source_type": "letters", "event_date": "2028-08-02", "text": "zz message thanking the zz supervisor.", "planted": false, "core": true, "lookalike": false},
+  {"id": "zza-n017", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2031-02-25", "text": "zz garden walk, zz weather dry.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n018", "kind": "zz_session", "source_type": "clinic_notes", "event_date": "2025-12-24", "text": "zz puzzle finished.", "planted": false, "core": false, "lookalike": false},
+  {"id": "zza-n019", "kind": "zz_booking", "source_type": "clinic_notes", "event_date": "2031-05-11", "text": "zz key returned to the desk.", "planted": false, "core": true, "lookalike": false},
+  {"id": "zza-n020", "kind": "zz_reading", "source_type": "clinic_notes", "event_date": "2028-05-23", "text": "zz shoe size 5.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

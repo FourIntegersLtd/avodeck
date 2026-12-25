@@ -65,6 +65,7 @@ class CaseCard(BaseModel):
     on_hold: bool
     carry_on: CarryOn | None = None
     late: bool = False  # the report's date has gone and no report has been sent
+    created_at: datetime | None = None  # tells apart two cases with one name
 
 
 Provider = Callable[[AsyncConnection, list[CaseCard]], Awaitable[list[NeedsYouItem]]]

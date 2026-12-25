@@ -75,6 +75,10 @@ export function Close() {
     intro = party ? w("intro.settled_by", { party, date }) : w("intro.settled", { date });
   }
 
+  // Nothing served yet: a case can still end without a report, so closing stays (N-046).
+  const unsent = !summary.ever_served;
+  const unsentLine = w(status === "active" && can("case.settle") ? "unsent.open" : "unsent");
+
   return (
     <>
     <CaseHeader
@@ -82,6 +86,8 @@ export function Close() {
       caseId={caseId}
       steps={steps}
       current={stepFor(pack.data, "close")}
+      screen="close"
+      served={item.data.ever_served}
       title={<span className="av-case-bar__title">{item.data.label}</span>}
       subtitle={[caseLine, w(`status.${status}` as CloseKey)].filter(Boolean).join(" · ")}
       person={person}
@@ -121,8 +127,9 @@ export function Close() {
         )
       ) : (
         <>
+          {unsent && !summary.deletion_started && <Notice><p>{unsentLine}</p></Notice>}
           <div className="av-close-grid">
-          {can("case.export") && <Copies caseId={caseId} adminCopy={!can("case.settle")} />}
+          {can("case.export") && <Copies caseId={caseId} adminCopy={!can("case.settle")} unsent={unsent} />}
           {can("case.retention") && !summary.deletion_started && (
             <Keep
               caseId={caseId}
@@ -165,14 +172,15 @@ function Section({ title, step, icon, children }: { title: string; step?: number
 const EXPORT_WAIT_MS = 10 * 60_000; // after this the server is asked once; a job still going is called slow (the wait goes on), never failed
 type Making = { state: "idle" } | { state: "making"; job: string } | { state: "ready"; job: string } | { state: "done" } | { state: "failed" };
 
-function Copies({ caseId, adminCopy }: { caseId: string; adminCopy: boolean }) {
+function Copies({ caseId, adminCopy, unsent }: { caseId: string; adminCopy: boolean; unsent: boolean }) {
   const stepUp = useStepUp();
   const [making, setMaking] = useState<Making>({ state: "idle" });
   const [error, setError] = useState<string | null>(null);
   const kinds = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/export/files", { params: { path: { case_id: caseId } } })), [caseId], { cache: "close/Close#Copies:kinds" });
   // Ticks the user has changed; anything else follows the server's defaults.
   const [changed, setChanged] = useState<Record<string, boolean>>({});
-  const files = kinds.data?.files ?? [];
+  // With nothing served and no draft either, there is no report to offer.
+  const files = (kinds.data?.files ?? []).filter((f) => !(unsent && f.kind === "reports" && f.count === 0));
   const isOn = (f: { kind: string; selected: boolean }) => changed[f.kind] ?? f.selected;
   const chosen = files.filter(isOn).map((f) => f.kind);
 
@@ -382,7 +390,7 @@ function Proof(props: { caseLabel: string; party: string | null; summary: Summar
         <p>{w("proof.case", { case: props.caseLabel })}</p>
         <p>{w("proof.records")}</p>
         <p>{date && !summary.held ? w("proof.deleted_on", { date }) : w("proof.date_pending")}</p>
-        <p>{w("proof.kept")}</p>
+        <p>{w(summary.ever_served ? "proof.kept" : "proof.kept_unsent")}</p>
       </div>
       <p className="av-close-scheduled">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /></svg>

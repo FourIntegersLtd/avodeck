@@ -42,6 +42,22 @@
         "figure_page"
       ]
     },
+    "conflicts_wording": {
+      "description": "The report's conflicts section: its heading, the sentence when none is declared, and the line that introduces the declared ones.",
+      "type": "object",
+      "properties": {
+        "heading": {"type": "string", "minLength": 1},
+        "none": {"type": "string", "minLength": 1},
+        "declared": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false,
+      "required": ["heading", "none", "declared"]
+    },
+    "age_phrases": {
+      "description": "Regular expressions, matched in any case, for how a record states someone's age in years; the number is the named group `age`. A jurisdiction with none finds no ages.",
+      "type": "array",
+      "items": {"type": "string", "pattern": "\\(\\?P<age>"}
+    },
     "required_contents": {
       "type": "array",
       "items": {
@@ -61,6 +77,11 @@
           "text_key": {
             "type": "string",
             "minLength": 1
+          },
+          "section": {
+            "description": "The case type's report section (or appendix) that holds this part; a part with none is ticked by hand.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
           }
         },
         "additionalProperties": false,
@@ -74,6 +95,7 @@
   "required": [
     "rule_ref",
     "figure_wording",
+    "conflicts_wording",
     "required_contents"
   ]
 }

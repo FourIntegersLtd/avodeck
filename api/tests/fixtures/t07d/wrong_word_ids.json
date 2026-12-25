@@ -1,0 +1,22 @@
+{
+  "about": "Made by hand for the tests; no model produced it. Entries of two or more made-up words, reasons of the fixture pack.",
+  "answer": {
+    "entries": [
+      {
+        "entry": "e1",
+        "grade": "clear",
+        "reason": "zz_low_measure",
+        "word_ids": [
+          "w1",
+          "w999"
+        ]
+      },
+      {
+        "entry": "e2",
+        "grade": "none",
+        "reason": null,
+        "word_ids": []
+      }
+    ]
+  }
+}

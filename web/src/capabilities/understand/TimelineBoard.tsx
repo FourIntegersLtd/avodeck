@@ -32,7 +32,9 @@ export const entryLabel = (e: Event, word: (kind: string) => string = kindWord) 
 const DATE_MARKS: Record<string, WordKey> = { printed_century: "timeline.date_assumed_century", line_above: "timeline.date_from_line_above" };
 export const dateMark = (events: Event[]) => events.map((e) => (e.date_basis ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
 
-export const entryName = (e: Event, word: (kind: string) => string = kindWord) => (e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word));
+export const entryName = (e: Event, word: (kind: string) => string = kindWord) => {
+  return e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word);
+};
 
 /** Splits lane entries without a date for the axis out to the "not on a line yet" list. */
 export function splitForTrack(data: { lanes: Lane[]; unplaced: Event[] }) {
@@ -255,8 +257,9 @@ export function TimelineBoard({
   const laid = useMemo(() => byDay.map((g) => ({ ...g, layout: layoutFor(g.groups, level, rows, track, toX) })), [byDay, level, rows, track, toX]);
   // Entries on a series bar are on screen too, so they count as shown and in the total.
   const onBars = lanes.reduce((n, lane) => n + seriesFacts(lane).size, 0);
-  const total = all.reduce((n, g) => n + g.events.length, 0) + onBars;
-  const shown = laid.reduce((n, l) => n + l.layout.cards.reduce((s, c) => s + c.group.events.length, 0), 0) + onBars;
+  // So do those listed under the chart for want of a date, so the foot agrees with the heading (N-022).
+  const total = all.reduce((n, g) => n + g.events.length, 0) + onBars + unplaced.length;
+  const shown = laid.reduce((n, l) => n + l.layout.cards.reduce((s, c) => s + c.group.events.length, 0), 0) + onBars + unplaced.length;
   const marks = domain ? axisMarks(domain.start, domain.end, level, track) : [];
   const density = level === "years" && windowed && windowed.months.length > 0 ? windowed : null;
   const found = data.counts?.things_to_look ?? 0;
@@ -324,7 +327,7 @@ export function TimelineBoard({
               .map((e) => (
                 <li key={e.fact_id} className="av-story-unplaced__row">
                   <button type="button" className="av-story-unplaced__open" data-facts={e.fact_id} aria-label={entryName(e, word)} onClick={() => onOpen([e], e.fact_id)}>
-                    {e.summary || word(e.kind)}
+                    {e.summary || entryLabel(e, word)}
                   </button>
                   <PageRef page={e.page_no} />
                 </li>

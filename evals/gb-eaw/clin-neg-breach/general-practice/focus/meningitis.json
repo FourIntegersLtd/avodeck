@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "meningitis",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant, a child, alleges through her mother that on 14 and 15 February 2020 the Defendant failed to recognise meningitis, did not perform a glass test or record vital signs, and sent her home with a diagnosis of a virus.",
+ "period": {
+  "start": "2020-02-10",
+  "end": "2020-02-24"
+ },
+ "entries": [
+  {"id": "men-p01", "kind": "note", "source_type": "hospital", "event_date": "2020-03-17", "text": "Lab extract for school nurse file. CSF white cells 2140 (0 - 5), CSF glucose 0.6 mmol/L (2.8 - 4.4), protein 3.1 g/L.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["CSF white cells 2140", "CSF glucose 0.6 mmol/L", "protein 3.1 g/L"]},
+  {"id": "men-p02", "kind": "prescription", "source_type": "hospital", "event_date": "2020-02-26", "text": "Paediatric chart: ceftriaxone 80 mg/kg IV daily, day 11 of 14. Dexamethasone complete.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["ceftriaxone 80 mg/kg", "Dexamethasone"]},
+  {"id": "men-p03", "kind": "appointment_booking", "source_type": "primary_care_record", "event_date": "2019-10-08", "text": "Meningococcal booster with nurse. Not brought. Reminder text sent.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Meningococcal booster", "Not brought"]},
+  {"id": "men-p04", "kind": "phone_consultation", "source_type": "out_of_hours", "event_date": "2020-01-07", "text": "Mum calling, hot and snuffly. No rash, no neck stiffness, light not bothering her. Fluids.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No rash", "no neck stiffness", "light not bothering her"]},
+  {"id": "men-p05", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2020-03-24", "text": "School asks about menigitis contacts, wants letter re antibotics for class.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["menigitis", "antibotics"]},
+  {"id": "men-p06", "kind": "note", "source_type": "hospital", "event_date": "2020-03-03", "text": "MenB confirmed on PCR, LP day 1. SNHL on audiology.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["MenB", "PCR", "LP", "SNHL"]},
+  {"id": "men-p07", "kind": "home_visit", "source_type": "out_of_hours", "event_date": "2020-01-28", "text": "ch1ld f|0ppy, neck st1ff ?, purp|e sp0ts legs d0 n0t fode. T 39.?", "ocr_confidence": 0.61, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["neck st1ff ?", "purp|e sp0ts legs"]},
+  {"id": "men-p08", "kind": "note", "source_type": "hospital", "event_date": "2014-07-15", "text": "Neonatal unit. Day 9. Lumbar puncture done, cloudy. Two weeks of antibiotics.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Lumbar puncture done, cloudy"]},
+  {"id": "men-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2020-01-21", "text": "Nits again. Worm tablets for family. Verruca. Screams when the curtains are opened and holds her head back. Free school meals form.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Screams when the curtains are opened and holds her head back"]},
+  {"id": "men-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2020-04-07", "text": "ZZM101 added from hospital letter.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZM101"]},
+  {"id": "men-p11", "kind": "phone_consultation", "source_type": "out_of_hours", "event_date": "2020-01-14", "text": "Cry like a cat, arches her back when picked up, bruises coming up as we speak. Will not take bottle.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Cry like a cat", "arches her back when picked up", "bruises coming up as we speak"]},
+  {"id": "men-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-06-04", "text": "Pre school check. Older brother lost fingers after meningitis as a baby.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Older brother lost fingers after meningitis"]},
+  {"id": "men-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-09-04", "text": "Knee cartilage, meniscus repaired, football again soon.", "planted": false, "core": false, "lookalike": true},
+  {"id": "men-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-01-08", "text": "Mother mentions her own stiff neck from sofa. Child well, here for eczema.", "planted": false, "core": false, "lookalike": true},
+  {"id": "men-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-06-26", "text": "Glass in foot, removed.", "planted": false, "core": false, "lookalike": true},
+  {"id": "men-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-10-04", "text": "Rash where new watch strap sits.", "planted": false, "core": false, "lookalike": true},
+  {"id": "men-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2020-02-10", "text": "Light fitting fell on hand, bruise.", "planted": false, "core": true, "lookalike": true},
+  {"id": "men-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-08-06", "text": "Head lice, combing.", "planted": false, "core": false, "lookalike": true},
+  {"id": "men-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-04-02", "text": "Viral wart on knee.", "planted": false, "core": false, "lookalike": true},
+  {"id": "men-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-02-02", "text": "High chair recall notice, wants to know if safe.", "planted": false, "core": false, "lookalike": true},
+  {"id": "men-n009", "kind": "note", "source_type": "primary_care_record", "event_date": "2020-02-16", "text": "Hepatitis A vaccine, left arm. Batch noted.", "planted": false, "core": true, "lookalike": false},
+  {"id": "men-n010", "kind": "note", "source_type": "primary_care_record", "event_date": "2015-08-09", "text": "Typhoid vaccine given for travel.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n011", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-05-14", "text": "Tetanus, diphtheria and polio booster given.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n012", "kind": "note", "source_type": "primary_care_record", "event_date": "2015-02-07", "text": "Shingles vaccine given right arm.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n013", "kind": "note", "source_type": "primary_care_record", "event_date": "2017-01-19", "text": "Height and weight taken for private medical.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n014", "kind": "note", "source_type": "primary_care_record", "event_date": "2014-04-24", "text": "Suture removal from eyebrow, healed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n015", "kind": "note", "source_type": "primary_care_record", "event_date": "2018-03-18", "text": "Dressing change to graze on shin. Clean and dry.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n016", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-05-22", "text": "Audiometry within normal limits both ears.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n017", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-06-09", "text": "Plaster removed from finger, moving well.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n018", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-11-27", "text": "Holiday vaccine schedule printed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n019", "kind": "note", "source_type": "primary_care_record", "event_date": "2019-11-07", "text": "Hearing aid tubing replaced.", "planted": false, "core": false, "lookalike": false},
+  {"id": "men-n020", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-10-23", "text": "Eye test chart, 6/6 both eyes with glasses.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

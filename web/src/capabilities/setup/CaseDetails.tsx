@@ -2,10 +2,11 @@
 // from the letter and saved only when the expert saves. Labels and choices come from the case's packs; the server
 // decides everything. The letter upload and the look-up for an earlier case are their own actions.
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
-import { formatDay } from "../../foundation/i18n/dates";
+import { formatDay, todayIso } from "../../foundation/i18n/dates";
 import { caseProgressChanged } from "../../foundation/lib/caseProgress";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage, fieldErrors } from "../../foundation/lib/errors";
 import { useSession } from "../../foundation/lib/session";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -25,8 +26,10 @@ import {
   TextField,
   useBusy,
 } from "../../foundation/ui";
-import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, withEtag, type Option } from "./shared";
-import { SubjectIdentity, type Identity } from "./SubjectIdentity";
+import { editChanges, InstructingPeople, type PersonEdit } from "./InstructingPeople";
+import { addLetter, Choice, FileButton, LinkAction, packWord, partyWords, Section, Select, uploadFile, useRefused, withEtag, type Option } from "./shared";
+import { splitDate } from "./born";
+import { dateExample, SubjectIdentity, type Identity } from "./SubjectIdentity";
 import { sw } from "./words";
 
 const trackLabel = (key: string) => t(`setup.court_track.${key}`, {}, humanise(key));
@@ -46,6 +49,7 @@ type Form = {
   court_track: string | null;
   instructing_party_type: string | null;
   subject_status: string | null;
+  court_number: string;
 };
 
 const formOf = (c: Schemas["Case"]): Form => ({
@@ -55,6 +59,7 @@ const formOf = (c: Schemas["Case"]): Form => ({
   court_track: c.court_track,
   instructing_party_type: c.instructing_party_type,
   subject_status: c.subject_status ?? null,
+  court_number: c.court_number ?? "",
 });
 
 const bodyOf = (f: Form): Schemas["CaseUpdate"] => ({
@@ -62,10 +67,8 @@ const bodyOf = (f: Form): Schemas["CaseUpdate"] => ({
   label: f.label.trim(),
   due_date: f.due_date || null,
   court_track: trackSent(f.court_track),
+  court_number: f.court_number.trim() || null,
 });
-
-/** Today in this browser, as the date box writes it. */
-const today = () => new Date().toLocaleDateString("en-CA");
 
 export function CaseDetails() {
   const { caseId = "" } = useParams();
@@ -102,6 +105,8 @@ interface Props {
 
 const NOBODY = { name: "", firm: "", email: "" };
 
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 function DetailsView({ caseId, item, pack, place }: Props) {
   const path = { params: { path: { case_id: caseId } } };
   const locale = useSession().me?.person.locale ?? pack.locale;
@@ -115,13 +120,34 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   const [person, setPerson] = useState(NOBODY);
   const [typeKey, setTypeKey] = useState(types[0]?.key ?? "");
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<PersonEdit | null>(null);
+  const confirm = useConfirm();
   const [others, setOthers] = useState([""]);
   const [identity, setIdentity] = useState<Identity>({ name: "", other_names: "", born: "" });
   const [identitySaved, setIdentitySaved] = useState<{ dob: boolean; fresh: boolean } | null>(null);
   const [oral, setOral] = useState({ text: "", on: "" });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [stale, setStale] = useState<{ data: Schemas["Case"]; etag: string } | null>(null);
+  const {
+    errors,
+    refuse: setErrors,
+    area,
+    fixed,
+  } = useRefused({
+    "case.label": form.label,
+    "case.due_date": form.due_date,
+    "instructing.name": person.name,
+    "instructing.firm": person.firm,
+    "instructing.email": person.email,
+    "edit.name": editing?.name ?? "",
+    "edit.firm": editing?.firm ?? "",
+    "edit.email": editing?.email ?? "",
+    "party.name": others[0] ?? "",
+    "identity.name": identity.name,
+    "identity.date_of_birth": identity.born,
+    "oral.text": oral.text,
+    "oral.received_on": oral.on,
+  });
   const sent = useRef({ identity: "", oral: "", decided: new Set<string>() });
   const touched = useRef(new Set<string>());
 
@@ -131,10 +157,15 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     () => unwrap(api.GET("/v1/cases/{case_id}/prefill", { params: { ...path.params, query: { open: true } } })),
     [caseId],
   );
+  const subject = useResource(
+    () => unwrap(api.GET("/v1/cases/{case_id}/subject", path)),
+    ["subject", caseId],
+  );
   const reading = prefill.data?.reading ?? false;
   useOnCaseChange(reading ? caseId : null, prefill.reload);
   const suggestions = prefill.data?.suggestions ?? [];
   const suggested = (field: string) => suggestions.find((s) => s.field === field)?.value;
+  const allSuggested = (field: string) => suggestions.filter((s) => s.field === field).map((s) => s.value);
   const current = instructing.data?.current ?? [];
   const showPerson = adding || (Boolean(instructing.data) && current.length === 0);
   const otherSide = (parties.data ?? []).filter((p) => p.role_key === "other_side");
@@ -154,9 +185,18 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     if (name && free("name")) setPerson((p) => (p.name ? p : { ...p, name }));
     const type = suggested("instructing_party_type");
     if (type && free("type")) setTypeKey(type);
+    const firm = suggested("instructing_party_firm");
+    if (firm && free("firm")) setPerson((p) => (p.firm ? p : { ...p, firm }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers; `suggested` reads that answer
   }, [prefill.data]);
 
+  // The other side is filled once it is known who is already recorded.
+  useEffect(() => {
+    if (!parties.data || touched.current.has("others")) return;
+    const names = allSuggested("other_side_name").filter((n) => !otherSide.some((p) => same(p.name, n)));
+    if (names.length) setOthers((o) => (o.some((v) => v.trim()) ? o : names));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the server answers
+  }, [prefill.data, parties.data]);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     touched.current.add(key);
     setForm((f) => ({ ...f, [key]: value }));
@@ -173,7 +213,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
     return s === value ? sw("details.from_letter") : sw("details.letter_says", { value: shown(s) });
   };
   const dueHint = [
-    form.due_date && form.due_date < today() ? sw("details.date_passed") : undefined,
+    form.due_date && form.due_date < todayIso() ? sw("details.date_passed") : undefined,
     fromLetter("due_date", form.due_date, (v) => formatDay(v, locale)),
   ]
     .filter(Boolean)
@@ -184,28 +224,28 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   const gaps = () => {
     const found: Record<string, string> = {};
     if (!form.label.trim()) found["case.label"] = sw("new_case.need_name");
-    if (showPerson && (person.name.trim() || person.firm.trim() || person.email.trim())) {
+    // A firm only the letter put there does not ask for a name: it stays a suggestion until there is one.
+    const typedPerson = ["name", "firm", "email"].some((key) => touched.current.has(key));
+    if (showPerson && (person.name.trim() || (typedPerson && (person.firm.trim() || person.email.trim())))) {
       if (!person.name.trim()) found["instructing.name"] = sw("details.need_their_name");
       if (!person.firm.trim()) found["instructing.firm"] = sw("details.need_firm");
     }
-    if ((identity.other_names.trim() || identity.born.trim()) && !identity.name.trim())
+    if (editing && !editing.name.trim()) found["edit.name"] = sw("details.need_their_name");
+    if (editing && !editing.firm.trim()) found["edit.firm"] = sw("details.need_firm");
+    const typedBorn = identity.born.trim() !== "";
+    if ((identity.other_names.trim() || typedBorn) && !identity.name.trim())
       found["identity.name"] = sw("details.need_their_name");
+    if (typedBorn && splitDate(identity.born.trim(), pack.date_order).year.length !== 4)
+      found["identity.date_of_birth"] = sw("details.bad_born", { date: dateExample(pack.date_order) });
     if (oral.text.trim() && !oral.on) found["oral.received_on"] = sw("details.need_date");
     if (oral.on && !oral.text.trim()) found["oral.text"] = sw("details.need_told");
     return found;
   };
 
-  /** Records what the expert did with each suggestion, now that the value is saved. */
-  const decide = async () => {
-    const kept: Record<string, string> = {
-      due_date: form.due_date,
-      party_role: form.party_role ?? "",
-      court_track: form.court_track ?? "",
-      instructing_party_name: showPerson ? person.name.trim() : "",
-      instructing_party_type: showPerson && person.name.trim() ? typeKey : "",
-    };
+  /** Records what the expert did with each suggestion whose value has just been saved, and no other. */
+  const decide = async (saved: (field: string, value: string) => string) => {
     for (const s of suggestions) {
-      const value = kept[s.field];
+      const value = saved(s.field, s.value);
       if (!value || sent.current.decided.has(s.id)) continue;
       await unwrap(
         api.PATCH("/v1/cases/{case_id}/prefill/{suggestion_id}", {
@@ -216,6 +256,10 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       sent.current.decided.add(s.id);
     }
   };
+  const decideFields = (values: Partial<Record<string, string>>) => decide((field) => values[field] ?? "");
+  // Each name on the other side is its own suggestion.
+  const decideOtherSide = (on: string[], orElse: string) =>
+    decide((field, value) => (field !== "other_side_name" ? "" : on.some((n) => same(n, value)) ? value : orElse));
 
   const send = async (etag: string) => {
     setMessage(null);
@@ -235,7 +279,22 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         setSaved(next);
       }
       setStale(null);
-      await decide();
+      await decideFields({ due_date: form.due_date, party_role: form.party_role ?? "", court_track: form.court_track ?? "" });
+      part = "edit";
+      if (editing) {
+        const changes = editChanges(editing);
+        if (Object.keys(changes).length) {
+          await unwrap(
+            api.PATCH("/v1/cases/{case_id}/instructing-parties/{ip_id}", {
+              params: { path: { case_id: caseId, ip_id: editing.before.id } },
+              body: changes,
+              headers: ifMatch(`"${editing.before.version}"`),
+            }),
+          );
+          instructing.reload();
+        }
+        setEditing(null);
+      }
       part = "instructing";
       if (showPerson && person.name.trim()) {
         const email = person.email.trim();
@@ -245,6 +304,11 @@ function DetailsView({ caseId, item, pack, place }: Props) {
             body: { type_key: typeKey, name: person.name.trim(), firm: person.firm.trim(), ...(email ? { email } : {}) },
           }),
         );
+        await decideFields({
+          instructing_party_name: person.name.trim(),
+          instructing_party_type: typeKey,
+          instructing_party_firm: person.firm.trim(),
+        });
         setPerson(NOBODY);
         setAdding(false);
         instructing.reload();
@@ -253,8 +317,11 @@ function DetailsView({ caseId, item, pack, place }: Props) {
       const names = others.map((n) => n.trim()).filter(Boolean);
       for (const name of names) {
         await unwrap(api.POST("/v1/cases/{case_id}/parties", { ...path, body: { role_key: "other_side", name } }));
+        await decideOtherSide([name], "");
         setOthers((o) => o.filter((x) => x.trim() !== name));
       }
+      // A name already on the other side is accepted; one the expert took out is dismissed.
+      await decideOtherSide([...names, ...otherSide.map((p) => p.name)], touched.current.has("others") ? "removed" : "");
       if (names.length) {
         setOthers([""]);
         parties.reload();
@@ -274,6 +341,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         );
         sent.current.identity = who;
         setIdentitySaved({ dob: identity.born.trim() !== "", fresh: true });
+        prefill.reload(); // the name may have just started the reading of a letter
       }
       part = "oral";
       const told = JSON.stringify(oral);
@@ -295,17 +363,54 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           /* fall through to the plain message */
         }
       }
+      if (part === "edit" && editing && err instanceof ApiError && err.code === "stale") {
+        // Keep the typing; the next save is made against what is saved now.
+        const list = await unwrap(api.GET("/v1/cases/{case_id}/instructing-parties", path)).catch(() => null);
+        const now = list?.current.find((p) => p.id === editing.before.id);
+        instructing.reload();
+        if (now) {
+          setEditing({ ...editing, before: now });
+          const line = [now.name, now.firm, now.email ?? sw("details.no_email")].join(", ");
+          setMessage({ tone: "error", text: sw("details.person_changed", { saved: line }) });
+          return;
+        }
+        setEditing(null);
+      }
       const invalid: Record<string, string> = {
         case: "setup.case.invalid",
+        decision: "setup.case.invalid",
+        edit: "setup.instructed.invalid",
         instructing: "setup.instructed.invalid",
         party: "setup.case.invalid",
         identity: "setup.subject_identity.invalid",
         oral: "setup.oral.invalid",
       };
-      const refused = fieldErrors(err, {}, { invalid: invalid[part]! });
-      setErrors(Object.fromEntries(Object.entries(refused.fields).map(([k, v]) => [`${part}.${k}`, v])));
+      const refused = fieldErrors(err, { email: "setup.details.bad_email" }, { invalid: invalid[part]! });
+      const lines = Object.entries(refused.fields).map(([k, v]) => [`${part}.${k}`, k === "date_of_birth" ? sw("details.bad_born", { date: dateExample(pack.date_order) }) : v]);
+      setErrors(Object.fromEntries(lines));
       setMessage({ tone: "error", text: refused.summary ?? errorMessage(err) });
     }
+  };
+  const remove = async (p: Schemas["InstructingParty"]) => {
+    const yes = await confirm({
+      title: sw("remove.title", { name: p.name }),
+      message: sw("details.remove_person"),
+      confirmLabel: sw("remove.yes"),
+      danger: true,
+    });
+    if (!yes) return;
+    setMessage(null);
+    try {
+      await unwrap(
+        api.DELETE("/v1/cases/{case_id}/instructing-parties/{ip_id}", {
+          params: { path: { case_id: caseId, ip_id: p.id } },
+        }),
+      );
+      caseProgressChanged(caseId);
+    } catch (err) {
+      setMessage({ tone: "error", text: errorMessage(err) });
+    }
+    instructing.reload();
   };
   const sending = useBusy();
   const save = (e: FormEvent) => {
@@ -319,9 +424,18 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         <h1>{t("setup.details.title")}</h1>
         <p className="av-muted av-setup-lead">{t("setup.details.intro")}</p>
       </div>
-      <Letter caseId={caseId} />
+      <Letter caseId={caseId} named={identitySaved !== null || subject.data?.identity_recorded !== false} />
       <SamePerson caseId={caseId} jurisdiction={saved.data.jurisdiction} identifierName={typeof vocabulary.subject_identifier === "string" ? vocabulary.subject_identifier : undefined} />
-      <form className="av-stack" noValidate onSubmit={save}>
+      <div ref={area}>
+      <form
+        className="av-stack"
+        noValidate
+        onSubmit={save}
+        onKeyDown={(e) => {
+          // One Enter must not save fifteen boxes at once (A-08); the buttons still work from the keyboard.
+          if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
+        }}
+      >
         <Section id="setup-read" title={sw("details.read_title")} intro={sw("details.read_intro")}>
           {reading && (
             <Notice>
@@ -335,6 +449,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
             <TextField
               label={t("setup.case.label")}
               name="label"
+              maxLength={200}
               {...bad("case.label")}
               value={form.label}
               onChange={(e) => set("label", e.target.value)}
@@ -358,6 +473,15 @@ function DetailsView({ caseId, item, pack, place }: Props) {
                 options={trackOptions(place.court_tracks)}
               />
             )}
+            {typeof vocabulary.court_number === "string" && (
+              <TextField
+                label={sw("details.optional", { label: vocabulary.court_number })}
+                name="court_number"
+                maxLength={100}
+                value={form.court_number}
+                onChange={(e) => set("court_number", e.target.value)}
+              />
+            )}
             <TextField
               label={t("setup.case.due")}
               name="due_date"
@@ -371,13 +495,14 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         </Section>
         <Section id="setup-instructed" title={t("setup.instructed.title")}>
           {current.length > 0 && (
-            <ul className="av-rows av-setup-plain">
-              {current.map((p) => (
-                <li key={p.id} className="av-row-item">
-                  <span>{t("setup.party_line", { name: p.name, firm: p.firm })}</span>
-                </li>
-              ))}
-            </ul>
+            <InstructingPeople
+              people={current}
+              types={types}
+              editing={editing}
+              errors={errors}
+              onEdit={setEditing}
+              onRemove={(p) => void remove(p)}
+            />
           )}
           {instructing.data?.joint && (
             <Notice>
@@ -398,7 +523,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
                 />
               )}
               <TextField
-                label={t("setup.instructed.name")}
+                label={sw("instructed.name")}
                 name="instructing_name"
                 {...hint(fromLetter("instructing_party_name", person.name, (v) => v))}
                 {...bad("instructing.name")}
@@ -408,6 +533,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
               <TextField
                 label={t("setup.instructed.firm")}
                 name="instructing_firm"
+                {...hint(fromLetter("instructing_party_firm", person.firm, (v) => v))}
                 {...bad("instructing.firm")}
                 value={person.firm}
                 onChange={typePerson("firm")}
@@ -448,11 +574,20 @@ function DetailsView({ caseId, item, pack, place }: Props) {
                     ? String(vocabulary.other_side_prompt ?? "")
                     : t("setup.new_case.row_n", { label: String(vocabulary.other_side_prompt ?? ""), n: i + 1 })
                 }
-                {...hint(i === 0 && vocabulary.other_side_example ? String(vocabulary.other_side_example) : undefined)}
+                {...hint(
+                  allSuggested("other_side_name").includes(name)
+                    ? sw("details.from_letter")
+                    : i === 0 && vocabulary.other_side_example
+                      ? String(vocabulary.other_side_example)
+                      : undefined,
+                )}
                 {...(i === 0 ? bad("party.name") : {})}
                 name={`against_${i}`}
                 value={name}
-                onChange={(e) => setOthers(others.map((v, j) => (j === i ? e.target.value : v)))}
+                onChange={(e) => {
+                  touched.current.add("others");
+                  setOthers(others.map((v, j) => (j === i ? e.target.value : v)));
+                }}
               />
             ))}
             <div>
@@ -463,10 +598,11 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           </div>
         </Section>
         <SubjectIdentity
-          caseId={caseId}
-          locale={locale}
+          subject={subject.data}
+          dateOrder={pack.date_order}
           value={identity}
           onChange={(v) => {
+            touched.current.add("identity");
             setIdentity(v);
             setIdentitySaved((s) => (s ? { ...s, fresh: false } : s));
           }}
@@ -475,7 +611,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
         >
           {statuses.length > 0 && (
             <Choice
-              legend={t("setup.new_case.subject_is")}
+              legend={sw("identity.subject_is")}
               {...hint(vocabulary.subject_status_hint ? String(vocabulary.subject_status_hint) : undefined)}
               name="subject_status"
               segmented
@@ -504,7 +640,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
             onChange={(e) => setOral((o) => ({ ...o, on: e.target.value }))}
           />
         </Section>
-        {message && (
+        {message && !(message.tone === "error" && fixed) && (
           <Notice tone={message.tone}>
             <p>{message.text}</p>
           </Notice>
@@ -518,6 +654,7 @@ function DetailsView({ caseId, item, pack, place }: Props) {
           </LinkButton>
         </div>
       </form>
+      </div>
       {stale && (
         <StaleChoice
           draft={form}
@@ -536,7 +673,12 @@ function DetailsView({ caseId, item, pack, place }: Props) {
   );
 }
 
-function Letter({ caseId }: { caseId: string }) {
+function Letter({ caseId, named }: { caseId: string; named: boolean }) {
+  // "Got a further letter?" on the questions screen lands here, not at the top of the page.
+  const at = (useLocation().state as { at?: string } | null)?.at;
+  useEffect(() => {
+    if (at === "setup-letter") document.getElementById("setup-letter")?.scrollIntoView?.();
+  }, [at]);
   const path = { params: { path: { case_id: caseId } } };
   const found = useResource(
     () => unwrap(api.GET("/v1/cases/{case_id}/instructions", { params: { ...path.params, query: { letters_only: true } } })),
@@ -594,9 +736,9 @@ function Letter({ caseId }: { caseId: string }) {
         onChange={(e) => void add(e)}
       />
       <UploadStatus upload={upload} />
-      {reading && (
+      {(reading || (!named && letters.length > 0)) && (
         <Notice>
-          <p>{t("setup.letter.reading")}</p>
+          <p>{named ? t("setup.letter.reading") : sw("questions.warning.needs_name")}</p>
         </Notice>
       )}
       {error && (
@@ -622,8 +764,7 @@ function SamePerson({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const checking = useBusy();
-  const check = async (e: FormEvent) => {
-    e.preventDefault();
+  const check = async () => {
     setError(null);
     try {
       const value = identifier.trim();
@@ -643,20 +784,38 @@ function SamePerson({
       setError(errorMessage(err, { invalid: "setup.same_person.invalid" }));
     }
   };
+  const box = useRef<HTMLFormElement>(null);
+  const [empty, setEmpty] = useState(false);
   return (
     <Section
       id="setup-same-person"
       title={t("setup.same_person.title")}
       intro={t("setup.same_person.intro")}
     >
-      <form className="av-stack" onSubmit={(e) => void checking.run(() => check(e))}>
+      <form
+        ref={box}
+        className="av-stack"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!identifier.trim()) {
+            setEmpty(true);
+            box.current?.querySelector("input")?.focus();
+            return;
+          }
+          void checking.run(check);
+        }}
+      >
         <TextField
           label={identifierName ? t("setup.same_person.identifier_named", { identifier: identifierName }) : t("setup.same_person.identifier")}
           name="identifier"
           autoComplete="off"
-          required
+          {...(empty ? { error: sw("same_person.need_identifier") } : {})}
           value={identifier}
-          onChange={(e) => setIdentifier(e.target.value)}
+          onChange={(e) => {
+            setEmpty(false);
+            setIdentifier(e.target.value);
+          }}
         />
         <div>
           <Button type="submit" variant="secondary" busy={checking.busy}>

@@ -1,10 +1,10 @@
 // S04 "Who is this about?": the person's own name, other names and date of birth. They go to the server to be
 // sealed so the reading tools can hide them (rule 7); the server never shows them back, only whether they are
 // saved. The boxes belong to the case details form, so what was typed stays on screen after its one save.
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+import { joinDate, partsOf, splitDate, writtenDate } from "./born";
 import { t } from "../../foundation/i18n";
-import { useResource } from "../../foundation/lib/useResource";
-import { api, unwrap } from "../../foundation/platform-client";
+import type { Schemas } from "../../foundation/platform-client";
 import { Notice, TextField } from "../../foundation/ui";
 import { Section } from "./shared";
 import { sw } from "./words";
@@ -15,21 +15,50 @@ export interface Identity {
   born: string;
 }
 
-/** A date of birth written the way this reader writes dates, as the example beside the box. */
-const example = (locale: string) =>
-  new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(1961, 2, 4));
+/** A date of birth written the way the pack writes dates, as the example beside the boxes. */
+export const dateExample = (order: string) => writtenDate("1961-03-04", order);
+
+function BornBoxes({ order, value, hint, error, onChange }: { order: string; value: string; hint: string; error: string | undefined; onChange: (value: string) => void }) {
+  const id = useId();
+  const parts = splitDate(value, order);
+  return (
+    <fieldset className="av-setup-choice" aria-describedby={`${id}-hint`}>
+      <legend className="av-field__label">{t("setup.subject_identity.date_of_birth")}</legend>
+      <p id={`${id}-hint`} className="av-muted">
+        {hint}
+      </p>
+      <div className="av-row av-setup-born">
+        {partsOf(order).map((part, i) => (
+          <TextField
+            key={part}
+            label={sw(`born.${part}`)}
+            name={`subject_born_${part}`}
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={part === "year" ? 4 : 2}
+            {...(i === 0 && error ? { error } : {})}
+            value={parts[part]}
+            onChange={(e) => onChange(joinDate({ ...parts, [part]: e.target.value.replace(/\D/g, "") }, order))}
+          />
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 export function SubjectIdentity({
-  caseId,
-  locale,
+  subject,
+  dateOrder,
   value,
   onChange,
   saved,
   errors,
   children,
 }: {
-  caseId: string;
-  locale: string;
+  /** Whether a name and date of birth are already held; undefined until the server answers. */
+  subject: Schemas["Subject"] | undefined;
+  /** The pack's date order, e.g. "DMY". */
+  dateOrder: string;
   value: Identity;
   onChange: (value: Identity) => void;
   /** What this screen's last save recorded; `fresh` until the next edit. */
@@ -37,16 +66,12 @@ export function SubjectIdentity({
   errors: { name: string | undefined; born: string | undefined };
   children?: ReactNode;
 }) {
-  const subject = useResource(
-    () => unwrap(api.GET("/v1/cases/{case_id}/subject", { params: { path: { case_id: caseId } } })),
-    ["subject", caseId],
-  );
-  const recorded = saved !== null || subject.data?.identity_recorded === true;
-  const dobRecorded = saved ? saved.dob : subject.data?.date_of_birth_recorded === true;
+  const recorded = saved !== null || subject?.identity_recorded === true;
+  const dobRecorded = saved ? saved.dob : subject?.date_of_birth_recorded === true;
   const edit = (key: keyof Identity) => (e: { target: { value: string } }) => onChange({ ...value, [key]: e.target.value });
   return (
     <>
-      {subject.data && (!recorded || !dobRecorded) && (
+      {subject && (!recorded || !dobRecorded) && (
         <Notice tone="warning">
           <p>{t(recorded ? "setup.subject_identity.banner_dob" : "setup.subject_identity.banner")}</p>
         </Notice>
@@ -55,7 +80,7 @@ export function SubjectIdentity({
         {recorded && <p>{t(dobRecorded ? "setup.subject_identity.saved" : "setup.subject_identity.saved_name_only")}</p>}
         <div className="av-stack">
           <TextField
-            label={t("setup.subject_identity.name")}
+            label={sw("identity.name")}
             name="subject_name"
             autoComplete="off"
             {...(errors.name ? { error: errors.name } : {})}
@@ -70,14 +95,12 @@ export function SubjectIdentity({
             value={value.other_names}
             onChange={edit("other_names")}
           />
-          <TextField
-            label={t("setup.subject_identity.date_of_birth")}
-            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: example(locale) })}`}
-            name="subject_date_of_birth"
-            autoComplete="off"
-            {...(errors.born ? { error: errors.born } : {})}
+          <BornBoxes
+            order={dateOrder}
             value={value.born}
-            onChange={edit("born")}
+            hint={`${t("setup.subject_identity.date_of_birth_hint")} ${sw("details.date_example", { date: dateExample(dateOrder) })}`}
+            error={errors.born}
+            onChange={(born) => onChange({ ...value, born })}
           />
           {children}
           {saved?.fresh && (

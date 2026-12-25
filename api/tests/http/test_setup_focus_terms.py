@@ -1,9 +1,9 @@
 """Screen 06b: the words that find an issue in the records (decision 0039, flags `focus_filter`, `focus_ai_terms`).
 
-The pack's topics whose triggers appear in an issue offer their words, ticked to start with (rule 11: the words are
-read from the pack file). The expert adds words of their own and ticks or unticks any word. For an issue the pack
+The pack's topics whose triggers appear in an issue offer their words, unticked to start with (rule 11: the words
+are read from the pack file). The expert adds words of their own and ticks or unticks any word. For an issue the pack
 does not cover, T-06c suggests a few search words from the issue's wording alone after identifiers are taken out
-(rule 7); they start unticked, are cleaned by code, and a model that cannot answer leaves the expert with the pack's
+(rule 7); they start unticked too, are cleaned by code, and a model that cannot answer leaves the expert with the pack's
 words and their own (failure mode F133). A word is a search word, never a fact. Only the named expert changes words.
 """
 
@@ -86,14 +86,14 @@ def words(issue: dict[str, Any]) -> list[tuple[str, str, bool]]:
 # --- words from the pack ---------------------------------------------------------------------------------------
 
 
-async def test_an_issue_the_pack_covers_offers_the_pack_words_ticked(
+async def test_an_issue_the_pack_covers_offers_the_pack_words_unticked(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None
 ) -> None:
     client = await client_for(world["expert"])
     issue = (await client.post(url(world, "focus/issues"), json={"text": WORDING})).json()
-    assert words(issue)[: len(TOPIC_WORDS)] == [(w, "pack", True) for w in TOPIC_WORDS]
+    assert words(issue)[: len(TOPIC_WORDS)] == [(w, "pack", False) for w in TOPIC_WORDS]
     assert {t["topic_key"] for t in issue["terms"] if t["origin"] == "pack"} >= {TOPIC["key"]}
-    assert all(t["status"] == "suggested" for t in issue["terms"])  # not accepted until the expert confirms
+    assert all(t["status"] == "suggested" for t in issue["terms"])  # not accepted until the expert ticks it
     assert issue["topic_covered"] is True
     uncovered = (await client.post(url(world, "focus/issues"), json={"text": UNCOVERED})).json()
     assert uncovered["terms"] == [] and uncovered["topic_covered"] is False

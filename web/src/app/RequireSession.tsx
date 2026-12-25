@@ -1,7 +1,6 @@
 import { Suspense, useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { LegalGate, type LegalStatusResponse } from "../capabilities/account/legal/LegalGate";
-import { t } from "../foundation/i18n";
 import { JobWatchProvider } from "../foundation/lib/jobWatch";
 import { MessagesProvider } from "../foundation/lib/messages";
 import { ToastProvider } from "../foundation/lib/toasts";
@@ -11,6 +10,7 @@ import { SessionContext } from "../foundation/lib/session";
 import { useResource } from "../foundation/lib/useResource";
 import { api, onPasswordChangeRequired, unwrap } from "../foundation/platform-client";
 import { AppShell, LoadError, Loading } from "../foundation/ui";
+import { LoadingPage } from "./LoadingPage";
 import { ChoosePassword } from "./auth/ChoosePassword";
 
 /** Expert-only places; support staff go to the console instead. A case they were granted stays open. */
@@ -63,12 +63,7 @@ export function RequireSession() {
     );
   }
   if (!session.data?.me) {
-    return (
-      <main className="av-page">
-        <h1 className="av-visually-hidden">{t("app.name")}</h1>
-        <Loading />
-      </main>
-    );
+    return <LoadingPage />;
   }
   if (session.data.legal && !session.data.legal.accepted && !legalDone && location.pathname !== "/agree") {
     return <LegalGate from={location.pathname} onDone={() => { setLegalDone(true); session.reload(); }} />;
