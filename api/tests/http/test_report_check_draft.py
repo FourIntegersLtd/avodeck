@@ -373,30 +373,11 @@ async def test_a_build_with_no_wording_check_to_run_does_not_say_there_was_one(c
     assert not await methodology_says(case)
 
 
-async def test_a_wording_check_that_could_not_run_is_not_claimed(
-    case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The check could not run and no call was made: the next check takes the sentence out again."""
-    with_wording_check(reads, storage)
-    await press_build(case)
-
-    monkeypatch.setattr(report_jobs, "tone_warnings", paused)
-    assert (await case.check())["new_draft_no"] is None
-    assert (await case.check())["new_draft_no"] == 2
-    assert not await methodology_says(case)
-
-
 async def paused(*_: Any) -> tuple[list[dict[str, Any]], str]:
     return [], "not_run"
 
 
-def stated_wrongly(found: Any) -> bool:
-    """The check's own finding that the draft does not say what this check did."""
-    failed = {r["key"]: r.get("code") for r in found["failed"]}
-    return found["passed"] is False and failed.get("draft_current") == "wording_check"
-
-
-async def test_a_check_that_could_not_read_a_rewritten_opinion_does_not_pass_saying_it_did(
+async def test_a_check_that_could_not_read_a_rewritten_opinion_checks_a_draft_that_does_not_say_it_did(
     case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The wording check ran on an earlier draft. What it read then says nothing about this one."""
@@ -404,31 +385,37 @@ async def test_a_check_that_could_not_read_a_rewritten_opinion_does_not_pass_say
     assert (await case.check())["passed"] is True
     await change_opinion(case)
     monkeypatch.setattr(report_jobs, "tone_warnings", paused)
-    assert stated_wrongly(await case.check())
-    again = await case.check()
-    assert again["passed"] is True and not await methodology_says(case)
+    found = await case.check()
+    assert found["passed"] is True and found["new_draft_no"] == case.versions()[-1]
+    assert not await methodology_says(case)
+    assert (await case.check())["new_draft_no"] is None
 
 
-async def test_a_check_that_ran_on_a_draft_saying_nothing_of_it_does_not_pass(
+async def test_a_check_that_runs_on_a_draft_saying_nothing_of_it_checks_one_that_does(
     case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with_wording_check(reads, storage)
     with monkeypatch.context() as outage:
         outage.setattr(report_jobs, "tone_warnings", paused)
         await case.check()
-        assert (await case.check())["passed"] is True and not await methodology_says(case)
-    assert stated_wrongly(await case.check())
-    again = await case.check()
-    assert again["passed"] is True and await methodology_says(case)
+        assert not await methodology_says(case)
+    found = await case.check()
+    assert found["passed"] is True and found["new_draft_no"] == case.versions()[-1]
+    assert await methodology_says(case)
+    assert (await case.check())["new_draft_no"] is None
 
 
-async def test_the_first_check_of_a_case_fails_when_the_wording_check_it_promised_could_not_run(
+async def test_the_first_check_of_a_case_that_cannot_run_the_wording_check_still_passes_a_draft_that_can_be_signed(
     case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A check that passed must be one that can be signed: the expert sees it here, not at signing."""
+    """The wording check never blocks: the draft that promised it is replaced by one that does not."""
     with_wording_check(reads, storage)
+    await press_build(case)
     monkeypatch.setattr(report_jobs, "tone_warnings", paused)
-    assert stated_wrongly(await case.check())
+    found = await case.check()
+    assert found["passed"] is True and found["new_draft_no"] == 2 and case.versions() == [1, 2]
+    assert not await methodology_says(case)
+    assert (await case.check())["new_draft_no"] is None
 
 
 async def test_a_draft_made_as_the_page_is_reloaded_is_still_named_by_the_check_that_follows(

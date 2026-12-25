@@ -415,19 +415,17 @@ async def could_not_run(*_: Any) -> tuple[list[dict[str, Any]], str]:
     return [], "not_run"
 
 
-async def test_a_report_cannot_be_signed_saying_its_wording_was_checked_when_it_was_not(
+async def test_a_report_is_not_signed_saying_its_wording_was_checked_when_it_was_not(
     ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     forget_the_wording_checks(ready)
     monkeypatch.setattr(report_jobs, "tone_warnings", could_not_run)
     await ready.another_draft()  # built expecting the check, which then could not run
-    assert await ready.refused() == "final_check_failed"
-    await ready.check()
     lines = await signed_body(ready, aconn)
     assert len(lines) > 10 and HELPED not in lines
 
 
-async def test_a_report_cannot_be_signed_leaving_out_a_wording_check_that_ran(
+async def test_a_report_is_not_signed_leaving_out_a_wording_check_that_ran(
     ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     forget_the_wording_checks(ready)
@@ -435,9 +433,7 @@ async def test_a_report_cannot_be_signed_leaving_out_a_wording_check_that_ran(
         outage.setattr(report_jobs, "tone_warnings", could_not_run)
         await ready.check()
         await ready.another_draft()  # built after the failure: says nothing of a wording check
-    await ready.check()  # the service is back and reads the wording of this same draft
-    assert await ready.refused() == "final_check_failed"
-    await ready.check()
+    await ready.check()  # the service is back and reads the wording
     assert HELPED in await signed_body(ready, aconn)
 
 
