@@ -143,6 +143,7 @@ class Methodology:
     pages_total: int
     tasks: list[ai_calls.AiCallSummary]
     pages_set_aside: int = 0
+    pages_suggested_copies: int = 0  # not set aside until confirmed: they are in `pages_total`
     pages_scanned: int = 0  # pages whose words came from reading an image, not from the file's text
     incomplete: Completeness = field(default_factory=Completeness)
 
@@ -204,6 +205,7 @@ async def methodology(conn: AsyncConnection, case_id: uuid.UUID, reads: PageRead
         len(pages),
         await ai_calls.ai_call_summary(conn, case_id),
         pages_set_aside=len(states) - len(pages),
+        pages_suggested_copies=sum(1 for s in states.values() if s.suggested_copy),
         pages_scanned=len(scanned),
         incomplete=await completeness(conn, case_id, states),
     )
@@ -598,6 +600,9 @@ async def review_scope(
             if aside
             else [Para(word(language, "scope_all_read", total=total))]
         )
+    copies = {pid for pid, s in pages.items() if s.suggested_copy}
+    if copies:  # the screens list them with the copies, so the report says they are counted here
+        out[0] = Para(out[0].text + word(language, "scope_suggested_copies", n=len(copies)))
     terms = await focus.accepted_terms(conn, case_id, version.version)
     for issue in await focus.focus_issues(conn, case_id, version.version):
         used = list(dict.fromkeys(t.term for t in terms if t.issue_id == issue.id))
@@ -605,7 +610,9 @@ async def review_scope(
             out.append(Para(word(language, "scope_issue", number=issue.number, text=issue.text, words=", ".join(used))))
         else:
             out.append(Para(word(language, "scope_issue_no_words", number=issue.number, text=issue.text)))
-    facts = await scope_facts(conn, case_id, version, read=read, opened=read | (served & set(pages)), pages=set(pages))
+    facts = await scope_facts(
+        conn, case_id, version, read=read, opened=read | (served & set(pages)), pages=set(pages), copies=copies
+    )
     gone = gone_words(facts, version.version, language)
     out.append(Para(await _spot_check_line(conn, case_id, language, gone)))
     out += [Para(line) for line in fact_lines(facts, pack)]
@@ -778,6 +785,8 @@ def _methodology(found: Methodology, language: str) -> list[Para]:
     out = [Para(word(language, "pages_read", read=found.pages_read, total=found.pages_total))]
     if found.pages_set_aside:
         out.append(Para(word(language, "pages_set_aside", n=found.pages_set_aside)))
+    if found.pages_suggested_copies:
+        out.append(Para(word(language, "pages_suggested_copies", n=found.pages_suggested_copies)))
     gaps = found.incomplete
     if gaps.untyped:
         out.append(Para(word(language, "incomplete_unreadable", n=len(gaps.untyped))))
