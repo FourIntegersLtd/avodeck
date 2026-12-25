@@ -2519,7 +2519,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Review Duplicate */
+        /**
+         * Review Duplicate
+         * @description Keep the copy set aside, or bring the page back. Confirming takes the page out of what is read and cited,
+         *     so it is the named expert's alone (permissions.md).
+         */
         patch: operations["review_duplicate_v1_cases__case_id__pages__page_id__duplicate_patch"];
         trace?: never;
     };

@@ -348,3 +348,19 @@ async def test_a_page_the_software_reads_again_after_the_build_asks_for_a_new_bu
     )
     problems = failed(await check_now(client_for, worker_db, world))
     assert problems["review_scope_stated"]["fix"] == {"screen": "S16", "item": "build"}
+
+
+async def test_a_copy_with_no_review_status_is_counted_as_the_bundle_screen_counts_it(
+    client_for: ClientFor, worker_db: Database, seed: Seed, admin: psycopg.Connection, world: World
+) -> None:
+    """Nothing says such a copy was suggested or confirmed, so neither side calls it set aside."""
+    from app.features.report.scope_unread import pages_with_no_facts
+
+    b = Bundle(seed, admin, world)
+    page = b.page("no_facts")
+    admin.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (world.pages[0], page))
+    shown = (await (await client_for(world.expert)).get(world.url("bundle/summary"))).json()["no_facts"]
+    async with worker_db.job(world.case) as conn:
+        mine = await pages_with_no_facts(conn, world.case)
+    assert b.last in shown["empty_pages"]
+    assert mine == (shown["failed_pages"], shown["empty_pages"])
