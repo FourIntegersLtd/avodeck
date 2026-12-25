@@ -34,6 +34,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "help_other": "The software also helped to sort and check the records.",
         "no_tasks": "No automated reading was used.",
         "pages_set_aside": "Pages set aside (copies, removed or replaced) and not counted above: {n}",
+        "pages_suggested_copies": "Pages suggested as copies, not confirmed by the expert when this"
+        " report was built, so counted above: {n}",
         "incomplete_unreadable": "Pages that could not be read and were not typed in by the expert: {n}",
         "incomplete_processing": "The records were still being read when this report was built.",
         "incomplete_shortfall": "Files that stated more pages than were found: {n}",
@@ -69,6 +71,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "entry_other": "{n} entries",
         "scope_records": "I received {total}.{aside} I read {read} in full.",
         "scope_set_aside": " Set aside (copies, removed or replaced) and not counted below: {n}.",
+        "scope_suggested_copies": " Pages suggested as copies, which I have not confirmed and so did not"
+        " set aside: {n}.",
         "scope_all_read_aside": "I received {total}.{aside} I read in full every page that was not set aside.",
         "scope_via_entry": " I marked {via} as read from an entry on the page.",
         "scope_opened_unread": " I opened {opened} but did not read {them}; {listed}.",
@@ -112,6 +116,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_core_no_period": "{period} I was to read {total} in full whatever the searches found: {undated} with no"
         " date, {kind} of a kind that is always read, {source} from a source that is always read. I marked {read} of"
         " them as read. An entry counts as read when its page was marked as read.",
+        "scope_core_copies": " The list I was to read in full includes {copies} on pages suggested as copies,"
+        " which I have not confirmed.",
         "scope_core_empty": "{period} No entry was on the list I had to read in full whatever the searches found.",
         "scope_core_not_sorted": "No list of entries to read in full was made when these records were sorted.",
         "scope_unsorted": "Entries that were not sorted, so no search looked at them: {total}. I marked {read} of them"
@@ -120,6 +126,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         " {pages}",
         "scope_entries": "The records hold {total} on the pages that were not set aside. I opened {opened} and did not"
         " open {unopened}. An entry counts as opened when its page was opened.",
+        "scope_entries_copies": " The total includes {copies} on pages suggested as copies, which I have"
+        " not confirmed.",
         "scope_by_type": "Entries by type: {groups}.",
         "scope_by_year": "Entries by year: {groups}.",
         "scope_opened_group": "{name}: {opened} opened, {unopened} not opened",

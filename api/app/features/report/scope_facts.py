@@ -47,6 +47,8 @@ class ScopeFacts:
     unlisted: tuple[int, ...] = ()  # page numbers whose entries the computer could not list, so no search saw them
     gone: Mapping[int, int] = field(default_factory=dict)  # by version: drawn entries that no longer exist
     aside: int = 0  # entries on pages set aside now: the numbers of a search are older, and may count some of them
+    copies: int = 0  # entries on pages only suggested as copies: not set aside, so they are in `entries`
+    core_copies: int = 0  # those of them that are in `core`
 
 
 async def scope_facts(
@@ -57,8 +59,10 @@ async def scope_facts(
     read: Collection[uuid.UUID],
     opened: Collection[uuid.UUID],
     pages: Collection[uuid.UUID],
+    copies: Collection[uuid.UUID] = (),
 ) -> ScopeFacts:
-    """`read` and `opened`: the pages the named expert read, and read or opened. `pages`: those not set aside."""
+    """`read` and `opened`: the pages the named expert read, and read or opened. `pages`: those not set aside.
+    `copies`: those of `pages` suggested as copies (by the software or a person) and not confirmed."""
     settings = await focus.version_settings(conn, case_id, version.version)
     every = await entries_for_case(conn, case_id)
     entries = [e for e in every if e.page_id in pages]
@@ -84,6 +88,8 @@ async def scope_facts(
         unlisted=tuple(await entries_unread_pages(conn, case_id)),
         gone={c.version: len(set(c.entry_ids) - here) for c in checks},
         aside=len(every) - len(entries),
+        copies=sum(1 for e in entries if e.page_id in copies),
+        core_copies=sum(1 for c in core if page[c.entry_id] in copies),
     )
 
 
@@ -176,7 +182,13 @@ def _core(facts: ScopeFacts, pack: MergedPack) -> str:
         kind=reasons["kind"],
         source=reasons["source"],
         read=facts.core_read,
-    )
+    ) + _copies("scope_core_copies", facts.core_copies, language)
+
+
+def _copies(key: str, count: int, language: str) -> str:
+    """How many of a total are on pages only suggested as copies: the screens list those pages with the copies, while
+    the report counts them until the expert confirms them. Empty when there are none."""
+    return word(language, key, copies=counted(language, "entry", count)) if count else ""
 
 
 def _not_sorted(facts: ScopeFacts, language: str) -> list[str]:
@@ -202,6 +214,7 @@ def _entries(facts: ScopeFacts, pack: MergedPack) -> list[str]:
             opened=opened,
             unopened=total - opened,
         )
+        + _copies("scope_entries_copies", facts.copies, language)
     ]
     if not facts.entries:
         return out
