@@ -6,7 +6,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
-import { formatNumber } from "../../foundation/i18n/dates";
+import { formatList, formatNumber } from "../../foundation/i18n/dates";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -65,6 +66,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const [stops, setStops] = useState(0); // how often Confirm stopped at something typed and not saved
   const confirming = useBusy();
   const finding = useBusy();
+  const ask = useConfirm();
   const [saved, setSaved] = useState(false);
   const [mustRead, setMustRead] = useState<string | null>(null); // how the last confirm changed the number
   const dates = useReadingDates(caseId, focus.period);
@@ -80,6 +82,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const done = focus.version !== null && focus.period !== null && !waiting && live.every((i) => i.status !== "suggested");
   const unconfirmed = focus.version !== null && waiting;
 
+  const waitingIssues = live.filter((i) => i.status === "suggested").length;
   const allOut = live.length === 0; // every issue taken out: a case confirmed before confirms that too
   const unticked = focus.unticked_for_you;
   const waitingWords = focus.packs_updated && !focus.pending_changes && !typing ? "issues.packs_updated" : allOut ? "issues.pending_none" : "issues.pending";
@@ -118,7 +121,15 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         const now: Focus = await unwrap(api.GET("/v1/cases/{case_id}/focus", path));
         const seen = attested(issues, dates.typed.start, dates.typed.end, event.typed);
         if (seen !== attested(now.issues, now.period?.start ?? "", now.period?.end ?? "", now.index_date ?? "")) return stale(sw("issues.changed_check"));
-        const out: Confirmed = await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint } }));
+        const send = (without_words: boolean): Promise<Confirmed> =>
+          unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint, ...(without_words && { without_words }) } }));
+        const out = await send(false).catch(async (err: unknown) => {
+          if (!(err instanceof ApiError && err.code === "no_words")) throw err;
+          const bare = (err.extra.issues as number[]).map((number) => sw("issues.number", { number }));
+          const goOn = await ask({ title: sw("issues.bare_title"), message: sw("issues.bare", { issues: formatList(bare, null) }), confirmLabel: sw("issues.bare_yes"), cancelLabel: sw("issues.bare_no") });
+          return goOn ? send(true) : null;
+        });
+        if (!out) return reload(); // the dates typed are saved; nothing is confirmed
         setMustRead(mustReadChange(out));
         setSaved(true);
       } catch (err) {
@@ -187,6 +198,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
       ))}
       {adding && <AddIssue caseId={caseId} stops={stops} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); reload(); }} />}
       <p role="status">{saved && done && mustRead}</p>
+      {waitingIssues > 0 && <p>{sw("issues.confirm_waiting", { count: waitingIssues })}</p>}
       <div className="av-row av-row--spread av-setup-footer">
         {!adding && <Button variant="secondary" onClick={() => setAdding(true)}>{sw("issues.add_issue")}</Button>}
         <span className="av-setup-count">
