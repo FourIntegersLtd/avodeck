@@ -3427,7 +3427,8 @@ export interface paths {
         put?: never;
         /**
          * Run Final Check
-         * @description `?build=true` ("Check my report"): the same job builds the report first, then checks it.
+         * @description `?build=true` ("Check my report"): the same job first builds a new draft if the report would now print
+         *     something else, then checks it (ROUGH-016).
          */
         post: operations["run_final_check_v1_cases__case_id__report_final_check_post"];
         delete?: never;
@@ -8434,6 +8435,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** New Draft No */
+            new_draft_no?: number | null;
             /**
              * Not Run
              * @default []

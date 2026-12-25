@@ -1028,7 +1028,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style | Page references or paragraph references |
 | acknowledged_declaration_version | The pack declaration version the expert has read |
-| build_for_job | The final check run that must first build the report ("Check my report") |
+| build_for_job | The final check run that must first build the report again if it would now print something else ("Check my report") |
 
 ### report_section_texts
 | Field | In plain words |
@@ -1055,6 +1055,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | front_matter_sha | A fingerprint (no words) of the title page, conflicts statement, added declaration lines and questions as printed, so a draft whose details have since changed cannot be signed |
 | writing_sha | A fingerprint (no words) of the opinions and report sections the draft was built from, so a draft whose words have since changed cannot be signed |
 | builder_version | A marker (no words) of Avodeck's wording and layout when the draft was built. A draft with an older marker, or none, is out of date until it is built again. A signed report is never compared |
+| printed_sha | A fingerprint (no words) of everything the draft printed: words, citations, pictures, headings, citation style and template. "Check my report" makes a new draft only when this would be different now; a draft with none is built again |
 | clips | The pictures the draft printed (number, clip, picture fingerprint, page, place) and any picture that could not be printed or any marker left in while pictures were off (with its reason). No captions and no words |
 
 ## Money
