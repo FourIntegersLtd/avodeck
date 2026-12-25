@@ -825,6 +825,26 @@ async def test_a_fact_whose_words_went_while_it_was_not_right_comes_back_to_be_c
     assert fact["id"] not in await _citable(api_db, world)
 
 
+async def test_undoing_not_right_asks_for_a_check_when_the_words_do_not_show_the_value(
+    admin: psycopg.Connection, api_db: Database, world: dict[str, Any]
+) -> None:
+    """Rule 2: the undo checks nothing itself. A checked fact whose cited words do not show its value (a row changed
+    outside the app, with no page read again to say so) comes back asking for a check, and cannot be cited."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"] and f["word_ids"])
+    checked = (await act(client, world, fact, action="correct")).json()
+    rejected = (await act(client, world, checked, action="not_right")).json()
+    changed = admin.execute(
+        "update app.facts set value = value || ' never printed' where id = %s returning version", (fact["id"],)
+    ).fetchone()
+    assert changed is not None
+    undone = await act(client, world, {**rejected, "version": changed[0]}, "undo")
+    assert undone.status_code == 200, undone.text
+    assert (undone.json()["status"], undone.json()["needs_recheck"]) == ("verified", True)
+    assert fact["id"] not in await _citable(api_db, world)
+
+
 async def test_only_the_named_expert_undoes_a_check(client_for: Any, world: dict[str, Any]) -> None:
     checked = await _checked(world)
     assistant = await client_for(world["assistant"])
