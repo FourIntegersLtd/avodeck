@@ -11,7 +11,7 @@ import { mockReader } from "./testing";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const AT = `/cases/${CASE_ID}/read/piles?pile=none`;
+const AT = `/cases/${CASE_ID}/read/reading-order?group=none`;
 const eid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 type Answer = "relevant" | "not_relevant" | null;
 
@@ -103,7 +103,7 @@ describe("The spot check of a hundred", () => {
     await user.click(screen.getByRole("link", { name: "Next entries" }));
     await on(21);
     expect(screen.queryByLabelText("Entry on page 1")).toBeNull();
-    expect(router.state.location.search).toBe("?pile=none&from=20");
+    expect(router.state.location.search).toBe("?group=none&from=20");
     expect(log.views.at(-1)).toBe("cursor=20&limit=20");
     await user.click(screen.getByRole("link", { name: "Next entries" }));
     await on(45);
@@ -213,6 +213,15 @@ describe("When the server refuses a step it says why in plain words", () => {
     const { user } = renderAt(AT);
     await user.click(await screen.findByRole("button", USE));
     expect(await screen.findByText(words)).toBeVisible();
+  });
+
+  test("with no issue to sort by, using the words says to add one first and leads there; the words are kept", async () => {
+    mock({ total: 1, answers: allAnswered(1), waiting: ["ferritin"], fail: { apply: [409, "no_issues"] } });
+    const { user } = renderAt(AT);
+    await user.click(await screen.findByRole("button", USE));
+    expect(await screen.findByText("There is no issue to sort your records by, so your words were not used. They are kept. Add an issue first, then come back and use them.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Add an issue" })).toHaveAttribute("href", `/cases/${CASE_ID}/issues`);
+    expect(screen.getByText("ferritin")).toBeVisible();
   });
 
   test.each([

@@ -301,8 +301,16 @@ class ProcessingJob(BaseModel):
     updated_at: dt.datetime | None = None
 
 
+class SortUnderWay(BaseModel):
+    """Since when the records are being sorted for the focused review: times, never an estimate."""
+
+    queued_at: dt.datetime  # when the sort was asked for
+    started_at: dt.datetime | None  # when it began; none while it waits behind other work
+
+
 class Processing(BaseModel):
     job: ProcessingJob | None  # the case's latest processing job; none before the first upload
+    sort: SortUnderWay | None = None  # none when no sort is under way
 
 
 class ProcessingCancelled(BaseModel):

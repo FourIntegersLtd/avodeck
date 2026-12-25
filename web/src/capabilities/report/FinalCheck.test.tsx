@@ -31,7 +31,7 @@ test("a clean run says what passed and offers signing on the same screen", async
   serve("launch", { check: finalCheck() });
   renderAt(url);
   expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "2 of 2 checks passed" })).toBeInTheDocument();
+  expect(screen.queryByRole("img", { name: /checks passed/ })).toBeNull();
   expect(screen.getByText("2 passed")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: /^Sign and send to the / })).toBeInTheDocument();
 });
@@ -371,6 +371,16 @@ describe("the focused review's checks (decision 0048)", () => {
   const failing = (over: Parameters<typeof checkResult>[0]) => finalCheck({ passed: false, results: [checkResult({ text: null, outcome: "failed", count: 1, ...over })] });
   const card = (key: string) => screen.findByRole("listitem", { name: M[`report.check.name.${key}`]! });
 
+  test("a draft made with older wording says that, not that the expert changed something (FR-08)", async () => {
+    const fix = { screen: "S16", item: "build" };
+    serve("launch", { check: failing({ key: "draft_current", code: "older_wording", fix, fixes: [fix] }) });
+    renderAt(url);
+    const row = await card("draft_current");
+    expect(within(row).getByText(M["report.check.explain.draft_current.older_wording"]!)).toBeInTheDocument();
+    expect(within(row).queryByText(M["report.check.explain.draft_current"]!)).toBeNull();
+    expect(M["report.check.out_of_date"]).not.toMatch(/^Your report has changed/); // it may be our wording that changed
+  });
+
   test("the entries that must be read are called what the reading screens call them", () => {
     expect(M["report.check.name.core_read_in_full"]).toBe("You have read every entry you must read in full");
     for (const key of ["", ".pages_unlisted"]) expect(M[`report.check.explain.core_read_in_full${key}`]).toMatch(/^There are entries you must read in full whatever your issues are\./);
@@ -380,8 +390,23 @@ describe("the focused review's checks (decision 0048)", () => {
   test("words unticked for the expert are said in plain words, with what to do (R9-04)", () => {
     expect(M["report.check.name.words_confirmed"]).toBe("You have confirmed the words we use to sort your records");
     expect(M["report.check.explain.words_confirmed"]).toBe(
-      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Open your issues, tick the words you want, then confirm them. If no issue is left there, put one back or add one of your own first.",
+      "We unticked some suggested words that had been ticked for you. Your report still uses the old words until you confirm again. Choose “Check your issues”, tick the words you want, then confirm.",
     );
+    expect(M["report.check.fix_issues"]).toBe("Check your issues");
+  });
+
+  test.each<PackRun>(["launch", "fixture"])("a check put right on the issues screen has a link that says so, there and before signing (%s)", async (run) => {
+    const fix = { screen: "issues", item: "confirm" };
+    serve(run, { check: failing({ key: "words_confirmed", fix, fixes: [fix] }) });
+    const { container, unmount } = renderAt(url);
+    expect(within(await card("words_confirmed")).getByRole("link", { name: M["report.check.fix_issues"]! })).toHaveAttribute("href", `/cases/${CASE_A}/issues`);
+    expect(screen.queryByRole("link", { name: M["report.check.fix"]! })).toBeNull();
+    if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
+    expect(await axeViolations(container)).toEqual([]);
+    unmount();
+    renderAt(`/cases/${CASE_A}/sign`);
+    for (const link of await screen.findAllByRole("link", { name: M["report.check.fix_issues"]! })) expect(link).toHaveAttribute("href", `/cases/${CASE_A}/issues`);
+    expect(screen.queryByRole("link", { name: M["report.check.fix"]! })).toBeNull();
   });
 
   test.each<PackRun>(["launch", "fixture"])("must-read entries show how many were read and a link to every page still to read (%s)", async (run) => {
@@ -426,8 +451,8 @@ describe("the focused review's checks (decision 0048)", () => {
     ["core_read_in_full", "sorting", { screen: "S07", item: "processing" }, "/preparing"],
     ["core_read_in_full", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
     ["spot_check_done", "sort_again_needed", { screen: "issues", item: "confirm" }, "/issues"],
-    ["spot_check_done", "words_waiting", { screen: "S09", item: "spot_check" }, "/read/piles?pile=none"],
-    ["spot_check_done", null, { screen: "S09", item: "spot_check" }, "/read/piles?pile=none"],
+    ["spot_check_done", "words_waiting", { screen: "S09", item: "spot_check" }, "/read/reading-order?group=none"],
+    ["spot_check_done", null, { screen: "S09", item: "spot_check" }, "/read/reading-order?group=none"],
   ])("%s with the code %s says why and has one action, to the place that puts it right", async (key, code, fix, path) => {
     serve("launch", { check: failing({ key, code, fix, fixes: [fix] }) });
     renderAt(url);

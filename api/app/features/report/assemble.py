@@ -42,7 +42,7 @@ from app.core.storage import CaseFileStorage
 from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
-from app.features.report.words import by_number, counted, page_ranges, section_label, word
+from app.features.report.words import by_number, counted, page_ranges, section_label, word, wording
 
 OPINION = "opinion"
 DECLARATIONS = "declarations"
@@ -58,6 +58,7 @@ REFERENCES = "references"
 REVIEW_SCOPE = "review_scope"
 GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS_LIST, REVIEW_SCOPE})
 SECTION_PURPOSE = "report_section_text"
+BUILD_FORMAT = 1  # raise it when what is printed changes in code and no wording does: older drafts are then built again
 PARAGRAPH_PURPOSE = "report_paragraph"
 VALUE_PURPOSE = "report_citation_value"
 QUOTE_PURPOSE = "report_citation_quote"
@@ -749,6 +750,20 @@ async def _front(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, cr
 async def front_matter_sha(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto) -> str:
     """The hash `assemble` would store now, to compare with the one a draft was built with."""
     return (await _front(conn, case_id, pack, crypto)).sha()
+
+
+def builder_version(pack: MergedPack) -> str:
+    """A marker of the wording and layout a draft is built with, to tell an older draft from today's (FR-08)."""
+    parts = [
+        BUILD_FORMAT,
+        wording(pack.language),
+        [[str(s["key"]), str(s["label"])] for s in [*pack.report_sections(), *pack.report_appendices()]],
+        [str(d["text"]) for d in pack.declarations()],
+        pack.figure_wording(),
+        pack.opinion_views(),
+        pack.date_order,  # how the chronology and the documents list print a date
+    ]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
 
 def _declarations(pack: MergedPack, front: _Front) -> list[Para]:

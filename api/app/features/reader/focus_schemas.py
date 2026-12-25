@@ -7,7 +7,7 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts.focus import CoreReason, MentionLabel, RouteKey
 
@@ -69,6 +69,8 @@ class PileList(BaseModel):
     # Words we had ticked for the expert and unticked: the order rests on them until the issues are confirmed again.
     # Sent only when there are any.
     unticked_for_you: int = 0
+    # Sent only while true: this is the last finished order, and the records are being sorted again by the same focus.
+    updating: bool = False
 
 
 class NextEntryOut(BaseModel):
@@ -90,9 +92,17 @@ class FocusSearchOut(BaseModel):
     not_covered: int
 
 
+class EntriesMoved(BaseModel):
+    """Entries in another group than under the last version that was sorted: counts only (rule 6)."""
+
+    earlier: int
+    later: int
+
+
 class FocusSearchesOut(BaseModel):
     focus_version: int | None
     searches: list[FocusSearchOut]
+    moved: EntriesMoved | None = None  # sent only once the records are sorted again: nothing to compare before that
 
 
 class EntryReadIn(BaseModel):
@@ -141,6 +151,15 @@ class SpotAnswerOut(FocusSpotCheckOut):
 
 class AddWordIn(BaseModel):
     term: str = Field(min_length=1)  # the longest is the route's to say, in plain words (`MAX_WORD_LENGTH`)
+
+
+class ApplyWordsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seen: str = Field(
+        pattern=r"^[0-9a-f]{64}$",
+        description="The `fingerprint` of the issues the expert was shown: using the words confirms them too.",
+    )
 
 
 class AddWordOut(BaseModel):

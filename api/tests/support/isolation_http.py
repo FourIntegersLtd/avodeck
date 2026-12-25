@@ -506,6 +506,12 @@ def _b_points(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
 
 @_own("POST", _CASE + "/report/versions/{version_id}/serve")
 def _b_serve(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    # A case holds one served main report (rule 8), so the seeded one is withdrawn before another is served.
+    admin.execute(
+        "update app.report_versions set status = 'withdrawn', withdrawn_reason = 'zz_reason'"
+        " where case_id = %s and status = 'served'",
+        (t.case,),
+    )
     version = add_report_version(admin, t.case, version_no=_version_no(admin, t), status="locked")
     party = _one(admin, "select id from app.case_parties where case_id = %s limit 1", t.case)
     return OwnContext(body={"served_on": _PAST, "recipient_party_id": str(party)}, path={"version_id": str(version)})

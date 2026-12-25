@@ -39,6 +39,8 @@ from app.features.reader import focus_spot_check, focus_words, repo
 from app.features.reader.focus_schemas import (
     AddWordIn,
     AddWordOut,
+    ApplyWordsIn,
+    EntriesMoved,
     EntryReadIn,
     EntryReadOut,
     FocusSearchesOut,
@@ -55,7 +57,7 @@ from app.features.reader.focus_schemas import (
     SpotAnswerOut,
     SpotEntry,
 )
-from app.features.reader.reading_order import PlacedEntry, ReadingOrder, reading_order
+from app.features.reader.reading_order import PlacedEntry, ReadingOrder, entries_moved, reading_order
 from app.features.reader.router import router
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -97,11 +99,14 @@ async def list_piles(
     shown = listed[cursor : cursor + limit]
     more = cursor + limit < len(listed)
     entries = await _pile_entries(request, conn, case_id, scope.person_id, order, shown)
-    about_core: dict[str, int] = {}
+    only_when: dict[str, Any] = {}  # left out of the answer when they do not apply
     if core:
         all_core = await _entry_rows(conn, case_id, scope.person_id, list(order.core))
-        about_core = {"core_total": len(order.core), "core_read": sum(1 for e in all_core.values() if e["read"])}
-    unticked = await unticked_for_you_count(conn, case_id)
+        only_when = {"core_total": len(order.core), "core_read": sum(1 for e in all_core.values() if e["read"])}
+    if unticked := await unticked_for_you_count(conn, case_id):
+        only_when["unticked_for_you"] = unticked
+    if order.updating:
+        only_when["updating"] = True
     return PileList(
         status=order.status,
         focus_version=order.version,
@@ -109,8 +114,7 @@ async def list_piles(
         terms=terms,
         entries=entries,
         next_cursor=cursor + limit if more else None,
-        **({"unticked_for_you": unticked} if unticked else {}),
-        **about_core,
+        **only_when,
     )
 
 
@@ -174,10 +178,11 @@ async def _pile_entries(
     ]
 
 
-@router.get("/focus/searches", response_model=FocusSearchesOut)
+@router.get("/focus/searches", response_model=FocusSearchesOut, response_model_exclude_unset=True)
 async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn) -> FocusSearchesOut:
     """How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.
-    A version confirmed before runs were recorded lists none, so nothing untrue is said of it."""
+    A version confirmed before runs were recorded lists none, so nothing untrue is said of it. `moved` counts the
+    entries a new sort put in another group than the last one; it is left out when there is nothing to compare."""
     current = await current_focus_version(conn, case_id)
     settings = await version_settings(conn, case_id, current.version) if current else None
     if current is None or settings is None:
@@ -196,7 +201,10 @@ async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn)
         for run in [runs.get(route)]
         if run or (recorded and route in settings.routes)
     ]
-    return FocusSearchesOut(focus_version=current.version, searches=searches)
+    out = FocusSearchesOut(focus_version=current.version, searches=searches)
+    if (moved := await entries_moved(conn, case_id, current)) is not None:
+        out.moved = EntriesMoved(earlier=moved[0], later=moved[1])
+    return out
 
 
 def _outcome(status: str, *, frozen: bool) -> Any:
@@ -472,15 +480,24 @@ async def add_word(case_id: uuid.UUID, body: AddWordIn, access: SpotCheck, _on: 
 
 
 @router.post("/focus/spot-check/apply-words", response_model=AddWordOut)
-async def apply_words(case_id: uuid.UUID, access: SpotCheck, _on: On, conn: DbConn, scope: CurrentScope) -> AddWordOut:
+async def apply_words(
+    case_id: uuid.UUID,
+    access: SpotCheck,
+    _on: On,
+    conn: DbConn,
+    scope: CurrentScope,
+    body: ApplyWordsIn,
+) -> AddWordOut:
     """Hand every collected word to setup at once, when the check is finished: one new version, one sort, one fresh
-    draw. The finished check and its answers stay on record."""
+    draw. The finished check and its answers stay on record. The new version confirms the issues as they stand, so
+    setup compares them with what the expert was shown (`seen`) and refuses (409 `focus_changed`) when they differ;
+    then the words go on waiting."""
     _, draw = await _draw_to_change(conn, case_id)
     if not _finished(draw):
         raise ApiError("not_finished", "Please answer every record in this check first.", 409)
     if not draw["words"]:
         raise ApiError("no_words", "There are no words to add.", 409)
     add = _setup_adds_words()
-    version = await add(conn, case_id, scope.person_id, tuple(draw["words"]))
+    version = await add(conn, case_id, scope.person_id, tuple(draw["words"]), seen=body.seen)
     await focus_spot_check.words_applied(conn, draw["id"])
     return AddWordOut(focus_version=version, waiting_words=[])

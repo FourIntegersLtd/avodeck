@@ -1,7 +1,7 @@
 // The links of the reading order (decision 0048): to an entry's page, to the check of the entries with no link found, to
 // page order, and to the entry the server names next. The order itself is the server's; nothing here sorts.
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { foundWords } from "./Why";
+import { foundWords, type ListKey } from "./Why";
 import type { WordKey } from "./words";
 
 type Entry = Schemas["PileEntry"];
@@ -24,8 +24,11 @@ export function pageLink(
   return `/cases/${caseId}/read/${entry.first_page}?${query.toString()}`;
 }
 
+/** The address of the reading order, on one of its groups when one is given. */
+export const orderLink = (caseId: string, group?: ListKey) => `/cases/${caseId}/read/reading-order${group ? `?group=${group}` : ""}`;
+
 /** The address of one part of the check. */
-export const checkLink = (caseId: string, from: number) => `/cases/${caseId}/read/piles?pile=none${from > 0 ? `&from=${from}` : ""}`;
+export const checkLink = (caseId: string, from: number) => `${orderLink(caseId, "none")}${from > 0 ? `&from=${from}` : ""}`;
 
 /** Sent with a link from the check to an entry's page, so the page can lead back to that part of the check. */
 export const fromCheck = (from: number) => ({ check: from });

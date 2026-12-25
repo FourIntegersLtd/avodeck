@@ -1438,8 +1438,8 @@ export interface paths {
         /**
          * Confirm Focus
          * @description Record the issues and ticked words as the next focus version, unless they are what the last version holds.
-         *     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that. The
-         *     body may be left out only until every client sends it.
+         *     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.
+         *     A case confirmed before may be confirmed with every issue taken out: the version then holds none.
          */
         post: operations["confirm_focus_v1_cases__case_id__focus_confirm_post"];
         delete?: never;
@@ -1569,7 +1569,8 @@ export interface paths {
         /**
          * List Searches
          * @description How each search the current version froze went; one with no run recorded yet is `not_finished`, never left out.
-         *     A version confirmed before runs were recorded lists none, so nothing untrue is said of it.
+         *     A version confirmed before runs were recorded lists none, so nothing untrue is said of it. `moved` counts the
+         *     entries a new sort put in another group than the last one; it is left out when there is nothing to compare.
          */
         get: operations["list_searches_v1_cases__case_id__focus_searches_get"];
         put?: never;
@@ -1647,7 +1648,9 @@ export interface paths {
         /**
          * Apply Words
          * @description Hand every collected word to setup at once, when the check is finished: one new version, one sort, one fresh
-         *     draw. The finished check and its answers stay on record.
+         *     draw. The finished check and its answers stay on record. The new version confirms the issues as they stand, so
+         *     setup compares them with what the expert was shown (`seen`) and refuses (409 `focus_changed`) when they differ;
+         *     then the words go on waiting.
          */
         post: operations["apply_words_v1_cases__case_id__focus_spot_check_apply_words_post"];
         delete?: never;
@@ -2931,7 +2934,8 @@ export interface paths {
         /**
          * Processing
          * @description The latest processing job, so screen 07 can follow it after an upload (architecture 5.3). An upload
-         *     is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends.
+         *     is scanned first and the scan queues the bundle job, so the screen follows the newest until it ends. `sort` says
+         *     since when the records are being sorted for the focused review, for the screens that wait for it.
          */
         get: operations["processing_v1_cases__case_id__process_get"];
         put?: never;
@@ -6020,6 +6024,14 @@ export interface components {
              */
             job_id: string;
         };
+        /** ApplyWordsIn */
+        ApplyWordsIn: {
+            /**
+             * Seen
+             * @description The `fingerprint` of the issues the expert was shown: using the words confirms them too.
+             */
+            seen: string;
+        };
         /** AssumptionOut */
         AssumptionOut: {
             /** Confirmed Text */
@@ -8065,6 +8077,16 @@ export interface components {
             /** Uri */
             uri: string;
         };
+        /**
+         * EntriesMoved
+         * @description Entries in another group than under the last version that was sorted: counts only (rule 6).
+         */
+        EntriesMoved: {
+            /** Earlier */
+            earlier: number;
+            /** Later */
+            later: number;
+        };
         /** Entry */
         Entry: {
             /** Author Line */
@@ -8623,6 +8645,16 @@ export interface components {
             changed: boolean;
             /** Issues */
             issues: number;
+            /**
+             * Must Read Before
+             * @description How many entries had to be read in full until this confirm (pages set aside left out). None for a first confirm, one that changed nothing, or an earlier version with no must-read group.
+             */
+            must_read_before?: number | null;
+            /**
+             * Must Read Now
+             * @description How many entries must be read in full now, by the entries found so far; none when `must_read_before` is.
+             */
+            must_read_now?: number | null;
             /** Scoring Queued */
             scoring_queued: boolean;
             /** Version */
@@ -8686,7 +8718,7 @@ export interface components {
             ai_terms_available: boolean;
             /**
              * Fingerprint
-             * @description Stands for what this answer shows: the issues, their words with each tick, and the dates. Send it back as `seen` when confirming.
+             * @description Stands for what this answer shows: the issues, their words with each tick, the dates, and the packs and searches in force. Send it back as `seen` when confirming.
              */
             fingerprint: string;
             /**
@@ -8698,12 +8730,12 @@ export interface components {
             issues: components["schemas"]["FocusIssueOut"][];
             /**
              * Packs Updated
-             * @description Changes are pending only because the packs have moved on since the newest confirmed version: the expert changed nothing, but the records are still sorted by the earlier lists.
+             * @description The packs or the searches have changed since the newest confirmed version and the expert changed nothing: the records are still sorted by the earlier ones until they confirm again.
              */
             packs_updated: boolean;
             /**
              * Pending Changes
-             * @description What a confirm would record now differs from the newest confirmed version (or there is none yet): issues or words changed since, or the packs moved on, and only a confirm puts them in force.
+             * @description The expert has issues, words or dates that are not in the newest confirmed version (or there is none yet), and only a confirm puts them in force. False when only the packs or searches changed (`packs_updated`).
              */
             pending_changes: boolean;
             /** @description The period the expert reads in full, as they set it (none if not); it takes effect with the next confirm. */
@@ -8715,7 +8747,7 @@ export interface components {
             reading: boolean;
             /**
              * Unticked For You
-             * @description Words of the issues in play that Avodeck itself had ticked and has unticked (migration 0384), and that are still unticked. Back to 0 once the expert confirms what they see; until then the records may still be sorted by them.
+             * @description Words of the issues in play (of every issue, once all are taken out of a confirmed case) that Avodeck itself had ticked and has unticked (migration 0384), and that are still unticked. Back to 0 once the expert confirms what they see; until then the records may still be sorted by them.
              */
             unticked_for_you: number;
             /**
@@ -8783,6 +8815,7 @@ export interface components {
         FocusSearchesOut: {
             /** Focus Version */
             focus_version: number | null;
+            moved?: components["schemas"]["EntriesMoved"] | null;
             /** Searches */
             searches: components["schemas"]["FocusSearchOut"][];
         };
@@ -11712,6 +11745,11 @@ export interface components {
              * @default 0
              */
             unticked_for_you: number;
+            /**
+             * Updating
+             * @default false
+             */
+            updating: boolean;
         };
         /** Pin */
         Pin: {
@@ -11916,6 +11954,7 @@ export interface components {
         /** Processing */
         Processing: {
             job: components["schemas"]["ProcessingJob"] | null;
+            sort?: components["schemas"]["SortUnderWay"] | null;
         };
         /** ProcessingCancelled */
         ProcessingCancelled: {
@@ -12553,6 +12592,11 @@ export interface components {
              * @default false
              */
             locked: boolean;
+            /**
+             * Older Wording
+             * @default false
+             */
+            older_wording: boolean;
             /** Sections */
             sections: components["schemas"]["SectionOut"][];
             version: components["schemas"]["VersionOut"] | null;
@@ -13422,6 +13466,19 @@ export interface components {
         SnapshotsOut: {
             /** Snapshots */
             snapshots: components["schemas"]["SnapshotOut"][];
+        };
+        /**
+         * SortUnderWay
+         * @description Since when the records are being sorted for the focused review: times, never an estimate.
+         */
+        SortUnderWay: {
+            /**
+             * Queued At
+             * Format: date-time
+             */
+            queued_at: string;
+            /** Started At */
+            started_at: string | null;
         };
         /** SortedPage */
         SortedPage: {
@@ -19253,9 +19310,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["FocusConfirmIn"] | null;
+                "application/json": components["schemas"]["FocusConfirmIn"];
             };
         };
         responses: {
@@ -19782,7 +19839,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyWordsIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

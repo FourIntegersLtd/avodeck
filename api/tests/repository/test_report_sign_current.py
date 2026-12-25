@@ -4,14 +4,18 @@ role (row-level security applies), so these need no sign-in service."""
 
 from __future__ import annotations
 
+import copy
+import datetime as dt
 import io
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any, cast
 
+import anyio
 import docx
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 import app.main  # noqa: F401 - every slice registers its entry points (the answered count is slice E's)
 from app.core.ai.bedrock import ModelRequest, ModelResponse
@@ -23,10 +27,12 @@ from app.core.errors import ApiError
 from app.core.jobs import JobContext
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
-from app.features.report import routes_sign
+from app.features.report import routes_serve, routes_sign
 from app.features.report.assemble import SECTION_PURPOSE
-from app.features.report.jobs import final_check
+from app.features.report.jobs import check, final_check
+from app.features.report.routes_build import report
 from app.features.report.routes_final_check import latest_final_check, run_final_check
+from app.features.report.routes_serve import ServeIn, WithdrawIn, serve_version, withdraw_version
 from app.features.report.routes_sign import SignIn, sign_report
 from app.features.report.services import ReportServices, configure
 from app.features.report.words import word
@@ -293,3 +299,381 @@ async def test_a_finding_made_while_the_report_is_being_signed_is_not_sealed_ove
         "select count(*) from app.report_versions where case_id = %s and status <> 'draft'", (ready.world.case,)
     ).fetchone()
     assert row == (0,)
+
+
+# FR-08, FR-09: a draft or a check made before the wording changed is out of date ------------------------------
+
+
+def older_draft(case: Case, marker: str | None, *, signed: bool = True) -> None:
+    """The latest draft as an earlier version of the builder left it (no marker: built before there was one)."""
+    case.admin.execute(
+        "update app.report_builds b set builder_version = %s from app.report_versions v"
+        " where v.id = b.report_version_id and b.case_id = %s and (%s or v.locked_at is null)",
+        (marker, case.world.case, signed),
+    )
+
+
+async def on_screen(case: Case, person: uuid.UUID | None = None) -> Any:
+    async with case.api_db.request(scope_for(person or case.world.expert)) as conn:
+        access = await check_case_access(conn, case.world.case, "case.view_content")
+        return await report(case.world.case, access, conn, case.pack, CRYPTO)
+
+
+@pytest.mark.parametrize("marker", [None, "an older one"])
+async def test_a_draft_made_by_an_older_builder_is_out_of_date_until_built_again(
+    ready: Case, marker: str | None
+) -> None:
+    assert (await on_screen(ready)).older_wording is False
+    older_draft(ready, marker)
+    assert await ready.refused() == "final_check_needed"
+    w = ready.world
+    for person in (w.expert, w.viewer):
+        run = await ready.latest(person)
+        assert run.current is False and run.ready is False, person
+        assert (await on_screen(ready, person)).older_wording is True
+    await ready.check()
+    assert (await ready.latest()).ready is True and (await on_screen(ready)).older_wording is False
+
+
+async def test_checking_a_draft_made_by_an_older_builder_says_why_to_build_it_again(ready: Case) -> None:
+    older_draft(ready, None)
+    async with ready.worker_db.job(ready.world.case) as conn:
+        await check(conn, ready.world.case, None)
+    [failed] = [r for r in (await ready.latest()).failed if r.key == "draft_current"]
+    assert failed.code == "older_wording" and failed.fix is not None
+    assert (failed.fix.screen, failed.fix.item) == ("S16", "build")
+
+
+async def test_a_signed_report_made_by_an_older_builder_is_left_as_it_is(ready: Case) -> None:
+    """Rule 8: a locked version is never rewritten, and nothing asks for it to be built again."""
+    await ready.sign()
+    ready.admin.execute("set session_replication_role = replica")  # signed before there was a marker
+    older_draft(ready, None)
+    ready.admin.execute("set session_replication_role = default")
+    ready.pack = reworded(ready.pack)  # the wording moves on after signing
+    assert (await ready.latest()).current is True
+    assert (await on_screen(ready)).older_wording is False
+
+
+async def test_a_served_report_never_asks_for_a_later_draft_to_be_built_again(ready: Case) -> None:
+    """The way to build it again is gone once the report is served, so nothing asks for it."""
+    signed = (await ready.sign()).version
+    await ready.check()
+    older_draft(ready, None, signed=False)
+    assert (await on_screen(ready)).older_wording is True
+    serve(ready, signed.id)
+    assert (await on_screen(ready)).older_wording is False
+
+
+def reworded(pack: MergedPack) -> MergedPack:
+    """The case's pack after a release that names one of its checks in other words."""
+    other = copy.deepcopy(pack)
+    checks = other._files.setdefault("final_checks.yaml", {}).setdefault("checks", [])
+    checks[:1] = [{**(checks[0] if checks else {"key": "page_limit"}), "text": "Said in other words"}]
+    return other
+
+
+async def test_a_check_that_shows_the_packs_old_words_is_run_again(ready: Case) -> None:
+    ready.pack = reworded(ready.pack)
+    assert await ready.refused() == "final_check_needed"
+    for person in (ready.world.expert, ready.world.viewer):
+        run = await ready.latest(person)
+        assert run.current is False and run.ready is False, person
+
+
+def asks_for_more(pack: MergedPack) -> MergedPack:
+    """The case's pack after a release that requires one more thing in the report."""
+    other = copy.deepcopy(pack)
+    items = other._files["report.yaml"]["required_contents"]
+    items.append({**items[0], "key": "zz_added"})
+    assert len(other.compliance_checklist()["items"]) == len(pack.compliance_checklist()["items"]) + 1
+    return other
+
+
+def allows_fewer_pages(pack: MergedPack) -> MergedPack:
+    """The case's pack after a release that lowers the report's page limit."""
+    other = copy.deepcopy(pack)
+    other._files["report.yaml"]["page_limit"] = {k: v - 1 for k, v in pack.page_limits().items()}
+    assert other.compliance_checklist()["page_limit"] != pack.compliance_checklist()["page_limit"]
+    return other
+
+
+@pytest.mark.parametrize("release", [asks_for_more, allows_fewer_pages])
+async def test_a_check_made_under_the_packs_earlier_rules_is_run_again(
+    ready: Case, release: Callable[[MergedPack], MergedPack]
+) -> None:
+    ready.pack = release(ready.pack)
+    assert await ready.refused() == "final_check_needed"
+    for person in (ready.world.expert, ready.world.viewer):
+        run = await ready.latest(person)
+        assert run.current is False and run.ready is False, person
+
+
+async def test_a_check_stored_without_the_rules_it_used_is_run_again(ready: Case) -> None:
+    ready.admin.execute("update app.final_check_runs set rules_sha = null where case_id = %s", (ready.world.case,))
+    assert await ready.refused() == "final_check_needed"
+    assert (await ready.latest()).current is False
+
+
+async def test_a_signed_report_keeps_the_rules_it_was_checked_under(ready: Case) -> None:
+    await ready.sign()
+    ready.pack = asks_for_more(ready.pack)
+    assert (await ready.latest()).current is True
+
+
+async def test_a_check_made_before_one_of_todays_checks_existed_is_run_again(ready: Case) -> None:
+    row = ready.admin.execute(
+        "select id, results from app.final_check_runs where case_id = %s order by at desc limit 1", (ready.world.case,)
+    ).fetchone()
+    assert row is not None
+    fewer = [r for r in row[1] if r["key"] != "conflicts_declared"]
+    ready.admin.execute(
+        "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
+        " pack_versions, rules_sha, at) select case_id, report_version_id, %s, warnings, warnings_status, passed,"
+        " pack_versions, rules_sha, now() + interval '1 second' from app.final_check_runs where id = %s",
+        (Jsonb(fewer), row[0]),
+    )
+    assert await ready.refused() == "final_check_needed"
+    assert (await ready.latest()).current is False
+
+
+# rule 8: once a report is served, no draft left over from before can become a second one ----------------------
+
+
+def serve(case: Case, version_id: uuid.UUID) -> None:
+    case.admin.execute("update app.report_versions set status = 'served' where id = %s", (version_id,))
+
+
+async def check_only(case: Case) -> uuid.UUID | None:
+    """The final check as the job runs it, on the latest draft and without a build."""
+    async with case.worker_db.job(case.world.case) as conn:
+        return await check(conn, case.world.case, None)
+
+
+async def check_refused(case: Case) -> str:
+    with pytest.raises(ApiError) as refused:
+        async with case.api_db.request(scope_for(case.world.expert)) as conn:
+            await run_final_check(case.world.case, cast(CaseAccess, None), conn, build=False)
+    return refused.value.code
+
+
+def locked(case: Case) -> list[uuid.UUID]:
+    rows = case.admin.execute(
+        "select id from app.report_versions where case_id = %s and locked_at is not null", (case.world.case,)
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+async def test_a_draft_older_than_the_served_report_can_be_neither_checked_nor_signed(ready: Case) -> None:
+    await ready.check()  # a second draft; the first one stays a draft for good
+    signed = (await ready.sign()).version
+    assert await check_only(ready) is not None, "the older draft passes the check while nothing is served"
+    serve(ready, signed.id)
+    assert await ready.refused() == "not_built"
+    assert await check_refused(ready) == "not_built"
+    assert await check_only(ready) is None, "a check queued before serving has nothing left to check"
+    assert locked(ready) == [signed.id]
+
+
+async def test_a_draft_built_between_signing_and_serving_cannot_be_signed_after(ready: Case) -> None:
+    signed = (await ready.sign()).version
+    await ready.check()
+    serve(ready, signed.id)
+    assert await ready.refused() == "not_built"
+    assert await check_refused(ready) == "not_built"
+    assert locked(ready) == [signed.id]
+
+
+async def test_a_report_served_while_another_draft_is_being_signed_wins(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    signed = (await ready.sign()).version
+    await ready.check()
+    outcome: list[str] = []
+
+    async def sign() -> None:
+        try:
+            await ready.sign()
+            outcome.append("signed")
+        except ApiError as refused:
+            outcome.append(refused.code)
+
+    async with anyio.create_task_group() as tasks:
+        with ready.admin.transaction():  # served in another session, not committed yet
+            serve(ready, signed.id)
+            tasks.start_soon(sign)
+            for _ in range(100):  # until signing waits for that session (or has gone ahead without it)
+                cur = await aconn.execute(
+                    "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                )
+                row = await cur.fetchone()
+                if outcome or (row is not None and row[0]):
+                    break
+                await anyio.sleep(0.05)
+    assert outcome == ["not_built"]
+    assert locked(ready) == [signed.id]
+
+
+async def serve_through_the_route(case: Case, version_id: uuid.UUID) -> str:
+    """The version's status once served, or the refusal's code."""
+    body = ServeIn(served_on=dt.date(2026, 1, 5), sent_via="post")
+    try:
+        async with case.api_db.request(scope_for(case.world.expert)) as conn:
+            access = cast(CaseAccess, None)
+            return (await serve_version(case.world.case, version_id, body, access, conn, case.pack)).status
+    except ApiError as refused:
+        return refused.code
+
+
+def served(case: Case) -> list[uuid.UUID]:
+    rows = case.admin.execute(
+        "select v.id from app.report_versions v join app.report_servings s on s.report_version_id = v.id"
+        " where v.case_id = %s and v.status = 'served'",
+        (case.world.case,),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+async def two_signed(case: Case) -> tuple[uuid.UUID, uuid.UUID]:
+    first = (await case.sign()).version.id
+    await case.check()
+    return first, (await case.sign()).version.id
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+async def test_only_one_of_two_signed_reports_can_be_served(ready: Case, newest_first: bool) -> None:
+    first, second = await two_signed(ready)
+    one, other = (second, first) if newest_first else (first, second)
+    assert await serve_through_the_route(ready, one) == "served"
+    assert await serve_through_the_route(ready, other) == "served_use_supplementary"
+    assert await serve_through_the_route(ready, one) == "already_served"
+    assert served(ready) == [one]
+
+
+async def test_another_signed_report_can_still_be_served_once_the_served_one_is_withdrawn(ready: Case) -> None:
+    first, second = await two_signed(ready)
+    assert await serve_through_the_route(ready, first) == "served"
+    async with ready.api_db.request(scope_for(ready.world.expert)) as conn:
+        await withdraw_version(ready.world.case, first, WithdrawIn(reason="zz_reason"), cast(CaseAccess, None), conn)
+    assert await serve_through_the_route(ready, second) == "served"
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["two-reports", "one-report-twice"])
+async def test_two_serves_at_once_serve_one_report_once(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch, same: bool
+) -> None:
+    first, second = await two_signed(ready)
+    real = routes_serve._add_serving
+    outcome: list[str] = []
+    second_started = anyio.Event()
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        """The first serve stops here, not committed, until the second waits for it (or has gone ahead)."""
+        if not second_started.is_set():
+            second_started.set()
+            for _ in range(100):
+                cur = await aconn.execute(
+                    "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                )
+                row = await cur.fetchone()
+                if outcome or (row is not None and row[0]):
+                    break
+                await anyio.sleep(0.05)
+        return await real(*args, **kwargs)
+
+    async def run(version_id: uuid.UUID) -> None:
+        outcome.append(await serve_through_the_route(ready, version_id))
+
+    monkeypatch.setattr(routes_serve, "_add_serving", slow)
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(run, first)
+        await second_started.wait()
+        tasks.start_soon(run, first if same else second)
+    assert sorted(outcome) == sorted(["served", "already_served" if same else "served_use_supplementary"])
+    assert served(ready) == [first]
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+async def test_two_serves_waiting_behind_a_sign_serve_one_report(
+    ready: Case, api_dsn: str, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch, newest_first: bool
+) -> None:
+    """Both serves start while the second report is still a draft, and wait for its signature."""
+    first = (await ready.sign()).version.id
+    await ready.check()
+    newest = "select id from app.report_versions where case_id = %s order by version_no desc limit 1"
+    row = ready.admin.execute(newest, (ready.world.case,)).fetchone()
+    assert row is not None
+    second = row[0]
+    real = routes_sign._final_check_gate
+    signing, sign_on = anyio.Event(), anyio.Event()
+    outcome: dict[uuid.UUID, str] = {}
+
+    async def held(*args: Any, **kwargs: Any) -> None:
+        """The sign stops here, holding the case's versions, until both serves wait for it."""
+        signing.set()
+        await sign_on.wait()
+        await real(*args, **kwargs)
+
+    async def run(version_id: uuid.UUID) -> None:
+        outcome[version_id] = await serve_through_the_route(ready, version_id)
+
+    async def waiting(count: int) -> None:
+        for _ in range(100):
+            cur = await aconn.execute(
+                "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                " and datname = current_database()"
+            )
+            if await cur.fetchone() == (count,):
+                return
+            await anyio.sleep(0.05)
+        pytest.fail(f"{count} serves should be waiting for the signature")
+
+    monkeypatch.setattr(routes_sign, "_final_check_gate", held)
+    ready.api_db = Database(api_dsn, max_size=3)  # one connection each: the sign and the two serves
+    await ready.api_db.open()
+    try:
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(ready.sign)
+            await signing.wait()
+            one, other = (second, first) if newest_first else (first, second)
+            tasks.start_soon(run, one)
+            await waiting(1)
+            tasks.start_soon(run, other)
+            await waiting(2)
+            sign_on.set()
+    finally:
+        await ready.api_db.close()
+    assert sorted(locked(ready)) == sorted([first, second])
+    assert sorted(outcome.values()) == ["served", "served_use_supplementary"]
+    assert served(ready) == [v for v, status in outcome.items() if status == "served"]
+
+
+async def test_signing_waits_for_the_first_version_before_it_holds_any_other(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    """Two signs of different drafts, or a sign and a serve, take the case's versions in one order (by id), so
+    neither can hold a row the other needs next."""
+    ids = "select id from app.report_versions where case_id = %s order by id"
+    newest = "select id from app.report_versions where case_id = %s order by version_no desc limit 1"
+    while True:  # until the draft to sign is not itself the first one
+        await ready.check()
+        versions = [r[0] for r in ready.admin.execute(ids, (ready.world.case,)).fetchall()]
+        if ready.admin.execute(newest, (ready.world.case,)).fetchone() != (versions[0],):
+            break
+    waiting = False
+    async with anyio.create_task_group() as tasks:
+        with ready.admin.transaction():
+            ready.admin.execute("select 1 from app.report_versions where id = %s for update", (versions[0],))
+            tasks.start_soon(ready.sign)
+            for _ in range(100):
+                cur = await aconn.execute(
+                    "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                )
+                row = await cur.fetchone()
+                waiting = row is not None and row[0] > 0
+                if waiting:
+                    break
+                await anyio.sleep(0.05)
+            free = await (await aconn.execute(f"{ids} for update skip locked", (ready.world.case,))).fetchall()
+    assert waiting, "signing takes its turn on the first version"
+    assert [r[0] for r in free] == versions[1:]

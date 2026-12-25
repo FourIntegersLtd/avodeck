@@ -19,7 +19,7 @@ import pytest
 
 from app.core.packs import load_library
 from app.features.setup.focus import pack_terms
-from tests.http.test_setup_focus_confirm import arrange, focus_on, give_period  # noqa: F401
+from tests.http.test_setup_focus_confirm import arrange, confirm, focus_on, give_period  # noqa: F401
 from tests.http.test_setup_focus_terms import UNCOVERED, WORDING
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
@@ -88,7 +88,7 @@ async def test_confirming_neither_ticks_nor_adds_a_word(
     typed = await client.post(url(world, f"focus/issues/{own}/terms"), json={"term": "blood count"})
     assert typed.status_code == 201
     before = await shown(client, world)
-    done = await client.post(url(world, "focus/confirm"))
+    done = await confirm(client, world)
     assert done.status_code == 200 and done.json()["words"] == 1
     assert await shown(client, world) == before  # the words on the screen are as the expert left them
     assert [t["term"] for t in snapshot(admin, world)["terms"]] == ["blood count"]
@@ -125,10 +125,10 @@ async def test_a_word_shown_on_an_untouched_letter_issue_can_be_ticked_and_untic
     kept = await client.patch(url(world, f"focus/issues/{issue}"), json={"confirm": True}, headers={"if-match": '"1"'})
     assert kept.json()["terms"] == after
     assert (await tick(client, world, first)).json()["ticked"] is True
-    assert (await client.post(url(world, "focus/confirm"))).json()["words"] == 2
+    assert (await confirm(client, world)).json()["words"] == 2
     ticked = next(t for t in (await shown(client, world))[1] if t["id"] == second["id"])
     assert (await tick(client, world, ticked, ticked=False)).json()["ticked"] is False
-    assert (await client.post(url(world, "focus/confirm"))).json()["words"] == 1
+    assert (await confirm(client, world)).json()["words"] == 1
 
 
 async def test_a_word_shown_on_an_untouched_letter_issue_is_only_the_named_experts_to_tick(
@@ -148,7 +148,7 @@ async def test_a_version_says_whether_each_word_was_typed_or_ticked(
 ) -> None:
     arrange(admin, world)
     client = await client_for(world["expert"])
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     assert {t["term"]: (t["origin"], t["chosen"]) for t in snapshot(admin, world)["terms"]} == {
         "fever": ("pack", "ticked"),
         "bowel symptoms": ("ai", "ticked"),
@@ -161,7 +161,7 @@ async def test_a_version_recorded_before_words_said_how_they_were_chosen_is_not_
 ) -> None:
     arrange(admin, world)
     client = await client_for(world["expert"])
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     old = snapshot(admin, world)
     for term in old["terms"]:
         term.pop("chosen", None)
@@ -169,6 +169,6 @@ async def test_a_version_recorded_before_words_said_how_they_were_chosen_is_not_
     admin.execute("update app.focus_versions set snapshot = %s where case_id = %s", (json.dumps(old), world["case"]))
     admin.execute("set session_replication_role = origin")
     assert (await client.get(url(world, "focus"))).json()["pending_changes"] is False
-    again = (await client.post(url(world, "focus/confirm"))).json()
+    again = (await confirm(client, world)).json()
     assert (again["version"], again["changed"]) == (1, False)
     assert all("chosen" not in t for t in snapshot(admin, world)["terms"])  # nothing is claimed about them afterwards

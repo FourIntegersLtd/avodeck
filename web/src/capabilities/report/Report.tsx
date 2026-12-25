@@ -137,6 +137,7 @@ export function ReportScreen() {
       )}
       {wait.waiting && <Notice tone="mint"><p>{w("building")}</p></Notice>}
       {!version && <Notice tone="mint"><p>{w("report.empty")}</p></Notice>}
+      {data.older_wording && <Notice tone="amber"><p>{w("report.older_wording")}</p></Notice>}
       {version?.template_fallback && <Notice tone="amber"><p>{w("report.fallback")}</p></Notice>}
 
       <div className="rp-report">

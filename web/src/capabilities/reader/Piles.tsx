@@ -5,19 +5,20 @@
 // page order is one tap away. Until a page is read only the names of the searches are shown (rule 3). The answers carry
 // ids and page numbers, never the words of a page, and the address carries term ids, never the expert's words (rule 6).
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { humanise } from "../../foundation/i18n";
-import { formatDay } from "../../foundation/i18n/dates";
+import { formatDay, formatMoment } from "../../foundation/i18n/dates";
 import { useResource } from "../../foundation/lib/useResource";
 import { screenPath } from "../../foundation/lib/screens";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Notice } from "../../foundation/ui";
+import { ApplyWords } from "./ApplyWords";
 import { count } from "./data";
-import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, PAGE_ORDER, pageLink } from "./entryLinks";
+import { checkLink, fromCheck, nextEntry, NOT_IN_ORDER, orderLink, PAGE_ORDER, pageLink } from "./entryLinks";
 import { GROUPS, isList, listQuery, Why, type ListKey } from "./Why";
 import { w, type WordKey } from "./words";
 
@@ -63,7 +64,7 @@ function EntryRow({
             ))}
           </ul>
         )}
-        <Why entry={entry} terms={terms} />
+        <Why entry={entry} terms={terms} list />
         <div className="rd-pile-entry__actions">
           <LinkButton variant="secondary" to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
@@ -90,7 +91,7 @@ function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: En
   return parts.map((p, i) => (
     <section key={i} className={`rd-part rd-part--${p.key}`} aria-labelledby={`rd-part-${i}`}>
       <h2 id={`rd-part-${i}`}>{w(`piles.part_${p.key}`)}</h2>
-      {p.key === "full" && <p>{w("piles.part_full_lead")}</p>}
+      {p.key !== "rest" && <p>{w(`piles.part_${p.key}_lead`)}</p>}
       <ul className="rd-pile-list">
         {p.entries.map((e) => (
           <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
@@ -121,10 +122,11 @@ const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
 
 /** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped.
  * One the server does not list was not part of this sort: it is switched off, and is said to be. */
-function Searches({ caseId, changed, stopped }: { caseId: string; changed: number; stopped: boolean }) {
+function Searches({ caseId, changed, stopped, locale }: { caseId: string; changed: number; stopped: boolean; locale: string | null | undefined }) {
   const { data, error } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })), [caseId, changed]);
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
+  const moved = data.moved; // left out when there is no earlier sort
   const outcome = (route: (typeof SEARCHES)[number]) => {
     const status = data.searches.find((s) => s.route === route)?.status ?? "off";
     return w(`piles.search_${status === "not_finished" && !stopped ? "running" : status}`);
@@ -137,11 +139,21 @@ function Searches({ caseId, changed, stopped }: { caseId: string; changed: numbe
           <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
         ))}
       </ul>
+      {moved && <p>{w(moved.earlier + moved.later > 0 ? "piles.moved" : "piles.moved_none", { earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
     </section>
   );
 }
 
-type Message = { tone: "error" | "success"; text: string };
+/** Since when the records are being sorted: a time the server recorded, never a guess at how long is left. When it
+ * cannot be loaded nothing is added to the wait. */
+function SortSince({ caseId, changed, locale }: { caseId: string; changed: number; locale: string | null | undefined }) {
+  const { data } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/process", { params: { path: { case_id: caseId } } })), [caseId, changed]);
+  const sort = data?.sort;
+  if (!sort) return null;
+  return <p>{w(sort.started_at ? "piles.sort_started" : "piles.sort_waiting", { when: formatMoment(sort.started_at ?? sort.queued_at, locale) })}</p>;
+}
+
+type Message = { tone: "error" | "success"; text: string; addIssue?: boolean };
 
 function SpotCheck({
   caseId,
@@ -167,6 +179,7 @@ function SpotCheck({
   const [word, setWord] = useState("");
   const [message, setMessage] = useState<Message | null>(null);
   const [pending, setPending] = useState(false); // one step at a time: a second tap while one is saving does nothing
+  const [refused, setRefused] = useState(0); // how often the issues had changed when the words were to be used
   useEffect(() => setMine(null), [changed, cursor]);
   const view = mine ?? spot.data;
   if (!view) return spot.error ? <LoadError onRetry={spot.reload} /> : <Loading inline />;
@@ -179,11 +192,13 @@ function SpotCheck({
     try {
       await step();
     } catch (error) {
-      setMessage({ tone: "error", text: errorMessage(error, { conflict: "reader.piles.changed", ...own }) });
+      const addIssue = error instanceof ApiError && error.code === "no_issues";
+      setMessage({ tone: "error", text: errorMessage(error, { conflict: "reader.piles.changed", ...own }), addIssue });
       if (error instanceof ApiError && error.code === "conflict") {
         setMine(null);
         spot.reload();
       }
+      if (error instanceof ApiError && error.code === "focus_changed") setRefused((n) => n + 1);
     } finally {
       setPending(false);
     }
@@ -213,23 +228,33 @@ function SpotCheck({
       },
       { not_available: "reader.piles.add_unavailable", invalid: "reader.piles.add_invalid" },
     );
-  const applyWords = () =>
+  const applyWords = (seen: string) =>
     run(
       async () => {
-        await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/apply-words", { params: { path } }));
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/spot-check/apply-words", { params: { path }, body: { seen } }));
         setOffer(false);
         setMessage({ tone: "success", text: w("piles.use_done") });
         onApplied();
       },
-      { not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", not_available: "reader.piles.use_unavailable" },
+      { focus_changed: "reader.piles.use_changed", not_finished: "reader.piles.use_not_finished", no_words: "reader.piles.use_no_words", no_issues: "reader.piles.use_no_issues", not_available: "reader.piles.use_unavailable" },
     );
 
+  const issues = screenPath("issues", { caseId });
   const words: string[] = view.waiting_words ?? []; // none are sent before the draw they are kept with
   return (
     <section className="rd-spot" aria-labelledby="rd-spot-heading">
       <h2 id="rd-spot-heading">{w("piles.spot_heading")}</h2>
       <p>{w("piles.spot_lead", { size: count(view.sample_size, locale) })}</p>
-      {message && <Notice tone={message.tone}>{message.text}</Notice>}
+      {message && (
+        <Notice tone={message.tone}>
+          <p>{message.text}</p>
+          {message.addIssue && issues && (
+            <LinkButton variant="secondary" to={issues}>
+              {w("piles.use_add_issue")}
+            </LinkButton>
+          )}
+        </Notice>
+      )}
       {!view.drawn && canAnswer && (
         <Button disabled={pending} onClick={draw}>
           {w("piles.spot_show")}
@@ -258,11 +283,7 @@ function SpotCheck({
           {!view.answered ? (
             <p>{w("piles.found_wait")}</p>
           ) : (
-            canAnswer && (
-              <Button disabled={pending} onClick={applyWords}>
-                {w("piles.use_words")}
-              </Button>
-            )
+            canAnswer && <ApplyWords caseId={caseId} locale={locale} changed={`${changed}-${refused}`} pending={pending} onUse={(seen) => void applyWords(seen)} />
           )}
         </div>
       )}
@@ -332,12 +353,21 @@ function SpotCheck({
   );
 }
 
+/** The address this screen had before: the same group and the same part of the check, under the address it has now. */
+export function OldAddress() {
+  const { item } = useCaseFrame();
+  const [params] = useSearchParams();
+  const state: unknown = useLocation().state;
+  const query = new URLSearchParams([...params].map(([key, value]) => [key === "pile" ? "group" : key, value]));
+  return <Navigate to={{ pathname: orderLink(item.id), search: query.toString() }} state={state} replace />;
+}
+
 export function Piles() {
   const { item, pack } = useCaseFrame();
   const caseId = item.id;
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const address = params.get("pile");
+  const address = params.get("group");
   const asked = isList(address) ? address : null;
   const choice = useFocusChoice(caseId); // the staff flag and the expert's choice for the case, resolved by the server
   const on = choice.data?.on === true;
@@ -427,9 +457,12 @@ export function Piles() {
       {bar}
       <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
       <p className="rd-piles__lead">{w("piles.lead")}</p>
-      <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} />
+      <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} locale={locale} />
       {notice ? (
-        <Notice tone={data.status === "failed" ? "amber" : "info"}>{w(notice)}</Notice>
+        <Notice tone={data.status === "failed" ? "amber" : "info"}>
+          <p>{w(notice)}</p>
+          {data.status === "scoring" && <SortSince caseId={caseId} changed={changed} locale={locale} />}
+        </Notice>
       ) : (
         <>
           {startMessage && <Notice tone={startMessage.tone}>{startMessage.text}</Notice>}
@@ -447,21 +480,17 @@ export function Piles() {
           )}
           <p>{w(coreTotal > 0 ? "piles.total_core" : "piles.total", totals)}</p>
           <nav aria-label={w("piles.groups")} className="rd-piles__groups">
-            <Link className="rd-pile-tab" to={`/cases/${caseId}/read/piles?pile=core`} aria-current={pile === "core" ? "page" : undefined}>
+            <Link className="rd-pile-tab" to={orderLink(caseId, "core")} aria-current={pile === "core" ? "page" : undefined}>
               <span>{w("piles.group_core")}</span>{" "}
               {core.data && <span className="rd-pile-tab__count">{w("piles.core_progress", { read: count(core.data.core_read, locale), total: count(coreTotal, locale) })}</span>}
             </Link>
             {visible.map((p) => (
-              <Link
-                key={p}
-                className="rd-pile-tab"
-                to={`/cases/${caseId}/read/piles?pile=${p}`}
-                aria-current={p === pile ? "page" : undefined}
-              >
+              <Link key={p} className="rd-pile-tab" to={orderLink(caseId, p)} aria-current={p === pile ? "page" : undefined}>
                 <span>{w(`piles.group_${p}` as WordKey)}</span> <span className="rd-pile-tab__count">{count(data.counts[p] ?? 0, locale)}</span>
               </Link>
             ))}
           </nav>
+          {data.updating && <Notice tone="info">{w("piles.updating")}</Notice>}
           {data.status === "partial" && <Notice tone="amber">{w("piles.partial")}</Notice>}
           {pile === "none" && (
             <SpotCheck

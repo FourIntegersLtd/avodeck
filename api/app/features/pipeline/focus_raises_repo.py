@@ -75,6 +75,16 @@ async def lock_run(conn: AsyncConnection, focus_version_id: uuid.UUID, route: Ro
     )
 
 
+async def missed_entries(conn: AsyncConnection, focus_version_id: uuid.UUID) -> dict[str, set[uuid.UUID]]:
+    """The entries each search of the version could not look at, for the searches whose record names them (0158)."""
+    cur = await conn.execute(
+        "select route, missed_entry_ids from app.focus_route_runs"
+        " where focus_version_id = %s and missed_entry_ids is not null",
+        (focus_version_id,),
+    )
+    return {route: set(ids) for route, ids in await cur.fetchall()}
+
+
 async def store_runs(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -83,16 +93,19 @@ async def store_runs(
     *,
     pack_versions: Mapping[str, str],
     rule_set: int,
+    missed: Mapping[str, Collection[uuid.UUID] | None] | None = None,
 ) -> None:
-    """One record per route for this version; a second sort replaces it, so it always speaks of the newest."""
+    """One record per route for this version; a second sort replaces it, so it always speaks of the newest.
+    `missed`: the entries each search could not look at; none or no key when they are not known."""
     for run in runs:
         await conn.execute(
             "insert into app.focus_route_runs (case_id, focus_version_id, route, status, considered, raised,"
-            " not_covered, pack_versions, rule_set, started_at, finished_at)"
-            " values (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)"
+            " not_covered, missed_entry_ids, pack_versions, rule_set, started_at, finished_at)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)"
             " on conflict (focus_version_id, route) do update set status = excluded.status,"
             " considered = excluded.considered, raised = excluded.raised, not_covered = excluded.not_covered,"
-            " pack_versions = excluded.pack_versions, rule_set = excluded.rule_set,"
+            " missed_entry_ids = excluded.missed_entry_ids, pack_versions = excluded.pack_versions,"
+            " rule_set = excluded.rule_set,"
             " started_at = excluded.started_at, finished_at = excluded.finished_at",
             (
                 case_id,
@@ -102,6 +115,7 @@ async def store_runs(
                 run.considered,
                 run.raised,
                 run.not_covered,
+                None if (ids := (missed or {}).get(run.route)) is None else sorted(ids),
                 json.dumps(dict(pack_versions)),
                 rule_set,
                 run.started_at,

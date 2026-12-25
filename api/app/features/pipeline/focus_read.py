@@ -23,7 +23,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
-from app.core.ai.kit import AiTask
+from app.core.ai.cell import EndpointNotAllowed, ModelNotAllowed
+from app.core.ai.kit import AiTask, InvalidOutput
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.features.pipeline import extract
@@ -66,11 +67,18 @@ class Read:
 
 @dataclass(frozen=True)
 class BatchRead:
-    """The entries of a batch that were answered. `paused` is why the model could not be asked, if it could not."""
+    """The entries of a batch that were answered. `paused` is why the model could not be asked, if it could not.
+    `asked`: the entries the model answered about, whatever came of it: those cost money. `unanswered`: the entries
+    whose request cannot have reached the model. An entry in neither may have cost money."""
 
     reads: dict[uuid.UUID, Read]
     paused: str | None = None
+    asked: frozenset[uuid.UUID] = frozenset()
+    unanswered: frozenset[uuid.UUID] = frozenset()
 
+
+# Why the kit pauses before the model has anything to answer.
+NOT_SENT = frozenset({"cost_guard", "model_unavailable", "key_service_unreachable"})
 
 Ask = Callable[[Sequence[Item]], Awaitable[Mapping[str, Any]]]
 
@@ -175,17 +183,30 @@ def raised(read: Read) -> Raise | None:
 
 async def read_batch(ask: Ask, items: Sequence[Item], reasons: Collection[str]) -> BatchRead:
     """Never raises for a failed call: what has no answer is left out, and the caller counts it as not covered. An
-    answer the schema refused was already asked for twice (`AiKit`), so it is not asked for again here."""
+    answer the schema refused was already asked for twice (`AiKit`), so it is not asked for again here. `asked` holds
+    the entries the model answered about, also when the answer was invalid or cut off. The others are `unanswered`
+    only when the request was stopped before it was sent (`NOT_SENT`, or a model or endpoint that is not this cell's).
+    Any other failure may have been paid for: a timeout and a dropped connection arrive as `service_busy`, and a
+    refusal can come after a reply."""
     reads: dict[uuid.UUID, Read] = {}
+    asked: frozenset[uuid.UUID] = frozenset()
     for _ in range(2):
         waiting = [item for item in items if item.entry_id not in reads]
         if not waiting:
             break
+        ids = {item.entry_id for item in waiting}
         try:
-            reads |= checked(waiting, await ask(waiting), reasons)
+            answer = await ask(waiting)
+            asked |= ids
+            reads |= checked(waiting, answer, reasons)
         except ProcessingPaused as why:
-            return BatchRead(reads, paused=why.reason)
+            unsent = ids - asked if why.reason in NOT_SENT else set()
+            return BatchRead(reads, paused=why.reason, asked=asked, unanswered=frozenset(unsent))
         except Exception as exc:
             log.warning("a batch of entries has no AI read: %s", type(exc).__name__)
+            if isinstance(exc, InvalidOutput):
+                asked |= ids
+            if isinstance(exc, ModelNotAllowed | EndpointNotAllowed):
+                return BatchRead(reads, asked=asked, unanswered=frozenset(ids - asked))
             break
-    return BatchRead(reads)
+    return BatchRead(reads, asked=asked)

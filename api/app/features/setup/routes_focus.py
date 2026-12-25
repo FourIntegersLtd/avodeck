@@ -15,6 +15,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import date, datetime
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -32,6 +33,7 @@ from app.core.contracts.focus import (
     SCORE_FOCUS,
     CorePreview,
     case_focus,
+    core_entries,
     core_preview,
     enabled_routes,
     frozen_settings,
@@ -40,13 +42,14 @@ from app.core.contracts.focus import (
     require_focus_on,
     scoring_status,
     set_case_choice,
+    version_settings,
 )
 from app.core.contracts.focus import unticked_for_you_count as _unticked_for_you
 from app.core.contracts.record_entries import entries_status
 from app.core.errors import ApiError, ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
-from app.core.packs import MergedPack
+from app.core.packs import MergedPack, default_library
 from app.features.setup import ai_tasks, focus, services
 from app.features.setup.common import not_found
 from app.features.setup.router import router
@@ -113,21 +116,22 @@ class FocusOut(BaseModel):
     reading: bool = Field(description="A letter is still being read, so issues may still appear.")
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
     pending_changes: bool = Field(
-        description="What a confirm would record now differs from the newest confirmed version (or there is none yet):"
-        " issues or words changed since, or the packs moved on, and only a confirm puts them in force."
+        description="The expert has issues, words or dates that are not in the newest confirmed version (or there is"
+        " none yet), and only a confirm puts them in force. False when only the packs or searches changed"
+        " (`packs_updated`)."
     )
     packs_updated: bool = Field(
-        description="Changes are pending only because the packs have moved on since the newest confirmed version: the"
-        " expert changed nothing, but the records are still sorted by the earlier lists."
+        description="The packs or the searches have changed since the newest confirmed version and the expert changed"
+        " nothing: the records are still sorted by the earlier ones until they confirm again."
     )
     fingerprint: str = Field(
-        description="Stands for what this answer shows: the issues, their words with each tick, and the dates."
-        " Send it back as `seen` when confirming."
+        description="Stands for what this answer shows: the issues, their words with each tick, the dates, and the"
+        " packs and searches in force. Send it back as `seen` when confirming."
     )
     unticked_for_you: int = Field(
-        description="Words of the issues in play that Avodeck itself had ticked and has unticked (migration 0384), and"
-        " that are still unticked. Back to 0 once the expert confirms what they see; until then the records may still"
-        " be sorted by them."
+        description="Words of the issues in play (of every issue, once all are taken out of a confirmed case) that"
+        " Avodeck itself had ticked and has unticked (migration 0384), and that are still unticked. Back to 0 once the"
+        " expert confirms what they see; until then the records may still be sorted by them."
     )
 
 
@@ -150,6 +154,16 @@ class FocusConfirmedOut(BaseModel):
     words: int
     changed: bool = Field(description="False when nothing differs from the last confirmed version.")
     scoring_queued: bool
+    must_read_before: int | None = Field(
+        default=None,
+        description="How many entries had to be read in full until this confirm (pages set aside left out). None for a"
+        " first confirm, one that changed nothing, or an earlier version with no must-read group.",
+    )
+    must_read_now: int | None = Field(
+        default=None,
+        description="How many entries must be read in full now, by the entries found so far; none when"
+        " `must_read_before` is.",
+    )
 
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -307,24 +321,50 @@ async def _issues(conn: DbConn, case_id: uuid.UUID, pack: Any, only: uuid.UUID |
     ]
 
 
-def _fingerprint(issues: list[FocusIssueOut], period: FocusPeriodOut | None, index_date: date | None) -> str:
+async def _shown(
+    conn: DbConn, case_id: uuid.UUID, pack: MergedPack
+) -> tuple[list[FocusIssueOut], FocusPeriodOut | None, date | None, dict[str, Any]]:
+    """What the screen shows and a confirm attests to, and last what a version freezes of ours (`_OURS`), which decides
+    the count shown beside it; `_fingerprint` is taken of it all."""
+    # no part of ours depends on the dates, and there may be none yet
+    routes, meaning = await enabled_routes(conn, case_id), await meaning_by_entry_on(conn, case_id)
+    frozen = frozen_settings(pack, date.min, date.min, routes=routes, meaning_by_entry=meaning)
+    return (
+        await _issues(conn, case_id, pack),
+        await _period(conn, case_id),
+        await _index_date(conn, case_id),
+        {k: v for k, v in frozen.items() if k in _OURS},
+    )
+
+
+def _fingerprint(
+    issues: list[FocusIssueOut],
+    period: FocusPeriodOut | None,
+    index_date: date | None,
+    ours: dict[str, Any],
+    adding: Iterable[str] = (),
+) -> str:
     """One value for everything on the screen that a confirm attests to: each issue with its wording, whether it is
-    taken out, and its words with their ticks; the period and the date of the event. What only the store knows (a
-    version number, whether an offered word is stored yet) is left out."""
+    taken out, and its words with their ticks; the period and the date of the event; the packs, rules and searches in
+    force. What only the store knows (a version number, whether an offered word is stored yet, the capitals a word was
+    typed in) is left out. With `adding` (words in lower case) it is what the same screen gives once those are ticked
+    on every issue not taken out."""
+    more = dict.fromkeys(adding, True)
     shown = {
         "issues": [
             [
                 str(i.id),
                 i.status == "removed",
                 i.confirmed_text or i.text_verbatim,
-                sorted((t.term, t.ticked) for t in i.terms),
+                sorted(({t.term.lower(): t.ticked for t in i.terms} | ({} if i.status == "removed" else more)).items()),
             ]
             for i in issues
         ],
         "period": [period.start.isoformat(), period.end.isoformat()] if period else None,
         "index_date": index_date.isoformat() if index_date else None,
+        "ours": ours,
     }
-    return hashlib.sha256(json.dumps(shown).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
 
 
 async def _issue_row(conn: DbConn, case_id: uuid.UUID, issue_id: uuid.UUID) -> dict[str, Any]:
@@ -371,6 +411,21 @@ def _same(old: dict[str, Any], new: dict[str, Any]) -> bool:
     ]
     ours, theirs = {**old, "pack_versions": None}, {**new, "terms": terms, "pack_versions": None}
     return ours == theirs
+
+
+# What a version freezes that is Avodeck's to change, never the expert's: a release or a flag moves these.
+_OURS = ("pack_versions", "rule_set", "routes", "meaning_by_entry")
+
+
+def _same_from_expert(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Whether the expert changed nothing since `old`: the issues, words and dates are its own. The topic the packs
+    file a word under is not theirs (R10-16)."""
+
+    def theirs(snapshot: dict[str, Any]) -> dict[str, Any]:
+        terms = [{**t, "pack_topic_key": None} for t in snapshot["terms"]]
+        return {**{k: v for k, v in snapshot.items() if k not in _OURS}, "terms": terms}
+
+    return _same(theirs(old), theirs(new))
 
 
 def _packs_moved_on(old: dict[str, Any], new: dict[str, Any]) -> bool:
@@ -569,11 +624,12 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         conn, case_id
     )
     snapshot = await _snapshot(conn, case_id, pack)
-    issues, period = await _issues(conn, case_id, pack), await _period(conn, case_id)
-    index_date = await _index_date(conn, case_id)
+    shown = await _shown(conn, case_id, pack)
+    issues, period, index_date, _ = shown
     before = last["snapshot"] if last else None
-    same = before is not None and _same(before, snapshot)
-    packs_updated = before is not None and same and bool(snapshot["issues"]) and _packs_moved_on(before, snapshot)
+    recorded = before is not None or bool(snapshot["issues"])  # else a confirm would have nothing to record
+    unchanged = before is not None and _same_from_expert(before, snapshot)  # by the expert
+    ours_moved = before is not None and (not _same(before, snapshot) or _packs_moved_on(before, snapshot))
     return FocusOut(
         index_date=index_date,
         period=period,
@@ -581,10 +637,13 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         version=int(last["version"]) if last else None,
         reading=reading,
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
-        pending_changes=bool(snapshot["issues"]) and (not same or packs_updated),
-        packs_updated=packs_updated,
-        fingerprint=_fingerprint(issues, period, index_date),
-        unticked_for_you=await _unticked_for_you(conn, case_id),
+        pending_changes=recorded and not unchanged,
+        packs_updated=unchanged and ours_moved,
+        fingerprint=_fingerprint(*shown),
+        # with every issue taken out, theirs still wait in the version in force for the next confirm
+        unticked_for_you=await _unticked_for_you(
+            conn, case_id, include_removed_issues=before is not None and not snapshot["issues"]
+        ),
     )
 
 
@@ -831,21 +890,34 @@ async def suggest_terms(
 @router.post("/cases/{case_id}/focus/confirm", response_model=FocusConfirmedOut)
 async def confirm_focus(
     case_id: uuid.UUID,
+    body: FocusConfirmIn,
     access: Confirm,
     _on: On,
     request: Request,
     conn: DbConn,
-    body: FocusConfirmIn | None = None,
 ) -> FocusConfirmedOut:
     """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
-    `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that. The
-    body may be left out only until every client sends it."""
-    done = await _confirm(conn, case_id, await _pack(request, conn, case_id), seen=body.seen if body else None)
-    if body is not None:  # they were shown which words we unticked, and why
-        await conn.execute(
-            "update app.focus_terms set unticked_for_you = false where case_id = %s and unticked_for_you", (case_id,)
-        )
+    `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.
+    A case confirmed before may be confirmed with every issue taken out: the version then holds none."""
+    done = await _confirm(conn, case_id, await _pack(request, conn, case_id), seen=body.seen)
+    await _unticked_words_seen(conn, case_id)
     return done
+
+
+async def _unticked_words_seen(conn: DbConn, case_id: uuid.UUID) -> None:
+    """The expert confirmed what the screen showed: which words we unticked, and why. They are no longer counted."""
+    await conn.execute(
+        "update app.focus_terms set unticked_for_you = false where case_id = %s and unticked_for_you", (case_id,)
+    )
+
+
+async def _refuse_unseen(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str) -> None:
+    if seen != _fingerprint(*await _shown(conn, case_id, pack)):
+        raise _changed_since()
+
+
+def _changed_since() -> ApiError:
+    return ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
 
 
 async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
@@ -854,26 +926,43 @@ async def _take_turns(conn: DbConn, case_id: uuid.UUID) -> None:
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
 
 
-async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str | None = None) -> FocusConfirmedOut:
-    await _take_turns(conn, case_id)
+async def _in_play(conn: DbConn, case_id: uuid.UUID) -> bool:
     cur = await conn.execute(
-        "select count(*) from app.focus_issues where case_id = %s and status <> 'removed'", (case_id,)
+        "select exists (select 1 from app.focus_issues where case_id = %s and status <> 'removed')", (case_id,)
     )
     row = await cur.fetchone()
-    if not row or not row[0]:
-        raise ApiError("no_issues", "There is no issue to confirm.", 409)
-    if await _period(conn, case_id) is None:
+    return bool(row and row[0])
+
+
+def _no_issues() -> ApiError:
+    return ApiError("no_issues", "There is no issue to confirm.", 409)
+
+
+async def _must_read(conn: DbConn, case_id: uuid.UUID, version: int) -> int | None:
+    """How many entries `version`, the newest, means reading in full: what its sort stored, or the count for its dates
+    while there is none. None when it froze no dates of the expert's own: it had no must-read group."""
+    settings = await version_settings(conn, case_id, version)
+    if settings is None or settings.period is None or settings.period.source != "expert":
+        return None
+    if await scoring_status(conn, case_id) == "ready":
+        return len(await core_entries(conn, case_id, version))
+    counted = await core_preview(conn, case_id, settings.period.start, settings.period.end)
+    return counted.total if counted else None
+
+
+async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str) -> FocusConfirmedOut:
+    await _take_turns(conn, case_id)
+    last, period = await _last_version(conn, case_id), await _period(conn, case_id)
+    if (last is None or period is None) and not await _in_play(conn, case_id):
+        raise _no_issues()
+    if period is None:
         raise ApiError("invalid", "Set the period you will read in full first.", 422)
     await conn.execute(
         "update app.focus_issues set status = 'confirmed' where case_id = %s and status = 'suggested'", (case_id,)
     )
     snapshot = await _snapshot(conn, case_id, pack)
     # Looked at after the snapshot: a change another request saves in between is caught here as well.
-    if seen is not None and seen != _fingerprint(
-        await _issues(conn, case_id, pack), await _period(conn, case_id), await _index_date(conn, case_id)
-    ):
-        raise ApiError("focus_changed", "Something changed since this was shown. Reload to see the latest.", 409)
-    last = await _last_version(conn, case_id)
+    await _refuse_unseen(conn, case_id, pack, seen)
     issues, terms = snapshot["issues"], snapshot["terms"]
     if last is not None and _same(last["snapshot"], snapshot) and not _packs_moved_on(last["snapshot"], snapshot):
         # nothing new to record, but scoring that failed or never started is tried again (one waiting job at most)
@@ -882,6 +971,8 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
         return FocusConfirmedOut(
             version=last["version"], issues=len(issues), words=len(terms), changed=False, scoring_queued=queued
         )
+    must_read_before = await _must_read(conn, case_id, last["version"]) if last else None  # while it is the newest
+    counted = await core_preview(conn, case_id, period.start, period.end) if must_read_before is not None else None
     number = (last["version"] if last else 0) + 1
     await conn.execute(
         "insert into app.focus_versions (case_id, version, snapshot, confirmed_by)"
@@ -890,18 +981,40 @@ async def _confirm(conn: DbConn, case_id: uuid.UUID, pack: MergedPack, seen: str
     )
     await audit.record(conn, action="focus.confirmed", target=f"focus_version:{case_id}:{number}", case_id=case_id)
     queued = await queue_focus_scoring(conn, case_id) is not None
-    return FocusConfirmedOut(version=number, issues=len(issues), words=len(terms), changed=True, scoring_queued=queued)
+    return FocusConfirmedOut(
+        version=number,
+        issues=len(issues),
+        words=len(terms),
+        changed=True,
+        scoring_queued=queued,
+        must_read_before=must_read_before if counted else None,
+        must_read_now=counted.total if counted else None,
+    )
 
 
-async def add_focus_words(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...]) -> int:
+async def add_focus_words(
+    conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID, terms: tuple[str, ...], *, seen: str
+) -> int:
     """Add the words collected in a spot check to every issue not removed, as the expert's own ticked words, and
     confirm once: one new version and one sort however many words. Returns the version now in force (the last one when
     every word was already in it). The words show no issue of their own, so none is guessed.
 
     This is a confirm, so it needs what a confirm needs (an issue, a period) and takes every other change waiting with
     it. A refusal undoes the caller's whole request. The caller has checked the access (`require_case_access`); the
-    database checks it again and records `person_id`, the person of the request, on the version."""
+    database checks it again and records `person_id`, the person of the request, on the version.
+
+    `seen` is the `fingerprint` of the `GET /focus` the expert was shown before adding the words: 409 `focus_changed`
+    when it is no longer that, and the words we unticked count as looked at once it is confirmed. It is compared before
+    the words go in, and the confirm is then held to the same with only these words more, because other tabs and the
+    letter job do not wait for it."""
     await _take_turns(conn, case_id)
+    # the packs `GET /focus` reads (`create_app` gives the app this same library), not those the jobs were given
+    pack = default_library().combine(*await _case_packs(conn, case_id))
+    shown = await _shown(conn, case_id, pack)
+    if seen != _fingerprint(*shown):
+        raise _changed_since()
+    if not await _in_play(conn, case_id):  # nothing to hold the words: a confirm would drop them
+        raise _no_issues()
     words: dict[str, str] = {}
     for word in (" ".join(term.split()) for term in terms):
         if word:
@@ -918,5 +1031,6 @@ async def add_focus_words(conn: DbConn, case_id: uuid.UUID, person_id: uuid.UUID
         )
         for (term_id,) in await cur.fetchall():
             await audit.record(conn, action="focus.term_changed", target=f"focus_term:{term_id}", case_id=case_id)
-    pack = services.current().packs.combine(*await _case_packs(conn, case_id))
-    return (await _confirm(conn, case_id, pack)).version
+    done = await _confirm(conn, case_id, pack, seen=_fingerprint(*shown, adding=words))
+    await _unticked_words_seen(conn, case_id)
+    return done.version

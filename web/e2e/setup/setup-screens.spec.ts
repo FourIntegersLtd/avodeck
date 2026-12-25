@@ -58,9 +58,9 @@ test("S06 What you've been asked", async ({ page }) => {
   await expectAccessible(page);
 });
 
-test("S06b Issues in this case: confirming without the dates to read in full asks for them", async ({ page }) => {
+test("S06b Issues and the dates you will read in full: confirming without the dates to read in full asks for them", async ({ page }) => {
   await page.goto(`/cases/${CASE_A}/issues`);
-  await expect(page.getByRole("heading", { level: 1, name: "Issues in this case" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeVisible();
   const dates = page.getByRole("form", { name: "Must read in full" });
   await expect(dates.getByText("Every entry with no date")).toBeVisible();
   await page.getByRole("button", { name: "Confirm issues" }).click();

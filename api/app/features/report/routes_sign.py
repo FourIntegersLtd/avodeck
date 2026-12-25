@@ -28,18 +28,19 @@ from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.email_address import is_email
+from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.features.report.checks import (
+    checks_moved_on,
     declaration_version,
     draft_out_of_date,
     named_expert,
     scope_problems,
     standing_problems,
-    undecided_findings,
 )
-from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
+from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, hold_versions, is_served, not_found
 from app.features.report.jobs import file_path, latest_draft
 from app.features.report.router import router
 from app.features.report.signing import (
@@ -110,9 +111,9 @@ async def require_recipient_address(conn: Any, case_id: uuid.UUID) -> None:
         )
 
 
-async def _final_check_gate(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
+async def _final_check_gate(conn: Any, case_id: uuid.UUID, pack: Any, version_id: uuid.UUID) -> None:
     cur = await conn.execute(
-        "select report_version_id, passed from app.final_check_runs where case_id = %s"
+        "select report_version_id, passed, results, rules_sha from app.final_check_runs where case_id = %s"
         " order by at desc, created_at desc limit 1",
         (case_id,),
     )
@@ -121,6 +122,8 @@ async def _final_check_gate(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID
         raise conflict("final_check_needed", "Run the final check on the latest draft first.")
     if not run[1]:
         raise conflict("final_check_failed", "Fix what the final check found first.")
+    if checks_moved_on(pack, run[2], run[3]):
+        raise conflict("final_check_needed", "The final check has changed since you ran it. Check my report again.")
 
 
 async def _signed_name(conn: Any, case_id: uuid.UUID, kind: str, language: str) -> str:
@@ -143,7 +146,7 @@ async def _scope_unchanged(
 
 async def _findings_decided(conn: Any, case_id: uuid.UUID) -> None:
     """The extra checks can run again after the final check passed: nothing they found since is sealed over."""
-    if await undecided_findings(conn, case_id):
+    if await undecided_finding_ids(conn, case_id):
         raise conflict("final_check_needed", "There are new things to look at since the final check. Run it again.")
 
 
@@ -161,21 +164,24 @@ async def sign_report(
     version_id = await latest_draft(conn, case_id)
     if version_id is None:
         raise conflict("not_built", "Build the report first.")
-    # Lock the draft: a second sign waits here, then finds it no longer a draft.
+    # Hold the versions, then read again: a second sign finds this no longer a draft, and a serve that was under way is
+    # seen (rule 8: nothing is signed once the report is served). One that starts now waits for this signature.
+    await hold_versions(conn, case_id)
     cur = await conn.execute(
-        "select version_no, type, docx_path, pdf_path from app.report_versions"
-        " where id = %s and status = 'draft' for update",
+        "select version_no, type, docx_path, pdf_path from app.report_versions where id = %s and status = 'draft'",
         (version_id,),
     )
     row = await cur.fetchone()
-    if row is None:
+    if row is None or await is_served(conn, case_id):
         raise conflict("not_built", "Build the report first.")
-    await _final_check_gate(conn, case_id, version_id)
+    await _final_check_gate(conn, case_id, pack, version_id)
     stale = await draft_out_of_date(conn, case_id, pack, crypto, version_id)
     if stale == "writing":
         raise conflict("final_check_needed", "Your writing has changed since the final check. Check my report again.")
     if stale == "details":
         raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
+    if stale == "builder":
+        raise conflict("final_check_needed", "The report's standard wording has changed. Check my report again.")
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and

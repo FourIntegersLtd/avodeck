@@ -21,7 +21,7 @@ import psycopg
 import pytest
 
 from app.core.contracts.focus import SCORE_FOCUS
-from tests.http.test_setup_focus_confirm import arrange
+from tests.http.test_setup_focus_confirm import arrange, confirm
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     app,
     crypto,
@@ -60,7 +60,7 @@ def advance(admin: psycopg.Connection, world: dict[str, uuid.UUID], *states: str
 async def confirmed(client: Any, admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> None:
     """A confirmed version whose scoring job has finished without writing a score."""
     arrange(admin, world)
-    assert (await client.post(url(world, "focus/confirm"))).json()["scoring_queued"] is True
+    assert (await confirm(client, world)).json()["scoring_queued"] is True
     advance(admin, world, "running", "done")
     assert scoring_jobs(admin, world) == 1
 
@@ -108,7 +108,7 @@ async def test_switching_on_while_a_scoring_job_waits_or_runs_queues_no_second(
 ) -> None:
     client = await client_for(world["expert"])
     arrange(admin, world)
-    await client.post(url(world, "focus/confirm"))  # the job waits
+    await confirm(client, world)  # the job waits
     await switch(client, world, False)
     await switch(client, world, True)
     assert scoring_jobs(admin, world) == 1
@@ -143,7 +143,7 @@ async def test_switching_on_after_a_failed_scoring_queues_it_again(
 ) -> None:
     client = await client_for(world["expert"])
     arrange(admin, world)
-    await client.post(url(world, "focus/confirm"))
+    await confirm(client, world)
     advance(admin, world, "running", "failed")
     await switch(client, world, False)
     await switch(client, world, True)

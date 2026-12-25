@@ -503,3 +503,20 @@ test("a section shows the pack's hint for it, when the pack gives one (A-13)", a
   renderAt(url);
   expect(await screen.findByText("Say who you are.")).toBeInTheDocument();
 });
+
+test.each<PackRun>(["launch", "fixture"])("a draft built with older wording says so and to build it again (FR-08, %s)", async (run) => {
+  serve(run, { report: { ...reportOut(run), older_wording: true } as ReturnType<typeof reportOut> });
+  const { container } = renderAt(url);
+  expect(await screen.findByText(M["report.report.older_wording"]!)).toBeInTheDocument();
+  expect(M["report.report.older_wording"]).toContain(M["report.report.rebuild"]!);
+  expect(screen.getByRole("button", { name: M["report.report.rebuild"]! })).toBeEnabled();
+  if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+test("a draft built with today's wording has no such note", async () => {
+  serve("launch");
+  renderAt(url);
+  await screen.findByRole("button", { name: M["report.report.rebuild"]! });
+  expect(screen.queryByText(M["report.report.older_wording"]!)).toBeNull();
+});

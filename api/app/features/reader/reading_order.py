@@ -15,11 +15,13 @@ from psycopg import AsyncConnection
 from app.core.contracts.focus import (
     CoreReason,
     EntryRaise,
+    FocusVersion,
     MatchedWords,
     core_entries,
     entry_bands,
     entry_raises,
     scoring_status,
+    sorting_again,
 )
 from app.features.reader import repo
 from app.features.reader.focus_schemas import Pile, ScoringState
@@ -51,6 +53,7 @@ class ReadingOrder:
     counts: dict[str, int]
     core: tuple[uuid.UUID, ...] = ()
     entries: tuple[PlacedEntry, ...] = field(default=(), repr=False)  # in page order, those with no score last
+    updating: bool = False  # the last finished order, while the same version is sorted again
 
     def by_page(self) -> list[PlacedEntry]:
         return list(self.entries)
@@ -77,10 +80,19 @@ class ReadingOrder:
 
 
 async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrder:
-    """The order of the case's current focus version, read through the focus contract as the person asking."""
+    """The order of the case's current focus version, read through the focus contract as the person asking. While that
+    version is sorted again, the last finished order is kept (`updating`); a first sort has none to keep."""
     status = await scoring_status(conn, case_id)
+    updating = status == "scoring" and await sorting_again(conn, case_id)
     bands = await entry_bands(conn, case_id)
-    if status != "ready" or bands.focus_version_id is None:
+    if not bands.rows:  # asked again: a version confirmed since then has no order yet, and must not pass for one
+        status, updating = await scoring_status(conn, case_id), False
+        if status == "ready":  # the first sort ended since the order was read: read it once more
+            asked_about = bands.focus_version_id
+            bands = await entry_bands(conn, case_id)
+            if not bands.rows and bands.focus_version_id != asked_about:
+                status = "scoring"
+    if (status != "ready" and not updating) or bands.focus_version_id is None:
         return ReadingOrder(status=status, version=bands.version, counts={**bands.counts, "unsorted": 0})
     waiting = await repo.unsorted_entries(conn, case_id, bands.focus_version_id)
     must_read = {c.entry_id: c.reason for c in await core_entries(conn, case_id, bands.version)}
@@ -104,4 +116,28 @@ async def reading_order(conn: AsyncConnection, case_id: uuid.UUID) -> ReadingOrd
         counts={**bands.counts, "unsorted": len(waiting)},
         core=tuple(must_read),
         entries=tuple(entries),
+        updating=updating,
     )
+
+
+async def _groups(conn: AsyncConnection, case_id: uuid.UUID, version: int) -> dict[uuid.UUID, int]:
+    """Where `version` put each entry it sorted: the must-read core first, then the groups as they are read."""
+    must_read = {c.entry_id for c in await core_entries(conn, case_id, version)}
+    rows = (await entry_bands(conn, case_id, version)).rows
+    return {r.entry_id: 0 if r.entry_id in must_read else 1 + PILES.index(cast(Pile, r.band)) for r in rows}
+
+
+async def entries_moved(conn: AsyncConnection, case_id: uuid.UUID, current: FocusVersion) -> tuple[int, int] | None:
+    """How many entries the sort of the `current` version put in an earlier and in a later group than the last sort
+    before it. None while it is not finished or has entries it has not sorted yet (where they go is not known), and when
+    no version before it was sorted. An entry only one of the two had has not moved."""
+    if current.version == 1 or await scoring_status(conn, case_id) != "ready":
+        return None
+    if await repo.unsorted_entries(conn, case_id, current.id):
+        return None
+    now = await _groups(conn, case_id, current.version)
+    for earlier in range(current.version - 1, 0, -1):
+        if before := await _groups(conn, case_id, earlier):
+            steps = [now[e] - group for e, group in before.items() if e in now]
+            return sum(s < 0 for s in steps), sum(s > 0 for s in steps)
+    return None

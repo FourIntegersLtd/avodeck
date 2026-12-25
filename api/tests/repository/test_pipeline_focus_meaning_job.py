@@ -2,7 +2,8 @@
 
 It fills in the vectors of entries that have none, from text with identifiers stripped (rule 7), then ranks the entries
 for each question. A version that froze the whole-page search keeps it. A model that does not answer is a `failed` run
-that removes and lowers nothing. Words are made up.
+that removes and lowers nothing. When it answered in an earlier sort of the same version, the entries looked at then
+stay looked at until their words move; only the others are not covered. Words are made up.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from app.core.ai.pii import Stripped
 from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
+from app.features.pipeline import focus_job, focus_text
 from tests.repository.test_pipeline_focus_job import (
     Rows,
     focus_on,  # noqa: F401  (fixture)
@@ -150,7 +152,7 @@ async def test_a_version_that_froze_the_whole_page_search_keeps_it(
     assert admin.execute("select count(*) from app.entry_embeddings where entry_id = %s", (entry,)).fetchone() == (0,)
 
 
-async def test_a_model_that_does_not_answer_is_a_failed_run_that_removes_and_lowers_nothing(
+async def test_a_model_that_does_not_answer_later_removes_and_lowers_nothing_and_keeps_what_it_looked_at(
     h: Any, admin: psycopg.Connection, seed: Seed, caplog: pytest.LogCaptureFixture
 ) -> None:
     entry, _ = await Rows(admin, seed, h).entry("zzbody zzmark")
@@ -162,7 +164,7 @@ async def test_a_model_that_does_not_answer_is_a_failed_run_that_removes_and_low
         h.spy.fail_on = fail_on
         with caplog.at_level(logging.WARNING):
             await run(h)
-        assert (await run_numbers(h))["meaning"] == ("failed", 0, 0, 1)
+        assert (await run_numbers(h))["meaning"] == ("ran", 1, 1, 0), "the entry was looked at in this version"
         assert (await run_numbers(h))["words"][0] == "ran", "the other searches go on"
         assert await reasons(h) == before and stored(admin, h.case_id)[entry][0] == "possible"
     assert "RuntimeError" in caplog.text and "zzmark" not in caplog.text
@@ -177,3 +179,68 @@ async def test_entries_that_could_not_be_embedded_are_counted(h: Any, admin: psy
     await run(h)
     assert (await run_numbers(h))["meaning"] == ("partial", 1, 1, 1)
     assert list(await reasons(h)) == [entry]
+
+
+async def meaning(h: Any) -> tuple[str, int, int, int]:
+    return (await run_numbers(h))["meaning"]
+
+
+async def test_when_the_model_does_not_answer_only_the_entries_looked_at_before_stay_covered(
+    h: Any, admin: psycopg.Connection, seed: Seed
+) -> None:
+    rows = Rows(admin, seed, h)
+    moved, _ = await rows.entry("zzbody zzmark")
+    version(admin, h)
+    h.spy.fail_on = ""
+    for _ in range(2):
+        await run(h)
+        assert await meaning(h) == ("failed", 0, 0, 1), "it never looked at anything"
+    h.spy.fail_on = None
+    await run(h)
+    assert await meaning(h) == ("ran", 1, 1, 0)
+
+    h.spy.fail_on = ""
+    await rows.entry("zzbody other")
+    for _ in range(2):
+        await run(h)
+        assert await meaning(h) == ("partial", 1, 1, 1), "an entry added since is not covered"
+    admin.execute("update app.record_entries set last_n = 1 where id = %s", (moved,))
+    for _ in range(2):
+        await run(h)
+        assert await meaning(h) == ("failed", 0, 0, 2), "the entry's words are not the ones it looked at"
+    h.spy.fail_on = None
+    await run(h)
+    status, considered, _, not_covered = await meaning(h)
+    assert (status, considered, not_covered) == ("ran", 2, 0)
+
+
+async def test_a_new_version_takes_nothing_from_what_was_looked_at_for_the_one_before(
+    h: Any, admin: psycopg.Connection, seed: Seed
+) -> None:
+    await Rows(admin, seed, h).entry("zzbody zzmark")
+    version(admin, h)
+    await run(h)
+    version(admin, h, 2)
+    h.spy.fail_on = ""
+    await run(h)
+    assert await meaning(h) == ("failed", 0, 0, 1)
+
+
+async def test_an_entry_whose_words_moved_during_the_sort_was_not_looked_at(
+    h: Any, admin: psycopg.Connection, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry, _ = await Rows(admin, seed, h).entry("zzbody zzmark")
+    version(admin, h)
+    real, moved = focus_text.open_words, list[Any]()
+
+    async def move_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        words = await real(*args, **kwargs)
+        if not moved:
+            moved.append(entry)
+            admin.execute("update app.record_entries set last_n = 1 where id = %s", (entry,))
+            h.spy.fail_on = ""  # the sort that follows cannot look at it
+        return words
+
+    monkeypatch.setattr(focus_job, "_open_words", move_meanwhile)
+    await run(h)
+    assert moved and await meaning(h) == ("failed", 0, 0, 1)

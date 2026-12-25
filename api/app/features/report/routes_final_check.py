@@ -23,7 +23,13 @@ from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report.assemble import PARAGRAPH_PURPOSE
-from app.features.report.checks import declaration_version, draft_out_of_date, findings_moved_on, reading_moved_on
+from app.features.report.checks import (
+    checks_moved_on,
+    declaration_version,
+    draft_out_of_date,
+    findings_moved_on,
+    reading_moved_on,
+)
 from app.features.report.common import Build, Crypto, Pack, Queued, Reads, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
 from app.features.report.router import router
@@ -133,14 +139,14 @@ async def latest_final_check(
     case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack, reads: Reads = None
 ) -> FinalCheckOut:
     cur = await conn.execute(
-        "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions"
+        "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions, rules_sha"
         " from app.final_check_runs where case_id = %s order by at desc, created_at desc limit 1",
         (case_id,),
     )
     row = await cur.fetchone()
     if row is None:
         raise not_found()
-    run_id, version_id, at, passed, results, warnings, status, versions = row
+    run_id, version_id, at, passed, results, warnings, status, versions, rules = row
     cur = await conn.execute(
         "select id, status from app.report_versions where case_id = %s and type <> all(%s)"
         " order by version_no desc limit 1",
@@ -171,6 +177,7 @@ async def latest_final_check(
         # compared (and such a person cannot sign)
         details = "report.build" in access.allowed_actions
         current = await draft_out_of_date(conn, case_id, pack, crypto, version_id, details=details) is None
+        current = current and not checks_moved_on(pack, results, rules)
         current = current and not await findings_moved_on(conn, case_id, results)
         if current:
             # with no read log to ask, only which checks apply can be compared; signing still re-runs them all

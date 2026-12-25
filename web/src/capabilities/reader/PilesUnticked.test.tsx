@@ -12,7 +12,7 @@ import { mockReader } from "./testing";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const PATH = `/cases/${CASE_ID}/read/piles`;
+const PATH = `/cases/${CASE_ID}/read/reading-order`;
 
 function shown(pack: Schemas["CasePack"], unticked: number | undefined, status: Schemas["PileList"]["status"] = "ready") {
   mockReader(pack, { flags: { focus_filter: true } });

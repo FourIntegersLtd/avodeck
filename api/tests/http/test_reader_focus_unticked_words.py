@@ -63,13 +63,14 @@ async def test_nothing_is_said_when_nothing_was_unticked_or_the_words_are_confir
     assert "unticked_for_you" not in await _get(client, world)
 
 
-async def test_it_is_said_while_the_records_are_being_sorted(
+async def test_it_is_said_while_the_records_are_first_being_sorted(
     client_for: Any,
     admin: psycopg.Connection,
     seed: Seed,
     world: dict[str, Any],  # noqa: F811
 ) -> None:
     _untick(admin, world, "first word")
+    admin.execute("delete from app.entry_focus_scores where case_id = %s", (world["case"],))
     job = seed.job(world["case"], kind="score_focus")
     admin.execute("update app.jobs set status = 'running' where id = %s", (job,))
     got = await _get(await client_for(world["expert"]), world, core=True)

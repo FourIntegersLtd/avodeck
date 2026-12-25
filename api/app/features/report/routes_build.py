@@ -20,6 +20,7 @@ from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.contracts import profile
+from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.contracts.step_meters import answered_count
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
@@ -29,6 +30,7 @@ from app.features.report.assemble import (
     OPINION,
     PARAGRAPH_PURPOSE,
     REVIEW_SCOPE,
+    builder_version,
     methodology,
     pack_file,
     review_scope_active,
@@ -99,6 +101,7 @@ class ReportOut(BaseModel):
     checklist: Checklist
     court_track_label: str | None = None
     locked: bool = False
+    older_wording: bool = False  # the draft was built with wording or a layout Avodeck has since changed (FR-08)
 
 
 class SettingsOut(BaseModel):
@@ -135,7 +138,7 @@ class MethodologyOut(BaseModel):
 
 _VERSIONS = (
     "select v.id, v.version_no, v.type, v.display_name, v.status, v.created_at, b.citation_style,"
-    " b.template_fallback, b.page_count from app.report_versions v"
+    " b.template_fallback, b.page_count, b.builder_version from app.report_versions v"
     " left join app.report_builds b on b.report_version_id = v.id where v.case_id = %s order by v.version_no desc"
 )
 
@@ -193,6 +196,7 @@ async def _scope_shown(conn: DbConn, case_id: uuid.UUID) -> bool:
 @router.get("/cases/{case_id}/report", response_model=ReportOut)
 async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, crypto: Crypto) -> ReportOut:
     cur = await conn.execute(_VERSIONS, (case_id,))
+    rows = await cur.fetchall()
     versions = [
         VersionOut(
             id=r[0],
@@ -205,8 +209,11 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
             template_fallback=r[7],
             page_count=r[8],
         )
-        for r in await cur.fetchall()
+        for r in rows
     ]
+    newest = versions[0] if versions else None
+    # only a draft of this slice's own report can be built again: a locked version stays as it was signed
+    draft = newest is not None and newest.status == "draft" and newest.type not in AFTER_SERVING_TYPES
     cur = await conn.execute("select section from app.report_section_texts where case_id = %s", (case_id,))
     written = {r[0] for r in await cur.fetchall()}
     template = await profile.report_template(conn, case_id)
@@ -251,6 +258,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     return ReportOut(
         court_track_label=track_label,
         locked=served,
+        older_wording=draft and not served and rows[0][9] != builder_version(pack),
         version=versions[0] if versions else None,
         versions=versions,
         sections=[

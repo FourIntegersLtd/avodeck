@@ -1,5 +1,5 @@
 // S17 Final check (docs/design/screens/S17-FinalCheck.dc.html) with S18 on the same screen: "Check my report" builds
-// the report when it is out of date and checks it; the score ring and what failed, each with a way to the exact
+// the report when it is out of date and checks it; what failed, each with a way to the exact
 // place; what passed, folded; tone and expertise warnings as places in the report (never edits); the colleague
 // spot-check behind one link; and, once nothing fails, signing.
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { kindWord } from "../../foundation/lib/packWords";
 import { screenPath } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, ProgressRing, SectionIcon, TextField } from "../../foundation/ui";
+import { Button, Callout, Checkbox, LinkButton, LoadError, Loading, Notice, SectionIcon, TextField } from "../../foundation/ui";
 import { longDate, useLocale, useSectionName, useWaiting, versionTag } from "./shared";
 import { Acknowledge, AfterSigning, SignBlocked, SignPanel, type Unmet } from "./SignSend";
 import { w } from "./words";
@@ -26,7 +26,7 @@ type FixAt = { screen: string; item: string; sentence?: number | null };
  * the page on the reading screen. Null when the fix is to check again, on this screen. */
 function fixPath(fix: FixAt, caseId: string): string | null {
   if (fix.screen === "S16" && fix.item === "build") return null;
-  if (fix.screen === "S09" && fix.item === "spot_check") return `${screenPath("S09c", { caseId, params: {} }) ?? `/cases/${caseId}`}?pile=none`; // the pile the check is drawn from
+  if (fix.screen === "S09" && fix.item === "spot_check") return `/cases/${caseId}/read/reading-order?group=none`; // the group the check is drawn from
   if (fix.screen === "S07") return screenPath("preparing", { caseId, params: {} }) ?? `/cases/${caseId}`;
   const params: Record<string, string> = fix.screen === "S09" && /^\d+$/.test(fix.item) ? { item: fix.item, page: fix.item } : { item: fix.item };
   const path = screenPath(fix.screen, { caseId, params }) ?? `/cases/${caseId}`;
@@ -42,6 +42,8 @@ function useResultName() {
   const { pack } = useCaseFrame();
   return (r: Result) => r.text ?? (t(`report.check.name.${r.key}`, {}, "") || kindWord(pack, r.key));
 }
+/** What the link to put a check right says: the issues screen by its own name, since that is where to go. */
+const fixLabel = (fix: FixAt | null | undefined) => (fix?.screen === "issues" ? w("check.fix_issues") : w("check.fix"));
 const UNITS = ["fact", "quote", "page", "question", "guideline", "figure", "entry"] as const;
 /** The pack's own line for a check, else the screen's line for a core check (none for a check it does not know).
  * `size`: how many entries the check of the entries with no link found asks for, as the server says. */
@@ -130,7 +132,7 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   const passed = check?.passed_checks ?? [];
   const warned = check?.warned ?? [];
   const ready = !!check?.ready && !!version;
-  // The ring, the title and the lists below all count this one run's results.
+  // The title and the lists below all count this one run's results.
   const parts = [
     failed.length > 0 ? w("check.sum.fix", { count: failed.length }) : null,
     w("check.sum.passed", { count: passed.length }),
@@ -146,25 +148,15 @@ export function FinalCheck({ signing = false }: { signing?: boolean }) {
   else if (!check || !check.current) unmet.push({ key: "check", text: w("sign.missing.check"), ...reportLink });
   for (const r of failed.filter((f) => f.key !== "expert_details_complete" && f.key !== "signature_ready")) {
     const fix = r.fixes[0] ?? r.fix;
-    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: w("check.fix") });
+    unmet.push({ key: r.key, text: nameOf(r), to: fix ? fixPath(fix, caseId) : null, link: fixLabel(fix) });
   }
 
   return (
     <div className="av-page rp-page rp-page--narrow">
-      <div className="rp-hero">
-        {check && (
-          <ProgressRing size={116} value={passed.length} max={check.results.length} label={w("check.ring", { passed: passed.length, total: check.results.length })}>
-            <span className="rp-score">
-              <strong>{passed.length}</strong>
-              <span>{w("check.ring_of", { total: check.results.length })}</span>
-            </span>
-          </ProgressRing>
-        )}
-        <div>
-          <h1 className="rp-title">{title}</h1>
-          {check && failed.length === 0 && <p className="rp-lead">{parts}</p>}
-          <p className="rp-lead">{check ? w("check.intro") : w("check.intro_before")}</p>
-        </div>
+      <div>
+        <h1 className="rp-title">{title}</h1>
+        {check && failed.length === 0 && <p className="rp-lead">{parts}</p>}
+        <p className="rp-lead">{check ? w("check.intro") : w("check.intro_before")}</p>
       </div>
       {error && <Notice tone="error"><p>{error}</p>{action && <LinkButton to={action.to}>{action.label}</LinkButton>}</Notice>}
       {wait.waiting && <Notice tone="mint"><p>{w("check.running")}</p></Notice>}
@@ -346,7 +338,7 @@ function Failed({ caseId, result, size, declarations, lead = w("check.failed_tit
   const to = fix ? fixPath(fix, caseId) : null;
   return (
     <li aria-label={nameOf(result)}>
-      <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{w("check.fix")}</LinkButton> : undefined}>
+      <Callout title={<Titled lead={lead} name={nameOf(result)} />} icon={<AlertIcon />} actions={to ? <LinkButton variant="secondary" to={to}>{fixLabel(fix)}</LinkButton> : undefined}>
         {explanation(result, size) && <p>{explanation(result, size)}</p>}
         {result.unit === "entry" && !!result.total && <p>{counted(result, locale)}</p>}
         {left > 0 && <p>{w("check.pages_left", { read: result.checked!.toLocaleString(locale), total: result.total!.toLocaleString(locale), left: left.toLocaleString(locale) })}</p>}

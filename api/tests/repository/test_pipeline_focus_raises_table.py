@@ -75,6 +75,7 @@ def test_the_tables_hold_ids_keys_and_numbers_and_no_text(admin: psycopg.Connect
         "considered",
         "raised",
         "not_covered",
+        "missed_entry_ids",
         "pack_versions",
         "rule_set",
         "started_at",
@@ -255,3 +256,28 @@ def test_deleting_the_case_leaves_none_and_another_case_keeps_its_own(
         conn.execute("select app.purge_case(%s)", (w["case"],))
     assert [count(admin, table, w["case"]) for table in TABLES] == [0, 0]
     assert [count(admin, table, kept["case"]) for table in TABLES] == [1, 1]
+
+
+def test_an_entry_whose_words_moved_counts_as_missed_by_every_search_that_names_what_it_missed(
+    admin: psycopg.Connection, seed: Seed
+) -> None:
+    """What a search saw in the entry is gone (0157), so its record cannot go on saying that it looked at it."""
+    w = world(admin, seed)
+    other = uuid.uuid4()
+    for route in ("words", "meaning", "codes"):
+        admin.execute(RUN, route_run(w, route=route))
+    named = "update app.focus_route_runs set missed_entry_ids = %s where focus_version_id = %s and route = %s"
+    admin.execute(named, ([other], w["version"], "words"))
+    admin.execute(named, ([], w["version"], "meaning"))
+    admin.execute("insert into app.entry_focus_scores (entry_id, case_id, focus_version_id, band, score, matched)"
+                  " values (%(entry)s, %(case)s, %(version)s, 'none', 0, '[]') on conflict do nothing", w)  # fmt: skip
+    admin.execute("update app.record_entries set event_date = '2019-01-01' where id = %s", (w["entry"],))
+    missed = "select route, missed_entry_ids, considered from app.focus_route_runs where focus_version_id = %s"
+    assert {r[0]: r[1] for r in admin.execute(missed, (w["version"],))} == {
+        "words": [other], "meaning": [], "codes": None,
+    }, "a date is not a move"  # fmt: skip
+    for _ in range(2):
+        admin.execute("update app.record_entries set last_n = last_n + 1 where id = %s", (w["entry"],))
+        assert {r[0]: (r[1], r[2]) for r in admin.execute(missed, (w["version"],))} == {
+            "words": ([other, w["entry"]], 2), "meaning": ([w["entry"]], 2), "codes": (None, 2),
+        }, "the numbers wait for the sort"  # fmt: skip

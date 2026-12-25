@@ -39,6 +39,8 @@ from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
+NOW = "a" * 64  # the fingerprint of the issues shown; what setup makes of it is in its own tests
+
 CRYPTO = CaseCrypto(LocalKeyProvider.generate())
 
 
@@ -50,14 +52,21 @@ def app(api_db: Database, auth_env: dict[str, str]) -> FastAPI:
 @pytest.fixture
 def added() -> Iterator[list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]]]:
     """A stand-in for the setup slice's add-a-word entry point; it records what it was asked."""
-    seen: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]] = []
+    given: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]] = []
 
-    async def add(conn: psycopg.AsyncConnection, case_id: uuid.UUID, person: uuid.UUID, terms: tuple[str, ...]) -> int:
-        seen.append((case_id, person, terms))
+    async def add(
+        conn: psycopg.AsyncConnection,
+        case_id: uuid.UUID,
+        person: uuid.UUID,
+        terms: tuple[str, ...],
+        *,
+        seen: str,
+    ) -> int:
+        given.append((case_id, person, terms))
         return 2
 
     with focus_words.add_focus_word_entry.override(add):
-        yield seen
+        yield given
 
 
 @pytest.fixture
@@ -219,7 +228,7 @@ async def test_adding_a_word_goes_through_the_setup_entry_point(
     read_pages(admin, world, world["expert"], drawn)
     for entry in drawn:
         await client.put(url(world, f"/answers/{entry}"), json={"answer": "not_relevant"})
-    done = await client.post(url(world, "/apply-words"))
+    done = await client.post(url(world, "/apply-words"), json={"seen": NOW})
     assert done.status_code == 200 and done.json() == {"focus_version": 2, "waiting_words": []}
     assert added == [(world["case"], world["expert"], ("ferritin",))]
     assert (await client.post(url(world, "/add-word"), json={"term": " "})).status_code == 422

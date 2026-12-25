@@ -16,7 +16,7 @@ import { mockReader } from "./testing";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const PATH = `/cases/${CASE_ID}/read/piles`;
+const PATH = `/cases/${CASE_ID}/read/reading-order`;
 const TERM = "11111111-1111-4111-8111-111111111111";
 type Entry = Schemas["PileEntry"];
 type Search = Schemas["FocusSearchOut"];
@@ -90,7 +90,7 @@ describe.each([
     expect(links[0]).toHaveTextContent("Must read in full");
     expect(links[0]).toHaveTextContent("3 of 12 read");
     expect(links[0]).toHaveAttribute("aria-current", "page");
-    expect(links[0]).toHaveAttribute("href", `${PATH}?pile=core`);
+    expect(links[0]).toHaveAttribute("href", `${PATH}?group=core`);
     expect(links.filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Must read in full" })).getAllByRole("article")).toHaveLength(2);
     expect(screen.getByText(/The entries you must read in full are in the first group/)).toBeVisible(); // one name for them
@@ -101,7 +101,7 @@ describe.each([
 describe("Must read in full", () => {
   test("its count stands on the other groups too, and they open by their address", async () => {
     const asked = mockLists(launchPack, { core: [core(3)], total: 12, read: 3, pile: [entry(1)] });
-    renderAt(`${PATH}?pile=match`);
+    renderAt(`${PATH}?group=match`);
     expect(await screen.findByLabelText("Entry on page 11")).toBeVisible();
     await waitFor(async () => expect((await tabs()).getAllByRole("link")[0]).toHaveTextContent("3 of 12 read"));
     expect((await tabs()).getByRole("link", { name: /Read first/ })).toHaveAttribute("aria-current", "page");
@@ -115,13 +115,13 @@ describe("Must read in full", () => {
     expect(await screen.findByLabelText("Entry on page 11")).toBeVisible();
     expect((await tabs()).getByRole("link", { name: /Read first/ })).toHaveAttribute("aria-current", "page");
     unmount();
-    renderAt(`${PATH}?pile=core`);
+    renderAt(`${PATH}?group=core`);
     expect(await screen.findByText("Nothing in this group.")).toBeVisible();
   });
 
   test("shows the rest of a long list as part of the same list", async () => {
     const asked = mockLists(launchPack, { core: [core(3), core(4), core(5)], total: 3, read: 0, next: 2 });
-    const { user } = renderAt(`${PATH}?pile=core`);
+    const { user } = renderAt(`${PATH}?group=core`);
     await user.click(await screen.findByRole("button", { name: "Show more" }));
     await waitFor(() => expect(asked.some((q) => q.get("core") === "true" && q.get("cursor") === "2")).toBe(true));
     expect(screen.queryByText(/some may need reading in full/)).toBeNull();
@@ -204,7 +204,7 @@ describe("Why an entry is here, on its own page", () => {
       Object.fromEntries(new URL(within(await screen.findByLabelText(`Entry on page ${page}`)).getByRole("link").getAttribute("href")!, "http://x").searchParams);
     expect(await query(14)).toEqual({ entry: core(4).id });
     unmount();
-    renderAt(`${PATH}?pile=match`);
+    renderAt(`${PATH}?group=match`);
     expect(await query(12)).toEqual({ entry: entry(2).id });
   });
 

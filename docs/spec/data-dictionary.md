@@ -541,7 +541,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear and none was set (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
 | available_at / availability_basis | When the clinician could first have seen it, and how we know. Set through `app.set_fact_availability()`, which keeps the fact version |
 | status | Suggested, checked by the expert, not right, or changed |
-| withdrawn_reason | Set when the system, not the expert, withdrew a suggestion: `reread` (the page was read again), `replaced` (a clearer copy or a new run), `split` (the page was cut in two). Empty for the expert's own "not right" |
+| withdrawn_reason | Set when the system, not the expert, withdrew a suggestion: `reread` (the page was read again), `replaced` (a clearer copy or a new run), `split` (the page was cut in two), `duplicate` (the same fact was stored twice on the page). Empty for the expert's own "not right" |
 | version | Goes up when the fact is changed, so citations know |
 | model_task / model_id / prompt_version | Which AI task, model and instructions suggested it |
 
@@ -741,20 +741,22 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | entry_id | The record entry the AI was asked about: one that no other search had found |
 | focus_version_id | Which confirmed list of issues it was asked with |
-| status | read (it was answered) or not_read (there was no usable answer, so the entry counts as not covered) |
+| status | asking (a job is asking about it now, or died while it did), read (it was answered) or not_read (there was no usable answer). Only a read entry counts as covered |
 | grade | clear (it bears on an issue), may (it could) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
 | reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
 | word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
 | model_id / prompt_version | The model that answered, and its instructions' version |
-| batch_id / job_id | Which call and which job the answer came from |
+| times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again only when the question cannot have reached the AI (it was not there, or the cost limit was reached). A busy service or a refusal counts. After two without a usable answer it is not asked again for that version |
+| batch_id / job_id | Which batch and which job the answer came from, or is asking now. Only the run that wrote the batch may end its question |
 
 ### focus_route_runs
 | Field | In plain words |
 |---|---|
 | focus_version_id | Which confirmed list of issues was searched for |
 | route | Which search |
-| status | ran (it looked at every entry), partial (some could not be looked at), failed (none could) or off (not switched on, or nothing to look for) |
-| considered / raised / not_covered | How many entries it looked at, how many of those it raised, and how many it could not look at |
+| status | ran (it looked at every entry that counts), partial (some could not be looked at), failed (none could) or off (not switched on, or nothing to look for) |
+| considered / raised / not_covered | How many entries it looked at, how many of those it raised, and how many it could not look at. None of the three counts an entry on a page set aside |
+| missed_entry_ids | Which entries it could not look at (ids only), on pages set aside too, so that it says so again when the page is back. An entry whose words moved is added at once. Empty when not recorded (before 0158, and the AI read) |
 | pack_versions / rule_set | Which packs and which set of rules it ran under |
 | started_at / finished_at | When it ran |
 
@@ -1003,6 +1005,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | Field | In plain words |
 |---|---|
 | results / passed / at | Each check's result, whether all passed, and when. A result may carry how much it looked at (a number, an optional total and a unit word such as fact, quote, page, question or guideline) and, for a pack check, the pack's one-line explanation |
+| rules_sha | A marker (no words) of the required contents and page limits the check used. A check with an older marker, or none, is out of date until it is run again. A signed report is never compared |
 
 ### spot_checks
 | Field | In plain words |
@@ -1051,6 +1054,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | page_count / pack_versions | Length of the PDF and the pack versions used |
 | front_matter_sha | A fingerprint (no words) of the title page, conflicts statement, added declaration lines and questions as printed, so a draft whose details have since changed cannot be signed |
 | writing_sha | A fingerprint (no words) of the opinions and report sections the draft was built from, so a draft whose words have since changed cannot be signed |
+| builder_version | A marker (no words) of Avodeck's wording and layout when the draft was built. A draft with an older marker, or none, is out of date until it is built again. A signed report is never compared |
 | clips | The pictures the draft printed (number, clip, picture fingerprint, page, place) and any picture that could not be printed or any marker left in while pictures were off (with its reason). No captions and no words |
 
 ## Money
@@ -1490,7 +1494,7 @@ Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only so that records from the days around it (how many days comes from the pack) are always shown to the expert; nothing is hidden |
 | period_start / period_end | The first and last day of the period the expert will read in full (decision 0048), both included; empty until given, and the end is never before the start. Every record inside it is on the must-read list |
 | created_at / updated_at | When a date was first given and when one last changed |
-It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's. The period works the same way: confirming freezes it into the version with the pack versions, the rule set and the routes (all left out when no period is set). A pack that has moved on since the last confirm is not a change by itself; a new rule set or a different set of routes is.
+It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's. The period works the same way: confirming freezes it into the version with the pack versions, the rule set and the routes (all left out when no period is set). A pack, a rule set or a set of routes that has changed since the last confirm is not the expert's change: `pending_changes` stays false and `packs_updated` is true until they confirm again.
 
 ### focus_case_choices
 Decision 0039 (amended), flag `focus_filter`. One row per case, made the first time the named expert switches focused review on or off for it.

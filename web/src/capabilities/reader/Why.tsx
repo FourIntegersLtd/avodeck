@@ -38,11 +38,14 @@ function raiseText(raise: Entry["raises"][number], terms: Terms): string {
   return raise.mention ? w("piles.why_mention", { why, mention: w(`piles.mention_${raise.mention}`) }) : why;
 }
 
-export function Why({ entry, terms }: { entry: Entry; terms: Terms }) {
+/** `list`: on a row of the reading order, where it also says what the searches did: moved the entry up or, for one to
+ * read in full, only found it as well. */
+export function Why({ entry, terms, list = false }: { entry: Entry; terms: Terms; list?: boolean }) {
   const lines = !entry.locked && entry.raises.length > 0 ? entry.raises.map((r) => raiseText(r, terms)) : entry.routes.map((r) => w(`piles.route_${r}`));
   if (lines.length === 0) return null;
   return (
     <div className="rd-pile-entry__why">
+      {list && <p>{w(entry.core ? "piles.also_found_by" : "piles.moved_up_by")}</p>}
       <ul aria-label={w("piles.why")}>
         {[...new Set(lines)].map((line) => (
           <li key={line}>{line}</li>

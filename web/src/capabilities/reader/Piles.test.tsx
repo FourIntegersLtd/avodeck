@@ -13,7 +13,7 @@ import { mockReader } from "./testing";
 import "./index";
 
 const C = `/v1/cases/${CASE_ID}`;
-const PATH = `/cases/${CASE_ID}/read/piles`;
+const PATH = `/cases/${CASE_ID}/read/reading-order`;
 const TERM = "11111111-1111-4111-8111-111111111111";
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 
@@ -158,18 +158,18 @@ describe.each([
 
   test("a spot-check entry's link carries its entry too, and nothing else", async () => {
     mockPiles(pack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7)], sample_size: 100, intended_size: 1, drawn_size: 1, answered_count: 0, waiting_words: [], next_cursor: null } });
-    renderAt(`${PATH}?pile=none`);
+    renderAt(`${PATH}?group=none`);
     const one = await screen.findByLabelText("Entry on page 47");
     expect(within(one).getByRole("link", { name: "Read page 47" })).toHaveAttribute("href", `/cases/${CASE_ID}/read/47?entry=${id(7)}`);
   });
 
   test("another group is asked for by its address, and so is the group of pages that could not be read reliably", async () => {
     const { log } = mockPiles(pack);
-    renderAt(`${PATH}?pile=none`);
+    renderAt(`${PATH}?group=none`);
     expect(await screen.findByLabelText("Entry on page 15")).toBeVisible();
     expect(log.lists.some((q) => q.includes("pile=none"))).toBe(true);
-    expect(screen.getByRole("link", { name: /Could not be read reliably/ })).toHaveAttribute("href", `${PATH}?pile=unreadable`);
-    expect(screen.getByRole("link", { name: /Read next/ })).toHaveAttribute("href", `${PATH}?pile=possible`);
+    expect(screen.getByRole("link", { name: /Could not be read reliably/ })).toHaveAttribute("href", `${PATH}?group=unreadable`);
+    expect(screen.getByRole("link", { name: /Read next/ })).toHaveAttribute("href", `${PATH}?group=possible`);
   });
 
   test("a group row has no 'I've read this': an entry is read on its page, after it was opened", async () => {
@@ -238,13 +238,13 @@ describe.each([
     const groups = screen.getByRole("navigation", { name: "Groups of entries" });
     const tab = within(groups).getByRole("link", { name: /Not sorted yet/ });
     expect(tab).toHaveTextContent("2");
-    expect(tab).toHaveAttribute("href", `${PATH}?pile=unsorted`);
+    expect(tab).toHaveAttribute("href", `${PATH}?group=unsorted`);
     expect(await screen.findByLabelText("Entry on page 11")).toBeVisible();
   });
 
   test("the not sorted yet group lists its entries and is not offered when nothing waits", async () => {
     mockPiles(pack, { status: "partial", unsorted: 1, entries: { unsorted: [entry(8, { band: "unsorted", matched: [] })] } });
-    const { unmount } = renderAt(`${PATH}?pile=unsorted`);
+    const { unmount } = renderAt(`${PATH}?group=unsorted`);
     expect(await screen.findByLabelText("Entry on page 18")).toBeVisible();
     unmount();
     mockPiles(pack);
@@ -264,7 +264,7 @@ describe.each([
 describe("The spot check of the not matched group", () => {
   test("is offered there, draws some entries, takes an answer for each and says when it is done", async () => {
     const { log } = mockPiles(launchPack);
-    const { user, container } = renderAt(`${PATH}?pile=none`);
+    const { user, container } = renderAt(`${PATH}?group=none`);
     await user.click(await screen.findByRole("button", { name: "Show me some entries" }));
     expect(log.draws).toBe(1);
     const one = await screen.findByLabelText("Entry on page 47");
@@ -279,7 +279,7 @@ describe("The spot check of the not matched group", () => {
 
   test("shows a draw that was already made, with the answers given", async () => {
     mockPiles(launchPack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7, "not_relevant"), spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null } });
-    renderAt(`${PATH}?pile=none`);
+    renderAt(`${PATH}?group=none`);
     const one = await screen.findByLabelText("Entry on page 47");
     expect(within(one).getByText("You said it doesn't matter")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Show me some entries" })).toBeNull();
@@ -294,7 +294,7 @@ describe("The spot check of the not matched group", () => {
 
   test("'This matters' offers to add a word, and adding it only keeps the word: nothing is sorted again yet", async () => {
     const { log } = mockPiles(launchPack);
-    const { user } = renderAt(`${PATH}?pile=none`);
+    const { user } = renderAt(`${PATH}?group=none`);
     await user.click(await screen.findByRole("button", { name: "Show me some entries" }));
     await user.click(within(await screen.findByLabelText("Entry on page 47")).getByRole("button", { name: "This matters" }));
     await user.type(await screen.findByLabelText("Word to add"), "ferritin");
@@ -305,7 +305,7 @@ describe("The spot check of the not matched group", () => {
 
   test("is not offered to someone who may not do it, and the draw they could see is shown without buttons", async () => {
     mockPiles(launchPack, { noSpotCheck: true, spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7)], sample_size: 100, intended_size: 1, drawn_size: 1, answered_count: 0, waiting_words: [], next_cursor: null } });
-    renderAt(`${PATH}?pile=none`);
+    renderAt(`${PATH}?group=none`);
     const one = await screen.findByLabelText("Entry on page 47");
     expect(within(one).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show me some entries" })).toBeNull();
@@ -313,14 +313,14 @@ describe("The spot check of the not matched group", () => {
 
   test("is not offered to someone who may not do it when nothing was drawn", async () => {
     mockPiles(launchPack, { noSpotCheck: true });
-    renderAt(`${PATH}?pile=none`);
+    renderAt(`${PATH}?group=none`);
     await screen.findByLabelText("Entry on page 15");
     expect(screen.queryByRole("button", { name: "Show me some entries" })).toBeNull();
   });
 
   test("an entry whose page was not read yet asks for the page to be read first, with no answer buttons", async () => {
     mockPiles(launchPack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7, null, false), spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null } });
-    renderAt(`${PATH}?pile=none`);
+    renderAt(`${PATH}?group=none`);
     const unread = await screen.findByLabelText("Entry on page 47");
     expect(within(unread).getByText("Read the page first, then say if it matters.")).toBeVisible();
     expect(within(unread).queryByRole("button", { name: "This matters" })).toBeNull();
@@ -333,7 +333,7 @@ describe("The spot check of the not matched group", () => {
       spot: { drawn: true, answered: false, focus_version: 1, entries: [spotEntry(7), spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null },
       holdAnswer: new Promise<void>((resolve) => (release = resolve)),
     });
-    const { user } = renderAt(`${PATH}?pile=none`);
+    const { user } = renderAt(`${PATH}?group=none`);
     const one = await screen.findByLabelText("Entry on page 47");
     await user.click(within(one).getByRole("button", { name: "This matters" }));
     await waitFor(() => expect(log.answers).toHaveLength(1));
@@ -346,7 +346,7 @@ describe("The spot check of the not matched group", () => {
 
   test("no form to add a word is shown while adding one is not available", async () => {
     mockPiles(launchPack, { offerWord: false });
-    const { user } = renderAt(`${PATH}?pile=none`);
+    const { user } = renderAt(`${PATH}?group=none`);
     await user.click(await screen.findByRole("button", { name: "Show me some entries" }));
     await user.click(within(await screen.findByLabelText("Entry on page 47")).getByRole("button", { name: "This matters" }));
     expect(await screen.findByText("You said it matters")).toBeVisible();
@@ -356,7 +356,7 @@ describe("The spot check of the not matched group", () => {
 
   test("when adding a word is not available yet it says so and keeps the answer", async () => {
     const { log } = mockPiles(launchPack, { addStatus: 503 });
-    const { user } = renderAt(`${PATH}?pile=none`);
+    const { user } = renderAt(`${PATH}?group=none`);
     await user.click(await screen.findByRole("button", { name: "Show me some entries" }));
     await user.click(within(await screen.findByLabelText("Entry on page 47")).getByRole("button", { name: "This matters" }));
     await user.type(await screen.findByLabelText("Word to add"), "ferritin");
@@ -371,7 +371,7 @@ describe("The group of entries that could not be read reliably", () => {
 
   test("is listed from the server like the others, with a link to the flow for pages we couldn't read beside it", async () => {
     const { log } = mockPiles(launchPack, { entries: { unreadable: [faint(3), faint(4)] } });
-    const { container } = renderAt(`${PATH}?pile=unreadable`);
+    const { container } = renderAt(`${PATH}?group=unreadable`);
     expect(await screen.findByLabelText("Entry on page 13")).toBeVisible();
     expect(screen.getByLabelText("Entry on page 14")).toBeVisible();
     expect(log.lists.some((q) => q.includes("pile=unreadable"))).toBe(true);

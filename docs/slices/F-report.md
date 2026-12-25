@@ -7,7 +7,7 @@ Avodeck assembles the expert's report in their own Word template, with the court
 
 ## Screens
 - 16 Your report (`S16-Report`): sections, compliance checklist, page count, citation style
-- 17 Final check (`S17-FinalCheck`): results with "Fix it" links; optional colleague spot-check
+- 17 Final check (`S17-FinalCheck`; the board's score ring is not built, FR-25: the title counts in words): results with "Fix it" links; optional colleague spot-check
 - 18 Sign and send (`S18-SignSend`): signature, declaration, lock, download, mark served
 - 18b Time and invoice (`S18b-Invoice`)
 - Today cards: registers "report ready to check", "final check failed" and "invoice not sent"
@@ -148,6 +148,8 @@ Foundation requests:
 - PV-15: `all_pages_read` also fails for unreadable pages with no typing, a failed page reading, and a processing job still going (the newest of each kind queued, running, or paused with a code the worker resumes itself; a job that failed for good or is paused for a person is not "open", and the page checks above still catch what it left unread); set-aside pages are not counted as unread. The methodology appendix (and `GET .../report/methodology`: `pages_set_aside`, `incomplete`) lists what was set aside and incomplete; builds are never blocked; a page shortfall is advisory. The chronology lists undated entries and labels an expert-entered date.
 - PV-12: `report_section_versions` (migration 0610) and the audit action `report.section_saved`.
 - PV-18: `report_builds.job_id` already joins the build to `jobs.code_version` (control test only).
+- FR-08, FR-09: `report_builds.builder_version` (migration 0618) is a marker of the words tables, the pack's headings, declaration, figure and view wording, its date order, and `BUILD_FORMAT` in `assemble.py` (raise it when code changes what is printed and no wording does). A draft with another marker, or none, is out of date (`older_wording`): signing answers 409 `final_check_needed` until it is built again. A stored check run is out of date when today's checks, or the pack's words for them, are not the ones it ran with, or when the pack's required contents or page limits have changed since (`final_check_runs.rules_sha`, migration 0619; `checks_moved_on`). `tests/repository/test_report_build_format.py` holds what a draft prints and fails with what to do when it changes. Locked versions are never compared or changed.
+- Rule 8: once the main report is served (or withdrawn after serving) no draft is left to check or sign: `latest_draft` returns none, so both routes answer 409 `not_built`, and signing holds the case's version rows so that a serve under way is seen first. Of several signed main versions only one can be served: another is refused with 409 `served_use_supplementary` until the served one is withdrawn. Supplementary reports are not affected.
 - Locked version rows (`report_paragraphs`, `citations`, `report_snapshots`, `report_builds`) refuse change and deletion (AVLCK) outside the case purge.
 
 ## Rules that apply

@@ -1,8 +1,10 @@
 """Slice A: every search of the `score_focus` job says whether it ran, and raises are only ever added to
 (decision 0048, items 2, 4 and 5).
 
-- A meaning search that failed is recorded as `failed`, one that could not look at every page as `partial`, one with
-  nothing to look for or not in the version's routes as `off`. The words' answer stands whatever happens to it.
+- A meaning search that could not look is recorded as `failed` only when it never looked in this version: one that
+  looked in an earlier sort of the version keeps what that sort recorded. One that could not look at every page is
+  `partial`, one with nothing to look for or not in the version's routes `off`. The words' answer stands whatever
+  happens to it.
 - A sort that failed is never `ready`. A version that froze its routes is `ready` only once each has a run record; a
   failed search does not lock the expert out of the piles.
 - A later run of one search never removes another's raises, and a failed one removes nothing.
@@ -247,7 +249,7 @@ async def test_a_failed_meaning_search_removes_and_lowers_nothing_an_earlier_run
         await run(h)
         assert await raises(h, api_db) == before
         assert stored(admin, h.case_id, version)[entry] == piled, "it stays in the pile it was raised to"
-        assert numbers((await runs(h, api_db))["meaning"])[0] == "failed"
+        assert numbers((await runs(h, api_db))["meaning"]) == ("ran", 1, 1, 0), "it looked at the entry before"
 
 
 async def test_a_finished_search_replaces_its_own_raises_only(

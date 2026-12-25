@@ -53,7 +53,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("shows each issue in the letter's own words with its words to look for, and passes axe", async () => {
     shown(run);
     const { container } = renderAt(PATH);
-    expect(await screen.findByRole("heading", { level: 1, name: "Issues in this case" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeInTheDocument();
     const card = await screen.findByRole("article", { name: "Issue 1" });
     expect(within(card).getByText(focusIssue().text_verbatim)).toBeInTheDocument();
     expect(within(card).getByText("From page 2 of the letter")).toBeInTheDocument();
@@ -531,12 +531,13 @@ describe("changes made after the first confirm", () => {
   });
 
   test("lists updated since then wait for a confirm too, and the screen says so, not that the expert changed something", async () => {
-    shown("launch", { issues: [CHANGED], version: 1, pending_changes: true, packs_updated: true });
+    shown("launch", { issues: [CHANGED], version: 1, pending_changes: false, packs_updated: true });
     renderAt(PATH);
     expect(await screen.findByText("The lists Avodeck uses have been updated. Confirm again so your reading order is sorted with them.")).toBeInTheDocument();
     expect(screen.queryByText(/You have changes/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Your issues are confirmed/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm issues" })).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
   });
 
   test("Confirm records them, and only then is the screen done and Continue offered", async () => {
@@ -794,5 +795,78 @@ describe("the card Must read in full (decision 0048)", () => {
     await user.click(screen.getByRole("checkbox", { name: "anaemia" }));
     await waitFor(() => expect(within(form).getByLabelText("Last day")).toHaveValue("2023-12-31"));
     expect(within(form).getByLabelText("First day")).toHaveValue("2023-01-01");
+  });
+});
+
+describe("what a confirm changed (FR-18)", () => {
+  async function confirmed(numbers: object) {
+    shown("launch");
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        nowFocus({ issues: [focusIssue({ status: "confirmed" })], version: 2 });
+        return json({ version: 2, issues: 1, words: 2, changed: true, scoring_queued: true, ...numbers });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await screen.findByText(SAVED);
+  }
+
+  test.each([
+    [957, 949, "You must now read 949 entries in full. Before this it was 957."],
+    [1200, 1, "You must now read 1 entry in full. Before this it was 1,200."],
+    [12, 12, "You must still read 12 entries in full, the same number as before."],
+  ])("from %i to %i entries, it says both numbers and no time", async (before, now, words) => {
+    await confirmed({ must_read_before: before, must_read_now: now });
+    expect(screen.getByText(words)).toHaveAttribute("role", "status");
+    expect(screen.getByText(words).textContent).not.toMatch(/hour|minute/i);
+  });
+
+  test("with no number from before it says nothing of one", async () => {
+    await confirmed({ must_read_before: null, must_read_now: null });
+    expect(screen.queryByText(/must (now|still) read/)).not.toBeInTheDocument();
+  });
+});
+
+describe("with every issue taken out", () => {
+  const OUT = [focusIssue({ status: "removed" })];
+
+  test("a case confirmed before is confirmed once more, and the words we unticked stop waiting", async () => {
+    shown("launch", { issues: OUT, version: 1, pending_changes: true, unticked_for_you: 2 });
+    let sent = 0;
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", () => {
+        sent += 1;
+        nowFocus({ issues: OUT, version: 2 });
+        return json({ version: 2, issues: 0, words: 0, changed: true, scoring_queued: true });
+      }),
+    );
+    const { user } = renderAt(PATH);
+    expect(await screen.findByText("We unticked 2 suggested words that had been ticked for you, on issues you have since taken out. Confirm to clear this.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    expect(await screen.findByText("This is confirmed with no issues. You will still need to read the records in \"Must read in full\".")).toBeInTheDocument();
+    expect(sent).toBe(1);
+    expect(screen.queryByText(/We unticked/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Continue" })).toBeInTheDocument();
+  });
+
+  test("it says that this waits for a confirm", async () => {
+    shown("launch", { issues: OUT, version: 1, pending_changes: true });
+    renderAt(PATH);
+    expect(await screen.findByText("You have taken out every issue. Confirm so this is used. You will still need to read the records in \"Must read in full\".")).toBeInTheDocument();
+  });
+
+  test("without the dates to read in full, Confirm asks for them", async () => {
+    shown("launch", { issues: OUT, version: 1, pending_changes: true, period: null });
+    server.use(http.post("/v1/cases/:caseId/focus/confirm", () => apiError(409, "no_issues")));
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await waitFor(() => expect(screen.getByLabelText("First day")).toHaveFocus());
+  });
+
+  test("a case never confirmed has nothing to confirm", async () => {
+    shown("launch", { issues: OUT, pending_changes: false });
+    renderAt(PATH);
+    expect(await screen.findByRole("button", { name: "Confirm issues" })).toBeDisabled();
   });
 });

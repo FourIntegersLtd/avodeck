@@ -50,7 +50,7 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Where you're signed in | Sessions, devices |
 | Records custodian | Successor, delegate |
 | Your trial pack needs rebuilding | Stale artefact |
-| Issues in this case | Focus topics, search terms, relevance filter |
+| Issues in this case (the step and its heading: "Issues and the dates you will read in full") | Focus topics, search terms, relevance filter |
 | Related words | Terms, synonyms, expansions, keywords |
 | The dates you will read in full | Must-read period, core period, index window, date range |
 | Must read in full (the group; in a sentence, "the entries you must read in full") | Core, must-read core, Read these in full, mandatory entries |

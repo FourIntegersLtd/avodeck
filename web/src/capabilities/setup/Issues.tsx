@@ -6,6 +6,7 @@
 import { useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
+import { formatNumber } from "../../foundation/i18n/dates";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -20,6 +21,7 @@ import { sw } from "./words";
 type Issue = Schemas["FocusIssueOut"];
 type Term = Schemas["IssueTermOut"];
 type Focus = Schemas["FocusOut"];
+type Confirmed = Schemas["FocusConfirmedOut"];
 
 /** Everything the expert attests to when they confirm, as one text: the issues with their wording and ticked words, and the dates. */
 const attested = (issues: Issue[], start: string, end: string, event: string) =>
@@ -63,6 +65,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const [stops, setStops] = useState(0); // how often Confirm stopped at something typed and not saved
   const confirming = useBusy();
   const [saved, setSaved] = useState(false);
+  const [mustRead, setMustRead] = useState<string | null>(null); // how the last confirm changed the number
   const dates = useReadingDates(caseId, focus.period);
   const event = useEventDate(caseId, focus.index_date ?? "");
   const typing = dates.unsaved || event.unsaved;
@@ -72,10 +75,13 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const ticked = live.reduce((n, i) => n + i.terms.filter((w) => w.ticked).length, 0);
   // The server compares what a confirm would record with the last confirmed version: only a confirm puts a change in force.
   // Without the dates to read in full a version confirmed earlier must be confirmed again (decision 0048).
-  const done = focus.version !== null && focus.period !== null && !focus.pending_changes && !typing && live.length > 0 && live.every((i) => i.status !== "suggested");
-  const unconfirmed = focus.version !== null && (focus.pending_changes || typing) && live.length > 0;
+  const waiting = focus.pending_changes || focus.packs_updated || typing; // the expert's changes, or our lists' (R10-16)
+  const done = focus.version !== null && focus.period !== null && !waiting && live.every((i) => i.status !== "suggested");
+  const unconfirmed = focus.version !== null && waiting;
 
+  const allOut = live.length === 0; // every issue taken out: a case confirmed before confirms that too
   const unticked = focus.unticked_for_you;
+  const waitingWords = focus.packs_updated && !focus.pending_changes && !typing ? "issues.packs_updated" : allOut ? "issues.pending_none" : "issues.pending";
 
   const stale = (message = sw("issues.changed")) => {
     setNotice(message);
@@ -87,6 +93,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
     confirming.run(async () => {
       setNotice(null);
       setSaved(false);
+      setMustRead(null);
       const draft = page.current?.querySelector<HTMLElement>("form[data-unsaved] :is(input, textarea)");
       if (draft) {
         setStops((n) => n + 1);
@@ -100,12 +107,13 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         const now: Focus = await unwrap(api.GET("/v1/cases/{case_id}/focus", path));
         const seen = attested(issues, dates.typed.start, dates.typed.end, event.typed);
         if (seen !== attested(now.issues, now.period?.start ?? "", now.period?.end ?? "", now.index_date ?? "")) return stale(sw("issues.changed_check"));
-        await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint } }));
+        const out: Confirmed = await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint } }));
+        setMustRead(mustReadChange(out));
         setSaved(true);
       } catch (err) {
         if (err instanceof ApiError && err.code === "focus_changed") return stale(sw("issues.changed_check"));
         if (err instanceof ApiError && err.code === "stale") return stale();
-        if (err instanceof ApiError && err.status === 422 && !dates.typed.start) dates.ask(sw("issues.dates_needed"), "start");
+        if (err instanceof ApiError && (err.status === 422 || err.code === "no_issues") && !dates.typed.start) dates.ask(sw("issues.dates_needed"), "start");
         else setNotice(errorMessage(err));
       }
       reload();
@@ -114,7 +122,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   return (
     <div ref={page} className="av-page av-page--wide av-stack">
       <div>
-        <h1>{sw("issues.title")}</h1>
+        <h1>{t("screens.issues")}</h1>
         <p className="av-muted">{sw("issues.intro")}</p>
       </div>
       {focus.reading && (
@@ -134,17 +142,17 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
       )}
       {unticked > 0 && (
         <Notice tone="warning">
-          <p>{sw("issues.unticked_for_you", { count: unticked })}</p>
+          <p>{sw(allOut ? "issues.unticked_taken_out" : "issues.unticked_for_you", { count: unticked })}</p>
         </Notice>
       )}
       {unconfirmed && unticked === 0 && (
         <Notice tone="warning">
-          <p>{sw(focus.packs_updated && !typing ? "issues.packs_updated" : "issues.pending")}</p>
+          <p>{sw(waitingWords)}</p>
         </Notice>
       )}
       {done && (
         <Notice tone="success">
-          <p>{sw("issues.confirmed_done")}</p>
+          <p>{sw(allOut ? "issues.confirmed_none" : "issues.confirmed_done")}</p>
         </Notice>
       )}
       <ReadingDates caseId={caseId} dates={dates} fromEvent={!focus.period && !!focus.index_date} busy={confirming.busy} />
@@ -153,6 +161,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         <IssueCard key={issue.id} caseId={caseId} issue={issue} suggestions={focus.ai_terms_available} onTick={ticks.tick} reload={reload} onStale={stale} stops={stops} />
       ))}
       {adding && <AddIssue caseId={caseId} stops={stops} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); reload(); }} />}
+      <p role="status">{saved && done && mustRead}</p>
       <div className="av-row av-row--spread av-setup-footer">
         {!adding && <Button variant="secondary" onClick={() => setAdding(true)}>{sw("issues.add_issue")}</Button>}
         <span className="av-setup-count">
@@ -165,11 +174,18 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
             <LinkButton arrow to={`/cases/${caseId}/preparing`}>{sw("issues.continue")}</LinkButton>
           </>
         ) : (
-          <Button arrow busy={confirming.busy} disabled={live.length === 0} onClick={confirm}>{sw("issues.confirm")}</Button>
+          <Button arrow busy={confirming.busy} disabled={allOut && focus.version === null} onClick={confirm}>{sw("issues.confirm")}</Button>
         )}
       </div>
     </div>
   );
+}
+
+/** The number of entries to read in full before and after a confirm; null when the server gave none to compare. */
+function mustReadChange({ must_read_before: before, must_read_now: now }: Confirmed): string | null {
+  if (before == null || now == null) return null;
+  const n = (count: number) => formatNumber(count, null);
+  return sw(before === now ? "issues.must_read_same" : "issues.must_read_changed", { count: now, total: n(now), before: n(before) });
 }
 
 /** Says that something typed is not saved yet, once Confirm has stopped at it. */

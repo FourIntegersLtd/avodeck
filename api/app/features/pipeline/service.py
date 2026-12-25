@@ -479,8 +479,10 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
                             await repo.mark_unopened(conn, ctx.case_id, doc.id, "too_many_pages")  # DP-04: bundle cap
                             continue
                         await repo.add_pages(conn, ctx.case_id, doc.id, count)
-                        await repo.link_replacements(conn, ctx.case_id)
+                        replaced = await repo.link_replacements(conn, ctx.case_id)
                         await repo.link_splits(conn, ctx.case_id)
+                        if replaced:  # queued here too: this job may fail before it ends and queues its own
+                            await focus_job.queue_scoring_with(conn, ctx.case_id)
             except Altered:
                 log.warning("document bytes differ from the upload; the document is not opened")  # no ids, no text
                 async with ctx.transaction() as conn:

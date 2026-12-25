@@ -43,6 +43,8 @@ the reader and the report read what was confirmed through these functions:
   counts and each scored entry's matched word ids; `scoring_status(conn, case_id)`: whether the sorting is ready (a
   sort under way or failed is never ready, even when an earlier one left scores, and every route the version froze
   must have a run record; it also waits for an AI read job under way, but only the sort's own job can fail the sort).
+  `sorting_again(conn, case_id)`: whether that sort under way is a further one of the same version, so a screen that
+  only shows the order may go on showing the last finished one and say that it is being updated.
   Slice A writes the scores; the reader reads them here and never imports pipeline code.
 
 - `on_for_case(conn, case_id)`: whether focused review is on for the case: the staff flag `focus_filter` is on for the
@@ -902,18 +904,15 @@ async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringSt
     never `ready`, even when an earlier run left scores. A version that froze its routes is `ready` only once each has
     a run record, whatever its status: a route that failed is stated, it does not lock the piles. One that froze the AI
     read waits while that job is under way; a read job that failed is never a failed sort, because the sort recorded the
-    search as not covered before it queued the job. The reader shows page order for all but `ready`."""
+    search as not covered before it queued the job. The reader shows page order for all but `ready`, and for `scoring`
+    while `sorting_again` is true. What must not rest on an order about to change (the final check, the spot check)
+    asks for `ready` alone."""
     found = await current_focus_version(conn, case_id)
     if found is None:
         return "none"
     if (stopped := await _unfinished(conn, case_id, SCORE_FOCUS)) is not None:
         return stopped
-    cur = await conn.execute(
-        "select exists (select 1 from app.entry_focus_scores where case_id = %s and focus_version_id = %s)",
-        (case_id, found.id),
-    )
-    row = await cur.fetchone()
-    if row is None or not row[0]:
+    if not await _has_scores(conn, found):
         return "idle"
     settings = await version_settings(conn, case_id, found.version)
     if settings is None or settings.rule_set == 1:  # sorted before routes were recorded: none to wait for
@@ -921,6 +920,58 @@ async def scoring_status(conn: AsyncConnection, case_id: uuid.UUID) -> ScoringSt
     if "ai_read" in settings.routes and await _unfinished(conn, case_id, READ_FOCUS) == "scoring":
         return "scoring"
     return "ready" if routes_settled(settings.routes, await route_runs(conn, case_id, found.version)) else "idle"
+
+
+async def sorting_again(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether the sort under way is a further one of the current version, so that the order the last finished sort
+    left still stands and may be shown as being updated (`entry_bands`, `core_entries` and `entry_raises` read it). A
+    sort stores its whole order in one transaction, so what is stored is always the order of a finished sort.
+
+    True only while `scoring_status` is `scoring`. False for the first sort of a version, whatever an earlier version
+    left, and until the first AI read of the version has ended (that read is part of its first sort); for a sort that
+    failed; and for someone who cannot see the case's content. False as well when a new version is confirmed while this
+    looks: a job does not say its version, so the sort seen under way may be the new one's first."""
+    found = await current_focus_version(conn, case_id)
+    if found is None or await scoring_status(conn, case_id) != "scoring" or not await _has_scores(conn, found):
+        return False
+    if not await _was_finished(conn, found):
+        return False
+    latest = await current_focus_version(conn, case_id)
+    return latest is not None and latest.id == found.id
+
+
+async def _was_finished(conn: AsyncConnection, version: FocusVersion) -> bool:
+    """Whether the stored order of this version is that of a sort that ended, its first AI read included."""
+    settings = await version_settings(conn, version.case_id, version.version)
+    if settings is None or settings.rule_set == 1:
+        return True
+    if not routes_settled(settings.routes, await route_runs(conn, version.case_id, version.version)):
+        return False
+    return "ai_read" not in settings.routes or await _finished_before_the_read(conn, version)
+
+
+async def _has_scores(conn: AsyncConnection, version: FocusVersion) -> bool:
+    cur = await conn.execute(
+        "select exists (select 1 from app.entry_focus_scores where case_id = %s and focus_version_id = %s)",
+        (version.case_id, version.id),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
+async def _finished_before_the_read(conn: AsyncConnection, version: FocusVersion) -> bool:
+    """True when no AI read is under way, or when a sort or a read of this version had ended before it was queued. The
+    sort that queues a read ends after it, so it does not count by itself."""
+    cur = await conn.execute(
+        "with reading as (select min(created_at) as since from app.jobs"
+        "  where case_id = %(case)s and kind = %(read)s and status in ('queued', 'running', 'paused'))"
+        " select since is null or exists (select 1 from app.jobs j where j.case_id = %(case)s"
+        "  and (j.kind = %(sort)s and j.status = 'done' or j.kind = %(read)s and j.status in ('done', 'failed'))"
+        "  and j.started_at >= %(confirmed)s and j.finished_at < since) from reading",
+        {"case": version.case_id, "read": READ_FOCUS, "sort": SCORE_FOCUS, "confirmed": version.confirmed_at},
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 async def _unfinished(conn: AsyncConnection, case_id: uuid.UUID, kind: str) -> Literal["scoring", "failed"] | None:
