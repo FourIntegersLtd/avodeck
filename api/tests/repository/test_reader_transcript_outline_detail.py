@@ -56,7 +56,7 @@ async def test_a_section_says_its_dates_pages_and_years(
     assert detail.first_date == date(2019, 3, 1)
     assert detail.last_date == date(2021, 1, 5)
     assert detail.pages == 3
-    assert detail.years == [(2019, offset, 2), (2021, offset + 2, 1), (None, offset + 3, 1)]
+    assert detail.years == [(2019, offset, 2, False), (2021, offset + 2, 1, False), (None, offset + 3, 1, False)]
 
 
 async def test_a_section_with_no_dated_entry_has_no_dates(
@@ -70,4 +70,4 @@ async def test_a_section_with_no_dated_entry_has_no_dates(
         got = await transcript.outline(conn, LIBRARY, case)
     detail = got.details[got.sections[0][0]]
     assert (detail.first_date, detail.last_date, detail.pages) == (None, None, 1)
-    assert detail.years == [(None, got.sections[0][3], 1)]
+    assert detail.years == [(None, got.sections[0][3], 1, False)]
