@@ -88,6 +88,7 @@ export function workspace(run: PackRun, over: Partial<Schemas["Workspace"]> = {}
     question_id: Q1,
     unlinked: [],
     other_guidance: [],
+    guidance_dates: [],
     chips: [chip(), chip({ fact_id: FACT_2, page_id: PAGE_2, page_no: 214, value: "Iron deficiency on file", quote_verbatim: "iron deficiency anaemia" })],
     guidance_on: "2024-05-15",
     guidance: [{ code: "g1", title: "Guidance one", source: "Source one", url: null, in_force_from: "2023-08-01", in_force_to: null }] as Schemas["WorkspaceGuidance"][],
