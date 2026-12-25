@@ -288,3 +288,57 @@ def test_the_compare_command_exits_one_on_a_lower_metric(tmp_path: Any) -> None:
     assert run.main(["--compare", str(before), str(after)]) == 0
     after.write_text(json.dumps(result_with(recall=0.5)))
     assert run.main(["--compare", str(before), str(after)]) == 1
+
+
+def test_compare_refuses_a_result_from_the_first_call_only() -> None:
+    # One batch answered is not a whole run, though nothing in it is cut short.
+    whole = result_with(recall=0.9)
+    first = {**whole, "first_call": {"answered": True, "accepted_strict": True, "fallback_reason": None}}
+    assert live_score.compare(first, first)[1] is False
+    assert live_score.compare(whole, first)[1] is False
+    assert live_score.compare(first, whole)[1] is False
+
+
+def test_an_out_file_that_cannot_be_written_is_refused_before_anything_is_sent(
+    tmp_path: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(**_: Any) -> Any:
+        raise AssertionError("the run started")
+
+    monkeypatch.setattr(extraction_live, "execute", never)
+    arguments = ["--task", "extraction-live", "--arm", "on", "--max-calls", "5", "--confirm-paid"]
+    out = tmp_path / "no-such-folder" / "on.json"
+    code = run.main([*arguments, "--out", str(out), "--scratch-dir", str(tmp_path)], env=cell_env())
+    assert code == run.NEEDS_CLOUD
+    assert "--out" in capsys.readouterr().err
+
+
+def test_a_run_that_fails_leaves_a_result_marked_partial_and_none_of_what_was_said(tmp_path: Any) -> None:
+    out = tmp_path / "on.json"
+    out.write_text(json.dumps(result_with(recall=0.9)))  # an earlier whole run kept at the same path
+
+    def fails() -> dict[str, Any]:
+        raise RuntimeError("words from a page")
+
+    with pytest.raises(RuntimeError):
+        extraction_live.keep(out, fails)
+    left = json.loads(out.read_text())
+    assert left == {"partial": True, "failed": "RuntimeError"}
+    assert live_score.compare(result_with(recall=0.9), left)[1] is False
+
+
+def test_a_run_that_ends_is_kept_whole(tmp_path: Any) -> None:
+    out = tmp_path / "on.json"
+    assert extraction_live.keep(out, lambda: result_with(recall=0.9)) == result_with(recall=0.9)
+    assert json.loads(out.read_text()) == result_with(recall=0.9)
+
+
+def test_a_page_asked_again_is_scored_on_its_later_answer_alone() -> None:
+    # The job stores the later answer over the earlier one, so the earlier one is not what was kept.
+    first = extraction_live.Call(
+        pages=(1, 2), answer={"pages": [{"page_no": 1, "facts": [1]}, {"page_no": 2, "facts": [1, 2]}]}
+    )
+    unanswered = extraction_live.Call(pages=(2,))
+    again = extraction_live.Call(pages=(2,), answer={"pages": [{"page_no": 2, "facts": []}, {"page_no": 9}]})
+    stands = extraction_live.standing([first, unanswered, again], [40, 41])
+    assert stands == {40: {"page_no": 1, "facts": [1]}, 41: {"page_no": 2, "facts": []}}
