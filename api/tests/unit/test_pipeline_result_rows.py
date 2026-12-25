@@ -806,3 +806,35 @@ def test_typed_out_a_flag_word_right_before_the_name_may_be_part_of_it(notes: st
     page = typed(f"Potassium 4.1 mmol/L 3.5-5.3 High Ferritin 8 ug/L {notes}")
     also = {"flag": "Low", "reference_range": "15 - 300"}
     assert page.check(cited, name="Ferritin", unit="ug/L", also=also) == result_rows.Checked(result_rows.OTHER_ROW)
+
+
+@pytest.mark.parametrize("figure", ["140", "138", "141"])
+@pytest.mark.parametrize(
+    "row",
+    [
+        "Sodium|mmol/L|133-146|140|138|141",
+        "Sodium (mmol/L)|133-146|140|138|141",
+        "Sodium|133-146|140|138|141|mmol/L",
+        "Sodium|mmol/L|140|138|141|133-146",
+    ],
+)
+def test_a_unit_and_range_printed_before_or_after_the_columns_belong_to_every_column(row: str, figure: str) -> None:
+    also = {"reference_range": "133-146"}
+    for page in both_ways(row):
+        assert page.check([figure], name="Sodium", unit="mmol/L", also=also) == result_rows.Checked(), row
+
+
+@pytest.mark.parametrize(
+    ("row", "unit", "also", "left_out"),
+    [
+        ("Sodium|H|140|138", "", {"flag": "H"}, {"flag"}),
+        ("Sodium|mmol/L|H|140|138", "mmol/L", {"flag": "H"}, {"flag"}),
+        ("Neutrophils|%|60|10^9/L|138", "%", {}, {"unit"}),  # a second unit starts between the figures
+    ],
+)
+def test_a_flag_or_another_unit_before_the_columns_does_not_belong_to_a_later_one(
+    row: str, unit: str, also: dict[str, str], left_out: set[str]
+) -> None:
+    for page in both_ways(row):
+        got = page.check(["138"], name=row.split("|")[0], unit=unit, also=also)
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(left_out)), row
