@@ -27,6 +27,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from app.core.ai.kit import AiKit
 from app.core.contracts import profile
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.contracts.served import take_report_turn
@@ -238,6 +239,18 @@ async def _unchanged_draft(
     return version_id if await draft_out_of_date(conn, case_id, pack, crypto, version_id) is None else None
 
 
+async def _checks_wording(conn: AsyncConnection, case_id: uuid.UUID, kit: AiKit | None) -> bool:
+    """Whether the wording check can be expected to run: the cell has a model, and the last final check of this
+    case did not fail to run it."""
+    if kit is None:
+        return False
+    cur = await conn.execute(
+        "select warnings_status from app.final_check_runs where case_id = %s order by at desc limit 1", (case_id,)
+    )
+    row = await cur.fetchone()
+    return row is None or row[0] != "not_run"
+
+
 async def build(
     conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | None, *, only_if_changed: bool = False
 ) -> uuid.UUID:
@@ -253,7 +266,17 @@ async def build(
     style = str(row[0]) if row else "page"
     template = await profile.report_template(conn, case_id)
     data = await _template_file(storage, crypto, template) if template is not None else None
-    assembly = await assemble(conn, case_id, pack, services.reads, crypto, template, style, storage)
+    assembly = await assemble(
+        conn,
+        case_id,
+        pack,
+        services.reads,
+        crypto,
+        template,
+        style,
+        storage,
+        checks_wording=await _checks_wording(conn, case_id, services.kit),
+    )
     docx_bytes, fallback = render_docx(assembly, data, template)
     headings: dict[str, str] = {}
     if template is not None and not fallback:

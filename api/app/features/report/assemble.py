@@ -19,7 +19,7 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -148,6 +148,7 @@ class Methodology:
     pages_suggested_copies: int = 0  # not set aside until confirmed: they are in `pages_total`
     pages_scanned: int = 0  # pages whose words came from reading an image, not from the file's text
     incomplete: Completeness = field(default_factory=Completeness)
+    wording_check_due: bool = False  # the final check will have the software read the expert's words
 
 
 def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
@@ -445,7 +446,11 @@ async def assemble(
     template: profile.ReportTemplate | None,
     style: str,
     storage: CaseFileStorage | None = None,
+    *,
+    checks_wording: bool = False,
 ) -> Assembly:
+    """`checks_wording`: the final check of this draft will run the software's wording check, so the
+    methodology says so from the start and the check itself changes nothing that is printed."""
     language = pack.language
     page_nos = usable_pages(await page_states(conn, case_id))  # a citation to any other page is `[?]` (PV-14)
     citable = await citable_facts(conn, case_id, reads)
@@ -471,7 +476,10 @@ async def assemble(
             blocks.append(Block(key, _declarations(pack, front), locked=True))
             continue
         elif key == METHODOLOGY:
-            paragraphs = _methodology(await methodology(conn, case_id, reads), language)
+            found_help = await methodology(conn, case_id, reads)
+            own = [texts[k][0] for k in writable_keys(pack) if k in texts] + [o.body for o in found]
+            due = checks_wording and any(t.strip() for t in own)
+            paragraphs = _methodology(replace(found_help, wording_check_due=due), language)
         elif key == CHRONOLOGY:
             paragraphs = _chronology(citable, page_nos, pack, language, style)
         elif key == DOCUMENTS_LIST:
@@ -830,7 +838,7 @@ def _methodology(found: Methodology, language: str) -> list[Para]:
     if gaps.shortfall:
         out.append(Para(word(language, "incomplete_shortfall", n=gaps.shortfall)))
     out += [Para(text) for text in method_help.sentences(found, language)]
-    if not found.tasks:
+    if not found.tasks and not found.wording_check_due:
         out.append(Para(word(language, "no_tasks")))
     return out
 
