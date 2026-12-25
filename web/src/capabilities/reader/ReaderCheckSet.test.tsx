@@ -60,3 +60,13 @@ test("a set the server refuses says so and stays unchecked", async () => {
   expect(await screen.findByText("These could not be checked together. Check them one at a time.")).toBeVisible();
   expect(screen.getByRole("button", { name: NAME })).toBeVisible();
 });
+
+test("a result whose date needs checking is not among those that are all right", async () => {
+  const api = mockReader(launchPack, {
+    alreadyRead: true,
+    facts: [fact(1, { kind: "result" }), fact(2, { kind: "result" }), fact(3, { kind: "result", date_basis: "please_check" })],
+  });
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: NAME }));
+  await vi.waitFor(() => expect(api.sets[0]?.facts.map((f) => f.id)).toEqual([fact(1).id, fact(2).id]));
+});

@@ -156,3 +156,15 @@ async def test_checking_a_set_queues_link_suggestions(
         "select count(*) from app.jobs where case_id = %s and kind = 'suggest_links'", (world["case"],)
     ).fetchone()
     assert row == (1,)
+
+
+async def test_a_date_to_check_is_not_among_the_results_that_are_all_right(
+    admin: psycopg.Connection, world: dict[str, Any], results: list[uuid.UUID]
+) -> None:
+    await read(world["client"], world)
+    value, words = _cited(admin, results[0])
+    unsure = insert_fact(
+        admin, world["case"], world["page_id"], "result", {}, value, words, date(2024, 5, 15), "suggested",
+        date_basis="please_check",
+    )  # fmt: skip
+    await _refused(admin, world, _rows(admin, [*results, unsure]), 409, [*results, unsure])
