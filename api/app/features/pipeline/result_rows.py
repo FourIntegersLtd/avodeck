@@ -18,7 +18,8 @@ and the unit right after or in them.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+import re
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -110,6 +111,31 @@ def _without(ids: list[str], words: Mapping[str, str], what: str) -> list[str]:
     return ids
 
 
+# "mmol/L", "%", "10^9/L", "x10*9/L": the shape of a unit, with no figure of its own
+_UNIT_SHAPE = re.compile(r"^\W*(?:[^\d]*[/%][^\d]*|x?10\s*[\^*]\s*\d+\S*)$", re.IGNORECASE)
+# A figure standing as a word of its own ("8", "<0.1", "45%"), not a code ("R19-332223", "2100871")
+_FIGURE = re.compile(r"^[^\w<>≤≥+-]*[<>≤≥+-]?=?\d{1,5}(?:[.,]\d+)?%?[^\w]*$")
+
+
+def _run_of(ids: list[str], words: Mapping[str, str], what: str) -> list[list[str]]:
+    """The shortest run of `ids` that says `what`, from each word it can start at."""
+    wanted = provenance.atoms(what)
+    runs = []
+    for i in range(len(ids)) if wanted else ():
+        for j in range(i + 1, len(ids) + 1):
+            said = provenance.atoms(" ".join(words[w] for w in ids[i:j]))
+            if said == wanted:
+                runs.append(ids[i:j])
+            if len(said) >= len(wanted):
+                break
+    return runs
+
+
+def _before(row: list[str], cited: Collection[str]) -> list[str]:
+    """The words of `row` in front of its first cited word."""
+    return row[: next((n for n, w in enumerate(row) if w in cited), 0)]
+
+
 def _digits(atoms: Iterable[str]) -> list[str]:
     return [atom for atom in atoms if any(c.isdigit() for c in atom)]
 
@@ -121,15 +147,19 @@ def check_result(
     word_ids: Sequence[str],
     words: Mapping[str, str],
     layout: Layout,
+    date_words: Collection[str] = (),
 ) -> Checked:
     """What is wrong with a result, if anything. `words` are the page's words that are not crossed out, in reading
     order; the fact has already passed the provenance check, so `value` is in the words it cites.
 
+    `date_words` are the words that print a date: never a figure.
+
     A result with a figure has all its cited words, its name, its figure and its unit on one row. A finding in words
-    ("Normal") may run over several lines: its name is on the row it starts on. Without a name nothing can be
+    ("Normal") may run over several lines: its name is on the row the value stands on, and no line of it has
+    words of its own in front, as the next row of a table does. Without a name nothing can be
     compared, so the expert checks it. A name or unit found on another row that has a figure of its own is left out;
     otherwise (a name over two lines, a unit in the heading) it is kept with the mark. A normal range or a flag
-    printed elsewhere is left out; it raises no doubt, since a range is often printed under the figure."""
+    is left out only when it is another figure's; one printed under its own figure stays, and raises no doubt."""
     on_fact = set(word_ids)
     cited = [w for w in words if w in on_fact]
     name, figure, unit = (_said(fields, f) for f in (result.test, result.value, result.unit))
@@ -141,9 +171,9 @@ def check_result(
         wanted = provenance.atoms(what)
         return not wanted or provenance.contains_whole(text(ids), wanted)
 
-    # What the cited words say besides the name and the unit. A word shaped like a unit ("a/b", "%") is no finding.
+    # What the cited words say besides the name and the unit. A word shaped like a unit is no finding.
     finding = _without(_without(cited, words, name), words, unit)
-    finding = [w for w in finding if text([w]) and (_digits(text([w])) or not set("/%") & set(words[w]))]
+    finding = [w for w in finding if text([w]) and not _UNIT_SHAPE.match(words[w])]
     stated = provenance.atoms(figure) or text(finding)
     if not stated:
         return Checked(NO_VALUE)
@@ -156,13 +186,21 @@ def check_result(
         row = layout.row(next((w for w in finding if set(numbers) & set(text([w]))), cited[0]), words)
         whole = set(cited) <= set(row)
     else:
-        row, whole = layout.row((finding or cited)[0], words), True
+        starts = [run[0] for run in _run_of(cited, words, figure)] or finding[:1]
+        rows = [layout.row(w, words) for w in starts]
+        row = next((r for r in rows if printed(name, r)), rows[0] if rows else cited)
+        whole = not any(
+            w not in on_fact for start in cited if start not in row for w in _before(layout.row(start, words), on_fact)
+        )
 
     def of_another_row(what: str) -> bool:
-        """Whether `what` is printed on a row that has a figure of its own, beside or around it."""
+        """Whether every row that prints `what` has a figure of its own beside it."""
         parts = set(provenance.atoms(what))  # only the rows that hold a word of it: a page has hundreds of words
-        rows = (layout.row(w, words) for w in words if layout.placed(w) and parts & set(text([w])))
-        return any(printed(what, r) and _digits(text(_without(r, words, what))) for r in rows)
+        rows = [layout.row(w, words) for w in words if layout.placed(w) and parts & set(text([w]))]
+        holding = [_without(r, words, what) for r in rows if printed(what, r)]
+        return bool(holding) and all(
+            any(_FIGURE.match(words[w]) and w not in date_words for w in rest) for rest in holding
+        )
 
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
     # The figure itself is in the cited words, wherever else on the page it may also be printed.
@@ -171,5 +209,5 @@ def check_result(
     if numbers:
         leave_out |= {f for f, what in apart if of_another_row(what)}
         beside = [(f, _said(fields, f)) for f in (result.reference_range, result.flag) if f]
-        leave_out |= {f for f, what in beside if not printed(what, row)}
+        leave_out |= {f for f, what in beside if not printed(what, row) and of_another_row(what)}
     return Checked(doubt, frozenset(leave_out))

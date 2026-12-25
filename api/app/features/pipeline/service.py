@@ -1321,12 +1321,15 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             facts = []
             results = pack.focus_rule_facts().results
             live = {w: t for w, t in ordered if w not in struck}
+            date_words = {w for d in found for w in d.word_ids}
             layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
             for f in kept:
                 fields = dict(f.get("fields") or {})
                 doubt = None
                 if results is not None and f["kind"] == results.fact_kind:
-                    checked = result_rows.check_result(results, fields, str(f["value"]), f["word_ids"], live, layout)
+                    checked = result_rows.check_result(
+                        results, fields, str(f["value"]), f["word_ids"], live, layout, dated
+                    )
                     doubt = checked.doubt
                     fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
                 when, basis, extra = date_repair.resolve_dated(

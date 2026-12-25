@@ -181,6 +181,40 @@ def test_a_range_or_flag_from_another_row_is_left_out_without_a_doubt() -> None:
     assert own == result_rows.Checked()
 
 
+@pytest.mark.parametrize("below", ["Low", "(15-300)", "(15 - 300) Low"])
+def test_a_range_or_flag_under_its_own_figure_stays_and_raises_no_doubt(below: str) -> None:
+    page = Page([("Ferritin", "8", "ug/L"), ("", below), ("Sodium", "140", "mmol/L", "133-146")])
+    field = "flag" if below == "Low" else "reference_range"
+    assert page.check(["8"], name="Ferritin", also={field: below}) == result_rows.Checked()
+
+
+@pytest.mark.parametrize("beside", ["12/03/2019", "R19-332223", "2100871"])
+def test_a_date_or_a_code_beside_the_name_is_not_a_figure(beside: str) -> None:
+    page = Page([(beside, "Ferritin"), ("", "8", "ug/L")])
+    r = fields_of()
+    got = result_rows.check_result(
+        r, {r.test: "Ferritin"}, "8 ug/L", page.ids("8", "ug/L"), page.words, page.layout, page.ids(beside)
+    )
+    assert got == result_rows.Checked(result_rows.OTHER_ROW), "the name on the line above is kept, and marked"
+
+
+@pytest.mark.parametrize("figure", ["Positive", ""])
+def test_a_finding_in_words_is_compared_where_the_value_stands(figure: str) -> None:
+    page = Page([("Culture", "Negative"), ("Serology", "Positive")], by_column=True)
+    assert page.check(["Negative", "Positive"], name="Culture", figure=figure).doubt == result_rows.OTHER_ROW
+
+
+@pytest.mark.parametrize("unit", ["10^9/L", "10*9/L", "x10^9/L", "%", "g/dL"])
+def test_a_unit_alone_is_not_a_figure(unit: str) -> None:
+    page = Page([("Platelets", unit), ("Neutrophils", "4.1", unit)])
+    assert page.check(["Platelets", unit], name="Platelets").doubt == result_rows.NO_VALUE
+    assert page.check(["4.1", unit], name="Neutrophils", unit=unit) in (
+        result_rows.Checked(),
+        result_rows.Checked(result_rows.OTHER_ROW),
+    )
+    assert page.check(["4.1"], name="Neutrophils", unit=unit) == result_rows.Checked()
+
+
 def test_on_a_typed_out_page_the_name_must_stand_right_before_the_figure() -> None:
     page = Page(TABLE)
     page.layout = result_rows.Layout((w, (0.0,) * 8) for w in page.words)
