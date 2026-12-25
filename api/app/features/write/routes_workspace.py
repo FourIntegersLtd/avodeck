@@ -2,9 +2,10 @@
 
 Chips are the citable facts linked to the question (slice D's links behind a port), each with the words a
 citation quotes, so the browser never builds citation text (rule 2). Guidance comes from slice D's table
-behind a port, for `?on=` or else the day of the consultation the opinion is about (`guidance`). The points
-summary counts the points not dismissed on each side, with the pack's labels, and the accounts that differ. The
-views and the legal test text come from the packs (rule 11).
+behind a port, for `?on=` or else the dates the question is about (`guidance.dates_for`); `guidance_dates` says
+which dates and where they came from, and `guidance_on` is the first of them. The points summary counts the points
+not dismissed on each side, with the pack's labels, and the accounts that differ. The views and the legal test text
+come from the packs (rule 11).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from app.core.contracts.facts import Fact
+from app.core.contracts.questions import confirmed_questions
 from app.core.http import DbConn
 from app.features.write import services
 from app.features.write.answering import asked_of, test_for, views_for
@@ -30,7 +32,7 @@ from app.features.write.common import (
     question_header,
     require_question,
 )
-from app.features.write.guidance import beside, consultation_day
+from app.features.write.guidance import GuidanceDates, beside, consultation_day, dates_for
 from app.features.write.lint_regex import without_clip_lines
 from app.features.write.lint_store import LintCheck, checks_for, checks_not_run, open_issues
 from app.features.write.ports import WorkspaceGuidance
@@ -72,8 +74,9 @@ class Workspace(BaseModel):
     chips: list[Chip]
     unlinked: list[Chip] = []  # checked, but not linked to this question (U-004)
     guidance_on: date | None
+    guidance_dates: list[GuidanceDates] = []  # the dates the guidance is for, and where each came from (WRONG-014)
     guidance: list[WorkspaceGuidance]
-    other_guidance: list[WorkspaceGuidance] = []  # in force that day, matched to no question asked (N-036)
+    other_guidance: list[WorkspaceGuidance] = []  # in force then, matched to no question asked (N-036)
     points: PointsSummary
     views: list[OpinionView]
     legal_test: str
@@ -108,16 +111,23 @@ async def workspace(
     chips = _chips(linked, pages)
     taken = {f.id for f in linked}
     opinion = await _opinion(conn, crypto, case_id, question_id, facts)
-    if on is None:
-        cited = [c.fact_id for c in opinion.citation_refs] if opinion else []
-        on = consultation_day(pack, facts, [f for f in linked if f.value], cited)
-    guidance, other_guidance = await beside(conn, case_id, pack, on, current.guidance)
+    if on is not None:
+        dates = [GuidanceDates(start=on, end=on, source="asked")]
+    else:
+        asked = next((q for q in await confirmed_questions(conn, case_id) if q.id == question_id), None)
+        dates = await dates_for(conn, case_id, pack, asked, lambda: current.birth_dates().dates_of_birth(conn, case_id))
+        if not dates:
+            cited = [c.fact_id for c in opinion.citation_refs] if opinion else []
+            day = consultation_day(pack, facts, [f for f in linked if f.value], cited)
+            dates = [GuidanceDates(start=day, end=day, source="entry")] if day else []
+    guidance, other_guidance = await beside(conn, case_id, pack, [(d.start, d.end) for d in dates], current.guidance)
     kind, outside = await asked_of(conn, question_id)
     return Workspace(
         question_id=question_id,
         chips=chips,
         unlinked=_chips([f for f in facts if f.id not in taken], pages),
-        guidance_on=on,
+        guidance_on=dates[0].start if dates else None,
+        guidance_dates=dates,
         guidance=guidance,
         other_guidance=other_guidance,
         points=await _summary(conn, crypto, case_id, question_id, pack.point_sides()),
