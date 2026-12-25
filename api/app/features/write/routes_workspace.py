@@ -19,18 +19,16 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from app.core.contracts.facts import Fact
-from app.core.contracts.questions import confirmed_questions
 from app.core.http import DbConn
 from app.features.write import services
-from app.features.write.answering import asked_of, test_for, views_for
+from app.features.write.answering import test_for, views_for
 from app.features.write.common import (
     Crypto,
     QuestionHeader,
     View,
+    asked_question,
     case_pack,
     citable,
-    question_header,
-    require_question,
 )
 from app.features.write.guidance import GuidanceDates, beside, consultation_day, dates_for
 from app.features.write.lint_regex import without_clip_lines
@@ -38,7 +36,6 @@ from app.features.write.lint_store import LintCheck, checks_for, checks_not_run,
 from app.features.write.ports import WorkspaceGuidance
 from app.features.write.router import router
 from app.features.write.routes_opinion import OpinionOut, opinion_out
-from app.features.write.routes_witness import open_claims
 from app.features.write.suggested import SuggestedFact, suggested_facts
 
 
@@ -99,7 +96,7 @@ async def workspace(
     on: date | None = None,
 ) -> Workspace:
     """The chips, guidance on the day, points summary, views, legal test and saved opinion for one question."""
-    await require_question(conn, case_id, question_id)
+    asked = await asked_question(conn, case_id, question_id)
     pack = await case_pack(request, conn, case_id)
     current = services.current()
     facts = await citable(request, conn, case_id)
@@ -114,14 +111,13 @@ async def workspace(
     if on is not None:
         dates = [GuidanceDates(start=on, end=on, source="asked")]
     else:
-        wordings = {q.id: q.wording for q in await confirmed_questions(conn, case_id)}
-        dates = await dates_for(conn, case_id, pack, wordings.get(question_id, ""))
+        dates = await dates_for(conn, case_id, pack, asked.text)
         if not dates:
             cited = [c.fact_id for c in opinion.citation_refs] if opinion else []
             day = consultation_day(pack, facts, [f for f in linked if f.value], cited)
             dates = [GuidanceDates(start=day, end=day, source="entry")] if day else []
     guidance, other_guidance = await beside(conn, case_id, pack, [(d.start, d.end) for d in dates], current.guidance)
-    kind, outside = await asked_of(conn, question_id)
+    kind, outside = asked.kind, asked.outside_expertise
     return Workspace(
         question_id=question_id,
         chips=chips,
@@ -130,13 +126,13 @@ async def workspace(
         guidance_dates=dates,
         guidance=guidance,
         other_guidance=other_guidance,
-        points=await _summary(conn, crypto, case_id, question_id, pack.point_sides()),
+        points=await _summary(conn, case_id, question_id, pack.point_sides()),
         views=[OpinionView(**v) for v in views_for(pack, kind, outside=outside)],
         legal_test=test_for(pack, kind, outside=outside),
         opinion=opinion,
         checks=opinion.checks if opinion else checks_for([], written=False),
         not_run=opinion.not_run if opinion else [],
-        question=await question_header(conn, pack, case_id, question_id),
+        question=asked.header(pack),
         suggested=await suggested_facts(request, conn, case_id),
         can_check="fact.verify" in access.allowed_actions,
     )
@@ -161,18 +157,21 @@ def _chips(facts: Sequence[Fact], pages: dict[uuid.UUID, int]) -> list[Chip]:
 
 
 async def _summary(
-    conn: DbConn, crypto: Crypto, case_id: uuid.UUID, question_id: uuid.UUID, sides: list[dict[str, str]]
+    conn: DbConn, case_id: uuid.UUID, question_id: uuid.UUID, sides: list[dict[str, str]]
 ) -> PointsSummary:
+    """The question's points on each side, and the case's witness claims that contradict the records (the
+    expert's own verdict where they gave one)."""
     cur = await conn.execute(
         "select side, count(*) from app.points where case_id = %s and question_id = %s and status <> 'dismissed'"
-        " group by side",
-        (case_id, question_id),
+        " group by side union all"
+        " select null, count(*) from app.witness_claims where case_id = %s and status <> 'dismissed'"
+        " and coalesce(expert_verdict, verdict) = 'contradicts'",
+        (case_id, question_id, case_id),
     )
-    counts: dict[str, int] = {r[0]: r[1] for r in await cur.fetchall()}
-    differ = sum(
-        1 for c in await open_claims(conn, crypto, case_id) if (c.expert_verdict or c.verdict) == "contradicts"
+    counts: dict[str | None, int] = {r[0]: r[1] for r in await cur.fetchall()}  # None: the claims that differ
+    return PointsSummary(
+        sides=[SideCount(**s, count=counts.get(s["code"], 0)) for s in sides], differ=counts.get(None, 0)
     )
-    return PointsSummary(sides=[SideCount(**s, count=counts.get(s["code"], 0)) for s in sides], differ=differ)
 
 
 async def _opinion(
@@ -184,7 +183,7 @@ async def _opinion(
     if row is None:
         return None
     out = await opinion_out(conn, crypto, row, facts)
-    out.lint = await open_issues(conn, crypto, case_id, row["id"])
+    out.lint = await open_issues(conn, crypto, case_id, row["id"], body=out.body)
     out.not_run = await checks_not_run(conn, case_id, row["id"])
     out.checks = checks_for(out.lint, out.not_run, written=bool(without_clip_lines(out.body).strip()))
     return out

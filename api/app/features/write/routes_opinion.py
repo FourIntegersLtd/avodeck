@@ -215,7 +215,7 @@ async def _relint(
         "delete from app.lint_issues where opinion_id = %s and status = 'open' and source = 'regex'", (opinion_id,)
     )
     said = sentences(body)
-    for warned in await open_issues(conn, crypto, case_id, opinion_id):
+    for warned in await open_issues(conn, crypto, case_id, opinion_id, body=body):
         index = warned.sentence_index
         words = [(str(n), w) for n, w in enumerate(said[index].split())] if index < len(said) else []
         if locate(warned.words, words) is None:
@@ -231,7 +231,7 @@ async def _relint(
             (case_id, opinion_id, row["version"], issue.sentence_index, issue.type, sealed),
         )
     out = await opinion_out(conn, crypto, row, facts)
-    out.lint = await open_issues(conn, crypto, case_id, opinion_id)
+    out.lint = await open_issues(conn, crypto, case_id, opinion_id, body=out.body)
     out.checks = checks_for(out.lint, written=bool(without_clip_lines(out.body).strip()))
     return out
 
