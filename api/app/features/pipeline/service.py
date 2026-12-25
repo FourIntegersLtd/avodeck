@@ -1083,9 +1083,11 @@ async def _load_page(
             )
     ordered = [(w.word_id, texts[w.word_id]) for w in stored]
     struck = {w.word_id for w in stored if w.struck}
-    stripped = pii.strip(extract.plain_text(ordered), pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
+    plain = extract.plain_text(ordered)
+    stripped = pii.strip(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
     text = extract.page_text(ordered, stripped.text) if ordered else ""
-    hidden = masked.Masked(ordered, text)
+    found = pii.spans(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
+    hidden = masked.Masked(ordered, text, found)
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
