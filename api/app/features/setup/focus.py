@@ -91,16 +91,18 @@ async def add_pack_terms(
     """Insert the pack's words for the issue's wording as suggested words: unticked, for the expert to tick. A word
     is never added twice to an issue (any case), so this can be repeated after the wording changes. A word already
     there keeps the state it is in; one an earlier reword took away is offered again, unticked."""
-    added = 0
-    for topic, word in pack_terms(pack, wording):
-        cur = await conn.execute(
+    rows = [(pack_term_id(issue_id, word), case_id, issue_id, word, topic) for topic, word in pack_terms(pack, wording)]
+    if not rows:
+        return 0  # sending no rows would still cost a turn
+    # One network turn, and still one statement a word: the screen lists words by the time each was stored
+    async with conn.cursor() as cur:
+        await cur.executemany(
             "insert into app.focus_terms (id, case_id, issue_id, term, origin, pack_topic_key, created_at)"
             " values (%s, %s, %s, %s, 'pack', %s, clock_timestamp())"
-            " on conflict (issue_id, lower(term)) do nothing returning id",
-            (pack_term_id(issue_id, word), case_id, issue_id, word, topic),
+            " on conflict (issue_id, lower(term)) do nothing",
+            rows,
         )
-        added += 1 if await cur.fetchone() else 0
-    return added
+        return cur.rowcount
 
 
 async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str) -> int:
