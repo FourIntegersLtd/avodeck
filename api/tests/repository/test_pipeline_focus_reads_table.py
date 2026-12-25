@@ -96,6 +96,15 @@ def test_a_row_that_does_not_say_what_it_rests_on_is_refused(
         admin.execute(READ, read(w, **extra))
 
 
+def test_an_entry_being_asked_about_holds_no_grade(admin: psycopg.Connection, seed: Seed) -> None:
+    """Migration 0164: the job says so before it calls the model."""
+    w = world(admin, seed)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        admin.execute(READ, read(w, **NOT_READ | {"status": "asking", "grade": "none"}))
+    admin.execute(READ, read(w, **NOT_READ | {"status": "asking"}))
+    assert count(admin, w["case"]) == 1
+
+
 def test_an_entry_has_one_row_per_version_and_belongs_to_the_case(admin: psycopg.Connection, seed: Seed) -> None:
     w = world(admin, seed)
     admin.execute(READ, read(w))
