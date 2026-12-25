@@ -287,6 +287,9 @@ def typed(text: str) -> Page:
         ("Cholesterol 7.9 High", {"flag": "High"}),
         ("High sensitivity CRP <5", {"flag": "High"}),
         ("3.5-5.3 Potassium 4.1", {"reference_range": "3.5-5.3"}),
+        ("Cholesterol/HDL <5", {"reference_range": "<5"}),
+        ("Urine albumin/creatinine <3.0 High", {"reference_range": "<3.0", "flag": "High"}),
+        ("Troponin ng/L High 0-14 22", {"flag": "High"}),
         ("3.5-5.3 High sensitivity CRP <5", {"reference_range": "3.5-5.3", "flag": "High"}),
         ("15-300 Potassium 4.1 mmol/L", {"reference_range": "15-300"}),  # its own, but the words cannot show it
         ("Low Potassium 4.1 mmol/L", {"flag": "Low"}),  # the same
@@ -333,6 +336,10 @@ def test_on_a_typed_out_page_a_citation_that_starts_before_the_name_does_not_bri
         ([("Troponin", "High sensitivity", "3")], "3", "Troponin", "", "High"),
         ([("Urine", "3", "L")], "3", "Urine", "L", "L"),
         ([("Urine", "3L")], "3L", "Urine", "L", "L"),
+        ([("FEV1", "2.8", "L", "2.5-4.0", "L")], "2.8", "FEV1", "L", "L"),
+        ([("Potassium", "4.1", "mmol / L", "3.5-5.3", "mmol / L")], "4.1", "Potassium", "mmol/L", "L"),
+        ([("Potassium", "4.1", "mmol / L")], "4.1", "Potassium", "", "L"),
+        ([("Troponin", "3", "ng/L", "(High sensitivity)")], "3", "Troponin", "ng/L", "High"),
     ],
 )
 def test_a_flag_that_is_only_part_of_the_name_or_the_unit_is_no_flag(
@@ -417,3 +424,12 @@ def test_on_a_typed_out_page_the_result_before_keeps_its_own_range_and_flag(
     cited = [*name.split()[-words_in_front or 9 :], "8", "ug/L"]  # the figure, and none, one or both words of the name
     got = typed(f"{before} {name} 8 ug/L").check(cited, name=name, unit="ug/L", also=also)
     assert got.doubt == result_rows.OTHER_ROW and set(also) <= got.leave_out
+
+
+def test_a_flag_column_before_the_figure_may_have_a_date_or_the_unit_in_between() -> None:
+    for row in (("Potassium", "mmol/L", "H", "7.9"), ("Potassium", "12 Mar 2019", "H", "7.9", "mmol/L")):
+        page, r = Page([row]), fields_of()
+        fields = {str(r.test): "Potassium", str(r.unit): "mmol/L", str(r.flag): "H"}
+        dated = [w for w, t in page.words.items() if t in ("12", "Mar", "2019")]
+        got = result_rows.check_result(r, fields, "7.9", page.ids("7.9"), page.words, page.layout, dated)
+        assert got == result_rows.Checked()
