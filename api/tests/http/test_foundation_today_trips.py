@@ -105,7 +105,7 @@ def kinds(resp: httpx.Response) -> list[str]:
     return [i["kind"] for i in resp.json()["needs_you"]]
 
 
-async def test_the_page_itself_takes_eight_trips(client_for: ClientFor, expert: uuid.UUID, turns: Turns) -> None:
+async def test_the_page_itself_takes_six_trips(client_for: ClientFor, expert: uuid.UUID, turns: Turns) -> None:
     client = await client_for(expert)
     cost, resp = await trips(client, turns)
     body = resp.json()
@@ -113,9 +113,10 @@ async def test_the_page_itself_takes_eight_trips(client_for: ClientFor, expert: 
     assert [o["open_count"] for o in body["organisations"]] == [CASES]
     assert (body["closed_count"], body["due_this_month"], body["last_case_id"]) == (1, 0, None)
     assert body["readiness"]["done_steps"] == 1
-    # BEGIN with the session, the request limit, the timezone, the cards, how far each case is, the five
-    # independent questions together (they were five trips), COMMIT, and counting the request.
-    assert cost == 8
+    # BEGIN with the session and the request limit (sent together), the timezone, the cards, how far each case is,
+    # the five independent questions together (they were five trips), and COMMIT with counting the request (sent
+    # together). The limit and the count were a trip each until they joined BEGIN and COMMIT.
+    assert cost == 6
 
 
 async def test_providers_share_one_savepoint(client_for: ClientFor, expert: uuid.UUID, turns: Turns) -> None:
