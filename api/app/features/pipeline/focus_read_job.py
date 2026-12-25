@@ -14,7 +14,11 @@ marked as being asked about, in a transaction that ends before the call: a secon
 those entries alone and asks about the others, and a job that dies has used the tries it may have paid for. Only a
 request that cannot have reached the model gives its try back: a busy service, a timeout and a refusal do not. When the
 model is not there (or the case's cost limit is reached) it asks no further and the job still finishes: the other
-searches' piles are not held back by this one. An error while storing is not caught, so the worker tries the job again.
+searches' piles are not held back by this one. An error while storing ends the run, and the worker tries the job again.
+
+A sort that runs beside this job leaves the entries this job is asking about to it, and queues no read when nothing
+else is left to ask about. When the job then ends, or a run of it fails, without an answer for an entry that has a try
+left, it queues one more read. That one queues another only after yet another such sort, so this ends.
 
 Logs hold ids and the kind of error only (rule 6).
 """
@@ -37,8 +41,10 @@ from app.core.contracts.focus import (
     enabled_routes,
     focus_issues,
     on_for_case,
+    queue_focus_reading,
     version_settings,
 )
+from app.core.errors import ProcessingPaused
 from app.core.jobs import JobContext, checkout_cap
 from app.features.pipeline import extract, focus_raises_repo, focus_read, focus_read_repo, focus_repo, repo
 from app.features.pipeline.focus_read import BatchRead, Item
@@ -46,7 +52,7 @@ from app.features.pipeline.focus_read_repo import Claim
 from app.features.pipeline.focus_repo import EntryRow
 from app.features.pipeline.focus_text import open_words, words_of
 from app.features.pipeline.service import bounded
-from app.features.pipeline.wiring import current
+from app.features.pipeline.wiring import current, registry
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +107,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
     if kit is None and rows:
         log.warning("no AI read for case %s: no model in this cell", ctx.case_id)
     task, reasons = focus_read.task_for(pack), [reason.key for reason in pack.focus_raise_reasons()]
-    stop, finished = _Stop(asked and kit is not None), 0
+    stop, finished, claims = _Stop(asked and kit is not None), 0, list[uuid.UUID]()
     size = extract.pages_per_call(kit.settings.extraction_batch_size, kit.primary_limits.pages_per_call) if kit else 1
     todo = focus_read.batches(rows, pages=size)
 
@@ -155,6 +161,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
                         prompt_version=task.prompt_version,
                         job_id=ctx.job_id,
                     )
+                    claims.append(claim.batch_id)
                     items = [item for item in items if item.entry_id in claim.entry_ids]
             if items:
                 done = await focus_read.read_batch(lambda some: ask(kit, some, models, sent, billed), items, reasons)
@@ -179,21 +186,41 @@ async def read_focus_entries(ctx: JobContext) -> None:
         finished += 1
         await ctx.progress(min(99, 100 * finished // len(todo)), step="focus")
 
+    async def follow_up(conn: AsyncConnection, failed: Sequence[uuid.UUID] = ()) -> None:
+        """One more read, when a sort queued none because this read held the entries, and one still has no answer
+        and a try left. `failed`: the claims of a run that ends with an error. With no such sort they stay as they are,
+        and the next run of this job asks again."""
+        if not asked or kit is None or not await _wanted(conn, ctx.case_id, version.id):
+            return
+        if await focus_read_repo.passed_over(conn, ctx.case_id, ctx.job_id):
+            await focus_read_repo.release(conn, ctx.case_id, failed)
+            if await focus_read_repo.to_ask(conn, ctx.case_id, version.id, uuid.uuid4()):  # as a new job sees it
+                await queue_focus_reading(conn, ctx.case_id, registry())
+
     cap = checkout_cap(pool_max=ctx.database.max_size, concurrency=services.worker_concurrency)
     ctx.limit_checkouts(cap)
     if kit is not None:
         kit.usage_hooks.append(_note_model)
     try:
         await bounded(todo, one, min(AT_ONCE, cap, kit.primary_limits.concurrency if kit else 1))
+        async with ctx.transaction() as conn:
+            latest = await current_focus_version(conn, ctx.case_id)
+            if latest is not None and latest.id == version.id:  # else the newer version has its own sort and read
+                await focus_read_repo.lift(conn, ctx.case_id, version.id)
+                await follow_up(conn)  # before the run row is locked, as a sort does it
+                await record(conn)
+    except ProcessingPaused:
+        raise  # the same job goes on later
+    except Exception:
+        try:
+            async with ctx.transaction() as conn:
+                await follow_up(conn, claims)
+        except Exception as exc:
+            log.warning("no further AI read queued for case %s: %s", ctx.case_id, type(exc).__name__)
+        raise
     finally:
         if kit is not None:
             kit.usage_hooks.remove(_note_model)
-
-    async with ctx.transaction() as conn:
-        latest = await current_focus_version(conn, ctx.case_id)
-        if latest is not None and latest.id == version.id:  # else the newer version has its own sort and its own read
-            await focus_read_repo.lift(conn, ctx.case_id, version.id)
-            await record(conn)
     await ctx.progress(100, step="focus")
 
 

@@ -15,7 +15,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from app.core.contracts.focus import RouteRun, RouteStatus
+from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS, RouteRun, RouteStatus
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.features.pipeline import focus_raises_repo
 from app.features.pipeline.focus import ONE_RAISE, POSSIBLE, Scored
@@ -184,6 +184,29 @@ async def store_batch(
             prompt_version=prompt_version,
         )
     await lift(conn, case_id, focus_version_id)
+
+
+async def passed_over(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID) -> bool:
+    """Whether a sort started since this read was queued, and no read was queued since that sort: it had nothing to ask
+    about but what this read held."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.jobs me join app.jobs s on s.case_id = me.case_id where me.id = %(job)s"
+        " and me.case_id = %(case)s and s.kind = %(sort)s and s.started_at > me.created_at and not exists"
+        " (select 1 from app.jobs r where r.case_id = me.case_id and r.kind = %(read)s"
+        " and r.created_at > s.started_at))",
+        {"job": job_id, "case": case_id, "sort": SCORE_FOCUS, "read": READ_FOCUS},
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def release(conn: AsyncConnection, case_id: uuid.UUID, batch_ids: Collection[uuid.UUID]) -> None:
+    """A run that failed is not asking any more. The tries stay used."""
+    await conn.execute(
+        "update app.focus_ai_reads set status = 'not_read', updated_at = now()"
+        " where case_id = %s and status = 'asking' and batch_id = any(%s)",
+        (case_id, list(batch_ids)),
+    )
 
 
 async def lift(conn: AsyncConnection, case_id: uuid.UUID, focus_version_id: uuid.UUID) -> None:
