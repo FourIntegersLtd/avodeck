@@ -11,7 +11,7 @@ import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, NoRecordsYet, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
 import { chronologyEntries } from "./chronologyEntries";
 import { DoubtfulDates } from "./DoubtfulDates";
-import { casePath, GuidanceChanged } from "./shared";
+import { casePath, DateToCheck, GuidanceChanged } from "./shared";
 import { splitForTrack, TimelineBoard } from "./TimelineBoard";
 import { TimelineChronology } from "./TimelineChronology";
 import { TimelineFooter } from "./TimelineFooter";
@@ -177,6 +177,9 @@ export function Timeline() {
   const questionWord = questionId && numbers[questionId] !== undefined ? t("ui.qchip", { n: numbers[questionId] }) : w("timeline.filter.question.all");
   const spanFrom = from || recordRange?.first || "";
   const spanTo = to || recordRange?.last || "";
+  // The record's own first or last month may rest on a date that needs checking; dates the reader chose do not.
+  // Said by the server of the whole record, which is what the span shows (the filters do not change it).
+  const spanUnsure = (!from && !!whole.data?.first_to_check) || (!to && !!whole.data?.last_to_check);
   const spanText = spanFrom && spanTo ? `${formatDay(`${spanFrom.slice(0, 7)}-01`, undefined, "monthYearShort")} – ${formatDay(`${spanTo.slice(0, 7)}-01`, undefined, "monthYearShort")}` : "";
   const undated = data?.counts?.undated ?? 0;
   const showUndatedBanner = !!split && undated > 0 && !split.lanes.some((l) => l.events.length > 0) && split.unplaced.length > 0;
@@ -236,6 +239,7 @@ export function Timeline() {
       <div className="av-calm-card av-story-window" aria-label={w("timeline.window")} role="group">
         <div className="av-story-window__row">
           {spanText && <span className="av-story-window__span">{spanText}</span>}
+          {spanUnsure && <DateToCheck />}
           {data && <span className="av-muted">{w("timeline.span_entries", { count: order.length, number: formatNumber(order.length, undefined) })}</span>}
           <span className="av-story-window__menus">
             {c && (

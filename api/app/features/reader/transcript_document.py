@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from app.features.reader.transcript import TranscriptEntry
 from app.features.reader.transcript_layout import Layout, Section, printed_words
-from app.features.reader.transcript_words import label_text, show_date
+from app.features.reader.transcript_words import label_text, show_date, word
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,7 @@ class Month:
 class Year:
     year: int | None  # None = "No date", always last
     months: list[Month]
+    date_to_check: bool = False  # its entries' dates need checking: the heading says so
 
 
 @dataclass(frozen=True)
@@ -41,24 +42,26 @@ def numbered(layout: Layout) -> list[tuple[int, Section]]:
 
 
 def by_year(entries: list[TranscriptEntry]) -> list[Year]:
-    """Groups consecutive runs by year and then month, keeping the given order (date order, undated last)."""
-    years: list[tuple[int | None, list[tuple[int | None, list[TranscriptEntry]]]]] = []
+    """Groups consecutive runs by year and then month, keeping the given order (date order, undated last). An entry
+    whose date needs checking is in a run of its own, so it never sits under a year as if it were certain."""
+    years: list[tuple[int | None, bool, list[tuple[int | None, list[TranscriptEntry]]]]] = []
     for e in entries:
         year = e.event_date.year if e.event_date else None
         month = e.event_date.month if e.event_date else None
-        if not years or years[-1][0] != year:
-            years.append((year, []))
-        months = years[-1][1]
+        unsure = year is not None and e.date_basis == "please_check"
+        if not years or years[-1][:2] != (year, unsure):
+            years.append((year, unsure, []))
+        months = years[-1][2]
         if not months or months[-1][0] != month:
             months.append((month, []))
         months[-1][1].append(e)
-    return [Year(y, [Month(m, es) for m, es in months]) for y, months in years]
+    return [Year(y, [Month(m, es) for m, es in months], unsure) for y, unsure, months in years]
 
 
 def summary(layout: Layout, *, date_order: str, language: str) -> list[SummaryRow]:
     rows: list[SummaryRow] = []
     for number, section in numbered(layout):
-        dated = [e.event_date for e in section.entries if e.event_date is not None]
+        dated = [e.event_date for e in section.entries if e.event_date is not None and e.date_basis != "please_check"]
         rows.append(
             SummaryRow(
                 number,
@@ -70,6 +73,13 @@ def summary(layout: Layout, *, date_order: str, language: str) -> list[SummaryRo
             )
         )
     return rows
+
+
+def year_heading(year: Year, language: str) -> str:
+    """The heading a year's run of entries goes under, in both copies of the file."""
+    if year.year is None:
+        return word(language, "undated")
+    return f"{year.year} · {word(language, 'date_check')}" if year.date_to_check else str(year.year)
 
 
 def appendix_letters(layout: Layout) -> dict[str, str]:

@@ -6,9 +6,9 @@ import type { Schemas } from "../../foundation/platform-client";
 import { LinkButton, Notice, PageRef, PageViewer, StatusMark } from "../../foundation/ui";
 import { useHighlight } from "./highlight";
 import { QuestionToggle } from "./QuestionChip";
-import { axisIso, entryHref, NotCheckedTag, statusOf, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
+import { axisIso, DateToCheck, entryHref, NotCheckedTag, statusOf, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
 import { pageImage } from "../../foundation/lib/pageImageCache";
-import { dateMark, entryLabel, entryName } from "./TimelineBoard";
+import { dateMark, dateToCheck, entryLabel, entryName } from "./TimelineBoard";
 import { w } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
 
@@ -167,6 +167,7 @@ export function TimelineInspector({
                   >
                     <span className="av-story-card__dot" data-state={e.has_finding ? "look" : statusOf(e.status)} aria-hidden="true" />
                     <span>{`${axisIso(e) ? formatDay(axisIso(e)!, undefined, "short") : w("common.no_date")} · ${e.summary || word(e.kind)}`}</span>
+                    {dateToCheck(e) && <DateToCheck />}
                   </button>
                 </li>
               ))}

@@ -12,7 +12,7 @@ import { Button, DictationBox, Dialog, IconTile, LinkButton, LoadError, Loading,
 import { useParams } from "react-router-dom";
 import { LinkReview } from "./LinkReview";
 import { hasIcon, LineIcon } from "./laneIcons";
-import { casePath, longDate, shortDay, useCan, useKindWord } from "./shared";
+import { casePath, DateToCheck, longDate, shortDay, useCan, useKindWord } from "./shared";
 import { w } from "./words";
 
 type Finding = Schemas["FindingOut"];
@@ -81,6 +81,7 @@ function FindingCard({ caseId, finding, canDecide, onDecided }: { caseId: string
           {finding.evidence.map((e) => (
             <li key={e.fact_id} className="av-understand-event">
               <span className="av-muted">{e.summary ? w("things.evidence", { date: longDate(e.event_date), summary: e.summary }) : `${word(e.kind)} · ${longDate(e.event_date)}`}</span>
+              {e.date_to_check && <DateToCheck />}
               <PageRef page={e.page_no} to={`/cases/${caseId}/read/${e.page_no}`} />
             </li>
           ))}
@@ -124,13 +125,15 @@ function FindingCard({ caseId, finding, canDecide, onDecided }: { caseId: string
 /** A finding you have decided, folded into one line (title, date, your decision); open it to change the decision. */
 function FoldedFinding({ caseId, finding, canDecide, onDecided }: { caseId: string; finding: Finding; canDecide: boolean; onDecided: (f: Finding) => void }) {
   const [open, setOpen] = useState(false);
-  const day = finding.evidence.find((e) => e.event_date)?.event_date;
+  const dated = finding.evidence.find((e) => e.event_date);
+  const day = dated?.event_date;
   const label = finding.status === "gone" ? w("things.gone_short") : t(`understand.things.decision.${finding.decision}`);
   return (
     <Collapsible.Root className="av-card av-understand-folded" role="group" aria-label={findingTitle(finding)} open={open} onOpenChange={setOpen}>
       <Collapsible.Trigger className="av-understand-folded__head">
         <span className="av-understand-key av-understand-key--checked av-understand-folded__tick" aria-hidden="true" />
         <span className="av-understand-folded__title">{day ? w("things.folded", { title: findingTitle(finding), date: shortDay(day) }) : findingTitle(finding)}</span>
+        {dated?.date_to_check && <DateToCheck />}
         <span className="av-understand-count">{label}</span>
       </Collapsible.Trigger>
       <Collapsible.Content>

@@ -7,6 +7,7 @@ Importing this package registers its job kinds on the app's registry, subscribes
 from __future__ import annotations
 
 import dataclasses
+import os
 
 from fastapi import FastAPI
 from psycopg import AsyncConnection
@@ -28,6 +29,7 @@ from app.features.pipeline.focus_job import SCORE_FOCUS, score_focus
 from app.features.pipeline.focus_read_job import read_focus_entries
 from app.features.pipeline.router import pipeline_router
 from app.features.pipeline.service import (
+    COMPARE_COPIES,
     EXTRACT_ENTRIES,
     PURGE_QUARANTINED,
     READ_PAGE_BATCH,
@@ -35,6 +37,7 @@ from app.features.pipeline.service import (
     REPROCESS_CASE,
     RETRY_UNREAD_PAGES,
     SCAN_DOCUMENT,
+    compare_copies,
     extract_entries,
     process_bundle,
     purge_quarantined,
@@ -83,6 +86,12 @@ def register(registry: jobs.JobRegistry) -> None:
     registry.kind(PROCESS_PAGES)(process_bundle)
     registry.kind(REPROCESS_CASE)(reprocess_case)
     registry.kind(REPAIR_FACT_DATES)(repair_fact_dates)
+    registry.kind(COMPARE_COPIES)(compare_copies)
+
+    async def queue_copy_compares(conn: AsyncConnection) -> None:
+        await repo.queue_copy_compares(conn, registry.queue_for(COMPARE_COPIES), os.environ.get("CODE_VERSION") or None)
+
+    registry.sweep("pipeline_compare_copies")(queue_copy_compares)
     registry.kind(EXTRACT_ENTRIES)(extract_entries)
     registry.kind(SCORE_FOCUS)(score_focus)
     registry.kind(READ_FOCUS, changes_case=False)(read_focus_entries)

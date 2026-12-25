@@ -43,6 +43,7 @@ class Entry(BaseModel):
     event_date: date | None
     available_at: date | None
     status: str
+    date_to_check: bool = False  # a suggestion whose date needs checking on the page
     checked: bool
     """The server's word on whether the expert has checked this (`verified` or `edited`)."""
     summary: str | None = None
@@ -124,6 +125,7 @@ def _entry(fact: repo.SeenFact, flagged: set[uuid.UUID] = frozenset(), pack: Any
         event_date=fact.event_date,
         available_at=fact.available_at,
         status=fact.status,
+        date_to_check=repo.date_to_check(fact),
         checked=repo.is_checked(fact),
         summary=repo.summary_of(fact),
         source=fact.source,
@@ -232,6 +234,7 @@ class LaterNote(BaseModel):
     event_date: date | None
     available_at: date | None
     has_note: bool
+    date_to_check: bool = False
 
 
 class LaterNotes(BaseModel):
@@ -279,6 +282,7 @@ async def later_notes(
                 event_date=f.event_date,
                 available_at=f.available_at,
                 has_note=f.fact_id in mine,
+                date_to_check=repo.date_to_check(f),
             )
             for f in later
         ]

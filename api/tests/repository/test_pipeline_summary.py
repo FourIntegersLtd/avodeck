@@ -17,11 +17,16 @@ from typing import Any
 
 import psycopg
 import pytest
+from fastapi.encoders import jsonable_encoder
 
+from app.core.config import cost_guard
+from app.core.contracts import record_entries
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.packs import default_library
 from app.core.scan import RecordedScanner
 from app.features.pipeline import repo, wiring
+from app.features.pipeline.router import _document, _exhibit, _foreign, _processing_open, _retry_progress
+from app.features.pipeline.schemas import BundleVersion
 from tests.support.db import ClientFor
 from tests.support.files import local_storage
 from tests.support.jobs import isolated_registry
@@ -272,3 +277,104 @@ async def test_the_summary_says_how_many_suggested_copies_are_still_to_be_read(
     body = (await client.get(f"/v1/cases/{world['case']}/bundle/summary")).json()
     assert body["unread_copies"] == 1
     assert 5 not in body["unread_pages"]
+
+
+async def test_every_field_of_the_summary_is_what_its_reads_give_asked_one_at_a_time(
+    admin: psycopg.Connection, admin_dsn: str, world: dict[str, Any], client_for: ClientFor
+) -> None:
+    """The route sends its reads together. Each field is compared with the same read made alone, so an answer put in
+    the wrong field, or lost, shows. Every list is given something to hold first."""
+    case_id = world["case"]
+    admin.execute(
+        "update app.pages set text_source = 'ocr', language = case when bundle_page_no = 4 then 'fr' end,"
+        " straightened = bundle_page_no = 1"
+        " where bundle_id = (select bundle_id from app.cases where id = %s)",
+        (case_id,),
+    )
+    admin.execute(
+        "update app.pages set text_source = null, image_path = 'x' where bundle_page_no = 3"
+        " and bundle_id = (select bundle_id from app.cases where id = %s)",
+        (case_id,),
+    )
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, extracted_at, reason)"
+        " select p.id, p.bundle_id, now(), case when p.bundle_page_no = 2 then 'invalid_output' else 'no_facts' end"
+        " from app.pages p where p.bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and p.bundle_page_no in (2, 4)",
+        (case_id,),
+    )
+    admin.execute(
+        "insert into app.page_quarantines (case_id, bundle_id, page_id, reason, status)"
+        " select %s, p.bundle_id, p.id, 'other_name',"
+        " case p.bundle_page_no when 1 then 'confirmed' else 'suggested' end"
+        " from app.pages p where p.bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and p.bundle_page_no in (1, 4)",
+        (case_id, case_id),
+    )
+    got = await (await client_for(world["viewer"])).get(f"/v1/cases/{case_id}/bundle/summary")
+    assert got.status_code == 200, got.status_code
+    body = got.json()
+
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        sources = await repo.source_counts(conn, case_id)
+        copies, unreadable, gaps, open_items = await repo.summary_counts(conn, case_id)
+        documents = await repo.documents(conn, case_id)
+        held = await repo.quarantines(conn, case_id)
+        foreign = await _foreign(conn, case_id)
+        failed = await record_entries.retryable_unread_pages(conn, case_id)
+        unlisted_failed, unlisted_empty = await repo.no_fact_pages(conn, case_id)
+        straightened = await repo.straightened_count(conn, case_id)
+        exhibits = await repo.exhibits(conn, case_id)
+        splits = await repo.split_count(conn, case_id)
+        retry = await repo.retry_progress(conn, case_id, cost_guard())
+        unread = await repo.unread_page_numbers(conn, case_id)
+        unread_copies = await repo.unread_copy_count(conn, case_id)
+        processing = await _processing_open(conn, case_id)
+        entries = await record_entries.entries_status(conn, case_id)
+
+    def quarantine(q: repo.Quarantine) -> dict[str, Any]:
+        return {"page_id": str(q.page_id), "page_no": q.page_no, "status": q.status, "reason": q.reason, "job_id": None}
+
+    suggested = [quarantine(q) for q in held if q.status == "suggested"]
+    set_aside = [quarantine(q) for q in held if q.status in ("confirmed", "purged")]
+    unopened = [jsonable_encoder(_document(d)) for d in documents if d.unreadable_reason]
+    unlisted = sorted(unlisted_failed + unlisted_empty)
+    expected = {
+        "pages": sum(n for _, n, _ in sources),
+        "by_source": [{"source_type": k, "pages": n, "first_page_no": first} for k, n, first in sources],
+        "duplicates": copies,
+        "unreadable": unreadable,
+        "straightened": straightened,
+        "gaps": gaps,
+        "missing_items": open_items,
+        "documents": jsonable_encoder([_document(d) for d in documents]),
+        "versions": jsonable_encoder([BundleVersion(**v) for v in repo.versions_of(documents)]),
+        "quarantine_suggestions": suggested,
+        "quarantined": set_aside,
+        "unopened_documents": unopened,
+        "unopened_count": len(unopened),
+        "quarantine_listed": [*suggested, *set_aside],
+        "quarantine_confirmed": [q for q in set_aside if q["status"] == "confirmed"],
+        "suggested_count": len(suggested),
+        "set_aside_count": len(set_aside),
+        "exhibits": jsonable_encoder([_exhibit(e) for e in exhibits]),
+        "foreign_language": [{"page_id": str(p), "page_no": n, "language": code} for p, n, code in foreign],
+        "splits": splits,
+        "failed_pages": failed,
+        "retrying": failed > 0 and entries == "preparing",
+        "retry": jsonable_encoder(_retry_progress(retry)),
+        "unread_pages": unread,
+        "unread_copies": unread_copies,
+        "processing": processing,
+        "no_facts": {
+            "count": len(unlisted),
+            "pages": unlisted,
+            "failed_pages": unlisted_failed,
+            "empty_pages": unlisted_empty,
+        },
+    }
+    assert set(body) == set(expected), "a field added to the summary is compared here too"
+    for field, value in expected.items():
+        assert body[field] == value, field
+    # Control: the case really gives the lists something to hold.
+    assert suggested and set_aside and foreign and unread and unlisted_failed and unlisted_empty and straightened

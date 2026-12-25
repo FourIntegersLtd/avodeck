@@ -83,7 +83,8 @@ export function FactList({
   function sets(group: Fact[]): Fact[][] {
     const fields = (pack.fact_kinds.find((k) => k.key === group[0]?.kind)?.fields ?? {}) as Record<string, unknown>;
     if (!onCheckSet || !("value" in fields && "unit" in fields)) return [];
-    const open = group.filter((f) => f.status === "suggested" && f.value);
+    // A date to check, or a result the reading marked, is looked at one at a time, never passed with the rest.
+    const open = group.filter((f) => f.status === "suggested" && f.value && !f.needs_recheck && f.date_basis !== "please_check");
     const dates = Array.from(new Set(open.map((f) => f.event_date)));
     return dates.map((d) => open.filter((f) => f.event_date === d)).filter((s) => s.length > 1);
   }
@@ -113,6 +114,8 @@ export function FactList({
               {date && <span>{date}</span>}
             </span>
             <span className="rd-row__words">{`“${f.value ?? ""}”`}</span>
+            {/* The open card says it itself; a checked date needs no note. */}
+            {!open && f.status === "suggested" && f.date_basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
           </span>
         </button>
         {open && children(f)}

@@ -24,6 +24,7 @@ export function Copies() {
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const reviews = can(item, "page.review_duplicate");
+  const confirms = can(item, "page.confirm_duplicate");
   const num = (n: number) => formatNumber(n, pack.locale);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export function Copies() {
                   <span className={`av-badge pl-badge--${status}`}>{w(`copies.status.${status}`)}</span>
                   {reviews && status !== "kept" && (
                     <div className="av-row">
-                      {status === "suggested" && (
+                      {status === "suggested" && confirms && (
                         <Button variant="secondary" onClick={() => review(c, "confirm")} disabled={busy === c.page_id}>
                           {w("copies.confirm")}
                         </Button>

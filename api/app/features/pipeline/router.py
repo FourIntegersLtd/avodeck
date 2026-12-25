@@ -46,13 +46,15 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import logging
 import re
 import uuid
-from typing import Annotated
+from typing import Annotated, NoReturn
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Request, Response
+from psycopg.errors import InsufficientPrivilege
 
 from app.core import audit, sandbox
 from app.core.ai import pii
@@ -113,6 +115,8 @@ from app.features.pipeline.schemas import (
 from app.features.pipeline.service import REPAIR_FACT_DATES, REPROCESS_CASE, SCAN_DOCUMENT
 from app.features.pipeline.together import together
 
+log = logging.getLogger(__name__)
+
 pipeline_router = router(prefix="/v1/cases", tags=["pipeline"])
 
 _REVIEW = {"confirm": ("confirmed", "page.duplicate_confirmed"), "undo": ("kept", "page.duplicate_undone")}
@@ -124,6 +128,22 @@ def _quarantine(q: repo.Quarantine, job_id: uuid.UUID | None = None) -> Quaranti
 
 def _not_found() -> ApiError:
     return ApiError("not_found", "Not found.", 404)
+
+
+def _forbidden() -> ApiError:
+    return ApiError("forbidden", "You cannot do that on this case.", 403)
+
+
+_GUARD_REFUSAL = "only the named expert confirms a copy"  # the message of 0166's guard
+
+
+def _refused(error: InsufficientPrivilege) -> NoReturn:
+    """The database refused a copy review. Its own check of who confirms (0166) is "you cannot do that"; anything
+    else (a missing grant, a broken policy) is a fault and stays one, with its code and no words in the log."""
+    if error.diag.message_primary == _GUARD_REFUSAL:
+        raise _forbidden() from None
+    log.error("copy review refused by the database: sqlstate %s", error.sqlstate)
+    raise error
 
 
 def _page(copy: repo.Copy) -> DuplicatePage:
@@ -157,6 +177,10 @@ async def review_duplicate(
     scope: CurrentScope,
     response: Response,
 ) -> DuplicatePage:
+    """Keep the copy set aside, or bring the page back. Confirming takes the page out of what is read and cited,
+    so it is the named expert's alone (permissions.md)."""
+    if body.action == "confirm" and not _confirms_copies(access):
+        raise _forbidden()
     current = await repo.copy_review(conn, case_id, page_id)
     if current is None:
         raise _not_found()
@@ -165,7 +189,10 @@ async def review_duplicate(
     if current.copy_of_page_id is None or current.status not in ("suggested", "confirmed"):
         raise ApiError("conflict", "This page is not set aside as a copy.", 409)
     status, action = _REVIEW[body.action]
-    moved = await repo.review_copy(conn, page_id, status, scope.person_id, version)
+    try:
+        moved = await repo.review_copy(conn, page_id, status, scope.person_id, version)
+    except InsufficientPrivilege as error:
+        _refused(error)
     if moved is None:
         raise stale()
     await audit.record(conn, action=action, target=f"page:{page_id}", case_id=case_id)
@@ -196,10 +223,13 @@ async def set_aside_page(
         raise ApiError("invalid", "A page cannot be a copy of itself.", 422)
     if (await repo.copy_review(conn, case_id, original_id) or page).copy_of_page_id is not None:
         raise ApiError("conflict", "That page is itself a copy.", 409)
-    decided = _decides(access)
-    moved = await repo.set_aside_as_copy(
-        conn, page_id, original_id, "confirmed" if decided else "suggested", scope.person_id
-    )
+    decided = _confirms_copies(access)
+    try:
+        moved = await repo.set_aside_as_copy(
+            conn, page_id, original_id, "confirmed" if decided else "suggested", scope.person_id
+        )
+    except InsufficientPrivilege as error:
+        _refused(error)
     if moved is None:
         raise _not_found()
     await audit.record(
@@ -214,6 +244,10 @@ async def set_aside_page(
     assert after is not None
     response.headers["etag"] = etag(moved)
     return _page(after)
+
+
+def _confirms_copies(access: CaseAccess) -> bool:
+    return "page.confirm_duplicate" in access.allowed_actions
 
 
 @pipeline_router.get("/{case_id}/pages/{page_no}/thumbnail", response_class=Response)
@@ -846,7 +880,8 @@ async def repair_fact_dates_route(
     access: Annotated[CaseAccess, Depends(require_case_access("case.upload"))],
     conn: DbConn,
 ) -> JobQueued:
-    """Fills missing fact dates from printed words on each page, without guessing from free text."""
+    """Reads dates again from the printed words on each page, without guessing from free text: fills missing dates,
+    and marks to check (or takes back, when the page does not print it) the date of a suggestion nobody has checked."""
     job_id = await wiring.registry().enqueue(conn, case_id, REPAIR_FACT_DATES)
     await audit.record(conn, action="bundle.repair_fact_dates_requested", target=f"case:{case_id}", case_id=case_id)
     return JobQueued(job_id=job_id)
@@ -869,6 +904,7 @@ async def quarantine_page(
     """An assistant's call suggests; the named expert's confirms (accepting any suggestion)."""
     if await repo.page_no_of(conn, case_id, page_id) is None:
         raise _not_found()
+    await repo.lock_page(conn, page_id)
     live = await repo.live_quarantine(conn, case_id, page_id)
     if live is None:
         live = await repo.suggest_quarantine(conn, case_id, page_id, body.reason, scope.person_id)
@@ -891,6 +927,8 @@ async def release_page(
 ) -> QuarantinePage:
     if not _decides(access):
         raise ApiError("forbidden", "You cannot do that on this case.", 403)
+    if await repo.page_no_of(conn, case_id, page_id) is not None:
+        await repo.lock_page(conn, page_id)
     live = await repo.live_quarantine(conn, case_id, page_id)
     if live is None:
         if await repo.was_purged(conn, case_id, page_id):
