@@ -61,12 +61,19 @@ class Page:
 
     def check(
         self, cited: Sequence[str], *, combo: Combo = LAUNCH, name: str = "", figure: str = "", unit: str = "",
-        also: dict[str, str] | None = None,
+        also: dict[str, str] | None = None, units: Sequence[str] = (), flags: Sequence[str] = (),
     ) -> result_rows.Checked:  # fmt: skip
         r = fields_of(combo)
         fields = {k: v for k, v in ((r.test, name), (r.value, figure), (r.unit, unit)) if k and v}
         return result_rows.check_result(
-            r, {**fields, **(also or {})}, " ".join(cited), self.ids(*cited), self.words, self.layout
+            r,
+            {**fields, **(also or {})},
+            " ".join(cited),
+            self.ids(*cited),
+            self.words,
+            self.layout,
+            units=units,
+            flags=flags,
         )
 
 
@@ -500,7 +507,7 @@ SIDE_BY_SIDE = [("TSH", "2.6", "mU/L", "0.3-4.2", "Cholesterol", "7.9", "mmol/L"
 @pytest.mark.parametrize(
     ("figure", "name", "unit", "also", "left_out"),
     [
-        ("2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}, {"reference_range"}),  # it could open the next one
+        ("2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}, set()),
         ("7.9", "Cholesterol", "mmol/L", {"flag": "High"}, set()),
         ("2.6", "Cholesterol", "mU/L", {}, {"test"}),
         ("7.9", "TSH", "mmol/L", {}, {"test"}),
@@ -509,13 +516,14 @@ SIDE_BY_SIDE = [("TSH", "2.6", "mU/L", "0.3-4.2", "Cholesterol", "7.9", "mmol/L"
         ("7.9", "Cholesterol", "mmol/L", {"reference_range": "0.3-4.2"}, {"reference_range"}),
     ],
 )
-def test_two_results_side_by_side_on_a_row_are_both_marked(
+def test_of_two_results_side_by_side_each_keeps_only_what_is_its_own(
     figure: str, name: str, unit: str, also: dict[str, str], left_out: set[str]
 ) -> None:
     got = Page(SIDE_BY_SIDE).check([figure], name=name, unit=unit, also=also)
     fields = fields_of()
     named = {"test": fields.test, "unit": fields.unit}
-    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(str(named.get(f, f)) for f in left_out))
+    doubt = result_rows.OTHER_ROW if left_out else None
+    assert got == result_rows.Checked(doubt, frozenset(str(named.get(f, f)) for f in left_out))
 
 
 def test_a_finding_in_words_beside_a_result_with_a_figure_is_marked() -> None:
@@ -560,7 +568,7 @@ def test_a_name_that_is_only_part_of_the_printed_name_is_marked(
 @pytest.mark.parametrize(
     ("text", "flag", "kept"),
     [
-        ("Volume 3 L", "L", False),  # litres, or low
+        ("Volume 3 L", "L", True),  # litres, or low: nothing on the page reads it as a unit
         ("Volume 3L", "L", False),
         ("INR 3 High", "High", True),
         ("HbA1c 3 High >5.3", "High", False),  # what the limit is, or what the result is
@@ -701,3 +709,100 @@ def test_a_number_or_a_percent_sign_beside_a_name_is_part_of_it(text: str, given
 def test_a_short_flag_in_front_of_a_figure_with_no_unit_is_left_out() -> None:
     got = Page([("Volume", "L 3")]).check(["3"], name="Volume", also={"flag": "L"})
     assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
+
+
+def both_ways(row: str) -> list[Page]:
+    """The row with each cell in a column of its own, and as one line of text."""
+    return [Page([tuple(row.split("|"))]), Page([(row.replace("|", " "),)])]
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also", "left_out"),
+    [
+        ("CRP|45|mg/L|<5|Troponin|<5|ng/L|High", "45", "CRP", "mg/L",
+         {"reference_range": "<5", "flag": "High"}, {"flag"}),
+        ("CRP|45|mg/L|<5|Troponin|<5|ng/L|High", "45", "CRP", "ng/L", {"reference_range": "<5"}, {"unit"}),
+        ("Sodium|138|mmol/L|140|mmol/L|High", "138", "Sodium", "mmol/L", {"flag": "High"}, {"flag"}),
+        ("Neutrophils|60|%|4.1|10^9/L|High", "60", "Neutrophils", "%", {"flag": "High"}, {"flag"}),
+        ("Neutrophils|60|%|4.1|10^9/L|High", "60", "Neutrophils", "10^9/L", {}, {"unit"}),
+        ("Sodium|138|H|140", "140", "Sodium", "", {"flag": "H"}, {"flag"}),
+        ("CA 19-9|30|kU/L", "30", "CA", "kU/L", {}, set()),
+        ("HDL. cholesterol|1.2", "1.2", "cholesterol", "", {}, set()),
+        ("HDL; cholesterol|1.2", "1.2", "cholesterol", "", {}, set()),
+        ("TSH|CRP|2.6|4.8", "2.6", "TSH", "", {}, set()),
+        ("TSH|CRP|2.6|4.8", "2.6", "CRP", "", {}, set()),
+        ("Ferritin|8|High sensitivity CRP|5", "8", "Ferritin", "", {"flag": "High"}, None),
+    ],
+)  # fmt: skip
+def test_nothing_from_past_the_next_figure_or_name_is_kept_unmarked(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str], left_out: set[str] | None
+) -> None:
+    for page in both_ways(row)[1 if left_out is None else 0 :]:
+        got = page.check([figure], name=name, unit=unit, also=also)
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(left_out or also)), row
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also"),
+    [
+        ("BP|120/80|Pulse|72|Temp|36.8", "120/80", "BP", "", {}),
+        ("BP|120/80|Pulse|72|Temp|36.8", "72", "Pulse", "", {}),
+        ("BP|120/80|Pulse|72|Temp|36.8", "36.8", "Temp", "", {}),
+        ("Weight|72|kg|BMI|24.5|kg/m2", "72", "Weight", "kg", {}),
+        ("Weight|72|kg|BMI|24.5|kg/m2", "24.5", "BMI", "kg/m2", {}),
+        ("Hb|112|g/L|(L),|MCV|77|fL|(L),|Ferritin|9|ug/L|(L)", "77", "MCV", "fL", {"flag": "(L)"}),
+        ("Hb|112|g/L|(L),|MCV|77|fL|(L),|Ferritin|9|ug/L|(L)", "9", "Ferritin", "ug/L", {"flag": "(L)"}),
+        ("TSH|2.6|mU/L|0.3-4.2|Cholesterol|7.9|mmol/L", "2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}),
+        ("CA 19-9|30|kU/L", "30", "CA 19-9", "kU/L", {}),
+        ("Sodium|140|138|139|mmol/L|133-146", "140", "Sodium", "mmol/L", {"reference_range": "133-146"}),
+        ("INR|2.5|H", "2.5", "INR", "", {"flag": "H"}),
+        ("pH|7.35|L|7.35 - 7.45", "7.35", "pH", "", {"flag": "L", "reference_range": "7.35 - 7.45"}),
+        ("Haematocrit|0.35|L|0.37 - 0.47", "0.35", "Haematocrit", "", {"flag": "L"}),
+        ("Cholesterol|4.8|mmol/L|Lab: 4521", "4.8", "Cholesterol", "mmol/L", {}),
+        ("Cholesterol|4.8|mmol/L|Page 3", "4.8", "Cholesterol", "mmol/L", {}),
+        ("Sodium|140|mmol/L|133 to 146", "140", "Sodium", "mmol/L", {}),
+        ("Sodium|140|mmol/L|Ref 133 146", "140", "Sodium", "mmol/L", {}),
+    ],
+)  # fmt: skip
+def test_a_result_with_only_its_own_words_is_clean_whatever_shares_its_line(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str]
+) -> None:
+    for page in both_ways(row):  # the units and flags are those read for the page's results
+        got = page.check([figure], name=name, unit=unit, also=also, units=["kg", "g/L", "fL"], flags=["(L)"])
+        assert got == result_rows.Checked(), row
+
+
+@pytest.mark.parametrize(
+    ("row", "name", "also", "units", "left_out"),
+    [
+        ("Volume|3|L", "Volume", {"flag": "L"}, ["L"], {"flag"}),  # read as a unit elsewhere on the page
+        ("INR|2.5|H|Final", "INR", {"flag": "H"}, [], {"flag"}),
+        ("Weight 72 kg BMI|3", "BMI", {}, [], set()),  # nothing says "kg" is a unit: it may be part of the name
+        ("Blood glucose (fasting)|3", "Blood glucose", {}, [], set()),
+        ("Sodium|3|133 to 146|High", "Sodium", {"flag": "High"}, [], {"flag"}),
+    ],
+)
+def test_the_documented_cost_what_cannot_be_told_apart_is_marked(
+    row: str, name: str, also: dict[str, str], units: list[str], left_out: set[str]
+) -> None:
+    page = Page([tuple(row.split("|"))])
+    got = page.check(["2.5" if "2.5" in row else "3"], name=name, also=also, units=units)
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(left_out))
+
+
+def test_typed_out_with_no_unit_picked_out_the_range_and_flag_need_the_page_to_know_the_unit() -> None:
+    """The words after the figure are only known to be a unit when a result of the page was read with it."""
+    page = typed("Potassium 4.1 mmol/L 3.5-5.3 Ferritin 8 ug/L (15-300) Low")
+    also = {"reference_range": "(15-300)", "flag": "Low"}
+    assert page.check(["8", "ug/L"], name="Ferritin", also=also, units=["ug/L"]) == result_rows.Checked()
+    alone = page.check(["8", "ug/L"], name="Ferritin", also=also)
+    assert alone == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+
+
+@pytest.mark.parametrize("notes", ["(15 - 300) Low", "Low (15 - 300)", "(15 - 300), Low", "(15 - 300 ug/L) Low"])
+@pytest.mark.parametrize("cited", [["Ferritin", "8", "ug/L"], ["8", "ug/L"], ["8"]])
+def test_typed_out_a_flag_word_right_before_the_name_may_be_part_of_it(notes: str, cited: list[str]) -> None:
+    """ "High Ferritin": the potassium's flag, or the start of a longer name. The rest of the result is kept."""
+    page = typed(f"Potassium 4.1 mmol/L 3.5-5.3 High Ferritin 8 ug/L {notes}")
+    also = {"flag": "Low", "reference_range": "15 - 300"}
+    assert page.check(cited, name="Ferritin", unit="ug/L", also=also) == result_rows.Checked(result_rows.OTHER_ROW)
