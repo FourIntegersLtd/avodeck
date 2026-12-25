@@ -2,11 +2,12 @@
 --
 -- The SELECT policy of `app.ai_calls` (0006) calls `app.can_access_case` for every row it reads. A 900-page case has
 -- thousands of calls, so the summary ran past the API's 5 second limit on one statement and `GET .../report/methodology`
--- was a 503 every time. This function decides access once, by the policy's own two rules, then reads the rows:
---   * a person who may see the case's content (`can_access_case(..., 'case.view_content')`, as `ai_calls_view`);
---   * the case's own job (`ai_calls_job`), only for the worker's own role: `app.job_case_id` is a plain session setting
---     that an `app_api` session could set itself (0027, 0613).
--- Anyone else gets no rows, as from the table. It returns metadata only: `ai_calls` holds no prompt or answer (rule 6).
+-- was a 503 every time. This function decides access once, by the policy's own rule for a call that has a case
+-- (`can_access_case(..., 'case.view_content')`, as `ai_calls_view`), then reads the rows. Anyone else gets no rows, as
+-- from the table. It returns metadata only: `ai_calls` holds no prompt or answer (rule 6).
+--
+-- For the API's requests only. The worker's policy (`ai_calls_job`) is a plain comparison, so the build of a report
+-- goes on reading the table, and what a draft prints does not change.
 
 set role app_migrator;
 
@@ -19,8 +20,7 @@ create function app.report_ai_call_summary(p_case_id uuid)
   set search_path = ''
 as $$
 begin
-  if not (coalesce(session_user = 'app_worker' and app.current_job_case_id() = p_case_id, false)
-          or coalesce(app.can_access_case(p_case_id, 'case.view_content'), false)) then
+  if not coalesce(app.can_access_case(p_case_id, 'case.view_content'), false) then
     return;
   end if;
   return query
@@ -32,7 +32,7 @@ begin
 end
 $$;
 
-revoke all on function app.report_ai_call_summary(uuid) from public, anon, authenticated;
-grant execute on function app.report_ai_call_summary(uuid) to app_api, app_worker;
+revoke all on function app.report_ai_call_summary(uuid) from public, anon, authenticated, app_worker;
+grant execute on function app.report_ai_call_summary(uuid) to app_api;
 
 reset role;
