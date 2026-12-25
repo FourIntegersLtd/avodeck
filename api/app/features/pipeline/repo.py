@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import CostGuard
 from app.core.contracts import fact_dates, record_entries
+from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.features.pipeline import gaps, verification_log
@@ -754,6 +755,7 @@ class NewFact:
     bbox: dict[str, float]
     event_date: dt.date | None = None
     date_basis: str | None = None
+    doubtful: bool = False  # kept, but flagged "Please check": what it joins may not belong together
 
 
 def fact_key(kind: str, value: str, word_ids: Iterable[str], fields: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -768,7 +770,10 @@ def _each_once(facts: list[NewFact]) -> list[NewFact]:
     makes another fact."""
     seen: dict[tuple[Any, ...], NewFact] = {}
     for f in facts:
-        seen.setdefault((fact_key(f.kind, f.value, f.word_ids, f.fields), f.event_date, f.date_basis), f)
+        key = (fact_key(f.kind, f.value, f.word_ids, f.fields), f.event_date, f.date_basis)
+        first = seen.setdefault(key, f)
+        if f.doubtful and not first.doubtful:  # one doubt is enough
+            seen[key] = replace(first, doubtful=True)
     return list(seen.values())
 
 
@@ -883,12 +888,14 @@ async def store_extraction(
     entries_rejected: int = 0,
     refusal_codes: list[str] | None = None,
 ) -> None:
+    new = [(uuid.uuid4(), f) for f in _each_once(facts)]
     async with conn.cursor() as cur:
         await cur.executemany(
-            "insert into app.facts (case_id, page_id, kind, fields, value, word_ids, bbox, event_date, date_basis,"
-            " model_task, model_id, prompt_version) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "insert into app.facts (id, case_id, page_id, kind, fields, value, word_ids, bbox, event_date, date_basis,"
+            " model_task, model_id, prompt_version) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
+                    fact_id,
                     case_id,
                     page_id,
                     f.kind,
@@ -902,9 +909,12 @@ async def store_extraction(
                     model_id,
                     prompt_version,
                 )
-                for f in _each_once(facts)
+                for fact_id, f in new
             ],
         )
+    doubtful = [fact_id for fact_id, f in new if f.doubtful]
+    if doubtful:
+        await flag_for_recheck(conn, case_id, doubtful)
     if source_type is not None:
         await conn.execute("update app.pages set source_type = %s where id = %s", (source_type, page_id))
     await conn.execute(

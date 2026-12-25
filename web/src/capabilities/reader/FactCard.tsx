@@ -109,6 +109,7 @@ export function FactCard(p: FactCardProps) {
   const checked = fact.status === "verified" || fact.status === "edited";
   const rejected = fact.status === "rejected";
   const recheck = checked && fact.needs_recheck === true;
+  const doubted = fact.status === "suggested" && fact.needs_recheck === true;
   const cls = cx("rd-card", p.focused && "rd-card--focus", checked && "rd-card--checked", rejected && "rd-card--rejected");
   const formProblem = p.formError ? (
     <div className="rd-form-error">
@@ -161,6 +162,7 @@ export function FactCard(p: FactCardProps) {
       })}
       {fact.cites_correction && <p className="rd-read-by-you">{w("fact.read_by_you")}</p>}
       {recheck && <p className="rd-note">{w("fact.recheck")}</p>}
+      {doubted && <p className="rd-note">{w("fact.doubted")}</p>}
       {fact.status === "suggested" && fact.unsure_words && (
         <div className="rd-unsure">
           <p>{w("fact.unsure")}</p>

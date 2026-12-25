@@ -311,7 +311,8 @@ DATE_BASIS_EXPERT = "expert_entered"
 
 # Checking facts (S09) ------------------------------------------------------------------------------
 
-# `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read again.
+# `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read
+# again, or on a suggestion the reading job doubted.
 _FACT_COLUMNS = """f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status, f.version,
     array(select u.word_id from unnest(f.word_ids) with ordinality as u(word_id, i)
           where exists (select 1 from app.ocr_words o where o.page_id = f.page_id and o.word_id = u.word_id

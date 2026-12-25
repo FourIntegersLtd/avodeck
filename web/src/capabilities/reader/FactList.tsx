@@ -83,7 +83,7 @@ export function FactList({
   function sets(group: Fact[]): Fact[][] {
     const fields = (pack.fact_kinds.find((k) => k.key === group[0]?.kind)?.fields ?? {}) as Record<string, unknown>;
     if (!onCheckSet || !("value" in fields && "unit" in fields)) return [];
-    const open = group.filter((f) => f.status === "suggested" && f.value);
+    const open = group.filter((f) => f.status === "suggested" && f.value && !f.needs_recheck);
     const dates = Array.from(new Set(open.map((f) => f.event_date)));
     return dates.map((d) => open.filter((f) => f.event_date === d)).filter((s) => s.length > 1);
   }

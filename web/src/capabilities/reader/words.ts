@@ -176,6 +176,7 @@ export const WORDS = {
   "against.no_questions": "Confirm your questions first, then send this from here.",
   "against.to_questions": "Go to your questions",
   "fact.unsure": "We weren't sure of these words. Check them against the page.",
+  "fact.doubted": "The name, figure and unit here may not belong together on the page, or one is missing. Check them against the page.",
   "fact.recheck": "This page was read again. Please check this is still right.",
 
   "unreadable.title": "Pages we couldn't read",
