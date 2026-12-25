@@ -40,7 +40,7 @@ from app.features.report.checks import (
     scope_problems,
     standing_problems,
 )
-from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, is_served, not_found
+from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, hold_versions, is_served, not_found
 from app.features.report.jobs import file_path, latest_draft
 from app.features.report.router import router
 from app.features.report.signing import (
@@ -164,10 +164,9 @@ async def sign_report(
     version_id = await latest_draft(conn, case_id)
     if version_id is None:
         raise conflict("not_built", "Build the report first.")
-    # Lock all the case's versions, in id order as serving does so that no two of these requests can deadlock, then
-    # read again: a second sign finds this no longer a draft, and a serve that was under way is seen (rule 8: nothing
-    # is signed once the report is served). One that starts now waits for this signature.
-    await conn.execute("select 1 from app.report_versions where case_id = %s order by id for update", (case_id,))
+    # Hold the versions, then read again: a second sign finds this no longer a draft, and a serve that was under way is
+    # seen (rule 8: nothing is signed once the report is served). One that starts now waits for this signature.
+    await hold_versions(conn, case_id)
     cur = await conn.execute(
         "select version_no, type, docx_path, pdf_path from app.report_versions where id = %s and status = 'draft'",
         (version_id,),

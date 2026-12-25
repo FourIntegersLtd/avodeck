@@ -24,7 +24,7 @@ from app.core.contracts import events
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
 from app.core.http import DbConn
-from app.features.report.common import Pack, Serve, View, Withdraw, invalid, not_found, served_already
+from app.features.report.common import Pack, Serve, View, Withdraw, hold_versions, invalid, not_found, served_already
 from app.features.report.router import router
 from app.features.report.routes_sign import require_recipient_address
 
@@ -90,11 +90,10 @@ async def _status(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> str:
 
 async def _refuse_a_second_report(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
     """Rule 8: one main report is served at a time; a correction goes through the supplementary report, which this
-    leaves alone. Holds the case's signed versions, so two serves at once take turns; in id order, as signing
-    does, so that no two of these requests can deadlock."""
+    leaves alone. Two serves at once take turns, and one that waited for a signature sees what was signed."""
+    await hold_versions(conn, case_id)
     cur = await conn.execute(
-        "select id, status from app.report_versions where case_id = %s and type <> all(%s) and status <> 'draft'"
-        " order by id for update",
+        "select id, status from app.report_versions where case_id = %s and type <> all(%s) and status <> 'draft'",
         (case_id, list(AFTER_SERVING_TYPES)),
     )
     statuses = dict(await cur.fetchall())

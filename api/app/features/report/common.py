@@ -43,6 +43,13 @@ async def is_served(conn: Any, case_id: uuid.UUID) -> bool:
     return await cur.fetchone() is not None
 
 
+async def hold_versions(conn: Any, case_id: uuid.UUID) -> None:
+    """Lock all the case's versions, drafts too, until the request ends, so signing and serving take turns; in id
+    order, so that no two of them can deadlock. Read what they are now in a later statement: this one sees them as
+    they were before it waited."""
+    await conn.execute("select 1 from app.report_versions where case_id = %s order by id for update", (case_id,))
+
+
 async def refuse_if_served(conn: Any, case_id: uuid.UUID) -> None:
     """A new build, final check or sign is refused once served; corrections go through the supplementary
     report (screen 21b)."""
