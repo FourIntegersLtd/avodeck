@@ -1328,12 +1328,17 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             live = {w: t for w, t in ordered if w not in struck}
             date_words = {w for d in found for w in d.word_ids}
             layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
+            read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
+            units, flags = (
+                {str(fields[key]) for fields in read if key and fields.get(key)}
+                for key in ((results.unit, results.flag) if results is not None else (None, None))
+            )
             for f in kept:
                 fields = dict(f.get("fields") or {})
                 doubt = None
                 if results is not None and f["kind"] == results.fact_kind:
                     checked = result_rows.check_result(
-                        results, fields, str(f["value"]), f["word_ids"], live, layout, date_words
+                        results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
                     )
                     doubt = checked.doubt
                     fields = {k: v for k, v in fields.items() if k not in checked.leave_out}

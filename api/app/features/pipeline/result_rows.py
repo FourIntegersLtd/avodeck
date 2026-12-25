@@ -191,7 +191,8 @@ _LIMIT_AHEAD = re.compile(r"[<>≤≥][^\w<>≤≥]*\d+(?:[.,]\d+)?[^\w<>≤≥]
 # Another result's figure, however it is printed ("(7.9)", "120/80", "1,250,000"), but not a time or a long code.
 _OTHER_FIGURE = re.compile(r"^\W*(?!\d{1,2}:\d\d|\d{7,}\W*$)\d")
 _NAME_AND_FIGURE = re.compile(r"^[^\W\d].*[:=]\W*\d")  # in one word: "Chol:7.9"
-_ENDS = tuple(":;.|")  # after one of these another name starts ("Lipids: cholesterol")
+_ENDS = ":"  # after this another name starts ("Lipids: cholesterol")
+_CLOSED = tuple(",;)]")  # a flag or range that ends in one of these belongs to what is before it
 _UNIT_LETTERS = 2  # a flag this short may be a unit when none was picked out
 
 
@@ -209,6 +210,18 @@ def _two_ends(ids: list[str], words: Mapping[str, str]) -> list[str]:
     return []
 
 
+def _closed(own: list[str], after: list[str], words: Mapping[str, str], layout: Layout, notes: list[str]) -> list[str]:
+    """`own` without one of `notes` that runs on into the name `after` it ("8 High sensitivity CRP 5"): it stays when
+    it is closed off by a bracket or a comma, or stands in a column of its own."""
+    if not own or not after or words[own[-1]][-1:] in _CLOSED or not layout.touching(own[-1], after[0]):
+        return own
+    for what in notes:
+        for run in _run_of(own, words, what):
+            if run[-1] == own[-1]:
+                return own[: -len(run)]
+    return own
+
+
 def _digits(atoms: Iterable[str]) -> list[str]:
     return [atom for atom in atoms if any(c.isdigit() for c in atom)]
 
@@ -222,20 +235,24 @@ def _only_notes(row: list[str], words: Mapping[str, str], notes: Iterable[str]) 
     return not any(c.isalnum() for c in rest)
 
 
-def _notes_after(at: int, live: list[str], words: Mapping[str, str], given: Mapping[str, str]) -> tuple[int, int]:
+def _notes_after(
+    at: int, live: list[str], words: Mapping[str, str], given: Mapping[str, str], units: Collection[tuple[str, ...]]
+) -> tuple[int, int]:
     """Where the words after a typed-out figure stop being surely its own, and where they stop being a unit, a range
-    in figures or one of `given` (its "unit", "range" and "flag").
+    in figures or one of `given` (its "unit", "range" and "flag"). With no unit given, one of `units` may come first.
 
     A typed-out page keeps no lines, so a range or flag right before other words may belong to the result that starts
     there ("3.5-5.3 Potassium 4.1", "High sensitivity CRP"). Those at the end of the page are this result's, and so is
     a flag with a range after it."""
     kinds = {tuple(provenance.atoms(what)): kind for kind, what in given.items() if what}
-    sure, flagged = at, False  # `flagged`: the note before this one is a flag
+    start, sure, flagged = at, at, False  # `flagged`: the note before this one is a flag
     while at < len(live):
         for size in range(1, min(6, len(live) - at) + 1):
             said = " ".join(words[w] for w in live[at : at + size])
             atoms = tuple(provenance.atoms(said))
             kind = kinds.get(atoms) if atoms else "unit"
+            if not kind and at == start and not given["unit"] and atoms in units:
+                kind = "unit"
             if _RANGE.fullmatch(said.strip(" ,;()[]")):
                 kind = "range"
             if kind:
@@ -257,11 +274,14 @@ def check_result(
     words: Mapping[str, str],
     layout: Layout,
     date_words: Collection[str] = (),
+    units: Iterable[str] = (),
+    flags: Iterable[str] = (),
 ) -> Checked:
     """What is wrong with a result, if anything. `words` are the page's words that are not crossed out, in reading
     order; the fact has already passed the provenance check, so `value` is in the words it cites.
 
-    `date_words` are the words that print a date: never a figure.
+    `date_words` are the words that print a date: never a figure. `units` and `flags` are those the read gave for any
+    result of the page: they tell a unit or a flag from the start of a name ("72 kg BMI 24.5").
 
     A result with a figure has all its cited words, its name, its figure and its unit on one row. A finding in words
     ("Normal") may run over several lines: its name is on the row the value stands on, and no line of it has
@@ -272,6 +292,8 @@ def check_result(
     mark of its own, not part of the name or unit. Any other is left out, and the expert checks the result: a wrong
     range could hide an abnormal figure, and a lost one must not go unseen."""
     on_fact = set(word_ids)
+    known_units = {tuple(provenance.atoms(u)) for u in units if u}
+    known_flags = {tuple(provenance.atoms(f)) for f in flags if f}
     cited = [w for w in words if w in on_fact]
     name, figure, unit = (_said(fields, f) for f in (result.test, result.value, result.unit))
 
@@ -309,13 +331,16 @@ def check_result(
     if typed:
         # A range or flag follows the figure, or stands between it and the name: one in front is the result before's.
         begins = place[named[0] if named else starts_at]
-        sure, reach = _notes_after(place[ends_at] + 1, live, words, given)
+        sure, reach = _notes_after(place[ends_at] + 1, live, words, given, known_units)
         own = live[begins:sure]
     else:
         own, reach = layout.row(cited[0], words), 0
+    row = own
 
     def beside_a_limit(ids: list[str], starts: int, ends: int) -> bool:
         """Whether a limit with one end ("<5") stands next to a flag, whatever marks or unit are in between."""
+        if ids[starts] in row and ids[ends - 1] in row:  # what stands beyond this result's own words counts too
+            starts, ends, ids = row.index(ids[starts]), row.index(ids[ends - 1]) + 1, row
         units = {w for run in _run_of(ids[max(0, starts - 8) : ends + 8], words, unit) for w in run}
         ahead = " ".join(words[w] for w in ids[max(0, starts - 8) : starts] if w not in units and w not in said_in)
         behind = " ".join(words[w] for w in ids[ends : ends + 8] if w not in units)
@@ -326,8 +351,8 @@ def check_result(
         ("7.9H"), that are not in the name or the unit. In front of the figure it must follow the name, with
         nothing between but the unit, the range or a date: "High sensitivity troponin 3" has no flag.
 
-        Not told apart, so not taken: one or two letters after a figure with no unit, which may be its unit ("3 L"),
-        and a flag beside a limit, which may say what the limit is ("High >5.3")."""
+        Not told apart, so not taken: a flag beside a limit, which may say what the limit is ("High >5.3"), and one or
+        two letters after a figure with no unit, which may be its unit ("3 L"), unless `alone_after` the figure."""
         what = given["flag"]
         flag = provenance.atoms(what)
         if not flag:
@@ -355,6 +380,8 @@ def check_result(
             ):
                 continue  # the end of a unit ("mmol / L"), or the start of a remark ("(High sensitivity)")
             if may_be_unit:
+                if starts_at in order and starts == at + 1 and alone_after(run, flag):
+                    return True
                 continue
             if starts < at:
                 if starts > name_ends and len(lettered) <= len(run) and set(lettered) <= set(run):
@@ -362,6 +389,23 @@ def check_result(
             elif not beside_a_limit(ids, starts, ends):
                 return True
         return False
+
+    def alone_after(run: list[str], flag: list[str]) -> bool:
+        """Whether a short flag right after a figure with no unit is its flag: the only such word of the row, no other
+        figure before it, nothing but a range after it, and not read as a unit on this page."""
+        line = live if typed else row
+        if starts_at not in row or run[-1] not in line:
+            return False
+        ends = line.index(run[-1]) + 1
+        ranged = _two_ends(line[ends : ends + 3], words) or ends in {
+            line.index(said[0]) for said in _run_of(line[ends:], words, given["range"])[:1]
+        }
+        return (
+            (ends == len(line) or bool(ranged))
+            and tuple(flag) not in known_units
+            and (typed or len(_run_of(row, words, given["flag"])) == 1)
+            and not any(map(is_figure, row[: row.index(starts_at)]))
+        )
 
     def beside_it(field: str, ids: list[str]) -> bool:
         return marked(ids) if field == result.flag else printed(beside[field], ids)
@@ -383,6 +427,23 @@ def check_result(
             w not in on_fact for start in cited if start not in row for w in _before(layout.row(start, words), on_fact)
         )
 
+    def names_apart(line: list[str], its_name: list[str]) -> bool:
+        """Whether two or more names, in columns, stand before two or more figures ("TSH | CRP | 2.6 | 4.8")."""
+        ends = order[its_name[-1]] + 1
+        starts = max((n for n in others if n < order[its_name[0]]), default=-1) + 1
+        figures = [n for n in range(ends, len(line)) if n in others or line[n] in on_value]
+        run = 0
+        for n, following in zip(figures, [*figures[1:], len(line)], strict=True):
+            run += 1
+            if any(is_word(line, k) for k in range(n + 1, following)):
+                break
+        names, before = 0, None
+        for n in range(starts, figures[0] if figures else ends):
+            if is_word(line, n) or line[n] in its_name:
+                names += before is None or not layout.touching(before, line[n])
+                before = line[n]
+        return names > 1 and run > 1
+
     def of_another_row(what: str) -> bool:
         """Whether every row that prints `what` has a figure of its own beside it."""
         parts = set(provenance.atoms(what))  # only the rows that hold a word of it: a page has hundreds of words
@@ -399,9 +460,15 @@ def check_result(
         return bool(figures) and not _RANGE.search(" ".join(words[w] for w in others))
 
     # Where this result stands on its row: from its name (or its figure) to the next result's name.
-    notes = {w for what in given.values() for run in _run_of(row, words, what) for w in run} | set(date_words)
-    notes |= {w for n in range(len(row)) for w in _two_ends(row[n : n + 3], words)}
     at = row.index(starts_at) if starts_at in row else 0
+    order = {w: n for n, w in enumerate(row)}
+    on_value = set(said_in)
+    last = max((order[w] for w in on_value if w in order), default=at)
+    ranges = _run_of(row, words, given["range"])  # one of them is this result's: the next after the figure
+    its_range = next((run for run in ranges if order[run[0]] > last), ranges[-1] if ranges else [])
+    two_ends = {w for n in range(len(row)) for w in _two_ends(row[n : n + 3], words)}
+    notes = {w for what in (unit, given["flag"]) for run in _run_of(row, words, what) for w in run}
+    notes |= {*its_range, *two_ends, *date_words}
 
     def is_figure(w: str) -> bool:
         return w not in notes and w not in on_value and bool(_OTHER_FIGURE.match(words[w]))
@@ -412,53 +479,76 @@ def check_result(
         w = line[n]
         if w in notes or not any(c.isalpha() for c in words[w]):
             return False
-        if not _UNIT_SHAPE.match(words[w]) or not n or not any(c.isdigit() for c in words[line[n - 1]]):
+        after_figure = n > 0 and any(c.isdigit() for c in words[line[n - 1]])
+        said = tuple(text([w]))
+        if after_figure and said in known_units:
+            return False
+        if said in known_flags and words[w][-1:] in _CLOSED and any(map(is_figure, line[:n])):
+            return False  # "MCV 77 fL (L), Ferritin 9"
+        if not after_figure or not _UNIT_SHAPE.match(words[w]):
             return True
         after = line[n + 1] if n + 1 < len(line) else None
         follows = after is not None and (after in on_value or is_figure(after) and not _LIMIT.match(words[after]))
         return follows and (typed or not layout.touching(line[n - 1], w))
 
-    def figures_with_a_name(line: list[str]) -> list[int]:
-        """The other figures of a row that have words in front of them, and may be another result's."""
-        found, worded = [], False
-        for n, w in enumerate(line):
-            if w in on_value:
-                worded = False
-            elif w in own_name:
-                continue
-            elif is_figure(w) or w not in notes and _NAME_AND_FIGURE.match(words[w]):
-                found += [n] if worded or not is_figure(w) else []
-                worded = False
-            else:
-                worded = worded or is_word(line, n)
-        return found
+    def is_other(w: str) -> bool:
+        """Whether the word is, or ends in, the figure of something else."""
+        return is_figure(w) or w not in notes and w not in on_value and bool(_NAME_AND_FIGURE.match(words[w]))
 
-    on_value = set(said_in)
-    order = {w: n for n, w in enumerate(row)}
     in_front = [said for said in _run_of(row, words, name) if order[said[-1]] < at]
     own_name: list[str] = []
-    if in_front and not figures_with_a_name([*row[order[in_front[-1][-1]] + 1 : at], *said_in[:1]]):
+    figures_between: list[int] = []
+    if in_front:
         between = row[order[in_front[-1][-1]] + 1 : at + 1]
-        figures = [n for n, w in enumerate(between) if is_figure(w)]
+        figures_between = [n for n, w in enumerate(between[:-1]) if is_other(w)]
         # "TSH 2.6 Cholesterol 4.8": the figure after the name is its own, and the words after that another name.
-        if not figures or not any(is_word(between, n) for n in range(figures[0], len(between) - 1)):
+        if not figures_between or not (
+            any(is_word(between, n) for n in range(figures_between[0], len(between) - 1))
+            or any(_NAME_AND_FIGURE.match(words[between[n]]) for n in figures_between)
+        ):
             own_name = in_front[-1]
-    rivals = figures_with_a_name(row)
-    side_by_side = bool(rivals) and not typed
-    if side_by_side:
-        start = order[own_name[0]] if own_name else at
-        until, _ = _notes_after(max(order.get(w, at) for w in on_value) + 1, row, words, given)
-        own = row[start:until]
+
+    def attached_name() -> bool:
+        """Whether the name and the figure are one word ("TSH:2.6")."""
+        wanted = provenance.atoms(name)
+        held = (text(row[n : n + named_by + 2]) for n in range(at + 1))
+        return any(a[: len(wanted)] == wanted and a[len(wanted) :][:1] == numbers[:1] for a in held)
+
+    others = [n for n, w in enumerate(row) if is_other(w)]
+    shared = own
+    crowded = False
+    if others and not typed:
+        # Other figures on the row: this result has what stands between its name and the next name or figure.
+        begins = order[own_name[0]] if own_name and not figures_between else at
+        after = [n for n in others if n > last]
+        name_next = [n for n in range(last + 1, len(row)) if is_word(row, n) or _NAME_AND_FIGURE.match(words[row[n]])]
+        stop = min([*after[:1], *(name_next[:1] if after else []), len(row)])
+        own = row[begins:stop]
+        if after and stop not in after:
+            # Ranges come before the names on this row only if one stands in front of this name too.
+            front = row[begins - 1] if begins else ""
+            range_first = front in two_ends or bool(_LIMIT.match(words.get(front, "")))
+            own = _closed(own, row[stop:], words, layout, [given["flag"], *([given["range"]] if range_first else [])])
+        # Columns of one test ("140 138 139 mmol/L 133-146"): figures with nothing between share a unit and a range.
+        final = last
+        for n in after:
+            if any(c.isalpha() or c == "%" for w in row[final + 1 : n] for c in words[w]):
+                break
+            final = n
+        shared = own
+        if final > last:
+            until = min([n for n in [*others, *name_next] if n > final], default=len(row))
+            shared = row[begins:until]
+        crowded = names_apart(row, own_name) if own_name else False
 
     def part_of_a_name() -> bool:
         """Whether the page prints more of the name than was given: "cholesterol" of "HDL cholesterol"."""
         front = live[: place[starts_at] + 1] if typed else row[: at + 1]
+        if own_name and (n := front.index(own_name[-1]) + 1) < len(front) - 1 and front[n] in two_ends:
+            if front[n] not in its_range and layout.touching(front[n - 1], front[n]):
+                return True  # "CA 19-9": two numbers of the name, not a range
         if not own_name:  # inside a word: "HDL-cholesterol", but not "TSH:2.6"
-            wanted = provenance.atoms(name)
-            if not printed(name, row[: at + 1]):
-                return False
-            held = [text(row[n : n + named_by + 2]) for n in range(at + 1)]
-            return not any(a[: len(wanted)] == wanted and a[len(wanted) :][:1] == numbers[:1] for a in held)
+            return printed(name, row[: at + 1]) and not attached_name()
         left, right = front.index(own_name[0]) - 1, front.index(own_name[-1]) + 1
         percents = {w for w in front if "%" in words[w] and w not in notes} if "%" not in name else set()
         if {front[n] for n in (left, right) if 0 <= n < len(front) - 1 and (n == right or not left)} & percents:
@@ -475,21 +565,19 @@ def check_result(
 
     below, after_it = ([], []) if typed else layout.row_below(row[0], words)
     near = below if _only_notes(below, words, [*beside.values(), unit]) and not wants_a_range(after_it) else []
-    strays = {f for f in beside if not beside_it(f, own) and not (near and beside_it(f, near))}
+    held = {f: own if f == result.flag else shared for f in beside}
+    strays = {f for f in beside if not beside_it(f, held[f]) and not (near and beside_it(f, near))}
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
     if numbers and name and starts_at in row and printed(name, row) and not printed(name, row[: at + 1]):
         strays |= {str(result.test)}  # printed after the figure: it may be the next result's
     if typed:
         strays |= {f for f, what in apart if printed(what, cited)}  # cited, but not with this figure
-    if side_by_side:
-        ends = next((n for n in rivals if n > at), len(row))
-        strays |= {str(result.test)} if name and not own_name else set()
-        strays |= {str(result.unit)} if unit and not printed(unit, row[at:ends]) else set()
+    if others and not typed:
+        strays |= {str(result.test)} if printed(name, row) and not own_name and name and not attached_name() else set()
+        strays |= {str(result.unit)} if unit and printed(unit, row) and not printed(unit, shared) else set()
     # The figure itself is in the cited words, wherever else on the page it may also be printed.
     leave_out = {result.value} if not printed(figure, cited) else set()
-    doubt = (
-        OTHER_ROW if apart or leave_out or strays or not whole or not name or side_by_side or part_of_a_name() else None
-    )
+    doubt = OTHER_ROW if apart or leave_out or strays or not whole or not name or crowded or part_of_a_name() else None
     leave_out |= strays
     if numbers:
         leave_out |= {f for f, what in apart if of_another_row(what)}
