@@ -3,7 +3,8 @@
 -- fact lost that it was changed. This puts such facts back.
 --
 -- Each fact's check log is played from the start, reading a "correct" made on a rejected fact as the undo it was meant
--- to be. A decision the expert has made since (change, confirm, undo) counts as theirs, so only what still rests on
+-- to be. Not every such row was an Undo: before #421 the "1" or "c" key could also send "correct" on a rejected fact.
+-- Such a fact goes back to "not checked yet", so the expert is asked about it again: the safe direction. A decision the expert has made since (change, confirm, undo) counts as theirs, so only what still rests on
 -- the old Undo changes:
 --   * checked now, never accepted: back to "not checked yet", with an "undo" row in the log;
 --   * checked now, was "changed": back to "changed", with an "edit" row;
@@ -26,6 +27,7 @@ declare
   mistaken uuid;  -- who pressed the old Undo; null when the log shows none
   to_add text[];
   step text;
+  repaired jsonb := '[]';  -- audited after every case's log is written, so the two locks are taken in the app's order
 begin
   -- Every fact that may change is held before the first row is written: a write to the check log or the audit trail
   -- takes a lock that lasts to the end, and someone holding a fact may be waiting for it.
@@ -106,9 +108,12 @@ begin
         values (f.case_id, f.id, mistaken, step, f.value, f.value, f.fields, f.fields, f.word_ids, f.word_ids,
           f.event_date, f.event_date, f.date_basis, f.date_basis, 'repair_0241');
     end loop;
-    insert into app.audit_log (organisation_id, case_id, action, target)
-      values (f.organisation_id, f.case_id, 'fact.check_repaired', 'fact:' || f.id);
+    repaired := repaired || jsonb_build_object('org', f.organisation_id, 'case', f.case_id, 'fact', f.id);
   end loop;
+
+  insert into app.audit_log (organisation_id, case_id, action, target)
+    select (r ->> 'org')::uuid, (r ->> 'case')::uuid, 'fact.check_repaired', 'fact:' || (r ->> 'fact')
+      from jsonb_array_elements(repaired) r;
 end
 $$;
 
