@@ -2317,12 +2317,17 @@ class UndatedFact:
     fields: dict[str, Any]
     word_ids: list[str]
     status: str
+    event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
+    date_basis: str | None = None
 
 
 async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedFact]:
+    """The case's facts the repair job looks at: every one without a date, and every suggestion nobody has checked
+    whose date is marked (the mark may be needless now) or whose century the software chose (it may not fit now)."""
     cur = await conn.execute(
-        "select id, page_id, kind, fields, word_ids, status from app.facts"
-        " where case_id = %s and event_date is null and status <> 'rejected' order by page_id, id",
+        "select id, page_id, kind, fields, word_ids, status, event_date, date_basis from app.facts"
+        " where case_id = %s and (event_date is null and status <> 'rejected'"
+        " or status = 'suggested' and date_basis in ('please_check', 'printed_century')) order by page_id, id",
         (case_id,),
     )
     return [
@@ -2333,6 +2338,8 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
             fields=dict(r[3] or {}),
             word_ids=list(r[4] or []),
             status=str(r[5]),
+            event_date=r[6],
+            date_basis=r[7],
         )
         for r in await cur.fetchall()
     ]
@@ -2402,54 +2409,57 @@ async def set_entry_event_date(conn: AsyncConnection, entry_id: uuid.UUID, when:
 
 
 async def mark_impossible_facts(conn: AsyncConnection, case_id: uuid.UUID, born: dt.date | None) -> int:
-    """Marks every unchecked suggestion dated before the birth or after today `please_check`, and returns how many.
-    A date printed in full is kept, so it can be listed; a century the software chose is taken back, since no other
-    fits (`dates.resolve_century` takes the latest), and no longer says when the entry reached the clinician."""
+    """Marks every unchecked suggestion printed with a date before the birth or after today `please_check`, and returns
+    how many. The date is kept, so it can be listed: nothing here ever takes one away (the job reads each fact again
+    first and changes its date only through `set_fact_event_date`)."""
     cur = await conn.execute(
-        "update app.facts set date_basis = 'please_check',"
-        " event_date = case when date_basis = 'printed_century' then null else event_date end,"
-        " available_at = case when date_basis = 'printed_century' and availability_basis = 'own_record' then null"
-        "   else available_at end,"
-        " availability_basis = case when date_basis = 'printed_century' then nullif(availability_basis, 'own_record')"
-        "   else availability_basis end"
-        " where case_id = %s and status = 'suggested' and date_basis in ('printed', 'printed_century', 'line_above')"
+        "update app.facts set date_basis = 'please_check'"
+        " where case_id = %s and status = 'suggested' and date_basis in ('printed', 'line_above')"
         " and (event_date < %s::date or event_date > %s)",
         (case_id, born, dt.date.today()),
     )
-    marked = cur.rowcount
-    # Marked before, and possible now that the date of birth was put right: undated, so this run reads it again.
-    await conn.execute(
-        "update app.facts set event_date = null where case_id = %s and status = 'suggested'"
-        " and date_basis = 'please_check' and event_date >= coalesce(%s::date, '-infinity') and event_date <= %s",
-        (case_id, born, dt.date.today()),
-    )
-    return marked
+    return cur.rowcount
 
 
 async def set_fact_event_date(
     conn: AsyncConnection,
     case_id: uuid.UUID,
     fact_id: uuid.UUID,
-    when: dt.date,
+    when: dt.date | None,
     basis: str,
     word_ids: Sequence[str] | None = None,
+    *,
+    was: dt.date | None = None,
 ) -> bool:
-    """Dates a fact that has none; `word_ids`, when given, replace what it cites (now with the date's words).
+    """Dates a fact whose date is still `was` (none, or a suggestion's date that was read again); with no `when` that
+    date is taken back. `word_ids`, when given, replace what it cites (now with the date's words). When the entry
+    reached the clinician goes with a date it was worked out from.
 
     The new run always contains the fact's own words (`date_repair.cited_with`), so it only widens them. A fact the
     expert has checked (`verified`, `edited`) changes only with a row in the check log, in the same transaction."""
     cur = await conn.execute(
-        "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s and event_date is null"
-        " for update",
-        (case_id, fact_id),
+        "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s"
+        " and event_date is not distinct from %s and (event_date is null or status = 'suggested') for update",
+        (case_id, fact_id, was),
     )
     before = await cur.fetchone()
     if before is None:
         return False
     await conn.execute(
-        "update app.facts set event_date = %s, date_basis = %s, word_ids = coalesce(%s::text[], word_ids)"
-        " where case_id = %s and id = %s",
-        (when, basis, list(word_ids) if word_ids is not None else None, case_id, fact_id),
+        "update app.facts set event_date = %(when)s, date_basis = %(basis)s,"
+        " word_ids = coalesce(%(words)s::text[], word_ids),"
+        " available_at = case when event_date <> coalesce(%(when)s::date, '-infinity')"
+        "   and availability_basis = 'own_record' then null else available_at end,"
+        " availability_basis = case when event_date <> coalesce(%(when)s::date, '-infinity')"
+        "   then nullif(availability_basis, 'own_record') else availability_basis end"
+        " where case_id = %(case)s and id = %(fact)s",
+        {
+            "when": when,
+            "basis": basis,
+            "words": list(word_ids) if word_ids is not None else None,
+            "case": case_id,
+            "fact": fact_id,
+        },
     )
     if before[0] in ("verified", "edited"):
         await verification_log.log_date_repair(

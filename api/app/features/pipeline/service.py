@@ -1992,7 +1992,8 @@ async def repair_fact_dates(ctx: JobContext) -> None:
     into one entry per dated line. A birth date is never used as an entry's date. The date of birth is often recorded
     after the pages were read, so an entry or an unchecked fact dated before it (or after today) is read again
     with it known: a two-digit year may fit the other century, and what still cannot be right is `please_check`, never
-    shown as a plain date. A mark that a corrected date of birth makes needless goes the same way."""
+    shown as a plain date. A mark that a corrected date of birth makes needless comes off when the same date is read
+    again; when it is not, the date and its mark both stay: a date that is possible is never taken away or replaced."""
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
@@ -2044,6 +2045,9 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         sort_again = False  # an entry was split, or its date is another one now
         async with ctx.transaction() as conn:
             for fact in facts:
+                marked = fact.date_basis == dates.PLEASE_CHECK
+                if fact.event_date is not None and dates.doubtful(fact.event_date, who.dates_of_birth) == marked:
+                    continue  # marked and still impossible, or a century that still fits
                 when, basis, extra = date_repair.resolve_dated(
                     fact.kind,
                     fact.fields,
@@ -2056,11 +2060,20 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     dates_of_birth=who.dates_of_birth,
                     line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
                 )
+                if fact.event_date is not None and marked and when != fact.event_date:
+                    continue  # possible now, but not read again: the date stays, and so does its mark
                 if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
                     cited = date_repair.cited_with(fact.word_ids, extra, ordered) if extra else None
                     if dates.doubtful(when, who.dates_of_birth):
                         basis = dates.PLEASE_CHECK
-                    if await repo.set_fact_event_date(conn, ctx.case_id, fact.fact_id, when, basis, cited):
+                    if await repo.set_fact_event_date(
+                        conn, ctx.case_id, fact.fact_id, when, basis, cited, was=fact.event_date
+                    ):
+                        repaired += 1
+                elif fact.event_date is not None and not marked:  # no century fits: taken back, and it says so
+                    if await repo.set_fact_event_date(
+                        conn, ctx.case_id, fact.fact_id, None, dates.PLEASE_CHECK, was=fact.event_date
+                    ):
                         repaired += 1
             every, _ = extract.page_births(ordered, struck, pack, who.dates_of_birth, anchor)
             for row in undated:
@@ -2071,11 +2084,11 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 birth_dated = row.event_date is not None and dates.is_birth(
                     dates.Printed((), row.event_date, None, False), every
                 )
-                # Marked and possible (the date of birth was put right since), or not marked and impossible.
-                impossible = row.event_date is not None and (
-                    dates.doubtful(row.event_date, who.dates_of_birth) == (row.date_basis != dates.PLEASE_CHECK)
-                )
-                if row.event_date is not None and not birth_dated and not impossible:
+                marked = row.date_basis == dates.PLEASE_CHECK
+                read_again = row.event_date is not None and (
+                    dates.doubtful(row.event_date, who.dates_of_birth) != marked
+                )  # not marked and impossible, or marked and possible (the date of birth was put right since)
+                if row.event_date is not None and not birth_dated and not read_again:
                     # a dated entry is changed only when its date is a birth date or cannot be one in the records
                     # (before the birth, after today), or it is a card to split
                     pieces = extract.split_at_dated_lines(
@@ -2108,7 +2121,9 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                             repaired += 1
                             sort_again = True
                     continue
-                if impossible and dated[0] == (None, None):
+                if read_again and marked and not birth_dated and row.event_date not in [when for when, _ in dated]:
+                    continue  # possible now, but not read again: the date stays, and so does its mark
+                if read_again and dated[0] == (None, None):
                     dated[0] = (None, dates.PLEASE_CHECK)  # the date taken back leaves its mark
                 await repo.replace_entry(
                     conn,
