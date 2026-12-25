@@ -1,10 +1,12 @@
 name: CI api
 
 # The repository is public, so its Actions minutes are free and what CI costs is waiting. The checks therefore run as
-# jobs side by side: lint, types, packs and pip-audit (`static`); the tests in seven shards, each on its own machine with
-# its own local Supabase (`tests`); the few tests that need the real database or a quiet machine, then
-# red-then-green (`real-database`); and OpenAPI fuzzing (`fuzz`). Each job pays for its own set-up, so this uses more machine minutes
-# than one job would. If the repository becomes private, fewer shards cost less: change the list in `tests`, nothing else.
+# jobs side by side: lint, types, packs and pip-audit (`static`); the tests in six shards, each on its own machine
+# with its own local Supabase (`tests`); the few tests that need the real database or a quiet machine, then
+# red-then-green (`real-database`); and OpenAPI fuzzing (`fuzz`). Each job pays for its own set-up, so this uses more
+# machine minutes than one job would. If the repository becomes private, fewer shards cost less: change the list in
+# `tests`, nothing else. More than six gain nothing while one test file takes about six minutes by itself
+# (tests/security/test_foundation_tenant_isolation_http_routes.py), because a file is never split.
 #
 # A shard is a set of whole test files, balanced by the seconds in api/.test_durations.json; a file that is not in there
 # still runs (scripts/shard_api_tests.py). Inside a shard the tests run on four workers (pytest-xdist), each on its own
@@ -155,9 +157,9 @@ jobs:
           exit "$status"
 
   # Every test, the guards (tests/guards) among them, except the few marked `serial_db` and the files that time the
-  # machine (both in `real-database`). `loadfile` keeps a file on one
-  # worker, because some files end with a test that reads what the others did. The files come longest first and are
-  # started in that order (xdist would start the files with most tests first, and a long single test last).
+  # machine (both in `real-database`). `loadfile` keeps a file on one worker, because some files end with a test that
+  # reads what the others did. The files come longest first and are started in that order (xdist would start the files
+  # with most tests first, and a long single test last).
   tests:
     needs: decide
     if: needs.decide.outputs.tests == 'true'
@@ -166,7 +168,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/api-database
