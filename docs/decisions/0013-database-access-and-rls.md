@@ -5,7 +5,7 @@ Date: 2026-10-16 · Status: accepted
 **Problem.** Rule 9 says row-level security (RLS) repeats the access check in the database. But the service-role key bypasses RLS completely, so if FastAPI used it, RLS would do nothing.
 
 **Decision.**
-- FastAPI and the worker connect straight to Postgres (`DATABASE_URL`, pooled through Supavisor in transaction mode) as **restricted roles**, never as the service role:
+- FastAPI and the worker connect straight to Postgres (`DATABASE_URL`, pooled through Supavisor in session mode, port 5432: ADR 0021) as **restricted roles**, never as the service role:
   - `app_api`: for API requests. It has no `BYPASSRLS` and owns no tables.
   - `app_worker`: for background jobs. It has no `BYPASSRLS` either.
   - `app_migrator`: runs migrations only, in CI and deploys. It is never available to the running app.
@@ -17,5 +17,5 @@ Date: 2026-10-16 · Status: accepted
 **Consequences.**
 - `core/db.py` (foundation) owns connections and session variables. Slices never open their own connections.
 - pgTAP tests check that each role sees exactly what the permissions matrix allows, and that the bare `app_api` role sees nothing.
-- With transaction pooling, everything must be `SET LOCAL` inside the transaction, never session-level.
-- The job queue (Procrastinate) uses `app_worker` on a direct (non-pooled) connection, because it needs LISTEN/NOTIFY.
+- Connections are pooled and reused from one request to the next, so everything must be `SET LOCAL` inside the transaction, never session-level. The code also keeps off prepared statements, so it stays right behind a transaction pooler.
+- The job queue (Procrastinate) uses `app_worker` on a session-mode (or direct) connection, never transaction mode, because it needs LISTEN/NOTIFY.
