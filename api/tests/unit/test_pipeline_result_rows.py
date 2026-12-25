@@ -662,6 +662,8 @@ def test_a_name_printed_after_the_figure_is_not_its_name() -> None:
         (("Sodium", "140", "mmol/L", "133 to 146", "H"), "140", "Sodium", "mmol/L",
          {"reference_range": "133 to 146", "flag": "H"}),
         (("CRP", "45", "mg/L", "<5"), "45", "CRP", "mg/L", {"reference_range": "<5"}),
+        (("HbA1c", "5.9", "%", "41", "mmol/mol"), "5.9", "HbA1c", "%", {}),
+        (("Neutrophils", "60", "%", "4.1", "10^9/L"), "60", "Neutrophils", "%", {}),
         (("eGFR", ">90", "mL/min", ">90"), ">90", "eGFR", "", {}),  # a unit, not picked out, and the range
         (("CRP", "<5", "mg/L"), "<5", "CRP", "mg/L", {}),
         (("Sodium", "140", "mmol/L", "133 - 146", "09:30"), "140", "Sodium", "mmol/L", {}),
