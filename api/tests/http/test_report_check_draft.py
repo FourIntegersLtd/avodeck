@@ -391,6 +391,19 @@ async def test_a_check_that_could_not_read_a_rewritten_opinion_checks_a_draft_th
     assert (await case.check())["new_draft_no"] is None
 
 
+async def test_a_draft_already_read_stays_as_it_is_when_a_later_check_of_it_cannot_run(
+    case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its words were read, so what it says stays true: a later answer changes nothing printed."""
+    with_wording_check(reads, storage)
+    assert (await case.check())["passed"] is True
+    before = case.versions()
+    monkeypatch.setattr(report_jobs, "tone_warnings", paused)
+    found = await case.check()
+    assert found["passed"] is True and found["new_draft_no"] is None and case.versions() == before
+    assert await methodology_says(case)
+
+
 async def test_a_check_that_runs_on_a_draft_saying_nothing_of_it_checks_one_that_does(
     case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
