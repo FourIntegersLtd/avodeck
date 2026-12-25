@@ -110,3 +110,25 @@ for (const [width, height] of [[390, 740], [768, 900], [1280, 560]] as const) {
     expect(form.y + form.height).toBeLessThanOrEqual((await bar.boundingBox())!.y + 1);
   });
 }
+
+// WCAG 2.4.11: whatever takes the cursor when tabbing is not left wholly under the bar of buttons.
+for (const [width, height] of [[1280, 560], [390, 740]] as const) {
+  test(`S06b nothing focused by tabbing hides under the button bar at ${width} by ${height}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/cases/${CASE_A}/issues`);
+    await expect(page.getByRole("button", { name: "Add an issue of your own" })).toBeVisible();
+    const hidden: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      const under = await page.evaluate(() => {
+        const bar = document.querySelector(".av-setup-footer")!;
+        const el = document.activeElement as HTMLElement | null;
+        if (!el || el === document.body || bar.contains(el)) return null;
+        const box = el.getBoundingClientRect();
+        return box.top >= bar.getBoundingClientRect().top - 1 ? (el.getAttribute("aria-label") ?? el.textContent ?? el.tagName) : null;
+      });
+      if (under !== null) hidden.push(under);
+    }
+    expect(hidden).toEqual([]);
+  });
+}
