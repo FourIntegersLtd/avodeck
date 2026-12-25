@@ -3,6 +3,7 @@ decision 0048).
 
 - A page decision while the AI read runs queues a second read beside it: the two share the entries that are left, never
   ask about the same entry at the same time, and never go past the two tries together.
+- A run of a job that comes back late, after another run of it took over, changes nothing of what that one asked.
 - A try is counted before the model is called, so an answer that was paid for counts also when its cost could not be
   written, when the connection went on the second question, when the worker died before the answer was stored, and
   when the service was busy or timed out. It is given back only when nothing can have been sent.
@@ -26,7 +27,7 @@ import pytest
 from app.core.ai import pii
 from app.core.ai.bedrock import ModelRequest, ModelRequestRefused, ModelResponse, ModelUnavailable, ServiceBusy
 from app.core.ai.kit import AiKit
-from app.features.pipeline import focus_read, focus_read_job, focus_read_repo
+from app.features.pipeline import focus_read, focus_read_job, focus_read_repo, focus_repo
 from tests.repository.test_pipeline_focus_job import (
     focus_on,  # noqa: F401  (fixture)
     run,
@@ -41,6 +42,7 @@ from tests.repository.test_pipeline_focus_read_job import (
     jobs_of,
     reads,
     recorded,
+    set_flag,
     storage,  # noqa: F401  (fixture)
 )
 from tests.support.focus_job import run_numbers
@@ -272,3 +274,51 @@ async def test_text_that_could_not_be_stripped_was_never_sent_and_uses_up_no_try
     await run(h)
     assert reader.calls == {"zzentrya": 1}
     assert (await run_numbers(h))["ai_read"] == ("ran", 1, 0, 0)
+
+
+async def test_a_run_that_comes_back_late_changes_nothing_of_the_run_that_took_over(
+    h: Any,  # noqa: F811
+    admin: psycopg.Connection,
+    seed: Seed,
+) -> None:
+    """A stalled run and the one that replaces it have the same job id."""
+    entry = (await named_entries(Dated(admin, seed, h), "a"))["zzentrya"]
+    version, job = freeze(admin, h), uuid.uuid4()
+    set_flag(admin, False)  # sort only
+    await run(h)
+    admin.execute("insert into app.jobs (id, case_id, kind) values (%s, %s, 'read_focus_entries')", (job, h.case_id))
+    admin.execute("update app.jobs set status = 'running' where id = %s", (job,))
+    async with h.worker_db.job(h.case_id) as conn:
+        rows = await focus_repo.entries_to_score(conn, h.case_id)
+
+    def row() -> Any:
+        found = admin.execute(
+            "select status, times_asked, batch_id from app.focus_ai_reads where entry_id = %s", (entry,)
+        )
+        return found.fetchone()
+
+    async def claim() -> Any:
+        async with h.worker_db.job(h.case_id) as conn:
+            return await focus_read_repo.claim(conn, h.case_id, version, rows, prompt_version="zz", job_id=job)
+
+    async def store(batch_id: uuid.UUID, found: dict[uuid.UUID, focus_read.Read], unused: set[uuid.UUID]) -> None:
+        async with h.worker_db.job(h.case_id) as conn:
+            await focus_read_repo.store_batch(
+                conn,
+                h.case_id,
+                version,
+                rows,
+                found,
+                dict.fromkeys(found, "zz"),
+                batch_id=batch_id,
+                unused=unused,
+                prompt_version="zz",
+                job_id=job,
+            )
+
+    first, second = await claim(), await claim()
+    assert first.entry_ids == second.entry_ids == {entry} and first.batch_id != second.batch_id
+    await store(first.batch_id, {}, {entry})
+    assert row() == ("asking", 2, second.batch_id), "the late run gave back or ended a try that is not its own"
+    await store(second.batch_id, {entry: focus_read.Read(entry, "none", None, ())}, set())
+    assert row() == ("read", 2, second.batch_id)
