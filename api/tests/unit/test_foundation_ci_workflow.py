@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -43,3 +46,27 @@ def test_the_shards_are_numbered_from_one_and_counted_by_the_matrix() -> None:
 def test_the_files_no_shard_runs_are_run_by_the_real_database_job() -> None:
     runs = [s.get("run", "") for s in JOBS["real-database"]["steps"]]
     assert any("shard_api_tests.py --quiet" in run and '-m "not serial_db"' in run for run in runs)
+
+
+def test_every_api_test_has_a_time_limit_well_above_the_slowest_test() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    assert int(workflow["env"]["PYTEST_TIMEOUT"]) >= 300
+    for job in JOBS.values():  # none takes the limit away again
+        for step in job.get("steps", []):
+            assert "PYTEST_TIMEOUT" not in step.get("env", {}) and "--timeout=0" not in step.get("run", "")
+
+
+def test_a_test_that_loops_for_ever_fails_by_name_and_says_where_it_was(tmp_path: Path) -> None:
+    (tmp_path / "test_zz_stuck.py").write_text("def test_zz_stuck():\n    while True:\n        pass\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST", "COV_"))}
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)],
+        cwd=tmp_path,
+        env={**env, "PYTEST_TIMEOUT": "2"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert "test_zz_stuck" in run.stdout and "while True" in run.stdout and "Timeout" in run.stdout
+
