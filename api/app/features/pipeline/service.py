@@ -1454,7 +1454,8 @@ async def _compared_words(
 
 async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
     async with ctx.transaction() as conn:
-        unhashed = await repo.pages_to_hash(conn, ctx.case_id)
+        failed = await repo.unhashable_pages(conn, ctx.job_id)  # a resume or retry does not ask again
+        unhashed = [p for p in await repo.pages_to_hash(conn, ctx.case_id) if p not in failed]
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         numbers = await repo.page_numbers_by_id(conn, ctx.case_id)
 
@@ -1466,10 +1467,11 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
             thumbnail = await services.crypto.decrypt(conn, ctx.case_id, blob, purpose=path)
         try:
             picture = await sandbox.run(parsing.picture_hash, thumbnail)
-        except sandbox.SandboxError as error:  # DP-09: no hash, so never compared as a copy; tried again next run
+        except sandbox.SandboxError as error:  # DP-09: no hash, so never compared as a copy; a later job tries
             if not parser_calls.is_input_fault(error):
                 raise
             log.warning("picture could not be hashed: %s", error.code)  # a code only
+            await ctx.step(f"{repo.NO_HASH_STEP}{page_id.hex}", _noop)
             return
         typed = sum(1 for w in words if not w.handwritten)
         async with ctx.transaction() as conn:

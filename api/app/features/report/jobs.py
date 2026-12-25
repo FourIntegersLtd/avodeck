@@ -82,37 +82,56 @@ async def _template_file(
 async def _store_rows(
     conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, version_id: uuid.UUID, assembly: Assembly
 ) -> None:
-    para_no = 0
+    """Store the paragraphs together, then the citations that point at them: two round trips however long the report."""
+    paragraphs: list[tuple[object, ...]] = []
+    citations: list[tuple[object, ...]] = []
     for block in assembly.blocks:
         for para in block.paragraphs:
-            para_no += 1
+            paragraph_id, para_no = uuid.uuid4(), len(paragraphs) + 1
             sealed = await crypto.encrypt(conn, case_id, para.text.encode(), purpose=PARAGRAPH_PURPOSE)
-            cur = await conn.execute(
-                "insert into app.report_paragraphs (case_id, report_version_id, para_no, section,"
-                " content_control_id, text, question_id) values (%s, %s, %s, %s, %s, %s, %s) returning id",
-                (case_id, version_id, para_no, block.key, f"section:{block.key}", sealed, para.question_id),
+            paragraphs.append(
+                (
+                    paragraph_id,
+                    case_id,
+                    version_id,
+                    para_no,
+                    block.key,
+                    f"section:{block.key}",
+                    sealed,
+                    para.question_id,
+                )
             )
-            row = await cur.fetchone()
-            assert row is not None
             for cited in para.cites:
                 value = await crypto.encrypt(conn, case_id, (cited.fact.value or "").encode(), purpose=VALUE_PURPOSE)
                 quote = await crypto.encrypt(conn, case_id, cited.quote.encode(), purpose=QUOTE_PURPOSE)
-                await conn.execute(
-                    "insert into app.citations (case_id, report_version_id, paragraph_id, cite_no, fact_id,"
-                    " fact_version, value_snapshot, quote_verbatim, page_id)"
-                    " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                citations.append(
                     (
                         case_id,
                         version_id,
-                        row[0],
+                        paragraph_id,
                         cited.cite_no,
                         cited.fact.id,
                         cited.fact.version,
                         value,
                         quote,
                         cited.fact.page_id,
-                    ),
+                    )
                 )
+    if not paragraphs:
+        return
+    async with conn.cursor() as cur:
+        await cur.executemany(
+            "insert into app.report_paragraphs (id, case_id, report_version_id, para_no, section,"
+            " content_control_id, text, question_id) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+            paragraphs,
+        )
+        if citations:
+            await cur.executemany(
+                "insert into app.citations (case_id, report_version_id, paragraph_id, cite_no, fact_id,"
+                " fact_version, value_snapshot, quote_verbatim, page_id)"
+                " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                citations,
+            )
 
 
 def build_clips(assembly: Assembly) -> dict[str, list[dict[str, object]]]:

@@ -26,6 +26,8 @@ export const WORDS = {
   "read.next": "Next page",
   "read.previous": "Previous page",
   "read.progress": "Page {{page}} of {{total}}. You've read {{read}}. {{left}} to go.",
+  "read.can_focus": "You don't have to start with page 1. You can focus on the issues in this case, and the records that matter to them come first. Nothing is hidden.",
+  "read.can_focus_link": "See what you've been asked",
   "read.progress_all": "Page {{page}} of {{total}}. You've read every page.",
   "read.progress_done": "Pages you've read: {{read}} of {{total}}.",
   "read.progress_every": "You've read every page.",
