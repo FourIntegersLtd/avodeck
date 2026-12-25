@@ -177,3 +177,9 @@ def test_with_no_joining_words_in_the_pack_only_a_dash_joins_dates() -> None:
 @pytest.mark.parametrize("pack", [DAY_FIRST, MONTH_FIRST], ids=["launch", "fixture"])
 def test_every_pack_says_which_words_join_two_dates(pack: MergedPack) -> None:
     assert "and" in pack.vocabulary.get("period_joining_words", [])
+
+
+@pytest.mark.parametrize("pack", [DAY_FIRST, MONTH_FIRST], ids=["launch", "fixture"])
+@pytest.mark.parametrize("task", ["T-02", "T-04", "T-06", "T-06b", "T-06c", "T-07d"])
+def test_the_joining_words_are_read_by_code_and_never_sent_to_a_model(pack: MergedPack, task: str) -> None:
+    assert "period_joining_words" not in pack.prompt_context(task)["vocabulary"]
