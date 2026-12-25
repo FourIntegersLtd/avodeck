@@ -26,7 +26,7 @@ import { NoPages } from "./NoPages";
 import { AgainstDialog } from "./AgainstDialog";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
-import { forgetClipImages, saveClip, useClips, useOnReturn, type Clip, type Rect } from "./clips";
+import { forgetClipImages, saveClip, useClips, useLastAsked, useOnReturn, type Clip, type Rect } from "./clips";
 import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
 import { noteRead, useBundlePages } from "./bundlePages";
@@ -146,22 +146,23 @@ const PAGE_KEYS = new Set([...SAVING_KEYS, "j", "k", "n", "2", "3", "arrowright"
 
 /** What the page needs that is about the whole case, not the page: asked for once, and kept as the pages turn. */
 interface CaseLists {
-  queue: Resource<Schemas["UnreadableQueue"] | null>;
+  queue: Resource<Schemas["UnreadableQueue"]>;
   clipList: ReturnType<typeof useClips>;
 }
 
 /** Holds the case's lists above the page, which starts afresh at every turn. Mount it with the case as its key. */
 function OpenPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const caseId = useCaseFrame().item.id;
-  const queue = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId))).catch(() => null), [caseId]);
+  const queueAsked = useLastAsked();
+  const queue = useResource(() => queueAsked.note(unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId)))), [caseId]);
   useOnReturn(queue.reload); // another tab may have dealt with a page
   const clipList = useClips(caseId);
   useEffect(() => forgetClipImages, []); // the pictures kept for this case are let go on leaving it
-  // A list that could not be loaded is asked for again at the next page.
+  // A list whose last request failed is asked for again at the next page, even while an older answer is still shown.
   const retry = useRef(() => {});
   retry.current = () => {
-    if (queue.data === null) queue.reload();
-    if (clipList.error) clipList.reload();
+    if (queueAsked.failed.current) queue.reload();
+    if (clipList.failed.current) clipList.reload();
   };
   useEffect(() => retry.current(), [pageNo]);
   return <ReadPage key={pageNo} pageNo={pageNo} find={find} lists={{ queue, clipList }} />;
@@ -183,9 +184,11 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
     [caseId, pageNo],
   );
   // Flag `verify_at_cite`: findings are checked when they are cited, so the list counts nothing and opens nothing
-  // by itself. Unreadable flags mean off (the screen as it was).
-  const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), [], { cache: "reader/Reader#ReadPage:flags" });
+  // by itself. Unreadable flags mean the last answer had, else off (the screen as it was).
+  const lastCite = useRef(false);
+  const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => lastCite.current), [], { cache: "reader/Reader#ReadPage:flags" });
   const cite = flags.data === true;
+  lastCite.current = cite;
   const [read, setRead] = useState(false);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
   const receivedDay = detail.data?.received_day;

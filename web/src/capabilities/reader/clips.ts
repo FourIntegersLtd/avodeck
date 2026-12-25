@@ -1,7 +1,7 @@
 // Clips (decision 0040): a picture of part of a page, cut on the server and kept for the report. This file holds the
 // geometry of the box the expert draws (all in fractions 0 to 1 of the page as shown, whatever the zoom or turn), the
 // calls to the server, and the picture of a clip for other screens. The server cuts; the browser only says where.
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api, onSignedOut, unwrap, type Schemas } from "../../foundation/platform-client";
 import { useResource } from "../../foundation/lib/useResource";
 
@@ -119,12 +119,23 @@ export function useOnReturn(reload: () => void) {
   }, [reload]);
 }
 
+/** Remembers whether the last request passed to `note` failed: a resource that still shows an older answer reports no error. */
+export function useLastAsked() {
+  const failed = useRef(false);
+  const note = useCallback(<T,>(asked: Promise<T>): Promise<T> => {
+    asked.then(() => (failed.current = false), () => (failed.current = true));
+    return asked;
+  }, []);
+  return { failed, note };
+}
+
 /** The case's clips, newest first. */
 export function useClips(caseId: string) {
-  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId))).then((r) => r.clips), [caseId]);
+  const { failed, note } = useLastAsked();
+  const found = useResource(() => note(unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId)))).then((r) => r.clips), [caseId]);
   const { reload } = found;
   useOnReturn(reload);
-  return { clips: found.data ?? [], reload, loading: found.loading, error: found.error };
+  return { clips: found.data ?? [], reload, loading: found.loading, error: found.error, failed };
 }
 
 // A clip's picture for any screen (the tray, a figure in the report): the bytes FastAPI streams become an object URL,
