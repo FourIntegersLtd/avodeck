@@ -82,6 +82,7 @@ async def test_entries_are_listed_without_any_fact(
     assert set(entry) == {
         "id", "page_no", "kind", "kind_label", "folded", "author_role", "author_label", "specialty", "event_date",
         "date_basis", "lines", "results", "result_labels", "section", "before", "after",
+        "unsure",
     }  # fmt: skip  # before and after: the words of the page outside every entry (ADR 0035)
     assert body["picture_pages"] == []
 

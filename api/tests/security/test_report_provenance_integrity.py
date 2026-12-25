@@ -537,6 +537,28 @@ async def test_pv15_the_methodology_appendix_says_how_many_pages_were_set_aside(
     text = await paragraphs(client_for, world, "methodology")
     assert word("en", "pages_read", read=2, total=2) in text
     assert word("en", "pages_set_aside", n=1) in text, "the reader of the report can see what was set aside"
+    assert not [line for line in text if "suggested as copies" in line]
+
+
+async def test_pv15_the_methodology_appendix_says_how_many_counted_pages_are_only_suggested_as_copies(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    """WRONG-010: the screens list a suggested copy with the copies; the report counts it and says that it does."""
+    await make_ready(seed, admin, aconn, world, reads, read_all=False)
+    set_aside(admin, world, 2, "suggested")
+    await build_now(client_for, worker_db, admin, world)
+    text = await paragraphs(client_for, world, "methodology")
+    assert word("en", "pages_read", read=2, total=3) in text
+    assert (
+        "Pages suggested as copies, not confirmed by the expert when this report was built, so counted above: 1"
+    ) in text
+    assert not [line for line in text if line.startswith("Pages set aside")]
 
 
 async def test_pv15_a_draft_is_still_built_but_says_what_was_incomplete(
