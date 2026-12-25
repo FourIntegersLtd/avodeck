@@ -265,7 +265,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   }, [caseId, pageNo, factFromUrl]);
 
   // The words behind "we weren't sure": asked for only when a suggestion has some (the page is then read).
-  const unsureIds = (facts ?? []).flatMap((f) => (f.status === "suggested" ? (f.unsure_word_ids ?? []) : []));
+  const unsureIds = (facts ?? []).flatMap((f) => (f.status !== "rejected" ? (f.unsure_word_ids ?? []) : []));
   const wantWords = unsureIds.length > 0 && pageWords === null;
   useEffect(() => {
     if (!wantWords) return;

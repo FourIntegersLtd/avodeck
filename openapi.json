@@ -6677,7 +6677,7 @@
           },
           "unsure_words": {
             "default": false,
-            "description": "The computer was not sure of a cited word.",
+            "description": "The computer was not sure of a cited word, or a figure or date in it is handwritten.",
             "title": "Unsure Words",
             "type": "boolean"
           },

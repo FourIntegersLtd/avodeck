@@ -8396,7 +8396,7 @@ export interface components {
             unsure_word_ids?: string[];
             /**
              * Unsure Words
-             * @description The computer was not sure of a cited word.
+             * @description The computer was not sure of a cited word, or a figure or date in it is handwritten.
              * @default false
              */
             unsure_words: boolean;

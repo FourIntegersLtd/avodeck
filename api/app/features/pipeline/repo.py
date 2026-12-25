@@ -274,7 +274,8 @@ async def settle_facts(
     suggestions are superseded (rejected), and the page is extracted again."""
     for fact_id, (word_ids, bbox) in moved.items():
         await conn.execute(
-            "update app.facts set word_ids = %s, bbox = %s where id = %s",
+            # The words that printed its date are gone with the old reading.
+            "update app.facts set word_ids = %s, bbox = %s, date_word_ids = '{}' where id = %s",
             (word_ids, Jsonb(bbox) if bbox is not None else None, fact_id),
         )
     await conn.execute(
@@ -754,6 +755,7 @@ class NewFact:
     bbox: dict[str, float]
     event_date: dt.date | None = None
     date_basis: str | None = None
+    date_word_ids: Sequence[str] = ()  # the words that print the date
 
 
 def fact_key(kind: str, value: str, word_ids: Iterable[str], fields: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -886,7 +888,8 @@ async def store_extraction(
     async with conn.cursor() as cur:
         await cur.executemany(
             "insert into app.facts (case_id, page_id, kind, fields, value, word_ids, bbox, event_date, date_basis,"
-            " model_task, model_id, prompt_version) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " date_word_ids, model_task, model_id, prompt_version)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
                     case_id,
@@ -898,6 +901,7 @@ async def store_extraction(
                     Jsonb(f.bbox),
                     f.event_date,
                     f.date_basis,
+                    list(f.date_word_ids),
                     task,
                     model_id,
                     prompt_version,
@@ -2317,12 +2321,16 @@ class UndatedFact:
     fields: dict[str, Any]
     word_ids: list[str]
     status: str
+    event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
 
 
 async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedFact]:
+    """The case's facts the repair job looks at: every one without a date, and every suggestion nobody has checked
+    whose date was read from print, since the job takes back a date that is not printed where the fact is."""
     cur = await conn.execute(
-        "select id, page_id, kind, fields, word_ids, status from app.facts"
-        " where case_id = %s and event_date is null and status <> 'rejected' order by page_id, id",
+        "select id, page_id, kind, fields, word_ids, status, event_date from app.facts"
+        " where case_id = %s and (event_date is null and status <> 'rejected'"
+        " or status = 'suggested' and date_basis in ('printed', 'printed_century')) order by page_id, id",
         (case_id,),
     )
     return [
@@ -2333,6 +2341,7 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
             fields=dict(r[3] or {}),
             word_ids=list(r[4] or []),
             status=str(r[5]),
+            event_date=r[6],
         )
         for r in await cur.fetchall()
     ]
@@ -2403,26 +2412,30 @@ async def set_fact_event_date(
     conn: AsyncConnection,
     case_id: uuid.UUID,
     fact_id: uuid.UUID,
-    when: dt.date,
+    when: dt.date | None,
     basis: str,
     word_ids: Sequence[str] | None = None,
+    *,
+    date_word_ids: Sequence[str] = (),
+    was: dt.date | None = None,
 ) -> bool:
-    """Dates a fact that has none; `word_ids`, when given, replace what it cites (now with the date's words).
+    """Dates a fact whose date is still `was` (none, or a suggestion's date that does not hold). `word_ids`, when
+    given, replace what it cites (now with the date's words).
 
     The new run always contains the fact's own words (`date_repair.cited_with`), so it only widens them. A fact the
     expert has checked (`verified`, `edited`) changes only with a row in the check log, in the same transaction."""
     cur = await conn.execute(
-        "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s and event_date is null"
-        " for update",
-        (case_id, fact_id),
+        "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s "
+        " and event_date is not distinct from %s and (event_date is null or status = 'suggested') for update",
+        (case_id, fact_id, was),
     )
     before = await cur.fetchone()
     if before is None:
         return False
     await conn.execute(
-        "update app.facts set event_date = %s, date_basis = %s, word_ids = coalesce(%s::text[], word_ids)"
-        " where case_id = %s and id = %s",
-        (when, basis, list(word_ids) if word_ids is not None else None, case_id, fact_id),
+        "update app.facts set event_date = %s, date_basis = %s, word_ids = coalesce(%s::text[], word_ids),"
+        " date_word_ids = %s where case_id = %s and id = %s",
+        (when, basis, list(word_ids) if word_ids is not None else None, list(date_word_ids), case_id, fact_id),
     )
     if before[0] in ("verified", "edited"):
         await verification_log.log_date_repair(

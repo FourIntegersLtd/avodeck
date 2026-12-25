@@ -1320,7 +1320,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             facts = []
             for f in kept:
                 fields = dict(f.get("fields") or {})
-                when, basis, extra = date_repair.resolve_dated(
+                dated = date_repair.date_a_fact(
                     str(f["kind"]),
                     fields,
                     f["word_ids"],
@@ -1331,7 +1331,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     anchor=received,
                     dates_of_birth=who.dates_of_birth,
                 )
-                when, basis = dates.checked(when, basis, who.dates_of_birth)
+                when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth)
+                extra = dated.cite
                 facts.append(
                     repo.NewFact(
                         kind=str(f["kind"]),
@@ -1345,6 +1346,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         bbox=extract.box(f["word_ids"], polygons, width, height),
                         event_date=when,
                         date_basis=basis,
+                        date_word_ids=dated.date_word_ids,
                     )
                 )
             async with writes, ctx.transaction() as conn:
@@ -1985,7 +1987,8 @@ async def extract_entries(ctx: JobContext) -> None:
 
 
 async def repair_fact_dates(ctx: JobContext) -> None:
-    """Sets `event_date` on facts and entries that have none, using the same printed-word rules as extraction.
+    """Sets `event_date` on facts and entries that have none, using the same printed-word rules as extraction, and
+    takes back or corrects the date of a suggestion nobody has checked when those rules do not give it (BLOCKS-004).
 
     An entry that has a date of its own is left alone; one dated with a birth date (recorded, or printed after a
     birth label) is dated again, and a card that holds two or more lines starting with different dates is split
@@ -2040,7 +2043,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         sort_again = False  # an entry was split, or its date is another one now
         async with ctx.transaction() as conn:
             for fact in facts:
-                when, basis, extra = date_repair.resolve_dated(
+                got = date_repair.date_a_fact(
                     fact.kind,
                     fact.fields,
                     fact.word_ids,
@@ -2052,12 +2055,21 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     dates_of_birth=who.dates_of_birth,
                     line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
                 )
-                if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
-                    cited = date_repair.cited_with(fact.word_ids, extra, ordered) if extra else None
-                    if dates.doubtful(when, who.dates_of_birth):
-                        basis = dates.PLEASE_CHECK
-                    if await repo.set_fact_event_date(conn, ctx.case_id, fact.fact_id, when, basis, cited):
-                        repaired += 1
+                if got.when == fact.event_date:
+                    continue  # nothing found for an undated fact, or the date it has holds
+                cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
+                _, basis = dates.checked(got.when, got.basis, who.dates_of_birth)
+                if await repo.set_fact_event_date(
+                    conn,
+                    ctx.case_id,
+                    fact.fact_id,
+                    got.when,
+                    basis or dates.PLEASE_CHECK,
+                    cited,
+                    date_word_ids=got.date_word_ids,
+                    was=fact.event_date,
+                ):
+                    repaired += 1
             every, _ = extract.page_births(ordered, struck, pack, who.dates_of_birth, anchor)
             for row in undated:
                 if row.first_n > len(ordered):
