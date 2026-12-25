@@ -7,13 +7,16 @@ a count that fails never turns a saved change into an error.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import suppress
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import UniqueViolation
 
 from app.core import rate_limits
@@ -145,3 +148,46 @@ async def test_a_client_that_leaves_is_still_counted_and_its_work_undone(
     assert gone.cancelled_caught
     assert hits(admin, person) == 1
     assert admin.execute("select timezone from app.people where id = %s", (person,)).fetchone() != ("Europe/Paris",)
+
+
+async def test_a_change_the_database_said_it_saved_is_saved_though_the_connection_is_lost_while_counting(
+    api_dsn: str, seed: Seed, admin: psycopg.Connection
+) -> None:
+    """The database tells of the COMMIT at once, not after the count, so losing the connection meanwhile is no
+    error: the person must not be told a saved change failed and make it again."""
+    params = conninfo_to_dict(api_dsn)
+    writers: list[asyncio.StreamWriter] = []
+
+    async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with suppress(ConnectionError):
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        writer.close()
+
+    async def handle(client_r: asyncio.StreamReader, client_w: asyncio.StreamWriter) -> None:
+        server_r, server_w = await asyncio.open_connection(params["host"], int(str(params["port"])))
+        writers.extend((client_w, server_w))
+        await asyncio.gather(pipe(client_r, server_w), pipe(server_r, client_w))
+
+    proxy = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = proxy.sockets[0].getsockname()[1]
+    database = Database(make_conninfo(api_dsn, host="127.0.0.1", port=str(port)), max_size=1, min_size=1)
+    await database.open()
+    person = seed.person()
+
+    async def cut() -> None:
+        await asyncio.sleep(0.5)
+        for writer in writers:
+            writer.close()
+
+    slow = [("BEGIN", ()), ("select pg_sleep(1.5)", ()), ("COMMIT", ())]
+    try:
+        async with scope_of(database, seed, person, slow) as (conn, _):
+            await conn.execute("update app.people set timezone = 'Europe/Paris' where id = %s", (person,))
+            cutting = asyncio.create_task(cut())
+        await cutting
+    finally:
+        await database.close()
+        proxy.close()
+    assert admin.execute("select timezone from app.people where id = %s", (person,)).fetchone() == ("Europe/Paris",)
