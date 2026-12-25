@@ -621,6 +621,7 @@ async def test_check_my_report_builds_again_so_details_changed_since_the_build_a
 ) -> None:
     await make_ready(seed, admin, aconn, world, reads)
     await build_now(client_for, worker_db, world)  # a draft never checked: the expert's details may change now
+    admin.execute("update app.people set full_name = 'Dr Zz Changed' where id = %s", (world.expert,))
     queued = await (await client_for(world.expert)).post(world.url("report/final-check?build=true"))
     assert queued.status_code == 202, queued.text
     await final_check(JobContext(worker_db, uuid.UUID(queued.json()["job_id"]), world.case, "final_check", 1))
@@ -651,6 +652,7 @@ async def test_check_my_report_does_not_reuse_a_waiting_check_that_could_start_b
     assert building != plain
     # still one waiting check of each sort, however often either is pressed
     assert await press("?build=true") == building and await press("") == plain
+    await save_opinion(aconn, world.case, world.question, CLEAN + " Then reviewed.", ready_refs(world))
     await final_check(JobContext(worker_db, uuid.UUID(building), world.case, "final_check", 1))
     assert version_numbers(admin, world) == [1, 2]
 
