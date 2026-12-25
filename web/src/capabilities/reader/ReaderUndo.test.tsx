@@ -37,6 +37,21 @@ test.each([launchPack, fixturePack])("Undo on a checked fact sends it back to be
   expect(calls).toContain(CASE_ID);
 });
 
+test.each(["suggested", "verified", "edited"] as const)("Undo on a fact marked not right shows it as it was: %s", async (before) => {
+  const api = mockReader(launchPack, { alreadyRead: true, facts: [fact(1, { status: before, version: 3 })] });
+  const { user } = renderAt(PATH);
+  await user.click(within(await card()).getByRole("button", { name: "Not right" }));
+  await user.click(within(await card()).getByRole("button", { name: "Mark as not right" }));
+  await user.click(await screen.findByRole("button", { name: /Dr P consultation/ }));
+  await user.click(await within(await card()).findByRole("button", { name: "Undo" }));
+  await vi.waitFor(() => expect(api.undos).toEqual([{ id: checked().id, ifMatch: '"4"' }]));
+  expect(api.verifies.map((v) => v.body.action)).toEqual(["not_right"]);
+  expect(await within(await card()).findByRole("button", { name: "Not right" })).toBeVisible();
+  expect(api.facts[0]!.status).toBe(before);
+  expect(within(await card()).queryAllByRole("button", { name: "Correct" })).toHaveLength(before === "suggested" ? 1 : 0);
+  expect(screen.queryByRole("button", { name: "Undo the last check" })).not.toBeInTheDocument();
+});
+
 test("a fact that something rests on says why it stays checked", async () => {
   const api = mockReader(launchPack, { alreadyRead: true, facts: [checked()] });
   api.verifyStatus = 409;

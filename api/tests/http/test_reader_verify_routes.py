@@ -26,10 +26,12 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.contracts.fact_flags import flagged_fact_ids
+from app.core.contracts.facts import citable_facts
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.http import etag
 from app.features.pipeline.paths import word_purpose
+from app.features.reader.log import ReaderPageReadLog
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question
 from tests.support.db import scope_for
@@ -143,9 +145,9 @@ async def test_not_right_rejects_it_with_an_optional_reason_and_can_be_undone(
     assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"
     shown = {f["id"]: f for f in await facts(client, world)}
     assert shown[fact["id"]]["status"] == "rejected", "a rejected suggestion stays on the page so it can be undone"
-    again = await act(client, world, shown[fact["id"]], action="correct")
-    assert again.status_code == 200 and again.json()["status"] == "verified"
-    assert [(r[0], r[6]) for r in log(admin, fact["id"])] == [("not_right", "wrong_page"), ("correct", None)]
+    again = await act(client, world, shown[fact["id"]], "undo")
+    assert again.status_code == 200 and again.json()["status"] == "suggested", "never checked, so not checked now"
+    assert [(r[0], r[6]) for r in log(admin, fact["id"])] == [("not_right", "wrong_page"), ("undo", None)]
 
 
 async def test_an_edit_must_be_found_in_the_words_it_cites(admin: psycopg.Connection, world: dict[str, Any]) -> None:
@@ -650,15 +652,134 @@ async def test_undo_takes_a_check_back_and_keeps_the_history(admin: psycopg.Conn
     assert (await act(client, world, body, action="correct")).json()["status"] == "verified"
 
 
-async def test_only_a_checked_fact_that_was_not_changed_can_be_undone(
+async def test_a_suggestion_and_an_edited_fact_have_nothing_to_undo(world: dict[str, Any]) -> None:
+    client = world["client"]
+    await read(client, world)
+    fact = (await facts(client, world))[0]
+    assert (await act(client, world, fact, "undo")).status_code == 409
+    edited = (await act(client, world, fact, action="edit", new_value=fact["value"])).json()
+    assert edited["status"] == "edited"
+    assert (await act(client, world, edited, "undo")).status_code == 409
+
+
+# Undoing "Not right" (BLOCKS-001): the fact goes back to what it was before, and is never checked by the undo.
+
+
+async def _citable(api_db: Database, world: dict[str, Any]) -> dict[str, Any]:
+    """What a report may cite, without what every change moves (version, time)."""
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        found = await citable_facts(conn, world["case"], ReaderPageReadLog())
+    return {str(f.id): f.model_dump(exclude={"version", "updated_at"}) for f in found}
+
+
+@pytest.mark.parametrize("first", [None, "correct", "edit"])
+async def test_undoing_not_right_gives_back_the_status_it_had(
+    admin: psycopg.Connection, api_db: Database, world: dict[str, Any], first: str | None
+) -> None:
+    client = world["client"]
+    await read(client, world)
+    start = next(f for f in await facts(client, world) if f["value"])
+    if first == "edit":
+        start = (await act(client, world, start, action="edit", new_value=start["value"].upper())).json()
+    elif first:
+        start = (await act(client, world, start, action=first)).json()
+    assert start["status"] == {None: "suggested", "correct": "verified", "edit": "edited"}[first]
+    citable_before = await _citable(api_db, world)
+    assert (start["id"] in citable_before) == (first is not None)
+
+    now = start
+    for _ in range(2):  # and again: each undo goes back one rejection, never to an older state
+        now = (await act(client, world, now, action="not_right")).json()
+        assert now["status"] == "rejected" and now["id"] not in await _citable(api_db, world)
+        undone = await act(client, world, now, "undo")
+        assert undone.status_code == 200, undone.text
+        now = undone.json()
+        assert undone.headers["etag"] == etag(now["version"])
+        same = ("status", "value", "fields", "word_ids", "bbox", "event_date", "needs_recheck")
+        assert {k: now[k] for k in same} == {k: start[k] for k in same}
+        assert (now["verified_by"], now["verified_at"]) == (start["verified_by"], start["verified_at"])
+        assert (
+            next(f for f in await facts(client, world) if f["id"] == start["id"])["verified_at"]
+            == (start["verified_at"])
+        )
+        assert await _citable(api_db, world) == citable_before, "a citation of it is right again, or it has none"
+
+    assert [r[0] for r in log(admin, start["id"])][-4:] == ["not_right", "undo"] * 2
+    audited = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'fact.rejection_undone' and target = %s",
+        (world["case"], f"fact:{start['id']}"),
+    ).fetchone()
+    assert audited == (2,)
+
+
+async def test_a_check_taken_back_before_not_right_stays_taken_back(world: dict[str, Any]) -> None:
+    client = world["client"]
+    undone = (await act(client, world, await _checked(world), "undo")).json()
+    rejected = (await act(client, world, undone, action="not_right")).json()
+    assert (await act(client, world, rejected, "undo")).json()["status"] == "suggested"
+
+
+async def test_correct_on_a_fact_marked_not_right_is_refused(admin: psycopg.Connection, world: dict[str, Any]) -> None:
+    """A tab still open with the old screen sends this for its Undo button: it must not check the fact."""
+    client = world["client"]
+    rejected = await _checked(world, "not_right")
+    assert (await act(client, world, rejected, action="correct")).status_code == 409
+    assert next(f for f in await facts(client, world) if f["id"] == rejected["id"])["status"] == "rejected"
+    assert [r[0] for r in log(admin, rejected["id"])] == ["not_right"]
+
+
+async def test_only_the_named_expert_undoes_not_right_at_the_version_they_see(
+    client_for: Any, world: dict[str, Any]
+) -> None:
+    rejected = await _checked(world, "not_right")
+    assistant = await client_for(world["assistant"])
+    assert (await act(assistant, world, rejected, "undo")).status_code == 403
+    stale_copy = {**rejected, "version": rejected["version"] - 1}
+    assert (await act(world["client"], world, stale_copy, "undo")).status_code == 412
+
+
+async def test_a_suggestion_the_system_withdrew_cannot_be_undone(
     admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
     client = world["client"]
     await read(client, world)
     fact = (await facts(client, world))[0]
-    assert (await act(client, world, fact, "undo")).status_code == 409
+    admin.execute(
+        "update app.facts set status = 'rejected', withdrawn_reason = 'reread' where id = %s returning version",
+        (fact["id"],),
+    )
+    withdrawn = {**fact, "version": fact["version"] + 1}
+    assert (await act(client, world, withdrawn, "undo")).status_code == 409
+
+
+async def test_undoing_not_right_brings_please_check_back(admin: psycopg.Connection, world: dict[str, Any]) -> None:
+    client = world["client"]
+    checked = await _checked(world)
+    recheck(admin, world, checked["id"])
+    rejected = (await act(client, world, checked, action="not_right")).json()
+    assert rejected["needs_recheck"] is False
+    undone = (await act(client, world, rejected, "undo")).json()
+    assert undone["status"] == "verified" and undone["needs_recheck"] is True
+
+
+@pytest.mark.parametrize("before", ["correct", None])
+async def test_a_fact_whose_words_went_while_it_was_not_right_comes_back_to_be_checked(
+    admin: psycopg.Connection, api_db: Database, world: dict[str, Any], before: str | None
+) -> None:
+    """Rule 2: the page was read again in between, so the words no longer show the value."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"] and f["word_ids"])
+    if before:
+        fact = (await act(client, world, fact, action=before)).json()
     rejected = (await act(client, world, fact, action="not_right")).json()
-    assert (await act(client, world, rejected, "undo")).status_code == 409
+    admin.execute(
+        "delete from app.ocr_words where page_id = %s and word_id = any(%s)", (world["page_id"], fact["word_ids"])
+    )
+    undone = await act(client, world, rejected, "undo")
+    assert undone.status_code == 200, undone.text
+    assert (undone.json()["status"], undone.json()["needs_recheck"]) == (fact["status"], before is not None)
+    assert fact["id"] not in await _citable(api_db, world)
 
 
 async def test_only_the_named_expert_undoes_a_check(client_for: Any, world: dict[str, Any]) -> None:
