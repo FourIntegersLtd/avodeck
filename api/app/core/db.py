@@ -368,14 +368,17 @@ async def _commit_with(conn: AsyncConnection, statements: Sequence[Statement]) -
     """COMMIT the open transaction and run `statements` (a transaction of their own) in one round trip.
 
     A COMMIT that fails (a deferred constraint) raises its own error, exactly as when sent alone; nothing after it
-    has run. Once the COMMIT has succeeded, an error in `statements` changes nothing: they are rolled back and the
-    request has still been saved. Shielded, so a client that leaves cannot stop it between the two.
+    has run. Once the server has said the COMMIT succeeded, an error in `statements`, or a connection lost during
+    them, changes nothing: they are rolled back and the request has still been saved. Shielded, so a client that leaves cannot stop it between the two.
     True: the statements have had their turn."""
     commit: AsyncCursor[Any] | None = None
     with anyio.CancelScope(shield=True):
         try:
             async with conn.pipeline():
                 commit = await conn.execute("COMMIT")
+                # The server answers the COMMIT now, not after `statements`: a connection lost during them must
+                # not leave it unknown whether the request was saved.
+                conn.pgconn.send_flush_request()
                 for query, params in statements:
                     await conn.execute(query, params)
         except Exception:
