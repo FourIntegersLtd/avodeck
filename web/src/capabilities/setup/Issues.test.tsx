@@ -216,8 +216,51 @@ test("confirming sends one request, then offers to carry on", async () => {
 test("there is nothing to confirm without an issue, and the screen says so", async () => {
   shown("launch", { issues: [] });
   renderAt(PATH);
-  expect(await screen.findByText("No issues yet. Add one of your own, or read the letter again.")).toBeInTheDocument();
+  expect(await screen.findByText(/^There are no issues here yet\. You can add one of your own below/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Back to what you've been asked" })).toHaveAttribute("href", `/cases/${CASE_A}/questions`);
+  expect(screen.queryByRole("button", { name: "Find the issues" })).toBeNull();
   expect(screen.getByRole("button", { name: "Confirm issues" })).toBeDisabled();
+});
+
+// WRONG-009: focused review can be on in a case nobody pressed the switch in, so its issues were never looked for.
+describe("issues that were never looked for", () => {
+  const NONE = "We haven't looked for the issues in this case yet. We can take them from your letter and from the questions you confirmed.";
+  const SOME = "Some of the questions you confirmed are not in this list yet, or we haven't looked for issues in your letter.";
+
+  test("an empty list says so and one button finds them", async () => {
+    shown("launch", { issues: [], issues_to_find: true });
+    let asked = 0;
+    server.use(
+      http.post("/v1/cases/:caseId/focus/find-issues", () => {
+        asked += 1;
+        nowFocus({ issues: [focusIssue()], reading: true });
+        return json({ found: 1, reading: true });
+      }),
+    );
+    const { user, container } = renderAt(PATH);
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Find the issues" }));
+    expect(await screen.findByRole("article", { name: "Issue 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Find the issues" })).toBeNull();
+    expect(asked).toBe(1);
+  });
+
+  test("beside issues already there it says that some are missing", async () => {
+    shown("launch", { issues_to_find: true });
+    renderAt(PATH);
+    expect(await screen.findByText(SOME)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find the issues" })).toBeInTheDocument();
+  });
+
+  test("a refusal is said and the button stays", async () => {
+    shown("launch", { issues: [], issues_to_find: true });
+    server.use(http.post("/v1/cases/:caseId/focus/find-issues", () => apiError(500, "internal")));
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Find the issues" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find the issues" })).toBeEnabled();
+  });
 });
 
 test("while the letter is still being read the screen says so", async () => {

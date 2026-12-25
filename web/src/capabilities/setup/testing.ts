@@ -153,7 +153,7 @@ type Focus = Schemas["FocusOut"];
 
 /** The issues step as the server works it out: the two cards, the confirmed version and whether suggesting words is on. */
 export function focus(over: Partial<Focus> = {}): Focus {
-  return { fingerprint: "a".repeat(64), unticked_for_you: 0, packs_updated: false, issues: [focusIssue()], version: null, reading: false, ai_terms_available: false, pending_changes: false, index_date: null, period: { start: "2024-01-01", end: "2024-06-30" }, ...over };
+  return { fingerprint: "a".repeat(64), unticked_for_you: 0, packs_updated: false, issues: [focusIssue()], version: null, reading: false, issues_to_find: false, ai_terms_available: false, pending_changes: false, index_date: null, period: { start: "2024-01-01", end: "2024-06-30" }, ...over };
 }
 
 /** How many entries the dates asked about mean must be read in full, and whether every entry has been found. */

@@ -370,6 +370,73 @@ async def test_a_reworded_question_seeded_on_switching_on_stops_the_letter_pass_
     assert [r[1] for r in rows(admin, world)] == ["Was the urgent referral made in time?", ISSUES[0]]
 
 
+# --- on without the switch ever being pressed (WRONG-009) -------------------------------------------------------
+
+
+def on_with_no_seeding(admin: psycopg.Connection, world: dict[str, uuid.UUID], enabled: bool) -> None:
+    """The case's row as it stands when nothing pressed the case's own switch, so none of its steps ran."""
+    admin.execute(
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, %s, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (world["case"], enabled, world["expert"]),
+    )
+
+
+async def test_issues_still_to_find_are_said_and_found_when_the_expert_asks(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    on_with_no_seeding(admin, world, False)
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    finish_jobs(admin, world)
+    await confirm(client, world, by_number(got)[1])
+    await confirm(client, world, by_number(got)[3])
+    on_with_no_seeding(admin, world, True)
+
+    shown = (await client.get(url(world, "focus"))).json()
+    assert (shown["issues"], shown["reading"], shown["issues_to_find"]) == ([], False, True)
+    before = len(jobs(admin, world))
+    found = await client.post(url(world, "focus/find-issues"))
+    assert found.status_code == 200, found.text
+    assert found.json() == {"found": 2, "reading": True}
+    shown = (await client.get(url(world, "focus"))).json()
+    assert [i["text_verbatim"] for i in shown["issues"]] == [by_number(got)[n]["text_verbatim"] for n in (1, 3)]
+    assert (shown["reading"], shown["issues_to_find"]) == (True, False)  # the letter's own issues are on their way
+    again = await client.post(url(world, "focus/find-issues"))  # a double tap makes nothing twice
+    assert again.json() == {"found": 0, "reading": True}
+    assert len(jobs(admin, world)) == before + 1
+
+    await run_job(worker_db, world, str(jobs(admin, world)[-1][0]))
+    finish_jobs(admin, world)
+    shown = (await client.get(url(world, "focus"))).json()
+    assert len(shown["issues"]) == 3 and (shown["reading"], shown["issues_to_find"]) == (False, False)
+    assert (await client.post(url(world, "focus/find-issues"))).json() == {"found": 0, "reading": False}
+    changed = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'focus.choice_changed'", (world["case"],)
+    ).fetchone()
+    assert changed == (0,)  # nobody changed the switch, and nothing says they did
+
+
+async def test_only_the_named_expert_asks_for_the_issues_and_only_while_it_is_on(
+    client_for: ClientFor, world: dict[str, uuid.UUID], flag_on: None, admin: psycopg.Connection
+) -> None:
+    on_with_no_seeding(admin, world, True)
+    path = url(world, "focus/find-issues")
+    assert (await (await client_for(None)).post(path)).status_code == 401
+    for person in ("assistant", "viewer"):
+        assert (await (await client_for(world[person])).post(path)).status_code == 403, person
+    assert (await (await client_for(world["outsider"])).post(path)).status_code == 404
+    client = await client_for(world["expert"])
+    assert (await client.post(path)).json() == {"found": 0, "reading": False}  # no letter and no question yet
+    on_with_no_seeding(admin, world, False)
+    assert (await client.post(path)).status_code == 404
+
+
 # --- no wording of its own in the code, and no text in logs ---------------------------------------------------
 
 
