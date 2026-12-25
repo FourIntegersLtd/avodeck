@@ -100,6 +100,7 @@ class EntriesMoved(BaseModel):
     later: int
     core_joined: int = 0
     core_left: int = 0
+    added: int = 0  # the last sort did not have them: not moved, but counted in their groups now
 
 
 class FocusSearchesOut(BaseModel):

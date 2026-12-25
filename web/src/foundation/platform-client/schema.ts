@@ -8084,6 +8084,11 @@ export interface components {
          */
         EntriesMoved: {
             /**
+             * Added
+             * @default 0
+             */
+            added: number;
+            /**
              * Core Joined
              * @default 0
              */

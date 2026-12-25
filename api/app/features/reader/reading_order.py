@@ -143,10 +143,13 @@ async def entries_moved(conn: AsyncConnection, case_id: uuid.UUID, current: Focu
     for earlier in range(current.version - 1, 0, -1):
         if before := await _groups(conn, case_id, earlier):
             both = [(was, now[e]) for e, was in before.items() if e in now]
+            core_before = {e for e, (_, core) in before.items() if core}
+            core_now = {e for e, (_, core) in now.items() if core}
             return EntriesMoved(
                 earlier=sum(new < old for (old, _), (new, _) in both),
                 later=sum(new > old for (old, _), (new, _) in both),
-                core_joined=sum(new and not old for (_, old), (_, new) in both),
-                core_left=sum(old and not new for (_, old), (_, new) in both),
+                core_joined=len(core_now - core_before),
+                core_left=len(core_before - core_now),
+                added=len(now.keys() - before.keys()),
             )
     return None
