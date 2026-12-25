@@ -512,10 +512,12 @@ async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeR
 
     A page read again stores its words anew and keeps none of the earlier reading, so whether they still read the
     same cannot be known: that asks for a check, as it does for a checked fact whose words are not found. A move to
-    the clearer copy chose the words afresh, so only what came after it counts."""
+    the clearer copy chose the words afresh, so only what came after it counts. A "not right" row the repair added
+    (0241, reason `repair_0241`) is not a press: the time is the expert's own."""
     cur = await conn.execute(
         """with f as (select x.page_id, x.word_ids, (select max(v.at) from app.fact_verifications v
-                        where v.fact_id = x.id and v.action in ('not_right', 'move')) as since
+                        where v.fact_id = x.id and v.action in ('not_right', 'move')
+                          and v.reason is distinct from 'repair_0241') as since
                       from app.facts x where x.id = %(fact)s),
              again as (select exists (select 1 from f cross join unnest(f.word_ids) w
                          left join app.ocr_words o on o.page_id = f.page_id and o.word_id = w
@@ -523,7 +525,7 @@ async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeR
            select app.fact_status_before_rejection(%(fact)s), exists (
              select 1 from app.fact_flag_history h where h.fact_id = %(fact)s and h.flagged_for = %(recheck)s
                and h.at = (select v.at from app.fact_verifications v where v.fact_id = %(fact)s
-                           and v.action = 'not_right' order by v.seq desc limit 1))
+                           and v.action = 'not_right' and v.reason is distinct from 'repair_0241' order by v.seq desc limit 1))
              or again.yes or exists (
              select 1 from f join app.word_corrections c on c.page_id = f.page_id and c.word_ids && f.word_ids
              where c.created_at > f.since or c.superseded_at > f.since), again.yes
