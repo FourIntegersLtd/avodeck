@@ -26,6 +26,7 @@ Slice I has exactly four AI tasks (`app/features/trial/ai_tasks.py`), roles `son
 from __future__ import annotations
 
 import hashlib
+import itertools
 import logging
 import re
 import uuid
@@ -34,7 +35,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import anyio
 import psycopg
 import pytest
 
@@ -651,6 +651,10 @@ async def test_every_trial_model_call_carries_the_case_and_the_cost_guard_applie
     assert (await checked(client_for, world))[0]["reason"] != "check_unavailable"  # positive control
 
 
+def this_minute() -> int:
+    return int(datetime.now().timestamp() // 60)
+
+
 @pytest.mark.parametrize("route", ["check_new", "change_position", "upload_agenda"])
 async def test_a_loop_cannot_make_unbounded_model_calls_or_queue_unbounded_reads(
     route: str,
@@ -660,37 +664,48 @@ async def test_a_loop_cannot_make_unbounded_model_calls_or_queue_unbounded_reads
     model: Callable[..., Scripted],
     aconn: Any,
 ) -> None:
-    if datetime.now().second >= 5:  # the limit counts per clock minute: the loop needs nearly all of one on CI
-        await anyio.sleep(61 - datetime.now().second)
     scripted = model()
     expert = await client_for(world.expert)
-    statuses: list[int] = []
-    first_minute = int(datetime.now().timestamp() // 60)
-    if route == "check_new":
-        for _ in range(34):
-            statuses.append((await expert.post(world.url("trial-pack/check-new"), json={"text": NOTE})).status_code)
-        asked = len(scripted.seen("T-24"))
-    elif route == "change_position":
-        _, items = await read_one(client_for, world, worker_db)
-        item = items[0]
-        for n in range(34):
-            resp = await edit(client_for, world, item, own_position=f"{CHANGED_VIEW} {n}")
-            statuses.append(resp.status_code)
+    item: dict[str, Any] = {}
+    number = itertools.count()
+    if route == "change_position":
+        item = (await read_one(client_for, world, worker_db))[1][0]
+    created = await create(client_for, world) if route == "upload_agenda" else {}
+
+    async def ask() -> int:
+        nonlocal item
+        if route == "check_new":
+            resp = await expert.post(world.url("trial-pack/check-new"), json={"text": NOTE})
+        elif route == "change_position":
+            resp = await edit(client_for, world, item, own_position=f"{CHANGED_VIEW} {next(number)}")
             if resp.status_code == 200:
                 item = resp.json()
-        asked = len(scripted.seen("T-22c"))
-    else:
-        created = await create(client_for, world)
-        for _ in range(34):
-            statuses.append((await upload(client_for, world, created["id"])).status_code)
-        asked = (
-            await rows(aconn, "select count(*) from app.jobs where kind = 'read_agenda' and case_id = %s", world.case)
-        )[0][0]
+        else:
+            resp = await upload(client_for, world, created["id"])
+        return int(resp.status_code)
+
+    async def asked() -> int:
+        if route != "upload_agenda":
+            return len(scripted.seen("T-24" if route == "check_new" else "T-22c"))
+        jobs_of_case = "select count(*) from app.jobs where kind = 'read_agenda' and case_id = %s"
+        return int((await rows(aconn, jobs_of_case, world.case))[0][0])
+
+    # The limit counts per clock minute, so the 34 requests must fall in one. When the minute turns part-way they start
+    # again, once, with the whole new minute ahead of them: no need to sleep until a minute starts.
+    for _ in range(2):
+        statuses: list[int] = []
+        before, first_minute = await asked(), this_minute()
+        while len(statuses) < 34 and this_minute() == first_minute:
+            statuses.append(await ask())
+        if this_minute() == first_minute:
+            break
+    while len(statuses) < 34:  # a runner too slow for one minute makes the rest of them all the same
+        statuses.append(await ask())
     # a slow runner can carry the loop into the next clock minute (count restarts): allow 30 per minute used
-    minutes = int(datetime.now().timestamp() // 60) - first_minute + 1
+    minutes = this_minute() - first_minute + 1
     if minutes == 1:
         assert any(s in (409, 429) for s in statuses), "34 requests in a row were all accepted"
-    assert asked <= 30 * minutes
+    assert await asked() - before <= 30 * minutes
 
 
 # --- logs -----------------------------------------------------------------------------------------------
