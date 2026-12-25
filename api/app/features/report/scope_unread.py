@@ -7,7 +7,8 @@ Two counts, each the one a screen shows, so the report never gives a smaller fig
   `test_report_unreadable_counts.py` holds the two to the same answer, page by page.
 - entries in the group "Could not be read reliably" (the reading order), from the focus contract.
 
-Neither is about what the expert read: the pages the expert could not read are counted in `assemble.review_scope`.
+Neither is about what the expert read: the pages the computer could not read, that nobody typed in and the expert has
+not read, are counted in `assemble.review_scope`.
 Counts only, no page text.
 """
 
@@ -35,7 +36,8 @@ class SoftwareUnread:
 async def pages_with_no_facts(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[int], list[int]]:
     """Page numbers with no facts listed, as (not read properly, nothing to list). A page still to be processed is in
     neither, and nor is one set aside. A fact the expert rejected was still listed; one a second reading took back, or
-    a second copy of the same fact, was not. A page split in two still counts as listed."""
+    a second copy of the same fact, was not. A page split in two still counts as listed.
+    Facts of another case with the same records are not looked at, so the worker and a person on both cases agree."""
     cur = await conn.execute(
         "select p.bundle_page_no, p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
         " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words')"
@@ -43,10 +45,10 @@ async def pages_with_no_facts(conn: AsyncConnection, case_id: uuid.UUID) -> tupl
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
         + not_set_aside_sql("p")
         + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
-        " and not exists (select 1 from app.facts f where f.page_id = p.id"
+        " and not exists (select 1 from app.facts f where f.page_id = p.id and f.case_id = %s"
         " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread', 'duplicate'))"
         " order by p.bundle_page_no",
-        (case_id,),
+        (case_id, case_id),
     )
     rows = await cur.fetchall()
     return [int(n) for n, failed in rows if failed], [int(n) for n, failed in rows if not failed]
@@ -83,5 +85,12 @@ def unread_lines(found: SoftwareUnread, language: str) -> list[str]:
             )
         )
     if found.entries:
-        out.append(word(language, "scope_software_entries", entries=counted(language, "entry", found.entries)))
+        out.append(
+            word(
+                language,
+                "scope_software_entries",
+                entries=counted(language, "entry", found.entries),
+                each=by_number(language, "scope_software_each", found.entries),
+            )
+        )
     return [*out, word(language, "scope_software_about")] if out else []

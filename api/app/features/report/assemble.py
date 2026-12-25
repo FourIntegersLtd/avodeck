@@ -558,7 +558,8 @@ async def review_scope(
         via_entry -= whole
         served = await served_page_ids(conn, case_id, expert)
     full = read - via_entry
-    # A page that cannot be read and has no typing is its own kind of page: "could not read", not "did not open".
+    # A page that cannot be read and has no typing is its own kind of page, said as it is: the
+    # computer could not read it, nobody typed it in and the expert has not marked it as read (opened or not).
     unreadable = sorted(s.no for pid, s in pages.items() if pid not in read and s.untyped)
     unread = {pid: s for pid, s in pages.items() if pid not in read and not s.untyped}
     opened_unread = sorted(s.no for pid, s in unread.items() if pid in served)

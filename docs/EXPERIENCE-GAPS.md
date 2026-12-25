@@ -460,6 +460,8 @@ who traces each row. Left on "Mrs A": focus switch on; period 1 March to 31 Augu
 - **R11-15** · ROUGH · open · No database rule stops two served main reports in one case (the route does). An index needs the foundation, close and trial test seeds changed and the deployed data checked first. Slices 0, F.
 - **R11-16** · ROUGH · open · An entry whose AI read ended without an answer, with a try left, waits for the next sort when that sort queued a read of its own; a read killed by its time limit queues no further read. The run shows as partly done, never as complete. Slice A.
 - **R11-17** · ROUGH · open · A timeout followed by "model unavailable" inside one call gives the try back, because the AI kit reports only the last reason. Needs a kit change. Foundation.
+- **R11-18** · WRONG · open · Pages whose processing never finished are in neither figure of "no facts listed" (not read properly, nothing to list). The bundle screen counts them apart as pages not read yet (`unread_page_numbers`); the report's "What I reviewed" does not mention them, and a processing job that failed for good does not block signing. `F/report/scope_unread.py`, `F/pipeline/repo.py:668`. Slice F.
+- **R11-19** · ROUGH · open · When two cases share one bundle, the bundle screen's pages with no facts leave out a page that has a fact in the person's other case; the report counts its own case only. `no_fact_pages` needs the `case_id` filter. `F/pipeline/repo.py:684`. Slice A.
 
 ## Sessions log
 
