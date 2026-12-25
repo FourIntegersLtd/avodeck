@@ -3,8 +3,8 @@
 Two counts, each the one a screen shows, so the report never gives a smaller figure than the expert was shown:
 
 - pages with no facts listed, told apart as not read properly and nothing to list (the bundle screen, slice A's
-  `no_fact_pages`). No shared contract gives them, so `software_unread` asks the same question of the tables;
-  `test_report_unreadable_counts.py` holds the two to the same answer.
+  `no_fact_pages`). No shared contract gives them, so `pages_with_no_facts` asks the same question of the tables;
+  `test_report_unreadable_counts.py` holds the two to the same answer, page by page.
 - entries in the group "Could not be read reliably" (the reading order), from the focus contract.
 
 Neither is about what the expert read: the pages the expert could not read are counted in `assemble.review_scope`.
@@ -32,25 +32,30 @@ class SoftwareUnread:
     entries: int = 0
 
 
-async def software_unread(conn: AsyncConnection, case_id: uuid.UUID, version: focus.FocusVersion) -> SoftwareUnread:
-    """A page still to be processed is in neither count, and nor is one set aside. A fact the expert rejected was still
-    listed; one a second reading replaced was not."""
+async def pages_with_no_facts(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[int], list[int]]:
+    """Page numbers with no facts listed, as (not read properly, nothing to list). A page still to be processed is in
+    neither, and nor is one set aside. A fact the expert rejected was still listed; one a second reading took back, or
+    a second copy of the same fact, was not. A page split in two still counts as listed."""
     cur = await conn.execute(
-        "select count(*) filter (where failed), count(*) filter (where not failed) from ("
-        "select p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
-        " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words') as failed"
+        "select p.bundle_page_no, p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
+        " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words')"
         " from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
         + not_set_aside_sql("p")
         + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
         " and not exists (select 1 from app.facts f where f.page_id = p.id"
-        " and (f.status <> 'rejected' or f.withdrawn_reason is distinct from 'replaced'))) unlisted",
+        " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread', 'duplicate'))"
+        " order by p.bundle_page_no",
         (case_id,),
     )
-    row = await cur.fetchone()
-    failed, empty = row if row is not None else (0, 0)
+    rows = await cur.fetchall()
+    return [int(n) for n, failed in rows if failed], [int(n) for n, failed in rows if not failed]
+
+
+async def software_unread(conn: AsyncConnection, case_id: uuid.UUID, version: focus.FocusVersion) -> SoftwareUnread:
+    failed, empty = await pages_with_no_facts(conn, case_id)
     bands = await focus.entry_bands(conn, case_id, version.version)
-    return SoftwareUnread(int(failed), int(empty), bands.counts.get("unreadable", 0))
+    return SoftwareUnread(len(failed), len(empty), bands.counts.get("unreadable", 0))
 
 
 def unread_lines(found: SoftwareUnread, language: str) -> list[str]:

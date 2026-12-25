@@ -148,17 +148,16 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_run_missing": "{search}: there is no record that it ran.",
         "scope_runs_none": "No record was kept of which searches ran.",
         # what the software could not read reliably, with the figures and the names the screens show (WRONG-006)
-        "scope_software_pages": "The software listed no facts from {total}: it could not read {failed} properly, and it"
+        "scope_software_pages": "Avodeck listed no facts from {total}: it could not read {failed} properly, and it"
         " found nothing to list on {empty}.",
-        "scope_software_pages_failed": "The software listed no facts from {pages} because it could not read {them}"
+        "scope_software_pages_failed": "Avodeck listed no facts from {pages} because it could not read {them}"
         " properly.",
-        "scope_software_pages_empty": "The software listed no facts from {pages} because it found nothing to list on"
+        "scope_software_pages_empty": "Avodeck listed no facts from {pages} because it found nothing to list on"
         " {them}.",
-        "scope_software_entries": 'When the records were sorted, the software put {entries} in the group "Could not be'
-        ' read reliably", because the page is handwritten or was hard for the software to read. The searches may have'
-        " missed words there.",
-        "scope_software_about": "These figures are about the software's reading, not mine. Pages and entries are"
-        " counted separately, and one page can hold several entries.",
+        "scope_software_entries": 'Avodeck\'s group "Could not be read reliably" holds {entries}: the page is'
+        " handwritten or was hard for Avodeck to read. The searches may have missed words there.",
+        "scope_software_about": "These figures are about Avodeck's reading, not mine. They leave out pages set aside"
+        " and the entries on them. Pages and entries are counted separately, and one page can hold several entries.",
         "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} the searches did not"
         " pick up. I marked {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_earlier_unfinished": "An earlier check (version {version}) was not finished. I marked {answered} of"
