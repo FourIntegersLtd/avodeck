@@ -866,6 +866,31 @@ async def test_a_page_read_again_while_the_fact_was_not_right_asks_for_a_check_a
     assert fact["id"] not in await _citable(api_db, world)
 
 
+async def test_please_check_put_on_a_fact_while_it_was_not_right_stays_when_that_is_undone(
+    admin: psycopg.Connection, api_db: Database, world: dict[str, Any]
+) -> None:
+    """A re-read that began before "Not right" flags the fact after it: undoing must not take that flag off."""
+    client = world["client"]
+    checked = await _checked(world)
+    rejected = (await act(client, world, checked, action="not_right")).json()
+    recheck(admin, world, checked["id"])
+    undone = (await act(client, world, rejected, "undo")).json()
+    assert (undone["status"], undone["needs_recheck"]) == ("verified", True)
+    assert checked["id"] not in await _citable(api_db, world)
+
+    again = (await act(client, world, undone, action="not_right")).json()
+    assert again["needs_recheck"] is False
+    undone = (await act(client, world, again, "undo")).json()
+    assert (undone["status"], undone["needs_recheck"]) == ("verified", True), "it had the flag, so it has it again"
+
+    # Confirmed: the flag is gone for good, and a later "Not right" and Undo bring back no old one.
+    confirmed = (await act(client, world, undone, action="correct")).json()
+    assert confirmed["needs_recheck"] is False
+    again = (await act(client, world, confirmed, action="not_right")).json()
+    assert (await act(client, world, again, "undo")).json()["needs_recheck"] is False
+    assert checked["id"] in await _citable(api_db, world)
+
+
 async def test_a_cited_word_the_expert_read_differently_since_asks_for_a_check(
     admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
