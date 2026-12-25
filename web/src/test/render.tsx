@@ -1,6 +1,5 @@
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import axe from "axe-core";
 import type { ReactElement } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { AppProviders } from "../app/AppProviders";
@@ -25,6 +24,7 @@ export function renderUi(ui: ReactElement) {
 
 /** WCAG 2.2 AA rules that jsdom can evaluate (colour contrast is checked in Playwright). */
 export async function axeViolations(container: Element) {
+  const { default: axe } = await import("axe-core"); // big, and most files that render never ask for it
   const result = await axe.run(container, {
     runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
     rules: { "color-contrast": { enabled: false } },

@@ -17,9 +17,9 @@ name: CI api
 # already passed. `api`, the last job, passes only when every job that should have run did pass; then it proves every
 # test ran exactly once, applies the 85% floor to the coverage of all jobs together, and marks the code as tested.
 #
-# OpenAPI fuzzing runs when a pull request changes openapi.json, this file or the database action, and every Monday on
-# main. So a route that starts to answer 500 to odd input, with no change to the schema, can be on main for up to
-# seven days before the Monday run finds it.
+# OpenAPI fuzzing (five processes at once in the one job: api/Makefile) runs when a pull request changes openapi.json,
+# this file or the database action, and every Monday on main. So a route that starts to answer 500 to odd input, with
+# no change to the schema, can be on main for up to seven days before the Monday run finds it.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -250,7 +250,8 @@ jobs:
           S3_ENDPOINT_URL=http://localhost:5050
           set +a
           (cd api && poetry run uvicorn app.main:app --port 8000 > "$RUNNER_TEMP/api.log" 2>&1 &)
-          for i in $(seq 1 60); do curl -sf http://localhost:8000/health > /dev/null && break; sleep 1; done
+          # /v1/cell is the health check the host uses; it answers once start-up is over. (There is no /health.)
+          for i in $(seq 1 60); do curl -sf http://localhost:8000/v1/cell > /dev/null && break; sleep 1; done
           make -C api schemathesis API_URL=http://localhost:8000
 
   # `always()`: without it this job is skipped, which GitHub shows as passed, whenever a job it needs failed or was
