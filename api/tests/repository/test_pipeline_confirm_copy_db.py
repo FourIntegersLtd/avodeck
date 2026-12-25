@@ -7,6 +7,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
 from app.core.auth.permissions import CASE_ACTIONS, CASE_ROLES, ORG_KINDS, ORG_ROLES
 from app.core.db import Database
@@ -65,7 +66,9 @@ def test_the_guard_refuses_nobody_until_the_matrix_knows_the_action(
         (page_id, case_id),
     )
     (without,) = tuple((MIGRATIONS / "down").glob("9023_*.sql"))
-    with psycopg.connect(admin_dsn) as conn:
+    # Only the database's own superuser may act as another login, which is what the guard looks at.
+    superuser = make_conninfo(admin_dsn, user="supabase_admin")
+    with psycopg.connect(superuser) as conn:
         conn.execute(without.read_text())  # the matrix as it is before 9023, for this transaction only
         conn.execute("set local session authorization app_api")
         conn.execute("select set_config('app.person_id', %s, true)", (str(expert),))
