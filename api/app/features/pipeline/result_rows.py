@@ -190,7 +190,9 @@ def _only_notes(row: list[str], words: Mapping[str, str], notes: Iterable[str]) 
     return not any(c.isalnum() for c in rest)
 
 
-def _notes_after(at: int, live: list[str], words: Mapping[str, str], given: Mapping[str, str]) -> tuple[int, int]:
+def _notes_after(
+    at: int, live: list[str], words: Mapping[str, str], given: Mapping[str, str], cited: Collection[str]
+) -> tuple[int, int]:
     """Where the words after a typed-out figure stop being surely its own, and where they stop being a unit, a range
     in figures or one of `given` (its "unit", "range" and "flag").
 
@@ -204,7 +206,8 @@ def _notes_after(at: int, live: list[str], words: Mapping[str, str], given: Mapp
             said = " ".join(words[w] for w in live[at : at + size])
             atoms = tuple(provenance.atoms(said))
             kind = kinds.get(atoms) if atoms else "unit"
-            if at == start and size == 1 and _UNIT_SHAPE.match(said):  # further on it may be a name: "Cholesterol/HDL"
+            # A unit that was not picked out: only a cited word, as another may be a name ("Cholesterol/HDL").
+            if at == start and size == 1 and not given["unit"] and live[at] in cited and _UNIT_SHAPE.match(said):
                 kind = "unit"
             if _RANGE.fullmatch(said.strip(" ,;()[]")):
                 kind = "range"
@@ -275,7 +278,7 @@ def check_result(
         # A range or flag follows the figure, or stands between it and the name: one in front is the result before's.
         begins = place[named[0] if named else starts_at]
         given = {"range": beside.get(result.reference_range or "", ""), "flag": beside.get(result.flag or "", "")}
-        sure, reach = _notes_after(place[ends_at] + 1, live, words, {**given, "unit": unit})
+        sure, reach = _notes_after(place[ends_at] + 1, live, words, {**given, "unit": unit}, on_fact)
         own = live[begins:sure]
     else:
         own, reach = layout.row(cited[0], words), 0
@@ -294,12 +297,14 @@ def check_result(
         others = _without_any(rest, words, beside.get(result.reference_range or "", ""))
         for run in _run_of(rest, words, what):
             before = words[ids[ids.index(run[0]) - 1]] if ids.index(run[0]) else ""
+            ends = ids.index(run[-1]) + 1
+            after = words[ids[ends]] if ends < len(ids) else ""
             said = " ".join(words[w] for w in run)
             if (
                 before.endswith("/")
                 or said.startswith("/")
                 or said.count("(") > said.count(")")
-                and not before.endswith("(")
+                and after[:1].isalpha()
             ):
                 continue  # the end of a unit ("mmol / L"), or the start of a remark ("(High sensitivity)")
             if ids.index(run[0]) >= at:
