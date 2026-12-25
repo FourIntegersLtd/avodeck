@@ -27,6 +27,7 @@ from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, bu
 from tests.http.test_report_focus_scope import Answering, build_now, check_now, failed
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.ai import cell
+from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
 from tests.support.files import local_storage
 from tests.support.packs import BOTH, Combo
@@ -230,8 +231,8 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
         " 4 pages."
     )
     entries = (
-        'Avodeck\'s group "Could not be read reliably" holds 4 entries: the page is handwritten or was hard for Avodeck'
-        " to read. The searches may have missed words there."
+        'Avodeck\'s group "Could not be read reliably" holds 4 entries: each is on a page that is handwritten or was'
+        " hard for Avodeck to read. The searches may have missed words there."
     )
     about = (
         "These figures are about Avodeck's reading, not mine. They leave out pages set aside and the entries on them."
@@ -294,6 +295,23 @@ async def test_every_kind_of_page_is_counted_as_the_bundle_screen_counts_it(
         mine = await pages_with_no_facts(conn, world.case)
     assert shown["failed_pages"] and shown["empty_pages"]
     assert mine == (shown["failed_pages"], shown["empty_pages"])
+
+
+async def test_another_case_with_the_same_records_does_not_change_the_figure(
+    aconn: psycopg.AsyncConnection, seed: Seed, admin: psycopg.Connection, world: World
+) -> None:
+    """Two cases can share one bundle. The facts of the other are not this report's, whoever builds or signs it."""
+    from app.features.report.scope_unread import pages_with_no_facts
+
+    b = Bundle(seed, admin, world)
+    page = b.page("no_facts")
+    other = seed.case(world.org, world.expert, status="active", packs=world.combo.case_row())
+    admin.execute(
+        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s) where id = %s",
+        (world.case, other),
+    )
+    add_fact(admin, other, page, status="suggested", value="x")
+    assert await pages_with_no_facts(aconn, world.case) == ([], [b.last])
 
 
 async def test_a_page_the_software_reads_again_after_the_build_asks_for_a_new_build(
