@@ -29,6 +29,7 @@ from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
 from app.features.report import routes_serve, routes_sign
 from app.features.report.assemble import SECTION_PURPOSE
+from app.features.report.jobs import build as build_draft
 from app.features.report.jobs import check, final_check
 from app.features.report.routes_build import report
 from app.features.report.routes_final_check import latest_final_check, run_final_check
@@ -124,6 +125,13 @@ class Case:
         await final_check(JobContext(self.worker_db, queued.job_id, self.world.case, "final_check", 1))
         self.admin.execute("update app.jobs set status = 'running' where id = %s", (queued.job_id,))
         self.admin.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (queued.job_id,))
+
+    async def another_draft(self) -> None:
+        """A new draft though nothing changed, as the Build button makes, then checked: a check alone would keep the
+        draft there is (ROUGH-016)."""
+        async with self.worker_db.job(self.world.case) as conn:
+            await build_draft(conn, self.world.case, None)
+        await self.check()
 
     async def latest(self, person: uuid.UUID | None = None) -> Any:
         async with self.api_db.request(scope_for(person or self.world.expert)) as conn:
@@ -465,7 +473,7 @@ def locked(case: Case) -> list[uuid.UUID]:
 
 
 async def test_a_draft_older_than_the_served_report_can_be_neither_checked_nor_signed(ready: Case) -> None:
-    await ready.check()  # a second draft; the first one stays a draft for good
+    await ready.another_draft()  # a second draft; the first one stays a draft for good
     signed = (await ready.sign()).version
     assert await check_only(ready) is not None, "the older draft passes the check while nothing is served"
     serve(ready, signed.id)
@@ -655,14 +663,13 @@ async def test_signing_waits_for_the_first_version_before_it_holds_any_other(
     neither can hold a row the other needs next."""
     ids = "select id from app.report_versions where case_id = %s order by id"
     newest = "select id from app.report_versions where case_id = %s order by version_no desc limit 1"
-    for n in range(30):  # until the draft to sign is not itself the first one
-        rename(ready, f"Zed Quill {n}")  # a report that prints the same makes no new draft, so change what it prints
-        await ready.check()
+    for _ in range(20):  # until the draft to sign is not itself the first one (ids are random)
+        await ready.another_draft()
         versions = [r[0] for r in ready.admin.execute(ids, (ready.world.case,)).fetchall()]
         if ready.admin.execute(newest, (ready.world.case,)).fetchone() != (versions[0],):
             break
     else:
-        pytest.fail("no new draft's id came after the first one's")
+        pytest.fail("the newest of 21 drafts still has the lowest id")
     waiting = False
     async with anyio.create_task_group() as tasks:
         with ready.admin.transaction():
