@@ -148,7 +148,9 @@ class Methodology:
     pages_suggested_copies: int = 0  # not set aside until confirmed: they are in `pages_total`
     pages_scanned: int = 0  # pages whose words came from reading an image, not from the file's text
     incomplete: Completeness = field(default_factory=Completeness)
-    wording_check_due: bool = False  # the final check will have the software read the expert's words
+    # For a draft: whether its final check is to have the software read the expert's words. None for the panel, which
+    # says what has been used on the case.
+    wording_check_due: bool | None = None
 
 
 def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:

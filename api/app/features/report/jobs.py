@@ -48,9 +48,11 @@ from app.features.report.checks import (
     draft_marker,
     draft_out_of_date,
     gather,
+    moved_warnings,
     rules_sha,
     run_checks,
     tone_warnings,
+    wording_misstated,
 )
 from app.features.report.common import is_served, pack_for
 from app.features.report.docx_out import render_docx
@@ -252,11 +254,16 @@ async def _checks_wording(conn: AsyncConnection, case_id: uuid.UUID, kit: AiKit 
 
 
 async def build(
-    conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | None, *, only_if_changed: bool = False
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    job_id: uuid.UUID | None,
+    *,
+    only_if_changed: bool = False,
+    checks_wording: bool | None = None,
 ) -> uuid.UUID:
     """Build a new draft of the case's report on the job's connection; returns its version id. `only_if_changed`
     returns the latest draft instead when the report would print the same again; decided inside the report turn, so
-    a build that has just finished is seen."""
+    a build that has just finished is seen. `checks_wording`: what the wording check did, if known."""
     services = current()
     crypto, storage = services.case_crypto(), services.files()
     await take_report_turn(conn, case_id)
@@ -275,7 +282,9 @@ async def build(
         template,
         style,
         storage,
-        checks_wording=await _checks_wording(conn, case_id, services.kit),
+        checks_wording=(
+            await _checks_wording(conn, case_id, services.kit) if checks_wording is None else checks_wording
+        ),
     )
     docx_bytes, fallback = render_docx(assembly, data, template)
     headings: dict[str, str] = {}
@@ -364,6 +373,15 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
     results = await run_checks(inputs)
     warnings, status = await tone_warnings(inputs, services.kit)
+    ran = await wording_misstated(inputs, status)
+    # A draft that says otherwise than what this run did is built again to say what happened, and that one is checked,
+    # so a run that passes can be signed and the wording check blocks nothing. An older draft is failing already.
+    if ran is not None and await draft_out_of_date(conn, case_id, pack, services.case_crypto(), version_id) is None:
+        version_id = await build(conn, case_id, job_id, checks_wording=ran)
+        read = inputs
+        inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
+        results = await run_checks(inputs)
+        warnings = moved_warnings(warnings, read, inputs)
     cur = await conn.execute(
         "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
         " pack_versions, rules_sha, job_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",

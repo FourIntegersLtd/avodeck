@@ -37,7 +37,7 @@ from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
-from app.features.report import ai_tasks, docx_out, method_help, pdf_out
+from app.features.report import ai_tasks, docx_out, pdf_out
 from app.features.report.assemble import (
     DECLARATIONS,
     METHODOLOGY,
@@ -47,7 +47,6 @@ from app.features.report.assemble import (
     REVIEW_SCOPE,
     VALUE_PURPOSE,
     OpenedPages,
-    ai_tasks_used,
     builder_version,
     front_matter_sha,
     opened_page_ids,
@@ -484,23 +483,6 @@ async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: 
     now = Result("findings_decided", "core").failing(await _to_decide(conn, case_id)).out()
     stored = [r for r in results if r["source"] == "core" and r["key"] == "findings_decided"]
     return [_said(r) for r in stored] != [_said(now)]
-
-
-async def wording_help_misstated(
-    conn: AsyncConnection, case_id: uuid.UUID, language: str, crypto: CaseCrypto, version_id: uuid.UUID
-) -> bool:
-    """Whether the draft's methodology says the software checked the wording though no such call was ever made, or
-    leaves it out though one was. A build says so before the first final check, and that check may then not run."""
-    cur = await conn.execute(
-        "select text from app.report_paragraphs where report_version_id = %s and section = %s",
-        (version_id, METHODOLOGY),
-    )
-    rows = await cur.fetchall()
-    if not rows:  # a pack with no such section says nothing either way
-        return False
-    printed = [(await crypto.decrypt(conn, case_id, bytes(r[0]), purpose=PARAGRAPH_PURPOSE)).decode() for r in rows]
-    checked = any(t.task_id in method_help.WORDING_TASKS for t in await ai_tasks_used(conn, case_id))
-    return (word(language, "help_wording") in printed) is not checked
 
 
 def draft_marker(pack: MergedPack) -> str:
@@ -1115,3 +1097,34 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
             }
         )
     return out, "done"
+
+
+async def wording_misstated(i: Inputs, status: str) -> bool | None:
+    """A draft says the software checked its wording before the check has run. When the checks of this draft, the one
+    of `status` and any before it, did otherwise, what the draft should say instead: whether the software read the
+    expert's words. None when the draft is right."""
+    printed = [p.text for p in i.paragraphs if p.section == METHODOLOGY]
+    cur = await i.conn.execute(
+        "select exists (select 1 from app.final_check_runs where report_version_id = %s and warnings_status = 'done')",
+        (i.version_id,),
+    )
+    row = await cur.fetchone()
+    ran = (status == "done" or bool(row and row[0])) and bool(_expert_paragraphs(i))
+    if not printed or (word(i.pack.language, "help_wording") in printed) is ran:
+        return None  # right, or a pack with no such section, which says nothing either way
+    return ran
+
+
+def moved_warnings(warnings: Sequence[dict[str, Any]], read: Inputs, rebuilt: Inputs) -> list[dict[str, Any]]:
+    """The wording warnings on the draft that was `read`, at their places on the draft `rebuilt` from the same words."""
+    was, now = _expert_paragraphs(read), _expert_paragraphs(rebuilt)
+    at = {str(p.id): n for n, p in enumerate(was)}
+    out = []
+    for warning in warnings:
+        n = at[warning["paragraph_id"]]
+        if n < len(now) and now[n].text == was[n].text:
+            p = now[n]
+            question = str(p.question_id) if p.question_id else None
+            place = {"paragraph_id": str(p.id), "para_no": p.para_no, "section": p.section, "question_id": question}
+            out.append({**warning, **place})
+    return out

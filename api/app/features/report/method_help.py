@@ -31,8 +31,9 @@ def sentences(found: Methodology, language: str) -> list[str]:
     """One plain sentence per kind of help used: no task, model, region, prompt version or date (N-003). A task not
     listed above is still declared, by the general sentence."""
     used = {t.task_id for t in found.tasks}
-    if found.wording_check_due:
-        used.add("T-17")
+    if found.wording_check_due is not None:
+        # a report says it of the words it prints, so a check of an earlier draft does not count
+        used = used - WORDING_TASKS | ({"T-17"} if found.wording_check_due else set())
     said = []
     for key, tasks in _HELP:
         if not used & tasks:
