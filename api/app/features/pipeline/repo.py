@@ -34,7 +34,8 @@ NOT_SET_ASIDE = (
 # out ("not this patient"), which may be the only one left. Needs `p` and `a`.
 SHOWN_AS_COPY = (
     "(p.duplicate_of_page_id is not null"
-    " and (a.duplicate_status = 'confirmed' or a.duplicate_status = 'suggested' and a.duplicate_by is null)"
+    " and (coalesce(a.duplicate_status, '') = 'confirmed'"
+    " or coalesce(a.duplicate_status, '') = 'suggested' and a.duplicate_by is null)"
     " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
 )
 _UNREAD = (
