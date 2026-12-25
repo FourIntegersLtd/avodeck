@@ -537,7 +537,7 @@ async def test_pv15_the_methodology_appendix_says_how_many_pages_were_set_aside(
     text = await paragraphs(client_for, world, "methodology")
     assert word("en", "pages_read", read=2, total=2) in text
     assert word("en", "pages_set_aside", n=1) in text, "the reader of the report can see what was set aside"
-    assert not [line for line in text if "suggested are copies" in line]
+    assert not [line for line in text if "suggested as copies" in line]
 
 
 async def test_pv15_the_methodology_appendix_says_how_many_counted_pages_are_only_suggested_as_copies(
@@ -556,8 +556,7 @@ async def test_pv15_the_methodology_appendix_says_how_many_counted_pages_are_onl
     text = await paragraphs(client_for, world, "methodology")
     assert word("en", "pages_read", read=2, total=3) in text
     assert (
-        "Pages the software suggested are copies, not confirmed by the expert when this report was built, so counted"
-        " above: 1"
+        "Pages suggested as copies, not confirmed by the expert when this report was built, so counted above: 1"
     ) in text
     assert not [line for line in text if line.startswith("Pages set aside")]
 

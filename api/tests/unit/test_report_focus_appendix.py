@@ -281,12 +281,9 @@ def test_entries_on_pages_only_suggested_as_copies_are_counted_and_said_to_be(
     entries = next(s for s in said if s.startswith("The records hold"))
     assert "I was to read 5 entries in full" in core and "The records hold 4 entries" in entries
     assert core.endswith(
-        " The list I was to read in full includes 1 entry on pages that Avodeck suggested are copies, which I have not"
-        " confirmed."
+        " The list I was to read in full includes 1 entry on pages suggested as copies, which I have not confirmed."
     )
-    assert entries.endswith(
-        " The total includes 2 entries on pages that Avodeck suggested are copies, which I have not confirmed."
-    )
+    assert entries.endswith(" The total includes 2 entries on pages suggested as copies, which I have not confirmed.")
     assert not [s for s in said if CLAIMS.search(s)]
     assert "copies" not in text(facts, pack)
 

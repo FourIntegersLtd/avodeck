@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
@@ -531,13 +532,11 @@ async def test_the_report_says_its_totals_include_pages_only_suggested_as_copies
     )
     await steps["build"]()
     lines = await scope_text(client_for, ready)
-    assert lines[0].endswith(
-        " Pages that Avodeck suggested are copies, which I have not confirmed and so did not set aside: 1."
-    )
+    assert lines[0].endswith(" Pages suggested as copies, which I have not confirmed and so did not set aside: 1.")
     core = next(s for s in lines if "I was to read 2 entries in full" in s)
-    assert "includes 1 entry on pages that Avodeck suggested are copies" in core
+    assert "includes 1 entry on pages suggested as copies" in core
     entries = next(s for s in lines if s.startswith("The records hold 2 entries"))
-    assert "includes 1 entry on pages that Avodeck suggested are copies" in entries
+    assert "includes 1 entry on pages suggested as copies" in entries
     assert (await steps["check"]())["passed"] is True
 
     admin.execute("update app.page_analysis set duplicate_status = 'confirmed' where page_id = %s", (copy,))
@@ -547,8 +546,50 @@ async def test_the_report_says_its_totals_include_pages_only_suggested_as_copies
     await steps["build"]()
     lines = await scope_text(client_for, ready)
     assert "Set aside (copies, removed or replaced) and not counted below: 1 page." in lines[0]
-    assert "suggested are copies" not in " ".join(lines)
+    assert "suggested as copies" not in " ".join(lines)
     assert any(s.startswith("The records hold 1 entry on the pages that were not set aside.") for s in lines)
+
+
+async def test_the_report_does_not_say_who_suggested_a_copy_and_keeping_the_page_makes_the_draft_out_of_date(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    reads: Reads,  # noqa: F811
+    steps: Steps,  # noqa: F811
+) -> None:
+    """An assistant can suggest a copy as the software can, so the report never says that the software did. When the
+    expert keeps the page after the check, signing refuses the draft, and the next one says nothing about copies."""
+    copy = ready.pages[2]
+    reads.rows.add((ready.case, copy, 3, ready.expert))
+    version = confirm_focus(admin, ready.case, ready.expert)
+    draw_sample(admin, ready.case, version, ready.expert, [])
+    add_core(admin, ready.case, version, copy)
+    admin.execute("update app.pages set image_path = 'pages/1.png' where id = %s", (ready.pages[0],))
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id) select id, bundle_id from app.pages where id = %s"
+        " on conflict (page_id) do nothing",
+        (copy,),
+    )
+    url = ready.url(f"pages/{copy}/duplicate")
+    marked = await (await client_for(ready.assistant)).put(url, json={"copy_of_page_no": 1})
+    assert marked.status_code == 200 and marked.json()["status"] == "suggested", marked.status_code
+    await steps["build"]()
+    lines = await scope_text(client_for, ready)
+    about = [s for s in lines if "suggested as copies" in s]
+    assert len(about) == 3
+    assert not [s for s in lines if re.search(r"(Avodeck|software|computer) suggested[^.]*copies", s)]
+    assert (await steps["check"]())["passed"] is True
+
+    kept = await (await client_for(ready.expert)).patch(
+        url, json={"action": "undo"}, headers={"if-match": marked.headers["etag"]}
+    )
+    assert kept.status_code == 200, kept.status_code
+    refused = await sign(client_for, ready)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed", refused.text
+    assert failures(await steps["check"]()) == {"review_scope_stated"}
+    await steps["build"]()
+    assert "copies" not in " ".join(await scope_text(client_for, ready))
+    assert (await steps["check"]())["passed"] is True
 
 
 async def test_a_search_that_failed_is_stated_and_does_not_block_signing(
