@@ -6,7 +6,10 @@ ones after it still run.
 
 from __future__ import annotations
 
+import os
+import socket
 from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 
 import httpx
 import pytest
@@ -102,3 +105,57 @@ async def test_a_failure_in_the_middle_costs_only_its_own_items(client: Client) 
     assert await kinds(http) == ["zz_a", "zz_c", "zz_e"]
     use(registry_of(("zz_a", broken), ("zz_b", broken)))
     assert await kinds(http) == []
+
+
+@pytest.mark.parametrize("last", [False, True])
+async def test_a_connection_lost_half_way_ends_the_request(
+    api_db: Database, auth_env: dict[str, str], seed: Seed, last: bool
+) -> None:
+    """No savepoint can be opened on a lost connection: Today must fail at once, never go on asking for one."""
+    asked: list[str] = []
+    registry = NeedsYouRegistry()
+
+    @registry.provider("zz_lost")
+    async def lost(conn: AsyncConnection, cards: list[CaseCard]) -> list[NeedsYouItem]:
+        asked.append("zz_lost")
+        socket.socket(fileno=os.dup(conn.fileno())).shutdown(socket.SHUT_RDWR)
+        await conn.execute("select 1")
+        return []
+
+    if not last:
+
+        @registry.provider("zz_next")
+        async def after(conn: AsyncConnection, cards: list[CaseCard]) -> list[NeedsYouItem]:
+            asked.append("zz_next")
+            return []
+
+    app = build_app(api_db, auth_env)
+    app.state.needs_you = registry
+    person = seed.person()
+    seed.case(seed.org(kind="personal", members={person: "owner"}), person, status="active")
+    session = seed.session(person)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="https://test",
+        headers={"cookie": cookie_header(session), CSRF_HEADER: session.csrf, "origin": APP_ORIGIN},
+    ) as http:
+        got = await http.get("/v1/today")
+        assert got.status_code >= 500
+        assert asked == ["zz_lost"]
+        app.state.needs_you = NeedsYouRegistry()
+        assert (await http.get("/v1/today")).status_code == 200  # the pool gave a new connection
+
+
+async def test_a_provider_that_hides_its_own_failure_is_the_one_skipped(client: Client) -> None:
+    http, _, use = client
+    registry = registry_of(("zz_a", "select 1"))
+
+    @registry.provider("zz_hides")
+    async def hides(conn: AsyncConnection, cards: list[CaseCard]) -> list[NeedsYouItem]:
+        with suppress(Exception):
+            await conn.execute("select * from app.no_such_table")
+        return []
+
+    registry.providers.update(registry_of(("zz_c", "select 1")).providers)
+    use(registry)
+    assert await kinds(http) == ["zz_a", "zz_c"]
