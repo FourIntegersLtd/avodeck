@@ -149,7 +149,9 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
     assert drawn <= {str(e) for e in world["entries"]["none"]}
     assert str(world["entries"]["match"][0]) not in drawn
     assert all(e["answer"] is None for e in made["entries"])
-    assert set(made["entries"][0]) == {"id", "kind", "event_date", "date_basis", "first_page", "last_page", "answer", "read"}
+    assert set(made["entries"][0]) == {
+        *("id", "kind", "event_date", "date_basis", "first_page", "last_page", "answer", "read"),
+    }
     assert all(e["read"] is False for e in made["entries"])
     again = (await client.post(url(world))).json()
     assert {e["id"] for e in again["entries"]} == drawn

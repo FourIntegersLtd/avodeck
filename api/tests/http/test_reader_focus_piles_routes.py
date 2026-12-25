@@ -185,7 +185,7 @@ async def test_the_response_carries_no_page_text_only_ids_and_numbers(client_for
     assert {t["term"] for t in got["terms"]} == {"anaemia"}
     for entry in got["entries"]:
         assert set(entry) == {
-            *("id", "kind", "event_date", "band", "first_page", "last_page", "read", "matched"),
+            *("id", "kind", "event_date", "date_basis", "band", "first_page", "last_page", "read", "matched"),
             *("core", "core_reason", "routes", "locked", "raises"),
         }
         for m in entry["matched"]:

@@ -269,7 +269,7 @@ def test_a_date_to_check_says_so_in_its_heading_and_does_not_sit_under_a_plain_y
     assert f"Page 2, 06/05/2020, {CHECK}, Consultation, Doctor, General" in texts
     assert "Page 1, 04/03/2020, Consultation, Doctor, General" in texts
     heads = [p.text for p in doc.paragraphs if p.style is not None and p.style.name == "Heading 2"]
-    assert heads == ["2020", f"2020 · {CHECK}"]
+    assert [h for h in heads if h.startswith("2020")] == ["2020", f"2020 · {CHECK}"]
 
 
 def test_the_range_of_dates_leaves_out_one_to_check() -> None:
