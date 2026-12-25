@@ -56,7 +56,7 @@ function yearsOf(entries: Entries, offset = 0): OutlineSection["years"] {
     const year = e.event_date ? Number(String(e.event_date).slice(0, 4)) : null;
     const last = years[years.length - 1];
     if (last && last.year === year) last.count += 1;
-    else years.push({ year, offset: offset + i, count: 1 });
+    else years.push({ year, offset: offset + i, count: 1, date_to_check: false });
   });
   return years;
 }

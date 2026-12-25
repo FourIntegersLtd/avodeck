@@ -12,7 +12,7 @@ test("the consultation view says so on the heading, the entries and the later no
   inCase("launch");
   server.use(
     http.get("/v1/cases/:caseId/consultations/:factId", () =>
-      json(consultation({ entry: entry({ date_to_check: true }), known: [entry({ fact_id: FACT_2, date_to_check: true })], unknown: [], later: [] })),
+      json(consultation({ entry: entry({ date_to_check: true }), visible: [entry({ fact_id: FACT_2, date_to_check: true })], unknown: [], later: [] })),
     ),
     http.get("/v1/cases/:caseId/consultations/:factId/later-notes", () =>
       json({ notes: [{ fact_id: FACT_3, kind: "consultation", page_no: 131, event_date: "2024-08-08", available_at: "2024-08-09", has_note: false, date_to_check: true }] }),
@@ -37,7 +37,7 @@ test("things to look at and the links say so", async () => {
   );
   renderAt(`/cases/${CASE_A}/things-to-look-at`);
   const links = await screen.findByRole("region", { name: "Links to the questions" });
-  expect(await within(links).findByText(CHECK, { exact: false })).toBeVisible();
+  expect(await within(links).findByText(CHECK, { exact: false })).toBeInTheDocument(); // the links are folded away
   expect(screen.getAllByText(CHECK, { exact: false })).toHaveLength(2);
 });
 

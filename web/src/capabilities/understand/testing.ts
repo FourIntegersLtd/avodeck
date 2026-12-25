@@ -158,7 +158,7 @@ export function overview(over: Partial<Schemas["Overview"]> = {}): Schemas["Over
 }
 
 export function entry(over: Partial<Schemas["Entry"]> = {}): Schemas["Entry"] {
-  return { fact_id: FACT_2, kind: "result", page_no: 117, event_date: "2024-05-14", available_at: "2024-05-14", status: "verified", checked: (over.status ?? "verified") !== "suggested", summary: "Hb 98, ferritin 9", source: "source_one", has_finding: false, ...over };
+  return { fact_id: FACT_2, kind: "result", page_no: 117, event_date: "2024-05-14", available_at: "2024-05-14", status: "verified", checked: (over.status ?? "verified") !== "suggested", summary: "Hb 98, ferritin 9", source: "source_one", has_finding: false, date_to_check: false, ...over };
 }
 
 export function consultation(over: Partial<Schemas["Consultation"]> = {}): Schemas["Consultation"] {
@@ -190,7 +190,7 @@ export function finding(over: Partial<Schemas["FindingOut"]> = {}): Schemas["Fin
     gentle: false,
     evidence_fact_ids: [FACT_2],
     evidence_pages: [214],
-    evidence: [{ fact_id: FACT_2, kind: "result", page_no: 214, event_date: "2024-02-19", summary: "Hb 98, ferritin 9" }],
+    evidence: [{ fact_id: FACT_2, kind: "result", page_no: 214, event_date: "2024-02-19", summary: "Hb 98, ferritin 9", date_to_check: false }],
     decision: null,
     reason: null,
     version: 1,
@@ -213,6 +213,7 @@ export function link(over: Partial<Schemas["LinkOut"]> = {}): Schemas["LinkOut"]
     kind: "result",
     page_no: 214,
     event_date: "2024-02-19",
+    date_to_check: false,
     ...over,
   };
 }
