@@ -554,6 +554,14 @@ def check_result(
                 dropped |= set(run)
         return [w for w in held if w not in dropped]
 
+    def may_be_result(start: int, columns_first: bool) -> bool:
+        """Whether the words from `start` on, with no figure among them, may be another result ("Ferritin | pending").
+        After columns that stand before the names any word may start one, else a name and a value do. Those are in two
+        columns, where a comment is in one ("Above high limit"); on a row with no columns, any two words may be."""
+        named = [n for n in range(start, len(row)) if is_word(row, n) and not kind_of(row[n])]
+        gaps = [n for n in range(len(row) - 1) if not layout.touching(row[n], row[n + 1])]
+        return bool(named) and (columns_first or (gaps[-1] >= named[0] if gaps else len(named) > 1))
+
     def columns_of(line: list[str], figures: list[int]) -> tuple[set[str | None], set[str | None], bool]:
         """What the row has before its first name and after its last figure, and whether a cell of its own before the
         first name is none of these."""
@@ -567,8 +575,13 @@ def check_result(
         unknown |= line[first : first + 1] != [starts_at] and not any(
             line[n] in own_name or (is_word(line, n) and not kind_of(line[n])) for n in range(first)
         )
-        after = {kind_of(w) for w in line[final + 1 :]} if line[final : final + 1] != said_in[-1:] else set()
-        return {kind_of(w) for w in line[:first_name]}, after, unknown
+        firsts = {kind_of(w) for w in line[:first_name]}
+        after = {kind_of(w) for w in line[final + 1 :]}
+        if line[final : final + 1] == said_in[-1:]:
+            after = set()  # they are this result's: they say nothing of where the others' stand
+        elif may_be_result(final + 1, not firsts <= {None}):
+            after &= {"unit"} if firsts <= {None} and not unknown and kind_of(line[final + 1]) == "unit" else set()
+        return firsts, after, unknown
 
     figures = figures_of(row)
     columns = columns_of(row, figures) if not typed else (set(), set(), False)
@@ -578,16 +591,13 @@ def check_result(
     after = [n for n in others if n > last]
     name_next = [n for n in range(last + 1, len(row)) if is_word(row, n) or _NAME_AND_FIGURE.match(words[row[n]])]
     columns_first = not columns[0] <= {None}
-    # With no figure after it, another result may follow whose value is words ("Ferritin | pending"): after columns that
-    # stand before the names any word may start one, else a name and a value do. Those are in two columns, where a
-    # comment is in one ("Above high limit"); on a row with no columns, any two words may be.
-    gaps = [n for n in range(len(row) - 1) if not layout.touching(row[n], row[n + 1])]
-    in_two = bool(name_next) and (gaps[-1] >= name_next[0] if gaps else len(name_next) > 1)
-    in_words = bool(not after and name_next and (columns_first or in_two))
-    parted = not typed and (bool(others) or in_words)
+    in_words = not after and may_be_result(last + 1, columns_first)
+    begins = order[own_name[0]] if own_name else at
+    words_before = any(is_word(row, n) and not kind_of(row[n]) for n in range(begins))
+    parted = not typed and (bool(others) or in_words or words_before)
     if parted:
         # Other results on the row: this result has what stands between its name and the next name or figure.
-        begins = order[own_name[0]] if own_name and not figures_between else at
+        begins = at if figures_between else begins
         stop = min([*after[:1], *(name_next[:1] if after or in_words else []), len(row)])
         own = row[begins:stop]
         if in_words or after and (name_next or columns_first):  # "Low | 60 to 90 | eGFR": a figure may be of a range
