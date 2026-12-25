@@ -1293,7 +1293,8 @@ export interface paths {
         put?: never;
         /**
          * Undo Check
-         * @description Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact.
+         * @description Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
+         *     the fact. "Not right": rejected to the status the check log says the fact had before.
          */
         post: operations["undo_check_v1_cases__case_id__facts__fact_id__undo_post"];
         delete?: never;
@@ -8352,6 +8353,12 @@ export interface components {
             bbox: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Can Undo Not Right
+             * @description Marked not right by the expert, so `undo` can put it back to what it was.
+             * @default false
+             */
+            can_undo_not_right: boolean;
             /**
              * Cites Correction
              * @description Cites words the expert read differently from the computer ('Read by you').

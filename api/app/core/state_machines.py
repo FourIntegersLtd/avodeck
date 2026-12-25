@@ -33,7 +33,7 @@ FACT_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
     "suggested": frozenset({"verified", "edited", "rejected"}),
     "verified": frozenset({"rejected", "suggested", "edited"}),  # suggested: undo a check (0042)
     "edited": frozenset({"rejected", "edited"}),  # edited: change a checked fact again (0210)
-    "rejected": frozenset({"verified"}),
+    "rejected": frozenset({"suggested", "verified", "edited"}),  # undo "not right": only to what it was (0240)
 }
 
 QUESTION_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {

@@ -82,10 +82,10 @@ Undo = Annotated[CaseAccess, Depends(require_case_access("undo_check"))]
 BulkCheck = Annotated[CaseAccess, Depends(require_case_access("bulk_check"))]
 Transcribe = Annotated[CaseAccess, Depends(require_case_access("page.transcribe"))]
 
-# (from, action) -> to, as docs/spec/state-machines.md allows
+# (from, action) -> to, as docs/spec/state-machines.md allows. A rejected fact has no check of its own: it leaves
+# that status only by undoing "not right", so that nothing the expert did not check can become checked (BLOCKS-001).
 _CHECKS = {
     ("suggested", "correct"): "verified",
-    ("rejected", "correct"): "verified",
     ("suggested", "edit"): "edited",
     ("verified", "edit"): "edited",
     ("edited", "edit"): "edited",
@@ -598,6 +598,8 @@ async def verify_fact(
     if status is None and rechecking and body.action in ("correct", "edit"):
         # "Please check" after a re-read: confirm as it was, or change it to cite the words there now.
         status = before["status"] if body.action == "correct" else "edited"
+    if before["status"] == "rejected":
+        raise ApiError("undo_first", "This was marked as not right. Undo that first.", 409)
     if status is None:
         raise ApiError("conflict", "This suggestion cannot be changed that way.", 409)
     value, word_ids, bbox = before["value"], before["word_ids"], before["bbox"]
@@ -697,7 +699,9 @@ async def verify_fact(
     )
     if after["status"] in _CHECKED:
         await _queue_link_suggestions(conn, case_id)
-    return out.model_copy(update={"verified_by": scope.person_id, "verified_at": logged_at})
+    # The row was read before its log row was written, so it could not say yet that this can be undone.
+    done = {"verified_by": scope.person_id, "verified_at": logged_at, "can_undo_not_right": status == "rejected"}
+    return out.model_copy(update=done)
 
 
 @router.post("/facts/{fact_id}/move", response_model=FactOut)
@@ -750,35 +754,51 @@ async def undo_check(
     fact_id: uuid.UUID,
     access: Undo,
     version: IfMatch,
+    request: Request,
     response: Response,
     conn: DbConn,
     scope: CurrentScope,
 ) -> FactOut:
-    """Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact."""
+    """Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
+    the fact. "Not right": rejected to the status the check log says the fact had before."""
+    await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
     before = await _checkable(conn, case_id, fact_id, version, scope)
-    if before["status"] != "verified":
-        raise ApiError("conflict", "Only a fact marked as correct can be undone.", 409)
-    if await repo.relied_on(conn, fact_id):
+    rejection = before["status"] == "rejected"
+    status, recheck, bbox = "suggested", False, before["bbox"]
+    if rejection:
+        earlier = await repo.before_rejection(conn, fact_id)
+        if earlier.status is None or before["withdrawn_reason"]:
+            raise ApiError("nothing_to_undo", "There is no record of this being marked as not right.", 409)
+        status = earlier.status
+        # `needs_recheck`: a re-read under way as it was rejected can put the flag on afterwards.
+        recheck = status in _CHECKED and (earlier.please_check or before["needs_recheck"])
+        if earlier.read_again:  # a rejected fact is not moved with its words when its page is read again
+            bbox = await repo.word_box(conn, before["page_id"], before["word_ids"])
+    elif before["status"] != "verified":
+        raise ApiError("conflict", "Only a fact marked as correct or not right can be undone.", 409)
+    elif await repo.relied_on(conn, fact_id):
         raise ApiError("fact_relied_on", "This is used in your points or report, so it stays checked.", 409)
     after = await repo.change_fact(
         conn,
         fact_id,
         version,
-        status="suggested",
+        status=status,
         value=before["value"],
         word_ids=before["word_ids"],
         page_id=before["page_id"],
-        bbox=before["bbox"],
+        bbox=bbox,
         fields=before["fields"],
         event_date=before["event_date"],
     )
     out = _changed(response, after)
     assert after is not None
-    doubted = await repo.doubted_when_read(conn, fact_id)  # undoing the check brings the mark it answered back
-    await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=doubted)
+    if status == "suggested":  # an undone check or "not right" brings the reading job's mark back (F149)
+        recheck = await repo.doubted_when_read(conn, fact_id)
+    await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=recheck)
     await repo.log_check(conn, case_id, scope.person_id, "undo", before, after)
-    await audit.record(conn, action="fact.check_undone", target=f"fact:{fact_id}", case_id=case_id)
-    return out.model_copy(update={"needs_recheck": doubted})
+    action = "fact.rejection_undone" if rejection else "fact.check_undone"
+    await audit.record(conn, action=action, target=f"fact:{fact_id}", case_id=case_id)
+    return out.model_copy(update={"needs_recheck": recheck})
 
 
 @router.post("/facts/{fact_id}/flag-point", response_model=FlagOut)

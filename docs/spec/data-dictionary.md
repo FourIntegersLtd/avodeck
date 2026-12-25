@@ -550,7 +550,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | person_id | Who checked it; empty only for `remapped` rows, which the reading job writes (0207) |
 | seq | Its place in the case's list of checks |
-| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check was taken back (decision 0042, 0237), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
+| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check, or the "not right", was taken back (decision 0042, 0237, 0240), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
 | old_value / new_value / reason | What it was, what it became, and why |
 | (shown to the client) | A fact read by the client carries `verified_by` and `verified_at`: the person and time of its latest check, taken from this log; empty while the fact is only suggested |
 | old_fields / new_fields | The details before and after a change |
@@ -1029,6 +1029,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | citation_style | Page references or paragraph references |
 | acknowledged_declaration_version | The pack declaration version the expert has read |
 | build_for_job | The final check run that must first build the report ("Check my report") |
+| printed_sha | A fingerprint (no words) of everything the draft printed: words, citations, pictures, headings, citation style and template. "Check my report" makes a new draft only when this would be different now; a draft with none is built again |
 
 ### report_section_texts
 | Field | In plain words |
