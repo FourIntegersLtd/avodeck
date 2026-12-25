@@ -131,6 +131,20 @@ def test_a_date_of_birth_is_not_a_day_of_care(born: str) -> None:
     assert days_named(f"{born} was seen once.", DAY_FIRST, today=TODAY) is None
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Please see my letter dated 5 November 2025.",
+        "Please see the letter of 5 November 2025.",
+        "In light of the instructions dated the 5th of November 2025, please answer.",
+        "The report of 05/11/2025 refers.",
+    ],
+)
+def test_the_date_of_a_document_is_not_a_day_of_care(words: str) -> None:
+    assert days_named(f"{words} Was the examination reasonable?", DAY_FIRST, today=TODAY) is None
+    assert days_named(f"{words} Was care on 17 May 2021 reasonable?", DAY_FIRST, today=TODAY) == (ONE, ONE)
+
+
 def test_a_long_run_of_spaces_is_not_slow() -> None:
     began = time.perf_counter()
     assert days_named(f"On 17{' ' * 2900}May 2021?", DAY_FIRST, today=TODAY) == (ONE, ONE)
