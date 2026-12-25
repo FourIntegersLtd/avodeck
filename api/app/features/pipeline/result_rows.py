@@ -29,6 +29,8 @@ from app.core.focus_rules import ResultFields
 OTHER_ROW = "other_row"  # the name, the figure and the unit are not printed together
 NO_VALUE = "no_value"  # a name and nothing else
 _SAME_ROW = 0.5  # of the taller word's height: far less than the space between two lines, more than a raised letter
+_LINE_BELOW = 3.0  # word heights: a line right below, with generous spacing, but not a mark further down the page
+_NEARER = 0.8  # of the other distance: less than this is plainly nearer, anything else about as near
 
 
 @dataclass(frozen=True)
@@ -82,8 +84,9 @@ class Layout:
         """The live words on `word_id`'s row, in the order they are printed along it."""
         return sorted((w for w in live if self.together(word_id, w)), key=self._along)
 
-    def row_below(self, word_id: str, live: Iterable[str]) -> list[str]:
-        """The next row of live words under `word_id`'s, or none."""
+    def row_below(self, word_id: str, live: Iterable[str]) -> tuple[list[str], list[str]]:
+        """The row of live words right under `word_id`'s, and the row after that when it is about as near to it. No
+        row when it is more than a few lines down, or plainly nearer to the row after it, which it then belongs to."""
         own = self._places.get(word_id)
         under = [
             w
@@ -94,7 +97,21 @@ class Layout:
             and place.across > own.across
             and not self.together(word_id, w)
         ]
-        return self.row(min(under, key=lambda w: self._places[w].across), under) if under else []
+        if own is None or not under:
+            return [], []
+        nearest = min(under, key=lambda w: self._places[w].across)
+        place = self._places[nearest]
+        gap = place.across - own.across
+        if gap > _LINE_BELOW * max(own.height, place.height):
+            return [], []
+        later = [w for w in under if self._places[w].across > place.across and not self.together(nearest, w)]
+        if not later:
+            return self.row(nearest, under), []
+        following = min(later, key=lambda w: self._places[w].across)
+        distance = self._places[following].across - place.across
+        if distance < _NEARER * gap:
+            return [], []
+        return self.row(nearest, under), self.row(following, later) if gap >= _NEARER * distance else []
 
     def _along(self, word_id: str) -> float:
         place = self._places.get(word_id)
@@ -130,9 +147,8 @@ _UNIT_SHAPE = re.compile(r"^\W*(?:[^\d]*[/%][^\d]*|x?10\s*[\^*]\s*\d+\S*)$", re.
 # A figure as printed: "8", "<0.1", "45%", "4.1mmol/L", "7.9H". Not a code ("R19-332223", "2100871"), a year, a number
 # in a list ("3.") or one end of a range in brackets.
 _FIGURE = re.compile(r"^[<>≤≥+-]?=?(?!(?:19|20)\d\d$)\d{1,6}(?:[.,]\d+)?(?:%|[^\W\d]\S*)?$")
-_RANGE = re.compile(
-    r"[(\[][^)\]]*[)\]]|[<>≤≥]=?\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:-|\u2013|\u2014)\s*\d+(?:[.,]\d+)?"
-)
+_LIMITS = r"[<>≤≥]=?\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:-|\u2013|\u2014)\s*\d+(?:[.,]\d+)?"
+_RANGE = re.compile(_LIMITS)
 
 
 def _run_of(ids: list[str], words: Mapping[str, str], what: str) -> list[list[str]]:
@@ -159,15 +175,33 @@ def _digits(atoms: Iterable[str]) -> list[str]:
 
 
 def _only_notes(row: list[str], words: Mapping[str, str], notes: Iterable[str]) -> bool:
-    """Whether a row holds only a range and flags for the figure above it: with these and any range taken out, no
-    figure is left, and it does not open with a word of its own, as the next result does with its name."""
-    if not row:
-        return False
-    said = {atom for note in notes for atom in provenance.atoms(note)}
-    opens = provenance.atoms(words[row[0]])
-    if any(atom.isalpha() and atom not in said for atom in opens):
-        return False
-    return not any(c.isdigit() for c in _RANGE.sub(" ", " ".join(words[w] for w in row)))
+    """Whether a row holds nothing but `notes` (this result's range, flag and unit) and a range in figures. Any other
+    word means another result may start there, whatever it opens with ("High sensitivity CRP <5")."""
+    for note in notes:
+        row = _without(row, words, note)
+    rest = _RANGE.sub(" ", " ".join(words[w] for w in row))
+    return not any(c.isalnum() for c in rest)
+
+
+def _notes_after(at: int, live: list[str], words: Mapping[str, str], notes: Iterable[str]) -> int:
+    """Where the words that follow a typed-out figure stop being its own: its unit, range and flag, each once and in
+    any order, or a range in figures."""
+    left = [provenance.atoms(note) for note in notes if provenance.atoms(note)]
+    while at < len(live):
+        for size in range(1, 7):
+            if at + size > len(live):
+                return at
+            said = " ".join(words[w] for w in live[at : at + size])
+            atoms = provenance.atoms(said)
+            if atoms in left:
+                left.remove(atoms)
+                break
+            if size < 6 and not atoms or _RANGE.fullmatch(said.strip(" ,;()[]")):
+                break
+        else:
+            return at
+        at += size
+    return at
 
 
 def check_result(
@@ -207,13 +241,18 @@ def check_result(
     finding = _without(_without(cited, words, name), words, unit)
     finding = [w for w in finding if text([w]) and not _UNIT_SHAPE.match(words[w])]
     stated = provenance.atoms(figure) or text(finding)
-    if not stated:
-        return Checked(NO_VALUE)
-    numbers = _digits(stated)
+    beside = {f: said for f in (result.reference_range, result.flag) if f and (said := _said(fields, f))}
     live = list(words)
     first, last = live.index(cited[0]), live.index(cited[-1])
-    if not all(layout.placed(w) for w in cited):
-        row, whole = live[max(0, first - len(name.split())) : last + 1 + len(unit.split())], True
+    typed = not all(layout.placed(w) for w in cited)  # no place on the picture: only the order of the words counts
+    notes = [*([] if printed(unit, cited) else [unit]), *(what for what in beside.values() if not printed(what, cited))]
+    after = _notes_after(last + 1, live, words, notes) if typed else 0
+    if not stated:
+        own = live[first:after] if typed else layout.row(cited[0], words)
+        return Checked(NO_VALUE, frozenset(f for f, what in beside.items() if not printed(what, own)))
+    numbers = _digits(stated)
+    if typed:
+        row, whole = live[max(0, first - len(name.split())) : after], True
     elif numbers:
         row = layout.row(next((w for w in finding if set(numbers) & set(text([w]))), cited[0]), words)
         whole = set(cited) <= set(row)
@@ -234,19 +273,20 @@ def check_result(
             any(_FIGURE.match(words[w]) and w not in date_words for w in rest) for rest in holding
         )
 
-    beside = {f: said for f in (result.reference_range, result.flag) if f and (said := _said(fields, f))}
-    if numbers and not layout.placed(cited[0]):  # typed out: a range or flag follows the figure
-        near = live[first : last + 2 + sum(len(what.split()) for what in (unit, *beside.values()))]
-    elif numbers:
-        below = layout.row_below(row[0], words)
-        near = below if _only_notes(below, words, beside.values()) else []
-    else:
-        near = row  # a finding in words: nothing is compared
-    strays = {f for f, what in beside.items() if numbers and not printed(what, row) and not printed(what, near)}
+    def wants_a_range(own: list[str]) -> bool:
+        """Whether a row has a figure and no range, beside it or right under it: the one above it may be its own."""
+        figures = [w for w in own if _FIGURE.match(words[w]) and w not in date_words]
+        others = [w for w in own if w not in figures[:1]] + (layout.row_below(own[0], words)[0] if own else [])
+        return bool(figures) and not _RANGE.search(" ".join(words[w] for w in others))
+
+    below, after_it = ([], []) if typed else layout.row_below(row[0], words)
+    near = below if _only_notes(below, words, [*beside.values(), unit]) and not wants_a_range(after_it) else []
+    strays = {f for f, what in beside.items() if not printed(what, row) and not printed(what, near)}
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
     # The figure itself is in the cited words, wherever else on the page it may also be printed.
     leave_out = {result.value} if not printed(figure, cited) else set()
     doubt = OTHER_ROW if apart or leave_out or strays or not whole or not name else None
+    leave_out |= strays
     if numbers:
-        leave_out |= strays | {f for f, what in apart if of_another_row(what)}
+        leave_out |= {f for f, what in apart if of_another_row(what)}
     return Checked(doubt, frozenset(leave_out))
