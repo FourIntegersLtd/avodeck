@@ -41,9 +41,13 @@ function useTyped<T>(saved: T, same: (a: T, b: T) => boolean) {
 
 /** The two days as typed. `save` sends them when they changed and says whether the confirm may go on. */
 export function useReadingDates(caseId: string, period: Schemas["FocusOut"]["period"]) {
-  const { typed, setTyped, unsaved } = useTyped({ start: period?.start ?? "", end: period?.end ?? "" }, (a, b) => a.start === b.start && a.end === b.end);
+  const { typed, setTyped: setDays, unsaved } = useTyped({ start: period?.start ?? "", end: period?.end ?? "" }, (a, b) => a.start === b.start && a.end === b.end);
   const [error, setError] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
+  const setTyped = (days: typeof typed) => {
+    setError(null); // it was about the days before this change
+    setDays(days);
+  };
   const ask = (message: string, day: "start" | "end") => {
     setError(message);
     form.current?.querySelector<HTMLInputElement>(`input[name=period_${day}]`)?.focus();
@@ -101,8 +105,12 @@ export function ReadingDates({ caseId, dates, fromEvent, busy }: { caseId: strin
 
 /** The optional date of the event, kept as `useReadingDates` keeps the two days. */
 export function useEventDate(caseId: string, saved: string) {
-  const { typed, setTyped, unsaved } = useTyped(saved, Object.is);
+  const { typed, setTyped: setDay, unsaved } = useTyped(saved, Object.is);
   const [error, setError] = useState<string | null>(null);
+  const setTyped = (day: string) => {
+    setError(null);
+    setDay(day);
+  };
   const form = useRef<HTMLFormElement>(null);
   const save = async () => {
     setError(null);

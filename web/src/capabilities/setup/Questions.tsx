@@ -57,7 +57,9 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
   // The Issues step follows only while focused review is on for the case: the staff flag and the expert's choice, as the server says.
   const choice = useFocusChoice(caseId);
   const issuesNext = choice.data?.on === true;
-  const empty = total === 0 && !asked.reading && !asked.read_failed;
+  const noLetter = asked.version_no == null;
+  // A letter not read yet (it waits for a name, or was blocked) holds no "none": the warnings above say why.
+  const empty = total === 0 && !asked.reading && !asked.read_failed && !asked.unread;
 
   const confirmAll = async () => {
     setError(null);
@@ -164,7 +166,8 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
       <div className="av-stack">
       {empty && (
         <Notice>
-          <p>{t("setup.questions.no_questions")}</p>
+          <p>{t(noLetter ? "setup.questions.no_letter" : "setup.questions.no_questions")}</p>
+          {noLetter && <LinkButton variant="secondary" to={`/cases/${caseId}/details`} state={{ at: "setup-letter" }}>{t("setup.questions.no_letter_add")}</LinkButton>}
         </Notice>
       )}
       {questions.length > 0 && <h3>{t("setup.questions.questions")}</h3>}

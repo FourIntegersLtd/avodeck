@@ -3,7 +3,7 @@
 // words, and confirms once. The server finds the issues and the words; the browser only shows them and sends
 // what the expert did (rule 1: nothing is hidden, the issues only decide what comes first). The expert also sets the
 // dates they will read in full (decision 0048); the server refuses a confirm without them.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
 import { formatNumber } from "../../foundation/i18n/dates";
@@ -217,6 +217,7 @@ function IssueCard({ caseId, issue, suggestions, onTick, reload, onStale, stops 
       await work();
     } catch (err) {
       if (err instanceof ApiError && err.code === "stale") return onStale();
+      if (err instanceof ApiError && err.code === "word_too_long") return setError(sw("issues.word_too_long", { longest: Number(err.extra.longest) }));
       setError(errorMessage(err, { conflict: "setup.issues.word_exists" }));
     }
   };
@@ -340,6 +341,11 @@ function AddIssue({ caseId, stops, onClose, onAdded }: { caseId: string; stops: 
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const saving = useBusy();
+  const box = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    box.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    box.current?.scrollIntoView?.({ block: "nearest" }); // clear of the bar at the bottom (scroll-margin in setup.css)
+  }, []);
   const submit = () =>
     saving.run(async () => {
       setError(null);
@@ -351,7 +357,7 @@ function AddIssue({ caseId, stops, onClose, onAdded }: { caseId: string; stops: 
       }
     });
   return (
-    <form className="av-card av-stack av-setup-addissue" data-unsaved={!!text.trim() || undefined} aria-label={sw("issues.add_issue")} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form ref={box} className="av-card av-stack av-setup-addissue" data-unsaved={!!text.trim() || undefined} aria-label={sw("issues.add_issue")} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <TextArea label={sw("issues.issue_text")} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
       <Unsaved dirty={!!text.trim()} stops={stops} />
       {error && (

@@ -126,6 +126,7 @@ const WORDS = {
   "issues.your_word": "Your word",
   "issues.add_word_submit": "Add this word",
   "issues.word_exists": "That word is already there.",
+  "issues.word_too_long": "That is too long. Please keep the word or short phrase to {{longest}} characters or fewer.",
   "issues.edit": "Edit this issue",
   "issues.your_wording": "Your wording",
   "issues.save_wording": "Save the wording",

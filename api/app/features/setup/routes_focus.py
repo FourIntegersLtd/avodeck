@@ -69,7 +69,7 @@ def _collapse(value: object) -> object:
 
 
 Wording = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
-Word = Annotated[str, BeforeValidator(_collapse), StringConstraints(min_length=1, max_length=focus.MAX_WORD_LENGTH)]
+Word = Annotated[str, BeforeValidator(_collapse), StringConstraints(min_length=1)]  # the longest is the route's to say
 
 
 class IssueTermOut(BaseModel):
@@ -768,6 +768,9 @@ async def add_term(
     case_id: uuid.UUID, issue_id: uuid.UUID, body: NewTerm, access: Confirm, _on: On, response: Response, conn: DbConn
 ) -> IssueTermOut:
     issue = await _issue_row(conn, case_id, issue_id)
+    if len(body.term) > focus.MAX_WORD_LENGTH:
+        longest = focus.MAX_WORD_LENGTH
+        raise ApiError("word_too_long", f"Please keep it to {longest} characters or fewer.", 422, longest=longest)
     if issue["status"] == "removed":
         raise conflict("This issue has been removed.")
     async with conn.cursor(row_factory=dict_row) as cur:
