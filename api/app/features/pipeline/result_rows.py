@@ -186,8 +186,12 @@ _UNIT_SHAPE = re.compile(r"^\W*(?:[^\d]*[/%][^\d]*|x?10\s*[\^*]\s*\d+\S*)$", re.
 _FIGURE = re.compile(r"^[<>≤≥+-]?=?(?!(?:19|20)\d\d$)\d{1,6}(?:[.,]\d+)?(?:%|[^\W\d]\S*)?$")
 _LIMITS = r"[<>≤≥]=?\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:-|\u2013|\u2014)\s*\d+(?:[.,]\d+)?"
 _RANGE = re.compile(_LIMITS)
-_LIMIT = re.compile(r"^[(\[]?[<>≤≥]")
-_ENDS = tuple(":;,.)]|")  # after one of these, or before, a name is not carried on
+_LIMIT = re.compile(r"[^\w<>≤≥]*[<>≤≥]")
+_LIMIT_AHEAD = re.compile(r"[<>≤≥][^\w<>≤≥]*\d+(?:[.,]\d+)?[^\w<>≤≥]*$")
+# Another result's figure, however it is printed ("(7.9)", "120/80", "1,250,000"), but not a time or a long code.
+_OTHER_FIGURE = re.compile(r"^\W*(?!\d{1,2}:\d\d|\d{7,}\W*$)\d")
+_NAME_AND_FIGURE = re.compile(r"^[^\W\d].*[:=]\W*\d")  # in one word: "Chol:7.9"
+_ENDS = tuple(":;.|")  # after one of these another name starts ("Lipids: cholesterol")
 _UNIT_LETTERS = 2  # a flag this short may be a unit when none was picked out
 
 
@@ -284,7 +288,6 @@ def check_result(
     stated = provenance.atoms(figure) or text(finding)
     beside = {f: said for f in (result.reference_range, result.flag) if f and (said := _said(fields, f))}
     live = list(words)
-    first, last = live.index(cited[0]), live.index(cited[-1])
     typed = not all(layout.placed(w) for w in cited)  # no place on the picture: only the order of the words counts
     numbers = _digits(stated)
     place = {w: n for n, w in enumerate(live)}
@@ -292,11 +295,12 @@ def check_result(
     named = [w for run in _run_of(cited, words, name)[:1] for w in run]
     values = [w for w in finding if not named or place[w] > place[named[-1]]] or finding or cited
     if numbers:
-        starts_at = next((w for w in values if set(numbers) & set(text([w]))), values[0])
+        starts_at = next((w for w in [*values, *finding] if set(numbers) & set(text([w]))), values[0])
         ends_at, said_in = starts_at, [starts_at]
     else:
         said_in = next(iter(_run_of(values, words, figure)), values)
         starts_at, ends_at = said_in[0], said_in[-1]
+    named_by = len(name.split())
     given = {
         "range": beside.get(result.reference_range or "", ""),
         "flag": beside.get(result.flag or "", ""),
@@ -310,13 +314,20 @@ def check_result(
     else:
         own, reach = layout.row(cited[0], words), 0
 
+    def beside_a_limit(ids: list[str], starts: int, ends: int) -> bool:
+        """Whether a limit with one end ("<5") stands next to a flag, whatever marks or unit are in between."""
+        units = {w for run in _run_of(ids[max(0, starts - 8) : ends + 8], words, unit) for w in run}
+        ahead = " ".join(words[w] for w in ids[max(0, starts - 8) : starts] if w not in units and w not in said_in)
+        behind = " ".join(words[w] for w in ids[ends : ends + 8] if w not in units)
+        return bool(_LIMIT_AHEAD.search(ahead) or _LIMIT.match(behind))
+
     def marked(ids: list[str]) -> bool:
         """Whether `ids` print the flag as a mark of its own: whole words, or letters straight after the figure
         ("7.9H"), that are not in the name or the unit. In front of the figure it must follow the name, with
         nothing between but the unit, the range or a date: "High sensitivity troponin 3" has no flag.
 
-        Not told apart, so not taken: one or two letters right after a figure with no unit, which may be its unit
-        ("3 L"), and a flag with a limit after it, which may say what the limit is ("High >5.3")."""
+        Not told apart, so not taken: one or two letters after a figure with no unit, which may be its unit ("3 L"),
+        and a flag beside a limit, which may say what the limit is ("High >5.3")."""
         what = given["flag"]
         flag = provenance.atoms(what)
         if not flag:
@@ -346,7 +357,7 @@ def check_result(
             if starts < at:
                 if starts > name_ends and len(lettered) <= len(run) and set(lettered) <= set(run):
                     return True
-            elif not (may_be_unit and starts_at in order and starts == at + 1 or _LIMIT.match(after) and ends != at):
+            elif not may_be_unit and not beside_a_limit(ids, starts, ends):
                 return True
         return False
 
@@ -356,7 +367,9 @@ def check_result(
     if not stated:
         return Checked(NO_VALUE, frozenset(f for f in beside if not beside_it(f, own)))
     if typed:
-        row, whole = live[max(0, first - len(name.split())) : max(last + 1, reach)], True
+        # From the name to the unit right after the figure: a citation may run on into the result before or after.
+        starts_row = place[named[0]] if named and place[named[0]] < place[starts_at] else place[starts_at] - named_by
+        row, whole = live[max(0, starts_row) : max(place[ends_at] + 1, reach)], True
     elif numbers:
         row = own = layout.row(starts_at, words)
         whole = set(cited) <= set(row)
@@ -389,26 +402,41 @@ def check_result(
     at = row.index(starts_at) if starts_at in row else 0
 
     def is_figure(w: str) -> bool:
-        return w not in notes and w not in on_value and bool(_FIGURE.match(words[w]))
+        return w not in notes and w not in on_value and bool(_OTHER_FIGURE.match(words[w]))
 
-    def is_word(w: str) -> bool:
-        return w not in notes and any(c.isalpha() for c in words[w]) and not _UNIT_SHAPE.match(words[w])
+    def is_word(line: list[str], n: int) -> bool:
+        """Whether the word may be part of a name. One shaped like a unit is a unit only right after a figure."""
+        w = line[n]
+        if w in notes or not any(c.isalpha() for c in words[w]):
+            return False
+        return not (_UNIT_SHAPE.match(words[w]) and n and any(c.isdigit() for c in words[line[n - 1]]))
+
+    def figures_with_a_name(line: list[str]) -> list[int]:
+        """The other figures of a row that have words in front of them, and may be another result's."""
+        found, worded = [], False
+        for n, w in enumerate(line):
+            if w in on_value:
+                worded = False
+            elif w in own_name:
+                continue
+            elif is_figure(w) or w not in notes and _NAME_AND_FIGURE.match(words[w]):
+                found += [n] if worded or not is_figure(w) else []
+                worded = False
+            else:
+                worded = worded or is_word(line, n)
+        return found
 
     on_value = set(said_in)
     order = {w: n for n, w in enumerate(row)}
     in_front = [said for said in _run_of(row, words, name) if order[said[-1]] < at]
-    own_name = in_front[-1] if in_front and not any(map(is_figure, row[order[in_front[-1][-1]] + 1 : at])) else []
-    rivals, worded = [], False  # the figures of the row that have a name of their own in front
-    for n, w in enumerate(row):
-        if w in on_value:
-            worded = False
-        elif w in own_name:
-            continue
-        elif is_figure(w):
-            rivals += [n] if worded else []
-            worded = False
-        else:
-            worded = worded or is_word(w)
+    own_name: list[str] = []
+    if in_front and not figures_with_a_name([*row[order[in_front[-1][-1]] + 1 : at], *said_in[:1]]):
+        between = row[order[in_front[-1][-1]] + 1 : at]
+        figures = [n for n, w in enumerate(between) if is_figure(w)]
+        # "TSH 2.6 Cholesterol 4.8": the figure after the name is its own, and the words after that another name.
+        if not figures or not any(is_word(between, n) for n in range(figures[0], len(between))):
+            own_name = in_front[-1]
+    rivals = figures_with_a_name(row)
     side_by_side = bool(rivals) and not typed
     if side_by_side:
         start = order[own_name[0]] if own_name else at
@@ -417,29 +445,32 @@ def check_result(
 
     def part_of_a_name() -> bool:
         """Whether the page prints more of the name than was given: "cholesterol" of "HDL cholesterol"."""
+        front = live[: place[starts_at] + 1] if typed else row[: at + 1]
         if not own_name:  # inside a word: "HDL-cholesterol", but not "TSH:2.6"
             wanted = provenance.atoms(name)
-            held = [text([w]) for w in row[: at + 1]]
-            return any(provenance.contains_whole(a, wanted) for a in held) and not any(
-                a[: len(wanted)] == wanted and a[len(wanted) :][0][-1:].isdigit() for a in held if len(a) > len(wanted)
-            )
-        line = live if typed else row
-        left, right = line.index(own_name[0]) - 1, line.index(own_name[-1]) + 1
-
-        def carried_on(a: str, b: str) -> bool:
-            return words[a][-1:] not in _ENDS and layout.touching(a, b)
-
-        before = left >= 0 and is_word(line[left]) and carried_on(line[left], own_name[0])
-        return before or (
-            right < line.index(starts_at) and is_word(line[right]) and carried_on(own_name[-1], line[right])
+            if not printed(name, row[: at + 1]):
+                return False
+            held = [text(row[n : n + named_by + 2]) for n in range(at + 1)]
+            return not any(a[: len(wanted)] == wanted and a[len(wanted) :][:1] == numbers[:1] for a in held)
+        left, right = front.index(own_name[0]) - 1, front.index(own_name[-1]) + 1
+        while left > 0 and not text([front[left]]) and layout.touching(front[left], front[left + 1]):
+            left -= 1
+        while right < len(front) - 1 and not text([front[right]]):
+            right += 1
+        before = left >= 0 and is_word(front, left) and words[front[left]][-1:] not in _ENDS
+        after = right < len(front) - 1 and is_word(front, right)
+        return (before and layout.touching(front[left], front[left + 1])) or (
+            after and layout.touching(front[right - 1], front[right])
         )
 
     below, after_it = ([], []) if typed else layout.row_below(row[0], words)
     near = below if _only_notes(below, words, [*beside.values(), unit]) and not wants_a_range(after_it) else []
     strays = {f for f in beside if not beside_it(f, own) and not (near and beside_it(f, near))}
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
-    if typed and name and not printed(name, row[: at + 1]) and not apart:
-        apart, strays = [(str(result.test), name)], strays | {str(result.test)}  # printed after the figure: the next
+    if numbers and name and starts_at in row and printed(name, row) and not printed(name, row[: at + 1]):
+        strays |= {str(result.test)}  # printed after the figure: it may be the next result's
+    if typed:
+        strays |= {f for f, what in apart if printed(what, cited)}  # cited, but not with this figure
     if side_by_side:
         ends = next((n for n in rivals if n > at), len(row))
         strays |= {str(result.test)} if name and not own_name else set()
