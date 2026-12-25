@@ -83,6 +83,11 @@ async def read_pages(request: Request, conn: AsyncConnection, case_id: uuid.UUID
     return await log.read_page_ids(conn, case_id, await person_id(conn))
 
 
+_VISIBLE = (
+    " where f.case_id = %s and f.status <> 'rejected'"
+    " and (f.status in ('verified', 'edited') or f.page_id = any(%s::uuid[]))"
+)
+"""The entries a person may see (rule 3); its parameters: the case and the pages the person has read."""
 _BASE = (
     "select f.id as fact_id, f.page_id, p.bundle_page_no as page_no, f.kind, f.fields, f.value, f.event_date,"
     " case when o.unknown then null else coalesce(o.at, (f.available_at at time zone 'UTC')::date,"
@@ -95,17 +100,31 @@ _BASE = (
     " left join unnest(%s::uuid[], %s::date[], %s::text[]) n(fact_id, day, basis) on n.fact_id = f.id"
     " left join app.ocr_words w on w.page_id = f.page_id and w.word_id = f.word_ids[1]"
     " left join lateral (select ao.available_at::date as at, ao.unknown from app.availability_overrides ao"
-    "   where ao.fact_id = f.id order by ao.created_at desc, ao.id desc limit 1) o on true"
-    " where f.case_id = %s and f.status <> 'rejected'"
-    " and (f.status in ('verified', 'edited') or f.page_id = any(%s::uuid[]))"
+    "   where ao.case_id = f.case_id and ao.fact_id = f.id order by ao.created_at desc, ao.id desc limit 1) o on true"
+    f"{_VISIBLE}"
 )
-_LINKED = "exists (select 1 from app.fact_question_links l where l.fact_id = s.fact_id and l.status = 'confirmed'"
+_COUNTED = (
+    "select f.id as fact_id, f.kind, f.event_date, f.status from app.facts f join app.pages p on p.id = f.page_id"
+    f"{_VISIBLE}"
+)
+"""The same entries with only what the totals count, without working out each one's first word and arrival."""
+# A list of the case is read once and looked up for every entry. `is true` keeps the planner from turning the lookup
+# into a join: where it takes a new case for a small one (its statistics are from before), that join reads the list
+# again for each entry, and a long case then runs past the API's limit on one statement (ROUGH-019).
+_LINKED = (
+    "(s.fact_id in (select l.fact_id from app.fact_question_links l"
+    " where l.case_id = %s and l.status = 'confirmed')) is true"
+)
+_LINKED_TO = (
+    "(s.fact_id in (select l.fact_id from app.fact_question_links l"
+    " where l.case_id = %s and l.status = 'confirmed' and l.question_id = %s)) is true"
+)
 _FLAGGED = (
-    "exists (select 1 from app.findings x where x.case_id = %s and x.status = 'open'"
-    " and s.fact_id = any(x.evidence_fact_ids))"
+    "(s.fact_id in (select unnest(x.evidence_fact_ids) from app.findings x"
+    " where x.case_id = %s and x.status = 'open')) is true"
 )
-_NOT_LINKED = f"not {_LINKED}) and not (s.kind = any(%s::text[]) and coalesce(s.event_date = any(%s::date[]), false))"
-"""No confirmed link, and no question names the visit (the two parameters: visit kinds, named days; U-075)."""
+_NOT_LINKED = f"not ({_LINKED}) and not (s.kind = any(%s::text[]) and coalesce(s.event_date = any(%s::date[]), false))"
+"""No confirmed link, and no question names the visit (the parameters: the case, visit kinds, named days; U-075)."""
 _FAR = date.max
 """Stands in for "no day" when ordering: entries with no day come last."""
 
@@ -172,13 +191,13 @@ def _where(case_id: uuid.UUID, f: Filters, after: After | None) -> tuple[list[st
         args.append(f.as_seen_on)
     if f.only == "not_linked":
         where.append(_NOT_LINKED)
-        args += [list(f.named[0]), list(f.named[1])]
+        args += [case_id, list(f.named[0]), list(f.named[1])]
     elif f.only == "things_to_look":
         where.append(_FLAGGED)
         args.append(case_id)
     if f.question_id is not None:
-        where.append(f"{_LINKED} and l.question_id = %s)")
-        args.append(f.question_id)
+        where.append(_LINKED_TO)
+        args += [case_id, f.question_id]
     if after is not None:
         where.append(
             "(coalesce(s.event_date, s.available_at, %s::date), s.page_no, coalesce(s.event_date, %s::date), s.fact_id)"
@@ -254,12 +273,11 @@ async def totals(
         " min(s.event_date) filter (where s.event_date between %s and %s),"
         " max(s.event_date) filter (where s.event_date between %s and %s),"
         " count(*) filter (where s.event_date < %s or s.event_date > %s)"
-        f" from ({_BASE}) s"
+        f" from ({_COUNTED}) s"
     )
     earliest, latest = bounds or (date.min, date.max)
-    params: list[Any] = [case_id, list(named[0]), list(named[1])]
-    worked = await arrivals(request, conn, case_id)
-    cur = await conn.execute(sql, params + [earliest, latest] * 3 + [*worked, case_id, list(read)])
+    params: list[Any] = [case_id, case_id, list(named[0]), list(named[1])]
+    cur = await conn.execute(sql, params + [earliest, latest] * 3 + [case_id, list(read)])
     row = await cur.fetchone()
     assert row is not None
     return Totals(*row)
