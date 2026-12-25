@@ -607,11 +607,8 @@ async def verify_fact(
         # Rule 2: checking a suggestion as right is a claim that its cited words show the value (a row changed
         # outside the pipeline, or a page read again, may no longer); the expert can edit it to what the page says.
         await _shows(request, conn, case_id, before["page_id"], value, word_ids)
-    if (
-        body.action in ("edit", "not_right")
-        and before["status"] in _CHECKED
-        and await served.cited_in_served(conn, case_id, fact_id)
-    ):
+    if body.action in ("edit", "not_right") and await served.cited_in_served(conn, case_id, fact_id):
+        # Whatever its status: 0241 can put a cited fact back to "not checked yet" (rule 8).
         raise _served()
     new_reading: Correction | None = None
     if rechecking and body.action == "edit" and not body.word_ids:

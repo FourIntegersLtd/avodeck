@@ -16,6 +16,7 @@ from app.core.config import CostGuard
 from app.core.contracts import fact_dates, record_entries
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
 from app.core.contracts.pipeline import PROCESS_BUNDLE
+from app.core.contracts.served import cited_in_served_sql
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
 
@@ -294,7 +295,7 @@ async def settle_facts(
         )
     await conn.execute(
         "update app.facts set status = 'rejected', withdrawn_reason = 'reread'"
-        " where page_id = %s and status = 'suggested'",
+        " where page_id = %s and status = 'suggested' and not " + cited_in_served_sql(),
         (page_id,),
     )
     await conn.execute("update app.page_analysis set extracted_at = null where page_id = %s", (page_id,))
@@ -1967,7 +1968,7 @@ async def reset_for_reprocess(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     if stale:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'replaced'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (stale,),
         )
         await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (stale,))
@@ -1983,7 +1984,7 @@ async def reset_unread(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
     if ids:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'replaced'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (ids,),
         )
         await conn.execute(
@@ -2367,7 +2368,7 @@ async def link_splits(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     if originals:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'split'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (originals,),
         )
     return len(originals)
