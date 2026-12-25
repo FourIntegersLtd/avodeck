@@ -22,6 +22,7 @@ from app.core.contracts import focus as focus_contract
 from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
+from app.features.pipeline.paths import page_image_path
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.focus import (
@@ -1190,3 +1191,30 @@ async def test_a_signed_or_served_report_is_not_touched_by_a_later_change_of_the
     client = await client_for(world.expert)
     assert SCOPE in [s["key"] for s in (await client.get(world.url("report"))).json()["sections"]]
     assert await appendix(client_for, world) == sealed
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_a_page_opened_before_focused_review_was_switched_on_is_never_said_to_be_not_opened(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    storage: CaseFileStorage,
+    world: World,
+    reads: Reads,
+) -> None:
+    """BLOCKS-005: the page is opened through the reader's own route while the case's switch is off."""
+    await ready(seed, admin, aconn, world, reads)
+    seed.page(world.case, world.document, 4)  # never opened
+    set_choice(admin, world.case, world.expert, False)
+    path = page_image_path(world.case, world.pages[2])
+    admin.execute("update app.pages set image_path = %s where id = %s", (path, world.pages[2]))
+    await storage.put(path, await CRYPTO.encrypt(aconn, world.case, b"a picture", purpose=path))
+    assert (await (await client_for(world.expert)).get(world.url("pages/3/image"))).status_code == 200
+
+    confirm_focus(admin, world.case, world.expert)  # switches the case on
+    await build_now(client_for, worker_db, world)
+    text = await appendix(client_for, world)
+    assert "I opened 1 page but did not read it" in text[0]
+    assert text[-2:] == ["Pages opened but not read: 3", "Pages not opened: 4"]
