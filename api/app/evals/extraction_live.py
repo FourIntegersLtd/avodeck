@@ -384,16 +384,21 @@ def likeness(
     words: Mapping[str, str],
     struck: set[str],
     stored: collections.Counter[tuple[str, str]],
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """How like what was stored for its page an answer is: the facts it would have kept that were stored with the
-    same kind and value, then with the same kind (a name put back after the read changes a value)."""
-    kept = extract.sort_facts(answer, words, struck).kept
-    whole = collections.Counter((str(f.get("kind")), str(f.get("value"))) for f in kept)
-    kinds = collections.Counter(str(f.get("kind")) for f in kept)
+    same kind and value, then with the same kind, then the fewer facts refused (a group asked again after a
+    refusal keeps the later answer, which is the one with less refused).
+
+    This stands in for the job's own choice; it does not replay it. Two answers that keep the same facts and
+    refuse as many (the same facts cited by other words, or a second ask kept for its wider entries) are as like
+    as each other, and the earlier one is scored."""
+    sorted_ = extract.sort_facts(answer, words, struck)
+    whole = collections.Counter((str(f.get("kind")), str(f.get("value"))) for f in sorted_.kept)
+    kinds = collections.Counter(str(f.get("kind")) for f in sorted_.kept)
     stored_kinds: collections.Counter[str] = collections.Counter()
     for (kind, _), count in stored.items():
         stored_kinds[kind] += count
-    return sum((whole & stored).values()), sum((kinds & stored_kinds).values())
+    return sum((whole & stored).values()), sum((kinds & stored_kinds).values()), -sorted_.refused
 
 
 def standing(
@@ -433,7 +438,7 @@ def _report(client: CappedClient, lines: _Lines, read: _Read, run_pages: Sequenc
     for fact in read.facts:
         kept_for[fact["page"]][(str(fact["kind"]), str(fact["value"]))] += 1
 
-    def like(page: int, answer: Mapping[str, Any]) -> tuple[int, int]:
+    def like(page: int, answer: Mapping[str, Any]) -> tuple[int, int, int]:
         return likeness(answer, dict(read.words.get(page, [])), read.struck.get(page, set()), kept_for[page])
 
     for page, answer in standing(client.calls, run_pages, like).items():
@@ -586,8 +591,8 @@ def _check_out(out: Path) -> None:
 
 
 def keep(out: Path, run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """Write the run's result to `out`. A run that fails leaves a result marked partial there, over any older
-    one at the same path, naming the kind of failure and none of its words (they can carry page text)."""
+    """Write the run's result to `out`. A run that fails leaves a result marked partial there, naming the
+    kind of failure and none of its words (they can carry page text)."""
     try:
         result = run()
     except BaseException as problem:
