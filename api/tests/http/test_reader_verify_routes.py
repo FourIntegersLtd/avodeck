@@ -1179,3 +1179,14 @@ async def test_checking_a_set_takes_every_fact_before_it_writes_the_audit_trail(
     done = await asyncio.wait_for(pressing, 10)
     assert waited and free == (True,)
     assert done.status_code == 200, done.text
+
+
+async def test_another_record_of_the_day_says_when_its_date_needs_checking(
+    admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    client = world["client"]
+    await read(client, world)
+    admin.execute("update app.facts set date_basis = 'please_check' where kind = 'examination'")
+    listed = await facts(client, world)
+    related = next(f for f in listed if f["kind"] == "prescription")["related"]
+    assert {r["kind"]: r["date_to_check"] for r in related} == {"examination": True, "safety_netting": False}

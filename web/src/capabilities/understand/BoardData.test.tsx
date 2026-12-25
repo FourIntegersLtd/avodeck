@@ -139,7 +139,7 @@ describe("S12 card titles, author line and the page", () => {
 });
 
 describe("S13 titles, icons and decided findings", () => {
-  const second = finding({ id: "c2222222-2222-4222-8222-222222222222", check_key: "referral_acknowledged", title: "Zz referral title", icon: "mail", decision: "not_relevant", reason: "Seen elsewhere", evidence: [{ fact_id: FACT_3, kind: "referral", page_no: 1071, event_date: "2024-06-03", summary: "Referral" }], evidence_pages: [1071] });
+  const second = finding({ id: "c2222222-2222-4222-8222-222222222222", check_key: "referral_acknowledged", title: "Zz referral title", icon: "mail", decision: "not_relevant", reason: "Seen elsewhere", evidence: [{ fact_id: FACT_3, kind: "referral", page_no: 1071, event_date: "2024-06-03", date_to_check: false, summary: "Referral" }], evidence_pages: [1071] });
   const first = finding({ title: "Zz result title", icon: "flask" });
   function serve(start = [first, second]) {
     const list = [...start];

@@ -3309,7 +3309,8 @@ export interface paths {
         put?: never;
         /**
          * Repair Fact Dates Route
-         * @description Fills missing fact dates from printed words on each page, without guessing from free text.
+         * @description Reads dates again from the printed words on each page, without guessing from free text: fills missing dates,
+         *     and marks to check (or takes back, when the page does not print it) the date of a suggestion nobody has checked.
          */
         post: operations["repair_fact_dates_route_v1_cases__case_id__repair_fact_dates_post"];
         delete?: never;
@@ -8146,6 +8147,11 @@ export interface components {
             available_at: string | null;
             /** Checked */
             checked: boolean;
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -8261,6 +8267,11 @@ export interface components {
         };
         /** Evidence */
         Evidence: {
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -8397,6 +8408,11 @@ export interface components {
              * @default false
              */
             cites_correction: boolean;
+            /**
+             * Date Basis
+             * @description How the date was read; 'please_check': unclear, or not printed where the fact is.
+             */
+            date_basis?: string | null;
             /** Event Date */
             event_date: string | null;
             /** Fields */
@@ -8417,7 +8433,7 @@ export interface components {
             kind: string;
             /**
              * Needs Recheck
-             * @description Flagged 'Please check': its page was read again and its words were not found.
+             * @description Flagged 'Please check': its page was read again and its words were not found; or, on a suggestion, what it joins may not be printed together, or it has a name and no value.
              * @default false
              */
             needs_recheck: boolean;
@@ -8435,7 +8451,7 @@ export interface components {
             unsure_word_ids?: string[];
             /**
              * Unsure Words
-             * @description The computer was not sure of a cited word.
+             * @description The computer was not sure of a cited word, or a figure or date in it is handwritten.
              * @default false
              */
             unsure_words: boolean;
@@ -9755,6 +9771,11 @@ export interface components {
         LaterNote: {
             /** Available At */
             available_at: string | null;
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -9844,6 +9865,11 @@ export interface components {
         };
         /** LinkOut */
         LinkOut: {
+            /**
+             * Date To Check
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -11261,6 +11287,12 @@ export interface components {
         OutlineYear: {
             /** Count */
             count: number;
+            /**
+             * Date To Check
+             * @description Every entry of the year has a date to check.
+             * @default false
+             */
+            date_to_check: boolean;
             /** Offset */
             offset: number;
             /** Year */
@@ -11278,11 +11310,15 @@ export interface components {
          * @description The ribbon: the whole record, counted per lane per month (`months` are "YYYY-MM").
          */
         Overview: {
+            /** First To Check */
+            first_to_check?: boolean | null;
             /**
              * Lanes
              * @default []
              */
             lanes: components["schemas"]["OverviewLane"][];
+            /** Last To Check */
+            last_to_check?: boolean | null;
             /**
              * Months
              * @default []
@@ -11795,6 +11831,8 @@ export interface components {
             core: boolean;
             /** Core Reason */
             core_reason: ("period" | "undated" | "kind" | "source") | null;
+            /** Date Basis */
+            date_basis?: string | null;
             /** Event Date */
             event_date: string | null;
             /** First Page */
@@ -12561,6 +12599,12 @@ export interface components {
          * @description Another record found on the same page for the same day (a visit and its prescription).
          */
         RelatedFact: {
+            /**
+             * Date To Check
+             * @description A suggestion whose date needs checking on the page.
+             * @default false
+             */
+            date_to_check: boolean;
             /** Event Date */
             event_date: string | null;
             /**
@@ -13787,6 +13831,8 @@ export interface components {
         SpotEntry: {
             /** Answer */
             answer: ("relevant" | "not_relevant") | null;
+            /** Date Basis */
+            date_basis?: string | null;
             /** Event Date */
             event_date: string | null;
             /** First Page */

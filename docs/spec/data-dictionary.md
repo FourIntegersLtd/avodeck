@@ -538,7 +538,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | value | The key value (e.g. "9 ug/L") |
 | word_ids[] | The exact words on the page it came from, the proof |
 | bbox | The box drawn around it on the page |
-| event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear and none was set (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
+| event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear or not printed where the fact is, and none was set; or a date is set that may belong to another entry, or cannot be right, for the expert to check (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
 | date_word_ids | The words on the page that print the date: in the words the fact cites, or above them. Empty when the date was stored before this was kept (0165), was typed by the expert, or the page was read again |
 | available_at / availability_basis | When the clinician could first have seen it, and how we know. Set through `app.set_fact_availability()`, which keeps the fact version |
 | status | Suggested, checked by the expert, not right, or changed |
@@ -599,7 +599,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | Field | In plain words |
 |---|---|
 | fact_id / person_id | Which fact, flagged by whom; no person for `recheck` flags, which the reading job writes (0205) |
-| flagged_for | Why it was flagged: `points` (to consider under points against), or `recheck` ("Please check": its page was read again and its words were not found; the flag goes when the expert checks the fact again) (0205) |
+| flagged_for | Why it was flagged: `points` (to consider under points against), or `recheck` ("Please check": its page was read again and its words were not found; the flag goes when the expert checks the fact again; also set on a new result whose name, figure and unit are not printed on one row, or that has a name and no value) (0205) |
 | at | When it was flagged |
 
 ### word_corrections

@@ -432,3 +432,26 @@ describe("Showing more entries", () => {
     expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
   });
 });
+
+test("an entry whose date needs checking says so in its group", async () => {
+  mockPiles(launchPack, { entries: { match: [entry(1, { date_basis: "please_check" }), entry(2)] } });
+  renderAt(PATH);
+  const one = await screen.findByLabelText("Entry on page 11");
+  expect(within(one).getByText("Please check this date on the page")).toBeVisible();
+  expect(screen.getAllByText("Please check this date on the page")).toHaveLength(1);
+});
+
+test("an entry whose date needs checking says so in the spot check", async () => {
+  const drawn = { ...spotEntry(7), event_date: "2020-05-06", date_basis: "please_check" };
+  mockPiles(launchPack, { spot: { drawn: true, answered: false, focus_version: 1, entries: [drawn, spotEntry(8)], sample_size: 100, intended_size: 2, drawn_size: 2, answered_count: 0, waiting_words: [], next_cursor: null } });
+  renderAt(`${PATH}?group=none`);
+  const one = await screen.findByLabelText("Entry on page 47");
+  expect(within(one).getByText("Please check this date on the page")).toBeVisible();
+});
+
+test("an entry with no date says nothing about checking one", async () => {
+  mockPiles(launchPack, { entries: { match: [entry(1, { event_date: null, date_basis: "please_check" })] } });
+  renderAt(PATH);
+  await screen.findByLabelText("Entry on page 11");
+  expect(screen.queryByText("Please check this date on the page")).toBeNull();
+});

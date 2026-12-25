@@ -880,7 +880,8 @@ async def repair_fact_dates_route(
     access: Annotated[CaseAccess, Depends(require_case_access("case.upload"))],
     conn: DbConn,
 ) -> JobQueued:
-    """Fills missing fact dates from printed words on each page, without guessing from free text."""
+    """Reads dates again from the printed words on each page, without guessing from free text: fills missing dates,
+    and marks to check (or takes back, when the page does not print it) the date of a suggestion nobody has checked."""
     job_id = await wiring.registry().enqueue(conn, case_id, REPAIR_FACT_DATES)
     await audit.record(conn, action="bundle.repair_fact_dates_requested", target=f"case:{case_id}", case_id=case_id)
     return JobQueued(job_id=job_id)

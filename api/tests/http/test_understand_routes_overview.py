@@ -149,3 +149,19 @@ async def test_someone_outside_the_case_gets_404(client_for: ClientFor, seed: Se
     case = Case(seed)
     resp = await (await client_for(case.stranger)).get(f"/v1/cases/{case.id}/timeline/overview")
     assert resp.status_code == 404
+
+
+async def test_the_record_s_range_says_when_an_end_rests_on_dates_to_check(client_for: ClientFor, seed: Seed) -> None:
+    case = Case(seed)
+    kind = _plain_lanes(case.pack)[0]["kinds"][0]
+    old = case.fact(kind, date(1945, 6, 3), status="suggested")
+    case.fact(kind, date(2024, 2, 10))
+    case.admin.execute("update app.facts set date_basis = 'please_check' where id = %s", (old,))
+    case.admin.execute(  # a suggestion is only shown once its page is read (rule 3)
+        "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
+        (case.id, case.page(1), case.expert),
+    )
+    body = await _overview(client_for, case)
+    assert (body["range"]["first"], body["first_to_check"], body["last_to_check"]) == ("1945-06-03", True, False)
+    case.admin.execute("update app.facts set status = 'verified' where id = %s", (old,))
+    assert (await _overview(client_for, case))["first_to_check"] is False

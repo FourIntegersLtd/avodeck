@@ -91,3 +91,7 @@ Fact verification (B), the custom check builder T-13b (later), sorting points fo
 
 ## Definition of done
 Root checklist, plus: on staging the synthetic case shows the two planted findings (and not the out-of-hours one), the page 118 "as seen" view is correct, and the expert can decide each finding.
+
+## Dates to check
+
+The timeline, consultation view, links and things to look at say "Please check this date on the page" beside a suggestion whose date is `please_check` (`date_to_check` in their responses). Once the expert has checked the entry the note goes.

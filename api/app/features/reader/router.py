@@ -536,7 +536,11 @@ async def check_set(
         found.append(before)
     kinds = await _results_kinds(request, conn, case_id)
     one_set = {(f["kind"], f["event_date"]) for f in found}
-    if len(one_set) != 1 or found[0]["kind"] not in kinds or any(f["status"] != "suggested" for f in found):
+    if (
+        len(one_set) != 1
+        or found[0]["kind"] not in kinds
+        or any(f["status"] != "suggested" or f["needs_recheck"] or f["date_basis"] == "please_check" for f in found)
+    ):
         raise ApiError("conflict", "These cannot be checked together.", 409)
     out = []
     for before in found:
@@ -789,6 +793,8 @@ async def undo_check(
     )
     out = _changed(response, after)
     assert after is not None
+    if status == "suggested":  # an undone check or "not right" brings the reading job's mark back (F149)
+        recheck = await repo.doubted_when_read(conn, fact_id)
     await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=recheck)
     await repo.log_check(conn, case_id, scope.person_id, "undo", before, after)
     action = "fact.rejection_undone" if rejection else "fact.check_undone"

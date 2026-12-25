@@ -5953,6 +5953,11 @@
             "title": "Checked",
             "type": "boolean"
           },
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -6311,6 +6316,11 @@
       },
       "Evidence": {
         "properties": {
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -6629,6 +6639,18 @@
             "title": "Cites Correction",
             "type": "boolean"
           },
+          "date_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the date was read; 'please_check': unclear, or not printed where the fact is.",
+            "title": "Date Basis"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -6662,7 +6684,7 @@
           },
           "needs_recheck": {
             "default": false,
-            "description": "Flagged 'Please check': its page was read again and its words were not found.",
+            "description": "Flagged 'Please check': its page was read again and its words were not found; or, on a suggestion, what it joins may not be printed together, or it has a name and no value.",
             "title": "Needs Recheck",
             "type": "boolean"
           },
@@ -6688,7 +6710,7 @@
           },
           "unsure_words": {
             "default": false,
-            "description": "The computer was not sure of a cited word.",
+            "description": "The computer was not sure of a cited word, or a figure or date in it is handwritten.",
             "title": "Unsure Words",
             "type": "boolean"
           },
@@ -10117,6 +10139,11 @@
             ],
             "title": "Available At"
           },
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -10315,6 +10342,11 @@
       },
       "LinkOut": {
         "properties": {
+          "date_to_check": {
+            "default": false,
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -13977,6 +14009,12 @@
             "title": "Count",
             "type": "integer"
           },
+          "date_to_check": {
+            "default": false,
+            "description": "Every entry of the year has a date to check.",
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -14022,6 +14060,17 @@
       "Overview": {
         "description": "The ribbon: the whole record, counted per lane per month (`months` are \"YYYY-MM\").",
         "properties": {
+          "first_to_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First To Check"
+          },
           "lanes": {
             "default": [],
             "items": {
@@ -14029,6 +14078,17 @@
             },
             "title": "Lanes",
             "type": "array"
+          },
+          "last_to_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last To Check"
           },
           "months": {
             "default": [],
@@ -15490,6 +15550,17 @@
               }
             ],
             "title": "Core Reason"
+          },
+          "date_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Basis"
           },
           "event_date": {
             "anyOf": [
@@ -17700,6 +17771,12 @@
       "RelatedFact": {
         "description": "Another record found on the same page for the same day (a visit and its prescription).",
         "properties": {
+          "date_to_check": {
+            "default": false,
+            "description": "A suggestion whose date needs checking on the page.",
+            "title": "Date To Check",
+            "type": "boolean"
+          },
           "event_date": {
             "anyOf": [
               {
@@ -20912,6 +20989,17 @@
               }
             ],
             "title": "Answer"
+          },
+          "date_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Basis"
           },
           "event_date": {
             "anyOf": [
@@ -39534,7 +39622,7 @@
     },
     "/v1/cases/{case_id}/repair-fact-dates": {
       "post": {
-        "description": "Fills missing fact dates from printed words on each page, without guessing from free text.",
+        "description": "Reads dates again from the printed words on each page, without guessing from free text: fills missing dates,\nand marks to check (or takes back, when the page does not print it) the date of a suggestion nobody has checked.",
         "operationId": "repair_fact_dates_route_v1_cases__case_id__repair_fact_dates_post",
         "parameters": [
           {

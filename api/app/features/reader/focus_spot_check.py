@@ -18,6 +18,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.contracts.focus import SPOT_CHECK_OLD_SAMPLE_SIZE, SPOT_CHECK_SAMPLE_SIZE
+from app.features.reader import repo
 
 SAMPLE_SIZE = SPOT_CHECK_SAMPLE_SIZE
 MAX_WORDS = 100  # as the table's check (0239)
@@ -146,7 +147,7 @@ async def entries(
     """The drawn entries in page order, each with whether `person_id` has read its page in this case (another case
     may stand on the same bundle, ADR 0034)."""
     cur = await conn.execute(
-        "select e.id, e.kind, e.event_date, p.bundle_page_no,"
+        "select e.id, e.kind, e.event_date, p.bundle_page_no, e.date_basis,"
         " exists (select 1 from app.page_reads r where r.case_id = %s and r.page_id = p.id and r.person_id = %s)"
         " from app.record_entries e join app.pages p on p.id = e.page_id"
         " where e.bundle_id = (select bundle_id from app.cases where id = %s)"
@@ -155,9 +156,19 @@ async def entries(
         (case_id, person_id, case_id, entry_ids),
     )
     out: list[dict[str, Any]] = []
-    for entry_id, kind, event_date, page_no, read in await cur.fetchall():
-        out.append({"id": entry_id, "kind": kind, "event_date": event_date, "page": page_no, "read": bool(read)})
-    return out
+    for entry_id, kind, event_date, page_no, date_basis, read in await cur.fetchall():
+        out.append(
+            {
+                "id": entry_id,
+                "kind": kind,
+                "event_date": event_date,
+                "date_basis": date_basis,
+                "page": page_no,
+                "read": bool(read),
+            }
+        )
+    settled = await repo.checked_date_entries(conn, case_id, [e["id"] for e in out])
+    return [{**e, "date_basis": None} if e["id"] in settled else e for e in out]
 
 
 async def record_answer(conn: AsyncConnection, draw_id: uuid.UUID, entry_id: uuid.UUID, answer: str) -> None:

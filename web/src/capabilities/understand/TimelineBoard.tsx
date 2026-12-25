@@ -12,7 +12,7 @@ import { SeriesBars, seriesFacts, seriesRows } from "./SeriesBars";
 import { useCardMotion } from "./useCardMotion";
 import { TimelineFooter } from "./TimelineFooter";
 import { DateMarkIcon, LaneIcon } from "./laneIcons";
-import { axisIso, kindWord, longDate, NotCheckedTag, useKindWord, useNotChecked } from "./shared";
+import { axisIso, DateToCheck, kindWord, longDate, NotCheckedTag, useKindWord, useNotChecked } from "./shared";
 import { axisMarks, dayMs, foldChips, groupByDay, layoutLane, levelFor, type Level, type StoryGroup } from "./storyLayout";
 import { w, type WordKey } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
@@ -29,11 +29,25 @@ const shortDay = (iso: string) => formatDay(iso, undefined, "short");
 
 /** "Result · 19 February 2024": what an entry is called everywhere on this screen. */
 export const entryLabel = (e: Event, word: (kind: string) => string = kindWord) => w("timeline.card_label", { kind: word(e.kind), date: longDate(axisIso(e)) });
-const DATE_MARKS: Record<string, WordKey> = { printed_century: "timeline.date_assumed_century", line_above: "timeline.date_from_line_above" };
-export const dateMark = (events: Event[]) => events.map((e) => (e.date_basis ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
+const DATE_MARKS: Record<string, WordKey> = { printed_century: "timeline.date_assumed_century", line_above: "timeline.date_from_line_above", please_check: "timeline.date_unclear" };
+/** The mark a sighted reader sees where the full note has no room: an icon and words, never colour alone. */
+export function SeenDateMark() {
+  return (
+    <span className="av-story-card__check" aria-hidden="true">
+      <DateMarkIcon />
+      <span>{w("timeline.check_the_date")}</span>
+    </span>
+  );
+}
+
+/** No date note of any kind stays once the expert has checked the entry. */
+export const dateToCheck = (e: Event) => e.status === "suggested" && e.date_basis === "please_check";
+export const dateMark = (events: Event[]) =>
+  events.map((e) => (e.status === "suggested" && e.date_basis ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
 
 export const entryName = (e: Event, word: (kind: string) => string = kindWord) => {
-  return e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word);
+  const name = e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word);
+  return dateToCheck(e) ? `${name}. ${w("common.date_please_check")}` : name;
 };
 
 /** Splits lane entries without a date for the axis out to the "not on a line yet" list. */
@@ -192,7 +206,8 @@ function LaneRow({
             ))}
             {layout.chips.map((chip) => {
               const events = chip.groups.flatMap((g) => g.events);
-              const near = longDate(chip.groups[0]!.date);
+              const day = longDate(chip.groups[0]!.date);
+              const near = events.some(dateToCheck) ? `${day}. ${w("common.date_please_check")}` : day;
               return (
                 <button
                   key={chip.groups[0]!.key}
@@ -204,6 +219,7 @@ function LaneRow({
                 >
                   <span className="av-visually-hidden">{w("timeline.more", { count: chip.count, date: near })}</span>
                   <span aria-hidden="true">{w("timeline.more_short", { count: chip.count })}</span>
+                  {events.some(dateToCheck) && <SeenDateMark />}
                 </button>
               );
             })}
@@ -329,6 +345,7 @@ export function TimelineBoard({
                   <button type="button" className="av-story-unplaced__open" data-facts={e.fact_id} aria-label={entryName(e, word)} onClick={() => onOpen([e], e.fact_id)}>
                     {e.summary || entryLabel(e, word)}
                   </button>
+                  {dateToCheck(e) && <DateToCheck />}
                   <PageRef page={e.page_no} />
                 </li>
               ))}
