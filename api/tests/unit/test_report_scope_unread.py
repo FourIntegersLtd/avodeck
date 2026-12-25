@@ -6,26 +6,26 @@ import pytest
 
 from app.features.report.scope_unread import SoftwareUnread, unread_lines
 
-ABOUT = "These figures are about the software's reading, not mine."
+ABOUT = "These figures are about Avodeck's reading, not mine."
 
 
 @pytest.mark.parametrize(
     ("failed", "empty", "said"),
     [
-        (1, 0, "The software listed no facts from 1 page because it could not read it properly."),
-        (2, 0, "The software listed no facts from 2 pages because it could not read them properly."),
-        (0, 1, "The software listed no facts from 1 page because it found nothing to list on it."),
-        (0, 2, "The software listed no facts from 2 pages because it found nothing to list on them."),
+        (1, 0, "Avodeck listed no facts from 1 page because it could not read it properly."),
+        (2, 0, "Avodeck listed no facts from 2 pages because it could not read them properly."),
+        (0, 1, "Avodeck listed no facts from 1 page because it found nothing to list on it."),
+        (0, 2, "Avodeck listed no facts from 2 pages because it found nothing to list on them."),
         (
             156,
             18,
-            "The software listed no facts from 174 pages: it could not read 156 pages properly, and it found nothing"
+            "Avodeck listed no facts from 174 pages: it could not read 156 pages properly, and it found nothing"
             " to list on 18 pages.",
         ),
         (
             1,
             1,
-            "The software listed no facts from 2 pages: it could not read 1 page properly, and it found nothing to"
+            "Avodeck listed no facts from 2 pages: it could not read 1 page properly, and it found nothing to"
             " list on 1 page.",
         ),
     ],
@@ -39,7 +39,7 @@ def test_the_pages_with_no_facts(failed: int, empty: int, said: str) -> None:
 @pytest.mark.parametrize(("entries", "counted"), [(1, "1 entry"), (201, "201 entries")])
 def test_the_entries_carry_the_name_of_their_group(entries: int, counted: str) -> None:
     lines = unread_lines(SoftwareUnread(0, 0, entries), "en")
-    assert f'the software put {counted} in the group "Could not be read reliably"' in lines[0]
+    assert f'Avodeck\'s group "Could not be read reliably" holds {counted}:' in lines[0]
     assert lines[1].startswith(ABOUT) and len(lines) == 2
 
 

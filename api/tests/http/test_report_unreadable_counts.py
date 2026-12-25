@@ -5,6 +5,7 @@ not be read reliably" (the reading order). Each is compared here with what the o
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -21,9 +22,9 @@ from app.core.storage import CaseFileStorage
 from app.features.pipeline.focus import Entry, Rules, score_entry
 from app.features.report.jobs import build_report
 from app.features.report.services import ReportServices, configure
-from tests.fixtures.report.focus import confirm_focus
+from tests.fixtures.report.focus import confirm_focus, draw_sample
 from tests.fixtures.report.world import CLEAN, CRYPTO, Reads, World, app_for, build, make_ready
-from tests.http.test_report_focus_scope import Answering
+from tests.http.test_report_focus_scope import Answering, build_now, check_now, failed
 from tests.repository.test_pipeline_record_entries import add_entry
 from tests.support.ai import cell
 from tests.support.db import ClientFor
@@ -186,12 +187,21 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
     b.copy(suggested, "suggested")  # only suggested as a copy: still counted
     replaced = b.page("not_in_words")
     b.fact(replaced, "rejected", "replaced")  # a second reading listed nothing in its place
+    b.fact(b.page("ocr_failed"), "rejected", "reread")  # turned, and nothing could be read the second time
     # pages with nothing to list
     for empty_reason in (None, "no_facts", "few_words"):
         b.page(empty_reason)
-    # counted nowhere: a page with a fact, one whose fact the expert rejected, one not processed yet, those set aside
+    twice = b.page()
+    b.fact(twice, "rejected", "duplicate")
+    b.fact(twice, "rejected", "reread")  # the copy that stayed went too
+    # counted nowhere: a page with a fact, one whose fact the expert rejected, one split in two, one whose fact was
+    # listed twice, one not processed yet, and those set aside
     b.fact(b.page("not_in_words"))
     b.fact(b.page("ocr_failed"), "rejected")
+    b.fact(b.page(), "rejected", "split")
+    once = b.page()
+    b.fact(once, "rejected", "duplicate")
+    b.fact(once)
     b.page(analysed=False, unreadable=True, image_path="x")
     aside = [
         b.page("ocr_failed", unreadable=True, quarantined=True),
@@ -212,20 +222,20 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
     assert [b.entry(version, p) for p in aside] == ["unreadable"] * 3
     add_entry(admin, world.case, written, 9)  # never sorted: in no group, and the report says so apart
 
-    assert await screens(client_for, world) == (9, 3, 4)
+    assert await screens(client_for, world) == (10, 4, 4)
     said = await built(client_for, worker_db, world)
 
     pages = (
-        "The software listed no facts from 12 pages: it could not read 9 pages properly, and it found nothing to list"
-        " on 3 pages."
+        "Avodeck listed no facts from 14 pages: it could not read 10 pages properly, and it found nothing to list on"
+        " 4 pages."
     )
     entries = (
-        'When the records were sorted, the software put 4 entries in the group "Could not be read reliably", because'
-        " the page is handwritten or was hard for the software to read. The searches may have missed words there."
+        'Avodeck\'s group "Could not be read reliably" holds 4 entries: the page is handwritten or was hard for Avodeck'
+        " to read. The searches may have missed words there."
     )
     about = (
-        "These figures are about the software's reading, not mine. Pages and entries are counted separately, and one"
-        " page can hold several entries."
+        "These figures are about Avodeck's reading, not mine. They leave out pages set aside and the entries on them."
+        " Pages and entries are counted separately, and one page can hold several entries."
     )
     at = said.index(pages)
     assert said[at : at + 3] == [pages, entries, about]
@@ -241,5 +251,66 @@ async def test_before_the_records_are_sorted_nothing_is_said_of_the_entries(
 
     said = await built(client_for, worker_db, world)
     assert await screens(client_for, world) == (1, 0, 0)
-    assert "The software listed no facts from 1 page because it could not read it properly." in said
+    assert "Avodeck listed no facts from 1 page because it could not read it properly." in said
     assert "Could not be read reliably" not in " ".join(said)
+
+
+async def test_every_kind_of_page_is_counted_as_the_bundle_screen_counts_it(
+    client_for: ClientFor, worker_db: Database, seed: Seed, admin: psycopg.Connection, world: World
+) -> None:
+    """Page by page, for each state of a page with each state of its facts. The reasons a fact is withdrawn come from
+    the database's own list, so a new one is tried here too: a rule that changes on one side only fails this test."""
+    from app.features.report.scope_unread import pages_with_no_facts
+
+    row = admin.execute(
+        "select pg_get_constraintdef(oid) from pg_constraint where conname = 'facts_withdrawn_reason_check'"
+    ).fetchone()
+    assert row is not None
+    withdrawn = re.findall(r"'([a-z_]+)'::text", row[0])
+    assert {"replaced", "reread", "split", "duplicate"} <= set(withdrawn)
+    facts: list[tuple[str, str | None] | None] = [None, ("suggested", None), ("verified", None), ("rejected", None)]
+    facts += [("rejected", reason) for reason in withdrawn]
+    pages: list[dict[str, Any]] = [
+        {"reason": reason}
+        for reason in (
+            *(None, "ocr_failed", "altered", "invalid_output", "not_in_words", "no_facts", "low_coverage"),
+            *("few_words", "no_words", "another_reason"),
+        )
+    ]
+    pages += [{"failed": True}, {"unreadable": True}, {"unreadable": True, "image_path": "x"}]
+    pages += [{"analysed": False, **p} for p in ({}, {"unreadable": True}, {"unreadable": True, "image_path": "x"})]
+    pages += [{"quarantined": True}, {"superseded_by_page_id": world.pages[0]}]
+    b = Bundle(seed, admin, world)
+    for state in pages:
+        for fact in facts:
+            page = b.page(**state)
+            if fact is not None:
+                b.fact(page, *fact)
+    for status in ("suggested", "confirmed", "kept"):
+        b.copy(b.page(), status)
+
+    shown = (await (await client_for(world.expert)).get(world.url("bundle/summary"))).json()["no_facts"]
+    async with worker_db.job(world.case) as conn:
+        mine = await pages_with_no_facts(conn, world.case)
+    assert shown["failed_pages"] and shown["empty_pages"]
+    assert mine == (shown["failed_pages"], shown["empty_pages"])
+
+
+async def test_a_page_the_software_reads_again_after_the_build_asks_for_a_new_build(
+    client_for: ClientFor, worker_db: Database, seed: Seed, admin: psycopg.Connection, world: World
+) -> None:
+    """F135: the page's fact was taken back by the new reading, so the figure the report states is no longer true."""
+    b = Bundle(seed, admin, world)
+    page = b.page()
+    b.fact(page)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, [])
+    await build_now(client_for, worker_db, world)
+    assert "review_scope_stated" not in failed(await check_now(client_for, worker_db, world))
+
+    admin.execute(
+        "update app.facts set status = 'rejected', withdrawn_reason = 'reread' where page_id = %s",
+        (page,),
+    )
+    problems = failed(await check_now(client_for, worker_db, world))
+    assert problems["review_scope_stated"]["fix"] == {"screen": "S16", "item": "build"}
