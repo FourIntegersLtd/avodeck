@@ -440,7 +440,9 @@ def check_result(
     notes |= {*its_range, *two_ends, *date_words}
 
     def is_figure(w: str) -> bool:
-        return w not in notes and w not in on_value and bool(_OTHER_FIGURE.match(words[w]))
+        if w in notes or w in on_value or _UNIT_SHAPE.match(words[w]):  # "10^9/L"
+            return False
+        return bool(_OTHER_FIGURE.match(words[w]))
 
     def is_word(line: list[str], n: int) -> bool:
         """Whether the word may be part of a name. One shaped like a unit is a unit only right after a figure, and
@@ -498,29 +500,52 @@ def check_result(
         """`held` without the ranges, flags and units at its end that may be those of the next result on the row.
 
         Where the row has them before its first name, those before the next name are the next result's. Where it has
-        them after its last figure, or one is closed off by a comma or a bracket, or stands beside its figure with a
-        gap after it, they are this result's. Otherwise it cannot be told. A unit right after a figure is the
-        figure's, unless units come first."""
-        first = min([*others, at])
-        first_name = max((n for n in range(first) if is_word(row, n) or row[n] in own_name), default=0)
-        first_kinds = {kind_of(w) for w in row[:first_name]}
-        last_kinds = {kind_of(w) for w in row[max([*others, last]) + 1 :]}
-        while len(held) > 1 and held[-1] not in on_value:
-            tail = held[-1]
-            flagged = next((run for run in _run_of(held, words, given["flag"]) if run[-1] == tail), None)
-            kind = "flag" if flagged else kind_of(tail)
+        them after its last figure, or one is closed off by a comma, or stands beside its figure with a gap after it,
+        they are this result's. Otherwise it cannot be told. A unit right after a figure is the figure's, unless units
+        come first, or a cell that nothing is known of."""
+        first_kinds, last_kinds, unknown_first = columns
+        ending = {run[-1]: run for what in (unit, given["range"], given["flag"]) for run in _run_of(held, words, what)}
+        end, dropped = len(held), set()
+        while end > 1 and held[end - 1] not in on_value:
+            tail = held[end - 1]
+            run = ending.get(tail, [tail])
+            what = provenance.atoms(" ".join(words[w] for w in run))
+            kind = "flag" if given["flag"] and what == provenance.atoms(given["flag"]) else kind_of(tail)
+            kind = "unit" if unit and what == provenance.atoms(unit) else kind
             if kind is None:
                 break
-            if kind not in first_kinds and (
-                kind == "unit"
+            end -= len(run)
+            beside_it = held[end - 1] if end else tail
+            its_unit = kind == "unit" and beside_it in on_value and not unknown_first
+            follows = row[order[tail] + 1]
+            if kind in first_kinds or not (
+                its_unit
                 or kind in last_kinds
-                or words[tail][-1:] in _CLOSED
-                or (layout.touching(held[-2], tail) and not layout.touching(tail, row[order[tail] + 1]))
+                or words[tail][-1:] in ",;"
+                or (layout.touching(beside_it, run[0]) and not layout.touching(tail, follows))
             ):
-                break
-            held = held[: -len(flagged or [tail])]
-        return held
+                dropped |= set(run)
+        return [w for w in held if w not in dropped]
 
+    def columns_of(line: list[str]) -> tuple[set[str | None], set[str | None], bool]:
+        """What the row has before its first name and after its last figure, and whether a cell of its own before the
+        first name is none of these."""
+        figures, worded = [], False
+        for n, w in enumerate(line):
+            if w in on_value or is_other(w) and (worded or not _LIMIT.match(words[w])):  # a limit alone is a range
+                figures.append(n)
+                worded = False
+            else:
+                worded = worded or w in own_name or is_word(line, n)
+        first, final = (figures[0], figures[-1]) if figures else (0, len(line))
+        first_name = max((n for n in range(first) if is_word(line, n) or line[n] in own_name), default=0)
+        unknown = any(
+            is_word(line, n) and not kind_of(line[n]) and not layout.touching(line[n], line[n + 1])
+            for n in range(first_name)
+        )
+        return {kind_of(w) for w in line[:first_name]}, {kind_of(w) for w in line[final + 1 :]}, unknown
+
+    columns = columns_of(row) if not typed else (set(), set(), False)
     others = [n for n, w in enumerate(row) if is_other(w)]
     shared = own
     crowded = False
