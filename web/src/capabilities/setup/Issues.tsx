@@ -111,7 +111,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         const seen = attested(issues, dates.typed.start, dates.typed.end, event.typed);
         if (seen !== attested(now.issues, now.period?.start ?? "", now.period?.end ?? "", now.index_date ?? "")) return stale(sw("issues.changed_check"));
         const send = (without_words: boolean): Promise<Confirmed> =>
-          unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint, without_words } }));
+          unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint, ...(without_words && { without_words }) } }));
         const out = await send(false).catch(async (err: unknown) => {
           if (!(err instanceof ApiError && err.code === "no_words")) throw err;
           const bare = (err.extra.issues as number[]).map((number) => sw("issues.number", { number }));

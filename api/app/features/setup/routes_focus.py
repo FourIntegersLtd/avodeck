@@ -141,9 +141,9 @@ class FocusConfirmIn(BaseModel):
     seen: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] = Field(
         description="The `fingerprint` of the `GET /focus` the expert was shown."
     )
-    without_words: StrictBool = Field(
-        default=False,
-        description="The expert was told which issues have no ticked word, so nothing is searched for them, and goes"
+    without_words: StrictBool | None = Field(
+        default=None,
+        description="The expert was told which issues have no ticked word, so no word is looked for on them, and goes"
         " on. Without it such a confirm is refused: 409 `no_words`, with the numbers of those `issues`.",
     )
 
@@ -904,9 +904,9 @@ async def confirm_focus(
     """Record the issues and ticked words as the next focus version, unless they are what the last version holds.
     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.
     A case confirmed before may be confirmed with every issue taken out: the version then holds none.
-    An issue with no ticked word is confirmed only `without_words` (409 `no_words`): nothing is searched for it."""
+    An issue with no ticked word is confirmed only `without_words` (409 `no_words`): no word is looked for on it."""
     done = await _confirm(
-        conn, case_id, await _pack(request, conn, case_id), seen=body.seen, without_words=body.without_words
+        conn, case_id, await _pack(request, conn, case_id), seen=body.seen, without_words=body.without_words is True
     )
     await _unticked_words_seen(conn, case_id)
     return done

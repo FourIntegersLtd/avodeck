@@ -143,7 +143,7 @@ const WORDS = {
   "issues.confirm_waiting_one": "\"Confirm issues\" also confirms the issue still marked \"Waiting for you\".",
   "issues.confirm_waiting_other": "\"Confirm issues\" also confirms the {{count}} issues still marked \"Waiting for you\".",
   "issues.bare_title": "Confirm with no words ticked?",
-  "issues.bare": "No words are ticked for: {{issues}}. Our searches will have nothing to look for there, so those records may be listed under \"No link found by the computer\". Nothing is hidden.",
+  "issues.bare": "No words are ticked for: {{issues}}. We will have no words to look for there, so fewer records may be picked up. The others are listed under \"No link found by the computer\". Nothing is hidden.",
   "issues.bare_yes": "Confirm without words",
   "issues.bare_no": "Go back and choose words",
   "issues.pending": "You have changes that are not confirmed yet. Please confirm so they are used.",
