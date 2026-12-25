@@ -394,6 +394,15 @@ async def test_a_draft_built_before_a_release_changed_what_it_prints_cannot_be_s
 HELPED = "The software checked the wording of my report and pointed out phrases to look at again."
 
 
+async def signed_body(case: Case, aconn: psycopg.AsyncConnection) -> list[str]:
+    """The signed report's section text, which sits in content controls (`signed_lines` sees the headings only)."""
+    version = (await case.sign()).version
+    row = case.admin.execute("select docx_path from app.report_versions where id = %s", (version.id,)).fetchone()
+    assert row is not None
+    data = await CRYPTO.decrypt(aconn, case.world.case, await case.storage.get(row[0]), purpose=row[0])
+    return [text for _, text, _ in body_paragraphs(data)]
+
+
 def forget_the_wording_checks(case: Case) -> None:
     """As a case the final check has never looked at."""
     with case.admin.transaction():
@@ -414,7 +423,8 @@ async def test_a_report_cannot_be_signed_saying_its_wording_was_checked_when_it_
     await ready.another_draft()  # built expecting the check, which then could not run
     assert await ready.refused() == "final_check_needed"
     await ready.check()
-    assert HELPED not in await ready.signed_lines(aconn)
+    lines = await signed_body(ready, aconn)
+    assert len(lines) > 10 and HELPED not in lines
 
 
 async def test_a_report_cannot_be_signed_leaving_out_a_wording_check_that_ran(
@@ -428,7 +438,7 @@ async def test_a_report_cannot_be_signed_leaving_out_a_wording_check_that_ran(
     await ready.check()  # the service is back and reads the wording of this same draft
     assert await ready.refused() == "final_check_needed"
     await ready.check()
-    assert HELPED in await ready.signed_lines(aconn)
+    assert HELPED in await signed_body(ready, aconn)
 
 
 def reworded(pack: MergedPack) -> MergedPack:
