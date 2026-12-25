@@ -17,6 +17,7 @@ from app.core.contracts import fact_dates, record_entries
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
 from app.core.contracts.pipeline import PROCESS_BUNDLE
+from app.core.contracts.served import cited_in_served_sql
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
 
@@ -35,7 +36,8 @@ NOT_SET_ASIDE = (
 # out ("not this patient"), which may be the only one left. Needs `p` and `a`.
 SHOWN_AS_COPY = (
     "(p.duplicate_of_page_id is not null"
-    " and (a.duplicate_status = 'confirmed' or a.duplicate_status = 'suggested' and a.duplicate_by is null)"
+    " and (coalesce(a.duplicate_status, '') = 'confirmed'"
+    " or coalesce(a.duplicate_status, '') = 'suggested' and a.duplicate_by is null)"
     " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
 )
 _UNREAD = (
@@ -273,10 +275,11 @@ async def straightened_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
 
 
 async def checked_facts(conn: AsyncConnection, page_id: uuid.UUID) -> list[tuple[uuid.UUID, list[str], str | None]]:
-    """(fact, cited words, value) for the page's checked facts."""
+    """(fact, cited words, value) for the page's facts that a new reading must carry: the checked ones, and any a
+    served report cites, whatever its status (it stays, so it must go on naming the words that show it, rule 2)."""
     cur = await conn.execute(
-        "select id, word_ids, value from app.facts where page_id = %s and status in ('verified', 'edited')"
-        " order by created_at",
+        "select id, word_ids, value from app.facts where page_id = %s and (status in ('verified', 'edited')"
+        " or withdrawn_reason is null and " + cited_in_served_sql() + ") order by created_at",
         (page_id,),
     )
     return [(r[0], list(r[1]), r[2]) for r in await cur.fetchall()]
@@ -295,7 +298,7 @@ async def settle_facts(
         )
     await conn.execute(
         "update app.facts set status = 'rejected', withdrawn_reason = 'reread'"
-        " where page_id = %s and status = 'suggested'",
+        " where page_id = %s and status = 'suggested' and not " + cited_in_served_sql(),
         (page_id,),
     )
     await conn.execute("update app.page_analysis set extracted_at = null where page_id = %s", (page_id,))
@@ -985,14 +988,21 @@ async def store_extraction(
 # Copies set aside (increment 5) -----------------------------------------------------------------
 
 
+def stored_by(pages: str = "p") -> str:
+    """A SQL condition for the pages whose picture this case stored (the parameter is the case id as text). A case
+    opens only its own files and words, so it hashes and compares only these (ADR 0034: a bundle can be shared)."""
+    return f"split_part({pages}.image_path, '/', 2) = %s"
+
+
 async def pages_to_hash(conn: AsyncConnection, case_id: uuid.UUID) -> list[uuid.UUID]:
-    """Pages with their words read and no picture or word hash yet."""
+    """This case's pages with their words read and no picture or word hash yet."""
     cur = await conn.execute(
         "select a.page_id from app.page_analysis a join app.pages p on p.id = a.page_id"
         " where a.bundle_id = (select bundle_id from app.cases where id = %s)"
-        " and a.word_count is not null and a.phash is null and not p.quarantined"
-        " order by p.bundle_page_no",
-        (case_id,),
+        " and a.word_count is not null and a.phash is null and not p.quarantined and "
+        + stored_by()
+        + " order by p.bundle_page_no",
+        (case_id, str(case_id)),
     )
     return [r[0] for r in await cur.fetchall()]
 
@@ -1045,9 +1055,32 @@ async def copy_states(conn: AsyncConnection, case_id: uuid.UUID) -> list[CopySta
     ]
 
 
+async def pages_stored_by(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
+    cur = await conn.execute(
+        "select p.id from app.pages p where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + stored_by(),
+        (case_id, str(case_id)),
+    )
+    return {r[0] for r in await cur.fetchall()}
+
+
 async def set_aside(conn: AsyncConnection, copies: dict[uuid.UUID, uuid.UUID]) -> None:
-    """Each copy points at the page it copies; nothing on it is removed."""
+    """Each copy points at the page it copies; nothing on it is removed.
+
+    A page hashed late may already have copies of its own. A copy never points at a copy: those the software only
+    suggested move to the new original; if a person has said something of one, the page is left as it is."""
     for page_id, original in copies.items():
+        cur = await conn.execute(
+            "select 1 from app.pages c join app.page_analysis a on a.page_id = c.id"
+            " where c.duplicate_of_page_id = %s"
+            " and (coalesce(a.duplicate_status, '') <> 'suggested' or a.duplicate_by is not null)",
+            (page_id,),
+        )
+        if await cur.fetchone() is not None:
+            continue
+        await conn.execute(
+            "update app.pages set duplicate_of_page_id = %s where duplicate_of_page_id = %s", (original, page_id)
+        )
         await conn.execute("update app.pages set duplicate_of_page_id = %s where id = %s", (original, page_id))
         await conn.execute(
             "update app.page_analysis set duplicate_status = 'suggested', updated_at = now() where page_id = %s",
@@ -1420,6 +1453,12 @@ async def activate_case(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
 async def settle_cases(conn: AsyncConnection, resumable: Sequence[str]) -> None:
     """The housekeeping sweep over cases left in `draft` or `processing` (`app.pipeline_settle_cases`)."""
     await conn.execute("select app.pipeline_settle_cases(%s)", (list(resumable),))
+
+
+async def queue_copy_compares(conn: AsyncConnection, queue: str, code_version: str | None) -> None:
+    """The housekeeping sweep over bundles marked compared without a picture hash
+    (`app.pipeline_queue_copy_compare`)."""
+    await conn.execute("select app.pipeline_queue_copy_compare(%s, %s)", (queue, code_version))
 
 
 async def case_people(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
@@ -1960,7 +1999,7 @@ async def reset_for_reprocess(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     if stale:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'replaced'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (stale,),
         )
         await conn.execute("update app.page_analysis set extracted_at = null where page_id = any(%s)", (stale,))
@@ -1976,7 +2015,7 @@ async def reset_unread(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.U
     if ids:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'replaced'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (ids,),
         )
         await conn.execute(
@@ -2104,6 +2143,13 @@ async def quarantines(conn: AsyncConnection, case_id: uuid.UUID) -> list[Quarant
         (case_id,),
     )
     return [Quarantine(*r) for r in await cur.fetchall()]
+
+
+async def lock_page(conn: AsyncConnection, page_id: uuid.UUID) -> None:
+    """Holds the page's row until this transaction ends. Setting a page aside and putting it back take it before
+    anything else, as the reader's fact actions do (page, then facts, then the audit trail), so neither can hold what
+    the other waits for. A person whose role may not change pages locks nothing: they only suggest."""
+    await conn.execute("select 1 from app.pages where id = %s for update", (page_id,))
 
 
 async def live_quarantine(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> Quarantine | None:
@@ -2353,7 +2399,7 @@ async def link_splits(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     if originals:
         await conn.execute(
             "update app.facts set status = 'rejected', withdrawn_reason = 'split'"
-            " where page_id = any(%s) and status = 'suggested'",
+            " where page_id = any(%s) and status = 'suggested' and not " + cited_in_served_sql(),
             (originals,),
         )
     return len(originals)

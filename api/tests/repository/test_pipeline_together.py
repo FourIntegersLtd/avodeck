@@ -162,3 +162,20 @@ async def test_the_bundle_summary_waits_for_the_database_a_few_times_not_a_dozen
                 await read(conn, case)
 
     assert await measure(turns, in_turn) >= 13
+
+
+@pytest.mark.parametrize("place", [0, 2, 4])
+async def test_a_read_that_fails_in_the_code_surfaces_and_does_not_hide_the_others(small: Database, place: int) -> None:
+    """The failing read's own error is raised, and every other read still has its answer."""
+
+    async def broken(conn: AsyncConnection) -> list[Any]:
+        await one(conn, "select 1")
+        raise LookupError("this read failed")
+
+    tasks: list[asyncio.Task[Any]] = []
+    with pytest.raises(LookupError, match="this read failed"):
+        async with small.request(SCOPE) as conn, together(conn) as reads:
+            for n in range(5):
+                tasks.append(reads.ask(broken(conn) if n == place else one(conn, f"select {n}")))
+    assert [t.result() for i, t in enumerate(tasks) if i != place] == [[n] for n in range(5) if n != place]
+    assert await clean(small)

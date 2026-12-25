@@ -97,6 +97,7 @@ SCAN_DOCUMENT = "scan_document"
 REPROCESS_CASE = "reprocess_case"  # the expert's opt-in to extract every page again
 RETRY_UNREAD_PAGES = RETRY_UNREAD  # extract again only the pages the model could not read
 EXTRACT_ENTRIES = "extract_entries"  # read entries only, for a case extracted before entries existed (ADR 0028)
+COMPARE_COPIES = "compare_copies"  # compare the pages a lost picture hash left out
 REPAIR_FACT_DATES = "repair_fact_dates"  # fill event_date from printed words when extraction left it null
 READ_PAGE_BATCH = "read_page_batch"  # a page-batch child of a bundle job (ADR 0038); no case lock
 PURGE_QUARANTINED = "purge_quarantined_pages"  # the daily deletion of quarantined pages' images and text
@@ -1084,9 +1085,11 @@ async def _load_page(
             )
     ordered = [(w.word_id, texts[w.word_id]) for w in stored]
     struck = {w.word_id for w in stored if w.struck}
-    stripped = pii.strip(extract.plain_text(ordered), pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
+    plain = extract.plain_text(ordered)
+    stripped = pii.strip(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
     text = extract.page_text(ordered, stripped.text) if ordered else ""
-    hidden = masked.Masked(ordered, text)
+    found = pii.spans(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
+    hidden = masked.Masked(ordered, text, found)
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
@@ -1487,7 +1490,7 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
             words = await _compared_words(conn, services, ctx.case_id, page_id)
             thumbnail = await services.crypto.decrypt(conn, ctx.case_id, blob, purpose=path)
         try:
-            picture = await sandbox.run(parsing.picture_hash, thumbnail)
+            picture = await parser_calls.run(parsing.picture_hash, thumbnail)  # a crash gets one more go
         except sandbox.SandboxError as error:  # DP-09: no hash, so never compared as a copy; a later job tries
             if not parser_calls.is_input_fault(error):
                 raise
@@ -1503,14 +1506,17 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
     )
     async with ctx.transaction() as conn:
         states = await repo.copy_states(conn, ctx.case_id)
-    new: set[object] = {s.page_id for s in states if not s.checked}
-    if not new:
-        return
+        own = await repo.pages_stored_by(conn, ctx.case_id)  # the only ones whose words this case can open
     signatures = [
         duplicates.Signature(s.page_id, s.page_no, s.picture, s.words, s.typed_words)
         for s in states
-        if s.picture is not None and s.words is not None
+        if s.picture is not None and s.words is not None and s.page_id in own
     ]
+    # Only a page with its hashes can be compared, so only it is marked compared: the rest wait for a later job.
+    hashed = {s.page_id for s in signatures}
+    new: set[object] = {s.page_id for s in states if not s.checked and s.page_id in hashed}
+    if not new:
+        return
     pairs = duplicates.likely_pairs(signatures, new=new)
     words: dict[object, list[duplicates.Word]] = {}
 
@@ -1533,7 +1539,7 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         same,
         {s.page_id: s.page_no for s in states},
         copy_of={s.page_id: s.copy_of for s in states},
-        new=new,
+        new=new | {later.page_id for _, later in pairs},  # an earlier page hashed late has later copies
         kept={s.page_id for s in states if s.status == "kept"},
     )
     async with ctx.transaction() as conn:
@@ -2013,6 +2019,15 @@ async def extract_entries(ctx: JobContext) -> None:
     await bounded(waiting, one, stop=_stop(ctx))
     await ctx.progress(100, step="entries", step_done=len(waiting), step_total=len(waiting))
     await focus_job.queue_scoring(ctx)
+
+
+async def compare_copies(ctx: JobContext) -> None:
+    """Compares the pages that were marked compared though they had no picture hash (PR 395; queued by
+    `app.pipeline_queue_copy_compare`, migration 0167). Code only: stored pictures and words, no model or reading
+    service."""
+    await _hold_for_run(ctx)
+    await _duplicates(ctx, current())
+    await ctx.progress(100, step="duplicates")
 
 
 async def repair_fact_dates(ctx: JobContext) -> None:

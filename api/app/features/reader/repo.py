@@ -316,6 +316,7 @@ DATE_BASIS_EXPERT = "expert_entered"
 # again, or on a suggestion the reading job doubted.
 # The check a fact stands on. After "Not right" is undone (0240) that is the check from before it, not the undo.
 _LATEST_CHECK = """from app.fact_verifications v where v.fact_id = f.id and v.action not in ('reset', 'undo')
+        and v.reason is distinct from 'repair_0241'
         and (f.status = 'rejected' or v.action <> 'not_right') order by v.seq desc limit 1"""
 _FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status,
     f.version,
@@ -503,13 +504,28 @@ async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
 
 async def hold_page_of(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> None:
     """Hold the row of the fact's page until this transaction ends, so that a page being read again (`store_words`
-    changes the row, then settles the checked facts) comes wholly before or wholly after it. First the page, then the
-    fact: the order a re-read and a page set aside take them in."""
+    changes the row, then settles the checked facts) comes wholly before or wholly after it. Every fact action takes
+    it first: the page, then the fact, then the audit trail, the order a re-read and a page set aside take them in."""
     await conn.execute(
         "select 1 from app.pages p join app.facts f on f.page_id = p.id where f.id = %s and f.case_id = %s"
         " for share of p",
         (fact_id, case_id),
     )
+
+
+async def hold_page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int) -> None:
+    """`hold_page_of` for a set of facts of one page."""
+    await conn.execute(
+        "select 1 from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and bundle_page_no = %s for share",
+        (case_id, page_no),
+    )
+
+
+async def hold_facts(conn: AsyncConnection, fact_ids: Sequence[uuid.UUID]) -> None:
+    """Holds a set's facts, in one order, before the first check is logged: the log's and the audit trail's locks
+    last to the end of the transaction, and someone holding one of the facts may be waiting for them."""
+    await conn.execute("select 1 from app.facts where id = any(%s) order by id for update", (list(fact_ids),))
 
 
 class BeforeRejection(NamedTuple):
@@ -523,10 +539,12 @@ async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeR
 
     A page read again stores its words anew and keeps none of the earlier reading, so whether they still read the
     same cannot be known: that asks for a check, as it does for a checked fact whose words are not found. A move to
-    the clearer copy chose the words afresh, so only what came after it counts."""
+    the clearer copy chose the words afresh, so only what came after it counts. A "not right" row the repair added
+    (0241, reason `repair_0241`) is not a press: the time is the expert's own."""
     cur = await conn.execute(
         """with f as (select x.page_id, x.word_ids, (select max(v.at) from app.fact_verifications v
-                        where v.fact_id = x.id and v.action in ('not_right', 'move')) as since
+                        where v.fact_id = x.id and v.action in ('not_right', 'move')
+                          and v.reason is distinct from 'repair_0241') as since
                       from app.facts x where x.id = %(fact)s),
              again as (select exists (select 1 from f cross join unnest(f.word_ids) w
                          left join app.ocr_words o on o.page_id = f.page_id and o.word_id = w
@@ -534,7 +552,8 @@ async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeR
            select app.fact_status_before_rejection(%(fact)s), exists (
              select 1 from app.fact_flag_history h where h.fact_id = %(fact)s and h.flagged_for = %(recheck)s
                and h.at = (select v.at from app.fact_verifications v where v.fact_id = %(fact)s
-                           and v.action = 'not_right' order by v.seq desc limit 1))
+                           and v.action = 'not_right' and v.reason is distinct from 'repair_0241'
+                           order by v.seq desc limit 1))
              or again.yes or exists (
              select 1 from f join app.word_corrections c on c.page_id = f.page_id and c.word_ids && f.word_ids
              where c.created_at > f.since or c.superseded_at > f.since), again.yes

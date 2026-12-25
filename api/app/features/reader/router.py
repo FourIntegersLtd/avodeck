@@ -446,6 +446,14 @@ def _run(words: dict[str, str], cited: list[str], corrected: list[str]) -> list[
     return run
 
 
+async def _shown(
+    request: Request, conn: DbConn, case_id: uuid.UUID, page_id: uuid.UUID, value: str, word_ids: list[str]
+) -> bool:
+    """Whether the cited words show the value (rule 2), read as `cited_words` reads them."""
+    words, corrections = await repo.page_reading(conn, _crypto(request), case_id, page_id)
+    return provenance.supported(value, word_ids, apply_corrections(words, corrections, cited=word_ids))
+
+
 async def _shows(
     request: Request,
     conn: DbConn,
@@ -524,6 +532,8 @@ async def check_set(
         raise blind_read()
     if len({item.id for item in body.facts}) != len(body.facts):
         raise _invalid()
+    await repo.hold_page(conn, case_id, page_no)  # before anything is read of the facts
+    await repo.hold_facts(conn, [item.id for item in body.facts])
     found = []
     for item in body.facts:
         before = await repo.fact(conn, case_id, item.id)
@@ -592,6 +602,7 @@ async def verify_fact(
     conn: DbConn,
     scope: CurrentScope,
 ) -> FactOut:
+    await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
     before = await _checkable(conn, case_id, fact_id, version, scope)
     status = _CHECKS.get((before["status"], body.action))
     rechecking = before["needs_recheck"] and before["status"] in _CHECKED
@@ -608,11 +619,8 @@ async def verify_fact(
         # Rule 2: checking a suggestion as right is a claim that its cited words show the value (a row changed
         # outside the pipeline, or a page read again, may no longer); the expert can edit it to what the page says.
         await _shows(request, conn, case_id, before["page_id"], value, word_ids)
-    if (
-        body.action in ("edit", "not_right")
-        and before["status"] in _CHECKED
-        and await served.cited_in_served(conn, case_id, fact_id)
-    ):
+    if body.action in ("edit", "not_right") and await served.cited_in_served(conn, case_id, fact_id):
+        # Whatever its status: 0241 can put a cited fact back to "not checked yet" (rule 8).
         raise _served()
     new_reading: Correction | None = None
     if rechecking and body.action == "edit" and not body.word_ids:
@@ -717,6 +725,7 @@ async def move_fact(
     scope: CurrentScope,
 ) -> FactOut:
     """Move a fact to the clearer copy of its page, citing that page's words. History is kept."""
+    await repo.hold_page_of(conn, case_id, fact_id)
     before = await _checkable(conn, case_id, fact_id, version, scope)
     if await served.cited_in_served(conn, case_id, fact_id):
         raise _served()
@@ -772,6 +781,9 @@ async def undo_check(
         status = earlier.status
         # `needs_recheck`: a re-read under way as it was rejected can put the flag on afterwards.
         recheck = status in _CHECKED and (earlier.please_check or before["needs_recheck"])
+        if status in _CHECKED and not recheck and before["value"]:
+            # Rule 2: the undo checks nothing itself, so a value its cited words do not show asks for a check.
+            recheck = not await _shown(request, conn, case_id, before["page_id"], before["value"], before["word_ids"])
         if earlier.read_again:  # a rejected fact is not moved with its words when its page is read again
             bbox = await repo.word_box(conn, before["page_id"], before["word_ids"])
     elif before["status"] != "verified":

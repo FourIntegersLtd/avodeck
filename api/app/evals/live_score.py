@@ -1,0 +1,159 @@
+"""Scoring for the paid live check: counts and shares only, never a value (rule 6), and the compare
+that fails when any accuracy metric of the second run is lower than the first's.
+"""
+
+from __future__ import annotations
+
+import collections
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from app.core.ai.provenance import atoms
+
+# Expected-file fields that describe how a page was made, not something the pipeline extracts.
+_NOT_FIELDS = {"handwritten", "messy", "setting", "chart", "planted", "issue_type"}
+_ALIASES = {"clinician": "clinician_name"}
+NOTHING_WORDS = {"null", "none", "n/a", "-", "unknown"}
+
+
+def _share(part: int, whole: int) -> float:
+    return part / whole if whole else 0.0
+
+
+def _text(value: object) -> tuple[str, ...]:
+    return tuple(atoms(str(value or "")))
+
+
+def match_facts(
+    found: Sequence[Mapping[str, Any]], truth: Sequence[Mapping[str, Any]]
+) -> tuple[list[tuple[Mapping[str, Any], Mapping[str, Any]]], list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """(matched pairs, missed truth, extra found): same page and kind, the found value equal to the
+    expected value or to the words as printed, each expected fact once."""
+    index: dict[tuple[int, str, tuple[str, ...]], list[int]] = collections.defaultdict(list)
+    for i, wanted in enumerate(truth):
+        for text in {_text(wanted.get("value")), _text(wanted.get("quote"))}:
+            if text:
+                index[(int(wanted["page"]), str(wanted["kind"]), text)].append(i)
+    used: set[int] = set()
+    pairs: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
+    extra: list[Mapping[str, Any]] = []
+    for fact in found:
+        key = (int(fact["page"]), str(fact["kind"]), _text(fact.get("value")))
+        hit = next((i for i in index.get(key, []) if i not in used), None)
+        if hit is None:
+            extra.append(fact)
+        else:
+            used.add(hit)
+            pairs.append((fact, truth[hit]))
+    return pairs, [t for i, t in enumerate(truth) if i not in used], extra
+
+
+def _counts() -> dict[str, int]:
+    return {"matched": 0, "missed": 0, "extra": 0}
+
+
+def fact_metrics(found: Sequence[Mapping[str, Any]], truth: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    pairs, missed, extra = match_facts(found, truth)
+    by_kind: dict[str, dict[str, int]] = collections.defaultdict(_counts)
+    for name, rows in (("matched", [p[0] for p in pairs]), ("missed", missed), ("extra", extra)):
+        for row in rows:
+            by_kind[str(row["kind"])][name] += 1
+    fields: dict[str, dict[str, int]] = collections.defaultdict(_counts)
+    dates: dict[str, dict[str, int]] = collections.defaultdict(lambda: {"right": 0, "compared": 0})
+    repeat = {"right": 0, "compared": 0}
+    for got, wanted in pairs:
+        have = {k: v for k, v in (got.get("fields") or {}).items() if isinstance(v, str) and v.strip()}
+        want = {_ALIASES.get(k, k): v for k, v in (wanted.get("fields") or {}).items() if k not in _NOT_FIELDS}
+        for name, value in want.items():
+            fields[name]["matched" if _text(have.get(name)) == _text(value) else "missed"] += 1
+        for name in have.keys() - want.keys():
+            fields[name]["extra"] += 1
+        if wanted.get("event_date"):
+            score = dates[str(got.get("date_basis") or "none")]
+            score["compared"] += 1
+            score["right"] += str(got.get("event_date")) == str(wanted["event_date"])
+        issue = (wanted.get("fields") or {}).get("issue_type")
+        if issue:
+            repeat["compared"] += 1
+            repeat["right"] += (got.get("fields") or {}).get("repeat") is (str(issue).lower() == "repeat")
+    return {"by_kind": dict(by_kind), "fields": dict(fields), "dates": dict(dates), "repeat": repeat}
+
+
+def null_like(answers: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """How often the model wrote a word for "nothing" instead of leaving a value out, per field name."""
+    seen: collections.Counter[str] = collections.Counter()
+
+    def check(name: str, value: object) -> None:
+        if isinstance(value, str) and value.strip().lower() in NOTHING_WORDS:
+            seen[name] += 1
+
+    for answer in answers:
+        for fact in answer.get("facts") or []:
+            check("value", fact.get("value"))
+            for name, value in (fact.get("fields") or {}).items():
+                check(str(name), value)
+        for entry in answer.get("entries") or []:
+            for name, value in entry.items():
+                check(f"entry.{name}", value)
+    return dict(seen)
+
+
+def accuracy(
+    facts: Mapping[str, Any],
+    *,
+    provenance: tuple[int, int],
+    availability: tuple[int, int],
+    references: tuple[int, int],
+    pages_read: tuple[int, int],
+) -> dict[str, float]:
+    """The metrics compare holds to "no lower". Each pair is (right, out of)."""
+    by_kind: Mapping[str, Mapping[str, int]] = facts["by_kind"]
+    total = {name: sum(row[name] for row in by_kind.values()) for name in ("matched", "missed", "extra")}
+    out: dict[str, float] = {
+        "recall": _share(total["matched"], total["matched"] + total["missed"]),
+        "precision": _share(total["matched"], total["matched"] + total["extra"]),
+    }
+    for kind, row in by_kind.items():
+        if row["matched"] + row["missed"]:
+            out[f"recall.{kind}"] = _share(row["matched"], row["matched"] + row["missed"])
+            out[f"precision.{kind}"] = _share(row["matched"], row["matched"] + row["extra"])
+    for name, row in facts["fields"].items():
+        if row["matched"] + row["missed"]:
+            out[f"field.{name}"] = _share(row["matched"], row["matched"] + row["missed"])
+    for basis, score in facts["dates"].items():
+        out[f"date.{basis}"] = _share(score["right"], score["compared"])
+    for name, (right, whole) in (
+        ("repeat", (facts["repeat"]["right"], facts["repeat"]["compared"])),
+        ("provenance_pass_rate", provenance),
+        ("availability_recall", availability),
+        ("reference_recall", references),
+        ("pages_read_share", pages_read),
+    ):
+        if whole:
+            out[name] = _share(right, whole)
+    return {name: round(value, 4) for name, value in sorted(out.items())}
+
+
+def compare(
+    before: Mapping[str, Any], after: Mapping[str, Any]
+) -> tuple[list[tuple[str, float | None, float | None, str]], bool]:
+    """Every metric side by side, and whether `after` passes: whole runs over the same pages, with no
+    metric lower or missing."""
+    a: Mapping[str, float] = before.get("accuracy") or {}
+    b: Mapping[str, float] = after.get("accuracy") or {}
+    table: list[tuple[str, float | None, float | None, str]] = []
+    passed = (
+        bool(a)
+        and not before.get("partial")
+        and not after.get("partial")
+        and "first_call" not in before  # one batch answered is not a run to compare
+        and "first_call" not in after
+        and before.get("sample", {}).get("pages") == after.get("sample", {}).get("pages")
+        and before.get("pages", {}).get("scored") == after.get("pages", {}).get("scored")
+    )
+    for name in sorted(set(a) | set(b)):
+        old, new = a.get(name), b.get(name)
+        worse = old is not None and (new is None or new < old - 1e-9)
+        passed = passed and not worse
+        table.append((name, old, new, "LOWER" if worse else "ok"))
+    return table, passed

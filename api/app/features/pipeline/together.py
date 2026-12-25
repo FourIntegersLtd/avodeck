@@ -1,6 +1,10 @@
 """Several reads sent to the database at once, so a screen that needs a dozen of them does not wait for a dozen
 trips to it. They still run one after another there, on the request's own connection and transaction, so row-level
 security and what they see are exactly as if each had been awaited in turn.
+
+Give it only reads that do not depend on each other: none may use another's answer, write anything, or count on
+having run before or after another. A statement that fails makes the database skip those sent after it, so nothing
+is taken from a group in which a read failed: the failing read's error is raised.
 """
 
 from __future__ import annotations
