@@ -71,6 +71,9 @@ class FactOut(BaseModel):
     word_ids: list[str]
     bbox: dict[str, Any] | None
     event_date: date | None
+    date_basis: str | None = Field(
+        default=None, description="How the date was read; 'please_check': unclear, or not printed where the fact is."
+    )
     status: str
     version: int
     flagged: bool = Field(description="Sent to Points against (a 'points' flag) only.")
@@ -83,7 +86,10 @@ class FactOut(BaseModel):
     can_undo_not_right: bool = Field(
         default=False, description="Marked not right by the expert, so `undo` can put it back to what it was."
     )
-    unsure_words: bool = Field(default=False, description="The computer was not sure of a cited word.")
+    unsure_words: bool = Field(
+        default=False,
+        description="The computer was not sure of a cited word, or a figure or date in it is handwritten.",
+    )
     unsure_word_ids: list[str] = Field(default_factory=list, description="The cited words it was not sure of.")
     verified_by: uuid.UUID | None = Field(
         default=None, description="Who last checked it (right, changed or not right); none while it is only suggested."

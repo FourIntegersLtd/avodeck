@@ -177,6 +177,8 @@ export const WORDS = {
   "against.already": "This is already in Points against.",
   "against.no_questions": "Confirm your questions first, then send this from here.",
   "against.to_questions": "Go to your questions",
+  "fact.date_unclear": "We weren't sure of this date. Please check it on the page.",
+  "fact.unsure_checked": "These words are handwritten or were hard to read. You have checked them.",
   "fact.unsure": "We weren't sure of these words. Check them against the page.",
   "fact.recheck": "This page was read again. Please check this is still right.",
 

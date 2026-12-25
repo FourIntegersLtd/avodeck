@@ -163,4 +163,4 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 - Checking a fact (verify or check a set) queues slice D's `suggest_links` job when the case has a confirmed question and none is already waiting.
 - Bulk check: `POST /cases/{id}/pages/{n}/facts/check` (named expert, action `bulk_check`), only after the page is read.
 - Keys that save something are off until switched on under "Keyboard shortcuts"; the setting lasts for the visit.
-- The side panel is three tabs: On this page, My notes, My clips. A card says when the computer was not sure of the cited words (`unsure_words`, confidence below 0.6).
+- The side panel is three tabs: On this page, My notes, My clips. A card says when the computer was not sure of the cited words (`unsure_words`: confidence below 0.6, or a handwritten word that gives a figure or the fact's date, however sure the reading was, BLOCKS-004; for a figure only in a detail, every handwritten word cited; a detail's words that are not cited are not marked). A checked fact keeps the mark in quieter words.

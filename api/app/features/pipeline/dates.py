@@ -64,6 +64,17 @@ def read_date(text: str, pack: MergedPack) -> dt.date | None:
     return _read(text.strip(), pack.date_order, pack.language)
 
 
+@lru_cache(maxsize=4096)
+def _day_name(word: str, language: str) -> bool:
+    return dateparser.parse(word, languages=[language], settings={"PARSERS": ["absolute-time"]}) is not None
+
+
+def names_a_day(word: str, pack: MergedPack) -> bool:
+    """Whether a word without digits is the name of a day (or month) in the pack's language: "Tue", "Monday"."""
+    clean = _EDGES.sub("", word)
+    return clean.isalpha() and _day_name(clean, pack.language)
+
+
 def _numeric(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     order, language = pack.date_order, pack.language
     match = _NUMERIC.match(text)
@@ -150,7 +161,8 @@ def printed_dates(found: Iterable[Printed], dates_of_birth: Collection[dt.date] 
     return sorted({d.value for d in found if not d.ambiguous and not doubtful(d.value, dates_of_birth)})
 
 
-def _pointer(model_date: str, pack: MergedPack) -> dt.date | None:
+def pointer(model_date: str, pack: MergedPack) -> dt.date | None:
+    """The one whole date the model wrote, or None (a two-digit year is not a whole date)."""
     if ISO.match(model_date):
         try:
             return dt.date.fromisoformat(model_date.strip())
@@ -164,7 +176,7 @@ def event_date(model_date: str | None, found: Sequence[Printed], pack: MergedPac
     """A fact's date and its basis: the printed date the model points at, read by code."""
     if model_date is None or not str(model_date).strip():
         return None, None
-    target = _pointer(str(model_date), pack)
+    target = pointer(str(model_date), pack)
     if target is None:
         return None, PLEASE_CHECK
     hits = [d for d in found if d.value == target] or [d for d in found if d.other == target]

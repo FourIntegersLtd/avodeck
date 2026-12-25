@@ -8365,6 +8365,11 @@ export interface components {
              * @default false
              */
             cites_correction: boolean;
+            /**
+             * Date Basis
+             * @description How the date was read; 'please_check': unclear, or not printed where the fact is.
+             */
+            date_basis?: string | null;
             /** Event Date */
             event_date: string | null;
             /** Fields */
@@ -8403,7 +8408,7 @@ export interface components {
             unsure_word_ids?: string[];
             /**
              * Unsure Words
-             * @description The computer was not sure of a cited word.
+             * @description The computer was not sure of a cited word, or a figure or date in it is handwritten.
              * @default false
              */
             unsure_words: boolean;
