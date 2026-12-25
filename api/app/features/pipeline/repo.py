@@ -2093,6 +2093,13 @@ async def quarantines(conn: AsyncConnection, case_id: uuid.UUID) -> list[Quarant
     return [Quarantine(*r) for r in await cur.fetchall()]
 
 
+async def lock_page(conn: AsyncConnection, page_id: uuid.UUID) -> None:
+    """Holds the page's row until this transaction ends. Setting a page aside and putting it back take it before
+    anything else, as the reader's fact actions do (page, then facts, then the audit trail), so neither can hold what
+    the other waits for. A person whose role may not change pages locks nothing: they only suggest."""
+    await conn.execute("select 1 from app.pages where id = %s for update", (page_id,))
+
+
 async def live_quarantine(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> Quarantine | None:
     cur = await conn.execute(
         _QUARANTINE + " where q.case_id = %s and q.page_id = %s and q.status in ('suggested', 'confirmed')",

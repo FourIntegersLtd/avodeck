@@ -524,6 +524,7 @@ async def check_set(
         raise blind_read()
     if len({item.id for item in body.facts}) != len(body.facts):
         raise _invalid()
+    await repo.hold_page(conn, case_id, page_no)  # before anything is read of the facts
     found = []
     for item in body.facts:
         before = await repo.fact(conn, case_id, item.id)
@@ -588,6 +589,7 @@ async def verify_fact(
     conn: DbConn,
     scope: CurrentScope,
 ) -> FactOut:
+    await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
     before = await _checkable(conn, case_id, fact_id, version, scope)
     status = _CHECKS.get((before["status"], body.action))
     rechecking = before["needs_recheck"] and before["status"] in _CHECKED
@@ -713,6 +715,7 @@ async def move_fact(
     scope: CurrentScope,
 ) -> FactOut:
     """Move a fact to the clearer copy of its page, citing that page's words. History is kept."""
+    await repo.hold_page_of(conn, case_id, fact_id)
     before = await _checkable(conn, case_id, fact_id, version, scope)
     if await served.cited_in_served(conn, case_id, fact_id):
         raise _served()

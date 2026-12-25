@@ -476,12 +476,21 @@ async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
 
 async def hold_page_of(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> None:
     """Hold the row of the fact's page until this transaction ends, so that a page being read again (`store_words`
-    changes the row, then settles the checked facts) comes wholly before or wholly after it. First the page, then the
-    fact: the order a re-read and a page set aside take them in."""
+    changes the row, then settles the checked facts) comes wholly before or wholly after it. Every fact action takes
+    it first: the page, then the fact, then the audit trail, the order a re-read and a page set aside take them in."""
     await conn.execute(
         "select 1 from app.pages p join app.facts f on f.page_id = p.id where f.id = %s and f.case_id = %s"
         " for share of p",
         (fact_id, case_id),
+    )
+
+
+async def hold_page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int) -> None:
+    """`hold_page_of` for a set of facts of one page."""
+    await conn.execute(
+        "select 1 from app.pages where bundle_id = (select bundle_id from app.cases where id = %s)"
+        " and bundle_page_no = %s for share",
+        (case_id, page_no),
     )
 
 

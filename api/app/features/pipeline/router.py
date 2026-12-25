@@ -877,6 +877,7 @@ async def quarantine_page(
     """An assistant's call suggests; the named expert's confirms (accepting any suggestion)."""
     if await repo.page_no_of(conn, case_id, page_id) is None:
         raise _not_found()
+    await repo.lock_page(conn, page_id)
     live = await repo.live_quarantine(conn, case_id, page_id)
     if live is None:
         live = await repo.suggest_quarantine(conn, case_id, page_id, body.reason, scope.person_id)
@@ -899,6 +900,8 @@ async def release_page(
 ) -> QuarantinePage:
     if not _decides(access):
         raise ApiError("forbidden", "You cannot do that on this case.", 403)
+    if await repo.page_no_of(conn, case_id, page_id) is not None:
+        await repo.lock_page(conn, page_id)
     live = await repo.live_quarantine(conn, case_id, page_id)
     if live is None:
         if await repo.was_purged(conn, case_id, page_id):
