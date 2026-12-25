@@ -53,12 +53,12 @@ async def test_a_page_whose_hash_failed_is_left_alone_by_the_same_job_and_the_ot
     monkeypatch.setattr(sandbox, "run", run)
     await lifecycle.run(h, text_pdf(2, "alpha"), "two.pdf")
     first = len(asked)
-    assert first == 2, "each page is asked for once"
+    assert first == 3, "each page is asked for once, and the one that crashed once more"
     assert sorted(value is None for value in hashes(h)) == [False, True], "one page hashed, the failed one not"
 
     job = await h.enqueue("process_pages")
     ctx = JobContext(h.worker_db, job, h.case_id, "process_pages", 1)
     await service.run_step(ctx, current(), "duplicates")
-    assert len(asked) == first + 1, "a new job tries the page without a hash once"
+    assert len(asked) == first + 2, "a new job tries the page without a hash, with its one more go"
     await service.run_step(ctx, current(), "duplicates")  # the same job again, as after a pause or a retry
-    assert len(asked) == first + 1, "the same job asked for the failed page again"
+    assert len(asked) == first + 2, "the same job asked for the failed page again"
