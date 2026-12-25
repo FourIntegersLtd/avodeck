@@ -432,7 +432,7 @@ async def bundle_summary(
     suggested = [_quarantine(q) for q in held if q.status == "suggested"]
     set_aside = [_quarantine(q) for q in held if q.status in ("confirmed", "purged")]
     unopened = [_document(d) for d in docs if d.unreadable_reason]
-    failed = await record_entries.retryable_unread_pages(conn, case_id)
+    failed = await repo.failed_page_count(conn, case_id)
     unlisted_failed, unlisted_empty = await repo.no_fact_pages(conn, case_id)
     unlisted = sorted(unlisted_failed + unlisted_empty)
     return BundleSummary(
