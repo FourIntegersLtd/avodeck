@@ -20,7 +20,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
@@ -39,15 +39,16 @@ SEEN_MS = 1500
 FOLD_WORDS = 8
 
 
-def rows(boxes: Iterable[tuple[str, Sequence[float]]]) -> list[list[str]]:
+def rows[T](boxes: Iterable[tuple[T, Sequence[float]]]) -> list[list[T]]:
     """The printed rows of a run of words, from their boxes (`x1,y1,x2,y2,...`) given in reading order. Words whose
     vertical middles differ by at most 0.5 of the taller word's height stand on one row, whatever order they were
     read in, and run left to right; rows run top to bottom. A word is compared with the word of the row nearest to
     it along the line, not with the row's first word, so a gently tilted scan stays on its rows. A label column
     read first and its value column read next print side by side. A word with no readable box keeps its place on a
-    row of its own. Apply this to one entry (or one block of loose words) at a time, never across entries."""
-    out: list[list[str]] = []
-    block: list[tuple[str, float, float, float]] = []  # word, left edge, vertical middle, height
+    row of its own. Apply this to one entry (or one block of loose words) at a time, never across entries. A word may
+    be given with anything that travels with it: only its box is looked at."""
+    out: list[list[T]] = []
+    block: list[tuple[T, float, float, float]] = []  # word, left edge, vertical middle, height
 
     def close() -> None:
         found: list[list[Any]] = []  # [height, [(left, order, word, middle)]] per row
@@ -91,6 +92,19 @@ class NotReady(Exception):
     """The case's entries are not all read yet, so no page can be said to have none."""
 
 
+Part = Literal["before", "lines", "after"]
+
+
+@dataclass(frozen=True)
+class Mark:
+    """Words the computer was not sure of: a stretch of one printed line, never the words themselves."""
+
+    part: Part
+    line: int  # which line of the part, from 0
+    start: int  # whole characters (code points) into the line
+    end: int  # just past the last one
+
+
 @dataclass(frozen=True)
 class TranscriptEntry:
     id: uuid.UUID
@@ -111,6 +125,7 @@ class TranscriptEntry:
     section: str | None = None  # key of the pack section the entry is in (set by `entries`)
     before: list[str] = field(default_factory=list, repr=False)  # words on the page before it that lie in no entry
     after: list[str] = field(default_factory=list, repr=False)  # words after the last entry of a page, in no entry
+    unsure: list[Mark] = field(default_factory=list)  # where the computer was not sure of the words above
 
 
 @dataclass(frozen=True)
@@ -138,32 +153,75 @@ async def _pages_to_read(conn: AsyncConnection, case_id: uuid.UUID) -> Pages:
     return {row[0]: (int(row[1]), row[2]) for row in await cur.fetchall()}
 
 
-Word = tuple[int, str, list[float]]  # number on the page, text (the expert's reading in place), box
+# number on the page, text (the expert's reading in place), box, whether the computer was not sure of it
+Word = tuple[int, str, list[float], bool]
 
 
 async def _page_words(
     conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, page_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, list[Word]]:
-    """Per page, its words in reading order, the expert's readings in place (kept in memory only)."""
+    """Per page, its words in reading order, the expert's readings in place (kept in memory only). A word is unsure at
+    the facts panel's threshold (`repo.UNSURE_BELOW`): read with less confidence, and not typed by the expert since.
+    Checking a fact on it changes nothing here (the panel then stops warning): that would show which words are facts."""
     corrections = await current_corrections(conn, crypto, case_id, page_ids)
     out: dict[uuid.UUID, list[Word]] = {}
     for page in page_ids:
         cur = await conn.execute(
-            "select n, word_id, text, polygon from app.ocr_words where page_id = %s order by n", (page,)
+            "select n, word_id, text, polygon, coalesce(confidence < %s, false) from app.ocr_words"
+            " where page_id = %s order by n",
+            (repo.UNSURE_BELOW, page),
         )
         found = await cur.fetchall()
         texts = {
             w: (await crypto.decrypt(conn, case_id, bytes(t), purpose=word_purpose(page, w))).decode()
-            for _, w, t, _ in found
+            for _, w, t, _, _ in found
         }
+        typed = {w for word_ids, _ in corrections.get(page, []) for w in word_ids}
         texts = apply_corrections(texts, corrections.get(page, []))
-        out[page] = [(int(n), texts[w], [float(v) for v in poly or []]) for n, w, _, poly in found if texts[w]]
+        out[page] = [
+            (int(n), texts[w], [float(v) for v in poly or []], unsure and w not in typed)
+            for n, w, _, poly, unsure in found
+            if texts[w]
+        ]
     return out
 
 
+Line = list[tuple[str, bool]]  # the words of a printed line, each with whether the computer was not sure of it
+
+
+def _rows(words: Iterable[Word]) -> list[Line]:
+    """The printed lines of these words (one entry, or one block of loose words), word by word."""
+    return rows(((text, unsure), box) for _, text, box, unsure in words)
+
+
+def _text(lines: Iterable[Line]) -> list[str]:
+    return [" ".join(text for text, _ in line) for line in lines]
+
+
 def _lines(words: Iterable[Word]) -> list[str]:
-    """The printed lines of these words (one entry, or one block of loose words)."""
-    return [" ".join(row) for row in rows((text, box) for _, text, box in words)]
+    """The printed lines of these words as text."""
+    return _text(_rows(words))
+
+
+def _marks(part: Part, lines: Iterable[Line]) -> list[Mark]:
+    """Where the uncertain words stand in the lines as `_text` prints them; words side by side make one mark."""
+    out: list[Mark] = []
+    for number, line in enumerate(lines):
+        at = 0
+        before = False  # whether the word before this one is marked
+        for text, unsure in line:
+            end = at + len(text)
+            if unsure:
+                start = out.pop().start if before else at
+                out.append(Mark(part, number, start, end))
+            before = unsure
+            at = end + 1
+    return out
+
+
+def _fold(lines: Iterable[Line]) -> list[Line]:
+    """An administrative entry as it is shown: its first words, on one line."""
+    return [[(piece, unsure) for line in lines for text, unsure in line for piece in text.split()][:FOLD_WORDS]]
 
 
 def _around(page_entries: Sequence[RecordEntry], words: list[Word]) -> dict[uuid.UUID, tuple[list[Word], list[Word]]]:
@@ -185,7 +243,7 @@ def _around(page_entries: Sequence[RecordEntry], words: list[Word]) -> dict[uuid
 
 def _tokens(words: Iterable[Word]) -> int:
     """How many words the files count in these (a word is whatever the printed line splits on)."""
-    return sum(len(text.split()) for _, text, _ in words)
+    return sum(len(text.split()) for _, text, _, _ in words)
 
 
 async def page_word_counts(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID) -> dict[int, int]:
@@ -413,19 +471,20 @@ async def entries(
     around = {id_: sides for page in chosen_pages for id_, sides in _around(got.on_page[page], placed[page]).items()}
     out: list[TranscriptEntry] = []
     for e, (section_key, _) in zip(chosen, section_keys, strict=True):
-        before, after = around[e.id]
-        lines = _lines(w for w in placed[e.page_id] if e.first_n <= w[0] <= e.last_n)
+        before, after = (_rows(words) for words in around[e.id])
+        lines = _rows(w for w in placed[e.page_id] if e.first_n <= w[0] <= e.last_n)
         folded = e.kind in kind_labels and e.kind not in included
         if folded and not full:
-            lines = [" ".join(" ".join(lines).split()[:FOLD_WORDS])]
+            lines = _fold(lines)
         named = _results(checked.get(e.id, []), groups)
         out.append(
             TranscriptEntry(
                 e.id, e.page_no, e.kind, kind_labels.get(e.kind, e.kind), folded, e.author_role,
                 role_labels.get(e.author_role) if e.author_role else None, e.specialty, e.event_date, e.date_basis,
-                lines, [str(g["key"]) for g in named], [str(g.get("label", g["key"])) for g in named],
+                _text(lines), [str(g["key"]) for g in named], [str(g.get("label", g["key"])) for g in named],
                 got.sources.get(e.page_id), specialty_labels.get(e.specialty) if e.specialty else None, section_key,
-                _lines(before), _lines(after),
+                _text(before), _text(after),
+                [*_marks("before", before), *_marks("lines", lines), *_marks("after", after)],
             )
         )  # fmt: skip
     return Listing(
