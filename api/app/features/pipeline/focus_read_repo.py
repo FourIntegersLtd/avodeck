@@ -122,8 +122,8 @@ async def store_batch(
 ) -> None:
     """One row for each entry of a batch, `not_read` for one with no usable answer, and a raise for each link found.
     An entry that has gone, or whose words changed since they were read, is skipped. An answer already stored is never
-    replaced, nor is the row of an entry another job is asking about. `unused`: the entries claimed for a call that
-    never got an answer, whose try is given back."""
+    replaced, nor is the row of an entry another job is asking about. `unused`: the entries claimed for a request
+    that cannot have reached the model, whose try is given back."""
     answers = [
         _place(row)
         | {

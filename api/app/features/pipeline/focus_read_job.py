@@ -11,10 +11,10 @@ It can only raise. An entry without a usable answer is stored as `not_read` and 
 `partial` or `failed`, never taken for "no link". It is asked about in at most `focus_read_repo.MOST_SORTS` sorts of the
 version, because every decision about a page sorts again and each call costs money. The try is counted, and the entry
 marked as being asked about, in a transaction that ends before the call: a second job that runs beside this one leaves
-those entries alone and asks about the others, and a job that dies has used the tries it may have paid for. Only a call
-known to have got no answer gives its try back. When the model is not there (or the
-case's cost limit is reached) it asks no further and the job still finishes: the other searches' piles are not held back
-by this one. An error while storing is not caught, so the worker tries the job again.
+those entries alone and asks about the others, and a job that dies has used the tries it may have paid for. Only a
+request that cannot have reached the model gives its try back: a busy service, a timeout and a refusal do not. When the
+model is not there (or the case's cost limit is reached) it asks no further and the job still finishes: the other
+searches' piles are not held back by this one. An error while storing is not caught, so the worker tries the job again.
 
 Logs hold ids and the kind of error only (rule 6).
 """
@@ -108,17 +108,19 @@ async def read_focus_entries(ctx: JobContext) -> None:
         return pii.strip(text, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth).text
 
     async def ask(
-        model: AiKit, items: Sequence[Item], models: dict[uuid.UUID, str], billed: set[uuid.UUID]
+        model: AiKit, items: Sequence[Item], models: dict[uuid.UUID, str], sent: set[uuid.UUID], billed: set[uuid.UUID]
     ) -> Mapping[str, Any]:
         _answered_by.set(None)
         ids = [item.entry_id for item in items]
+        text = focus_read.request_text(issues, items, strip)
+        sent.update(ids)
         try:
             answer = await model.run_detached(
                 ctx.database,
                 ctx.case_id,
                 task,
                 pack=pack,
-                text=focus_read.request_text(issues, items, strip),
+                text=text,
                 names=who.names,
                 dates_of_birth=who.dates_of_birth,
                 job_id=ctx.job_id,
@@ -137,7 +139,8 @@ async def read_focus_entries(ctx: JobContext) -> None:
 
     async def one(batch: list[EntryRow]) -> None:
         nonlocal finished
-        done, models, billed = BatchRead({}), dict[uuid.UUID, str](), set[uuid.UUID]()
+        done, models = BatchRead({}), dict[uuid.UUID, str]()
+        claimed, sent, billed = set[uuid.UUID](), set[uuid.UUID](), set[uuid.UUID]()
         if kit is not None and not stop.now:
             async with ctx.transaction() as conn:
                 stop.now = stop.now or not await _wanted(conn, ctx.case_id, version.id)
@@ -153,7 +156,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
                     )
                     items = [item for item in items if item.entry_id in claimed]
             if items:
-                done = await focus_read.read_batch(lambda some: ask(kit, some, models, billed), items, reasons)
+                done = await focus_read.read_batch(lambda some: ask(kit, some, models, sent, billed), items, reasons)
                 stop.after(done)
         if done.paused is not None:
             log.warning("a batch of entries has no AI read for case %s: %s", ctx.case_id, done.paused)
@@ -165,7 +168,7 @@ async def read_focus_entries(ctx: JobContext) -> None:
                 batch,
                 done.reads,
                 models,
-                unused=done.unanswered - billed,
+                unused=(done.unanswered | (claimed - sent)) - billed,
                 prompt_version=task.prompt_version,
                 job_id=ctx.job_id,
             )
