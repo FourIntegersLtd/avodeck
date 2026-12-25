@@ -1029,6 +1029,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | citation_style | Page references or paragraph references |
 | acknowledged_declaration_version | The pack declaration version the expert has read |
 | build_for_job | The final check run that must first build the report ("Check my report") |
+| printed_sha | A fingerprint (no words) of everything the draft printed: words, citations, pictures, headings, citation style and template. "Check my report" makes a new draft only when this would be different now; a draft with none is built again |
 
 ### report_section_texts
 | Field | In plain words |
