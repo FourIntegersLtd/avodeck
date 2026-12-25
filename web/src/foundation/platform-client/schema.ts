@@ -8338,6 +8338,12 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Can Undo Not Right
+             * @description Marked not right by the expert, so `undo` can put it back to what it was.
+             * @default false
+             */
+            can_undo_not_right: boolean;
+            /**
              * Cites Correction
              * @description Cites words the expert read differently from the computer ('Read by you').
              * @default false

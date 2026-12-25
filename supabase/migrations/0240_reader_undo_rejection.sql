@@ -114,7 +114,8 @@ begin
     end if;
   end if;
   -- Undoing "Not right" (0240): the named expert only, and only back to what the check log says the fact was. The one
-  -- other way back is the undo of a page set aside, for the facts it lists as checked before (`prior_facts`, 0108).
+  -- other way back is the undo of a page set aside, being made now, for the facts it lists as checked before
+  -- (`prior_facts`, 0108): of every case on the page's bundle, not only the one it is undone from (ADR 0034).
   if old.status = 'rejected' and new.status <> 'rejected' and session_user in ('app_api', 'app_worker') then
     perform 1 from app.cases c where c.id = new.case_id for share;
     if not exists (
@@ -129,7 +130,7 @@ begin
       new.status = 'verified' and exists (
         select 1 from app.page_quarantines q
           join app.pages p on p.id = q.page_id and p.quarantined
-        where q.case_id = old.case_id and q.page_id = old.page_id
+        where q.page_id = old.page_id and q.status = 'undone' and q.closed_at = now()
           and (q.prior_facts @> jsonb_build_array(jsonb_build_object('id', old.id, 'status', 'verified'))
                or q.prior_facts @> jsonb_build_array(jsonb_build_object('id', old.id, 'status', 'edited')))
       )

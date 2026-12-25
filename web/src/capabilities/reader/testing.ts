@@ -316,6 +316,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
         ...current,
         status: body.action === "correct" && current.needs_recheck ? current.status : status,
         needs_recheck: false,
+        can_undo_not_right: status === "rejected",
         version: current.version + 1,
         value: body.action === "edit" && body.new_value != null ? String(body.new_value) : current.value,
         fields: body.action === "edit" && body.fields != null ? { ...current.fields, ...(body.fields as Record<string, unknown>) } : current.fields,

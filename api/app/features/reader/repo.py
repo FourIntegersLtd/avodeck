@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from array import array
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
@@ -325,6 +325,8 @@ _FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(recheck)s) as needs_recheck,
     exists (select 1 from app.word_corrections c where c.page_id = f.page_id and c.superseded_at is null
             and c.word_ids && f.word_ids) as cites_correction,
+    case when f.status = 'rejected' and f.withdrawn_reason is null
+         then app.fact_status_before_rejection(f.id) is not null else false end as can_undo_not_right,
     case when f.status <> 'suggested' then (select v.person_id {_LATEST_CHECK}) end as verified_by,
     case when f.status <> 'suggested' then (select v.at {_LATEST_CHECK}) end as verified_at"""
 UNSURE_BELOW = 0.6  # a cited word read with less confidence than this is said to be unsure (U-067)
@@ -472,19 +474,38 @@ async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
     return bool(row and row[0])
 
 
-async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> tuple[str | None, bool]:
-    """What a rejected fact was before it was marked not right, from the check log (0240; None when it was not the
-    expert who rejected it), and whether that took a "Please check" flag off it."""
+class BeforeRejection(NamedTuple):
+    status: str | None  # from the check log (0240); None when it does not say the expert rejected the fact
+    please_check: bool  # it had the flag, or a cited word may read differently now than when it was rejected
+    read_again: bool  # the cited words were stored again since (or are gone), so its box may be elsewhere
+
+
+async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeRejection:
+    """What a rejected fact was before it was marked not right, and what happened to its words since.
+
+    A page read again stores its words anew and keeps none of the earlier reading, so whether they still read the
+    same cannot be known: that asks for a check, as it does for a checked fact whose words are not found. A move to
+    the clearer copy chose the words afresh, so only what came after it counts."""
     cur = await conn.execute(
-        """select app.fact_status_before_rejection(%(fact)s), exists (
+        """with f as (select x.page_id, x.word_ids, (select max(v.at) from app.fact_verifications v
+                        where v.fact_id = x.id and v.action in ('not_right', 'move')) as since
+                      from app.facts x where x.id = %(fact)s),
+             again as (select exists (select 1 from f cross join unnest(f.word_ids) w
+                         left join app.ocr_words o on o.page_id = f.page_id and o.word_id = w
+                         where o.word_id is null or o.created_at > f.since) as yes)
+           select app.fact_status_before_rejection(%(fact)s), exists (
              select 1 from app.fact_flag_history h where h.fact_id = %(fact)s and h.flagged_for = %(recheck)s
                and h.at = (select v.at from app.fact_verifications v where v.fact_id = %(fact)s
-                           and v.action = 'not_right' order by v.seq desc limit 1))""",
+                           and v.action = 'not_right' order by v.seq desc limit 1))
+             or again.yes or exists (
+             select 1 from f join app.word_corrections c on c.page_id = f.page_id and c.word_ids && f.word_ids
+             where c.created_at > f.since or c.superseded_at > f.since), again.yes
+           from again""",
         {"fact": fact_id, "recheck": RECHECK},
     )
     row = await cur.fetchone()
     assert row is not None
-    return row[0], row[1]
+    return BeforeRejection(*row)
 
 
 async def change_fact(

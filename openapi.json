@@ -6597,6 +6597,12 @@
             ],
             "title": "Bbox"
           },
+          "can_undo_not_right": {
+            "default": false,
+            "description": "Marked not right by the expert, so `undo` can put it back to what it was.",
+            "title": "Can Undo Not Right",
+            "type": "boolean"
+          },
           "cites_correction": {
             "default": false,
             "description": "Cites words the expert read differently from the computer ('Read by you').",

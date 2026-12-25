@@ -179,7 +179,7 @@ export function FactCard(p: FactCardProps) {
         </p>
       )}
 
-      {rejected ? (
+      {rejected ? fact.can_undo_not_right && (
         <div className="rd-actions">
           <Button variant="secondary" disabled={p.busy} onClick={p.onUndo}>
             {w("fact.undo")}

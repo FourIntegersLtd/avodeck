@@ -145,6 +145,8 @@ export const WORDS = {
   "fact.undo": "Undo",
   "read.check_set": "These are all right",
   "read.error.check_set": "These could not be checked together. Check them one at a time.",
+  "read.error.undo_first": "You marked this as not right. Press Undo first, then check it.",
+  "read.error.nothing_to_undo": "This can't be undone: there is no record of it being marked as not right.",
   "read.error.fact_relied_on": "This is used in your points or report, so it stays checked.",
   "fact.why_not": "Why not? (optional)",
   "fact.mark_not_right": "Mark as not right",

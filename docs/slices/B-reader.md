@@ -158,7 +158,7 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 ## UX audit fixes (2026-12-22, decisions 0041 to 0046)
 
 - Undo a check: `POST /cases/{id}/facts/{fact_id}/undo` (named expert, action `undo_check`). Refused once an opinion, report section, written answer, report change, citation, point or Points against flag rests on the fact (migrations 0237, 0238). The log takes the action `undo` (migration 0237).
-- Undo "Not right" (QA 25 Dec, BLOCKS-001): the same route gives a rejected fact back the status the check log says it had (suggested, verified or edited; migration 0240). `correct` on a rejected fact is refused, so an undo never checks a fact.
+- Undo "Not right" (QA 25 Dec, BLOCKS-001): the same route gives a rejected fact back the status the check log says it had (suggested, verified or edited; migration 0240). `correct` on a rejected fact is refused, so an undo never checks a fact. `FactOut.can_undo_not_right` says whether the Undo button is shown.
 - Checking a fact (verify or check a set) queues slice D's `suggest_links` job when the case has a confirmed question and none is already waiting.
 - Bulk check: `POST /cases/{id}/pages/{n}/facts/check` (named expert, action `bulk_check`), only after the page is read.
 - Keys that save something are off until switched on under "Keyboard shortcuts"; the setting lasts for the visit.

@@ -576,6 +576,8 @@ async def verify_fact(
     if status is None and rechecking and body.action in ("correct", "edit"):
         # "Please check" after a re-read: confirm as it was, or change it to cite the words there now.
         status = before["status"] if body.action == "correct" else "edited"
+    if before["status"] == "rejected":
+        raise ApiError("undo_first", "This was marked as not right. Undo that first.", 409)
     if status is None:
         raise ApiError("conflict", "This suggestion cannot be changed that way.", 409)
     value, word_ids, bbox = before["value"], before["word_ids"], before["bbox"]
@@ -675,7 +677,9 @@ async def verify_fact(
     )
     if after["status"] in _CHECKED:
         await _queue_link_suggestions(conn, case_id)
-    return out.model_copy(update={"verified_by": scope.person_id, "verified_at": logged_at})
+    # The row was read before its log row was written, so it could not say yet that this can be undone.
+    done = {"verified_by": scope.person_id, "verified_at": logged_at, "can_undo_not_right": status == "rejected"}
+    return out.model_copy(update=done)
 
 
 @router.post("/facts/{fact_id}/move", response_model=FactOut)
@@ -737,20 +741,15 @@ async def undo_check(
     the fact. "Not right": rejected to the status the check log says the fact had before."""
     before = await _checkable(conn, case_id, fact_id, version, scope)
     rejection = before["status"] == "rejected"
-    status, recheck = "suggested", False
+    status, recheck, bbox = "suggested", False, before["bbox"]
     if rejection:
-        earlier, recheck = await repo.before_rejection(conn, fact_id)
-        if earlier is None or before["withdrawn_reason"]:
-            raise ApiError("conflict", "This suggestion was withdrawn, so there is nothing to undo.", 409)
-        status = earlier
-        if status in _CHECKED and before["value"] and not recheck:
-            # Rule 2: the page may have been read again in between, and a rejected fact is not moved to its new words.
-            try:
-                await _shows(request, conn, case_id, before["page_id"], before["value"], before["word_ids"])
-            except ApiError as error:
-                if error.status != 422:
-                    raise
-                recheck = True
+        earlier = await repo.before_rejection(conn, fact_id)
+        if earlier.status is None or before["withdrawn_reason"]:
+            raise ApiError("nothing_to_undo", "There is no record of this being marked as not right.", 409)
+        status = earlier.status
+        recheck = status in _CHECKED and earlier.please_check
+        if earlier.read_again:  # a rejected fact is not moved with its words when its page is read again
+            bbox = await repo.word_box(conn, before["page_id"], before["word_ids"])
     elif before["status"] != "verified":
         raise ApiError("conflict", "Only a fact marked as correct or not right can be undone.", 409)
     elif await repo.relied_on(conn, fact_id):
@@ -763,7 +762,7 @@ async def undo_check(
         value=before["value"],
         word_ids=before["word_ids"],
         page_id=before["page_id"],
-        bbox=before["bbox"],
+        bbox=bbox,
         fields=before["fields"],
         event_date=before["event_date"],
     )
