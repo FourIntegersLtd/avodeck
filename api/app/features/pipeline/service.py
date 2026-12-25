@@ -2062,8 +2062,10 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if fact.event_date is not None and marked and when != fact.event_date:
                     continue  # possible now, but not read again: the date stays, and so does its mark
-                if marked and basis == dates.PRINTED and date_repair.borrowed(
-                    fact.kind, fact.fields, fact.word_ids, ordered, struck, lines, pack
+                if (
+                    marked
+                    and basis == dates.PRINTED
+                    and date_repair.borrowed(fact.kind, fact.fields, fact.word_ids, ordered, struck, lines, pack)
                 ):
                     basis = dates.LINE_ABOVE
                 if when is not None and basis is not None and basis != dates.PLEASE_CHECK:

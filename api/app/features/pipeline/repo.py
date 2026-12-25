@@ -2410,8 +2410,9 @@ async def set_entry_event_date(conn: AsyncConnection, entry_id: uuid.UUID, when:
 
 async def mark_impossible_facts(conn: AsyncConnection, case_id: uuid.UUID, born: dt.date | None) -> int:
     """Marks every unchecked suggestion dated before the birth or after today `please_check`, and returns how many; one
-    whose century the software chose (`printed_century`) is left to the job. The date is kept, so it can be listed: nothing here ever takes one away (the job reads each fact again
-    first and changes its date only through `set_fact_event_date`)."""
+    whose century the software chose (`printed_century`) is left to the job. The date is kept, so it can be listed:
+    nothing here ever takes one away (the job reads each fact again first and changes its date only through
+    `set_fact_event_date`)."""
     cur = await conn.execute(
         "update app.facts set date_basis = 'please_check'"
         " where case_id = %s and status = 'suggested' and date_basis in ('printed', 'line_above')"
