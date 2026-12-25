@@ -18,7 +18,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -522,14 +522,28 @@ async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focu
     return await focus.current_focus_version(conn, case_id)
 
 
+OpenedPages = Callable[[AsyncConnection, uuid.UUID, uuid.UUID], Awaitable[set[uuid.UUID]]]
+
+
+async def opened_page_ids(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
+    """`served_page_ids` for a request, access checked once (`app.report_opened_page_ids`, 0621): the API's row-level
+    security on the table checks it again for every page the person opened."""
+    cur = await conn.execute("select app.report_opened_page_ids(%s, %s)", (case_id, person_id))
+    return {row[0] for row in await cur.fetchall()}
+
+
 async def review_scope(
-    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, pack: MergedPack
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    reads: PageReadLog | None,
+    pack: MergedPack,
+    opened_pages: OpenedPages = served_page_ids,
 ) -> list[Para] | None:
     """What the expert reviewed, in words: the records read in full, those read through an entry, those opened and
     not read and those not opened (page numbers only), the issues and words used, the spot check, the facts of the
     sort (`scope_facts`: entries to read in full, entries opened, searches, earlier checks) and what the AI did.
     None when the appendix does not apply. It holds the expert's own issue words, which they confirmed, and no record
-    text."""
+    text. A request passes `opened_page_ids`; the build's own job reads the table."""
     version = await review_scope_active(conn, case_id)
     if version is None:
         return None
@@ -553,7 +567,7 @@ async def review_scope(
             if r.person_id == expert and r.counts_for_citing and r.via != "entry" and r.page_no in number
         }
         via_entry -= whole
-        served = await served_page_ids(conn, case_id, expert)
+        served = await opened_pages(conn, case_id, expert)
     full = read - via_entry
     # A page that cannot be read and has no typing is its own kind of page: "could not read", not "did not open".
     unreadable = sorted(s.no for pid, s in pages.items() if pid not in read and s.untyped)
