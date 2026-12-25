@@ -525,7 +525,8 @@ async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> BeforeR
            select app.fact_status_before_rejection(%(fact)s), exists (
              select 1 from app.fact_flag_history h where h.fact_id = %(fact)s and h.flagged_for = %(recheck)s
                and h.at = (select v.at from app.fact_verifications v where v.fact_id = %(fact)s
-                           and v.action = 'not_right' and v.reason is distinct from 'repair_0241' order by v.seq desc limit 1))
+                           and v.action = 'not_right' and v.reason is distinct from 'repair_0241'
+                           order by v.seq desc limit 1))
              or again.yes or exists (
              select 1 from f join app.word_corrections c on c.page_id = f.page_id and c.word_ids && f.word_ids
              where c.created_at > f.since or c.superseded_at > f.since), again.yes
