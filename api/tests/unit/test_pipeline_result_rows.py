@@ -507,7 +507,7 @@ SIDE_BY_SIDE = [("TSH", "2.6", "mU/L", "0.3-4.2", "Cholesterol", "7.9", "mmol/L"
 @pytest.mark.parametrize(
     ("figure", "name", "unit", "also", "left_out"),
     [
-        ("2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}, set()),
+        ("2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}, {"reference_range"}),  # it could open the next one
         ("7.9", "Cholesterol", "mmol/L", {"flag": "High"}, set()),
         ("2.6", "Cholesterol", "mU/L", {}, {"test"}),
         ("7.9", "TSH", "mmol/L", {}, {"test"}),
@@ -568,7 +568,7 @@ def test_a_name_that_is_only_part_of_the_printed_name_is_marked(
 @pytest.mark.parametrize(
     ("text", "flag", "kept"),
     [
-        ("Volume 3 L", "L", True),  # litres, or low: nothing on the page reads it as a unit
+        ("Volume 3 L", "L", False),  # litres, or low
         ("Volume 3L", "L", False),
         ("INR 3 High", "High", True),
         ("HbA1c 3 High >5.3", "High", False),  # what the limit is, or what the result is
@@ -752,12 +752,9 @@ def test_nothing_from_past_the_next_figure_or_name_is_kept_unmarked(
         ("Weight|72|kg|BMI|24.5|kg/m2", "24.5", "BMI", "kg/m2", {}),
         ("Hb|112|g/L|(L),|MCV|77|fL|(L),|Ferritin|9|ug/L|(L)", "77", "MCV", "fL", {"flag": "(L)"}),
         ("Hb|112|g/L|(L),|MCV|77|fL|(L),|Ferritin|9|ug/L|(L)", "9", "Ferritin", "ug/L", {"flag": "(L)"}),
-        ("TSH|2.6|mU/L|0.3-4.2|Cholesterol|7.9|mmol/L", "2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}),
+        ("TSH|2.6|mU/L|0.3-4.2|Cholesterol|7.9|mmol/L|0-5.0", "2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}),
         ("CA 19-9|30|kU/L", "30", "CA 19-9", "kU/L", {}),
         ("Sodium|140|138|139|mmol/L|133-146", "140", "Sodium", "mmol/L", {"reference_range": "133-146"}),
-        ("INR|2.5|H", "2.5", "INR", "", {"flag": "H"}),
-        ("pH|7.35|L|7.35 - 7.45", "7.35", "pH", "", {"flag": "L", "reference_range": "7.35 - 7.45"}),
-        ("Haematocrit|0.35|L|0.37 - 0.47", "0.35", "Haematocrit", "", {"flag": "L"}),
         ("Cholesterol|4.8|mmol/L|Lab: 4521", "4.8", "Cholesterol", "mmol/L", {}),
         ("Cholesterol|4.8|mmol/L|Page 3", "4.8", "Cholesterol", "mmol/L", {}),
         ("Sodium|140|mmol/L|133 to 146", "140", "Sodium", "mmol/L", {}),
@@ -843,3 +840,65 @@ def test_a_unit_before_the_first_column_is_not_a_later_ones_when_another_unit_st
     for page in both_ways("Glucose|mg/dL|90|mmol/L|138"):
         got = page.check(["138"], name="Glucose", unit="mg/dL")
         assert got.doubt == result_rows.OTHER_ROW and "unit" in got.leave_out
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "flag"),
+    [
+        ("Volume|3|L", "3", "Volume", "L"),
+        ("Urine output|2|L|0.8 - 2.0", "2", "Urine output", "L"),
+        ("INR|2.5|H", "2.5", "INR", "H"),  # the same shape, so it is marked too
+        ("pH|7.35|L|7.35 - 7.45", "7.35", "pH", "L"),
+        ("Haematocrit|0.35|L|0.37 - 0.47", "0.35", "Haematocrit", "L"),
+    ],
+)
+def test_a_short_flag_with_no_unit_is_left_out_and_marked(row: str, figure: str, name: str, flag: str) -> None:
+    for page in both_ways(row):
+        got = page.check([figure], name=name, also={"flag": flag})
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"})), row
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also", "left_out"),
+    [
+        # Columns printed before the names: what stands right before the next name is the next result's.
+        ("H|Hb|180|g/L|L|Ferritin|9|ug/L", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
+        ("3.5-5.3|K|4.1|mmol/L|133-146|Na|140", "4.1", "K", "mmol/L", {"reference_range": "133-146"}, "range"),
+        ("g/L|Hb|180|ug/L|Ferritin|9", "180", "Hb", "ug/L", {}, "unit"),
+        ("H|3.5-5.3|K|5.9|mmol/L|L|133-146|Na|130", "5.9", "K", "mmol/L", {"flag": "L"}, "flag"),
+        ("3.5-5.3|K|4.1|mmol/L|133-146|Na|140|2.0-7.5|WBC|9", "140", "Na", "", {"reference_range": "2.0-7.5"}, "range"),
+        ("3.5-5.3|K|4.1|4.2|133-146|Na|140", "4.1", "K", "", {"reference_range": "133-146"}, "range"),
+        # Nothing before the first name and nothing after the last figure: it cannot be told.
+        ("Hb|180|g/L|L|Ferritin|9|ug/L", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
+        ("K|4.1|mmol/L|133-146|Na|140", "4.1", "K", "mmol/L", {"reference_range": "133-146"}, "range"),
+    ],
+)  # fmt: skip
+def test_what_stands_right_before_the_next_name_may_be_the_next_results(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str], left_out: str
+) -> None:
+    key = {"range": "reference_range"}.get(left_out, left_out)
+    for page in both_ways(row):
+        got = page.check([figure], name=name, unit=unit, also=also)
+        assert got.doubt == result_rows.OTHER_ROW and key in got.leave_out, row
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also"),
+    [
+        ("Hb|180|g/L|H|Ferritin|9|ug/L|L", "180", "Hb", "g/L", {"flag": "H"}),
+        ("K|4.1|mmol/L|3.5-5.3|Na|140|mmol/L|133-146", "4.1", "K", "mmol/L", {"reference_range": "3.5-5.3"}),
+        ("Pulse|72|bpm|Temp|36.8", "72", "Pulse", "bpm", {}),
+        ("Hb|180 g/L H|Ferritin|9|ug/L", "180", "Hb", "g/L", {"flag": "H"}),  # beside its figure, a gap before the name
+    ],
+)  # fmt: skip
+def test_what_follows_the_last_figure_too_belongs_to_the_figure_before_it(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str]
+) -> None:
+    got = Page([tuple(row.split("|"))]).check([figure], name=name, unit=unit, also=also, flags=["H", "L"])
+    assert got == result_rows.Checked(), row
+
+
+def test_typed_out_a_unit_before_the_names_is_not_the_result_befores() -> None:
+    page = typed("mmol/L Potassium 4.1 ug/L Ferritin 9 g/L Haemoglobin 180")
+    got = page.check(["Ferritin", "9"], name="Ferritin", unit="g/L")
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"unit"}))
