@@ -1993,7 +1993,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
     after the pages were read, so an entry or an unchecked fact dated before it (or after today) is read again
     with it known: a two-digit year may fit the other century, and what still cannot be right is `please_check`, never
     shown as a plain date. A mark that a corrected date of birth makes needless comes off when the same date is read
-    again; when it is not, the date and its mark both stay: a date that is possible is never taken away or replaced."""
+    again; when it is not, the date and its mark both stay: a marked date that became possible is never taken away."""
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
@@ -2062,6 +2062,10 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 )
                 if fact.event_date is not None and marked and when != fact.event_date:
                     continue  # possible now, but not read again: the date stays, and so does its mark
+                if marked and basis == dates.PRINTED and date_repair.borrowed(
+                    fact.kind, fact.fields, fact.word_ids, ordered, struck, lines, pack
+                ):
+                    basis = dates.LINE_ABOVE
                 if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
                     cited = date_repair.cited_with(fact.word_ids, extra, ordered) if extra else None
                     if dates.doubtful(when, who.dates_of_birth):

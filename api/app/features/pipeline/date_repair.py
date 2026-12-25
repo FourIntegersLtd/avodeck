@@ -127,6 +127,26 @@ def line_above_of(
     return when, dates.LINE_ABOVE, list(printed.word_ids)
 
 
+def borrowed(
+    kind: str,
+    fields: Mapping[str, Any],
+    word_ids: Sequence[str],
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+) -> bool:
+    """Whether the date among a fact's cited words came from the line above: the model pointed at none, and it is
+    printed on an earlier line than the end of the citation (`cited_with` added its words)."""
+    field = dates.date_field(pack, kind)
+    if field is None or str(fields.get(field) or "").strip():
+        return False
+    ids = set(word_ids)
+    cited = [(w, t) for w, t in ordered if w in ids and w not in struck and w in lines]
+    found = dates.find(cited, pack)
+    return bool(found) and lines[found[0].word_ids[-1]] < lines[cited[-1][0]]
+
+
 def cited_with(word_ids: Sequence[str], extra: Sequence[str], ordered: Sequence[tuple[str, str]]) -> list[str]:
     """The run of words from the date's start to the fact's end, in reading order.
 
