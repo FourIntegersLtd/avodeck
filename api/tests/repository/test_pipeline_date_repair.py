@@ -393,6 +393,7 @@ async def test_repair_job_takes_back_a_suggestions_date_that_is_not_printed_wher
     field = dates.date_field(pack, "result")
     assert field is not None
     rows = [("w1", "12.5.86", 0), ("w2", "TSH", 0), ("w3", "8.9", 0), ("w4", "19.9.86", 100), ("w5", "TSH", 100)]
+    rows += [("w6", "3", 200), ("w7", "Feb", 200), ("w8", "2024", 200), ("w9", "seen", 300), ("w10", "TSH", 400)]
     wrong = dt.date(1988, 6, 12)
 
     def fact(word: str, pointed: str | None, when: dt.date, status: str = "suggested") -> uuid.UUID:
@@ -405,6 +406,10 @@ async def test_repair_job_takes_back_a_suggestions_date_that_is_not_printed_wher
     other_line = fact("w5", "12.5.86", dt.date(1986, 5, 12))
     good = fact("w5", "19.9.86", dt.date(1986, 9, 19))
     checked = fact("w2", None, wrong, "verified")
+    spoken = fact("w10", None, dt.date(2024, 2, 3))  # the model wrote 03/02/2024, which is not how the page has it
+    admin.execute(
+        "update app.facts set available_at = event_date, availability_basis = 'own_record' where id = %s", (other_line,)
+    )
     async with harness(
         admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
         expert=expert, case_id=case_id, ocr_store=None,
@@ -420,5 +425,8 @@ async def test_repair_job_takes_back_a_suggestions_date_that_is_not_printed_wher
 
     assert row(bad) == (dt.date(1986, 5, 12), "line_above", ["w1"])
     assert row(other_line) == (None, "please_check", [])
-    assert row(good)[:2] == (dt.date(1986, 9, 19), "printed_century")
+    assert row(good) == (dt.date(1986, 9, 19), "printed_century", ["w4"]), "the date holds and now has its words"
+    assert row(spoken) == (dt.date(2024, 2, 3), "printed", ["w6", "w7", "w8"])
+    arrived = admin.execute("select available_at, availability_basis from app.facts where id = %s", (other_line,))
+    assert arrived.fetchone() == (None, None), "the date taken back no longer places it on the timeline"
     assert row(checked) == (wrong, "printed_century", []), "the expert's own check is never rewritten"

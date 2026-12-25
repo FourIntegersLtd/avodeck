@@ -2322,13 +2322,14 @@ class UndatedFact:
     word_ids: list[str]
     status: str
     event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
+    date_has_words: bool = False  # the words that print it are kept with it (0165)
 
 
 async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedFact]:
     """The case's facts the repair job looks at: every one without a date, and every suggestion nobody has checked
     whose date was read from print, since the job takes back a date that is not printed where the fact is."""
     cur = await conn.execute(
-        "select id, page_id, kind, fields, word_ids, status, event_date from app.facts"
+        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}' from app.facts"
         " where case_id = %s and (event_date is null and status <> 'rejected'"
         " or status = 'suggested' and date_basis in ('printed', 'printed_century')) order by page_id, id",
         (case_id,),
@@ -2342,6 +2343,7 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
             word_ids=list(r[4] or []),
             status=str(r[5]),
             event_date=r[6],
+            date_has_words=bool(r[7]),
         )
         for r in await cur.fetchall()
     ]
@@ -2434,7 +2436,10 @@ async def set_fact_event_date(
         return False
     await conn.execute(
         "update app.facts set event_date = %s, date_basis = %s, word_ids = coalesce(%s::text[], word_ids),"
-        " date_word_ids = %s where case_id = %s and id = %s",
+        " date_word_ids = %s,"
+        # When it reached the clinician was worked out from the old date: the screens work it out again (slice D).
+        " available_at = case when availability_basis = 'own_record' then null else available_at end,"
+        " availability_basis = nullif(availability_basis, 'own_record') where case_id = %s and id = %s",
         (when, basis, list(word_ids) if word_ids is not None else None, list(date_word_ids), case_id, fact_id),
     )
     if before[0] in ("verified", "edited"):

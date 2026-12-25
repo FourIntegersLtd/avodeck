@@ -82,6 +82,36 @@ def test_a_date_in_the_heading_well_above_a_table_is_read(pack: MergedPack) -> N
     assert (got.when, got.basis) == (dt.date(2024, 2, 3), dates.PRINTED)
 
 
+def test_a_date_after_the_value_on_its_line_is_read(pack: MergedPack) -> None:
+    page = ["Collected 01/02/2024", "Sodium 140 mmol/L 12/03/2024"]
+    assert date_of(pack, page, "Sodium 140", "12/03/2024").when == dt.date(2024, 3, 12)
+    assert date_of(pack, page, "Sodium 140", "01/02/2024").basis == dates.PLEASE_CHECK
+
+
+@pytest.mark.parametrize("label", ["", "Date: ", "Tue "])
+def test_an_earlier_visits_date_is_refused_however_the_visit_line_opens(pack: MergedPack, label: str) -> None:
+    page = [f"{label}12/05/2020 seen", "TSH 1.1", f"{label}19/09/2020 seen", "TSH 4.1"]
+    assert date_of(pack, page, "TSH 4.1", "12/05/2020").basis == dates.PLEASE_CHECK
+    assert date_of(pack, page, "TSH 4.1", "19/09/2020").when == dt.date(2020, 9, 19)
+
+
+def test_dated_lines_of_one_heading_are_all_read(pack: MergedPack) -> None:
+    page = ["Requested 08/02/2021", "Examination date 15/02/2021", "Reported 16/02/2021", "Findings", "Normal"]
+    for printed, day in (("08/02/2021", 8), ("15/02/2021", 15), ("16/02/2021", 16)):
+        assert date_of(pack, page, "Normal", printed).when == dt.date(2021, 2, day)
+
+
+def test_a_birth_date_never_dates_a_fact(pack: MergedPack) -> None:
+    ordered, lines = laid_out(["DOB 14/03/1969", "TSH 4.1"])
+    field = dates.date_field(pack, KIND)
+    assert field is not None
+    got = date_repair.date_a_fact(
+        KIND, {field: "14/03/1969"}, ["w3", "w4"], ordered, set(), lines, pack,
+        anchor=ANCHOR, dates_of_birth=[dt.date(1969, 3, 14)],
+    )  # fmt: skip
+    assert (got.when, got.basis) == (None, dates.PLEASE_CHECK)
+
+
 def test_a_checked_facts_date_comes_only_from_the_words_it_cites(pack: MergedPack) -> None:
     """The reader's call has no lines: a pointer the cited words do not print gives no date."""
     ordered, _ = laid_out(CARD)

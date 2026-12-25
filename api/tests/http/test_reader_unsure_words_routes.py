@@ -59,6 +59,13 @@ async def test_a_figure_or_date_in_handwriting_is_unsure_however_sure_the_readin
     words_only = fact("seen well", ids[0:2], [])
     by_date = fact("seen well", ids[0:2], [ids[4]])
     split = fact("TSH 8 9", ids[0:2], [])  # the words cannot be told apart: all of them
+    detail = fact("seen well", ids[0:2], [])
+    dated_only = fact("seen well", ids[0:2], [])
+    for fact_id, fields in (
+        (detail, '{"examination": "BP 189"}'),
+        (dated_only, '{"date": "12.5.86", "seen": "12 May 1986"}'),
+    ):
+        admin.execute("update app.facts set fields = %s where id = %s", (fields, fact_id))
     admin.execute(
         "update app.ocr_words set handwritten = true, confidence = 0.97 where page_id = %s and word_id = any(%s)",
         (page, [ids[0], ids[1], ids[4]]),
@@ -71,7 +78,8 @@ async def test_a_figure_or_date_in_handwriting_is_unsure_however_sure_the_readin
 
     shown = await unsure()
     assert shown[figure] == [ids[1]]
-    assert shown[words_only] == []
+    assert shown[words_only] == shown[dated_only] == []
+    assert shown[detail] == ids[0:2], "a figure in a detail: the words that give it cannot be told apart"
     assert shown[by_date] == [ids[4]]
     assert shown[split] == ids[0:2]
     admin.execute("update app.ocr_words set handwritten = false where page_id = %s", (page,))

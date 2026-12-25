@@ -42,36 +42,54 @@ def _hits(pointed: str, found: Sequence[dates.Printed], pack: MergedPack) -> lis
     ]
 
 
+def _opens_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:
+    """Whether the date starting at `at` opens its line, bare or after one short word ("Date:", a weekday)."""
+    line = lines.get(live[at][0])
+    return at < 2 or lines.get(live[at - 1][0]) != line or lines.get(live[at - 2][0]) != line
+
+
+def _ends_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:
+    return at + 1 == len(live) or lines.get(live[at + 1][0]) != lines.get(live[at][0])
+
+
 def _pointed(
     pointed: str,
     word_ids: Collection[str],
     live: Sequence[tuple[str, str]],
     lines: Mapping[str, int] | None,
     pack: MergedPack,
+    births: Collection[dt.date],
 ) -> dates.Printed | None:
-    """The printed date the model points at, when it stands in the cited words or (with `lines`) above the fact.
+    """The printed date the model points at, when it stands in the cited words or (with `lines`) on the fact's line
+    or above it. A birth date dates nothing.
 
-    A date printed in the cited words or before them on the same line is the fact's own: a pointer that disagrees is
-    refused. So is one that skips over a nearer line that starts with a date, as on a card with a line a visit."""
+    A date printed in the cited words, or else on their line, is the fact's own: a pointer that disagrees is refused.
+    So is one that skips over the nearest dated line above, as on a card with a line a visit. A dated line is one that
+    opens with a date, bare or after one short word; lines right above it that end with a date too (requested,
+    collected, reported) are one heading with it."""
     position = {w: i for i, (w, _) in enumerate(live)}
-    first = min(position[w] for w in word_ids if w in position)
-    printed = dates.find(live, pack)
+    cited = [position[w] for w in word_ids if w in position]
+    printed = [d for d in dates.find(live, pack) if not dates.is_birth(d, births)]
     own = [d for d in printed if set(d.word_ids) <= set(word_ids)]
-    if own or lines is None or live[first][0] not in lines:
+    if own or lines is None or live[min(cited)][0] not in lines:
         hits = _hits(pointed, own, pack)
         return hits[0] if len({(d.value, d.ambiguous) for d in hits}) == 1 else None
-    here = lines[live[first][0]]
-    above = [d for d in printed if position[d.word_ids[-1]] < first]
-    beside = [d for d in above if lines.get(d.word_ids[0]) == here]
+    here = {lines[live[i][0]] for i in cited if live[i][0] in lines}
+    beside = [d for d in printed if lines.get(d.word_ids[0]) in here]
     if beside:
-        above = beside
-    else:
-        starts = [
-            n
-            for n, d in enumerate(above)
-            if (at := position[d.word_ids[0]]) == 0 or lines.get(live[at - 1][0]) != lines.get(d.word_ids[0])
-        ]
-        above = above[starts[-1] :] if starts else above
+        hits = _hits(pointed, beside, pack)
+        return hits[0] if hits else None
+    above = [d for d in printed if position[d.word_ids[-1]] < min(cited)]
+    opens = [n for n, d in enumerate(above) if _opens_line(position[d.word_ids[0]], live, lines)]
+    if opens:
+        first = opens[-1]
+        while first > 0 and all(
+            _ends_line(position[d.word_ids[-1]], live, lines) for d in above[first - 1 : first + 1]
+        ):
+            if lines[above[first].word_ids[0]] - lines[above[first - 1].word_ids[0]] > 1:
+                break
+            first -= 1
+        above = above[first:]
     hits = _hits(pointed, above, pack)
     return hits[-1] if hits else None
 
@@ -88,7 +106,9 @@ def resolve_fact_event_date(
     anchor: dt.date | None = None,
 ) -> tuple[dt.date | None, str | None]:
     """The contract's form (slice B, when a fact is checked): only the words the fact cites are looked at."""
-    got = _resolve(kind, fields, word_ids, ordered, struck, None, pack, allow_century=allow_century, anchor=anchor)
+    got = _resolve(
+        kind, fields, word_ids, ordered, struck, None, pack, allow_century=allow_century, anchor=anchor, births=()
+    )
     return got.when, got.basis
 
 
@@ -103,6 +123,7 @@ def _resolve(
     *,
     allow_century: bool,
     anchor: dt.date | None,
+    births: Collection[dt.date],
 ) -> Dated:
     ids = set(word_ids)
     live = [(w, t) for w, t in ordered if w not in struck]
@@ -112,7 +133,7 @@ def _resolve(
     field = dates.date_field(pack, kind)
     pointed = str((fields.get(field) if field else None) or "").strip()
     if pointed:
-        printed = _pointed(pointed, ids, live, lines, pack)
+        printed = _pointed(pointed, ids, live, lines, pack, births)
     else:
         found = dates.find(cited, pack)
         printed = found[0] if len(found) == 1 else None
@@ -243,7 +264,9 @@ def date_a_fact(
 
     With no date, basis is `please_check` when the model pointed at a date that is not printed where the fact is,
     or could not be read, else None."""
-    got = _resolve(kind, fields, word_ids, ordered, struck, lines, pack, allow_century=True, anchor=anchor)
+    got = _resolve(
+        kind, fields, word_ids, ordered, struck, lines, pack, allow_century=True, anchor=anchor, births=dates_of_birth
+    )
     born = min(dates_of_birth, default=None)
     if got.basis == dates.PRINTED_CENTURY and got.when is not None and born is not None and got.when < born:
         return Dated(basis=dates.PLEASE_CHECK)  # no century fits: never shown as a date before the birth
@@ -259,3 +282,33 @@ def date_a_fact(
     if field and str(fields.get(field) or "").strip():
         return Dated(basis=dates.PLEASE_CHECK)
     return Dated()
+
+
+def still_printed(
+    kind: str,
+    fields: Mapping[str, Any],
+    when: dt.date,
+    word_ids: Sequence[str],
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    *,
+    anchor: dt.date,
+    dates_of_birth: Collection[dt.date] = (),
+) -> Dated | None:
+    """The date `when` as `date_a_fact` finds it printed where the fact is, or None. For the repair job: the pointer
+    kept with a fact is dropped when the model wrote the date another way than the page does ("03/02/2024" for
+    "3 Feb 2024"), so the date the fact has stands in for it."""
+    field = dates.date_field(pack, kind)
+    if field is None:
+        return None
+    day, month = (when.month, when.day) if pack.date_order == "MDY" else (when.day, when.month)
+    for pointer in (when.isoformat(), f"{day}/{month}/{when.year % 100:02}"):
+        got = date_a_fact(
+            kind, {**fields, field: pointer}, word_ids, ordered, struck, lines, pack,
+            anchor=anchor, line_above=False, dates_of_birth=dates_of_birth,
+        )  # fmt: skip
+        if got.when == when:
+            return got
+    return None
