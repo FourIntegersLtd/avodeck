@@ -5868,8 +5868,23 @@
         "type": "object"
       },
       "EntriesMoved": {
-        "description": "Entries in another group than under the last version that was sorted: counts only (rule 6).",
+        "description": "Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the\nmust-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart.",
         "properties": {
+          "added": {
+            "default": 0,
+            "title": "Added",
+            "type": "integer"
+          },
+          "core_joined": {
+            "default": 0,
+            "title": "Core Joined",
+            "type": "integer"
+          },
+          "core_left": {
+            "default": 0,
+            "title": "Core Left",
+            "type": "integer"
+          },
           "earlier": {
             "title": "Earlier",
             "type": "integer"
@@ -23749,6 +23764,14 @@
               }
             ],
             "title": "Specialty"
+          },
+          "unsure": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TranscriptUnsure"
+            },
+            "title": "Unsure",
+            "type": "array"
           }
         },
         "required": [
@@ -23959,6 +23982,40 @@
           "id"
         ],
         "title": "TranscriptSaved",
+        "type": "object"
+      },
+      "TranscriptUnsure": {
+        "description": "Where the computer was not sure of the printed words: a place in the entry's lines, never the words.",
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "part": {
+            "enum": [
+              "before",
+              "lines",
+              "after"
+            ],
+            "title": "Part",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part",
+          "line",
+          "start",
+          "end"
+        ],
+        "title": "TranscriptUnsure",
         "type": "object"
       },
       "TranscriptionIn": {

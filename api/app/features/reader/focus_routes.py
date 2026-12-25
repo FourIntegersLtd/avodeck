@@ -40,7 +40,6 @@ from app.features.reader.focus_schemas import (
     AddWordIn,
     AddWordOut,
     ApplyWordsIn,
-    EntriesMoved,
     EntryReadIn,
     EntryReadOut,
     FocusSearchesOut,
@@ -203,7 +202,7 @@ async def list_searches(case_id: uuid.UUID, access: View, _on: On, conn: DbConn)
     ]
     out = FocusSearchesOut(focus_version=current.version, searches=searches)
     if (moved := await entries_moved(conn, case_id, current)) is not None:
-        out.moved = EntriesMoved(earlier=moved[0], later=moved[1])
+        out.moved = moved
     return out
 
 
