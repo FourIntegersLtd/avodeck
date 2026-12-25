@@ -1,0 +1,82 @@
+"""What the software could not read reliably, as the "What I reviewed" appendix states it (WRONG-006).
+
+Two counts, each the one a screen shows, so the report never gives a smaller figure than the expert was shown:
+
+- pages with no facts listed, told apart as not read properly and nothing to list (the bundle screen, slice A's
+  `no_fact_pages`). No shared contract gives them, so `software_unread` asks the same question of the tables;
+  `test_report_unreadable_counts.py` holds the two to the same answer.
+- entries in the group "Could not be read reliably" (the reading order), from the focus contract.
+
+Neither is about what the expert read: the pages the expert could not read are counted in `assemble.review_scope`.
+Counts only, no page text.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+
+from psycopg import AsyncConnection
+
+from app.core.contracts import focus
+from app.core.contracts.set_aside import not_set_aside_sql
+from app.features.report.words import by_number, counted, word
+
+
+@dataclass(frozen=True)
+class SoftwareUnread:
+    """`entries` is 0 until the version's records are sorted: which entries are hard to read is not known before."""
+
+    pages_failed: int = 0
+    pages_empty: int = 0
+    entries: int = 0
+
+
+async def software_unread(conn: AsyncConnection, case_id: uuid.UUID, version: focus.FocusVersion) -> SoftwareUnread:
+    """A page still to be processed is in neither count, and nor is one set aside. A fact the expert rejected was still
+    listed; one a second reading replaced was not."""
+    cur = await conn.execute(
+        "select count(*) filter (where failed), count(*) filter (where not failed) from ("
+        "select p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
+        " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words') as failed"
+        " from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + not_set_aside_sql("p")
+        + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
+        " and not exists (select 1 from app.facts f where f.page_id = p.id"
+        " and (f.status <> 'rejected' or f.withdrawn_reason is distinct from 'replaced'))) unlisted",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    failed, empty = row if row is not None else (0, 0)
+    bands = await focus.entry_bands(conn, case_id, version.version)
+    return SoftwareUnread(int(failed), int(empty), bands.counts.get("unreadable", 0))
+
+
+def unread_lines(found: SoftwareUnread, language: str) -> list[str]:
+    """One sentence for each count, then what they are. A count of none is left out: it says what the software
+    noticed, not that everything else was read well."""
+    out = []
+    failed, empty = found.pages_failed, found.pages_empty
+    if failed and empty:
+        out.append(
+            word(
+                language,
+                "scope_software_pages",
+                total=counted(language, "page", failed + empty),
+                failed=counted(language, "page", failed),
+                empty=counted(language, "page", empty),
+            )
+        )
+    elif failed or empty:
+        out.append(
+            word(
+                language,
+                "scope_software_pages_failed" if failed else "scope_software_pages_empty",
+                pages=counted(language, "page", failed or empty),
+                them=by_number(language, "them", failed or empty),
+            )
+        )
+    if found.entries:
+        out.append(word(language, "scope_software_entries", entries=counted(language, "entry", found.entries)))
+    return [*out, word(language, "scope_software_about")] if out else []
