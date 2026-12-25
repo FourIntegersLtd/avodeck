@@ -463,14 +463,33 @@ async def test_a_picture_that_could_not_be_fetched_writes_no_served_row(
     assert _served_rows(admin, page) == (0,)
 
 
-async def test_with_the_flag_off_a_picture_writes_no_served_row(
+async def test_with_the_flag_off_an_opened_page_is_still_recorded(
     client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
 ) -> None:
+    """BLOCKS-005: focused review may be switched on later, and the report then says which pages were opened."""
     admin.execute(
         "update app.feature_flags set enabled = false where key = 'focus_filter' and scope_id = %s", (world["expert"],)
     )
     await serve(world, world["expert"], 1)  # asserts the picture came back
-    assert _served_rows(admin, world["pages"][1]) == (0,)
+    await serve(world, world["expert"], 1)  # opened again: still the one row
+    assert _served_rows(admin, world["pages"][1]) == (1,)
+    await serve(world, world["assistant"], 2)  # another person's opening is their own
+    assert admin.execute(
+        "select page_id, person_id from app.page_pictures_served where page_id = any(%s) order by created_at",
+        ([world["pages"][1], world["pages"][2]],),
+    ).fetchall() == [(world["pages"][1], world["expert"]), (world["pages"][2], world["assistant"])]
+
+
+async def test_with_the_flag_off_the_small_picture_is_not_an_opening(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+) -> None:
+    admin.execute("update app.feature_flags set enabled = false where key = 'focus_filter'")
+    await serve(world, world["assistant"], 1)  # the picture is stored; the expert has not opened it
+    small = await (await client_for(world["expert"])).get(f"{base(world)}/pages/1/image", params={"size": "small"})
+    assert small.status_code == 200
+    assert admin.execute(
+        "select person_id from app.page_pictures_served where page_id = %s", (world["pages"][1],)
+    ).fetchall() == [(world["assistant"],)]
 
 
 async def test_a_failed_served_row_never_turns_a_good_picture_into_an_error(
@@ -517,12 +536,19 @@ async def test_with_the_flag_on_and_no_case_choice_the_account_default_decides(
     assert (await client.get(f"{base(world)}/entries")).status_code == 404
 
 
-async def test_with_the_case_choice_off_a_picture_writes_no_served_row(
-    admin: psycopg.Connection, serve: Any, world: dict[str, Any]
+@pytest.mark.parametrize("chosen", [False, None], ids=["off", "no_choice"])
+async def test_with_the_case_choice_off_an_opened_page_is_still_recorded(
+    client_for: Any, admin: psycopg.Connection, serve: Any, world: dict[str, Any], chosen: bool | None
 ) -> None:
-    _choose(admin, world, False)
+    _choose(admin, world, chosen)
     await serve(world, world["expert"], 1)  # asserts the picture came back
-    assert _served_rows(admin, world["pages"][1]) == (0,)
+    assert _served_rows(admin, world["pages"][1]) == (1,)
+    # switched on afterwards, the page counts as seen: an entry on it can be marked as read
+    _choose(admin, world, True)
+    read = await (await client_for(world["expert"])).post(
+        f"{base(world)}/entries/{world['entries'][1]}/read", json={"dwell_seconds": 5}
+    )
+    assert read.status_code == 200, read.text
 
 
 async def test_with_the_flag_off_and_the_case_choice_on_it_stays_off(
@@ -532,7 +558,7 @@ async def test_with_the_flag_off_and_the_case_choice_on_it_stays_off(
     client = await client_for(world["expert"])
     assert (await client.get(f"{base(world)}/entries")).status_code == 404
     await serve(world, world["expert"], 1)
-    assert _served_rows(admin, world["pages"][1]) == (0,)
+    assert _served_rows(admin, world["pages"][1]) == (1,)  # the opening is recorded all the same
 
 
 async def test_switching_the_case_off_deletes_nothing_and_reads_already_recorded_stay(

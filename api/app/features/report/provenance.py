@@ -38,6 +38,9 @@ class PageState:
     no: int
     set_aside: bool
     untyped: bool
+    suggested_copy: bool = (
+        False  # suggested as a copy (by the software or a person) and not confirmed, so it is not set aside
+    )
 
     @property
     def usable(self) -> bool:
@@ -67,12 +70,15 @@ class Completeness:
 
 async def page_states(conn: AsyncConnection, case_id: uuid.UUID) -> dict[uuid.UUID, PageState]:
     cur = await conn.execute(
-        f"select p.id, p.bundle_page_no, {SET_ASIDE}, {UNTYPED} from app.pages p"
+        f"select p.id, p.bundle_page_no, {SET_ASIDE}, {UNTYPED}, p.duplicate_of_page_id is not null from app.pages p"
         " left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) order by p.bundle_page_no",
         (case_id,),
     )
-    return {pid: PageState(int(no), bool(aside), bool(untyped)) for pid, no, aside, untyped in await cur.fetchall()}
+    return {
+        pid: PageState(int(no), bool(aside), bool(untyped), suggested_copy=bool(copy) and not aside)
+        for pid, no, aside, untyped, copy in await cur.fetchall()
+    }
 
 
 def usable_pages(states: dict[uuid.UUID, PageState]) -> dict[uuid.UUID, int]:
