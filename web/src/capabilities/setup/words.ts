@@ -156,6 +156,7 @@ const WORDS = {
   "issues.must_read_same_other": "You must still read {{total}} entries in full, the same number as before.",
   "issues.saved": "Saved. Your issues, ticked words and dates are confirmed.",
   "issues.none": "There are no issues here yet. You can add one of your own below, or go back to see your letter and your questions.",
+  "issues.letter_failed": "We couldn't read your letter for its issues, so some may be missing here. You can read it again under \"What you've been asked\".",
   "issues.find_none": "We haven't looked for the issues in this case yet. We can take them from your letter and from any questions you confirmed.",
   "issues.find_some": "Some of the questions you confirmed are not in this list yet, or we haven't looked for issues in your letter.",
   "issues.find": "Find the issues",

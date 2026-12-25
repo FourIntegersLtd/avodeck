@@ -146,13 +146,19 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
           <p>{notice}</p>
         </Notice>
       )}
+      {focus.letter_failed && (
+        <Notice tone="warning">
+          <p>{sw("issues.letter_failed")}</p>
+          <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>
+        </Notice>
+      )}
       {focus.issues_to_find ? (
         <Notice tone="warning">
-          <p>{sw(focus.issues.length === 0 ? "issues.find_none" : "issues.find_some")}</p>
+          <p>{sw(focus.issues.length === 0 && !focus.letter_failed ? "issues.find_none" : "issues.find_some")}</p>
           <Button variant="secondary" busy={finding.busy} onClick={find}>{sw("issues.find")}</Button>
         </Notice>
       ) : (
-        focus.issues.length === 0 && !focus.reading && (
+        focus.issues.length === 0 && !focus.reading && !focus.letter_failed && (
           <Notice>
             <p>{sw("issues.none")}</p>
             <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>

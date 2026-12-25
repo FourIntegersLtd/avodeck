@@ -8784,6 +8784,11 @@ export interface components {
              */
             issues_to_find: boolean;
             /**
+             * Letter Failed
+             * @description The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again` tries once more. False while one is being read.
+             */
+            letter_failed: boolean;
+            /**
              * Packs Updated
              * @description The packs or the searches have changed since the newest confirmed version and the expert changed nothing: the records are still sorted by the earlier ones until they confirm again.
              */

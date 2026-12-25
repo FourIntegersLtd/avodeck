@@ -7504,6 +7504,11 @@
             "title": "Issues To Find",
             "type": "boolean"
           },
+          "letter_failed": {
+            "description": "The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again` tries once more. False while one is being read.",
+            "title": "Letter Failed",
+            "type": "boolean"
+          },
           "packs_updated": {
             "description": "The packs or the searches have changed since the newest confirmed version and the expert changed nothing: the records are still sorted by the earlier ones until they confirm again.",
             "title": "Packs Updated",
@@ -7555,6 +7560,7 @@
           "version",
           "reading",
           "issues_to_find",
+          "letter_failed",
           "ai_terms_available",
           "pending_changes",
           "packs_updated",

@@ -119,6 +119,10 @@ class FocusOut(BaseModel):
         description="Issues were never looked for in a letter already read, or a question the expert confirmed has"
         " given none: `POST /focus/find-issues` does both. False while a letter is being read."
     )
+    letter_failed: bool = Field(
+        description="The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again`"
+        " tries once more. False while one is being read."
+    )
     ai_terms_available: bool = Field(description="The expert may ask for suggested words for an uncovered issue.")
     pending_changes: bool = Field(
         description="The expert has issues, words or dates that are not in the newest confirmed version (or there is"
@@ -667,6 +671,8 @@ async def get_focus(case_id: uuid.UUID, access: ViewContent, _on: On, request: R
         version=int(last["version"]) if last else None,
         reading=reading,
         issues_to_find=not reading and await _issues_to_find(conn, case_id, latest),
+        letter_failed=not reading
+        and (bool(latest and latest["unread"] and latest["failed"]) or await _issues_failed(conn, case_id, latest)),
         ai_terms_available=await flags.is_enabled(conn, FOCUS_AI),
         pending_changes=recorded and not unchanged,
         packs_updated=unchanged and ours_moved,
