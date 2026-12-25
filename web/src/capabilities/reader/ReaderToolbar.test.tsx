@@ -118,7 +118,7 @@ describe.each([
       const { user } = renderAt(PATH);
       await screen.findByRole("img", { name: "Page 118" });
       await search(user, "chest pain");
-      expect(await screen.findByRole("img", { name: "Page 12" })).toBeVisible();
+      await waitFor(() => expect(screen.getByRole("img", { name: "Page 12" })).toBeVisible()); // its empty frame may come first
       const strip = screen.getByRole("search", { name: "Find words in the bundle" });
       expect(within(strip).getByText("Result 1 of 3")).toBeVisible();
       await user.click(within(strip).getByRole("button", { name: "Show all" }));
