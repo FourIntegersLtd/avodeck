@@ -71,7 +71,7 @@ test("the side panel's list of a day's entries says so to a screen reader, and t
   const events = [first, unsure(), event({ fact_id: FACT_2, summary: "sure one" })];
   server.use(
     http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: lane(events) }))),
-    http.get("/v1/cases/:caseId/timeline/overview", () => json(overview())),
+    http.get("/v1/cases/:caseId/timeline/overview", () => json(overview({ first_to_check: true }))),
     http.get("/v1/cases/:caseId/pages/:pageNo/image", () => new HttpResponse(new Uint8Array([137]), { headers: { "content-type": "image/png" } })),
   );
   const { user, container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);

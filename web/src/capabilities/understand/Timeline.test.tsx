@@ -175,8 +175,8 @@ describe("the board", () => {
   test("a date worked out or taken from the line above carries a check-the-date mark", async () => {
     inCase("launch");
     serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [
-      event({ fact_id: FACT_1, date_basis: "printed_century" }),
-      event({ fact_id: FACT_2, date_basis: "line_above", event_date: "2024-06-15", available_at: "2024-06-15" }),
+      event({ fact_id: FACT_1, status: "suggested", date_basis: "printed_century" }),
+      event({ fact_id: FACT_2, status: "suggested", date_basis: "line_above", event_date: "2024-06-15", available_at: "2024-06-15" }),
     ] }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await screen.findByRole("region", { name: "Lane one words" });
@@ -186,7 +186,7 @@ describe("the board", () => {
 
   test("the date mark is an icon with the full sentence as its name, not words on the card", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ fact_id: FACT_1, date_basis: "printed_century" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ fact_id: FACT_1, status: "suggested", date_basis: "printed_century" })] }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     const card = lane.querySelector<HTMLElement>(".av-story-card")!;
@@ -199,7 +199,7 @@ describe("the board", () => {
 
   test("every card has a fixed height inside its row, and the legend explains the date mark", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ fact_id: FACT_1, date_basis: "line_above" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events: [event({ fact_id: FACT_1, status: "suggested", date_basis: "line_above" })] }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Lane one words" });
     expect(lane.querySelector<HTMLElement>(".av-story-card")!.style.height).toBe(`${ROW - 6}px`);
@@ -566,7 +566,7 @@ describe("the calm layout", () => {
 
   test("the panel shows the words from the page in a quote, a date warning, the page, and one main button", async () => {
     inCase("launch");
-    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", grouped_by_day: false, colour: "#2a6f97", events: [event({ date_basis: "printed_century", summary: "tired, TFT requested" })] }] }));
+    serve(timeline({ lanes: [{ key: "lane_one", label: "Lane one words", grouped_by_day: false, colour: "#2a6f97", events: [event({ status: "suggested", date_basis: "printed_century", summary: "tired, TFT requested" })] }] }));
     const { user } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     await user.click(await screen.findByRole("button", { name: /Consultation · 15 May 2024/ }));
     const panel = await screen.findByRole("complementary", { name: "The entry you opened" });
