@@ -142,6 +142,13 @@ def _without(ids: list[str], words: Mapping[str, str], what: str) -> list[str]:
     return ids
 
 
+def _without_any(ids: list[str], words: Mapping[str, str], what: str) -> list[str]:
+    """`ids` without every run of words that says `what`."""
+    while len(rest := _without(ids, words, what)) < len(ids):
+        ids = rest
+    return ids
+
+
 # "mmol/L", "%", "10^9/L", "x10*9/L": the shape of a unit, with no figure of its own
 _UNIT_SHAPE = re.compile(r"^\W*(?:[^\d]*[/%][^\d]*|x?10\s*[\^*]\s*\d+\S*)$", re.IGNORECASE)
 # A figure as printed: "8", "<0.1", "45%", "4.1mmol/L", "7.9H". Not a code ("R19-332223", "2100871"), a year, a number
@@ -191,12 +198,14 @@ def _notes_after(at: int, live: list[str], words: Mapping[str, str], given: Mapp
     there ("3.5-5.3 Potassium 4.1", "High sensitivity CRP"). Those at the end of the page are this result's, and so is
     a flag with a range after it."""
     kinds = {tuple(provenance.atoms(what)): kind for kind, what in given.items() if what}
-    sure, flagged = at, False  # `flagged`: the note before this one is a flag
+    start, sure, flagged = at, at, False  # `flagged`: the note before this one is a flag
     while at < len(live):
         for size in range(1, min(6, len(live) - at) + 1):
             said = " ".join(words[w] for w in live[at : at + size])
             atoms = tuple(provenance.atoms(said))
-            kind = "unit" if not atoms or _UNIT_SHAPE.match(said) else kinds.get(atoms)
+            kind = kinds.get(atoms) if atoms else "unit"
+            if at == start and size == 1 and _UNIT_SHAPE.match(said):  # further on it may be a name: "Cholesterol/HDL"
+                kind = "unit"
             if _RANGE.fullmatch(said.strip(" ,;()[]")):
                 kind = "range"
             if kind:
@@ -273,19 +282,34 @@ def check_result(
 
     def marked(ids: list[str]) -> bool:
         """Whether `ids` print the flag as a mark of its own: whole words, or letters straight after the figure
-        ("7.9H"), that are not in the name or the unit. In front of the figure it must follow the name, with no other
-        word between: "High sensitivity troponin 3" has no flag."""
+        ("7.9H"), that are not in the name or the unit. In front of the figure it must follow the name, with
+        nothing between but the unit, the range or a date: "High sensitivity troponin 3" has no flag."""
         what = beside[result.flag or ""]
         flag = provenance.atoms(what)
         at = ids.index(starts_at) if starts_at in ids else 0
         letters = provenance.atoms(re.sub(r"^[^a-z]+", "", words[starts_at].casefold()))
         if not flag or starts_at in ids and numbers and letters == flag != provenance.atoms(unit):
             return True
-        for run in _run_of(_without(_without(ids, words, name), words, unit), words, what):
+        rest = _without_any(_without_any(ids, words, name), words, unit)
+        others = _without_any(rest, words, beside.get(result.reference_range or "", ""))
+        for run in _run_of(rest, words, what):
+            before = words[ids[ids.index(run[0]) - 1]] if ids.index(run[0]) else ""
+            said = " ".join(words[w] for w in run)
+            if (
+                before.endswith("/")
+                or said.startswith("/")
+                or said.count("(") > said.count(")")
+                and not before.endswith("(")
+            ):
+                continue  # the end of a unit ("mmol / L"), or the start of a remark ("(High sensitivity)")
             if ids.index(run[0]) >= at:
                 return True
             ahead = [ids.index(said[-1]) for said in _run_of(ids, words, name)]
-            between = [w for w in ids[ahead[0] + 1 : at] if w not in run] if ahead else []
+            between = (
+                [w for w in ids[ahead[0] + 1 : at] if w in others and w not in run and w not in date_words]
+                if ahead
+                else []
+            )
             if ahead and ahead[0] < ids.index(run[0]) and not any(c.isalpha() for w in between for c in words[w]):
                 return True
         return False

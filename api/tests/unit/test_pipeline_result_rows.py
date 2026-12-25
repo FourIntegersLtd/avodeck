@@ -426,10 +426,16 @@ def test_on_a_typed_out_page_the_result_before_keeps_its_own_range_and_flag(
     assert got.doubt == result_rows.OTHER_ROW and set(also) <= got.leave_out
 
 
-def test_a_flag_column_before_the_figure_may_have_a_date_or_the_unit_in_between() -> None:
-    for row in (("Potassium", "mmol/L", "H", "7.9"), ("Potassium", "12 Mar 2019", "H", "7.9", "mmol/L")):
+def test_a_flag_column_before_the_figure_may_have_a_date_the_unit_or_the_range_in_between() -> None:
+    rows = (
+        ("Potassium", "mmol/L", "H", "7.9", "3.5 to 5.3"),
+        ("Potassium", "12 Mar 2019", "H", "7.9", "mmol/L", "3.5 to 5.3"),
+        ("Potassium", "3.5 to 5.3", "H", "7.9", "mmol/L"),
+    )
+    for row in rows:
         page, r = Page([row]), fields_of()
         fields = {str(r.test): "Potassium", str(r.unit): "mmol/L", str(r.flag): "H"}
+        fields[str(r.reference_range)] = "3.5 to 5.3"
         dated = [w for w, t in page.words.items() if t in ("12", "Mar", "2019")]
         got = result_rows.check_result(r, fields, "7.9", page.ids("7.9"), page.words, page.layout, dated)
         assert got == result_rows.Checked()
