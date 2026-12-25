@@ -236,7 +236,7 @@ describe("confirming an issue with no ticked word", () => {
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
     const warning = await screen.findByRole("dialog", { name: "Confirm with no words ticked?" });
-    expect(within(warning).getByText(/^No words are ticked for: Issue 2\. Our searches will have nothing to look for there/)).toBeInTheDocument();
+    expect(within(warning).getByText(/^No words are ticked for: Issue 2\. We will have no words to look for there/)).toBeInTheDocument();
     await user.click(within(warning).getByRole("button", { name: "Go back and choose words" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sent).toHaveLength(1);
@@ -458,7 +458,7 @@ describe("Confirm says what the expert saw (review of FR-02)", () => {
     const sent = seenByServer();
     const { user } = renderAt(PATH);
     await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
-    await waitFor(() => expect(sent).toEqual([{ seen: "c".repeat(64), without_words: false }]));
+    await waitFor(() => expect(sent).toEqual([{ seen: "c".repeat(64) }]));
   });
 
   test.each([
@@ -477,7 +477,7 @@ describe("Confirm says what the expert saw (review of FR-02)", () => {
     expect(sent).toEqual([]);
     expect(screen.queryByText(SAVED)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm issues" }));
-    await waitFor(() => expect(sent).toEqual([{ seen: "d".repeat(64), without_words: false }]));
+    await waitFor(() => expect(sent).toEqual([{ seen: "d".repeat(64) }]));
   });
 
   test("a change that lands at the last moment is refused by the server, and the screen shows it and says so", async () => {
