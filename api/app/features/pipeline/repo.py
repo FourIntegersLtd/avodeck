@@ -2346,19 +2346,21 @@ class UndatedEntry:
     first_n: int
     last_n: int
     event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
+    date_basis: str | None = None
 
 
 async def undated_entries(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedEntry]:
     """The case's entries the repair job looks at, page by page: every entry without a date, and every dated
     entry too, since the job re-dates one whose date is a birth date and splits a card at its dated lines."""
     cur = await conn.execute(
-        "select e.id, e.page_id, e.kind, e.first_n, e.last_n, e.event_date from app.record_entries e"
+        "select e.id, e.page_id, e.kind, e.first_n, e.last_n, e.event_date, e.date_basis"
+        " from app.record_entries e"
         " join app.cases c on c.bundle_id = e.bundle_id"
         " where c.id = %s order by e.page_id, e.first_n",
         (case_id,),
     )
     return [
-        UndatedEntry(uuid.UUID(str(r[0])), uuid.UUID(str(r[1])), str(r[2]), int(r[3]), int(r[4]), r[5])
+        UndatedEntry(uuid.UUID(str(r[0])), uuid.UUID(str(r[1])), str(r[2]), int(r[3]), int(r[4]), r[5], r[6])
         for r in await cur.fetchall()
     ]
 
@@ -2397,6 +2399,24 @@ async def set_entry_event_date(conn: AsyncConnection, entry_id: uuid.UUID, when:
         (when, basis, entry_id),
     )
     return (await cur.fetchone()) is not None
+
+
+async def mark_impossible_facts(conn: AsyncConnection, case_id: uuid.UUID, born: dt.date | None) -> int:
+    """Marks every unchecked suggestion dated before the birth or after today `please_check`, and returns how many.
+    A date printed in full is kept, so it can be listed; a century the software chose is taken back, since no other
+    fits (`dates.resolve_century` takes the latest), and no longer says when the entry reached the clinician."""
+    cur = await conn.execute(
+        "update app.facts set date_basis = 'please_check',"
+        " event_date = case when date_basis = 'printed_century' then null else event_date end,"
+        " available_at = case when date_basis = 'printed_century' and availability_basis = 'own_record' then null"
+        "   else available_at end,"
+        " availability_basis = case when date_basis = 'printed_century' then nullif(availability_basis, 'own_record')"
+        "   else availability_basis end"
+        " where case_id = %s and status = 'suggested' and date_basis in ('printed', 'printed_century', 'line_above')"
+        " and (event_date < %s::date or event_date > %s)",
+        (case_id, born, dt.date.today()),
+    )
+    return cur.rowcount
 
 
 async def set_fact_event_date(

@@ -1989,15 +1989,18 @@ async def repair_fact_dates(ctx: JobContext) -> None:
 
     An entry that has a date of its own is left alone; one dated with a birth date (recorded, or printed after a
     birth label) is dated again, and a card that holds two or more lines starting with different dates is split
-    into one entry per dated line. A birth date is never used as an entry's date."""
+    into one entry per dated line. A birth date is never used as an entry's date. The date of birth is often recorded
+    after the pages were read, so an entry or an unchecked fact dated before it (or after today) is dated again with it
+    known: one that has no other date is marked `please_check`, never shown as a plain date."""
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+        who = await services.identity(conn, ctx.case_id)
+        await repo.mark_impossible_facts(conn, ctx.case_id, min(who.dates_of_birth, default=None))
         rows = await repo.undated_facts(conn, ctx.case_id)
         entry_rows = await repo.undated_entries(conn, ctx.case_id)
         anchor = await repo.received_day(conn, ctx.case_id)
-        who = await services.identity(conn, ctx.case_id)
     if not rows and not entry_rows:
         await ctx.progress(100, step="repair")
         return
@@ -2067,8 +2070,14 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 birth_dated = row.event_date is not None and dates.is_birth(
                     dates.Printed((), row.event_date, None, False), every
                 )
-                if row.event_date is not None and not birth_dated:
-                    # a dated entry is changed only when its date is a birth date, or it is a card to split
+                impossible = (
+                    row.event_date is not None
+                    and row.date_basis != dates.PLEASE_CHECK
+                    and dates.doubtful(row.event_date, who.dates_of_birth)
+                )
+                if row.event_date is not None and not birth_dated and not impossible:
+                    # a dated entry is changed only when its date is a birth date or cannot be one in the records
+                    # (before the birth, after today), or it is a card to split
                     pieces = extract.split_at_dated_lines(
                         whole, ordered, struck, lines, pack, who.dates_of_birth, anchor
                     )
