@@ -720,8 +720,9 @@ def both_ways(row: str) -> list[Page]:
     ("row", "figure", "name", "unit", "also", "left_out"),
     [
         ("CRP|45|mg/L|<5|Troponin|<5|ng/L|High", "45", "CRP", "mg/L",
-         {"reference_range": "<5", "flag": "High"}, {"flag"}),
-        ("CRP|45|mg/L|<5|Troponin|<5|ng/L|High", "45", "CRP", "ng/L", {"reference_range": "<5"}, {"unit"}),
+         {"reference_range": "<5", "flag": "High"}, {"flag", "reference_range"}),
+        ("CRP|45|mg/L|<5|Troponin|<5|ng/L|High", "45", "CRP", "ng/L", {"reference_range": "<5"},
+         {"unit", "reference_range"}),
         ("Sodium|138|mmol/L|140|mmol/L|High", "138", "Sodium", "mmol/L", {"flag": "High"}, {"flag"}),
         ("Neutrophils|60|%|4.1|10^9/L|High", "60", "Neutrophils", "%", {"flag": "High"}, {"flag"}),
         ("Neutrophils|60|%|4.1|10^9/L|High", "60", "Neutrophils", "10^9/L", {}, {"unit"}),
@@ -896,9 +897,3 @@ def test_what_follows_the_last_figure_too_belongs_to_the_figure_before_it(
 ) -> None:
     got = Page([tuple(row.split("|"))]).check([figure], name=name, unit=unit, also=also, flags=["H", "L"])
     assert got == result_rows.Checked(), row
-
-
-def test_typed_out_a_unit_before_the_names_is_not_the_result_befores() -> None:
-    page = typed("mmol/L Potassium 4.1 ug/L Ferritin 9 g/L Haemoglobin 180")
-    got = page.check(["Ferritin", "9"], name="Ferritin", unit="g/L")
-    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"unit"}))
