@@ -114,8 +114,8 @@ async def workspace(
     if on is not None:
         dates = [GuidanceDates(start=on, end=on, source="asked")]
     else:
-        asked = next((q for q in await confirmed_questions(conn, case_id) if q.id == question_id), None)
-        dates = await dates_for(conn, case_id, pack, asked)
+        wordings = {q.id: q.wording for q in await confirmed_questions(conn, case_id)}
+        dates = await dates_for(conn, case_id, pack, wordings.get(question_id, ""))
         if not dates:
             cited = [c.fact_id for c in opinion.citation_refs] if opinion else []
             day = consultation_day(pack, facts, [f for f in linked if f.value], cited)

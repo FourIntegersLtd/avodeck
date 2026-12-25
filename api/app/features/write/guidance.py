@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 from app.core.contracts import focus
 from app.core.contracts.facts import Fact
 from app.core.contracts.guidance import split_by_questions
-from app.core.contracts.questions import Question, confirmed_questions
+from app.core.contracts.questions import confirmed_questions
 from app.core.packs import MergedPack
 from app.features.write.ports import GuidanceInForce, WorkspaceGuidance
 from app.features.write.question_dates import days_named
@@ -53,12 +53,10 @@ def consultation_day(
     return None
 
 
-async def dates_for(
-    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, question: Question | None
-) -> list[GuidanceDates]:
+async def dates_for(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, wording: str) -> list[GuidanceDates]:
     """The dates the question is about, or none when nothing but an entry could give one."""
     period, event = await _confirmed(conn, case_id)
-    named = days_named(question.wording, pack) if question else None
+    named = days_named(wording, pack)
     asked = GuidanceDates(start=named[0], end=named[1], source="question") if named else None
     if period:
         same = asked and (asked.start, asked.end) == (period.start, period.end)

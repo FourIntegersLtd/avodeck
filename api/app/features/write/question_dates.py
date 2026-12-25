@@ -3,7 +3,8 @@
 A date, a month or a year with a word such as "in" before it, and what is joined to one of them as a period or a list
 ("from March to May 2021", "2015-2018", "since 2015"), count; the answer runs from the first day named to the last.
 Figures are read in the pack's order only. A year with nothing before it does not count: it is as often the name of a
-document, a time or an amount. A date of birth, and a day still to come, are never days of care. Only the words are
+document, a time or an amount. A date of birth, the date of a document ("my letter dated ..."), and a day still to
+come, are never days of care. Only the words are
 read, never the stored date of birth, which most people on a case may not open: everyone gets the same answer.
 """
 
@@ -36,6 +37,8 @@ _NOT_YEARS: _Table = {
     "en": ("hours", "hour", "hrs", "hr", "h", "ml", "mls", "mg", "mcg", "g", "units", "steps", "calories")
 }
 _BIRTH: _Table = {"en": ("born", "birth", "dob", r"d\.o\.b\.?")}
+_DOCUMENT: _Table = {"en": ("dated", "letters?", "emails?", "reports?", "statements?", "instructions?", "guidelines?")}
+"""Words that make the date after them that of a document, not of care."""
 
 _GAP = r"[\s.,/\-]+"
 _DAY = r"(?<![\w.,/])(?P<d>\d{1,2})(?:st|nd|rd|th)?"
@@ -78,7 +81,7 @@ def days_named(text: str, pack: MergedPack, *, today: date | None = None) -> Day
     for start, end, kind in pack.identifier_recognisers()(text):
         if kind == DATE_OF_BIRTH:
             text = f"{text[:start]}{'#' * (end - start)}{text[end:]}"
-    named = [n for n in _standing(text, pack, now) if n.first <= now and not _is_birth(text, pack, n)]
+    named = [n for n in _standing(text, pack, now) if n.first <= now and not _not_of_care(text, pack, n)]
     if not named:
         return None
     spans = [_joined(text, pack, named, i, now) for i in range(len(named))]
@@ -90,8 +93,12 @@ def _words(table: _Table, pack: MergedPack) -> str:
     return "|".join(table.get(pack.language.split("-")[0], ())) or r"(?!)"
 
 
-def _is_birth(text: str, pack: MergedPack, n: _Named) -> bool:
-    before = re.compile(rf"\b(?:{_words(_BIRTH, pack)})(?:\W+[^\W\d_]+)?\W*$", re.IGNORECASE)
+def _not_of_care(text: str, pack: MergedPack, n: _Named) -> bool:
+    """Whether the words just before a date make it one of birth, or the date of a document."""
+    before = re.compile(
+        rf"\b(?:(?:{_words(_BIRTH, pack)})(?:\W+[^\W\d_]+)?|(?:{_words(_DOCUMENT, pack)})(?:\s+[^\W\d_]+){{0,2}})\W*$",
+        re.IGNORECASE,
+    )
     return before.search(text, max(0, n.at - _NEAR), n.at) is not None
 
 
@@ -103,7 +110,7 @@ def _standing(text: str, pack: MergedPack, now: date) -> list[_Named]:
     for n in found:
         if not out or n.at >= out[-1].to:
             out.append(n)
-    return out if any(not _is_birth(text, pack, n) for n in out) else out + _years(text, pack, now)
+    return out if any(not _not_of_care(text, pack, n) for n in out) else out + _years(text, pack, now)
 
 
 def _dates(text: str, pack: MergedPack, now: date) -> Iterator[_Named]:
