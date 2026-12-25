@@ -192,10 +192,11 @@ async def page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int, person_i
 
 
 async def page_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> list[dict[str, Any]]:
-    """The page's facts in reading order, including ones marked not right (so that can be undone)."""
+    """The page's facts in reading order, including ones the expert marked not right (so that can be undone).
+    One the system withdrew (a duplicate, a page read again) was refused by nobody, so it is not shown or counted."""
     cur = await conn.execute(
         f"""select {_FACT_COLUMNS}
-           from app.facts f where f.case_id = %(case)s and f.page_id = %(page)s
+           from app.facts f where f.case_id = %(case)s and f.page_id = %(page)s and f.withdrawn_reason is null
            order by (f.bbox ->> 'y0')::float nulls last, f.created_at, f.id""",  # noqa: S608 (fixed fragment)
         {"case": case_id, "page": page_id, **_FLAGS},
     )
