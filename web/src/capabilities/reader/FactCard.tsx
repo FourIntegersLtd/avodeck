@@ -70,11 +70,11 @@ export interface FactCardProps {
 
 /** What the server's state machine lets the expert do with this fact (docs/spec/state-machines.md "Fact").
  * A checked fact may still be changed (the server refuses one in a served report); one flagged "Please
- * check" may also be confirmed again. */
+ * check" may also be confirmed again. One marked not right is never checked from there: Undo takes that back first. */
 export function allowed(fact: Schemas["FactOut"]): { correct: boolean; notRight: boolean; edit: boolean; timelineDate: boolean } {
   const checked = fact.status === "verified" || fact.status === "edited";
   return {
-    correct: fact.status === "suggested" || fact.status === "rejected" || (checked && fact.needs_recheck === true),
+    correct: fact.status === "suggested" || (checked && fact.needs_recheck === true),
     notRight: fact.status === "suggested" || checked,
     edit: fact.status === "suggested" || checked,
     timelineDate: checked && !fact.event_date,
@@ -179,9 +179,9 @@ export function FactCard(p: FactCardProps) {
         </p>
       )}
 
-      {rejected ? (
+      {rejected ? fact.can_undo_not_right && (
         <div className="rd-actions">
-          <Button variant="secondary" disabled={p.busy} onClick={p.onCorrect}>
+          <Button variant="secondary" disabled={p.busy} onClick={p.onUndo}>
             {w("fact.undo")}
           </Button>
         </div>
