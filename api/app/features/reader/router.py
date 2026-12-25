@@ -189,13 +189,24 @@ SMALL_WIDTH = 240
 
 
 def _small(picture: bytes) -> bytes:
-    """A small copy of the page picture for the page strip (made in memory, never stored)."""
+    """A small copy of the page picture, for a page whose thumbnail is not stored (made in memory, never stored)."""
     with Image.open(io.BytesIO(picture)) as im:
         im.draft("RGB", (SMALL_WIDTH, SMALL_WIDTH * 4))  # decode a JPEG at a fraction of its size
         im.thumbnail((SMALL_WIDTH, SMALL_WIDTH * 4))
         out = io.BytesIO()
         im.convert("RGB").save(out, "JPEG", quality=70)
     return out.getvalue()
+
+
+def _thumbnail_path(image_path: str) -> str:
+    """Where the pipeline stores the page's thumbnail: beside its picture, written each time the picture is. The name
+    is slice A's (`thumbnail_path` in its paths.py); tests/http/test_reader_strip_thumbnail.py keeps the two equal."""
+    return image_path.rpartition("/")[0] + "/thumbnail.jpg"
+
+
+async def _stored(storage: CaseFileStorage, crypto: CaseCrypto, key: bytes, case_id: uuid.UUID, path: str) -> bytes:
+    """A stored file, opened under its own path (StorageError if it is not there; altered or swapped: CryptoError)."""
+    return await crypto.open_with(key, case_id, await storage.get(path), purpose=path)
 
 
 @router.get("/pages/{page_no}/image", response_class=Response)
@@ -220,11 +231,17 @@ async def page_image(
     page_id = r["id"]
     track_sight = size == "page" and await on_for_case(conn, case_id)  # only focused review (flag and choice) needs it
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
+    headers = {"cache-control": "private, no-store"}
+    if size == "small":
+        try:  # one that does not open is an error, as a full picture is: never quietly replaced
+            thumbnail = await _stored(storage, crypto, key, case_id, _thumbnail_path(path))
+            return Response(thumbnail, media_type="image/jpeg", headers=headers)
+        except StorageError:  # not there: make the small copy from the full picture instead
+            pass
     try:
-        sealed = await storage.get(path)
+        picture = await _stored(storage, crypto, key, case_id, path)
     except StorageError:  # the picture is not there (a page lost to the parser, or a file moved): not available
         raise _not_found() from None
-    picture = await crypto.open_with(key, case_id, sealed, purpose=path)
     if size == "small":
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
     elif track_sight:  # a thumbnail is not the page seen: reading an entry needs the page itself to have been sent
@@ -233,7 +250,7 @@ async def page_image(
                 await repo.record_served(fresh, page_id, scope.person_id)
         except Exception as error:  # noqa: BLE001
             log.warning("served note not written (%s)", type(error).__name__)
-    return Response(picture, media_type="image/jpeg", headers={"cache-control": "private, no-store"})
+    return Response(picture, media_type="image/jpeg", headers=headers)
 
 
 @router.post("/pages/{page_no}/read", response_model=ReadOut)
