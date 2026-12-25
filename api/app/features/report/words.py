@@ -77,7 +77,8 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_via_entry": " I marked {via} as read from an entry on the page.",
         "scope_opened_unread": " I opened {opened} but did not read {them}; {listed}.",
         "scope_not_opened": " I did not open {unopened}; {listed}.",
-        "scope_not_readable": " I could not read {unreadable}; {listed}.",
+        "scope_not_readable": " I have not read {unreadable} that the computer could not read and nobody has typed in;"
+        " {listed}.",
         "scope_all_read": "I received {total} and read all of them in full.",
         "listed_one": "its page number is listed at the end of this appendix",
         "listed_other": "their page numbers are listed at the end of this appendix",
@@ -155,6 +156,19 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_run_nothing": "{search}: did not run. It had nothing to look for.",
         "scope_run_missing": "{search}: there is no record that it ran.",
         "scope_runs_none": "No record was kept of which searches ran.",
+        # what the software could not read reliably, with the figures and the names the screens show (WRONG-006)
+        "scope_software_pages": "Avodeck listed no facts from {total}: it could not read {failed} properly, and it"
+        " found nothing to list on {empty}.",
+        "scope_software_pages_failed": "Avodeck listed no facts from {pages} because it could not read {them}"
+        " properly.",
+        "scope_software_pages_empty": "Avodeck listed no facts from {pages} because it found nothing to list on"
+        " {them}.",
+        "scope_software_entries": 'Avodeck\'s group "Could not be read reliably" holds {entries}: {each} on a page that'
+        " is handwritten or was hard for Avodeck to read. The searches may have missed words there.",
+        "scope_software_each_one": "it is",
+        "scope_software_each_other": "each is",
+        "scope_software_about": "These figures are about Avodeck's reading, not mine. They leave out pages set aside"
+        " and the entries on them. Pages and entries are counted separately, and one page can hold several entries.",
         "scope_earlier_check": "In an earlier check (version {version}) I looked at {drawn} the searches did not"
         " pick up. I marked {relevant} as relevant and {not_relevant} as not relevant.",
         "scope_earlier_unfinished": "An earlier check (version {version}) was not finished. I marked {answered} of"
@@ -178,7 +192,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "instruction_other_undated": "Instructions received",
         "scope_unopened": "Pages not opened: {pages}",
         "scope_opened_not_read": "Pages opened but not read: {pages}",
-        "scope_unreadable": "Pages that could not be read: {pages}",
+        "scope_unreadable": "Pages I have not read, that the computer could not read and nobody has typed in: {pages}",
     },
 }
 
