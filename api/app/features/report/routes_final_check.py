@@ -90,7 +90,7 @@ class FinalCheckOut(BaseModel):
     warned: list[CheckResult] = []
     warned_count: int = 0
     ready: bool = False
-    new_draft_no: int | None = None  # the draft this run made because the last was out of date; None if it made none
+    new_draft_no: int | None = None  # a draft made by a check and not yet reported when this one was asked for
     # How many entries `spot_check_done` asks the expert to look at; the screen says this number.
     spot_check_sample_size: int = SPOT_CHECK_SAMPLE_SIZE
 
@@ -128,6 +128,18 @@ async def run_final_check(case_id: uuid.UUID, access: Build, conn: DbConn, build
     return Queued(job_id=job_id)
 
 
+# The number of the draft a run is of, if a final check made it and no other check of it had finished when this one was
+# asked for: a reload during the check, or a check that failed after its build, must not lose the news (ROUGH-016).
+_NEW_DRAFT = (
+    " (select v.version_no from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
+    " join app.jobs built on built.id = b.job_id and built.kind = 'final_check'"
+    " join app.jobs asked on asked.id = r.job_id"
+    " where v.id = r.report_version_id and not exists (select 1 from app.final_check_runs earlier"
+    " join app.jobs told on told.id = earlier.job_id where earlier.report_version_id = r.report_version_id"
+    " and earlier.job_id <> r.job_id and told.finished_at <= asked.created_at))"
+)
+
+
 async def _acknowledged(conn: Any, case_id: uuid.UUID) -> str | None:
     cur = await conn.execute(
         "select acknowledged_declaration_version from app.report_settings where case_id = %s", (case_id,)
@@ -142,9 +154,8 @@ async def latest_final_check(
 ) -> FinalCheckOut:
     cur = await conn.execute(
         "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions, rules_sha,"
-        " (select v.version_no from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
-        " where v.id = r.report_version_id and b.job_id = r.job_id)"
-        " from app.final_check_runs r where case_id = %s order by at desc, created_at desc limit 1",
+        + _NEW_DRAFT
+        + " from app.final_check_runs r where case_id = %s order by at desc, created_at desc limit 1",
         (case_id,),
     )
     row = await cur.fetchone()

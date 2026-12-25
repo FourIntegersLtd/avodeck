@@ -58,6 +58,7 @@ REFERENCES = "references"
 REVIEW_SCOPE = "review_scope"
 GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS_LIST, REVIEW_SCOPE})
 SECTION_PURPOSE = "report_section_text"
+# A change of layout in `docx_out.py` or `pdf_out.py` counts too: without it here an older draft can still be signed.
 BUILD_FORMAT = 1  # raise it when what is printed changes in code and no wording does: older drafts are then built again
 PARAGRAPH_PURPOSE = "report_paragraph"
 VALUE_PURPOSE = "report_citation_value"

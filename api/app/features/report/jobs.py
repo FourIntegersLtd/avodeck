@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import uuid
+from pathlib import Path
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -34,6 +35,7 @@ from app.core.crypto import CaseCrypto, SecretBox
 from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage, case_prefix
+from app.features.report import docx_out, pdf_out
 from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
@@ -53,6 +55,9 @@ from app.features.report.words import word
 logger = logging.getLogger("app.report")
 
 TEMPLATE_PURPOSE = "report_template"
+# The code that lays the files out, so that after a release that changes it "Check my report" builds again. Signing
+# compares `BUILD_FORMAT` only: raise that too when older drafts must not be signed.
+LAYOUT = hashlib.sha256(b"".join(Path(str(m.__file__)).read_bytes() for m in (docx_out, pdf_out))).hexdigest()
 
 
 def file_path(case_id: uuid.UUID, version_id: uuid.UUID, name: str) -> str:
@@ -165,7 +170,10 @@ def printed_sha(
                 [
                     p.text,
                     p.question_id,
-                    [[c.cite_no, c.page_no, c.quote, c.fact.id, c.fact.version, c.fact.value] for c in p.cites],
+                    [
+                        [c.cite_no, c.page_no, c.quote, c.fact.id, c.fact.version, c.fact.page_id, c.fact.value]
+                        for c in p.cites
+                    ],
                     # the picture's bytes were just compared with this sha256
                     [p.figure.number, p.figure.clip_id, p.figure.sha256, p.figure.page_id, p.figure.region]
                     if p.figure is not None
@@ -178,6 +186,7 @@ def printed_sha(
     ]
     parts = [
         builder,
+        LAYOUT,
         assembly.style,
         assembly.language,
         assembly.title,

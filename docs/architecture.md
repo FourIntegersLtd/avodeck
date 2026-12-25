@@ -723,7 +723,7 @@ All handled by FastAPI, which calls Supabase Auth server-side. The browser never
 | Method | Path | Does |
 |---|---|---|
 | POST | `/cases/{case_id}/report/final-check` | Run 28 checks (26 code + T-17) → `final_check_runs`; `?build=true` first makes a new draft, only if the report would now print something else |
-| GET | `/cases/{case_id}/report/final-check/latest` | Results with "fix it" targets; `new_draft_no` when the run made a new draft; outcomes `passed`, `failed`, `not_run` and `warning` (a warning is listed apart in `warned` and never blocks signing) |
+| GET | `/cases/{case_id}/report/final-check/latest` | Results with "fix it" targets; `new_draft_no` names a draft made by a check that no finished check has reported yet; outcomes `passed`, `failed`, `not_run` and `warning` (a warning is listed apart in `warned` and never blocks signing) |
 | POST | `/cases/{case_id}/spot-checks` | Send 10 random cited facts to a colleague (expiring link + email code) |
 | GET / POST | `/spot-checks/{token}`, `/spot-checks/{token}/responses` | Colleague's view (code in `X-Spot-Check-Code`) and answers (no login; public and token-gated: the link token and emailed code hashes are the gate, no `require_case_access`; every outcome is 200 with `status` `ok`, `bad_code`, `locked`, `expired` or `unknown`, answers also `already` or `invalid`, and a wrong code commits its count; page crops only) |
 
