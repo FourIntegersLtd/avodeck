@@ -75,8 +75,10 @@ def ask(admin: psycopg.Connection, w: World, words: str) -> None:
 
 def confirm_focus(seed: Seed, w: World, **snapshot: str) -> None:
     seed.flag("focus_filter", "person", w.expert)
-    seed.admin.execute(
-        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (w.case, w.expert)
+    seed.admin.execute(  # the case's row is written with the case (migration 0092), so this sets it
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (w.case, w.expert),
     )
     seed.admin.execute(
         "insert into app.focus_versions (case_id, version, confirmed_by, snapshot) values (%s, 1, %s, %s)",
