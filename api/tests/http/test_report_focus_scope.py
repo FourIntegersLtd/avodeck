@@ -521,9 +521,13 @@ async def test_a_page_that_could_not_be_read_is_listed_apart_from_pages_not_open
     text = await appendix(client_for, world)
     assert text[0] == (
         "I received 4 pages. I read 2 pages in full. I did not open 1 page; its page number is listed at the end of"
-        " this appendix. I could not read 1 page; its page number is listed at the end of this appendix."
+        " this appendix. I have not read 1 page that the computer could not read and nobody has typed in;"
+        " its page number is listed at the end of this appendix."
     )
-    assert text[-2:] == ["Pages not opened: 4", "Pages that could not be read: 3"]
+    assert text[-2:] == [
+        "Pages not opened: 4",
+        "Pages I have not read, that the computer could not read and nobody has typed in: 3",
+    ]
 
 
 @pytest.mark.usefixtures("flag_on")

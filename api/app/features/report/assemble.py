@@ -42,6 +42,7 @@ from app.core.storage import CaseFileStorage
 from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
+from app.features.report.scope_unread import software_unread, unread_lines
 from app.features.report.words import by_number, counted, page_ranges, section_label, word, wording
 
 OPINION = "opinion"
@@ -574,7 +575,8 @@ async def review_scope(
         via_entry -= whole
         served = await served_page_ids(conn, case_id, expert)
     full = read - via_entry
-    # A page that cannot be read and has no typing is its own kind of page: "could not read", not "did not open".
+    # A page that cannot be read and has no typing is its own kind of page, said as it is: the
+    # computer could not read it, nobody typed it in and the expert has not marked it as read (opened or not).
     unreadable = sorted(s.no for pid, s in pages.items() if pid not in read and s.untyped)
     unread = {pid: s for pid, s in pages.items() if pid not in read and not s.untyped}
     opened_unread = sorted(s.no for pid, s in unread.items() if pid in served)
@@ -631,8 +633,9 @@ async def review_scope(
         conn, case_id, version, read=read, opened=read | (served & set(pages)), pages=set(pages), copies=copies
     )
     gone = gone_words(facts, version.version, language)
+    software = unread_lines(await software_unread(conn, case_id, version), language)
     out.append(Para(await _spot_check_line(conn, case_id, language, gone)))
-    out += [Para(line) for line in fact_lines(facts, pack)]
+    out += [Para(line) for line in fact_lines(facts, pack, software)]
     out.append(Para(word(language, "scope_ai")))
     # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept. It says where
     # a word came from, not that the expert was shown it or ticked it, so neither does the report (FR-03).
