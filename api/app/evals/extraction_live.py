@@ -2,9 +2,10 @@
 pages, with recorded OCR and the live model, on the scratch database, files in an in-process S3
 stand-in and email kept in memory.
 
-Spend bounds: only T-07b is ever sent (other tasks are answered empty, here), no call past
-`--max-calls`, nothing at all without `--confirm-paid`. The result holds counts, numbers, page numbers
-and kind and field names, never page text or values (rule 6).
+Spend bounds: only T-07b is ever sent (other tasks are answered empty, here), no request past
+`--max-calls` (the client's own resend of a schema refused as strict counts as one more), nothing at
+all without `--confirm-paid`. The result holds counts, numbers, page numbers and kind and field names,
+never page text or values (rule 6).
 
 The harness that wires the job is the pipeline tests' own, so this runs from a development checkout.
 """
@@ -27,9 +28,10 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
 from app.core.ai.anthropic_live import LiveAnthropic
@@ -85,39 +87,84 @@ class Call:
     answer: Mapping[str, Any] | None = field(default=None, repr=False)
 
 
+# Set for the length of one call: asked before each request the live client sends for it.
+_BEFORE_REQUEST: ContextVar[Callable[[], None] | None] = ContextVar("before_request", default=None)
+
+
+def _metered(client: LiveAnthropic) -> None:
+    """One call can be two requests (a 400 to a strict schema is resent plain inside the client). Each goes
+    through `messages.stream`, so that is where they are counted; the client's own retries are off."""
+    messages = client.client.messages
+    send = messages.stream
+
+    def stream(**params: Any) -> Any:
+        if before := _BEFORE_REQUEST.get():
+            before()
+        return send(**params)
+
+    messages.stream = stream  # type: ignore[method-assign]
+
+
 class CappedClient:
-    """The live client, held to T-07b and to `max_calls`."""
+    """The live client, held to T-07b and to `max_calls` requests."""
 
     def __init__(self, inner: BedrockClient, max_calls: int) -> None:
         self.inner = inner
         self.endpoint = inner.endpoint
         self.max_calls = max_calls
         self.calls: list[Call] = []
+        self.sent = 0  # requests, a resend included
         self.capped = False
         self.over_limits = False
         self._running = 0
+        if isinstance(inner, LiveAnthropic):
+            _metered(inner)
 
     async def invoke(self, request: ModelRequest) -> ModelResponse:
         if request.task_id != TASK:
             return ModelResponse(output={}, input_tokens=0, output_tokens=0, model_id=request.model_id)
-        if len(self.calls) >= self.max_calls:
-            self.capped = True
-            while self._running:  # pausing the job cancels its other calls: let the paid ones finish
-                await asyncio.sleep(0.02)
-            raise ProcessingPaused("model_unavailable")
+        if self.sent >= self.max_calls:
+            await self._stop()
+        self.sent += 1  # this call's first request
+        requests, refused = 0, False
+
+        def before_request() -> None:
+            nonlocal requests, refused
+            requests += 1
+            if requests == 1:
+                return
+            if self.sent >= self.max_calls:
+                refused = True
+                raise ProcessingPaused("model_unavailable")
+            self.sent += 1
+
         call = Call(pages=tuple(int(n) for n in _PAGE.findall(request.text)))
         self.calls.append(call)
         self.over_limits |= not strict_limits(strict_schema(request.schema)).within_limits
         self._running += 1
         started = time.monotonic()
+        token = _BEFORE_REQUEST.set(before_request)
         try:
             answer = await self.inner.invoke(request)
+        except ProcessingPaused:
+            if not refused:
+                raise
+            answer = None
         finally:
+            _BEFORE_REQUEST.reset(token)
             call.seconds = time.monotonic() - started
             self._running -= 1
+        if answer is None:  # the resend would have passed the cap
+            await self._stop()
         call.input_tokens, call.output_tokens = answer.input_tokens, answer.output_tokens
         call.answer = answer.output
         return answer
+
+    async def _stop(self) -> NoReturn:
+        self.capped = True
+        while self._running:  # pausing the job cancels its other calls: let the paid ones finish
+            await asyncio.sleep(0.02)
+        raise ProcessingPaused("model_unavailable")
 
 
 class _Lines(logging.Handler):
@@ -399,7 +446,7 @@ def _report(client: CappedClient, lines: _Lines, read: _Read, run_pages: Sequenc
     fallbacks = sum(lines.fallbacks.values())
     return {
         "calls": {
-            "sent": len(client.calls),
+            "sent": client.sent,
             "answered": len(answered),
             "accepted_strict": max(0, len(answered) - fallbacks),
             "fallback_lines": dict(lines.fallbacks),
