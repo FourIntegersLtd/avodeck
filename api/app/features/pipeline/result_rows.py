@@ -562,6 +562,13 @@ def check_result(
         gaps = [n for n in range(len(row) - 1) if not layout.touching(row[n], row[n + 1])]
         return bool(named) and (columns_first or (gaps[-1] >= named[0] if gaps else len(named) > 1))
 
+    def in_words_between(line: list[str], n: int) -> bool:
+        """Whether the word at `n` joins two figures in small letters, as in "80 to 100"."""
+        if not 0 < n < len(line) - 1 or not words[line[n]].isalpha() or not words[line[n]].islower():
+            return False
+        beside = (line[n - 1], line[n + 1])
+        return all(words[w][:1].isdigit() and layout.touching(line[n], w) for w in beside)
+
     def columns_of(line: list[str], figures: list[int]) -> tuple[set[str | None], set[str | None], bool]:
         """What the row has before its first name and after its last figure, and whether a cell of its own before the
         first name is none of these."""
@@ -574,6 +581,10 @@ def check_result(
         # A row that opens with a figure has a column in front too, whatever it is ("3.5 to 5.3 | K | 4.1").
         unknown |= line[first : first + 1] != [starts_at] and not any(
             line[n] in own_name or (is_word(line, n) and not kind_of(line[n])) for n in range(first)
+        )
+        # So may one that opens with a word and a range: a unit that was not read ("seconds | <14 | PT").
+        unknown |= line[first : first + 1] != [starts_at] and (
+            is_limit(line[first]) or in_words_between(line, first + 1)
         )
         firsts = {kind_of(w) for w in line[:first_name]}
         after = {kind_of(w) for w in line[final + 1 :]}
