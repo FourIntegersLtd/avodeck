@@ -739,6 +739,7 @@ async def undo_check(
 ) -> FactOut:
     """Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
     the fact. "Not right": rejected to the status the check log says the fact had before."""
+    await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
     before = await _checkable(conn, case_id, fact_id, version, scope)
     rejection = before["status"] == "rejected"
     status, recheck, bbox = "suggested", False, before["bbox"]

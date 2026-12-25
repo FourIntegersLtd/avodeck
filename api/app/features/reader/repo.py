@@ -474,6 +474,17 @@ async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
     return bool(row and row[0])
 
 
+async def hold_page_of(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> None:
+    """Hold the row of the fact's page until this transaction ends, so that a page being read again (`store_words`
+    changes the row, then settles the checked facts) comes wholly before or wholly after it. First the page, then the
+    fact: the order a re-read and a page set aside take them in."""
+    await conn.execute(
+        "select 1 from app.pages p join app.facts f on f.page_id = p.id where f.id = %s and f.case_id = %s"
+        " for share of p",
+        (fact_id, case_id),
+    )
+
+
 class BeforeRejection(NamedTuple):
     status: str | None  # from the check log (0240); None when it does not say the expert rejected the fact
     please_check: bool  # it had the flag, or a cited word may read differently now than when it was rejected
