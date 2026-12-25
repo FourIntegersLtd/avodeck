@@ -29,11 +29,12 @@ type Pile = Schemas["PileList"];
 const LIST_LIMIT = 500; // the most the server gives at once
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
 
-function EntryHead({ kind, date, locale }: { kind: string; date: string | null; locale: string | null | undefined }) {
+function EntryHead({ kind, date, basis, locale }: { kind: string; date: string | null; basis: string | null | undefined; locale: string | null | undefined }) {
   return (
     <div className="rd-pile-entry__head">
       <span className="rd-pile-entry__kind">{humanise(kind)}</span>
       {date && <span className="rd-pile-entry__date">{formatDay(date, locale)}</span>}
+      {basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
     </div>
   );
 }
@@ -53,7 +54,7 @@ function EntryRow({
   return (
     <li>
       <article className="rd-pile-entry" aria-label={w("piles.entry_label", { page: entry.first_page })}>
-        <EntryHead kind={entry.kind} date={entry.event_date} locale={locale} />
+        <EntryHead kind={entry.kind} date={entry.event_date} basis={entry.date_basis} locale={locale} />
         {entry.core && entry.core_reason && <p className="rd-pile-entry__core">{w(`piles.core_${entry.core_reason}`)}</p>}
         {names.length > 0 && (
           <ul className="rd-chips">
@@ -317,7 +318,7 @@ function SpotCheck({
           {view.entries.map((e) => (
             <li key={e.id}>
               <article className="rd-pile-entry" aria-label={w("piles.entry_label", { page: e.first_page })}>
-                <EntryHead kind={e.kind} date={e.event_date} locale={locale} />
+                <EntryHead kind={e.kind} date={e.event_date} basis={e.date_basis} locale={locale} />
                 <div className="rd-pile-entry__actions">
                   <LinkButton variant="secondary" to={pageLink(caseId, e)} state={fromCheck(cursor)}>
                     {w("piles.read_page", { page: e.first_page })}

@@ -114,6 +114,8 @@ export function FactList({
               {date && <span>{date}</span>}
             </span>
             <span className="rd-row__words">{`“${f.value ?? ""}”`}</span>
+            {/* The open card says it itself; a checked date needs no note. */}
+            {!open && f.status === "suggested" && f.date_basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
           </span>
         </button>
         {open && children(f)}

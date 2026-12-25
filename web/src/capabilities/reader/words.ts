@@ -263,6 +263,7 @@ export const WORDS = {
   "transcript.see_page": "See the page",
   "transcript.undated": "No date",
   "transcript.date_unclear": "Please check this date on the page",
+  "transcript.heading_date_unclear": "{{heading}} · Please check this date on the page",
   "transcript.entry_label": "Entry on page {{page}}",
   "transcript.also_on_page": "Also on this page",
   "transcript.unsure": "We weren't sure of the marked words. Check them against the page.",

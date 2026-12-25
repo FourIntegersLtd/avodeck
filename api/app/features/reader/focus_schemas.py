@@ -44,7 +44,7 @@ class PileEntry(BaseModel):
     id: uuid.UUID
     kind: str
     event_date: date | None
-    date_basis: str | None  # `please_check`: the screen says to check the date on the page
+    date_basis: str | None = None  # `please_check`: the screen says to check the date on the page
     band: Pile
     first_page: int
     last_page: int
@@ -124,7 +124,7 @@ class SpotEntry(BaseModel):
     id: uuid.UUID
     kind: str
     event_date: date | None
-    date_basis: str | None
+    date_basis: str | None = None
     first_page: int
     last_page: int
     answer: Answer | None

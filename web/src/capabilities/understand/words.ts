@@ -89,6 +89,7 @@ const WORDS = {
   "timeline.unplaced": "Not on a line yet",
   "timeline.check_the_date": "Check the date",
   "timeline.date_assumed_century": "Year worked out from the two-digit year on the page, please check",
+  "common.date_please_check": "Please check this date on the page",
   "timeline.date_unclear": "We weren't sure of this date, please check it on the page",
   "timeline.date_from_line_above": "Date taken from the line above, please check",
   "timeline.unplaced_hint": "These have no date or no line of their own, so they are listed here.",

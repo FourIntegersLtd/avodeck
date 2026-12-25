@@ -10,7 +10,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, DictationBox, Dialog, LinkButton, LoadError, Loading, Notice, PageRef, PageViewer, QChip, SectionIcon, SegmentedControl, StatusBadge, Updating, useBusy } from "../../foundation/ui";
 import { Comments } from "./Comments";
-import { GuidanceChanged, longDate, NotCheckedTag, statusOf, TextArea, useArrivalUnknownWords, useCan, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
+import { DateToCheck, GuidanceChanged, longDate, NotCheckedTag, statusOf, TextArea, useArrivalUnknownWords, useCan, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
 import { w } from "./words";
 import { groupByPage, splitByVisitPage } from "./consultationEntries";
 import { pageImage } from "../../foundation/lib/pageImageCache";
@@ -71,6 +71,7 @@ function EntryRow({ entry, variant, onChange }: { entry: Entry; variant: EntryVa
           <strong>
             {word(entry.kind)}, {longDate(entry.event_date)}.
           </strong>{" "}
+          {entry.date_to_check && <DateToCheck />}{" "}
         </span>
         <FoldedWords words={entry.summary} />
         <div className="av-understand-entry__meta">
@@ -304,6 +305,7 @@ function LaterNotes({ caseId, factId }: { caseId: string; factId: string }) {
                 <span>
                   {longDate(n.event_date)} · {word(n.kind)}
                 </span>
+                {n.date_to_check && <DateToCheck />}
                 {n.has_note && <span className="av-muted">{w("consultation.later_notes_mine")}</span>}
               </span>
               <PageRef page={n.page_no} />
@@ -384,6 +386,7 @@ export function Consultation() {
         <div>
           <BackLink to={`/cases/${caseId}/timeline`}>{w("common.back_to_timeline")}</BackLink>
           <h2>{w("consultation.heading", { kind: word(c.entry.kind), date: longDate(day) })}</h2>
+          {c.entry.date_to_check && <p><DateToCheck /></p>}
           {c.entry.author_line && <p className="av-understand-author">{c.entry.author_line}</p>}
           {c.question_numbers.length > 0 ? (
             <div role="group" aria-label={w("consultation.linked_to")} className="av-understand-chips av-understand-linked">

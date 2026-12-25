@@ -50,7 +50,7 @@ function Rail({ sections, appendices, current, locale, onYear, years }: RailProp
                   {years.map((year) => (
                     <li key={year.offset}>
                       <button type="button" className="rd-rail__year" onClick={() => onYear(year)}>
-                        {year.year ?? w("transcript.undated_heading")}
+                        {year.year === null ? w("transcript.undated_heading") : year.date_to_check ? w("transcript.heading_date_unclear", { heading: String(year.year) }) : year.year}
                       </button>
                     </li>
                   ))}
@@ -107,22 +107,31 @@ export function TranscriptSection({ section, number, sections, appendices: lists
   const body: ReactNode[] = [];
   let lastYear: number | null | undefined;
   let lastMonth: number | null | undefined;
+  let lastUnsure = false;
+  const headed = new Set<number | null>();
+  // An entry whose date needs checking has a heading that says so, never the plain year or month.
+  const heading = (text: string | number, unsure: boolean) => (unsure ? w("transcript.heading_date_unclear", { heading: String(text) }) : text);
   for (const entry of entries ?? []) {
     const year = yearOf(entry);
     const month = monthOf(entry);
-    if (year !== lastYear) {
+    const unsure = year !== null && entry.date_basis === "please_check";
+    if (year !== lastYear || unsure !== lastUnsure) {
+      // The year's address is on its first heading only.
+      const first = !headed.has(year);
+      headed.add(year);
       body.push(
-        <h3 key={`y-${body.length}`} id={yearId(year)} tabIndex={-1} className="rd-year-heading">
-          {year ?? w("transcript.undated_heading")}
+        <h3 key={`y-${body.length}`} id={first ? yearId(year) : undefined} tabIndex={-1} className="rd-year-heading">
+          {year === null ? w("transcript.undated_heading") : heading(year, unsure)}
         </h3>,
       );
       lastYear = year;
+      lastUnsure = unsure;
       lastMonth = undefined;
     }
     if (month !== null && month !== lastMonth) {
       body.push(
         <h4 key={`m-${body.length}`} className="rd-month-heading">
-          {monthName(month)}
+          {heading(monthName(month), unsure)}
         </h4>,
       );
       lastMonth = month;

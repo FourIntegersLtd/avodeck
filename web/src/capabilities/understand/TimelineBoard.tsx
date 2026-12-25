@@ -30,7 +30,10 @@ const shortDay = (iso: string) => formatDay(iso, undefined, "short");
 /** "Result · 19 February 2024": what an entry is called everywhere on this screen. */
 export const entryLabel = (e: Event, word: (kind: string) => string = kindWord) => w("timeline.card_label", { kind: word(e.kind), date: longDate(axisIso(e)) });
 const DATE_MARKS: Record<string, WordKey> = { printed_century: "timeline.date_assumed_century", line_above: "timeline.date_from_line_above", please_check: "timeline.date_unclear" };
-export const dateMark = (events: Event[]) => events.map((e) => (e.date_basis ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
+/** A date we were not sure of stops being marked once the expert has checked the entry. */
+export const dateToCheck = (e: Event) => e.status === "suggested" && e.date_basis === "please_check";
+export const dateMark = (events: Event[]) =>
+  events.map((e) => (e.date_basis && (e.date_basis !== "please_check" || dateToCheck(e)) ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
 
 export const entryName = (e: Event, word: (kind: string) => string = kindWord) => {
   return e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word);

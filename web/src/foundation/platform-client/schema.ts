@@ -11743,7 +11743,7 @@ export interface components {
             /** Core Reason */
             core_reason: ("period" | "undated" | "kind" | "source") | null;
             /** Date Basis */
-            date_basis: string | null;
+            date_basis?: string | null;
             /** Event Date */
             event_date: string | null;
             /** First Page */
@@ -13743,7 +13743,7 @@ export interface components {
             /** Answer */
             answer: ("relevant" | "not_relevant") | null;
             /** Date Basis */
-            date_basis: string | null;
+            date_basis?: string | null;
             /** Event Date */
             event_date: string | null;
             /** First Page */
