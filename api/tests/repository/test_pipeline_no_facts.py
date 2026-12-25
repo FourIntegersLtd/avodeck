@@ -19,7 +19,7 @@ async def test_pages_with_no_facts_are_named_and_told_apart(
     expert = seed.person()
     case_id = seed.case(seed.org(members={expert: "owner"}), expert, status="active")
     document = seed.document(case_id)
-    pages = {n: seed.page(case_id, document, n) for n in range(1, 16)}
+    pages = {n: seed.page(case_id, document, n) for n in range(1, 18)}
 
     def analysed(n: int, reason: str | None = None, *, failed_marker: bool = False) -> None:
         admin.execute(
@@ -65,13 +65,19 @@ async def test_pages_with_no_facts_are_named_and_told_apart(
     analysed(15)
     fact(15, "rejected", "duplicate")
     fact(15)  # the one of the two that stays
+    analysed(16, "no_facts")
+    fact(16, "rejected", "duplicate")
+    fact(16, "rejected", "reread")  # the copy that stayed went when the page was read again: nothing is left
+    analysed(17)
+    fact(17, "rejected", "duplicate")
+    fact(17, "rejected")  # the expert said no to the copy that stayed: it was listed
     # page 12 is not read yet: it is in `unread_pages`, not here
 
     async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
         failed, empty = await repo.no_fact_pages(conn, case_id)
 
     assert failed == [3, 4, 9]
-    assert empty == [2, 5, 6, 8, 13]
+    assert empty == [2, 5, 6, 8, 13, 16]
 
 
 async def test_a_case_with_no_pages_lists_none(seed: Seed, admin_dsn: str) -> None:
