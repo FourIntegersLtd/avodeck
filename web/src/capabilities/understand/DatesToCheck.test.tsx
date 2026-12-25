@@ -52,3 +52,29 @@ test("the timeline's list and side panel say so of a suggestion, not of a checke
   await screen.findByText(/unsure one/);
   expect(screen.getAllByText(CHECK, { exact: false })).toHaveLength(1);
 });
+
+const unsure = (over = {}) => event({ fact_id: FACT_1, status: "suggested", checked: false, date_basis: "please_check", summary: "unsure one", ...over });
+const lane = (events: ReturnType<typeof event>[]) => [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events }];
+
+test("an unplaced entry says so, on screen and to a screen reader", async () => {
+  inCase("launch");
+  server.use(http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: lane([]), unplaced: [unsure()] }))));
+  renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+  const apart = await screen.findByRole("region", { name: "Not on a line yet" });
+  expect(within(apart).getByText(CHECK)).toBeVisible();
+  expect(within(apart).getByRole("button", { name: new RegExp(CHECK) })).toBeInTheDocument();
+});
+
+test("the side panel's list of a day's entries says so to a screen reader, and the dates shown above say so", async () => {
+  inCase("launch");
+  const events = [unsure(), event({ fact_id: FACT_2, summary: "sure one" })];
+  server.use(
+    http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: lane(events) }))),
+    http.get("/v1/cases/:caseId/pages/:pageNo/image", () => new HttpResponse(new Uint8Array([137]), { headers: { "content-type": "image/png" } })),
+  );
+  const { user, container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+  await screen.findByRole("region", { name: "Lane one words" });
+  await user.click(container.querySelector<HTMLElement>(".av-story-card")!);
+  expect(await screen.findByRole("button", { name: new RegExp(`unsure one.*${CHECK}`) })).toBeInTheDocument();
+  expect(container.querySelector(".av-story-window__span")?.parentElement?.textContent).toContain(CHECK);
+});

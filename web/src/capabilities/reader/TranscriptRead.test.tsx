@@ -1084,3 +1084,15 @@ test("an entry whose date needs checking does not sit under a plain year or mont
   expect(screen.getByRole("heading", { level: 3, name: "2019 · Please check this date on the page" })).toBeVisible();
   expect(screen.getByRole("heading", { level: 4, name: "March · Please check this date on the page" })).toBeVisible();
 });
+
+test("a year button says so when every date of the year needs checking", async () => {
+  mockReader(launchPack);
+  const list = [entry(1, { event_date: "1945-06-03", date_basis: "please_check" }), entry(2, { event_date: "2019-03-02" })];
+  outline = { status: "ready", sections: [sectionOf("alpha", list)] };
+  outline.sections[0]!.years[0]!.date_to_check = true;
+  mockTranscript("ready", list);
+  renderAt(SECTION);
+  const years = await screen.findByRole("group", { name: "Jump to a year" });
+  expect(within(years).getByRole("button", { name: "1945 · Please check this date on the page" })).toBeVisible();
+  expect(within(years).getByRole("button", { name: "2019" })).toBeVisible();
+});
