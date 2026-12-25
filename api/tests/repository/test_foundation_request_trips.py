@@ -166,7 +166,7 @@ async def test_a_change_the_database_said_it_saved_is_saved_though_the_connectio
         writer.close()
 
     async def handle(client_r: asyncio.StreamReader, client_w: asyncio.StreamWriter) -> None:
-        server_r, server_w = await asyncio.open_connection(params["host"], int(str(params["port"])))
+        server_r, server_w = await asyncio.open_connection(str(params["host"]), int(str(params["port"])))
         writers.extend((client_w, server_w))
         await asyncio.gather(pipe(client_r, server_w), pipe(server_r, client_w))
 

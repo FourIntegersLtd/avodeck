@@ -369,7 +369,8 @@ async def _commit_with(conn: AsyncConnection, statements: Sequence[Statement]) -
 
     A COMMIT that fails (a deferred constraint) raises its own error, exactly as when sent alone; nothing after it
     has run. Once the server has said the COMMIT succeeded, an error in `statements`, or a connection lost during
-    them, changes nothing: they are rolled back and the request has still been saved. Shielded, so a client that leaves cannot stop it between the two.
+    them, changes nothing: they are rolled back and the request has still been saved. Shielded, so a client that
+    leaves cannot stop it between the two.
     True: the statements have had their turn."""
     commit: AsyncCursor[Any] | None = None
     with anyio.CancelScope(shield=True):
