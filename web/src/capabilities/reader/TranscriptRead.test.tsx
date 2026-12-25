@@ -801,6 +801,26 @@ describe.each([
       expect(await axeViolations(container)).toEqual([]);
     });
 
+    test("an entry whose date cannot be right, or could not be chosen, says to check it; the others do not", async () => {
+      mockReader(pack);
+      const list = [
+        entry(1, { event_date: "1945-06-03", date_basis: "please_check" }),
+        entry(2, { event_date: "2019-07-02", date_basis: "printed" }),
+        entry(3, { event_date: null, date_basis: "please_check" }),
+        entry(4, { event_date: null }),
+      ];
+      mockTranscript("ready", list);
+      const { container } = renderAt(SECTION);
+      const row = async (page: number) => within(await screen.findByLabelText(`Entry on page ${page}`));
+      const CHECK = "Please check this date on the page";
+      expect((await row(11)).getByText(CHECK)).toBeVisible();
+      expect((await row(13)).getByText(CHECK)).toBeVisible();
+      expect((await row(13)).getByText("No date")).toBeVisible();
+      expect((await row(12)).queryByText(CHECK)).toBeNull();
+      expect((await row(14)).queryByText(CHECK)).toBeNull();
+      expect(await axeViolations(container)).toEqual([]);
+    });
+
     test("a section shows its figures, then years and months as headings, and no date last", async () => {
       mockReader(pack);
       withOutline();
