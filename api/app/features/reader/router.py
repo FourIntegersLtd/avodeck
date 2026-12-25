@@ -35,7 +35,7 @@ from app.core.http import CurrentScope, DbConn, IfMatch, etag, release_connectio
 from app.core.http import router as make_router
 from app.core.jobs import registry
 from app.core.packs import PackLibrary
-from app.core.storage import CaseFileStorage, StorageError
+from app.core.storage import CaseFileStorage, StorageError, StorageNotFound
 from app.features.reader import fields as fact_fields
 from app.features.reader import repo, search_cache, timeline_date, today  # noqa: F401 (registers the Today providers)
 from app.features.reader import search as bundle_search
@@ -205,7 +205,8 @@ def _thumbnail_path(image_path: str) -> str:
 
 
 async def _stored(storage: CaseFileStorage, crypto: CaseCrypto, key: bytes, case_id: uuid.UUID, path: str) -> bytes:
-    """A stored file, opened under its own path (StorageError if it is not there; altered or swapped: CryptoError)."""
+    """A stored file, opened under its own path (not there: StorageNotFound; storage failed: another
+    StorageError; altered or swapped: CryptoError)."""
     return await crypto.open_with(key, case_id, await storage.get(path), purpose=path)
 
 
@@ -232,15 +233,15 @@ async def page_image(
     track_sight = size == "page" and await on_for_case(conn, case_id)  # only focused review (flag and choice) needs it
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
     headers = {"cache-control": "private, no-store"}
-    if size == "small":
-        try:  # one that does not open is an error, as a full picture is: never quietly replaced
-            thumbnail = await _stored(storage, crypto, key, case_id, _thumbnail_path(path))
-            return Response(thumbnail, media_type="image/jpeg", headers=headers)
-        except StorageError:  # not there: make the small copy from the full picture instead
-            pass
     try:
+        if size == "small":
+            try:  # one that does not open is an error, as a full picture is: never quietly replaced
+                thumbnail = await _stored(storage, crypto, key, case_id, _thumbnail_path(path))
+                return Response(thumbnail, media_type="image/jpeg", headers=headers)
+            except StorageNotFound:  # none stored: make the small copy from the full picture instead
+                pass
         picture = await _stored(storage, crypto, key, case_id, path)
-    except StorageError:  # the picture is not there (a page lost to the parser, or a file moved): not available
+    except StorageError:  # not there (a page lost to the parser, or a file moved) or storage failed: not available
         raise _not_found() from None
     if size == "small":
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
