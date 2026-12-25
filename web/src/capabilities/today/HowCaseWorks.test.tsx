@@ -119,7 +119,7 @@ test("a person with cases gets the trigger beside Start a new case, steps from t
 
 // ROUGH-017: with focused review available, "You read every page" is not the only way.
 test.each([
-  [true, /^You can read every page, or focus on the issues in a case and read the records that matter to them first\. Nothing is hidden\./],
+  [true, /^You can read every page, or focus on the issues in a case and read the records that matter to them first\. Nothing is hidden\. .* you check each one before you use it\.$/],
   [false, /^You read every page\./],
 ])("the Read step says how reading works for this person (focused review available: %s)", async (available, words) => {
   const { trigger, user } = await emptyCases();

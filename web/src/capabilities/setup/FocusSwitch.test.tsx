@@ -56,7 +56,7 @@ describe("the switch on What you've been asked", () => {
     await user.click(toggle);
     await waitFor(() => expect(screen.getByRole("switch", { name: LABEL })).toHaveAttribute("aria-checked", "true"));
     // ROUGH-017: it says what happens next, once, for the person who has just switched it on
-    expect(screen.getByText("This is on. Next, check your questions, then choose the issues and the words we look for. We sort your records after you confirm them.")).toBeInTheDocument();
+    expect(screen.getByText("This is on. Next, check the issues, the words we look for and the dates you will read in full. Your records are sorted by what you confirm there.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to the issues" })).toHaveAttribute("href", `/cases/${CASE_A}/issues`);
     await user.click(screen.getByRole("switch", { name: LABEL }));
     await waitFor(() => expect(screen.getByRole("switch", { name: LABEL })).toHaveAttribute("aria-checked", "false"));
