@@ -20,6 +20,7 @@ import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusChoice, useFocusOn } from "../../foundation/lib/focus";
+import { screenPath } from "../../foundation/lib/screens";
 import { checkLink, checkPart, nextEntry, orderLink, PAGE_ORDER } from "./entryLinks";
 import { MyNotes } from "./MyNotes";
 import { NoPages } from "./NoPages";
@@ -168,6 +169,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [lastChecked, setLastChecked] = useState<string | null>(null);
   const receivedDay = detail.data?.received_day;
   const focused = useFocusOn(caseId); // the staff flag and the expert's choice for the case
+  const focusChoice = useFocusChoice(caseId).data;
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
   const [clipping, setClipping] = useState(false);
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
@@ -237,6 +239,7 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   const [beside, setBeside] = useState<number | null>(null);
   const [besideText, setBesideText] = useState<string | null>(null);
   const [besideError, setBesideError] = useState<string | null>(null);
+  const canChooseFocus = (item.allowed_actions ?? []).includes("question.confirm");
   const canNote = (item.allowed_actions ?? []).includes("page.read");
   // The toolbar's "More tools" panel and "Find words" (open again on the next page while a search is held).
   const [more, setMore] = useState(false);
@@ -1192,6 +1195,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
           <div className="rd-tabs">
             <SegmentedControl label={w("read.panel")} value={tab} onChange={(v) => setTab(v as PanelTab)} options={(["page", "notes", "clips"] as const).map((value) => ({ value, label: w(`read.panel.${value}`) }))} />
           </div>
+          {tab === "page" && focusChoice?.available && !focusChoice.on && progress.data?.read === 0 && canChooseFocus && (
+            <Notice>
+              <p>{w("read.can_focus")}</p>
+              <LinkButton variant="secondary" to={screenPath("questions", { caseId }) ?? `/cases/${caseId}`}>{w("read.can_focus_link")}</LinkButton>
+            </Notice>
+          )}
           {tab === "page" && allRead && (
             <div className="rd-done">
               <p>{w("read.all_read", { total: count(progress.data!.total, pack.locale) })}</p>
