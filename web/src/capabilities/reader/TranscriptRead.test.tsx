@@ -801,6 +801,14 @@ describe.each([
       expect(await axeViolations(container)).toEqual([]);
     });
 
+    test("each entry's date says its year", async () => {
+      mockReader(pack);
+      mockTranscript("ready", [entry(1, { event_date: "2019-03-01" }), entry(2, { event_date: "2021-01-05" })]);
+      renderAt(SECTION);
+      expect(await screen.findByText("1 Mar 2019")).toBeVisible();
+      expect(screen.getByText("5 Jan 2021")).toBeVisible();
+    });
+
     test("a section shows its figures, then years and months as headings, and no date last", async () => {
       mockReader(pack);
       withOutline();
@@ -1000,5 +1008,47 @@ describe.each([
       await appendix.findByRole("button", { name: "Open the picture of page 3" });
       expect(await axeViolations(appendix.container)).toEqual([]);
     });
+  });
+});
+
+// Browser QA of 25 December 2026, BLOCKS-004: the server says where the computer was not sure of a printed word.
+describe.each([["launch", launchPack], ["fixture", fixturePack]] as const)("words the computer was not sure of (%s pack)", (_name, pack) => {
+  beforeEach(() => {
+    outline = { status: "ready", sections: [] };
+    mockReader(pack);
+  });
+  const doubtful = entry(1, {
+    before: ["top of page"],
+    lines: ["take 50 daily", "\u{1F600} not 50 weekly"],
+    after: ["foot"],
+    unsure: [
+      { part: "before", line: 0, start: 0, end: 3 },
+      { part: "lines", line: 1, start: 6, end: 15 },
+      { part: "after", line: 0, start: 0, end: 4 },
+    ],
+  });
+
+  test("they are marked where they stand, and the same word read surely is plain", async () => {
+    mockTranscript("ready", [doubtful, entry(2)]);
+    const { container } = renderAt(SECTION);
+    const card = await screen.findByRole("article", { name: "Entry on page 11" });
+    const marks = [...card.querySelectorAll("mark")];
+    // places are counted in whole characters, so one outside the basic plane shifts nothing
+    expect(marks.map((m) => m.firstChild!.textContent)).toEqual(["top", "50 weekly", "foot"]);
+    expect(within(card).getByText("take 50 daily").querySelector("mark")).toBeNull();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("a screen reader hears it, and the entry says what the marks mean", async () => {
+    mockTranscript("ready", [doubtful, entry(2)]);
+    renderAt(SECTION);
+    const card = await screen.findByRole("article", { name: "Entry on page 11" });
+    for (const mark of card.querySelectorAll("mark")) {
+      expect(within(mark as HTMLElement).getByText("(not sure)")).toHaveClass("av-visually-hidden");
+    }
+    expect(within(card).getByText("We weren't sure of the marked words. Check them against the page.")).toBeVisible();
+    const sure = screen.getByRole("article", { name: "Entry on page 12" });
+    expect(sure.querySelector("mark")).toBeNull();
+    expect(within(sure).queryByText(/marked words/)).toBeNull();
   });
 });
