@@ -1,0 +1,147 @@
+"""BLOCKS-003: a result's name, figure and unit must be printed on one line or table row (rule 2, F149).
+
+A page's words can be stored column by column, so "Cholesterol 2.6 mU/L" can be an unbroken run of words although
+2.6 mU/L is printed beside TSH. Every word here is made up; the field names come from the pack."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+
+import pytest
+
+from app.core.focus_rules import ResultFields
+from app.core.packs import default_library
+from app.features.pipeline import result_rows
+from tests.support.packs import BOTH, LAUNCH, Combo
+
+HEIGHT = 0.12
+PITCH = 0.2
+
+TABLE = [("TSH", "2.6", "mU/L"), ("Cholesterol", "4.8", "mmol/L")]
+
+
+def fields_of(combo: Combo = LAUNCH) -> ResultFields:
+    found = default_library().combine(*combo.codes).focus_rule_facts().results
+    assert found is not None
+    return found
+
+
+class Page:
+    """Cells laid out by row and column; `by_column` stores the words column by column, as OCR may."""
+
+    def __init__(self, table: Sequence[Sequence[str]], *, by_column: bool = False, degrees: float = 0.0) -> None:
+        cells = [(r, c, text) for r, row in enumerate(table) for c, text in enumerate(row)]
+        if by_column:
+            cells.sort(key=lambda cell: (cell[1], cell[0]))
+        turn = math.radians(degrees)
+        self.words: dict[str, str] = {}
+        boxes: list[tuple[str, list[float]]] = []
+        for r, c, cell in cells:
+            for n, text in enumerate(cell.split()):
+                word_id = f"w{len(self.words) + 1}"
+                x, y, wide = 1 + 2 * c + 0.7 * n, 1 + PITCH * r, 0.08 * len(text)
+                corners = [(x, y), (x + wide, y), (x + wide, y + HEIGHT), (x, y + HEIGHT)]
+                box = [
+                    v
+                    for a, b in corners
+                    for v in (a * math.cos(turn) - b * math.sin(turn), a * math.sin(turn) + b * math.cos(turn))
+                ]
+                self.words[word_id] = text
+                boxes.append((word_id, box))
+        self.layout = result_rows.Layout(boxes)
+
+    def ids(self, *texts: str) -> list[str]:
+        return [next(w for w, t in self.words.items() if t == text) for text in texts]
+
+    def check(
+        self, cited: Sequence[str], *, combo: Combo = LAUNCH, name: str = "", figure: str = "", unit: str = "",
+        also: dict[str, str] | None = None,
+    ) -> result_rows.Checked:  # fmt: skip
+        r = fields_of(combo)
+        fields = {k: v for k, v in ((r.test, name), (r.value, figure), (r.unit, unit)) if k and v}
+        return result_rows.check_result(
+            r, {**fields, **(also or {})}, " ".join(cited), self.ids(*cited), self.words, self.layout
+        )
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)
+def test_a_figure_joined_to_another_rows_name_is_doubted_and_loses_the_name(combo: Combo) -> None:
+    got = Page(TABLE).check(["2.6", "mU/L"], combo=combo, name="Cholesterol")
+    assert got.doubt == result_rows.OTHER_ROW
+    assert fields_of(combo).test in got.leave_out
+
+
+def test_an_unbroken_run_of_words_over_two_rows_is_doubted() -> None:
+    """The audit's fact: with the words stored by column, "Cholesterol 2.6 mU/L" ... is one run."""
+    page = Page(TABLE, by_column=True)
+    assert list(page.words.values())[1:3] == ["Cholesterol", "2.6"]
+    for given in ({}, {"name": "Cholesterol"}, {"name": "Cholesterol", "figure": "2.6"}):
+        assert page.check(["Cholesterol", "2.6"], **given).doubt == result_rows.OTHER_ROW  # type: ignore[arg-type]
+
+
+def test_a_unit_from_another_row_is_doubted() -> None:
+    got = Page(TABLE).check(["2.6"], name="TSH", unit="mmol/L")
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"unit"}))
+
+
+def test_a_figure_that_is_not_in_the_cited_words_is_doubted() -> None:
+    got = Page(TABLE).check(["2.6", "mU/L"], name="TSH", figure="4.8")
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"value"}))
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)
+@pytest.mark.parametrize("by_column", [False, True])
+@pytest.mark.parametrize("degrees", [0.0, 3.0, -3.0, 90.0, 180.0])
+def test_a_result_on_one_row_is_clean_however_the_page_was_stored_or_scanned(
+    combo: Combo, by_column: bool, degrees: float
+) -> None:
+    page = Page(TABLE, by_column=by_column, degrees=degrees)
+    for name, figure, unit in TABLE:
+        assert page.check([figure], combo=combo, name=name, figure=figure, unit=unit) == result_rows.Checked()
+        assert page.check([figure, unit], combo=combo, name=name) == result_rows.Checked()
+
+
+@pytest.mark.parametrize("degrees", [3.0, -3.0])
+def test_another_row_is_still_another_row_on_a_page_scanned_at_an_angle(degrees: float) -> None:
+    page = Page(TABLE, degrees=degrees)
+    assert page.check(["2.6", "mU/L"], name="Cholesterol").doubt == result_rows.OTHER_ROW
+
+
+def test_a_name_with_no_value_is_doubted() -> None:
+    page = Page(TABLE)
+    assert page.check(["TSH"], name="TSH") == result_rows.Checked(result_rows.NO_VALUE)
+    assert page.check(["TSH"], name="TSH", unit="mU/L").doubt == result_rows.NO_VALUE
+
+
+def test_a_name_with_a_number_in_it_is_not_taken_for_a_figure() -> None:
+    page = Page([("Free T4", "14", "pmol/L"), ("Vitamin B12", "", "")])
+    assert page.check(["Vitamin", "B12"], name="Vitamin B12").doubt == result_rows.NO_VALUE
+    assert page.check(["14", "pmol/L"], name="Free T4") == result_rows.Checked()
+
+
+def test_a_finding_in_words_may_run_over_lines_but_its_name_must_be_beside_it() -> None:
+    page = Page([("Culture", "No growth"), ("", "after incubation"), ("Microscopy", "Normal")])
+    ids = page.ids("No", "growth", "after", "incubation")
+    r = fields_of()
+    value = "No growth after incubation"
+    ok = result_rows.check_result(r, {r.test: "Culture"}, value, ids, page.words, page.layout)
+    assert ok == result_rows.Checked()
+    other = result_rows.check_result(r, {r.test: "Microscopy"}, value, ids, page.words, page.layout)
+    assert other == result_rows.Checked(result_rows.OTHER_ROW), "the name stays, and the expert checks it"
+
+
+def test_a_range_or_flag_from_another_row_is_left_out_without_a_doubt() -> None:
+    page = Page([("TSH", "2.6", "mU/L", "0.4-4.0"), ("Cholesterol", "7.9", "mmol/L", "0-5.0", "High")])
+    got = page.check(["2.6"], name="TSH", unit="mU/L", also={"reference_range": "0-5.0", "flag": "High"})
+    assert got == result_rows.Checked(None, frozenset({"reference_range", "flag"}))
+    own = page.check(["7.9"], name="Cholesterol", also={"reference_range": "0-5.0", "flag": "High"})
+    assert own == result_rows.Checked()
+
+
+def test_on_a_typed_out_page_the_name_must_stand_right_before_the_figure() -> None:
+    page = Page(TABLE)
+    page.layout = result_rows.Layout((w, (0.0,) * 8) for w in page.words)
+    assert page.check(["4.8", "mmol/L"], name="Cholesterol") == result_rows.Checked()
+    assert page.check(["4.8"], name="Cholesterol", unit="mmol/L") == result_rows.Checked()
+    assert page.check(["4.8", "mmol/L"], name="TSH").doubt == result_rows.OTHER_ROW

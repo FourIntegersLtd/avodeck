@@ -137,6 +137,23 @@ async def test_a_fact_already_checked_is_not_in_the_set(
     assert _statuses(admin, results) == ["suggested", "verified"]
 
 
+async def test_a_suggestion_marked_to_check_is_never_in_a_set(
+    admin: psycopg.Connection, world: dict[str, Any], results: list[uuid.UUID]
+) -> None:
+    """The reading job doubted it (BLOCKS-003): it is checked by itself, and that takes the mark away."""
+    client = world["client"]
+    await read(client, world)
+    admin.execute(
+        "insert into app.fact_flags (case_id, fact_id, flagged_for) values (%s, %s, 'recheck')",
+        (world["case"], results[1]),
+    )
+    await _refused(admin, world, _rows(admin, results), 409, results)
+    marked = next(f for f in await facts(client, world) if f["id"] == str(results[1]))
+    assert marked["needs_recheck"] is True
+    done = await act(client, world, marked, action="correct")
+    assert done.status_code == 200 and done.json()["needs_recheck"] is False
+
+
 async def test_only_the_named_expert_checks_a_set(
     admin: psycopg.Connection, client_for: Any, world: dict[str, Any], results: list[uuid.UUID]
 ) -> None:
