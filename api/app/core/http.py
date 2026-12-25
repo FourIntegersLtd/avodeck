@@ -49,7 +49,7 @@ from app.core.auth import session as sessions
 from app.core.auth.identity import Identity
 from app.core.config import document_limits
 from app.core.crypto import cell_secret_box
-from app.core.db import RequestScope
+from app.core.db import RequestScope, Statement
 from app.core.errors import ApiError
 from app.core.request_body import body_too_large, buffer_body
 
@@ -276,9 +276,11 @@ class SessionRoute(APIRoute):
             endpoint = f"{request.method} {self.path_format}"
             counted = False  # checked and not refused: counted when the request has ended
 
-            async def count_request(conn: AsyncConnection) -> None:
-                if counted:
-                    await rate_limits.count(conn, scopes[0].person_id, endpoint)
+            limit = int(getattr(request.app.state, "api_rate_per_minute", 0))
+            peek = rate_limits.peek(endpoint) if limit > 0 else None
+
+            def count_request() -> list[Statement]:
+                return rate_limits.counting(scopes[0].person_id, endpoint) if counted else []
 
             try:
                 # One connection, one transaction: the session lookup (which also ends an idle or expired
@@ -286,7 +288,7 @@ class SessionRoute(APIRoute):
                 async with (
                     audit.detached(database, lambda: scopes[0] if scopes else None),
                     database.session_request(
-                        sessions.resolve_args(token, touch=self.touch), request_id, count_request
+                        sessions.resolve_args(token, touch=self.touch), request_id, peek, count_request
                     ) as (
                         conn,
                         row,
@@ -311,8 +313,8 @@ class SessionRoute(APIRoute):
                         request.state.identity = identity
                         request.state.session = session
                         # A person over the limit is turned away before any work; counted once the request ends.
-                        if int(getattr(request.app.state, "api_rate_per_minute", 0)) > 0:
-                            await rate_limits.check(conn, endpoint, int(request.app.state.api_rate_per_minute))
+                        if peek is not None:
+                            rate_limits.refuse_over(peek.row, limit)
                             counted = True
                         if self.max_body_bytes is not None:  # before FastAPI reads and parses it
                             await buffer_body(request, self.max_body_bytes)
