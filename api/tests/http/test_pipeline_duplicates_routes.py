@@ -19,12 +19,13 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
+from psycopg import AsyncConnection
 
 from app.core.db import Database
 from app.core.http import etag
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import router
+from app.features.pipeline import repo, router
 from tests.repository.test_pipeline_support import Harness, empty_answer, harness, text_pdf
 from tests.support.ai import ScriptedBedrock
 from tests.support.auth import CSRF_HEADER, cookie_header
@@ -271,3 +272,21 @@ async def test_a_refusal_by_the_database_is_the_answer_the_route_gives(
     got = await review(bundle, pages_of(bundle)[2]["id"], "confirm", 0, headers=member(bundle, "assistant"))
     assert got.status_code == 403, got.status_code
     assert got.json()["error"]["code"] == "forbidden"
+
+
+async def test_any_other_refusal_by_the_database_stays_an_error_and_says_its_code(
+    bundle: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A missing grant or a broken policy is our fault, not "you cannot do that"."""
+
+    async def refused(conn: AsyncConnection, *args: object) -> None:
+        await conn.execute("do $$ begin raise exception using errcode = '42501', message = 'no grant'; end $$")
+
+    monkeypatch.setattr(repo, "review_copy", refused)
+    try:
+        got = await review(bundle, pages_of(bundle)[2]["id"], "undo", 0)
+    except psycopg.errors.InsufficientPrivilege:
+        pass
+    else:
+        assert got.status_code == 500, got.status_code
+    assert any("42501" in r.getMessage() for r in caplog.records if r.name == router.log.name)

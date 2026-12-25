@@ -250,3 +250,22 @@ async def test_a_comparison_that_did_not_finish_is_queued_again_but_not_for_ever
         await sweep_once(h, worker_dsn)
         fail(h, minutes_ago=60)
     assert len(comparisons(h)) == 5, "given up after five"
+
+
+async def test_a_job_hashes_only_the_pages_its_own_case_stored(h: Harness, seed: Seed, worker_dsn: str) -> None:
+    """Two cases that each stored pages in one bundle: neither can open the other's files."""
+    await read(h)
+    other = seed.case(seed.org(members={h.expert: "owner"}), h.expert, packs=LAUNCH.case_row())
+    h.admin.execute(
+        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s) where id = %s",
+        (h.case_id, other),
+    )
+    h.admin.execute(  # page 3 as if the other case had read it
+        "update app.pages set image_path = replace(image_path, %s, %s) where bundle_page_no = 3"
+        " and bundle_id = (select bundle_id from app.cases where id = %s)",
+        (str(h.case_id), str(other), h.case_id),
+    )
+    await lose_hashes(h)
+    await sweep_once(h, worker_dsn)
+    assert set((await h.drain()).values()) == {"done"}
+    assert notes(h) == [(True, True, False), (True, True, True), (False, False, False)]
