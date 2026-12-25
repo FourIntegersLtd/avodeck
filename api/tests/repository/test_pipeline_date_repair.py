@@ -438,6 +438,8 @@ async def test_repair_job_takes_back_a_suggestions_date_that_is_not_printed_wher
         (["12/05/2021 Consultation", "Review: 14/06/2021", "Amoxicillin 500mg"], "please_check"),
         (["Collected: 12/05/2021", "Reported: 13/05/2021 14:20", "TSH 4"], "printed"),
         (["12/05/2021 Consultation", "01/02/2020 previous BP 150/95"], "please_check"),
+        (["12/05/2021 Consultation", "Amoxicillin 500mg"], "printed"),
+        (["12/05/2021 seen for Amoxicillin 500mg"], "printed"),
     ],
 )
 async def test_repair_job_never_swaps_a_stored_date_for_the_one_on_the_line_above(
@@ -469,5 +471,7 @@ async def test_repair_job_never_swaps_a_stored_date_for_the_one_on_the_line_abov
         for _ in range(2):
             assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
             assert set((await h.drain()).values()) == {"done"}
-            got = admin.execute("select event_date, date_basis from app.facts where id = %s", (stored,)).fetchone()
-            assert got == (day, basis)
+            got = admin.execute(
+                "select event_date, date_basis, cardinality(word_ids) from app.facts where id = %s", (stored,)
+            ).fetchone()
+            assert got == (day, basis, 2), "the date, how it was read and what the fact cites stay as they were"

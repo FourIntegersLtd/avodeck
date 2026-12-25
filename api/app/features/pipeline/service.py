@@ -2055,7 +2055,7 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     dates_of_birth=who.dates_of_birth,
                     line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
                 )
-                if fact.event_date is not None and got.when != fact.event_date:
+                if fact.event_date is not None and (got.when != fact.event_date or got.basis == dates.LINE_ABOVE):
                     held = date_repair.still_printed(
                         fact.kind,
                         fact.fields,
