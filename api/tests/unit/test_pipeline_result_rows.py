@@ -878,11 +878,15 @@ def test_a_short_flag_with_no_unit_is_left_out_and_marked(row: str, figure: str,
         ("mg/L|<5|CRP|45|mL/min|>60|eGFR|50", "45", "CRP", "mL/min", {}, "unit"),
         ("mg/L|<5|CRP|45|g/L|130-170|Hb|128|mL/min|>60|eGFR|50", "128", "Hb", "mL/min", {}, "unit"),
         ("mg/L|<5|CRP|45|mL/min|>60|eGFR|50", "45", "CRP", "", {"reference_range": ">60"}, "range"),
+        ("mg/L|< 5|CRP|45|g/L|130-170|Hb|128", "45", "CRP", "g/L", {}, "unit"),
+        ("mg/L|< 5|CRP|45|g/L|130-170|Hb|128|mL/min|> 60|eGFR|50", "128", "Hb", "mL/min", {}, "unit"),
+        ("mmol/L|3.5 to 5.3|K|4.1|g/L|130 to 170|Hb|128", "4.1", "K", "g/L", {}, "unit"),
         ("mL/min|>60|eGFR|50|mmol/L|133-146|Na|140", "50", "eGFR", "mmol/L", {}, "unit"),
         ("mg/L|<5|CRP|45|g/L|130-170|Hb|128|mmol/L|133-146|Na|140", "128", "Hb", "mmol/L", {}, "unit"),
         ("<5|CRP|45|mg/L|(130-170)|Hb|128|g/L", "45", "CRP", "mg/L", {"reference_range": "(130-170)"}, "range"),
         # Nothing before the first name and nothing after the last figure: it cannot be told.
         ("K|4.1|133-146|mmol/L|Na|140", "4.1", "K", "mmol/L", {"reference_range": "133-146"}, "range"),
+        ("CRP|45|mg/L|Low|60 to 90|eGFR|50", "45", "CRP", "mg/L", {"flag": "Low"}, "flag"),
         ("K|4.1|High|mmol/L|Na|150", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
         ("K|4.1|mmol/L|(133-146)|Na|140|mmol/L", "4.1", "K", "mmol/L", {"reference_range": "(133-146)"}, "range"),
         ("Hb|180|g/L|L|Ferritin|9|ug/L", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
@@ -905,6 +909,7 @@ def test_what_stands_right_before_the_next_name_may_be_the_next_results(
         ("K|4.1|mmol/L|3.5-5.3|Na|140|mmol/L|133-146", "4.1", "K", "mmol/L", {"reference_range": "3.5-5.3"}),
         ("Pulse|72|bpm|Temp|36.8", "72", "Pulse", "bpm", {}),
         ("Hb|180|g/L|130-170|CRP|45|mg/L|<5", "180", "Hb", "g/L", {"reference_range": "130-170"}),
+        ("Hb|180|g/L|130-170|CRP|45|mg/L|< 5", "180", "Hb", "g/L", {"reference_range": "130-170"}),
         ("Hb|180|g/L|H|CRP|45|mg/L|H|<5", "180", "Hb", "g/L", {"flag": "H"}),
         ("TSH|2.6|0.3-4.2|mU/L|K|4.1|3.5-5.3|mmol/L", "2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}),
         ("Biochemistry|Sodium|140|mmol/L|K|4.1|mmol/L", "140", "Sodium", "mmol/L", {}),
@@ -942,15 +947,27 @@ def test_a_row_of_many_ranges_takes_a_few_looks_at_each_word(monkeypatch: pytest
 
 
 CELLS = {
-    "CRP": {"name": "CRP", "figure": "45", "unit": "mg/L", "range": "<5", "flag": "High"},
-    "eGFR": {"name": "eGFR", "figure": "50", "unit": "mL/min", "range": ">60", "flag": "Low"},
+    "CRP": {"name": "CRP", "figure": "45", "unit": "mg/L", "range": "", "flag": "High"},
+    "eGFR": {"name": "eGFR", "figure": "50", "unit": "mL/min", "range": "", "flag": "Low"},
 }
 
 
-@pytest.mark.parametrize("line", [False, True], ids=["columns", "one line"])
-def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_unmarked(line: bool) -> None:
+@pytest.mark.parametrize(
+    ("line", "ranges"),
+    [
+        (False, ("<5", ">60")),
+        (True, ("<5", ">60")),
+        (False, ("< 5", "> 60")),
+        (True, ("0 - 5", "60 - 90")),
+        (False, ("0 to 5", "60 to 90")),
+    ],
+)
+def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_unmarked(
+    line: bool, ranges: tuple[str, str]
+) -> None:
     """Every order with the name before the figure, with each result whole or without one cell."""
-    r, one, two = fields_of(), CELLS["CRP"], CELLS["eGFR"]
+    r = fields_of()
+    one, two = ({**cells, "range": says} for cells, says in zip(CELLS.values(), ranges, strict=True))
     keys = {"unit": str(r.unit), "range": str(r.reference_range), "flag": str(r.flag)}
     kept = []
     for order in itertools.permutations(one):
