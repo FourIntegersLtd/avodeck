@@ -204,6 +204,7 @@ class BundleSummary(BaseModel):
     retrying: bool = False  # a retry of those pages is queued or running
     retry: RetryProgress | None = None  # the latest retry run's progress, while it runs and for a while after
     unread_pages: list[int] = []  # page numbers the processing has not finished; `/process` reads them
+    unread_copies: int = 0  # suggested copies not read yet: offered for reading, never listed as missed (WRONG-008)
     processing: bool = False  # a bundle or scan job is waiting, running or paused to carry on by itself
     no_facts: NoFacts = NoFacts()
 

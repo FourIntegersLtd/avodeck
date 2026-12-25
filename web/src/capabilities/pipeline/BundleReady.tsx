@@ -216,6 +216,13 @@ export function BundleReady() {
           )}
         </Notice>
       )}
+      {(s.unread_copies ?? 0) > 0 && (s.unread_pages?.length ?? 0) === 0 && !s.processing && can(item, "case.upload") && (
+        <Notice tone="info">
+          <p>{wn("bundle.unread_copies", s.unread_copies!, locale)}</p>
+          {retryError && <p role="alert" className="av-field__error">{w("bundle.try_again_error")}</p>}
+          <Button variant="secondary" busy={again.busy} disabled={again.busy} onClick={() => void readPages()}>{w("bundle.read_copies")}</Button>
+        </Notice>
+      )}
       {!retrying && !paused && notProcessed > 0 && (
         <Notice tone="warning">
           <p><strong>{wn("bundle.not_processed", notProcessed, locale)}</strong></p>
