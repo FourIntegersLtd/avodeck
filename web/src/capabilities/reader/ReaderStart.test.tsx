@@ -3,10 +3,11 @@
 import { screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test } from "vitest";
 import { apiError, http, server } from "../../test/api";
+import { launchPack } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
 import { entryId, mockOrder, orderEntry } from "./readingOrderMock";
 import { CASE_ID } from "./testData";
-import { stubPagePictures } from "./testing";
+import { mockReader, stubPagePictures } from "./testing";
 import "./index";
 
 beforeEach(stubPagePictures);
@@ -69,5 +70,30 @@ describe("Opening the Read step", () => {
     server.use(http.get(`/v1/cases/${CASE_ID}/focus-choice`, () => apiError(500, "server_error")));
     const unknown = renderAt(READ);
     await waitFor(() => expect(unknown.router.state.location.pathname).toMatch(/\/read\/\d+$/));
+  });
+});
+
+// ROUGH-017: where reading starts, an expert who could focus on the issues is told so.
+describe("The mention of focusing on the issues", () => {
+  const MENTION = "You don't have to start with page 1. You can focus on the issues in this case, and the records that matter to them come first. Nothing is hidden.";
+  const NONE_READ = { read: 0, total: 10, seconds_left: 900 };
+
+  test("shows before the first page is read, with the way to the switch", async () => {
+    mockReader(launchPack, { page: 1, progress: NONE_READ, focusChoice: { available: true, case_choice: false, on: false } });
+    renderAt(`${READ}/1`);
+    expect(await screen.findByText(MENTION)).toBeVisible();
+    expect(screen.getByRole("link", { name: "See what you've been asked" })).toHaveAttribute("href", `/cases/${CASE_ID}/questions`);
+  });
+
+  test.each([
+    ["it is not available", NONE_READ, { available: false, on: false }],
+    ["it is on already", NONE_READ, { available: true, on: true }],
+    ["reading has started", { read: 3, total: 10, seconds_left: 300 }, { available: true, case_choice: false, on: false }],
+  ])("is not there when %s", async (_why, progress, focusChoice) => {
+    mockReader(launchPack, { page: 1, progress, focusChoice });
+    renderAt(`${READ}/1`);
+    await screen.findByRole("button", { name: "I've read this page" });
+    await screen.findByRole("progressbar");
+    expect(screen.queryByText(MENTION)).toBeNull();
   });
 });
