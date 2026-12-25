@@ -448,3 +448,10 @@ test("an entry whose date needs checking says so in the spot check", async () =>
   const one = await screen.findByLabelText("Entry on page 47");
   expect(within(one).getByText("Please check this date on the page")).toBeVisible();
 });
+
+test("an entry with no date says nothing about checking one", async () => {
+  mockPiles(launchPack, { entries: { match: [entry(1, { event_date: null, date_basis: "please_check" })] } });
+  renderAt(PATH);
+  await screen.findByLabelText("Entry on page 11");
+  expect(screen.queryByText("Please check this date on the page")).toBeNull();
+});

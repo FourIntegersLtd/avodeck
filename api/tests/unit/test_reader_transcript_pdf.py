@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import re
 import uuid
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -266,3 +267,10 @@ def test_a_picture_wider_than_it_is_tall_goes_on_a_landscape_page() -> None:
 def test_no_outline_title_has_two_spaces_in_a_row() -> None:
     titles = _titles(PdfReader(io.BytesIO(_build())).outline)
     assert titles and all("  " not in t for t in titles)
+
+
+def test_a_year_of_dates_to_check_says_so_in_the_pdf_heading() -> None:
+    marked = replace(_entry(2), date_basis="please_check")
+    layout = replace(_layout(), sections=[Section("a", "transcript.section.first_part", [_entry(1), marked])])
+    body = " ".join(" ".join(_texts(PdfReader(io.BytesIO(_build(layout))))).split())
+    assert "2020 · Please check this date on the page" in body

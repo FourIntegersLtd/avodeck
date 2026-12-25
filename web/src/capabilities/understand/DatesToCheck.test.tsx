@@ -1,5 +1,5 @@
 // Wherever a date the software was not sure of is printed, the screen says to check it on the page.
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
@@ -94,4 +94,38 @@ test("a timeline card drops its date note once the expert has checked the entry"
   const NOTE = "We weren't sure of this date, please check it on the page";
   expect(within(card(FACT_1)).getByText(NOTE)).toBeInTheDocument();
   expect(within(card(FACT_2)).queryByText(NOTE)).toBeNull();
+});
+
+test("no date note of any kind stays once the entry is checked", async () => {
+  inCase("launch");
+  const events = [
+    event({ fact_id: FACT_1, status: "verified", date_basis: "printed_century", summary: "century" }),
+    event({ fact_id: FACT_2, status: "edited", date_basis: "line_above", summary: "above", event_date: "2024-03-01", available_at: "2024-03-01" }),
+  ];
+  server.use(http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: lane(events) }))));
+  const { container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+  await screen.findByRole("region", { name: "Lane one words" });
+  expect(container.querySelector(".av-story-card__check")).toBeNull();
+});
+
+test("the dates shown follow the whole record, not the entries the filter leaves", async () => {
+  inCase("launch");
+  server.use(
+    http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: lane([event({ fact_id: FACT_2 })]) }))),
+    http.get("/v1/cases/:caseId/timeline/overview", () => json(overview({ first_to_check: true }))),
+  );
+  const { container } = renderAt(`/cases/${CASE_A}/timeline?view=chart&status=verified`);
+  await screen.findByRole("region", { name: "Lane one words" });
+  await waitFor(() => expect(container.querySelector(".av-story-window__span")?.parentElement?.textContent).toContain(CHECK));
+});
+
+test("a counted mark and a series bar carry a mark that can be seen", async () => {
+  inCase("launch");
+  const events = [unsure({ series_key: "results:1", kind: "result" }), unsure({ fact_id: FACT_2, series_key: "results:1", kind: "result", event_date: "2024-05-16", available_at: "2024-05-16" })];
+  const series = [{ key: "results:1", label: "Hb", first: "2024-05-15", last: "2024-05-16", count: 2, fact_ids: [FACT_1, FACT_2] }];
+  server.use(http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: [{ ...lane(events)[0]!, series }] }))));
+  const { container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+  await screen.findByRole("region", { name: "Lane one words" });
+  const bar = container.querySelector<HTMLElement>(".av-series-bar")!;
+  expect(within(bar).getByText("Check the date")).not.toHaveClass("av-visually-hidden");
 });

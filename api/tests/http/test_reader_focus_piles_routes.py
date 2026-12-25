@@ -24,6 +24,7 @@ import json
 import re
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Any
 
 import psycopg
@@ -36,6 +37,7 @@ from app.core.db import Database
 from app.core.storage import CaseFileStorage
 from app.features.pipeline.paths import page_image_path
 from tests.repository.test_pipeline_record_entries import add_entry
+from tests.support.facts_seed import insert_fact
 from tests.support.files import build_app, local_storage
 from tests.support.focus import add_focus_issue, add_focus_term, add_focus_version
 from tests.support.seed import Seed
@@ -613,3 +615,29 @@ async def test_an_entry_whose_date_needs_checking_says_so(
     client = await client_for(world["expert"])
     got = (await client.get(f"{base(world)}/entries")).json()["entries"]
     assert [e["date_basis"] for e in got] == ["please_check", *[None] * (len(got) - 1)]
+
+
+async def test_an_entry_stops_saying_to_check_its_date_once_the_fact_is_checked(
+    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    entry, page = world["entries"][1], world["pages"][1]
+    admin.execute(
+        "update app.record_entries set event_date = '2020-05-06', date_basis = 'please_check' where id = %s", (entry,)
+    )
+    admin.execute(
+        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+        " values (%s, (select bundle_id from app.cases where id = %s), 1, 'w1', 'x', %s, 0.9, 'ocr')",
+        (page, world["case"], [0, 0, 1, 0, 1, 1, 0, 1]),
+    )
+    fact = insert_fact(
+        admin, world["case"], page, "zz", value="x", word_ids=["w1"], status="suggested",
+        event_date=date(2020, 5, 6), date_basis="please_check",
+    )  # fmt: skip
+    client = await client_for(world["expert"])
+
+    async def basis() -> Any:
+        return (await client.get(f"{base(world)}/entries")).json()["entries"][0]["date_basis"]
+
+    assert await basis() == "please_check"
+    admin.execute("update app.facts set status = 'verified' where id = %s", (fact,))
+    assert await basis() is None
