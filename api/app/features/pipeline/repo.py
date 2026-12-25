@@ -1409,6 +1409,12 @@ async def settle_cases(conn: AsyncConnection, resumable: Sequence[str]) -> None:
     await conn.execute("select app.pipeline_settle_cases(%s)", (list(resumable),))
 
 
+async def queue_copy_compares(conn: AsyncConnection, queue: str, code_version: str | None) -> None:
+    """The housekeeping sweep over bundles marked compared without a picture hash
+    (`app.pipeline_queue_copy_compare`)."""
+    await conn.execute("select app.pipeline_queue_copy_compare(%s, %s)", (queue, code_version))
+
+
 async def case_people(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
     """The case's named expert and its organisation."""
     cur = await conn.execute("select named_expert_id, organisation_id from app.cases where id = %s", (case_id,))
