@@ -478,6 +478,7 @@ async def assemble(
         elif key == METHODOLOGY:
             found_help = await methodology(conn, case_id, reads)
             own = [texts[k][0] for k in writable_keys(pack) if k in texts] + [o.body for o in found]
+            own = [_CLIP_LINE.sub("", t) for t in own]  # a picture's marker is not words the check would read
             due = checks_wording and any(t.strip() for t in own)
             paragraphs = _methodology(replace(found_help, wording_check_due=due), language)
         elif key == CHRONOLOGY:
