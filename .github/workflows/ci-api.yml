@@ -45,6 +45,9 @@ env:
   CLAMD_PORT: "3310"
   COVERAGE_CORE: sysmon   # Python 3.12's monitoring: the same line coverage, far less slow-down
   WORKERS: "4"   # 3 when the machine has fewer than 4 cores (set in the api-database action)
+  # A test that loops for ever must not hang a job until the job's own limit, unnamed: after this many seconds
+  # pytest-timeout fails it by name and prints where it was. The slowest test takes about 30.
+  PYTEST_TIMEOUT: "300"
   # The local Supabase a job starts. Named here so the two database-layer security files, which refuse to guess an
   # address, run (and are collected) everywhere. Parallel workers each get a copy of this database.
   TEST_DATABASE_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:55322/postgres
