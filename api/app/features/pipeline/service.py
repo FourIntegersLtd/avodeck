@@ -75,6 +75,7 @@ from app.features.pipeline import (
     focus_job,
     gaps,
     language,
+    masked,
     missing,
     parser_calls,
     parsing,
@@ -1042,6 +1043,7 @@ class _LoadedPage:
     struck: set[str]
     text: str
     subject: str
+    masked: masked.Masked  # what was hidden from the model, to read its answer back
     read_failure: str | None = None  # why the page has no words: `ocr_failed`, or `altered` (PV-07, PV-10)
 
 
@@ -1083,10 +1085,11 @@ async def _load_page(
     struck = {w.word_id for w in stored if w.struck}
     stripped = pii.strip(extract.plain_text(ordered), pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
     text = extract.page_text(ordered, stripped.text) if ordered else ""
+    hidden = masked.Masked(ordered, text)
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
-    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), failure)
+    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure)
 
 
 def _different_facts(kept: Sequence[Mapping[str, Any]]) -> int:
@@ -1243,7 +1246,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     return await ask_bedrock(part, too_large.pages_per_call)
 
             def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
-                return bool(extract.sort_facts(answer, loaded[page[0]].texts, loaded[page[0]].struck).refused)
+                here = loaded[page[0]]
+                return bool(extract.sort_facts(here.masked.restore(answer), here.texts, here.struck).refused)
 
             return await answer_group(group, ask_group, refused)
 
@@ -1258,7 +1262,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             stored, size_, texts = loaded_page.stored, loaded_page.size, loaded_page.texts
             ordered, struck = loaded_page.ordered, loaded_page.struck
             raw_output = answers.get(page_no) if stored else None
-            output = dict(raw_output) if raw_output is not None else None
+            output = loaded_page.masked.restore(raw_output) if raw_output is not None else None
             kept: list[Any] = []
             reason: str | None = None
             refusal_codes: list[str] = []
@@ -1305,6 +1309,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
+                    again = loaded_page.masked.restore(again)
                     again_result = extract.sort_facts(again, texts, struck)
                     again_entries, again_rejected = _entries_of(again, ordered, struck, pack, who.dates_of_birth, lines)
                     first_count, again_count = _different_facts(kept), _different_facts(again_result.kept)
