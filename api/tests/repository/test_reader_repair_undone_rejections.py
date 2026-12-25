@@ -1,0 +1,137 @@
+"""Migration 0241: the facts the old Undo left checked (BLOCKS-001, PR 421) are put back to what they were.
+
+Until 0240, undoing "Not right" sent "correct", so a fact nobody had accepted became checked and could be cited. The
+repair plays each fact's check log again, reading such a "correct" as the undo it was meant to be. A fact the expert
+has decided on since is theirs and stays. Values are made up.
+"""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+
+from tests.security.test_reader_provenance_integrity import _fact, db_world, log_row  # noqa: F401
+
+pytestmark = pytest.mark.anyio
+MIGRATIONS = Path(__file__).resolve().parents[3] / "supabase" / "migrations"
+QUIET = "quarantine_undone"
+
+
+def repair(admin: psycopg.Connection) -> None:
+    (script,) = tuple(MIGRATIONS.glob("0241_reader_*.sql"))
+    admin.execute(script.read_text())
+
+
+def history(admin: psycopg.Connection, w: dict[str, Any], status: str, actions: list[str]) -> uuid.UUID:
+    """A fact now in `status` whose log holds `actions`; "name:reason" gives the row a reason."""
+    fact_id = _fact(admin, w, status)
+    for entry in actions:
+        action, _, reason = entry.partition(":")
+        query, params = log_row(w, fact_id, action=action)
+        if reason:
+            query = query.replace("(case_id,", "(reason, case_id,", 1).replace("values (", "values (%s, ", 1)
+            params = (reason, *params)
+        admin.execute(query, params)
+    return fact_id
+
+
+def now(admin: psycopg.Connection, fact_id: uuid.UUID) -> str:
+    row = admin.execute("select status from app.facts where id = %s", (fact_id,)).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+def rows(admin: psycopg.Connection, fact_id: uuid.UUID) -> list[str]:
+    found = admin.execute("select action from app.fact_verifications where fact_id = %s order by seq", (fact_id,))
+    return [r[0] for r in found.fetchall()]
+
+
+def audited(admin: psycopg.Connection, fact_id: uuid.UUID) -> int:
+    row = admin.execute(
+        "select count(*) from app.audit_log where action = 'fact.check_repaired' and target = %s", (f"fact:{fact_id}",)
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+# name -> (status now, log, status after the repair)
+HISTORIES: dict[str, tuple[str, list[str], str]] = {
+    "never checked": ("verified", ["not_right", "correct"], "suggested"),
+    "changed, not checked again": ("verified", ["edit", "not_right", "correct"], "edited"),
+    "had been checked": ("verified", ["correct", "not_right", "correct"], "verified"),
+    "moved since": ("verified", ["not_right", "correct", "move"], "suggested"),
+    "twice over": ("verified", ["not_right", "correct", "not_right", "correct"], "suggested"),
+    "set aside and put back since": (
+        "verified",
+        ["not_right", "correct", "not_right:page_set_aside", f"correct:{QUIET}"],
+        "suggested",
+    ),
+    "changed by the expert since": ("edited", ["not_right", "correct", "edit"], "edited"),
+    "confirmed by the expert since": ("verified", ["not_right", "correct", "correct"], "verified"),
+    "undone and checked since": ("verified", ["not_right", "correct", "undo", "correct"], "verified"),
+    "checked after a proper undo": ("verified", ["not_right", "undo", "correct"], "verified"),
+    "set aside and put back": (
+        "verified",
+        ["correct", "not_right:page_set_aside", f"correct:{QUIET}"],
+        "verified",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(HISTORIES))
+async def test_only_a_check_nobody_made_is_taken_back(
+    admin: psycopg.Connection, db_world: dict[str, Any], name: str
+) -> None:
+    status, actions, after = HISTORIES[name]
+    fact_id = history(admin, db_world, status, actions)
+    repair(admin)
+    assert now(admin, fact_id) == after
+    changed = after != status
+    assert len(rows(admin, fact_id)) == len(actions) + changed, "a change leaves a row in the check log"
+    assert audited(admin, fact_id) == changed
+    repair(admin)
+    assert now(admin, fact_id) == after
+    assert len(rows(admin, fact_id)) == len(actions) + changed, "safe to run twice"
+    assert audited(admin, fact_id) == changed
+
+
+@pytest.mark.parametrize(("accepted", "before"), [([], "suggested"), (["edit"], "edited")])
+async def test_a_fact_marked_not_right_again_since_no_longer_comes_back_checked(
+    admin: psycopg.Connection, db_world: dict[str, Any], accepted: list[str], before: str
+) -> None:
+    fact_id = history(admin, db_world, "rejected", [*accepted, "not_right", "correct", "not_right"])
+    repair(admin)
+    assert now(admin, fact_id) == "rejected"
+    said = admin.execute("select app.fact_status_before_rejection(%s)", (fact_id,)).fetchone()
+    assert said == (before,), "what Undo would give back"
+    held = rows(admin, fact_id)
+    repair(admin)
+    assert rows(admin, fact_id) == held
+
+
+async def test_a_page_set_aside_since_does_not_put_the_check_back(
+    admin: psycopg.Connection, db_world: dict[str, Any]
+) -> None:
+    fact_id = history(admin, db_world, "rejected", ["not_right", "correct", "not_right:page_set_aside"])
+    admin.execute(
+        "insert into app.page_quarantines (case_id, bundle_id, page_id, status, reason, prior_facts)"
+        " select %s, p.bundle_id, p.id, 'confirmed', 'other_name',"
+        " jsonb_build_array(jsonb_build_object('id', %s::uuid, 'status', 'verified')) from app.pages p where p.id = %s",
+        (db_world["case"], fact_id, db_world["page"]),
+    )
+    repair(admin)
+    kept = admin.execute(
+        "select prior_facts from app.page_quarantines where page_id = %s", (db_world["page"],)
+    ).fetchone()
+    assert kept == ([{"id": str(fact_id), "status": "suggested"}],)
+
+
+async def test_a_fact_the_system_withdrew_is_left_alone(admin: psycopg.Connection, db_world: dict[str, Any]) -> None:
+    fact_id = history(admin, db_world, "rejected", ["not_right", "correct", "not_right"])
+    admin.execute("update app.facts set withdrawn_reason = 'reread' where id = %s", (fact_id,))
+    repair(admin)
+    assert rows(admin, fact_id) == ["not_right", "correct", "not_right"]
