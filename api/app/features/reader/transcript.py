@@ -160,8 +160,9 @@ Word = tuple[int, str, list[float], bool]
 async def _page_words(
     conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, page_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, list[Word]]:
-    """Per page, its words in reading order, the expert's readings in place (kept in memory only). A word is unsure by
-    the facts panel's rule (`repo.UNSURE_BELOW`): read with less confidence, and not typed by the expert since."""
+    """Per page, its words in reading order, the expert's readings in place (kept in memory only). A word is unsure at
+    the facts panel's threshold (`repo.UNSURE_BELOW`): read with less confidence, and not typed by the expert since.
+    Checking a fact on it changes nothing here (the panel then stops warning): that would show which words are facts."""
     corrections = await current_corrections(conn, crypto, case_id, page_ids)
     out: dict[uuid.UUID, list[Word]] = {}
     for page in page_ids:

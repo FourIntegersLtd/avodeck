@@ -326,7 +326,7 @@ class TranscriptEntryOut(BaseModel):
     section: str | None = None  # key of the pack section the entry is in
     before: list[str] = []  # words on the page before the entry that lie in no entry, as printed lines
     after: list[str] = []  # words after the last entry of the page that lie in no entry
-    # Read with low confidence and not typed by the expert since (the facts panel's rule), cited or not.
+    # Read with low confidence and not typed by the expert since (the facts panel's threshold), cited or checked or not.
     unsure: list[TranscriptUnsure] = []
 
 
