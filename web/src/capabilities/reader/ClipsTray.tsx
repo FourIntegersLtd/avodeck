@@ -13,6 +13,9 @@ interface Props {
   /** Asks the server for the list again (after a rename or a removal). */
   reload: () => void;
   onOpen: (clip: Clip) => void;
+  /** The list is on its way, or could not be loaded: then an empty one says nothing about what was kept. */
+  loading?: boolean;
+  failed?: boolean;
 }
 
 function Thumb({ caseId, clip }: { caseId: string; clip: Clip }) {
@@ -30,7 +33,7 @@ function Thumb({ caseId, clip }: { caseId: string; clip: Clip }) {
   return src ? <img className="rd-cliptray__thumb" src={src} alt={alt} /> : <span className="rd-cliptray__thumb rd-cliptray__thumb--empty" role="img" aria-label={alt} />;
 }
 
-export function ClipsTray({ caseId, clips, reload, onOpen }: Props) {
+export function ClipsTray({ caseId, clips, reload, onOpen, loading = false, failed = false }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -56,7 +59,13 @@ export function ClipsTray({ caseId, clips, reload, onOpen }: Props) {
         </p>
       )}
       {clips.length === 0 ? (
-        <p className="rd-note">{w("clips.tray_empty")}</p>
+        failed ? (
+          <p className="rd-cliptray__problem" role="alert">
+            {w("clips.tray_failed")}
+          </p>
+        ) : loading ? null : (
+          <p className="rd-note">{w("clips.tray_empty")}</p>
+        )
       ) : (
         <ul className="rd-cliptray__list">
           {clips.map((clip) => {

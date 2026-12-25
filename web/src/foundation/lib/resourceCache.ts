@@ -9,6 +9,7 @@
 import { notifyManager, QueryClient } from "@tanstack/react-query";
 import { ApiError, onMutation, onSignedOut } from "../platform-client";
 import { setSessionLocale } from "../i18n/dates";
+import { forgetPages } from "./pageImageCache";
 
 // Tell screens the moment an answer arrives (a microtask), not a timer tick later, as useResource did before.
 notifyManager.setScheduler(queueMicrotask);
@@ -40,9 +41,13 @@ export function clearResourceCache(): void {
   queryClient.clear();
 }
 
-/** The person whose answers the cache holds; a different person empties it. */
+/** The person whose answers the cache holds; a different person empties it, and the pictures kept in memory: the
+ * server records who opened each page, so it must be asked again. */
 export function claimResourceCache(personId: string): void {
-  if (owner !== undefined && owner !== personId) clearResourceCache();
+  if (owner !== undefined && owner !== personId) {
+    clearResourceCache();
+    forgetPages();
+  }
   owner = personId;
 }
 
