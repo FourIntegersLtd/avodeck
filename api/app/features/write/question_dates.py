@@ -169,7 +169,7 @@ def _joined(text: str, pack: MergedPack, named: list[_Named], i: int, now: date)
     if after and after.end() <= until:
         return first, max(last, date(int(after["y"]), 12, 31))
     before_it, after_it = _OPENS.get(pack.language.split("-")[0], ((), ()))
-    opened = before_it and re.compile(rf"\b(?:{'|'.join(before_it)})\W+(?:[^\W\d_]+\W+){0,2}$", re.IGNORECASE).search(
+    opened = before_it and re.compile(rf"\b(?:{'|'.join(before_it)})\W+(?:[^\W\d_]+\W+){{0,2}}$", re.IGNORECASE).search(
         text, max(since, at - _NEAR), at
     )
     if after_it and re.compile(rf"\W+(?:{'|'.join(after_it)})\b", re.IGNORECASE).match(text, n.to):
