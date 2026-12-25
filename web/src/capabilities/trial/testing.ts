@@ -152,14 +152,14 @@ export const blobReply = (type: string) => new HttpResponse(new Blob(["%PDF-1"],
 
 export const etagged = (body: unknown, version: number) => HttpResponse.json(body as never, { headers: { ETag: `"${version}"` } });
 
-/** The joint statement screen's API, with one meeting unless `meeting` is null. */
-export function serveMeeting(run: PackRun, opts: { meeting?: Schemas["MeetingOut"] | null } = {}) {
+/** The joint statement screen's API, with one meeting unless `meeting` is null, on a served case unless `served` is false. */
+export function serveMeeting(run: PackRun, opts: { meeting?: Schemas["MeetingOut"] | null; served?: boolean } = {}) {
   expertCase(run);
   const { sent, record } = recorder();
   const meeting = opts.meeting === undefined ? meetingOut() : opts.meeting;
   server.use(
     http.get("/v1/cases/:caseId/expert-meetings/types", () => json({ types: [MEETING_TYPE] })),
-    http.get("/v1/cases/:caseId/expert-meetings", () => json({ meetings: meeting ? [meeting] : [] })),
+    http.get("/v1/cases/:caseId/expert-meetings", () => json({ meetings: meeting ? [meeting] : [], served: opts.served ?? true })),
     http.get("/v1/cases/:caseId/expert-meetings/:meetingId", () => (meeting ? etagged(meeting, meeting.version) : json({ error: { code: "not_found", message: "x" } }, 404))),
     http.get("/v1/cases/:caseId/expert-meetings/:meetingId/participants", () => json({ participants })),
   );
