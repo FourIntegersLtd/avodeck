@@ -11306,11 +11306,15 @@ export interface components {
          * @description The ribbon: the whole record, counted per lane per month (`months` are "YYYY-MM").
          */
         Overview: {
+            /** First To Check */
+            first_to_check?: boolean | null;
             /**
              * Lanes
              * @default []
              */
             lanes: components["schemas"]["OverviewLane"][];
+            /** Last To Check */
+            last_to_check?: boolean | null;
             /**
              * Months
              * @default []

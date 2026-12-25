@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal
 
@@ -329,6 +329,9 @@ async def _survey(
         pages = {p: v for p, v in pages.items() if p in allowed}
     pages = {p: v for p, v in pages.items() if v[0] not in without}
     everything = await entries_for_case(conn, case_id)
+    unsure = [e.id for e in everything if e.date_basis == "please_check"]
+    settled = await repo.checked_date_entries(conn, case_id, unsure)  # their note has gone
+    everything = [replace(e, date_basis=None) if e.id in settled else e for e in everything]
     included = pack.transcript_entry_kinds()
     known = {k["key"] for k in pack.entry_kinds()}
     placed = [

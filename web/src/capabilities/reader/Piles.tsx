@@ -34,7 +34,7 @@ function EntryHead({ kind, date, basis, locale }: { kind: string; date: string |
     <div className="rd-pile-entry__head">
       <span className="rd-pile-entry__kind">{humanise(kind)}</span>
       {date && <span className="rd-pile-entry__date">{formatDay(date, locale)}</span>}
-      {basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
+      {date && basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
     </div>
   );
 }

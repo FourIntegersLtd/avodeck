@@ -12,7 +12,7 @@ import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, No
 import { chronologyEntries } from "./chronologyEntries";
 import { DoubtfulDates } from "./DoubtfulDates";
 import { casePath, DateToCheck, GuidanceChanged } from "./shared";
-import { dateToCheck, splitForTrack, TimelineBoard } from "./TimelineBoard";
+import { splitForTrack, TimelineBoard } from "./TimelineBoard";
 import { TimelineChronology } from "./TimelineChronology";
 import { TimelineFooter } from "./TimelineFooter";
 import { TimelineInspector, TimelineInspectorEmpty } from "./TimelineInspector";
@@ -178,12 +178,8 @@ export function Timeline() {
   const spanFrom = from || recordRange?.first || "";
   const spanTo = to || recordRange?.last || "";
   // The record's own first or last month may rest on a date that needs checking; dates the reader chose do not.
-  // An end is in doubt when every entry in its month is a date to check.
-  const unsureEnd = (day: string) => {
-    const there = order.filter((e) => !!e.event_date && e.event_date.startsWith(day.slice(0, 7)));
-    return there.length > 0 && there.every(dateToCheck);
-  };
-  const spanUnsure = (!from && unsureEnd(spanFrom)) || (!to && unsureEnd(spanTo));
+  // Said by the server of the whole record, which is what the span shows (the filters do not change it).
+  const spanUnsure = (!from && !!whole.data?.first_to_check) || (!to && !!whole.data?.last_to_check);
   const spanText = spanFrom && spanTo ? `${formatDay(`${spanFrom.slice(0, 7)}-01`, undefined, "monthYearShort")} – ${formatDay(`${spanTo.slice(0, 7)}-01`, undefined, "monthYearShort")}` : "";
   const undated = data?.counts?.undated ?? 0;
   const showUndatedBanner = !!split && undated > 0 && !split.lanes.some((l) => l.events.length > 0) && split.unplaced.length > 0;

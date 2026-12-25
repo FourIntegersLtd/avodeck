@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from array import array
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -219,6 +220,27 @@ async def page_facts(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UU
             and o["status"] != "rejected"
         ][:3]
     return facts
+
+
+async def checked_date_entries(
+    conn: AsyncConnection, case_id: uuid.UUID, entry_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Of the entries whose date is to check, those where the expert has checked every fact that gives the date: a
+    fact of this case citing words of the entry, with the entry's date. An entry no fact dates is not among them.
+    Worked out on reading: the stored entry is never rewritten (entries are shared between cases, ADR 0034)."""
+    if not entry_ids:
+        return set()
+    cur = await conn.execute(
+        "select e.id from app.record_entries e"
+        " join app.facts f on f.case_id = %s and f.page_id = e.page_id and f.event_date = e.event_date"
+        " and f.status <> 'rejected'"
+        " where e.id = any(%s) and e.date_basis = 'please_check' and exists (select 1 from app.ocr_words o"
+        " where o.page_id = e.page_id and o.word_id = any(f.word_ids) and o.n between e.first_n and e.last_n)"
+        " group by e.id having bool_and(f.status <> 'suggested' and not exists (select 1 from app.fact_flags g"
+        " where g.fact_id = f.id and g.flagged_for = %s))",
+        (case_id, list(entry_ids), RECHECK),
+    )
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def page_reassigned(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> bool:

@@ -251,10 +251,13 @@ async def _entry_rows(
         " and e.id = any(%s)",
         (case_id, person_id, case_id, entry_ids),
     )
-    return {
+    found = {
         row[0]: {"kind": row[1], "event_date": row[2], "page": row[3], "date_basis": row[4], "read": bool(row[5])}
         for row in await cur.fetchall()
     }
+    for entry_id in await repo.checked_date_entries(conn, case_id, list(found)):
+        found[entry_id]["date_basis"] = None  # the expert has checked what gives the date
+    return found
 
 
 async def _page_numbers(conn: DbConn, case_id: uuid.UUID, page_ids: set[uuid.UUID]) -> dict[uuid.UUID, int]:

@@ -30,10 +30,20 @@ const shortDay = (iso: string) => formatDay(iso, undefined, "short");
 /** "Result · 19 February 2024": what an entry is called everywhere on this screen. */
 export const entryLabel = (e: Event, word: (kind: string) => string = kindWord) => w("timeline.card_label", { kind: word(e.kind), date: longDate(axisIso(e)) });
 const DATE_MARKS: Record<string, WordKey> = { printed_century: "timeline.date_assumed_century", line_above: "timeline.date_from_line_above", please_check: "timeline.date_unclear" };
-/** A date we were not sure of stops being marked once the expert has checked the entry. */
+/** The mark a sighted reader sees where the full note has no room: an icon and words, never colour alone. */
+export function SeenDateMark() {
+  return (
+    <span className="av-story-card__check" aria-hidden="true">
+      <DateMarkIcon />
+      <span>{w("timeline.check_the_date")}</span>
+    </span>
+  );
+}
+
+/** No date note of any kind stays once the expert has checked the entry. */
 export const dateToCheck = (e: Event) => e.status === "suggested" && e.date_basis === "please_check";
 export const dateMark = (events: Event[]) =>
-  events.map((e) => (e.date_basis && (e.date_basis !== "please_check" || dateToCheck(e)) ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
+  events.map((e) => (e.status === "suggested" && e.date_basis ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
 
 export const entryName = (e: Event, word: (kind: string) => string = kindWord) => {
   const name = e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word);
@@ -209,6 +219,7 @@ function LaneRow({
                 >
                   <span className="av-visually-hidden">{w("timeline.more", { count: chip.count, date: near })}</span>
                   <span aria-hidden="true">{w("timeline.more_short", { count: chip.count })}</span>
+                  {events.some(dateToCheck) && <SeenDateMark />}
                 </button>
               );
             })}

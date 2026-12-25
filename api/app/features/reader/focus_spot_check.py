@@ -18,6 +18,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.contracts.focus import SPOT_CHECK_OLD_SAMPLE_SIZE, SPOT_CHECK_SAMPLE_SIZE
+from app.features.reader import repo
 
 SAMPLE_SIZE = SPOT_CHECK_SAMPLE_SIZE
 MAX_WORDS = 100  # as the table's check (0239)
@@ -166,7 +167,8 @@ async def entries(
                 "read": bool(read),
             }
         )
-    return out
+    settled = await repo.checked_date_entries(conn, case_id, [e["id"] for e in out])
+    return [{**e, "date_basis": None} if e["id"] in settled else e for e in out]
 
 
 async def record_answer(conn: AsyncConnection, draw_id: uuid.UUID, entry_id: uuid.UUID, answer: str) -> None:

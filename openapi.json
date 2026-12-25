@@ -14060,6 +14060,17 @@
       "Overview": {
         "description": "The ribbon: the whole record, counted per lane per month (`months` are \"YYYY-MM\").",
         "properties": {
+          "first_to_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First To Check"
+          },
           "lanes": {
             "default": [],
             "items": {
@@ -14067,6 +14078,17 @@
             },
             "title": "Lanes",
             "type": "array"
+          },
+          "last_to_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last To Check"
           },
           "months": {
             "default": [],
