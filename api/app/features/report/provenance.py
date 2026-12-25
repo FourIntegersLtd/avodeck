@@ -38,7 +38,9 @@ class PageState:
     no: int
     set_aside: bool
     untyped: bool
-    suggested_copy: bool = False  # the software thinks it is a copy; nobody has confirmed it, so it is not set aside
+    suggested_copy: bool = (
+        False  # suggested as a copy (by the software or a person) and not confirmed, so it is not set aside
+    )
 
     @property
     def usable(self) -> bool:

@@ -62,7 +62,7 @@ async def scope_facts(
     copies: Collection[uuid.UUID] = (),
 ) -> ScopeFacts:
     """`read` and `opened`: the pages the named expert read, and read or opened. `pages`: those not set aside.
-    `copies`: those of `pages` the software suggested are copies and nobody has confirmed."""
+    `copies`: those of `pages` suggested as copies (by the software or a person) and not confirmed."""
     settings = await focus.version_settings(conn, case_id, version.version)
     every = await entries_for_case(conn, case_id)
     entries = [e for e in every if e.page_id in pages]
