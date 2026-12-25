@@ -439,3 +439,28 @@ def test_a_flag_column_before_the_figure_may_have_a_date_the_unit_or_the_range_i
         dated = [w for w, t in page.words.items() if t in ("12", "Mar", "2019")]
         got = result_rows.check_result(r, fields, "7.9", page.ids("7.9"), page.words, page.layout, dated)
         assert got == result_rows.Checked()
+
+
+@pytest.mark.parametrize(
+    ("text", "cited", "name", "unit", "also"),
+    [
+        ("Ferritin 8ug/L Cholesterol/HDL <5", ["Ferritin", "8ug/L"], "Ferritin", "ug/L", {"reference_range": "<5"}),
+        ("Ferritin 8ug/L Cholesterol/HDL High", ["Ferritin", "8ug/L"], "Ferritin", "ug/L", {"flag": "High"}),
+        ("HbA1c 45% Cholesterol/HDL <5", ["HbA1c", "45%"], "HbA1c", "%", {"reference_range": "<5"}),
+        (
+            "INR 2.5 Albumin/creatinine <3.0 High", ["INR", "2.5"], "INR", "",
+            {"reference_range": "<3.0", "flag": "High"},
+        ),
+    ],
+)  # fmt: skip
+def test_on_a_typed_out_page_a_name_shaped_like_a_unit_is_the_next_results(
+    text: str, cited: list[str], name: str, unit: str, also: dict[str, str]
+) -> None:
+    got = typed(text).check(cited, name=name, unit=unit, also=also)
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+
+
+@pytest.mark.parametrize(("note", "flag"), [("(Low 15-300)", "Low"), ("(L, 15-300)", "L")])
+def test_a_flag_in_the_brackets_of_a_range_stays(note: str, flag: str) -> None:
+    page = Page([("Ferritin", "8", "ug/L", note)])
+    assert page.check(["8"], name="Ferritin", unit="ug/L", also={"flag": flag}) == result_rows.Checked()
