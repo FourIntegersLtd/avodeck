@@ -1,0 +1,71 @@
+name: API database
+description: >-
+  Everything an API test job needs: the API install, a local Supabase of its own and, when asked, a real clamd and
+  the model files. The slow parts start in the background while Poetry installs; the last steps wait for each and
+  fail when it failed.
+inputs:
+  clamd:
+    description: "true: start clamd and wait until it answers (its test skips itself when it cannot be reached)"
+    default: "false"
+  models:
+    description: "true: fetch the embedder and reranker files (their tests skip without them)"
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: supabase/setup-cli@v1
+      with: { version: 2.121.0 }  # pinned: "latest" asks the GitHub API and hits its rate limit
+    - name: Start Supabase in the background
+      shell: bash
+      run: |
+        # retried: Docker Hub sometimes answers "toomanyrequests"
+        start() {
+          for i in 1 2 3 4; do
+            supabase start -x studio,postgres-meta,edge-runtime,logflare,vector,realtime,supavisor,imgproxy && return 0
+            supabase stop --no-backup > /dev/null 2>&1 || true
+            sleep $((i * 30))
+          done
+          return 1
+        }
+        # This database is thrown away with the machine, so a write need not wait for the disk: the suite is minutes faster.
+        no_disk_wait() {
+          local db=postgresql://supabase_admin:postgres@127.0.0.1:55322/postgres s
+          for s in fsync synchronous_commit full_page_writes; do psql "$db" -qc "alter system set $s = off" || return 1; done
+          psql "$db" -qAtc "select pg_reload_conf()"
+        }
+        # The result file appears only when everything above has ended; without it the wait below fails.
+        {
+          if start && no_disk_wait; then result=ok; else result=failed; fi
+          echo "$result" > "$RUNNER_TEMP/supabase.result"
+        } > "$RUNNER_TEMP/supabase.log" 2>&1 < /dev/null &
+        [ "$(nproc)" -ge 4 ] || echo "WORKERS=3" >> "$GITHUB_ENV"
+    # A real clamd for the one `@pytest.mark.clamd` test (EICAR); other tests use the recorded scanner.
+    - name: Start clamd in the background
+      if: inputs.clamd == 'true'
+      shell: bash
+      run: docker run -d --name clamav -p 3310:3310 clamav/clamav:1.4 > "$RUNNER_TEMP/clamd.log" 2>&1 < /dev/null &
+
+    - uses: ./.github/actions/api-install
+    # The in-process embedder and reranker files (ADR 0029): cached on the lock file, checked by SHA-256.
+    # MODELS_DIR points the tests at this folder.
+    - uses: actions/cache@v4
+      if: inputs.models == 'true'
+      with:
+        path: ${{ runner.temp }}/models
+        key: models-${{ hashFiles('api/models.lock.json') }}
+    - if: inputs.models == 'true'
+      shell: bash
+      run: python3 scripts/fetch_models.py "$RUNNER_TEMP/models" && echo "MODELS_DIR=$RUNNER_TEMP/models" >> "$GITHUB_ENV"
+
+    - name: Supabase is ready
+      shell: bash
+      run: |
+        for i in $(seq 1 900); do [ -s "$RUNNER_TEMP/supabase.result" ] && break; sleep 1; done
+        [ "$(cat "$RUNNER_TEMP/supabase.result" 2> /dev/null)" = "ok" ] && exit 0
+        cat "$RUNNER_TEMP/supabase.log"; exit 1
+    - name: clamd is ready
+      if: inputs.clamd == 'true'
+      shell: bash
+      run: |
+        for i in $(seq 1 60); do docker exec clamav clamdcheck.sh > /dev/null 2>&1 && exit 0; sleep 5; done
+        cat "$RUNNER_TEMP/clamd.log"; docker logs clamav | tail -20; exit 1
