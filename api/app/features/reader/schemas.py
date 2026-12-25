@@ -61,6 +61,7 @@ class RelatedFact(BaseModel):
     value: str | None
     event_date: date | None
     status: str
+    date_to_check: bool = Field(default=False, description="A suggestion whose date needs checking on the page.")
 
 
 class FactOut(BaseModel):
@@ -71,11 +72,16 @@ class FactOut(BaseModel):
     word_ids: list[str]
     bbox: dict[str, Any] | None
     event_date: date | None
+    date_basis: str | None = Field(
+        default=None, description="How the date was read; 'please_check': unclear, or not printed where the fact is."
+    )
     status: str
     version: int
     flagged: bool = Field(description="Sent to Points against (a 'points' flag) only.")
     needs_recheck: bool = Field(
-        default=False, description="Flagged 'Please check': its page was read again and its words were not found."
+        default=False,
+        description="Flagged 'Please check': its page was read again and its words were not found; or, on a "
+        "suggestion, what it joins may not be printed together, or it has a name and no value.",
     )
     cites_correction: bool = Field(
         default=False, description="Cites words the expert read differently from the computer ('Read by you')."
@@ -83,7 +89,10 @@ class FactOut(BaseModel):
     can_undo_not_right: bool = Field(
         default=False, description="Marked not right by the expert, so `undo` can put it back to what it was."
     )
-    unsure_words: bool = Field(default=False, description="The computer was not sure of a cited word.")
+    unsure_words: bool = Field(
+        default=False,
+        description="The computer was not sure of a cited word, or a figure or date in it is handwritten.",
+    )
     unsure_word_ids: list[str] = Field(default_factory=list, description="The cited words it was not sure of.")
     verified_by: uuid.UUID | None = Field(
         default=None, description="Who last checked it (right, changed or not right); none while it is only suggested."
@@ -358,6 +367,7 @@ class OutlineYear(BaseModel):
     year: int | None  # None: the entries with no date, always last
     offset: int  # position of the year's first entry in the paged list (same scale as OutlineSection.offset)
     count: int
+    date_to_check: bool = Field(default=False, description="Every entry of the year has a date to check.")
 
 
 class OutlineSection(BaseModel):

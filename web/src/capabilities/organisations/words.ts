@@ -377,7 +377,7 @@ const WORDS = {
   "console.case.facts.title": "Suggestions",
   "console.case.facts.suggested": "Suggestions still to check: {{count}}",
   "console.case.facts.verified": "Facts the expert has checked: {{count}}",
-  "console.case.facts.recheck": "Facts to check again after a change: {{count}}.",
+  "console.case.facts.recheck": "Facts marked to check: {{count}}.",
   "console.case.questions.title": "Questions asked",
   "console.case.questions.state.none": "No questions yet.",
   "console.case.questions.state.to_check": "Some questions are still to check.",

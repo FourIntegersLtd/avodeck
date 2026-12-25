@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import re
 import uuid
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -13,6 +14,7 @@ from docx.document import Document as DocumentType
 from docx.oxml.ns import qn
 
 from app.features.reader.transcript import TranscriptEntry
+from app.features.reader.transcript_document import summary
 from app.features.reader.transcript_docx import build
 from app.features.reader.transcript_layout import Coverage, Layout, Section
 
@@ -244,3 +246,32 @@ def test_a_file_that_would_drop_a_word_is_never_built() -> None:
     lay = Layout([], [], [], Coverage(1, 0, 0, 0, 0, bundle_pages=1, words_read=3, words_printed=2))
     with pytest.raises(ValueError):
         build(lay, date_order="DMY", language="en", received={})
+
+
+CHECK = "Please check this date on the page"
+
+
+def _marked_layout() -> Layout:
+    sure = _entry(1)
+    unsure = replace(_entry(2), event_date=date(2020, 5, 6), date_basis="please_check")
+    return Layout(
+        sections=[Section("a", "transcript.section.first_part", [sure, unsure])],
+        no_entry_pages=[],
+        unread_pages=[],
+        coverage=Coverage(total_pages=2, with_entries=2, no_entries=0, unreadable=0, set_aside=0),
+    )
+
+
+def test_a_date_to_check_says_so_in_its_heading_and_does_not_sit_under_a_plain_year() -> None:
+    data = build(_marked_layout(), date_order="DMY", language="en", received={})
+    doc = Document(io.BytesIO(data))
+    texts = [p.text for p in doc.paragraphs]
+    assert f"Page 2, 06/05/2020, {CHECK}, Consultation, Doctor, General" in texts
+    assert "Page 1, 04/03/2020, Consultation, Doctor, General" in texts
+    heads = [p.text for p in doc.paragraphs if p.style is not None and p.style.name == "Heading 2"]
+    assert [h for h in heads if h.startswith("2020")] == ["2020", f"2020 · {CHECK}"]
+
+
+def test_the_range_of_dates_leaves_out_one_to_check() -> None:
+    [row] = summary(_marked_layout(), date_order="DMY", language="en")
+    assert (row.date_from, row.date_to) == ("04/03/2020", "04/03/2020")

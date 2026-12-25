@@ -46,6 +46,11 @@ class SeenFact:
     """The reader's "Please check" flag: a checked fact whose page was read again is not checked until it is again."""
 
 
+def date_to_check(fact: SeenFact) -> bool:
+    """A suggestion whose date the software was not sure of. Once the expert has checked the entry the note goes."""
+    return fact.status == "suggested" and fact.date_basis == "please_check"
+
+
 def is_checked(fact: SeenFact) -> bool:
     """Checked as the reader shows it: `verified` or `edited`, and not flagged "Please check"."""
     return fact.status in CHECKED and not fact.needs_recheck

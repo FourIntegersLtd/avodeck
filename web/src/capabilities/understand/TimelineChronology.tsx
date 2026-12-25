@@ -4,8 +4,8 @@ import type { Schemas } from "../../foundation/platform-client";
 import { ListRow, StatusMark } from "../../foundation/ui";
 import { useHighlightAttrs } from "./highlight";
 import type { ChronologyEntry } from "./chronologyEntries";
-import { axisIso, longDate, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
-import { entryLabel } from "./TimelineBoard";
+import { axisIso, DateToCheck, longDate, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
+import { dateToCheck, entryLabel } from "./TimelineBoard";
 import { w } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
 
@@ -57,6 +57,7 @@ function Row({ event, selected, onOpen }: { event: ChronologyEntry; selected: bo
             <>
               {w("timeline.list.title", { label: entryLabel(event, word), where, page: event.page_no })}
               {notChecked && <> <NotCheckedTag /></>}
+              {dateToCheck(event) && <> <DateToCheck /></>}
             </>
           }
           quote={event.summary || undefined}
@@ -84,6 +85,7 @@ function DayRow({ item, selected, onOpen }: { item: Item; selected: boolean; onO
             <>
               {w("timeline.list.series", { label: bar?.label ?? one.laneLabel, count: same.length, date: longDate(axisIso(one)) })}
               {same.some((e) => unchecked(e)) && <> <NotCheckedTag /></>}
+              {same.some(dateToCheck) && <> <DateToCheck /></>}
             </>
           }
           quote={same.map((e) => e.summary).filter(Boolean).join(" · ") || undefined}

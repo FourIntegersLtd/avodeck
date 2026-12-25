@@ -39,6 +39,7 @@ Pages and documents belong to a bundle (`app.bundles`), which a case reaches thr
 | `page.read` (counts towards citing) | ✓ | own reads only | own reads only | own reads only | — | — | — | — |
 | `page.quarantine`, `page.replace` (also splits a two-page scan), `page.rotate` | ✓ | — | — | ✓ (suggest only; named expert confirms quarantine) | — | — | — | — |
 | `page.review_duplicate` (set a page aside as a copy, or bring it back) | ✓ | — | — | ✓ | — | — | — | — |
+| `page.confirm_duplicate` (confirm a suggested copy, which takes the page out of what is read, counted and cited; without it, setting a page aside only suggests) | ✓ | — | — | — | — | — | — | — |
 | `page.transcribe` (type out a page we couldn't read, ask for a second reading (audited as page.second_reading_requested; the model sees the picture only with identifiers painted out, ADR 0030), mark relevance or ask for a clearer copy) | ✓ | — | — | ✓ | — | — | — | — |
 | `fact.verify` (also flag a fact for points against, move it to a clearer copy) | ✓ | — | — | — | — | — | — | — |
 | `undo_check` (take back a check: verified back to suggested; refused when the fact is cited or is a point; decision 0042. Also take back "Not right": back to what the fact was before; migration 0240) | ✓ | — | — | — | — | — | — | — |

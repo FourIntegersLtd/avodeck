@@ -16,6 +16,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "case_line": "Case: {label}",
         "page": "Page {number}",
         "undated": "No date",
+        "date_check": "Please check this date on the page",
         "unread": "This page couldn't be read by the computer; look at the picture.",
         "not_checked": (
             "This file has not been checked by the expert. It sets out the words printed on each page, in date "

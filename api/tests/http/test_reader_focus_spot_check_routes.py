@@ -151,7 +151,9 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
     assert drawn <= {str(e) for e in world["entries"]["none"]}
     assert str(world["entries"]["match"][0]) not in drawn
     assert all(e["answer"] is None for e in made["entries"])
-    assert set(made["entries"][0]) == {"id", "kind", "event_date", "first_page", "last_page", "answer", "read"}
+    assert set(made["entries"][0]) == {
+        *("id", "kind", "event_date", "date_basis", "first_page", "last_page", "answer", "read"),
+    }
     assert all(e["read"] is False for e in made["entries"])
     again = (await client.post(url(world))).json()
     assert {e["id"] for e in again["entries"]} == drawn
@@ -341,3 +343,13 @@ async def test_the_log_holds_ids_and_answers_only(
     await client.put(url(world, f"/answers/{drawn}"), json={"answer": "not_relevant"})
     row = admin.execute("select answers from app.focus_spot_checks where case_id = %s", (world["case"],)).fetchone()
     assert row is not None and row[0] == {drawn: "not_relevant"}
+
+
+async def test_a_drawn_entry_whose_date_needs_checking_says_so(
+    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    for entry_id in world["entries"]["none"]:
+        admin.execute("update app.record_entries set date_basis = 'please_check' where id = %s", (entry_id,))
+    client = await client_for(world["expert"])
+    made = (await client.post(url(world))).json()
+    assert {e["date_basis"] for e in made["entries"]} == {"please_check"}

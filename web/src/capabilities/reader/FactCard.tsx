@@ -109,6 +109,7 @@ export function FactCard(p: FactCardProps) {
   const checked = fact.status === "verified" || fact.status === "edited";
   const rejected = fact.status === "rejected";
   const recheck = checked && fact.needs_recheck === true;
+  const doubted = fact.status === "suggested" && fact.needs_recheck === true;
   const cls = cx("rd-card", p.focused && "rd-card--focus", checked && "rd-card--checked", rejected && "rd-card--rejected");
   const formProblem = p.formError ? (
     <div className="rd-form-error">
@@ -155,15 +156,18 @@ export function FactCard(p: FactCardProps) {
               {w("read.related", { kind: kindLabel(p.pack, r.kind), date: longDate(r.event_date) })}
               <br />
               {w(done ? "read.related_checked" : "read.related_open", { value: r.value ?? "" })}
+              {!done && r.date_to_check && <br />}
+              {!done && r.date_to_check && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
             </span>
           </p>
         );
       })}
       {fact.cites_correction && <p className="rd-read-by-you">{w("fact.read_by_you")}</p>}
       {recheck && <p className="rd-note">{w("fact.recheck")}</p>}
-      {fact.status === "suggested" && fact.unsure_words && (
+      {doubted && <p className="rd-note">{w("fact.doubted")}</p>}
+      {!rejected && fact.unsure_words && (
         <div className="rd-unsure">
-          <p>{w("fact.unsure")}</p>
+          <p>{w(checked && !recheck ? "fact.unsure_checked" : "fact.unsure")}</p>
           {p.unsureWords && p.unsureWords.length > 0 && (
             <p className="rd-unsure__words">
               {p.unsureWords.map((text, i) => (
@@ -173,6 +177,7 @@ export function FactCard(p: FactCardProps) {
           )}
         </div>
       )}
+      {fact.status === "suggested" && fact.date_basis === "please_check" && <p className="rd-note">{w("fact.date_unclear")}</p>}
       {fact.flagged && (
         <p className="rd-cuts">
           <strong>{w("fact.in_points_against")}</strong>

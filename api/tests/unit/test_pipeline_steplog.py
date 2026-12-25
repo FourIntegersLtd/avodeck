@@ -16,7 +16,8 @@ from app.core.ai.ocr import OcrFailed
 from app.features.pipeline import steplog
 
 JOB, CASE = uuid.uuid4(), uuid.uuid4()
-NHS = "943 476 5919"
+# The digits are led by letters no UUID can hold (z), so a record's own random ids can never look like a leak.
+NHS = "zz943 zz476 zz5919"
 NAME = "Jane Testpatient"
 
 
@@ -112,7 +113,7 @@ def test_no_exception_message_or_page_text_reaches_a_record(caplog: pytest.LogCa
     r.page_failed(5, FakeResponseError(500, f"{NAME} {NHS}"), "failed")  # an id that is not an id is dropped
     r.end(outcome="failed", error=OcrFailed(f"{NAME} {NHS}"))
     text = "\n".join(r.getMessage() + (str(r.exc_info[1]) if r.exc_info else "") + str(r.args) for r in caplog.records)
-    for secret in (NAME, "Testpatient", "943", "5919"):
+    for secret in (NAME, "Testpatient", NHS, "zz943", "zz476", "zz5919"):
         assert secret not in text
     assert "OcrFailed" in text
 
