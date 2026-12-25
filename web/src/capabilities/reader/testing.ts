@@ -143,7 +143,7 @@ export const QUESTION_2 = "00000000-0000-0000-0000-0000000000b2";
 
 /** The issues as `GET /focus` answers, with nothing waiting to be confirmed. */
 export const focusNow = (over: Partial<Schemas["FocusOut"]> = {}): Schemas["FocusOut"] => ({
-  fingerprint: "a".repeat(64), pending_changes: false, packs_updated: false, unticked_for_you: 0, index_date: null, period: null, issues: [], version: 1, reading: false, ai_terms_available: false, ...over,
+  fingerprint: "a".repeat(64), pending_changes: false, packs_updated: false, unticked_for_you: 0, index_date: null, period: null, issues: [], version: 1, reading: false, issues_to_find: false, ai_terms_available: false, ...over,
 });
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
