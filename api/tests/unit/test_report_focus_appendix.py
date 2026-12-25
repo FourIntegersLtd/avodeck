@@ -271,6 +271,23 @@ def test_with_pages_set_aside_a_search_says_when_its_numbers_were_counted(
     )
 
 
+def test_entries_on_pages_only_suggested_as_copies_are_counted_and_said_to_be(
+    pack: MergedPack, facts: ScopeFacts
+) -> None:
+    """The screens list a suggested copy with the copies, but only a confirmed one is set aside: the totals keep its
+    entries and say how many there are (WRONG-010). Nothing is said when there are none."""
+    said = fact_lines(replace(facts, copies=2, core_copies=1), pack)
+    core = next(s for s in said if "I was to read" in s)
+    entries = next(s for s in said if s.startswith("The records hold"))
+    assert "I was to read 5 entries in full" in core and "The records hold 4 entries" in entries
+    assert core.endswith(
+        " The list I was to read in full includes 1 entry on pages suggested as copies, which I have not confirmed."
+    )
+    assert entries.endswith(" The total includes 2 entries on pages suggested as copies, which I have not confirmed.")
+    assert not [s for s in said if CLAIMS.search(s)]
+    assert "copies" not in text(facts, pack)
+
+
 def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_counted(
     pack: MergedPack, facts: ScopeFacts
 ) -> None:

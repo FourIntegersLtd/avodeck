@@ -30,14 +30,21 @@ const ERRORS = {
 const ERRORS_NOT_SERVED = { ...ERRORS, change_note_needed: "trial.meeting.error.change_note_needed_not_served" };
 const LOCKED = new Set(["signed", "signed_external"]);
 
-/** The words under the heading: the discussion's date and, where it is true, where your positions come from.
- * They are filled in once, when the agenda is read, from the report served at that moment. Only a position
- * linked to a served paragraph has ever had a comparison result, which outlasts a newer or withdrawn report. */
-function leadKey(meeting: Meeting, served: boolean, canEdit: boolean) {
-  const filled = meeting.items.some((i) => i.deviation !== null || i.served_paragraphs.length > 0);
-  if (served && (filled || meeting.items.length === 0)) return "meeting.lead";
-  if (filled || !canEdit) return "meeting.lead_date";
-  return served ? "meeting.lead_blank" : "meeting.lead_not_served";
+/** The words under the heading: the discussion's date and, where it is true now, where your positions come
+ * from or that some are still blank. The server keeps a comparison (`deviation`) only for a position it can
+ * match to a report, and drops it when the position is edited after that report was replaced or withdrawn:
+ * a missing comparison says nothing about the past, so the words claim nothing about it. */
+function leadKey({ items }: Meeting, served: boolean, canEdit: boolean) {
+  const blanks = items.filter((i) => !i.own_position?.trim()).length;
+  if (blanks > 0 && canEdit) return !served && blanks === items.length ? "meeting.lead_not_served" : "meeting.lead_blank";
+  const fromReport = blanks === 0 && items.every((i) => i.deviation !== null || i.served_paragraphs.length > 0);
+  return served && fromReport ? "meeting.lead" : "meeting.lead_date";
+}
+
+/** Before the agenda: only someone who can add it is told to, and what their positions will be if they do. */
+function noAgendaKey(served: boolean, canAdd: boolean) {
+  if (!canAdd) return "meeting.agenda.none_yet";
+  return served ? "meeting.agenda.none" : "meeting.agenda.none_not_served";
 }
 
 export function JointStatement() {
@@ -196,6 +203,7 @@ function MeetingScreen({ frame, meetingId, served }: { frame: Frame; meetingId: 
   const replace = (next: Item) => setMeeting((m) => (m ? { ...m, items: m.items.map((i) => (i.id === next.id ? next : i)) } : m));
   const agenda = meeting.agenda_versions.at(-1);
   const canEdit = !locked && frame.can("opinion.write");
+  const canAddAgenda = !locked && frame.can("case.upload");
 
   return (
     <TrialPage width="s22">
@@ -217,7 +225,7 @@ function MeetingScreen({ frame, meetingId, served }: { frame: Frame; meetingId: 
                   </button>
                 </>
               )}
-              {!locked && meeting.items.length > 0 && frame.can("case.upload") && (
+              {canAddAgenda && meeting.items.length > 0 && (
                 <>
                   {" · "}
                   <PdfPicker link label={w("meeting.agenda.new")} onFile={addAgenda} />
@@ -244,8 +252,8 @@ function MeetingScreen({ frame, meetingId, served }: { frame: Frame; meetingId: 
 
       {meeting.items.length === 0 ? (
         <div className="av-stack">
-          <p>{reading ? w("meeting.agenda.reading") : w(served ? "meeting.agenda.none" : "meeting.agenda.none_not_served")}</p>
-          {!locked && frame.can("case.upload") && <PdfPicker label={w("meeting.agenda.add")} onFile={addAgenda} disabled={reading} />}
+          <p>{reading ? w("meeting.agenda.reading") : w(noAgendaKey(served, canAddAgenda))}</p>
+          {canAddAgenda && <PdfPicker label={w("meeting.agenda.add")} onFile={addAgenda} disabled={reading} />}
         </div>
       ) : (
         <Questions caseId={frame.caseId} items={meeting.items} names={names} served={served} canEdit={canEdit} onSaved={replace} />

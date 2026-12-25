@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.features.reader.search import searchable
 
@@ -298,6 +298,17 @@ class MyNotes(BaseModel):
 # --- reading by transcript (ADR 0028): printed lines only, never a fact or a suggestion (rule 3) ---------
 
 
+class TranscriptUnsure(BaseModel):
+    """Where the computer was not sure of the printed words: a place in the entry's lines, never the words."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    part: Literal["before", "lines", "after"]
+    line: int  # which line of that part, from 0
+    start: int  # whole characters (code points) into the line
+    end: int  # just past the last one
+
+
 class TranscriptEntryOut(BaseModel):
     id: uuid.UUID
     page_no: int
@@ -315,6 +326,8 @@ class TranscriptEntryOut(BaseModel):
     section: str | None = None  # key of the pack section the entry is in
     before: list[str] = []  # words on the page before the entry that lie in no entry, as printed lines
     after: list[str] = []  # words after the last entry of the page that lie in no entry
+    # Read with low confidence and not typed by the expert since (the facts panel's threshold), cited or checked or not.
+    unsure: list[TranscriptUnsure] = []
 
 
 class TranscriptList(BaseModel):

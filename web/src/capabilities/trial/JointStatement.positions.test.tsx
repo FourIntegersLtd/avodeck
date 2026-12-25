@@ -5,14 +5,14 @@ import { screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test } from "vitest";
 import { apiError, http, json, server } from "../../test/api";
 import { renderAt } from "../../test/render";
-import { CASE, item, meetingOut, serveMeeting, type PackRun } from "./testing";
+import { CASE, CASE_A, EXPERT_ACTIONS, inCase, item, meetingOut, serveMeeting, type PackRun } from "./testing";
 import { TRIAL_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE}/joint-statement`;
 const k = (key: string) => M[`trial.${key}`]!;
 const FROM_SERVED = /come from your served report/;
 const NOT_SERVED = /There is no served report on this case, so we can't fill in your positions\. Type them in yourself\./;
-const LEFT_BLANK = /We didn't fill in your positions from your served report\. Type them in yourself\./;
+const LEFT_BLANK = /Some of your positions are blank\. Type them in yourself\./;
 const DATE = /Discussion on 12 February 2027\./;
 
 const blank = { own_position: null, deviation: null, deviation_reason: null, served_paragraphs: [], served_text: null, pages: [] };
@@ -146,4 +146,50 @@ describe("until the server has said whether the report is served", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument());
     quiet();
   });
+});
+
+describe("once every position is there, nothing is left to type in", () => {
+  // The server drops the comparison when a position is edited and its paragraphs are not in the latest served version.
+  const typed = { ...blank, own_position: "Zz my own words" };
+  const dateOnly = async () => {
+    expect(await screen.findByText(/^Discussion on 12 February 2027\.$/)).toBeInTheDocument();
+    expect(page()).not.toMatch(/Type them in yourself|come from your served report/);
+  };
+
+  test("edited after a newer report was served: the date only", async () => {
+    serveMeeting("launch", { meeting: meetingOut({ items: [item(1, typed), item(2, typed)] }) });
+    renderAt(url);
+    await dateOnly();
+  });
+
+  test("edited after the served report was withdrawn: the date only", async () => {
+    serveMeeting("launch", { served: false, meeting: meetingOut({ items: [item(1, typed), item(2, typed)] }) });
+    renderAt(url);
+    await dateOnly();
+  });
+
+  test("some filled in from the report and one typed in: not all said to come from it", async () => {
+    serveMeeting("launch", { meeting: meetingOut({ items: [item(1), item(2, typed)] }) });
+    renderAt(url);
+    await dateOnly();
+  });
+});
+
+describe("some positions there and others blank", () => {
+  test.each([true, false])("says some are blank (served: %s)", async (served) => {
+    serveMeeting("launch", { served, meeting: meetingOut({ items: [item(1), item(2, blank)] }) });
+    renderAt(url);
+    expect(await screen.findByText(LEFT_BLANK)).toHaveTextContent(DATE);
+    expect(page()).not.toMatch(FROM_SERVED);
+    expect(page()).not.toMatch(NOT_SERVED);
+  });
+});
+
+test.each([true, false])("someone who cannot add the agenda is only told there is none yet (served: %s)", async (served) => {
+  serveMeeting("launch", { served, meeting: meetingOut(noAgenda) });
+  inCase("launch", { id: CASE_A, allowed_actions: EXPERT_ACTIONS.filter((a) => a !== "case.upload") });
+  renderAt(url);
+  expect(await screen.findByText("No agenda yet.")).toBeInTheDocument();
+  expect(page()).not.toMatch(/add it/i);
+  expect(screen.queryByLabelText(k("meeting.agenda.add"))).toBeNull();
 });
