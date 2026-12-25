@@ -6,7 +6,7 @@ A page's words can be stored column by column, so "Cholesterol 2.6 mU/L" can be 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import pytest
 
@@ -286,26 +286,87 @@ def typed(text: str) -> Page:
         ("Potassium 4.1mmol/L 3.5-5.3", {"reference_range": "3.5-5.3"}),
         ("Cholesterol 7.9 High", {"flag": "High"}),
         ("High sensitivity CRP <5", {"flag": "High"}),
+        ("3.5-5.3 Potassium 4.1", {"reference_range": "3.5-5.3"}),
+        ("3.5-5.3 High sensitivity CRP <5", {"reference_range": "3.5-5.3", "flag": "High"}),
+        ("15-300 Potassium 4.1 mmol/L", {"reference_range": "15-300"}),  # its own, but the words cannot show it
+        ("Low Potassium 4.1 mmol/L", {"flag": "Low"}),  # the same
     ],
 )
 @pytest.mark.parametrize("cited", [["Ferritin", "8", "ug/L"], ["8", "ug/L"], ["8"]])
-def test_on_a_typed_out_page_the_next_results_range_or_flag_is_never_stored_clean(
+def test_on_a_typed_out_page_a_range_or_flag_that_may_be_the_next_results_is_left_out_and_marked(
     following: str, also: dict[str, str], cited: list[str]
 ) -> None:
+    """The lines are not kept, so whatever stands right before another result's name may be that result's."""
     got = typed(f"Ferritin 8 ug/L {following}").check(cited, name="Ferritin", unit="ug/L", also=also)
-    if following.startswith("High"):  # typed on, "High" may be Ferritin's own flag: the words alone cannot tell
-        assert got == result_rows.Checked()
-    else:
-        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
 
 
-@pytest.mark.parametrize("notes", ["(15 - 300) Low", "Low (15 - 300)", "(15 - 300), Low"])
+@pytest.mark.parametrize("notes", ["(15 - 300) Low", "Low (15 - 300)", "(15 - 300), Low", "(15 - 300 ug/L) Low"])
 @pytest.mark.parametrize("cited", [["Ferritin", "8", "ug/L"], ["8", "ug/L"], ["8"]])
-def test_on_a_typed_out_page_a_results_own_range_and_flag_stay(notes: str, cited: list[str]) -> None:
-    page = typed(f"Ferritin 8 ug/L {notes} Potassium 4.1 mmol/L 3.5-5.3 High")
-    for also in ({"flag": "Low"}, {"reference_range": "15 - 300"}, {"flag": "Low", "reference_range": "(15 - 300)"}):
-        got = page.check(cited, name="Ferritin", unit="ug/L", also=also)
-        assert got == result_rows.Checked() or (notes.startswith("Low") and "flag" not in also), notes
+def test_on_a_typed_out_page_a_range_and_flag_after_the_last_result_stay(notes: str, cited: list[str]) -> None:
+    page = typed(f"Potassium 4.1 mmol/L 3.5-5.3 High Ferritin 8 ug/L {notes}")
+    also = {"flag": "Low", "reference_range": "15 - 300"}
+    assert page.check(cited, name="Ferritin", unit="ug/L", also=also) == result_rows.Checked()
+
+
+def test_on_a_typed_out_page_a_flag_between_the_figure_and_a_range_is_this_ones() -> None:
+    page = typed("Ferritin 8 ug/L Low 15-300 Potassium 4.1 mmol/L")
+    assert page.check(["8"], name="Ferritin", unit="ug/L", also={"flag": "Low"}) == result_rows.Checked()
+
+
+def test_on_a_typed_out_page_a_citation_that_starts_before_the_name_does_not_bring_a_range_or_flag() -> None:
+    for before, also in (("3.5-5.3", {"reference_range": "3.5-5.3"}), ("High", {"flag": "High"})):
+        page = typed(f"Potassium 4.1 {before} Ferritin 8 ug/L")
+        for figure in ("8", ""):
+            got = page.check([before, "Ferritin", "8", "ug/L"], name="Ferritin", figure=figure, unit="ug/L", also=also)
+            assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+
+
+@pytest.mark.parametrize("make", [lambda rows: Page(rows), lambda rows: typed(" ".join(" ".join(r) for r in rows))])
+@pytest.mark.parametrize(
+    ("rows", "cited", "name", "unit", "flag"),
+    [
+        ([("Potassium", "4.1", "mmol/L"), ("Sodium", "128", "mmol/L", "L")], "4.1", "Potassium", "mmol/L", "L"),
+        ([("High sensitivity troponin", "3")], "3", "High sensitivity troponin", "", "High"),
+        ([("High sensitivity troponin", "3")], "3", "troponin", "", "High"),
+        ([("High sensitivity troponin", "3")], "3", "sensitivity troponin", "", "High"),
+        ([("Troponin", "High sensitivity", "3")], "3", "Troponin", "", "High"),
+        ([("Urine", "3", "L")], "3", "Urine", "L", "L"),
+        ([("Urine", "3L")], "3L", "Urine", "L", "L"),
+    ],
+)
+def test_a_flag_that_is_only_part_of_the_name_or_the_unit_is_no_flag(
+    make: Callable[[Sequence[Sequence[str]]], Page],
+    rows: list[tuple[str, ...]], cited: str, name: str, unit: str, flag: str,
+) -> None:  # fmt: skip
+    got = make(rows).check([cited], name=name, unit=unit, also={"flag": flag})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
+
+
+@pytest.mark.parametrize("make", [lambda rows: Page(rows), lambda rows: typed(" ".join(" ".join(r) for r in rows))])
+@pytest.mark.parametrize(
+    ("row", "flag"),
+    [
+        (("Sodium", "128", "mmol/L", "L"), "L"),
+        (("Sodium", "L", "128", "mmol/L"), "L"),
+        (("Sodium", "128", "(L)", "mmol/L"), "L"),
+        (("Sodium", "128L", "mmol/L"), "L"),
+        (("Sodium", "128", "mmol/L", "Below low limit"), "Below low limit"),
+    ],
+)
+def test_a_flag_printed_as_a_mark_of_its_own_stays(
+    make: Callable[[Sequence[Sequence[str]]], Page], row: tuple[str, ...], flag: str
+) -> None:
+    page = make([row])
+    figure = next(t for t in page.words.values() if t.startswith("128"))
+    assert page.check([figure], name="Sodium", unit="mmol/L", also={"flag": flag}) == result_rows.Checked()
+
+
+def test_a_range_beside_a_flag_that_was_not_picked_out_is_left_out_and_marked() -> None:
+    """The choice on record: "Low" could open the next result's name, so the line under the figure is not trusted."""
+    page = Page([("Ferritin", "8", "ug/L"), ("", "(15 - 300) Low")])
+    got = page.check(["8"], name="Ferritin", unit="ug/L", also={"reference_range": "15 - 300"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))
 
 
 def test_on_a_typed_out_page_the_next_results_name_is_not_this_ones() -> None:
@@ -355,9 +416,3 @@ def test_on_a_typed_out_page_the_result_before_keeps_its_own_range_and_flag(
     cited = [*name.split()[-words_in_front or 9 :], "8", "ug/L"]  # the figure, and none, one or both words of the name
     got = typed(f"{before} {name} 8 ug/L").check(cited, name=name, unit="ug/L", also=also)
     assert got.doubt == result_rows.OTHER_ROW and set(also) <= got.leave_out
-
-
-def test_on_a_typed_out_page_a_range_that_repeats_the_unit_does_not_hide_the_flag() -> None:
-    page = typed("Ferritin 8 ug/L (15 - 300 ug/L) Low Potassium 4.1 mmol/L")
-    also = {"reference_range": "15 - 300", "flag": "Low"}
-    assert page.check(["Ferritin", "8", "ug/L"], name="Ferritin", unit="ug/L", also=also) == result_rows.Checked()
