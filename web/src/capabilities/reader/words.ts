@@ -182,6 +182,7 @@ export const WORDS = {
   "fact.date_unclear": "We weren't sure of this date. Please check it on the page.",
   "fact.unsure_checked": "These words are handwritten or were hard to read. You have checked them.",
   "fact.unsure": "We weren't sure of these words. Check them against the page.",
+  "fact.doubted": "The name, figure, unit, range or flag here may not belong together on the page, or one was missing or left out. Check them against the page.",
   "fact.recheck": "This page was read again. Please check this is still right.",
 
   "unreadable.title": "Pages we couldn't read",

@@ -312,7 +312,8 @@ DATE_BASIS_EXPERT = "expert_entered"
 
 # Checking facts (S09) ------------------------------------------------------------------------------
 
-# `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read again.
+# `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read
+# again, or on a suggestion the reading job doubted.
 # The check a fact stands on. After "Not right" is undone (0240) that is the check from before it, not the undo.
 _LATEST_CHECK = """from app.fact_verifications v where v.fact_id = f.id and v.action not in ('reset', 'undo')
         and (f.status = 'rejected' or v.action <> 'not_right') order by v.seq desc limit 1"""
@@ -480,6 +481,17 @@ async def flag_unsupported(
     for fact_id, value, cited in rows:
         if not provenance.supported(value, cited, apply_corrections(words, corrections, cited=cited)):
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
+
+
+async def doubted_when_read(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
+    """Whether the reading job marked the suggestion as it stored it (F149), before any check took the mark away."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.fact_flag_history h join app.facts f on f.id = h.fact_id where f.id = %s"
+        " and h.flagged_for = %s and h.flagged_by is null and h.flagged_at = f.created_at)",
+        (fact_id, RECHECK),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:

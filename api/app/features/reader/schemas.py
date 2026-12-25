@@ -79,7 +79,9 @@ class FactOut(BaseModel):
     version: int
     flagged: bool = Field(description="Sent to Points against (a 'points' flag) only.")
     needs_recheck: bool = Field(
-        default=False, description="Flagged 'Please check': its page was read again and its words were not found."
+        default=False,
+        description="Flagged 'Please check': its page was read again and its words were not found; or, on a "
+        "suggestion, what it joins may not be printed together, or it has a name and no value.",
     )
     cites_correction: bool = Field(
         default=False, description="Cites words the expert read differently from the computer ('Read by you')."

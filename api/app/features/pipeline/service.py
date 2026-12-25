@@ -82,6 +82,7 @@ from app.features.pipeline import (
     paths,
     quarantine,
     repo,
+    result_rows,
     steplog,
 )
 from app.features.pipeline.asking import answer_group
@@ -1328,8 +1329,19 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         entries, entries_rejected = again_entries, again_rejected
                         reason = coverage.reason_for(ordered=ordered, struck=struck, kept=kept, entries=entries)
             facts = []
+            results = pack.focus_rule_facts().results
+            live = {w: t for w, t in ordered if w not in struck}
+            date_words = {w for d in found for w in d.word_ids}
+            layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
             for f in kept:
                 fields = dict(f.get("fields") or {})
+                doubt = None
+                if results is not None and f["kind"] == results.fact_kind:
+                    checked = result_rows.check_result(
+                        results, fields, str(f["value"]), f["word_ids"], live, layout, date_words
+                    )
+                    doubt = checked.doubt
+                    fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
                 dated = date_repair.date_a_fact(
                     str(f["kind"]),
                     fields,
@@ -1357,6 +1369,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         event_date=when,
                         date_basis=basis,
                         date_word_ids=dated.date_word_ids,
+                        doubtful=doubt is not None,
                     )
                 )
             async with writes, ctx.transaction() as conn:

@@ -2,7 +2,8 @@
 
 Slice E reads the facts sent to Points against with `flagged_fact_ids(conn, case_id, "points")`.
 Slice A flags checked facts whose words are gone after a page is read again (turned or typed out)
-with `flag_for_recheck`: "Please check" on screen 09, with no person, until the expert checks them.
+with `flag_for_recheck`: "Please check" on screen 09, with no person, until the expert checks them. It flags a new
+suggestion the same way when a result's name, figure and unit are not printed together, or it has no value (F149).
 Runs on the request's or job's connection, so row-level security applies.
 """
 

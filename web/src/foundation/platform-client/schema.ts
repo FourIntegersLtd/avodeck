@@ -8429,7 +8429,7 @@ export interface components {
             kind: string;
             /**
              * Needs Recheck
-             * @description Flagged 'Please check': its page was read again and its words were not found.
+             * @description Flagged 'Please check': its page was read again and its words were not found; or, on a suggestion, what it joins may not be printed together, or it has a name and no value.
              * @default false
              */
             needs_recheck: boolean;
