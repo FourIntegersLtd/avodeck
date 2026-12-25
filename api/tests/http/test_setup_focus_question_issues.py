@@ -327,7 +327,7 @@ async def test_questions_confirmed_before_it_was_switched_on_are_made_issues_the
     flag_on: None,
     admin: psycopg.Connection,
 ) -> None:
-    admin.execute("update app.people set focus_review_default = false where id = %s", (world["expert"],))
+    admin.execute("update app.focus_case_choices set enabled = false where case_id = %s", (world["case"],))
     client = await client_for(world["expert"])
     got = await read_letter(client, world, worker_db)
     finish_jobs(admin, world)
@@ -357,7 +357,7 @@ async def test_a_reworded_question_seeded_on_switching_on_stops_the_letter_pass_
     flag_on: None,
     admin: psycopg.Connection,
 ) -> None:
-    admin.execute("update app.people set focus_review_default = false where id = %s", (world["expert"],))
+    admin.execute("update app.focus_case_choices set enabled = false where case_id = %s", (world["case"],))
     client = await client_for(world["expert"])
     got = await read_letter(client, world, worker_db)
     finish_jobs(admin, world)
@@ -378,8 +378,8 @@ async def test_it_works_under_the_fixture_packs_and_adds_the_packs_words_not_the
 ) -> None:
     expert = seed.person()
     org = seed.org(kind="personal", members={expert: "owner"})
-    case = seed.case(org, expert, status="active")  # the fixture packs
     admin.execute("update app.people set focus_review_default = true where id = %s", (expert,))
+    case = seed.case(org, expert, status="active")  # the fixture packs
     seed.flag("focus_filter", "person", expert)
     topic = FIXTURE.raw("specialty", "focus_topics.yaml")["topics"][0]
     wording = f"Whether the {topic['triggers'][0]} was recognised"
