@@ -224,7 +224,7 @@ test("there is nothing to confirm without an issue, and the screen says so", asy
 
 // WRONG-009: focused review can be on in a case nobody pressed the switch in, so its issues were never looked for.
 describe("issues that were never looked for", () => {
-  const NONE = "We haven't looked for the issues in this case yet. We can take them from your letter and from the questions you confirmed.";
+  const NONE = "We haven't looked for the issues in this case yet. We can take them from your letter and from any questions you confirmed.";
   const SOME = "Some of the questions you confirmed are not in this list yet, or we haven't looked for issues in your letter.";
 
   test("an empty list says so and one button finds them", async () => {

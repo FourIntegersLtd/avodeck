@@ -206,13 +206,14 @@ describe.each([
   // WRONG-009: a list that cannot be shown always leads to the screen that can start it.
   test.each([
     ["none", "Go to the issues", null],
-    ["idle", "Check your issues", "To sort them, open your issues and choose \"Confirm issues\"."],
-    ["failed", "Check your issues", "To sort them, open your issues and choose \"Confirm issues\"."],
+    ["idle", "Check your issues", "We sort them when we have finished reading your records. If that is done, open your issues and choose \"Confirm issues\"."],
+    ["failed", "Check your issues", "To try again, open your issues and choose \"Confirm issues\"."],
   ] as const)("while the status is %s it links to the issues and says what that does", async (status, link, how) => {
     mockPiles(pack, { status });
     const { container } = renderAt(PATH);
     expect(await screen.findByRole("link", { name: link })).toHaveAttribute("href", `/cases/${CASE_ID}/issues`);
     if (how) expect(screen.getByText(how)).toBeVisible();
+    expect(screen.queryByText(/every entry is in one of these groups/)).toBeNull(); // there are no groups to see
     expect(await axeViolations(container)).toEqual([]);
   });
 

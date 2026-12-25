@@ -424,6 +424,47 @@ async def test_issues_still_to_find_are_said_and_found_when_the_expert_asks(
     assert changed == (0,)  # nobody changed the switch, and nothing says they did
 
 
+async def test_a_letter_that_waits_for_a_name_is_not_said_to_be_being_read(
+    client_for: ClientFor, world: dict[str, uuid.UUID], flag_on: None, admin: psycopg.Connection
+) -> None:
+    """Nothing reads a letter before the person it is about is named, so "still reading" would stand for ever."""
+    on_with_no_seeding(admin, world, True)
+    client = await client_for(world["expert"])
+    await add_letter(client, world)
+    assert (await client.get(url(world, "focus"))).json()["reading"] is True
+    admin.execute("delete from app.case_subject_identity where case_id = %s", (world["case"],))
+    shown = (await client.get(url(world, "focus"))).json()
+    assert (shown["reading"], shown["issues_to_find"]) == (False, False)
+    assert (await client.get(url(world, "questions"))).json()["warnings"] == ["setup.questions.warning.needs_name"]
+
+
+async def test_after_the_letter_pass_failed_the_way_on_is_to_read_the_letter_again(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    on_with_no_seeding(admin, world, False)
+    client = await client_for(world["expert"])
+    await read_letter(client, world, worker_db)
+    finish_jobs(admin, world)
+    on_with_no_seeding(admin, world, True)
+    assert (await client.post(url(world, "focus/find-issues"))).json()["reading"] is True
+    looked = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'focus.issues_looked_for'",
+        (world["case"],),
+    ).fetchone()
+    assert looked == (1,)
+    letter_pass = jobs(admin, world)[-1][0]
+    for status in ("running", "failed"):
+        admin.execute("update app.jobs set status = %s where id = %s", (status, letter_pass))
+    shown = (await client.get(url(world, "focus"))).json()
+    assert (shown["issues"], shown["reading"], shown["issues_to_find"]) == ([], False, False)
+    assert (await client.get(url(world, "questions"))).json()["read_failed"] is True  # where "Read it again" is
+
+
 async def test_only_the_named_expert_asks_for_the_issues_and_only_while_it_is_on(
     client_for: ClientFor, world: dict[str, uuid.UUID], flag_on: None, admin: psycopg.Connection
 ) -> None:
