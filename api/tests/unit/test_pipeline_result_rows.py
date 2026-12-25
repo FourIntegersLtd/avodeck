@@ -264,7 +264,7 @@ def test_on_a_typed_out_page_the_name_must_stand_right_before_the_figure() -> No
 
 
 def test_on_a_typed_out_page_a_range_must_follow_the_figure() -> None:
-    page = Page([("Ferritin", "8", "ug/L", "(15-300)", "Low"), ("Potassium", "4.1", "mmol/L", "3.5-5.3")])
+    page = Page([("Potassium", "4.1", "mmol/L", "3.5-5.3"), ("Ferritin", "8", "ug/L", "(15-300)", "Low")])
     page.layout = result_rows.Layout((w, (0.0,) * 8) for w in page.words)
     also = {"reference_range": "(15-300)", "flag": "Low"}
     assert page.check(["8", "ug/L"], name="Ferritin", also=also) == result_rows.Checked()
@@ -358,8 +358,9 @@ def test_a_flag_printed_as_a_mark_of_its_own_stays(
     make: Callable[[Sequence[Sequence[str]]], Page], row: tuple[str, ...], flag: str
 ) -> None:
     page = make([row])
-    figure = next(t for t in page.words.values() if t.startswith("128"))
-    assert page.check([figure], name="Sodium", unit="mmol/L", also={"flag": flag}) == result_rows.Checked()
+    printed = list(page.words.values())
+    cited = printed[: next(n for n, t in enumerate(printed) if t.startswith("128")) + 1]  # the name to the figure
+    assert page.check(cited, name="Sodium", unit="mmol/L", also={"flag": flag}) == result_rows.Checked()
 
 
 def test_a_range_beside_a_flag_that_was_not_picked_out_is_left_out_and_marked() -> None:
