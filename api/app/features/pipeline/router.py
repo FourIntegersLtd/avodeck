@@ -460,6 +460,7 @@ async def bundle_summary(
         retrying=failed > 0 and await record_entries.entries_status(conn, case_id) == "preparing",
         retry=_retry_progress(await repo.retry_progress(conn, case_id, cost_guard())),
         unread_pages=await repo.unread_page_numbers(conn, case_id),
+        unread_copies=await repo.unread_copy_count(conn, case_id),
         processing=await _processing_open(conn, case_id),
         no_facts=NoFacts(count=len(unlisted), pages=unlisted, failed_pages=unlisted_failed, empty_pages=unlisted_empty),
     )

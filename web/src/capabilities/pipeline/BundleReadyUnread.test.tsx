@@ -40,6 +40,16 @@ describe("Bundle ready with pages not yet read", () => {
     expect(screen.queryByRole("button", { name: "Read these pages" })).toBeNull();
   });
 
+  test("copies set aside are never called missed, and can still be read (WRONG-008)", async () => {
+    const pressed: string[] = [];
+    mock({ duplicates: 18, unread_pages: [], unread_copies: 18, processing: false } as Partial<Schemas["BundleSummary"]>, pressed);
+    const { user } = renderAt(PATH);
+    expect(await screen.findByText(/^18 of the copies we set aside have not been read/)).toBeVisible();
+    expect(screen.queryByText(/Reading stopped/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Read the copies" }));
+    await waitFor(() => expect(pressed).toEqual(["process"]));
+  });
+
   test("with no pages and nothing running, offers to start rather than a screen that sends you back", async () => {
     const pressed: string[] = [];
     mock({ pages: 0, processing: false, unread_pages: [] } as Partial<Schemas["BundleSummary"]>, pressed);
