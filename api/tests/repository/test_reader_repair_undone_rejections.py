@@ -18,7 +18,9 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.features.reader.repo import before_rejection
 from tests.security.test_reader_provenance_integrity import _fact, db_world  # noqa: F401
+from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 MIGRATIONS = Path(__file__).resolve().parents[3] / "supabase" / "migrations"
@@ -171,3 +173,38 @@ async def test_the_repair_holds_every_fact_before_it_writes_the_audit_trail(
             holder.commit()
             running.result(timeout=30)
     assert waited and free == (True,)
+
+
+async def test_the_repair_writes_every_case_log_before_the_audit_trail(
+    seed: Seed, admin: psycopg.Connection, admin_dsn: str, db_world: dict[str, Any]
+) -> None:
+    """The app takes a case's check log, then the audit trail. A repair that wrote one case's audit row and then
+    took the next case's log would take them the other way round, against a click in flight on that case."""
+    expert = seed.person()
+    case = seed.case(seed.org(kind="personal", members={expert: "owner"}), expert, status="active")
+    other = {"case": case, "expert": expert, "page": seed.page(case, seed.document(case), 1)}
+    made = [(history(admin, w, "verified", ["not_right", "correct"]), w) for w in (db_world, other)]
+    last = max(made, key=lambda m: m[0])[1]["case"]  # the repair goes by fact id
+    with ThreadPoolExecutor(1) as pool, psycopg.connect(admin_dsn) as holder:
+        holder.execute("select pg_advisory_xact_lock(7410203, hashtext(%s))", (str(last),))  # a click on that case
+        with psycopg.connect(admin_dsn, autocommit=True) as repairer:
+            running = pool.submit(repair, repairer)
+            time.sleep(1)
+            waited = not running.done()
+            free = holder.execute("select pg_try_advisory_xact_lock(7410001)").fetchone()
+            holder.commit()
+            running.result(timeout=30)
+    assert waited and free == (True,)
+
+
+async def test_a_page_read_again_before_the_repair_still_asks_for_a_check_on_undo(
+    admin: psycopg.Connection, admin_dsn: str, db_world: dict[str, Any]
+) -> None:
+    """The rows the repair adds to a rejected fact must not move the time "Not right" was pressed."""
+    fact_id = history(admin, db_world, "rejected", ["edit", "not_right", "correct", "not_right"])
+    admin.execute("update app.ocr_words set created_at = clock_timestamp() where page_id = %s", (db_world["page"],))
+    async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as conn:
+        assert (await before_rejection(conn, fact_id)).read_again, "control"
+        repair(admin)
+        after = await before_rejection(conn, fact_id)
+    assert (after.status, after.please_check, after.read_again) == ("edited", True, True)

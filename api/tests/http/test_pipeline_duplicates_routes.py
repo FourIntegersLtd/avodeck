@@ -24,6 +24,7 @@ from app.core.db import Database
 from app.core.http import etag
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
+from app.features.pipeline import router
 from tests.repository.test_pipeline_support import Harness, empty_answer, harness, text_pdf
 from tests.support.ai import ScriptedBedrock
 from tests.support.auth import CSRF_HEADER, cookie_header
@@ -260,3 +261,13 @@ async def test_an_assistant_may_still_bring_a_copy_back(bundle: Harness) -> None
     got = await review(bundle, pages_of(bundle)[2]["id"], "undo", 0, headers=member(bundle, "assistant"))
     assert got.status_code == 200, got.status_code
     assert got.json()["status"] == "kept"
+
+
+async def test_a_refusal_by_the_database_is_the_answer_the_route_gives(
+    bundle: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Should the database refuse what the route let through, it is still "you cannot do that", not a fault."""
+    monkeypatch.setattr(router, "_confirms_copies", lambda access: True)
+    got = await review(bundle, pages_of(bundle)[2]["id"], "confirm", 0, headers=member(bundle, "assistant"))
+    assert got.status_code == 403, got.status_code
+    assert got.json()["error"]["code"] == "forbidden"

@@ -175,24 +175,78 @@ async def test_a_page_hashed_late_takes_its_copies_copies_with_it(h: Harness, mo
     assert [pages[n]["duplicate_of_page_id"] for n in (1, 2, 3)] == [None, pages[1]["id"], pages[1]["id"]]
 
 
-async def test_a_bundle_two_cases_share_is_compared_on_one_that_is_not_on_hold(
-    h: Harness, seed: Seed, worker_dsn: str
-) -> None:
-    await read(h)
-    other = seed.case(seed.org(members={h.expert: "owner"}), h.expert, packs=LAUNCH.case_row())
+async def lose_hashes(h: Harness) -> None:
     h.admin.execute(
-        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s) where id = %s",
-        (h.case_id, other),
-    )
-    h.admin.execute("update app.cases set on_hold = true where id = %s", (h.case_id,))
-    h.admin.execute(
-        "update app.page_analysis set phash = null, duplicate_checked_at = now()"
+        "update app.pages set duplicate_of_page_id = null"
         " where bundle_id = (select bundle_id from app.cases where id = %s)",
         (h.case_id,),
     )
+    h.admin.execute(
+        "update app.page_analysis set phash = null, minhash = null, duplicate_status = null,"
+        " duplicate_checked_at = now() where bundle_id = (select bundle_id from app.cases where id = %s)",
+        (h.case_id,),
+    )
+
+
+async def sweep_once(h: Harness, worker_dsn: str) -> None:
     async with await psycopg.AsyncConnection.connect(worker_dsn, autocommit=True) as conn:
         await h.registry.sweeps[SWEEP](conn)
+
+
+def comparisons(h: Harness) -> list[tuple[Any, str]]:
+    return h.admin.execute(
+        "select case_id, status from app.jobs where kind = 'compare_copies' and case_id = %s order by created_at",
+        (h.case_id,),
+    ).fetchall()
+
+
+async def test_a_bundle_two_cases_share_is_compared_on_the_case_that_stored_its_pictures(
+    h: Harness, seed: Seed, worker_dsn: str
+) -> None:
+    """A page's picture and words are sealed with the key of the case that read it, so only its job can open them."""
+    await read(h)
+    other = seed.case(seed.org(members={h.expert: "owner"}), h.expert, packs=LAUNCH.case_row())
+    h.admin.execute(
+        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s),"
+        " created_at = now() - interval '1 year' where id = %s",
+        (h.case_id, other),
+    )
+    await lose_hashes(h)
+    await sweep_once(h, worker_dsn)
     queued = h.admin.execute(
         "select case_id from app.jobs where kind = 'compare_copies' and case_id = any(%s)", ([h.case_id, other],)
     ).fetchall()
-    assert queued == [(other,)]
+    assert queued == [(h.case_id,)]
+    assert set((await h.drain()).values()) == {"done"}
+    assert notes(h) == [(True, True, False), (True, True, True), (True, True, False)]
+
+
+def fail(h: Harness, minutes_ago: int) -> None:
+    """The comparison waiting now ends as a worker that does not know the kind ends it."""
+    for change in (
+        "status = 'running'",
+        f"status = 'failed', error_code = 'unknown_kind', finished_at = now() - interval '{int(minutes_ago)} minutes'",
+    ):
+        h.admin.execute(
+            f"update app.jobs set {change} where case_id = %s and kind = 'compare_copies'"  # noqa: S608
+            " and status in ('queued', 'running')",
+            (h.case_id,),
+        )
+
+
+async def test_a_comparison_that_did_not_finish_is_queued_again_but_not_for_ever(h: Harness, worker_dsn: str) -> None:
+    """During a release an older worker fails the new kind, and the pages are already unmarked."""
+    await read(h)
+    await lose_hashes(h)
+    await sweep_once(h, worker_dsn)
+    fail(h, minutes_ago=0)
+    await sweep_once(h, worker_dsn)
+    assert len(comparisons(h)) == 1, "not at once: the older worker may still be there"
+    h.admin.execute(
+        "update app.jobs set finished_at = now() - interval '1 hour' where case_id = %s and kind = 'compare_copies'",
+        (h.case_id,),
+    )
+    for _ in range(8):
+        await sweep_once(h, worker_dsn)
+        fail(h, minutes_ago=60)
+    assert len(comparisons(h)) == 5, "given up after five"
