@@ -23,6 +23,7 @@ from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
 from app.features.report import assemble as assembling
+from app.features.report import jobs as report_jobs
 from app.features.report.jobs import final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.clips import add_clip, figure_line, ref, spoil
@@ -240,6 +241,10 @@ async def raise_the_build_format(c: Case) -> None:
     c.monkeypatch.setattr(assembling, "BUILD_FORMAT", assembling.BUILD_FORMAT + 1)
 
 
+async def change_how_the_files_are_laid_out(c: Case) -> None:
+    c.monkeypatch.setattr(report_jobs, "LAYOUT", "zz another layout")
+
+
 async def forget_what_it_printed(c: Case) -> None:
     with c.admin.transaction():  # a draft built before this was recorded: nothing says it is up to date
         c.admin.execute("set local session_replication_role = replica")
@@ -264,6 +269,7 @@ async def forget_what_it_printed(c: Case) -> None:
         rename_a_records_file,
         use_another_kind_of_software_help,
         raise_the_build_format,
+        change_how_the_files_are_laid_out,
         forget_what_it_printed,
     ],
 )
@@ -334,6 +340,54 @@ async def test_the_tone_checks_own_statement_is_printed_once(
     configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), Quiet())))
     made = [(await case.check())["new_draft_no"] for _ in range(4)]
     assert made == [1, 2, None, None]
+
+
+async def test_a_draft_made_as_the_page_is_reloaded_is_still_named_by_the_check_that_follows(
+    case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The draft is built, the page is reloaded during its check and asks again: the second run is the one the expert
+    ends up looking at, so it names the draft too. The check after that says nothing."""
+    await case.check()
+    await change_opinion(case)
+    first, real, second = await case.ask(), report_jobs.check, []
+
+    async def reloaded(conn: Any, case_id: uuid.UUID, job_id: uuid.UUID | None) -> Any:
+        if job_id == first:
+            second.append(await case.ask())
+        return await real(conn, case_id, job_id)
+
+    monkeypatch.setattr(report_jobs, "check", reloaded)
+    case.admin.execute("update app.jobs set status = 'running' where id = %s", (first,))
+    await case.run(first)
+    assert (await case.latest())["new_draft_no"] == 2
+    case.admin.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (first,))
+    assert second[0] != first
+    await case.run(second[0])
+    assert (await case.latest())["new_draft_no"] == 2 and case.versions() == [1, 2]
+    case.admin.execute("update app.jobs set status = 'running' where id = %s", (second[0],))
+    case.admin.execute("update app.jobs set status = 'done', finished_at = now() where id = %s", (second[0],))
+    assert (await case.check())["new_draft_no"] is None
+
+
+async def test_a_draft_whose_check_failed_for_good_is_named_by_the_next_check(
+    case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await case.check()
+    await change_opinion(case)
+    job, real = await case.ask(), report_jobs.check
+
+    async def broken(*args: Any) -> Any:
+        raise RuntimeError
+
+    monkeypatch.setattr(report_jobs, "check", broken)
+    with pytest.raises(RuntimeError):
+        await case.run(job)
+    monkeypatch.setattr(report_jobs, "check", real)
+    case.admin.execute("update app.jobs set status = 'running' where id = %s", (job,))
+    case.admin.execute("update app.jobs set status = 'failed', finished_at = now() where id = %s", (job,))
+    assert case.versions() == [1, 2]
+    assert (await case.check())["new_draft_no"] == 2
+    assert (await case.check())["new_draft_no"] is None and case.versions() == [1, 2]
 
 
 async def test_a_check_run_again_by_the_queue_does_not_build_twice(case: Case) -> None:

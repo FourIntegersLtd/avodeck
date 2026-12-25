@@ -533,27 +533,27 @@ describe("whether the check made a new draft (ROUGH-016)", () => {
     );
     const { user } = renderAt(`/cases/${CASE_A}/report`);
     await user.click(await screen.findByRole("link", { name: M["report.report.final_check"]! }));
-    expect(await screen.findByText("Checking your report. This usually takes a minute. If something in it has changed, we make a new draft first.")).toBeInTheDocument();
+    expect(await screen.findByText("Checking your report. This usually takes a minute. We make a new draft first if one is needed.")).toBeInTheDocument();
     await waitFor(() => expect(FakeEventSource.open()).toHaveLength(1));
     act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "j", kind: "final_check", status: "running" })]));
     act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "j", kind: "final_check", status: "done" })]));
     await waitFor(() => expect(screen.queryByText(/^Checking your report/)).toBeNull());
   };
 
-  test("a new draft is named, with why it was made", async () => {
+  test("a new draft is named, with no reason that may not be true", async () => {
     await openAndFinish({ new_draft_no: 4 });
-    expect(await screen.findByText("Your last draft was out of date, so we made a new one: Draft 4. This check is of Draft 4. Your earlier drafts are kept.")).toBeInTheDocument();
+    expect(await screen.findByText("A new draft of this report was made: Draft 4. This check is of Draft 4. Earlier drafts are kept.")).toBeInTheDocument();
   });
 
   test("with nothing changed, no draft is mentioned", async () => {
     await openAndFinish({ new_draft_no: null });
     expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/new draft|last draft|earlier drafts|we made/i); // the sign panel names the version being signed
+    expect(document.body.textContent).not.toMatch(/new draft|earlier drafts|was made/i); // the sign panel names the version being signed
   });
 
   test("the first draft is not said to replace one", async () => {
     serve("launch", { check: finalCheck({ new_draft_no: 1 }) });
     renderAt(url);
-    expect(await screen.findByText("We made Draft 1 of your report and checked it.")).toBeInTheDocument();
+    expect(await screen.findByText("Draft 1 of this report was made. This check is of Draft 1.")).toBeInTheDocument();
   });
 });
