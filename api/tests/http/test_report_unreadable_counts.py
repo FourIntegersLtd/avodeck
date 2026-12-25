@@ -129,11 +129,14 @@ class Bundle:
                 "update app.facts set status = %s, withdrawn_reason = %s where id = %s", (status, withdrawn, row[0])
             )
 
-    def copy(self, page: uuid.UUID, status: str, by: uuid.UUID | None = None) -> None:
-        """A copy of the first page. `by` is the person who suggested it; with nobody, the software did."""
+    def copy(
+        self, page: uuid.UUID, status: str, by: uuid.UUID | None = None, *, original: uuid.UUID | None = None
+    ) -> None:
+        """A copy of `original`, the first page unless given. `by` is the person who suggested it; with nobody, the
+        software did."""
         self.admin.execute(
             "update app.pages set duplicate_of_page_id = %s where id = %s",
-            (self.w.pages[0], page),
+            (original or self.w.pages[0], page),
         )
         self.admin.execute("update app.page_analysis set duplicate_status = %s where page_id = %s", (status, page))
         if by is not None:
@@ -244,8 +247,12 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
         "These figures are about Avodeck's reading, not mine. They leave out pages set aside and the entries on them."
         " Pages and entries are counted separately, and one page can hold several entries."
     )
+    left_out = (
+        "Avodeck suggested 1 page with no facts listed as a copy of another page, which I have not confirmed."
+        " The page figures here do not count it; any entries on it are counted."
+    )
     at = said.index(pages)
-    assert said[at : at + 3] == [pages, entries, about]
+    assert said[at : at + 4] == [pages, entries, about, left_out]
     assert said[at - 1].startswith("Search ")  # beside the searches
 
 
@@ -296,6 +303,7 @@ async def test_every_kind_of_page_is_counted_as_the_bundle_screen_counts_it(
     for status in ("suggested", "confirmed", "kept"):
         b.copy(b.page(), status)
     b.copy(b.page(), "suggested", world.expert)
+    b.copy(b.page(), "suggested", original=b.page(quarantined=True))  # the page it copies was taken out: listed
 
     shown = (await (await client_for(world.expert)).get(world.url("bundle/summary"))).json()["no_facts"]
     async with worker_db.job(world.case) as conn:

@@ -7,6 +7,14 @@ import pytest
 from app.features.report.scope_unread import SoftwareUnread, unread_lines
 
 ABOUT = "These figures are about Avodeck's reading, not mine."
+COPY = (
+    "Avodeck suggested 1 page with no facts listed as a copy of another page, which I have not confirmed."
+    " The page figures here do not count it; any entries on it are counted."
+)
+COPIES = (
+    "Avodeck suggested 3 pages with no facts listed as copies of other pages, which I have not confirmed."
+    " The page figures here do not count them; any entries on them are counted."
+)
 
 
 @pytest.mark.parametrize(
@@ -46,3 +54,11 @@ def test_the_entries_carry_the_name_of_their_group(entries: int, counted: str) -
 def test_with_nothing_found_nothing_is_said() -> None:
     """Zero is what the software noticed, not proof that everything was read well, so the report claims nothing."""
     assert unread_lines(SoftwareUnread(0, 0, 0), "en") == []
+
+
+def test_a_copy_the_software_suggested_is_named_as_left_out_of_the_page_figures() -> None:
+    """The bundle screen shows such a page as set aside, so the figure leaves it out, and the report says it did."""
+    lines = unread_lines(SoftwareUnread(2, 0, 0, 1), "en")
+    assert lines[1].startswith(ABOUT) and lines[2:] == [COPY]
+    assert unread_lines(SoftwareUnread(0, 0, 4, 3), "en")[2:] == [COPIES]
+    assert unread_lines(SoftwareUnread(0, 0, 0, 3), "en") == [COPIES]  # said even with no other figure
