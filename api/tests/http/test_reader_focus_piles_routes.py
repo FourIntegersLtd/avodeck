@@ -513,7 +513,7 @@ async def test_the_account_default_moves_no_case_already_made(
     client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
     client = await client_for(world["expert"])
-    for case_choice, default, status in ((True, False, 200), (False, True, 404), (None, True, 404)):
+    for case_choice, default, status in ((True, False, 200), (False, True, 404)):
         _choose(admin, world, case_choice)
         admin.execute("update app.people set focus_review_default = %s where id = %s", (default, world["expert"]))
         assert (await client.get(f"{base(world)}/entries")).status_code == status

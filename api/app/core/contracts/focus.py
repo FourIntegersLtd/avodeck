@@ -88,8 +88,9 @@ FOCUS_FLAG = "focus_filter"  # the staff kill switch; the user's choice sits ben
 class CaseFocus(BaseModel):
     """Focused review for one case, in parts and resolved. `flag_on`: the staff flag is on for the case's named expert.
     `case_choice`: the choice saved on this case, with `set_by` and `set_at` (None only for someone who cannot see the
-    case). `account_default`: what the named expert's next new case will start with; it plays no part in `on`. `on`:
-    the flag is on AND the case's choice is on."""
+    case). `account_default`: what the named expert's next new case will start with. `on`: the flag is on AND the
+    case's choice is on. Every case has a row once migration 0092 has run; the default stands in for a missing one only
+    so that this code, live a moment before that migration, turns no case off."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -118,7 +119,7 @@ async def case_focus(conn: AsyncConnection, case_id: uuid.UUID) -> CaseFocus:
         account_default=default,
         set_by=set_by,
         set_at=set_at,
-        on=flag_on and choice is True,
+        on=flag_on and (default if choice is None else bool(choice)),
     )
 
 

@@ -1097,11 +1097,11 @@ async def test_with_the_flag_off_and_the_choice_on_focused_review_is_off(
 
 @pytest.mark.parametrize(
     ("case_choice", "default", "focused"),
-    [(None, True, False), (False, True, False), (True, False, True)],
-    ids=["no_row_is_off", "case_off_default_on", "case_on_default_off"],
+    [(False, True, False), (True, False, True)],
+    ids=["case_off_default_on", "case_on_default_off"],
 )
 async def test_the_choice_is_the_cases_own_and_never_the_account_default(
-    case_choice: bool | None,
+    case_choice: bool,
     default: bool,
     focused: bool,
     client_for: ClientFor,
@@ -1116,9 +1116,7 @@ async def test_the_choice_is_the_cases_own_and_never_the_account_default(
     await ready(seed, admin, aconn, world, reads)
     version = confirm_focus(admin, world.case, world.expert)
     draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
-    admin.execute("delete from app.focus_case_choices where case_id = %s", (world.case,))
-    if case_choice is not None:
-        set_choice(admin, world.case, world.expert, case_choice)
+    set_choice(admin, world.case, world.expert, case_choice)
     admin.execute("update app.people set focus_review_default = %s where id = %s", (default, world.expert))
     # the viewer's default is the opposite: it is the named expert's that counts, not that of whoever is asking
     admin.execute("update app.people set focus_review_default = %s where id = %s", (not default, world.viewer))

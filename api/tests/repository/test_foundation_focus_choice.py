@@ -115,15 +115,16 @@ async def test_a_replacement_case_starts_with_its_own_experts_default(
     assert row(admin, served) == (False, leaving)
 
 
-async def test_a_case_with_no_row_is_off_whatever_the_account_says(
+async def test_a_case_the_migration_has_not_reached_yet_stays_as_it_was(
     api_db: Database, seed: Seed, admin: psycopg.Connection, world: dict[str, uuid.UUID]
 ) -> None:
+    """The code can go live a moment before migration 0092: a case then with no row must not be switched off."""
     seed.flag("focus_filter", "person", world["expert"])
     admin.execute("delete from app.focus_case_choices where case_id = %s", (world["case"],))
     set_default(admin, world["expert"], True)
     async with api_db.request(scope_for(world["expert"])) as conn:
         state = await focus.case_focus(conn, world["case"])
-    assert (state.case_choice, state.account_default, state.on) == (None, True, False)
+    assert (state.case_choice, state.account_default, state.on) == (None, True, True)
 
 
 def test_the_migration_keeps_every_existing_case_as_it_was(admin: psycopg.Connection, seed: Seed) -> None:
