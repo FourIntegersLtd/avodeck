@@ -670,3 +670,25 @@ def test_ordinary_rows_stay_clean(
     row: tuple[str, ...], figure: str, name: str, unit: str, also: dict[str, str]
 ) -> None:
     assert Page([row]).check([figure], name=name, unit=unit, also=also) == result_rows.Checked()
+
+
+def test_a_ratio_after_a_result_with_no_unit_is_the_next_name() -> None:
+    page = Page([("INR", "1.2", "Chol/HDL", "4.8", "High")])
+    fields = fields_of()
+    assert page.check(["4.8"], name="INR") == result_rows.Checked(result_rows.OTHER_ROW, frozenset({fields.test}))
+    got = page.check(["1.2"], name="INR", also={"flag": "High"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({str(fields.flag)}))
+
+
+@pytest.mark.parametrize(
+    ("text", "given"), [("CA 125", "CA"), ("Factor 8", "Factor"), ("Neutrophils %", "Neutrophils"), ("% Neutrophils", "Neutrophils")]
+)  # fmt: skip
+def test_a_number_or_a_percent_sign_beside_a_name_is_part_of_it(text: str, given: str) -> None:
+    page = Page([(text, "30")])
+    assert page.check(["30"], name=given).doubt == result_rows.OTHER_ROW
+    assert page.check(["30"], name=text) == result_rows.Checked()
+
+
+def test_a_short_flag_in_front_of_a_figure_with_no_unit_is_left_out() -> None:
+    got = Page([("Volume", "L 3")]).check(["3"], name="Volume", also={"flag": "L"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
