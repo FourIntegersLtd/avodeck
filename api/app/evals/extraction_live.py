@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import contextlib
 import datetime as dt
 import io
 import json
@@ -378,14 +379,40 @@ def _spread(values: Sequence[float]) -> dict[str, float]:
     return {f"p{q}": round(ordered[max(0, math.ceil(q / 100 * len(ordered)) - 1)], 2) for q in (50, 95)}
 
 
-def standing(calls: Sequence[Call], run_pages: Sequence[int]) -> dict[int, Mapping[str, Any]]:
-    """Each page's answer that stands. A page asked again has its later answer stored over the earlier one,
-    so the later one alone is scored: the earlier one is not what the run kept."""
+def likeness(
+    answer: Mapping[str, Any],
+    words: Mapping[str, str],
+    struck: set[str],
+    stored: collections.Counter[tuple[str, str]],
+) -> tuple[int, int]:
+    """How like what was stored for its page an answer is: the facts it would have kept that were stored with the
+    same kind and value, then with the same kind (a name put back after the read changes a value)."""
+    kept = extract.sort_facts(answer, words, struck).kept
+    whole = collections.Counter((str(f.get("kind")), str(f.get("value"))) for f in kept)
+    kinds = collections.Counter(str(f.get("kind")) for f in kept)
+    stored_kinds: collections.Counter[str] = collections.Counter()
+    for (kind, _), count in stored.items():
+        stored_kinds[kind] += count
+    return sum((whole & stored).values()), sum((kinds & stored_kinds).values())
+
+
+def standing(
+    calls: Sequence[Call], run_pages: Sequence[int], like: Callable[[int, Mapping[str, Any]], Any]
+) -> dict[int, Mapping[str, Any]]:
+    """Each page's answer that the run kept. A page asked again keeps its first answer unless the later one is
+    better, so the one that stands is the one most like what was stored for the page (`like`), and the earlier
+    one when they are as like as each other. An answer for a page its call did not ask about is never looked up
+    by the job, so it is not scored."""
     found: dict[int, Mapping[str, Any]] = {}
+    best: dict[int, Any] = {}
     for call in calls:
         for number, answer in extract.pages_of(call.answer).items():
-            if 1 <= number <= len(run_pages):
-                found[run_pages[number - 1]] = answer
+            if number not in call.pages or not 1 <= number <= len(run_pages):
+                continue
+            page = run_pages[number - 1]
+            score = like(page, answer)
+            if page not in found or score > best[page]:
+                found[page], best[page] = answer, score
     return found
 
 
@@ -400,7 +427,16 @@ def _report(client: CappedClient, lines: _Lines, read: _Read, run_pages: Sequenc
     availability = collections.Counter(kept=0, dropped=0)
     references = collections.Counter(kept=0, dropped=0)
     referred: dict[int, int] = {}
-    for page, answer in standing(client.calls, run_pages).items():
+    kept_for: collections.defaultdict[int, collections.Counter[tuple[str, str]]] = collections.defaultdict(
+        collections.Counter
+    )
+    for fact in read.facts:
+        kept_for[fact["page"]][(str(fact["kind"]), str(fact["value"]))] += 1
+
+    def like(page: int, answer: Mapping[str, Any]) -> tuple[int, int]:
+        return likeness(answer, dict(read.words.get(page, [])), read.struck.get(page, set()), kept_for[page])
+
+    for page, answer in standing(client.calls, run_pages, like).items():
         ordered, struck = read.words.get(page, []), read.struck.get(page, set())
         words = dict(ordered)
         answers.append(answer)
@@ -540,9 +576,13 @@ def _bundle_source() -> Source:
 
 
 def _check_out(out: Path) -> None:
-    """A result that cannot be written is found out before the run is paid for, not after."""
-    if out.is_dir() or not out.parent.is_dir() or not os.access(out.parent, os.W_OK):
-        raise ValueError(f"--out {out} cannot be written: its folder is missing or read-only, or it is a folder")
+    """A result that cannot be written is found out before the run is paid for, not after; and a path that
+    already holds something is refused, so no run, and no failure before a run, costs an earlier paid result."""
+    if out.exists() or not out.parent.is_dir() or not os.access(out.parent, os.W_OK):
+        raise ValueError(
+            f"--out {out} cannot be used: it is already there (an earlier result is never written over),"
+            " or its folder is missing or read-only"
+        )
 
 
 def keep(out: Path, run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -551,7 +591,8 @@ def keep(out: Path, run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     try:
         result = run()
     except BaseException as problem:
-        out.write_text(json.dumps({"partial": True, "failed": type(problem).__name__}))
+        with contextlib.suppress(OSError):  # a marker that cannot be written must not hide what went wrong
+            out.write_text(json.dumps({"partial": True, "failed": type(problem).__name__}))
         raise
     out.write_text(json.dumps(result, indent=1, sort_keys=True, default=str))
     return result
@@ -628,5 +669,5 @@ def compare_command(before: Path, after: Path) -> int:
     for name, old, new, verdict in table:
         shown = ["-" if v is None else f"{v:.4f}" for v in (old, new)]
         print(f"{name:40} {shown[0]:>8} {shown[1]:>8} {verdict}")
-    print("PASS" if passed else "FAIL (a metric is lower, a run is partial, or the pages differ)")
+    print("PASS" if passed else "FAIL (a metric is lower, a run is partial or one call only, or the pages differ)")
     return 0 if passed else 1
