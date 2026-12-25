@@ -3,6 +3,8 @@ Made-up pages."""
 
 from __future__ import annotations
 
+from datetime import date
+
 import psycopg
 import pytest
 
@@ -40,7 +42,7 @@ async def test_a_checked_fact_is_not_dated_with_a_birth_date(
     built = await add_page(aconn, crypto, case, doc, 1, [Spec("zz_session", (line,))])
     async with api_db.request(scope_for(expert)) as conn:
         if recorded:
-            born = timeline_date.dt.date(1969, 3, 14)
+            born = date(1969, 3, 14)
             await save_identity(conn, crypto, case, name="Zz Person", other_names=[], date_of_birth=born)
         got = await timeline_date.resolve_for_verify(
             conn, crypto, default_library(), case, built.page_id, "consultation", {}, built.word_ids
