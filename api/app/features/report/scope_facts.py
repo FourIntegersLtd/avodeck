@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from psycopg import AsyncConnection
 
 from app.core.contracts import focus
-from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
+from app.core.contracts.record_entries import checked_date_entries, entries_for_case, entries_unread_pages
 from app.core.packs import MergedPack
 from app.features.report.words import counted, long_date, page_ranges, word
 
@@ -26,6 +26,7 @@ class EntryOpened:
     kind: str  # a pack key
     year: int | None
     opened: bool
+    to_check: bool = False  # its date is still to check: the report puts it under no year
 
 
 @dataclass(frozen=True)
@@ -70,13 +71,16 @@ async def scope_facts(
     core = [c for c in await focus.core_entries(conn, case_id, version.version) if c.entry_id in page]
     unsorted = [i for i in await unsorted_entries(conn, case_id, version.version) if i in page]
     checks = await focus.spot_check_history(conn, case_id)
+    doubtful = [e.id for e in entries if e.event_date is not None and e.date_basis == "please_check"]
+    to_check = set(doubtful) - await checked_date_entries(conn, case_id, doubtful)  # the reader's own rule
     here = {e.id for e in every}  # with those on pages set aside: they are still in the records
     return ScopeFacts(
         period=settings.period if settings else None,
         core=tuple(c.reason for c in core),
         core_read=sum(1 for c in core if page[c.entry_id] in read),
         entries=tuple(
-            EntryOpened(e.kind, e.event_date.year if e.event_date else None, e.page_id in opened) for e in entries
+            EntryOpened(e.kind, e.event_date.year if e.event_date else None, e.page_id in opened, e.id in to_check)
+            for e in entries
         ),
         routes=settings.routes if settings else (),
         runs=tuple(await focus.route_runs(conn, case_id, version.version)),
@@ -221,9 +225,11 @@ def _entries(facts: ScopeFacts, pack: MergedPack) -> list[str]:
     found = {e.kind for e in facts.entries}
     known = [str(k["key"]) for k in pack.entry_kinds() if k["key"] in found]
     kinds = [*known, *sorted(found - set(known))]
-    years = sorted({e.year for e in facts.entries if e.year is not None})
+    years = sorted({e.year for e in facts.entries if e.year is not None and not e.to_check})
     by_type = [(_plain(k), [e.opened for e in facts.entries if e.kind == k]) for k in kinds]
-    by_year = [(str(y), [e.opened for e in facts.entries if e.year == y]) for y in years]
+    by_year = [(str(y), [e.opened for e in facts.entries if e.year == y and not e.to_check]) for y in years]
+    if unsure := [e.opened for e in facts.entries if e.to_check]:  # no year is stated for a date still to check
+        by_year.append((word(language, "scope_date_to_check"), unsure))
     undated = [e.opened for e in facts.entries if e.year is None]
     if undated:
         by_year.append((word(language, "scope_no_date"), undated))

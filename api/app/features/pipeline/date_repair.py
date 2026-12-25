@@ -153,11 +153,13 @@ def resolve_fact_event_date(
     *,
     allow_century: bool = False,
     anchor: dt.date | None = None,
+    dates_of_birth: Collection[dt.date] = (),
 ) -> tuple[dt.date | None, str | None]:
     """The contract's form (slice B, when a fact is checked): only the words the fact cites are looked at."""
     got = _resolve(
-        kind, fields, word_ids, ordered, struck, None, pack, allow_century=allow_century, anchor=anchor, births=()
-    )
+        kind, fields, word_ids, ordered, struck, None, pack, allow_century=allow_century, anchor=anchor,
+        births=dates_of_birth,
+    )  # fmt: skip
     return got.when, got.basis
 
 
@@ -176,6 +178,9 @@ def _resolve(
 ) -> Dated:
     ids = set(word_ids)
     live = [(w, t) for w, t in ordered if w not in struck]
+    # A date printed after a birth label dates nothing, whether or not a date of birth is recorded.
+    labelled, _ = dates.labelled_births(live, pack, anchor)
+    live = [(w, t) for w, t in live if w not in labelled]
     cited = [(w, t) for w, t in live if w in ids]
     if not cited:
         return Dated()
@@ -239,8 +244,11 @@ def line_above_of(
         return None, None, []
     here = lines[live[first][0]]
     anchor = anchor or dt.date.today()
+    labelled, _ = dates.labelled_births(live, pack, anchor)
     nearest: tuple[int, dates.Printed] | None = None
     for printed in dates.find(live, pack):
+        if set(printed.word_ids) & labelled:
+            continue
         last = position[printed.word_ids[-1]]
         if last >= first or lines.get(printed.word_ids[-1]) not in (here, here - 1):
             continue
@@ -474,8 +482,8 @@ def repaired(
     if stored is not None and not marked and got.when == stored and has_words:
         return None  # the date it has holds
     _, checked_basis = dates.checked(got.when, got.basis, dates_of_birth, anchor)
-    if checked and stored is None and checked_basis == dates.PLEASE_CHECK:
-        return None  # the expert has checked the fact: nothing unsure is put on it now
+    if checked and stored is None and checked_basis != dates.PRINTED:
+        return None  # the expert has checked the fact and no screen marks it: only a date printed in full is added
     return replace(got, basis=checked_basis)
 
 

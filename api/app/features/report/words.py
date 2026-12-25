@@ -133,6 +133,7 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "scope_by_year": "Entries by year: {groups}.",
         "scope_opened_group": "{name}: {opened} opened, {unopened} not opened",
         "scope_no_date": "no date",
+        "scope_date_to_check": "date to check",
         "scope_search_words": "Search for the words above",
         "scope_search_codes": "Search for codes in the records",
         "scope_search_meaning": "Search for pages close in meaning to the issues above",

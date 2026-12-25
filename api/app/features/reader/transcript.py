@@ -27,7 +27,13 @@ from psycopg import AsyncConnection
 from app.core.contracts.document_words import apply_corrections, current_corrections, word_purpose
 from app.core.contracts.facts import citable_facts
 from app.core.contracts.reading import PageReads
-from app.core.contracts.record_entries import RecordEntry, entries_for_case, entries_ready, entries_unread_pages
+from app.core.contracts.record_entries import (
+    RecordEntry,
+    checked_date_entries,
+    entries_for_case,
+    entries_ready,
+    entries_unread_pages,
+)
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.core.crypto import CaseCrypto
 from app.core.packs import MergedPack, PackLibrary
@@ -330,7 +336,7 @@ async def _survey(
     pages = {p: v for p, v in pages.items() if v[0] not in without}
     everything = await entries_for_case(conn, case_id)
     unsure = [e.id for e in everything if e.date_basis == "please_check"]
-    settled = await repo.checked_date_entries(conn, case_id, unsure)  # their note has gone
+    settled = await checked_date_entries(conn, case_id, unsure)  # their note has gone
     everything = [replace(e, date_basis=None) if e.id in settled else e for e in everything]
     included = pack.transcript_entry_kinds()
     known = {k["key"] for k in pack.entry_kinds()}

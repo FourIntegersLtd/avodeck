@@ -9,6 +9,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.case_identity import identity_for
 from app.core.contracts.document_words import apply_corrections, current_corrections, word_purpose
 from app.core.contracts.fact_dates import case_anchor, resolve_fact_event_date
 from app.core.crypto import CaseCrypto
@@ -53,4 +54,5 @@ async def resolve_for_verify(
         pack,
         allow_century=True,
         anchor=await case_anchor(conn, case_id),
+        dates_of_birth=(await identity_for(conn, crypto, case_id)).dates_of_birth,
     )
