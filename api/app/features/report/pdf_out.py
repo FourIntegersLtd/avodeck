@@ -14,6 +14,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
+from app.core.pdf import PDFIUM_LOCK
 from app.features.report.assemble import Assembly, Para
 
 DPI = 300  # natural size of a picture; never printed larger, never wider than the text or over 60% of the page body
@@ -67,14 +68,16 @@ def page_count(pdf: bytes) -> int:
 
 
 def page_png(pdf: bytes, page_no: int, *, scale: float = 1.5) -> bytes | None:
-    """One page as a PNG, numbered from 1; None if there is no such page."""
-    document = pypdfium2.PdfDocument(pdf)
-    try:
-        if page_no < 1 or page_no > len(document):
-            return None
-        image = document[page_no - 1].render(scale=scale).to_pil()
-        out = io.BytesIO()
-        image.save(out, format="PNG")
-        return out.getvalue()
-    finally:
-        document.close()
+    """One page as a PNG, numbered from 1; None if there is no such page. The API runs this on a worker thread,
+    so it takes the lock every use of PDFium there takes."""
+    with PDFIUM_LOCK:
+        document = pypdfium2.PdfDocument(pdf)
+        try:
+            if page_no < 1 or page_no > len(document):
+                return None
+            image = document[page_no - 1].render(scale=scale).to_pil()
+            out = io.BytesIO()
+            image.save(out, format="PNG")
+            return out.getvalue()
+        finally:
+            document.close()
