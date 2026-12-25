@@ -12285,7 +12285,6 @@
         "additionalProperties": false,
         "properties": {
           "term": {
-            "maxLength": 60,
             "minLength": 1,
             "title": "Term",
             "type": "string"
