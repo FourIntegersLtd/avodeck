@@ -18,7 +18,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -187,9 +187,26 @@ def template_mapping(keys: Sequence[str], template: profile.ReportTemplate | Non
     return out
 
 
-async def methodology(conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None) -> Methodology:
+async def ai_tasks_used(conn: AsyncConnection, case_id: uuid.UUID) -> list[ai_calls.AiCallSummary]:
+    """`ai_calls.ai_call_summary` for a request, access checked once (`app.report_ai_call_summary`, 0620). The API's
+    row-level security on `ai_calls` checks it for every row, which on a long case takes longer than a request may."""
+    cur = await conn.execute(
+        "select task_id, model_id, region, prompt_version, calls, first_at, last_at"
+        " from app.report_ai_call_summary(%s) with ordinality order by ordinality",
+        (case_id,),
+    )
+    return [ai_calls.AiCallSummary(*row) for row in await cur.fetchall()]
+
+
+async def methodology(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    reads: PageReadLog | None,
+    tasks: Callable[[AsyncConnection, uuid.UUID], Awaitable[list[ai_calls.AiCallSummary]]] = ai_calls.ai_call_summary,
+) -> Methodology:
     """Pages the named expert has read out of the case's pages (those set aside are counted apart, PV-15), what
-    was incomplete about the records, and each AI task's metadata (no content)."""
+    was incomplete about the records, and each AI task's metadata (no content). A request passes `ai_tasks_used`; the
+    build's own job reads the table."""
     states = await page_states(conn, case_id)
     pages = {pid for pid, s in states.items() if not s.set_aside}
     read: set[uuid.UUID] = set()
@@ -203,7 +220,7 @@ async def methodology(conn: AsyncConnection, case_id: uuid.UUID, reads: PageRead
     return Methodology(
         len(read),
         len(pages),
-        await ai_calls.ai_call_summary(conn, case_id),
+        await tasks(conn, case_id),
         pages_set_aside=len(states) - len(pages),
         pages_suggested_copies=sum(1 for s in states.values() if s.suggested_copy),
         pages_scanned=len(scanned),
