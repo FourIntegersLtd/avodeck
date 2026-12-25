@@ -946,6 +946,46 @@ def test_a_row_of_many_ranges_takes_a_few_looks_at_each_word(monkeypatch: pytest
     assert looked < 400 * len(page.words)
 
 
+@pytest.mark.parametrize("front", ["", "3.5-5.3|"])
+@pytest.mark.parametrize(
+    ("rest", "flag"),
+    [
+        ("High sensitivity CRP|5|mg/L|High", "High"),
+        ("Low density lipoprotein|1.2|mmol/L|Low", "Low"),
+        ("High sensitivity CRP|pending", "High"),
+    ],
+)
+def test_a_flag_word_that_runs_on_into_the_next_name_is_never_kept(front: str, rest: str, flag: str) -> None:
+    for page in both_ways(f"{front}Potassium|4.1|mmol/L|{rest}"):
+        got = page.check(["4.1"], name="Potassium", unit="mmol/L", also={"flag": flag}, flags=["High", "Low"])
+        assert got.doubt == result_rows.OTHER_ROW and "flag" in got.leave_out
+
+
+@pytest.mark.parametrize("value", ["haemolysed", "pending", "Not detected"])
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also", "left_out"),
+    [
+        ("3.5-5.3|K|4.1|mmol/L|133-146|Na", "4.1", "K", "mmol/L", {"reference_range": "133-146"}, "reference_range"),
+        ("H|Hb|180|g/L|L|Ferritin", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
+        ("g/L|Hb|180|ug/L|Ferritin", "180", "Hb", "ug/L", {}, "unit"),
+    ],
+)
+def test_the_next_results_columns_are_not_this_ones_when_its_value_is_words(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str], left_out: str, value: str
+) -> None:
+    for page in both_ways(f"{row}|{value}"):
+        got = page.check([figure], name=name, unit=unit, also=also)
+        assert got.doubt == result_rows.OTHER_ROW and left_out in got.leave_out, row
+
+
+@pytest.mark.parametrize("comment", ["", "|Final", "|Above high reference limit"])
+@pytest.mark.parametrize("front", ["", "Biochemistry|"])
+def test_a_comment_after_a_result_raises_no_doubt(front: str, comment: str) -> None:
+    also = {"reference_range": "3.5-5.3", "flag": "High"}
+    page = Page([tuple(f"{front}Potassium|5.9|mmol/L|3.5-5.3|High{comment}".split("|"))])
+    assert page.check(["5.9"], name="Potassium", unit="mmol/L", also=also) == result_rows.Checked()
+
+
 CELLS = {
     "CRP": {"name": "CRP", "figure": "45", "unit": "mg/L", "range": "", "flag": "High"},
     "eGFR": {"name": "eGFR", "figure": "50", "unit": "mL/min", "range": "", "flag": "Low"},
@@ -953,21 +993,24 @@ CELLS = {
 
 
 @pytest.mark.parametrize(
-    ("line", "ranges"),
+    ("line", "ranges", "value"),
     [
-        (False, ("<5", ">60")),
-        (True, ("<5", ">60")),
-        (False, ("< 5", "> 60")),
-        (True, ("0 - 5", "60 - 90")),
-        (False, ("0 to 5", "60 to 90")),
+        (False, ("<5", ">60"), "50"),
+        (True, ("<5", ">60"), "50"),
+        (False, ("< 5", "> 60"), "50"),
+        (True, ("0 - 5", "60 - 90"), "50"),
+        (False, ("0 to 5", "60 to 90"), "50"),
+        (False, ("<5", ">60"), "pending"),
+        (True, ("0-5", "60-90"), "Not detected"),
     ],
 )
 def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_unmarked(
-    line: bool, ranges: tuple[str, str]
+    line: bool, ranges: tuple[str, str], value: str
 ) -> None:
     """Every order with the name before the figure, with each result whole or without one cell."""
     r = fields_of()
     one, two = ({**cells, "range": says} for cells, says in zip(CELLS.values(), ranges, strict=True))
+    two["figure"] = value  # a figure, or words
     keys = {"unit": str(r.unit), "range": str(r.reference_range), "flag": str(r.flag)}
     kept = []
     for order in itertools.permutations(one):
@@ -982,7 +1025,7 @@ def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_un
                     if what == "unit" and its is one and cells[0] == one["name"]:
                         continue
                     got = page.check(
-                        [its["figure"]], name=its["name"], also={keys[what]: other[what]},
+                        its["figure"].split(), name=its["name"], also={keys[what]: other[what]},
                         units=[one["unit"], two["unit"]], flags=[one["flag"], two["flag"]],
                     )  # fmt: skip
                     if got.doubt is None:
