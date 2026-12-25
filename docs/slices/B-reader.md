@@ -67,7 +67,7 @@ The expert's text is authoritative. Machine words for that page are kept but no 
 - [x] Marking a page read twice keeps the first read time (`at`) and adds the second dwell to the log. Reads are never removed.
 - [x] `verify` with `correct` sets `facts.status = verified` and appends to `fact_verifications`.
 - [x] `verify` with `edit` stores old and new values. The new value must still appear in the cited words, or the expert must re-select words; otherwise 422.
-- [x] `verify` with `not_right` sets `rejected` and asks for an optional reason.
+- [x] `verify` with `not_right` sets `rejected` and asks for an optional reason. A fact the system withdrew (`withdrawn_reason`) is rejected by nobody: `GET …/facts` leaves it out of the facts, both counts, the highlights and the related facts (WRONG-013).
 - [x] `verify` on a fact whose page has not been read returns 423.
 - [x] `citable_facts()` excludes suggested, rejected and unread-page facts. A core test calls it from a stub report build.
 - [x] Suggestions return their `bbox` and `word_ids`. The screen highlights exactly those words (Playwright screenshot check on page 118).

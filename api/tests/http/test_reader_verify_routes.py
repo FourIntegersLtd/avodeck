@@ -597,6 +597,28 @@ async def test_the_facts_reply_counts_the_checked_ones_for_the_screen(world: dic
     assert after["done"] == 2 and after["total"] == first["total"]
 
 
+@pytest.mark.parametrize("reason", ["duplicate", "reread", "replaced", "split"])
+async def test_a_suggestion_the_system_withdrew_is_not_on_the_page_at_all(
+    admin: psycopg.Connection, world: dict[str, Any], reason: str
+) -> None:
+    """WRONG-013: it showed as "Not right" although nobody had said so. The expert's own Not right still shows."""
+    client = world["client"]
+    await read(client, world)
+    url = f"{base(world)}/pages/118/facts"
+    first = (await client.get(url)).json()
+    withdrawn, refused = first["facts"][0], first["facts"][1]
+    admin.execute(
+        "update app.facts set status = 'rejected', withdrawn_reason = %s where id = %s", (reason, withdrawn["id"])
+    )
+    assert (await act(client, world, refused, action="not_right")).status_code == 200
+    after = (await client.get(url)).json()
+    shown = {f["id"]: f["status"] for f in after["facts"]}
+    assert withdrawn["id"] not in shown and shown[refused["id"]] == "rejected"
+    assert (after["done"], after["total"]) == (1, first["total"] - 1)
+    assert withdrawn["id"] not in [h["id"] for h in after["highlights"]]
+    assert withdrawn["id"] not in [r["fact_id"] for f in after["facts"] for r in f["related"]]
+
+
 async def test_highlights_leave_out_facts_marked_not_right_and_stay_behind_the_blind_read(
     world: dict[str, Any],
 ) -> None:
