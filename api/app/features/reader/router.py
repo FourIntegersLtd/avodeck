@@ -227,7 +227,8 @@ async def page_image(
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
     else:  # The page is opened: noted whether focused review is on or off, because it may be switched on later and the
         # report then says which pages were opened. A thumbnail is not the page seen.
-        try:  # a note that could not be written must not cost the expert the picture; they only open the page again
+        try:  # A note that could not be written must not cost the expert the picture. It is then missing until the
+            # browser asks for the page again, which it does not do while the page is among the few it keeps.
             async with request.app.state.database.request(scope) as fresh:
                 await repo.record_served(fresh, page_id, scope.person_id)
         except Exception as error:  # noqa: BLE001
