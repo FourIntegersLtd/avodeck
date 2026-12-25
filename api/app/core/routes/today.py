@@ -2,11 +2,11 @@
 
 Cases come through row-level security, so only cases the person can see appear; closed ones are
 counted, deleted ones never show. A case whose report is late comes first.
-The providers run in one savepoint (each only reads): one that fails is skipped
-(its exception type is logged, never its message), the rest carry on in a new one, and Today still
-loads. Items for cases not shown are dropped. `organisation_id` narrows everything to one organisation; `q` narrows the cards (and so their
-items and `open_count`) to labels containing it, ignoring case. The counts are the server's: the browser
-only renders them.
+The providers run in one savepoint (each only reads): one that fails is skipped (its exception type is logged,
+never its message), the rest carry on in a new one, and Today still loads. Items for cases not shown are
+dropped. `organisation_id` narrows everything to one organisation; `q` narrows the cards (and so their items
+and `open_count`) to labels containing it, ignoring case. The counts are the server's: the browser only
+renders them.
 """
 
 from __future__ import annotations
