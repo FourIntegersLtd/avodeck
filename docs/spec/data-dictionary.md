@@ -741,13 +741,13 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | entry_id | The record entry the AI was asked about: one that no other search had found |
 | focus_version_id | Which confirmed list of issues it was asked with |
-| status | read (it was answered) or not_read (there was no usable answer, so the entry counts as not covered) |
+| status | asking (a job is asking about it now, or died while it did), read (it was answered) or not_read (there was no usable answer). Only a read entry counts as covered |
 | grade | clear (it bears on an issue), may (it could) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
 | reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
 | word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
 | model_id / prompt_version | The model that answered, and its instructions' version |
-| times_asked | How many sorts of the version asked the AI about the entry and got an answer, also one that could not be used. After two without a usable answer it is not asked again for that version |
-| batch_id / job_id | Which call and which job the answer came from |
+| times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again when the AI is known to have given none (it was away, busy or refused). After two without a usable answer it is not asked again for that version |
+| batch_id / job_id | Which batch and which job the answer came from, or is asking now |
 
 ### focus_route_runs
 | Field | In plain words |
