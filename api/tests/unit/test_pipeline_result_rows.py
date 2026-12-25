@@ -662,6 +662,7 @@ def test_a_name_printed_after_the_figure_is_not_its_name() -> None:
         (("Sodium", "140", "mmol/L", "133 to 146", "H"), "140", "Sodium", "mmol/L",
          {"reference_range": "133 to 146", "flag": "H"}),
         (("CRP", "45", "mg/L", "<5"), "45", "CRP", "mg/L", {"reference_range": "<5"}),
+        (("eGFR", ">90", "mL/min", ">90"), ">90", "eGFR", "", {}),  # a unit, not picked out, and the range
         (("CRP", "<5", "mg/L"), "<5", "CRP", "mg/L", {}),
         (("Sodium", "140", "mmol/L", "133 - 146", "09:30"), "140", "Sodium", "mmol/L", {}),
     ],
@@ -681,8 +682,14 @@ def test_a_ratio_after_a_result_with_no_unit_is_the_next_name() -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "given"), [("CA 125", "CA"), ("Factor 8", "Factor"), ("Neutrophils %", "Neutrophils"), ("% Neutrophils", "Neutrophils")]
-)  # fmt: skip
+    ("text", "given"),
+    [
+        ("CA 125", "CA"),
+        ("Factor 8", "Factor"),
+        ("Neutrophils %", "Neutrophils"),
+        ("% Neutrophils", "Neutrophils"),
+    ],
+)
 def test_a_number_or_a_percent_sign_beside_a_name_is_part_of_it(text: str, given: str) -> None:
     page = Page([(text, "30")])
     assert page.check(["30"], name=given).doubt == result_rows.OTHER_ROW
