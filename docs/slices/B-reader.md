@@ -160,6 +160,7 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 
 - Undo a check: `POST /cases/{id}/facts/{fact_id}/undo` (named expert, action `undo_check`). Refused once an opinion, report section, written answer, report change, citation, point or Points against flag rests on the fact (migrations 0237, 0238). The log takes the action `undo` (migration 0237).
 - Undo "Not right" (QA 25 Dec, BLOCKS-001): the same route gives a rejected fact back the status the check log says it had (suggested, verified or edited; migration 0240). `correct` on a rejected fact is refused, so an undo never checks a fact. `FactOut.can_undo_not_right` says whether the Undo button is shown.
+- An undo of "Not right" that gives a fact back as verified or edited also asks "Please check" when the cited words do not show its value (rule 2): the undo checks nothing itself, and a fact asking for a check cannot be cited.
 - Facts the old Undo left checked are put back by migration 0241 (log rows with reason `repair_0241`, audit `fact.check_repaired`); a decision the expert made since stays.
 - One lock order: every fact action holds the fact's page first (page, then facts, then the audit trail), as a re-read and a page set aside do.
 - Checking a fact (verify or check a set) queues slice D's `suggest_links` job when the case has a confirmed question and none is already waiting.
