@@ -5,6 +5,7 @@ Values are made up."""
 from __future__ import annotations
 
 import ast
+import asyncio
 import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
@@ -153,3 +154,18 @@ async def test_a_handwritten_figure_of_a_sealed_value_is_still_marked_unsure(
         [after] = await reader_repo.page_facts(conn, case, page, cell_crypto())
     assert before["unsure_word_ids"] == after["unsure_word_ids"] == ["w2"]
     assert after["value"] == "zz 42"
+
+
+async def test_the_backfill_leaves_a_fact_someone_holds_and_does_not_wait_for_it(
+    admin: psycopg.Connection, admin_dsn: str, worker_db: Database, seed: Any
+) -> None:
+    _, case, page = a_page(admin, seed)
+    held, free = (insert_fact(admin, case, page, "zz_visit", {}, f"Zz {n}", status="suggested") for n in (1, 2))
+    with psycopg.connect(admin_dsn) as holder:
+        holder.execute("select 1 from app.facts where id = %s for update", (held,))
+        try:
+            assert await asyncio.wait_for(seal(worker_db, case), timeout=10) == 1
+        finally:
+            holder.rollback()
+    assert (columns(admin, free)["value"], columns(admin, held)["value"]) == (None, "Zz 1")
+    assert await seal(worker_db, case) == 1  # taken up the next time

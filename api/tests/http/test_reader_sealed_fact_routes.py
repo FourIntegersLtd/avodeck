@@ -5,6 +5,7 @@ never holds a sealed fact's value in plain text. Values are the launch stub fact
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import psycopg
@@ -58,3 +59,28 @@ async def test_a_sealed_value_reads_and_checks_like_a_plain_one(
     assert last == fact["value"].upper()
     assert await open_sealed(admin_dsn, CRYPTO, case, sealed_id, None, rows[-1][2]) == fact["value"]
     assert admin.execute("select app.fact_verifications_chain_ok(%s)", (case,)).fetchone() == (True,)
+
+
+async def test_a_check_made_while_the_backfill_is_sealing_logs_no_plain_value(
+    admin: psycopg.Connection, worker_dsn: str, world: dict[str, Any]
+) -> None:
+    from app.features.pipeline.fact_seal import seal_batch
+
+    client = world["client"]
+    await read(client, world)
+    fact = (await facts(client, world))[0]
+    database = Database(worker_dsn, max_size=1)
+    await database.open()
+    try:
+        async with database.job(world["case"]) as conn:  # sealed, and not yet committed
+            await seal_batch(conn, CRYPTO, world["case"])
+            check = asyncio.create_task(act(client, world, fact, action="not_right"))
+            await asyncio.sleep(1)
+    finally:
+        await database.close()
+    response = await check
+    assert response.status_code == 200, response.text
+    logged = admin.execute(
+        "select old_value, new_value from app.fact_verifications where fact_id = %s", (fact["id"],)
+    ).fetchall()
+    assert logged == [(None, None)]
