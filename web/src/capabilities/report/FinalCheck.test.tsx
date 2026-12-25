@@ -521,3 +521,39 @@ describe("pages still to read when every page has to be read (FR-05)", () => {
     expect(card.textContent).not.toMatch(/to go/);
   });
 });
+
+describe("whether the check made a new draft (ROUGH-016)", () => {
+  /** Opens the check from Your report; the server answers with `after` once the job is done. */
+  const openAndFinish = async (after: Partial<ReturnType<typeof finalCheck>>) => {
+    serve("launch", { check: finalCheck() });
+    let ran = false;
+    server.use(
+      http.post("/v1/cases/:caseId/report/final-check", () => ((ran = true), json({ job_id: "j" }, 202))),
+      http.get("/v1/cases/:caseId/report/final-check/latest", () => json(ran ? finalCheck({ id: "f2222222-2222-4222-8222-222222222222", ...after }) : finalCheck())),
+    );
+    const { user } = renderAt(`/cases/${CASE_A}/report`);
+    await user.click(await screen.findByRole("link", { name: M["report.report.final_check"]! }));
+    expect(await screen.findByText("Checking your report. This usually takes a minute. We make a new draft first if one is needed.")).toBeInTheDocument();
+    await waitFor(() => expect(FakeEventSource.open()).toHaveLength(1));
+    act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "j", kind: "final_check", status: "running" })]));
+    act(() => FakeEventSource.open()[0]!.emitJobs([liveJob({ id: "j", kind: "final_check", status: "done" })]));
+    await waitFor(() => expect(screen.queryByText(/^Checking your report/)).toBeNull());
+  };
+
+  test("a new draft is named, with no reason that may not be true", async () => {
+    await openAndFinish({ new_draft_no: 4 });
+    expect(await screen.findByText("A new draft of this report was made: Draft 4. This check is of Draft 4. Earlier drafts are kept.")).toBeInTheDocument();
+  });
+
+  test("with nothing changed, no draft is mentioned", async () => {
+    await openAndFinish({ new_draft_no: null });
+    expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/new draft|earlier drafts|was made/i); // the sign panel names the version being signed
+  });
+
+  test("the first draft is not said to replace one", async () => {
+    serve("launch", { check: finalCheck({ new_draft_no: 1 }) });
+    renderAt(url);
+    expect(await screen.findByText("Draft 1 of this report was made. This check is of Draft 1.")).toBeInTheDocument();
+  });
+});
