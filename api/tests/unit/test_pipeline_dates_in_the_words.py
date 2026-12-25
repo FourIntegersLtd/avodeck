@@ -66,9 +66,14 @@ def test_a_date_copied_from_the_facts_own_line_or_entry_is_read(
     assert (got.when, got.basis) == (when, dates.PRINTED_CENTURY)
 
 
-def test_another_lines_date_is_refused_even_though_it_is_on_the_page(pack: MergedPack) -> None:
-    for cited, other in (("TSH 4.1", "12.5.86"), ("TSH 8.9", "26.10.87"), ("seen again", "12.5.86")):
-        assert date_of(pack, CARD, cited, other).basis == dates.PLEASE_CHECK
+def test_another_lines_date_is_kept_and_marked_to_check(pack: MergedPack) -> None:
+    for cited, other, when in (
+        ("TSH 4.1", "12.5.86", dt.date(1986, 5, 12)),
+        ("TSH 8.9", "26.10.87", None),  # printed below the fact: nothing to keep at first reading
+        ("seen again", "12.5.86", dt.date(1986, 5, 12)),
+    ):
+        got = date_of(pack, CARD, cited, other)
+        assert (got.when, got.basis) == (when, dates.PLEASE_CHECK)
 
 
 def test_a_date_below_the_fact_is_refused(pack: MergedPack) -> None:
@@ -88,9 +93,10 @@ def test_a_date_after_the_value_on_its_line_is_read(pack: MergedPack) -> None:
 
 
 @pytest.mark.parametrize("label", ["", "Date: ", "Tue "])
-def test_an_earlier_visits_date_is_refused_however_the_visit_line_opens(pack: MergedPack, label: str) -> None:
+def test_an_earlier_visits_date_is_kept_and_marked_however_the_visit_line_opens(pack: MergedPack, label: str) -> None:
     page = [f"{label}12/05/2020 seen", "TSH 1.1", f"{label}19/09/2020 seen", "TSH 4.1"]
-    assert date_of(pack, page, "TSH 4.1", "12/05/2020").basis == dates.PLEASE_CHECK
+    earlier = date_of(pack, page, "TSH 4.1", "12/05/2020")
+    assert (earlier.when, earlier.basis) == (dt.date(2020, 5, 12), dates.PLEASE_CHECK)
     assert date_of(pack, page, "TSH 4.1", "19/09/2020").when == dt.date(2020, 9, 19)
 
 

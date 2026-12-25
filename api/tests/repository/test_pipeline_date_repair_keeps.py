@@ -1,0 +1,189 @@
+"""The date repair job never puts a wrong date in place of a stored one, never drops one that is printed, and gives the
+same answer when run again (F12; review of the combined dates work, B1 and B2). Made-up pages."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import AsyncIterator
+from typing import Any
+
+import psycopg
+import pytest
+
+from app.core.db import Database
+from app.core.storage import CaseFileStorage
+from app.features.pipeline.paths import word_purpose
+from tests.repository.test_pipeline_support import harness, repair_twice
+from tests.support.db import scope_for
+from tests.support.facts_seed import insert_fact
+from tests.support.files import local_storage
+from tests.support.packs import LAUNCH
+from tests.support.seed import Seed
+
+pytestmark = pytest.mark.anyio
+
+DAY = dt.date(2021, 5, 12)
+HEADING = dt.date(1980, 5, 12)
+
+
+@pytest.fixture
+async def storage(auth_env: dict[str, str]) -> AsyncIterator[CaseFileStorage]:
+    store = await local_storage(auth_env)
+    try:
+        yield store
+    finally:
+        await store.aclose()
+
+
+class Case:
+    def __init__(self, admin: psycopg.Connection, seed: Seed) -> None:
+        self.admin = admin
+        self.expert = seed.person()
+        self.case_id = seed.case(seed.org(members={self.expert: "owner"}), self.expert, packs=LAUNCH.case_row())
+        self.document = seed.document(self.case_id)
+        self.page_id = seed.page(self.case_id, self.document, 1)
+
+    async def run(
+        self,
+        lines: list[str],
+        cited: str,
+        stored: dt.date | None,
+        basis: str | None,
+        *,
+        api_db: Database,
+        worker_dsn: str,
+        auth_env: dict[str, str],
+        storage: CaseFileStorage,
+        fields: dict[str, str] | None = None,
+        born: list[dt.date] | None = None,
+    ) -> tuple[Any, ...]:
+        """Stores a suggestion citing `cited` on a page of `lines`, repairs twice, and reads it back."""
+        words = [(text, line) for line, row in enumerate(lines) for text in row.split()]
+        want = cited.split()
+        at = next(i for i in range(len(words)) if [t for t, _ in words[i : i + len(want)]] == want)
+        fact = insert_fact(
+            self.admin, self.case_id, self.page_id, "consultation", fields=fields or {}, value=cited,
+            word_ids=[f"w{n}" for n in range(at + 1, at + len(want) + 1)], event_date=stored, date_basis=basis,
+            status="suggested",
+        )  # fmt: skip
+        async with harness(
+            admin=self.admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None,
+            storage=storage, expert=self.expert, case_id=self.case_id, dates_of_birth=born or [],
+        ) as h:  # fmt: skip
+            async with api_db.request(scope_for(self.expert)) as conn:
+                for n, (text, line) in enumerate(words, start=1):
+                    sealed = await h.crypto.encrypt(
+                        conn, self.case_id, text.encode(), purpose=word_purpose(self.page_id, f"w{n}")
+                    )
+                    top = 10 * line
+                    self.admin.execute(
+                        "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+                        " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
+                        (self.page_id, self.case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
+                    )
+            await repair_twice(h, self.admin, self.case_id)
+        got = self.admin.execute("select event_date, date_basis from app.facts where id = %s", (fact,)).fetchone()
+        assert got is not None
+        return tuple(got)
+
+
+@pytest.fixture
+def case(admin: psycopg.Connection, seed: Seed) -> Case:
+    return Case(admin, seed)
+
+
+@pytest.fixture
+def env(api_db: Database, worker_dsn: str, auth_env: dict[str, str], storage: CaseFileStorage) -> dict[str, Any]:
+    return {"api_db": api_db, "worker_dsn": worker_dsn, "auth_env": auth_env, "storage": storage}
+
+
+@pytest.mark.parametrize(
+    ("lines", "cited"),
+    [
+        (["BP 140/90 (previous 01/02/2020)", "Signed 12/05/2021"], "BP 140/90 (previous 01/02/2020)"),
+        (["Review due 14/06/2021 bloods", "Signed 12/05/2021"], "Review due 14/06/2021 bloods"),
+    ],
+)
+async def test_another_date_in_the_cited_words_never_replaces_the_stored_one(
+    case: Case, env: dict[str, Any], lines: list[str], cited: str
+) -> None:
+    """B1: with no pointer kept, the only date in the cited words is not the fact's by itself."""
+    assert await case.run(lines, cited, DAY, "printed", **env) == (DAY, "please_check")
+
+
+@pytest.mark.parametrize(
+    ("lines", "stored", "after"),
+    [
+        (["Reviewed: 01/02/2020", "TSH 4", "Collected 12/05/2021"], DAY, (DAY, "please_check")),
+        (["Reviewed: 01/02/2020", "TSH 4"], DAY, (None, "please_check")),  # printed nowhere: taken back, once
+        (["Reviewed: 01/02/2020", "TSH 4"], None, (None, "please_check")),  # a date the first reading refused
+    ],
+)
+async def test_a_refused_date_is_never_filled_from_the_line_above(
+    case: Case, env: dict[str, Any], lines: list[str], stored: dt.date | None, after: tuple[Any, ...]
+) -> None:
+    """B2: the second run used to take the line above for a fact the first run had marked."""
+    basis = "printed" if stored else "please_check"
+    assert await case.run(lines, "TSH 4", stored, basis, **env) == after
+
+
+@pytest.mark.parametrize("fields", [{}, {"date": "12/05/2021"}], ids=["no pointer", "pointer"])
+async def test_a_date_printed_only_below_the_fact_is_kept_and_marked(
+    case: Case, env: dict[str, Any], fields: dict[str, str]
+) -> None:
+    lines = ["Amoxicillin 500mg", "take with food", "Signed 12/05/2021"]
+    got = await case.run(lines, "Amoxicillin 500mg", DAY, "printed", fields=fields, **env)
+    assert got == (DAY, "please_check")
+
+
+async def test_a_kept_pointer_may_correct_the_stored_date(case: Case, env: dict[str, Any]) -> None:
+    lines = ["12/05/2021 Consultation", "Amoxicillin 500mg"]
+    got = await case.run(
+        lines, "Amoxicillin 500mg", dt.date(2019, 1, 1), "printed", fields={"date": "12/05/2021"}, **env
+    )
+    assert got == (DAY, "printed")
+
+
+async def test_the_other_century_of_the_same_printed_date_is_taken(case: Case, env: dict[str, Any]) -> None:
+    got = await case.run(
+        ["04/07/72 rash"], "rash", dt.date(1872, 7, 4), "printed_century", born=[dt.date(1969, 3, 14)], **env
+    )
+    assert got[0] == dt.date(1972, 7, 4)
+
+
+@pytest.mark.parametrize(
+    ("lines", "after"),
+    [
+        (["12/05/1980 Consultation", "Seen by Dr A", "Amoxicillin 500mg"], "line_above"),
+        (["12/05/80 Consultation", "Seen by Dr A", "Amoxicillin 500mg"], "line_above"),
+        (["12/05/1980 Consultation", "previous BP 01/02/1980", "Amoxicillin 500mg"], "please_check"),
+        (["Amoxicillin 500mg", "Signed 12/05/1980"], "please_check"),
+    ],
+)
+async def test_a_mark_comes_off_only_when_the_same_date_is_read_again(
+    case: Case, env: dict[str, Any], lines: list[str], after: str
+) -> None:
+    got = await case.run(lines, "Amoxicillin 500mg", HEADING, "please_check", born=[dt.date(1969, 3, 14)], **env)
+    assert got == (HEADING, after)
+
+
+async def test_a_borrowed_two_digit_date_still_says_it_was_on_the_line_above(case: Case, env: dict[str, Any]) -> None:
+    got = await case.run(
+        ["12/05/80", "Amoxicillin 500mg"],
+        "12/05/80 Amoxicillin 500mg",
+        HEADING,
+        "please_check",
+        born=[dt.date(1969, 3, 14)],
+        **env,
+    )
+    assert got == (HEADING, "line_above")
+
+
+@pytest.mark.parametrize("basis", ["printed", "please_check"])
+async def test_a_date_after_the_records_were_received_stays_marked_as_time_passes(
+    case: Case, env: dict[str, Any], basis: str
+) -> None:
+    """ "In the future" is judged against the day the records were received, not the day the job runs."""
+    case.admin.execute("update app.documents set received_on = %s where id = %s", (dt.date(2021, 1, 1), case.document))
+    got = await case.run(["12/05/2021 Consultation", "Amoxicillin 500mg"], "Amoxicillin 500mg", DAY, basis, **env)
+    assert got == (DAY, "please_check")

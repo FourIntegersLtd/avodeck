@@ -14,7 +14,7 @@ from app.core.db import Database
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
 from app.features.pipeline import date_repair, dates
-from tests.repository.test_pipeline_support import harness
+from tests.repository.test_pipeline_support import harness, repair_twice
 from tests.support.db import scope_for
 from tests.support.facts_seed import insert_fact
 from tests.support.files import local_storage
@@ -81,9 +81,7 @@ async def test_repair_job_sets_event_date_from_printed_words(
                     " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
                     (page_id, case_id, n, word_id, sealed, [0, 0, 1, 0, 1, 1, 0, 1]),
                 )
-        resp = await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")
-        assert resp.status_code == 202
-        await h.drain()
+        await repair_twice(h, admin, case_id)
         row = admin.execute("select event_date, date_basis from app.facts where id = %s", (fact_id,)).fetchone()
         assert row == (dt.date(2024, 4, 3), "printed")
 
@@ -146,9 +144,7 @@ async def test_repair_job_dates_an_undated_entry_and_leaves_a_dated_one_alone(
                     " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
                     (page_id, case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
                 )
-        resp = await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")
-        assert resp.status_code == 202
-        await h.drain()
+        await repair_twice(h, admin, case_id)
 
         def row(entry_id: uuid.UUID) -> tuple[Any, ...]:
             got = admin.execute("select event_date, date_basis from app.record_entries where id = %s", (entry_id,))
@@ -364,9 +360,7 @@ async def test_repair_job_reads_century_and_line_above_for_suggested_facts(
         ocr_store=None,
     ) as h:
         await _store_words(h, admin, api_db, expert, case_id, page_id, rows)
-        resp = await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")
-        assert resp.status_code == 202
-        await h.drain()
+        await repair_twice(h, admin, case_id)
         got = {
             fid: admin.execute("select event_date, date_basis from app.facts where id = %s", (fid,)).fetchone()
             for fid in (short, full, bad, mid)
@@ -415,8 +409,7 @@ async def test_repair_job_takes_back_a_suggestions_date_that_is_not_printed_wher
         expert=expert, case_id=case_id, ocr_store=None,
     ) as h:  # fmt: skip
         await _store_words(h, admin, api_db, expert, case_id, page_id, rows)
-        assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
-        assert set((await h.drain()).values()) == {"done"}
+        await repair_twice(h, admin, case_id)
 
     def row(fact_id: uuid.UUID) -> Any:
         return admin.execute(
@@ -468,10 +461,8 @@ async def test_repair_job_never_swaps_a_stored_date_for_the_one_on_the_line_abov
         expert=expert, case_id=case_id, ocr_store=None,
     ) as h:  # fmt: skip
         await _store_words(h, admin, api_db, expert, case_id, page_id, rows)
-        for _ in range(2):
-            assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
-            assert set((await h.drain()).values()) == {"done"}
-            got = admin.execute(
-                "select event_date, date_basis, cardinality(word_ids) from app.facts where id = %s", (stored,)
-            ).fetchone()
-            assert got == (day, basis, 2), "the date, how it was read and what the fact cites stay as they were"
+        await repair_twice(h, admin, case_id)
+        got = admin.execute(
+            "select event_date, date_basis, cardinality(word_ids) from app.facts where id = %s", (stored,)
+        ).fetchone()
+        assert got == (day, basis, 2), "the date, how it was read and what the fact cites stay as they were"

@@ -15,7 +15,7 @@ from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.pipeline.paths import word_purpose
-from tests.repository.test_pipeline_support import harness
+from tests.repository.test_pipeline_support import harness, repair_twice
 from tests.support.db import scope_for
 from tests.support.facts_seed import insert_fact
 from tests.support.files import local_storage
@@ -118,26 +118,24 @@ async def test_the_repair_pass_catches_dates_before_the_birth(
                 (row,),
             ).fetchone()
 
-        for _ in range(2):  # a second run changes nothing more
-            assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
-            assert set((await h.drain()).values()) == {"done"}
-            assert [dated("record_entries", e) for e in entries] == [
-                (None, "please_check"),  # no century fits a life that began in 1969
-                (old[1], "please_check"),  # printed in full: kept so it can be listed, and marked
-                (dt.date(1972, 7, 4), "printed_century"),  # the other century fits
-                (old[3], "printed"),
-                (None, "please_check"),  # two dates, neither chosen
-            ]
-            assert [dated("record_entries", e) for e in above] == [
-                (dt.date(1945, 11, 8), "please_check"),
-                (None, "please_check"),
-            ]
-            assert dated("facts", cleared) == (old[3], "printed")
-            assert dated("facts", typed) == (old[1], "expert_entered")
-            assert dated("facts", century) == (None, "please_check")
-            assert dated("facts", printed) == (old[1], "please_check")
-            assert dated("facts", fine) == (old[3], "printed")
-            assert dated("facts", checked) == (old[1], "printed"), "the expert's own check is never rewritten"
+        await repair_twice(h, admin, case_id)
+        assert [dated("record_entries", e) for e in entries] == [
+            (old[0], "please_check"),  # no century fits a life that began in 1969: kept, and marked
+            (old[1], "please_check"),  # printed in full: kept so it can be listed, and marked
+            (dt.date(1972, 7, 4), "printed_century"),  # the other century fits
+            (old[3], "printed"),
+            (old[4], "please_check"),  # two dates, neither chosen: the one it had stays, marked
+        ]
+        assert [dated("record_entries", e) for e in above] == [
+            (dt.date(1945, 11, 8), "please_check"),
+            (dt.date(1945, 12, 9), "please_check"),
+        ]
+        assert dated("facts", cleared) == (old[3], "printed")
+        assert dated("facts", typed) == (old[1], "expert_entered")
+        assert dated("facts", century) == (old[0], "please_check")
+        assert dated("facts", printed) == (old[1], "please_check")
+        assert dated("facts", fine) == (old[3], "printed")
+        assert dated("facts", checked) == (old[1], "printed"), "the expert's own check is never rewritten"
 
 
 # A date marked while the date of birth was written wrong, and possible now that it was put right. The re-read may take
@@ -207,27 +205,29 @@ async def test_a_date_that_became_possible_is_never_lost(
                         (page_id, case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
                     )
 
-        for _ in range(2):  # a second run changes nothing more
-            assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
-            assert set((await h.drain()).values()) == {"done"}
-            assert [
-                admin.execute(
-                    "select event_date, date_basis, available_at, availability_basis from app.facts where id = %s", (f,)
-                ).fetchone()
-                for f in facts
-            ] == [(WAS, "please_check", came, "own_record")] * 3
-            assert admin.execute(
-                "select id, event_date, date_basis from app.record_entries where page_id = %s order by first_n",
-                (listed,),
-            ).fetchall() == [
-                (entries[0], WAS, "please_check"),
-                (entries[1], WAS, "please_check"),
-                (entries[2], WAS, "please_check"),
-                (entries[3], WAS, "printed"),
-            ]
+        await repair_twice(h, admin, case_id)
+        assert [
+            admin.execute(
+                "select event_date, date_basis, available_at, availability_basis from app.facts where id = %s", (f,)
+            ).fetchone()
+            for f in facts
+        ] == [
+            (WAS, "line_above", None, None),  # read again under its heading, nothing dated between
+            (WAS, "please_check", came, "own_record"),  # another visit's line stands between
+            (WAS, "please_check", came, "own_record"),
+        ]
+        assert admin.execute(
+            "select id, event_date, date_basis from app.record_entries where page_id = %s order by first_n",
+            (listed,),
+        ).fetchall() == [
+            (entries[0], WAS, "please_check"),
+            (entries[1], WAS, "please_check"),
+            (entries[2], WAS, "please_check"),
+            (entries[3], WAS, "printed"),
+        ]
 
 
-async def test_a_century_taken_back_takes_what_was_worked_out_from_it(
+async def test_a_date_no_century_fits_is_kept_and_marked(
     admin: psycopg.Connection,
     api_db: Database,
     worker_dsn: str,
@@ -235,7 +235,7 @@ async def test_a_century_taken_back_takes_what_was_worked_out_from_it(
     seed: Seed,
     storage: CaseFileStorage,
 ) -> None:
-    """The date goes, and so does the day the entry reached the clinician when that came from the date."""
+    """The date is never dropped. The day it reached the clinician, worked out from it, is worked out again."""
     expert = seed.person()
     case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
     page_id = seed.page(case_id, seed.document(case_id), 1)
@@ -259,15 +259,14 @@ async def test_a_century_taken_back_takes_what_was_worked_out_from_it(
                     " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
                     (page_id, case_id, n, f"w{n}", sealed, [0, 0, 1, 0, 1, 5, 0, 5]),
                 )
-        for _ in range(2):
-            assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
-            assert set((await h.drain()).values()) == {"done"}
-            assert [
-                admin.execute(
-                    "select event_date, date_basis, available_at, availability_basis from app.facts where id = %s", (f,)
-                ).fetchone()
-                for f in (own, received)
-            ] == [(None, "please_check", None, None), (None, "please_check", came, "received_stamp")]
+        await repair_twice(h, admin, case_id)
+        was = dt.date(1945, 5, 12)
+        assert [
+            admin.execute(
+                "select event_date, date_basis, available_at, availability_basis from app.facts where id = %s", (f,)
+            ).fetchone()
+            for f in (own, received)
+        ] == [(was, "please_check", None, None), (was, "please_check", came, "received_stamp")]
 
 
 async def test_a_mark_that_comes_off_still_says_the_date_was_on_the_line_above(
@@ -306,9 +305,55 @@ async def test_a_mark_that_comes_off_still_says_the_date_was_on_the_line_above(
                     " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
                     (page_id, case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
                 )
-        assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
-        assert set((await h.drain()).values()) == {"done"}
+        await repair_twice(h, admin, case_id)
         assert [
             admin.execute("select event_date, date_basis from app.facts where id = %s", (f,)).fetchone()
             for f in (above, beside)
         ] == [(WAS, "line_above"), (dt.date(1981, 6, 14), "printed")]
+
+
+async def test_a_date_marked_under_a_mistyped_birth_date_is_still_there_once_it_is_put_right(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    """An entry whose date cannot be right keeps it, marked, as a fact does: the date of birth may be the mistake."""
+    expert = seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
+    page_id = seed.page(case_id, seed.document(case_id), 1)
+    kind = default_library().combine(*LAUNCH.codes).entry_kinds()[0]["key"]
+    words = "06/09/1980 or 07/10/1981 seen".split()
+    was = dt.date(1980, 9, 6)
+    admin.execute(
+        "insert into app.record_entries (page_id, bundle_id, kind, first_n, last_n, event_date, date_basis,"
+        " extraction_version) values (%s, (select bundle_id from app.cases where id = %s), %s, 1, %s, %s, 'printed',"
+        " 'v')",
+        (page_id, case_id, kind, len(words), was),
+    )
+    born = [dt.date(1990, 3, 14)]  # mistyped
+    async with harness(
+        admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
+        expert=expert, case_id=case_id, dates_of_birth=born,
+    ) as h:  # fmt: skip
+        async with api_db.request(scope_for(expert)) as conn:
+            for n, text in enumerate(words, start=1):
+                sealed = await h.crypto.encrypt(conn, case_id, text.encode(), purpose=word_purpose(page_id, f"w{n}"))
+                admin.execute(
+                    "insert into app.ocr_words (page_id, bundle_id, n, word_id, text, polygon, confidence, source)"
+                    " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
+                    (page_id, case_id, n, f"w{n}", sealed, [0, 0, 1, 0, 1, 5, 0, 5]),
+                )
+
+        def stored() -> Any:
+            return admin.execute(
+                "select event_date, date_basis from app.record_entries where page_id = %s", (page_id,)
+            ).fetchall()
+
+        await repair_twice(h, admin, case_id)
+        assert stored() == [(was, "please_check")]
+        born[0] = dt.date(1969, 3, 14)  # put right
+        await repair_twice(h, admin, case_id)
+        assert stored() == [(was, "please_check")]
