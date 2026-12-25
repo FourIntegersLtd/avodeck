@@ -6,6 +6,7 @@ records simply go quiet there. Code decides all of it; the words are keys the we
 from __future__ import annotations
 
 import uuid
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -44,6 +45,35 @@ def _action_kinds(check: dict[str, Any] | None) -> set[str]:
     return {str(k) for key in ACTION_KEYS for k in (check or {}).get(key, [])}
 
 
+def _day(fact: repo.SeenFact) -> date:
+    assert fact.event_date is not None
+    return fact.event_date
+
+
+def _when(fact: repo.SeenFact) -> tuple[date, int]:
+    return _day(fact), fact.page_no
+
+
+class _InOrder:
+    """Dated entries by day then page, to find the first one after a day without going through them all."""
+
+    def __init__(self, facts: Sequence[repo.SeenFact]) -> None:
+        self._facts = sorted(facts, key=_when)
+        self.days = [_day(f) for f in self._facts]
+        self._by_kinds: dict[frozenset[str], tuple[list[repo.SeenFact], list[date]]] = {
+            frozenset(): (self._facts, self.days)
+        }
+
+    def first_after(self, day: date, kinds: frozenset[str]) -> repo.SeenFact | None:
+        """The first entry later than `day`, of one of `kinds` when any are given."""
+        if kinds not in self._by_kinds:
+            of_kind = [f for f in self._facts if f.kind in kinds]
+            self._by_kinds[kinds] = of_kind, [_day(f) for f in of_kind]
+        facts, days = self._by_kinds[kinds]
+        at = bisect_right(days, day)
+        return facts[at] if at < len(facts) else None
+
+
 async def assemble(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -52,27 +82,32 @@ async def assemble(
     shown: Sequence[repo.SeenFact],
     visible: Sequence[repo.SeenFact],
 ) -> list[Gap]:
+    """The visible entries are put in order once and the quiet spells read once, however many findings there are."""
     checks = {str(c["key"]): c for c in pack.checks()}
     shown_by_id = {f.fact_id: f for f in shown if f.event_date is not None}
-    dated = [f for f in visible if f.event_date is not None]
-    latest = max((f.event_date for f in dated if f.event_date), default=None)
+    starts = [
+        (found, min(evidence, key=_when))
+        for found in findings
+        if (evidence := [shown_by_id[i] for i in found.evidence_fact_ids if i in shown_by_id])
+    ]
+    if not starts:
+        return []
+    dated = _InOrder([f for f in visible if f.event_date is not None])
+    latest = max([_day(start) for _, start in starts] + dated.days[-1:])
+    spells = await record_gaps.gaps_overlapping(conn, case_id, min(_day(start) for _, start in starts), latest)
     out: list[tuple[date, int, Gap]] = []
-    for found in findings:
-        starts = [shown_by_id[i] for i in found.evidence_fact_ids if i in shown_by_id]
-        if not starts:
-            continue
-        start = min(starts, key=lambda f: (f.event_date, f.page_no))
-        begin = start.event_date
-        assert begin is not None
+    for found, start in starts:
+        begin = _day(start)
         kinds = _action_kinds(checks.get(found.check_key))
-        after = [f for f in dated if f.event_date and f.event_date > begin]
-        later = [f for f in after if not kinds or f.kind in kinds]
-        end_fact = min(later, key=lambda f: (f.event_date, f.page_no), default=None)
-        end = end_fact.event_date if end_fact and end_fact.event_date else max(latest or begin, begin)
+        after = dated.first_after(begin, frozenset())
+        end_fact = dated.first_after(begin, frozenset(kinds)) if kinds else after
+        end = _day(end_fact) if end_fact else max([begin] + dated.days[-1:])
         quiet = [
             g
-            for g in await record_gaps.gaps_overlapping(conn, case_id, begin, end)
-            if g.source_type == start.source or (g.fact_kind is not None and g.fact_kind in kinds)
+            for g in spells
+            if g.gap_start <= end
+            and g.gap_end >= begin
+            and (g.source_type == start.source or (g.fact_kind is not None and g.fact_kind in kinds))
         ]
         kind = RECORDS_QUIET if quiet else found.rule
         if end_fact or (after and quiet):
