@@ -129,12 +129,17 @@ class Bundle:
                 "update app.facts set status = %s, withdrawn_reason = %s where id = %s", (status, withdrawn, row[0])
             )
 
-    def copy(self, page: uuid.UUID, status: str) -> None:
+    def copy(self, page: uuid.UUID, status: str, by: uuid.UUID | None = None) -> None:
+        """A copy of the first page. `by` is the person who suggested it; with nobody, the software did."""
         self.admin.execute(
             "update app.pages set duplicate_of_page_id = %s where id = %s",
             (self.w.pages[0], page),
         )
         self.admin.execute("update app.page_analysis set duplicate_status = %s where page_id = %s", (status, page))
+        if by is not None:
+            self.admin.execute(
+                "update app.page_analysis set duplicate_by = %s, duplicate_at = now() where page_id = %s", (by, page)
+            )
 
     def entry(self, version: uuid.UUID, page: uuid.UUID, first: int = 1, *, core: bool = False) -> str:
         """An entry on `page` in the group the real sort puts it in, read from the page as it is; returns the group."""
@@ -185,7 +190,7 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
     faint = b.page(unreadable=True)
     b.page(analysed=False, unreadable=True)  # lost to the parser: no picture and no reading
     suggested = b.page("ocr_failed")
-    b.copy(suggested, "suggested")  # only suggested as a copy: still counted
+    b.copy(suggested, "suggested", world.expert)  # a copy only a person suggested: still counted
     replaced = b.page("not_in_words")
     b.fact(replaced, "rejected", "replaced")  # a second reading listed nothing in its place
     b.fact(b.page("ocr_failed"), "rejected", "reread")  # turned, and nothing could be read the second time
@@ -210,6 +215,7 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
         b.page("ocr_failed", unreadable=True),
     ]
     b.copy(aside[2], "confirmed")
+    b.copy(b.page("ocr_failed"), "suggested")  # a copy the software suggested: the screens show it as set aside
     # entries: faint, handwritten and low-confidence pages, one of them to be read in full, and clear ones
     written = b.page(handwriting=True, ocr_confidence=0.99)
     b.fact(written)
@@ -289,6 +295,7 @@ async def test_every_kind_of_page_is_counted_as_the_bundle_screen_counts_it(
                 b.fact(page, *fact)
     for status in ("suggested", "confirmed", "kept"):
         b.copy(b.page(), status)
+    b.copy(b.page(), "suggested", world.expert)
 
     shown = (await (await client_for(world.expert)).get(world.url("bundle/summary"))).json()["no_facts"]
     async with worker_db.job(world.case) as conn:
