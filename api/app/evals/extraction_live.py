@@ -526,7 +526,7 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
             env=source_env,
             scratch=scratch,
             arm=args.arm,
-            max_calls=args.max_calls or 1,
+            max_calls=1 if args.max_calls is None else args.max_calls,  # None: --first-call-only
             first_call_only=args.first_call_only,
             client_factory=lambda settings: LiveAnthropic(settings, source_env["ANTHROPIC_API_KEY"].strip()),
         )

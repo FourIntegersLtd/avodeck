@@ -26,6 +26,13 @@ def _threshold(value: str) -> float:
     return number
 
 
+def _call_cap(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("--max-calls must be 1 or more")
+    return number
+
+
 def _links(env: Mapping[str, str] | None) -> int:
     """T-11 recall@10 with the cell's embedder (and reranker, if configured) against `links.FLOOR`."""
     from app.core.ai.embed import embedder_from_env
@@ -67,7 +74,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     live = parser.add_argument_group("extraction-live (paid)")
     live.add_argument("--arm", choices=["off", "on"], help="the strict flat form of over-limit schemas")
     live.add_argument("--pages", type=int, default=150, help="synthetic pages in the sample")
-    live.add_argument("--max-calls", type=int, help="no model call is sent past this many")
+    live.add_argument("--max-calls", type=_call_cap, help="no model call is sent past this many")
     live.add_argument("--first-call-only", action="store_true", help="send one call and report how it was taken")
     live.add_argument("--confirm-paid", action="store_true", help="required: the run costs money")
     live.add_argument("--out", type=Path, help="where the result (counts only) is written")
