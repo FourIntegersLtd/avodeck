@@ -1485,10 +1485,11 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
     )
     async with ctx.transaction() as conn:
         states = await repo.copy_states(conn, ctx.case_id)
+        own = await repo.pages_stored_by(conn, ctx.case_id)  # the only ones whose words this case can open
     signatures = [
         duplicates.Signature(s.page_id, s.page_no, s.picture, s.words, s.typed_words)
         for s in states
-        if s.picture is not None and s.words is not None
+        if s.picture is not None and s.words is not None and s.page_id in own
     ]
     # Only a page with its hashes can be compared, so only it is marked compared: the rest wait for a later job.
     hashed = {s.page_id for s in signatures}

@@ -46,9 +46,10 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import logging
 import re
 import uuid
-from typing import Annotated
+from typing import Annotated, NoReturn
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -114,6 +115,8 @@ from app.features.pipeline.schemas import (
 from app.features.pipeline.service import REPAIR_FACT_DATES, REPROCESS_CASE, SCAN_DOCUMENT
 from app.features.pipeline.together import together
 
+log = logging.getLogger(__name__)
+
 pipeline_router = router(prefix="/v1/cases", tags=["pipeline"])
 
 _REVIEW = {"confirm": ("confirmed", "page.duplicate_confirmed"), "undo": ("kept", "page.duplicate_undone")}
@@ -129,6 +132,18 @@ def _not_found() -> ApiError:
 
 def _forbidden() -> ApiError:
     return ApiError("forbidden", "You cannot do that on this case.", 403)
+
+
+_GUARD_REFUSAL = "only the named expert confirms a copy"  # the message of 0166's guard
+
+
+def _refused(error: InsufficientPrivilege) -> NoReturn:
+    """The database refused a copy review. Its own check of who confirms (0166) is "you cannot do that"; anything
+    else (a missing grant, a broken policy) is a fault and stays one, with its code and no words in the log."""
+    if error.diag.message_primary == _GUARD_REFUSAL:
+        raise _forbidden() from None
+    log.error("copy review refused by the database: sqlstate %s", error.sqlstate)
+    raise error
 
 
 def _page(copy: repo.Copy) -> DuplicatePage:
@@ -176,8 +191,8 @@ async def review_duplicate(
     status, action = _REVIEW[body.action]
     try:
         moved = await repo.review_copy(conn, page_id, status, scope.person_id, version)
-    except InsufficientPrivilege:  # the database's own check of who confirms (0166)
-        raise _forbidden() from None
+    except InsufficientPrivilege as error:
+        _refused(error)
     if moved is None:
         raise stale()
     await audit.record(conn, action=action, target=f"page:{page_id}", case_id=case_id)
@@ -213,8 +228,8 @@ async def set_aside_page(
         moved = await repo.set_aside_as_copy(
             conn, page_id, original_id, "confirmed" if decided else "suggested", scope.person_id
         )
-    except InsufficientPrivilege:
-        raise _forbidden() from None
+    except InsufficientPrivilege as error:
+        _refused(error)
     if moved is None:
         raise _not_found()
     await audit.record(

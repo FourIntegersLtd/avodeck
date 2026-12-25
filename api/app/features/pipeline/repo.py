@@ -274,10 +274,11 @@ async def straightened_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
 
 
 async def checked_facts(conn: AsyncConnection, page_id: uuid.UUID) -> list[tuple[uuid.UUID, list[str], str | None]]:
-    """(fact, cited words, value) for the page's checked facts."""
+    """(fact, cited words, value) for the page's facts that a new reading must carry: the checked ones, and any a
+    served report cites, whatever its status (it stays, so it must go on naming the words that show it, rule 2)."""
     cur = await conn.execute(
-        "select id, word_ids, value from app.facts where page_id = %s and status in ('verified', 'edited')"
-        " order by created_at",
+        "select id, word_ids, value from app.facts where page_id = %s and (status in ('verified', 'edited')"
+        " or withdrawn_reason is null and " + cited_in_served_sql() + ") order by created_at",
         (page_id,),
     )
     return [(r[0], list(r[1]), r[2]) for r in await cur.fetchall()]
@@ -973,14 +974,21 @@ async def store_extraction(
 # Copies set aside (increment 5) -----------------------------------------------------------------
 
 
+def stored_by(pages: str = "p") -> str:
+    """A SQL condition for the pages whose picture this case stored (the parameter is the case id as text). A case
+    opens only its own files and words, so it hashes and compares only these (ADR 0034: a bundle can be shared)."""
+    return f"split_part({pages}.image_path, '/', 2) = %s"
+
+
 async def pages_to_hash(conn: AsyncConnection, case_id: uuid.UUID) -> list[uuid.UUID]:
-    """Pages with their words read and no picture or word hash yet."""
+    """This case's pages with their words read and no picture or word hash yet."""
     cur = await conn.execute(
         "select a.page_id from app.page_analysis a join app.pages p on p.id = a.page_id"
         " where a.bundle_id = (select bundle_id from app.cases where id = %s)"
-        " and a.word_count is not null and a.phash is null and not p.quarantined"
-        " order by p.bundle_page_no",
-        (case_id,),
+        " and a.word_count is not null and a.phash is null and not p.quarantined and "
+        + stored_by()
+        + " order by p.bundle_page_no",
+        (case_id, str(case_id)),
     )
     return [r[0] for r in await cur.fetchall()]
 
@@ -1031,6 +1039,15 @@ async def copy_states(conn: AsyncConnection, case_id: uuid.UUID) -> list[CopySta
         CopyState(r[0], r[1], r[2], list(r[3]) if r[3] is not None else None, r[4], r[5], r[6], r[7])
         for r in await cur.fetchall()
     ]
+
+
+async def pages_stored_by(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
+    cur = await conn.execute(
+        "select p.id from app.pages p where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
+        + stored_by(),
+        (case_id, str(case_id)),
+    )
+    return {r[0] for r in await cur.fetchall()}
 
 
 async def set_aside(conn: AsyncConnection, copies: dict[uuid.UUID, uuid.UUID]) -> None:
