@@ -194,6 +194,28 @@ async def set_a_page_aside(c: Case) -> None:
     mark_page(c.admin, c.world.pages[2], "quarantined", c.world.pages[0])
 
 
+async def confirm_a_copy(c: Case) -> None:
+    mark_page(c.admin, c.world.pages[2], "confirmed copy", c.world.pages[0])
+
+
+async def replace_a_page(c: Case) -> None:
+    mark_page(c.admin, c.world.pages[2], "replaced", c.world.pages[0])
+
+
+async def read_a_scanned_page(c: Case) -> None:
+    # the appendix counts pages read from an image, so both the call and the page's source are in it
+    c.admin.execute("update app.pages set text_source = 'ocr' where id = %s", (c.world.pages[0],))
+    c.admin.execute(
+        "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens, output_tokens,"
+        " outcome) values (%s, 'ocr.page_read', 'zz', 'zz', 'zz', 1, 1, 'ok')",
+        (c.world.case,),
+    )
+
+
+async def find_fewer_pages_than_the_file_said(c: Case) -> None:
+    c.admin.execute("update app.documents set pages = 3, pages_declared = 5 where id = %s", (c.world.document,))
+
+
 async def lose_a_page_read(c: Case) -> None:
     c.reads.rows.discard((c.world.case, c.world.pages[2], 3, c.world.expert))
 
@@ -233,6 +255,10 @@ async def forget_what_it_printed(c: Case) -> None:
         change_citation_style,
         add_a_template,
         set_a_page_aside,
+        confirm_a_copy,
+        replace_a_page,
+        read_a_scanned_page,
+        find_fewer_pages_than_the_file_said,
         lose_a_page_read,
         verify_another_fact,
         rename_a_records_file,
@@ -250,6 +276,20 @@ async def test_a_change_to_what_the_report_prints_makes_exactly_one_new_draft(
     assert case.versions() == [1, 2] and run["new_draft_no"] == 2
     again = await case.check()
     assert case.versions() == [1, 2] and again["new_draft_no"] is None
+
+
+async def test_keeping_a_page_that_had_been_a_copy_makes_one_new_draft(case: Case) -> None:
+    """Focused review is off, and `draft_out_of_date` does not look at copies: only what is printed tells."""
+    await confirm_a_copy(case)
+    await case.check()
+    with case.admin.transaction():
+        case.admin.execute("update app.pages set duplicate_of_page_id = null where id = %s", (case.world.pages[2],))
+        case.admin.execute(
+            "update app.page_analysis set duplicate_status = 'kept' where page_id = %s", (case.world.pages[2],)
+        )
+    await case.check()
+    await case.check()
+    assert case.versions() == [1, 2]
 
 
 async def test_a_picture_that_can_no_longer_be_opened_makes_one_new_draft(case: Case) -> None:

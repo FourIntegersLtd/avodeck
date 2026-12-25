@@ -547,7 +547,8 @@ describe("whether the check made a new draft (ROUGH-016)", () => {
 
   test("with nothing changed, no draft is mentioned", async () => {
     await openAndFinish({ new_draft_no: null });
-    expect(document.body.textContent).not.toMatch(/draft/i);
+    expect(await screen.findByRole("heading", { level: 1, name: M["report.sign.title_ready"]! })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/new draft|last draft|earlier drafts|we made/i); // the sign panel names the version being signed
   });
 
   test("the first draft is not said to replace one", async () => {
