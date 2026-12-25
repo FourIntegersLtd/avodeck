@@ -25,7 +25,6 @@ from app.core.contracts.document_words import Correction, apply_corrections
 from app.core.contracts.document_words import box as word_box
 from app.core.contracts.fact_dates import case_anchor
 from app.core.contracts.fact_flags import POINTS, RECHECK
-from app.core.contracts.focus import on_for_case
 from app.core.contracts.pipeline import EntryPointMissing, extract_page_text, process_pages
 from app.core.contracts.questions import confirmed_questions
 from app.core.contracts.reading import blind_read, require_page_read
@@ -218,7 +217,6 @@ async def page_image(
     path = r["image_path"]
     key = await crypto.key(conn, case_id)
     page_id = r["id"]
-    track_sight = size == "page" and await on_for_case(conn, case_id)  # only focused review (flag and choice) needs it
     await release_connection(request)  # the Storage get below can take a while: no connection meanwhile
     try:
         sealed = await storage.get(path)
@@ -227,7 +225,8 @@ async def page_image(
     picture = await crypto.open_with(key, case_id, sealed, purpose=path)
     if size == "small":
         picture = await asyncio.to_thread(_small, picture)  # off the event loop
-    elif track_sight:  # a thumbnail is not the page seen: reading an entry needs the page itself to have been sent
+    else:  # The page is opened: noted whether focused review is on or off, because it may be switched on later and the
+        # report then says which pages were opened. A thumbnail is not the page seen.
         try:  # a note that could not be written must not cost the expert the picture; they only open the page again
             async with request.app.state.database.request(scope) as fresh:
                 await repo.record_served(fresh, page_id, scope.person_id)

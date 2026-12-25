@@ -764,7 +764,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | Field | In plain words |
 |---|---|
 | page_id / person_id | Which page, and the person it was sent to (full size; thumbnails do not count) |
-| created_at | When it was first sent. Needed before "I've read this" on a group entry is accepted (0233) |
+| created_at | When it was first sent, with focused review on or off. Needed before "I've read this" on a group entry is accepted (0233); the report's "What I reviewed" counts these as the pages opened |
 
 ### focus_spot_checks
 | Field | In plain words |
