@@ -315,7 +315,8 @@ DATE_BASIS_EXPERT = "expert_entered"
 # `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read again.
 # The check a fact stands on. After "Not right" is undone (0240) that is the check from before it, not the undo.
 _LATEST_CHECK = """from app.fact_verifications v where v.fact_id = f.id and v.action not in ('reset', 'undo')
-        and v.reason is distinct from 'repair_0241' and (f.status = 'rejected' or v.action <> 'not_right') order by v.seq desc limit 1"""
+        and v.reason is distinct from 'repair_0241'
+        and (f.status = 'rejected' or v.action <> 'not_right') order by v.seq desc limit 1"""
 _FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status,
     f.version, array(select u.word_id from unnest(f.word_ids) with ordinality as u(word_id, i)
           where exists (select 1 from app.ocr_words o where o.page_id = f.page_id and o.word_id = u.word_id
