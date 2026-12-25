@@ -17,7 +17,7 @@ from fastapi import FastAPI
 
 from app.core.crypto import CaseCrypto
 from app.core.db import Database
-from app.features.write.routes_opinion import BODY
+from app.features.write.lint_store import BODY
 from app.features.write.routes_witness import claim_purpose
 from tests.fixtures.write.world import Reads, World, app_for, build, of_the_packs_kind
 from tests.support.contracts import add_question
