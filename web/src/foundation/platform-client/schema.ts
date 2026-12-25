@@ -1468,6 +1468,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cases/{case_id}/focus/find-issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find Issues
+         * @description Look for the issues that were never looked for (`FocusOut.issues_to_find`): what the case's own switch does when
+         *     it is pressed, for a case where focused review is on and nobody pressed it. The switch itself is not touched.
+         */
+        post: operations["find_issues_v1_cases__case_id__focus_find_issues_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cases/{case_id}/focus/index-date": {
         parameters: {
             query?: never;
@@ -8693,6 +8714,19 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** FocusFoundOut */
+        FocusFoundOut: {
+            /**
+             * Found
+             * @description How many issues the questions already confirmed gave now.
+             */
+            found: number;
+            /**
+             * Reading
+             * @description A letter is being read for its issues, so more may appear.
+             */
+            reading: boolean;
+        };
         /** FocusIssueOut */
         FocusIssueOut: {
             /** Confirmed Text */
@@ -8747,6 +8781,16 @@ export interface components {
             index_date: string | null;
             /** Issues */
             issues: components["schemas"]["FocusIssueOut"][];
+            /**
+             * Issues To Find
+             * @description Issues were never looked for in a letter already read, or a question the expert confirmed has given none: `POST /focus/find-issues` does both. False while a letter is being read.
+             */
+            issues_to_find: boolean;
+            /**
+             * Letter Failed
+             * @description The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again` tries once more. False while one is being read.
+             */
+            letter_failed: boolean;
             /**
              * Packs Updated
              * @description The packs or the searches have changed since the newest confirmed version and the expert changed nothing: the records are still sorted by the earlier ones until they confirm again.
@@ -19407,6 +19451,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CoreCountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    find_issues_v1_cases__case_id__focus_find_issues_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusFoundOut"];
                 };
             };
             /** @description Validation Error */

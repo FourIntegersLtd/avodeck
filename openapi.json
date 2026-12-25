@@ -7380,6 +7380,26 @@
         "title": "FocusDefaultIn",
         "type": "object"
       },
+      "FocusFoundOut": {
+        "properties": {
+          "found": {
+            "description": "How many issues the questions already confirmed gave now.",
+            "title": "Found",
+            "type": "integer"
+          },
+          "reading": {
+            "description": "A letter is being read for its issues, so more may appear.",
+            "title": "Reading",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "found",
+          "reading"
+        ],
+        "title": "FocusFoundOut",
+        "type": "object"
+      },
       "FocusIssueOut": {
         "properties": {
           "confirmed_text": {
@@ -7490,6 +7510,16 @@
             "title": "Issues",
             "type": "array"
           },
+          "issues_to_find": {
+            "description": "Issues were never looked for in a letter already read, or a question the expert confirmed has given none: `POST /focus/find-issues` does both. False while a letter is being read.",
+            "title": "Issues To Find",
+            "type": "boolean"
+          },
+          "letter_failed": {
+            "description": "The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again` tries once more. False while one is being read.",
+            "title": "Letter Failed",
+            "type": "boolean"
+          },
           "packs_updated": {
             "description": "The packs or the searches have changed since the newest confirmed version and the expert changed nothing: the records are still sorted by the earlier ones until they confirm again.",
             "title": "Packs Updated",
@@ -7540,6 +7570,8 @@
           "issues",
           "version",
           "reading",
+          "issues_to_find",
+          "letter_failed",
           "ai_terms_available",
           "pending_changes",
           "packs_updated",
@@ -31497,6 +31529,60 @@
           }
         },
         "summary": "Count Core",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/find-issues": {
+      "post": {
+        "description": "Look for the issues that were never looked for (`FocusOut.issues_to_find`): what the case's own switch does when\nit is pressed, for a case where focused review is on and nobody pressed it. The switch itself is not touched.",
+        "operationId": "find_issues_v1_cases__case_id__focus_find_issues_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusFoundOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Find Issues",
         "tags": [
           "setup"
         ]
