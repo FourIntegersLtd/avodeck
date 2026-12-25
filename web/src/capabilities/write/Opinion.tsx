@@ -166,6 +166,14 @@ const fieldsOf = (o: OpinionOut | null): Fields => ({
   provisional: o?.provisional ?? false,
   test: o?.test_text ?? "",
 });
+/** Why the guidance card uses the dates it does. A day the address itself named needs no reason. */
+const DATES_FROM = {
+  period: "opinion.guidance_from.period",
+  case: "opinion.guidance_from.case",
+  question: "opinion.guidance_from.question",
+  event: "opinion.guidance_from.event",
+  entry: "opinion.guidance_from.entry",
+} as const;
 const dateOf = (iso: string, withTime = false) => (withTime ? formatMoment(iso, undefined) : formatDay(iso, undefined));
 
 export function Opinion() {
@@ -794,7 +802,7 @@ function Editor({
               </h3>
               {guidanceDates.map((d) => {
                 if (d.source === "asked") return null;
-                const why = w(`opinion.guidance_from.${d.source}`);
+                const why = w(DATES_FROM[d.source]);
                 return (
                   <p key={d.source}>
                     {guidanceDates.length === 1
