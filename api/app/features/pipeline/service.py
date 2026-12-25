@@ -1559,6 +1559,10 @@ async def _missing(ctx: JobContext, services: PipelineServices) -> None:
                 output = json.loads(
                     await services.crypto.decrypt(conn, ctx.case_id, sealed, purpose=paths.extraction_purpose(page_id))
                 )
+            references = output.get("references_out") or []
+            if not references:  # nothing to ask, so its words are not read: only marked as checked
+                await repo.add_missing(conn, ctx.case_id, page_id, [])
+                return
             stored = await repo.words_of(conn, page_id)
             texts = {
                 w.word_id: (
@@ -1573,7 +1577,7 @@ async def _missing(ctx: JobContext, services: PipelineServices) -> None:
         found = dates.find([(w, t) for w, t in ordered if w not in struck], pack)
         subject_page = page_subject(ordered)
         items: list[repo.NewMissing] = []
-        for k, ref in enumerate(output.get("references_out") or [], start=1):
+        for k, ref in enumerate(references, start=1):
             word_ids = [str(w) for w in ref.get("word_ids") or []]
             cited = [texts[w] for w in word_ids if w in texts]
             if not word_ids or len(cited) != len(word_ids):
