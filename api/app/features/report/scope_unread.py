@@ -23,6 +23,15 @@ from app.core.contracts import focus
 from app.core.contracts.set_aside import not_set_aside_sql
 from app.features.report.words import by_number, counted, word
 
+# A copy nobody has confirmed that the bundle and copies screens show as set aside: the software suggested it, having
+# matched the words, and the page it copies is still in the records. The bundle screen does not list it among the pages
+# with no facts (slice A's `SHOWN_AS_COPY`, WRONG-008), so the report does not count it either. A copy only a person
+# suggested stays counted until the expert decides. A confirmed copy is set aside already. Needs `p` and `a`.
+_SHOWN_AS_COPY = (
+    "(p.duplicate_of_page_id is not null and a.duplicate_status = 'suggested' and a.duplicate_by is null"
+    " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
+)
+
 
 @dataclass(frozen=True)
 class SoftwareUnread:
@@ -35,8 +44,9 @@ class SoftwareUnread:
 
 async def pages_with_no_facts(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[int], list[int]]:
     """Page numbers with no facts listed, as (not read properly, nothing to list). A page still to be processed is in
-    neither, and nor is one set aside. A fact the expert rejected was still listed; one a second reading took back, or
-    a second copy of the same fact, was not. A page split in two still counts as listed.
+    neither, and nor is one set aside or shown as a copy set aside (`_SHOWN_AS_COPY`). A fact the expert rejected was
+    still listed; one a second reading took back, or a second copy of the same fact, was not. A page split in two still
+    counts as listed.
     Facts of another case with the same records are not looked at, so the worker and a person on both cases agree."""
     cur = await conn.execute(
         "select p.bundle_page_no, p.unreadable or a.extracted_at is null or a.entries_failed_at is not null"
@@ -44,6 +54,8 @@ async def pages_with_no_facts(conn: AsyncConnection, case_id: uuid.UUID) -> tupl
         " from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and "
         + not_set_aside_sql("p")
+        + " and not "
+        + _SHOWN_AS_COPY
         + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
         " and not exists (select 1 from app.facts f where f.page_id = p.id and f.case_id = %s"
         " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread', 'duplicate'))"
