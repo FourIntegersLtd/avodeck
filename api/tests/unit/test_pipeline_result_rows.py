@@ -173,22 +173,61 @@ def test_a_finding_in_words_may_run_over_lines_but_its_name_must_be_beside_it() 
     assert other == result_rows.Checked(result_rows.OTHER_ROW), "the name stays, and the expert checks it"
 
 
-def test_a_range_or_flag_from_another_row_is_left_out_without_a_doubt() -> None:
+def test_a_range_or_flag_from_another_row_is_left_out_and_marked() -> None:
     page = Page([("TSH", "2.6", "mU/L", "0.4-4.0"), ("Cholesterol", "7.9", "mmol/L", "0-5.0", "High")])
     got = page.check(["2.6"], name="TSH", unit="mU/L", also={"reference_range": "0-5.0", "flag": "High"})
-    assert got == result_rows.Checked(None, frozenset({"reference_range", "flag"}))
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range", "flag"}))
     own = page.check(["7.9"], name="Cholesterol", also={"reference_range": "0-5.0", "flag": "High"})
     assert own == result_rows.Checked()
 
 
-@pytest.mark.parametrize("below", ["Low", "(15-300)", "(15 - 300) Low"])
-def test_a_range_or_flag_under_its_own_figure_stays_and_raises_no_doubt(below: str) -> None:
-    page = Page([("Ferritin", "8", "ug/L"), ("", below), ("Sodium", "140", "mmol/L", "133-146")])
-    field = "flag" if below == "Low" else "reference_range"
-    assert page.check(["8"], name="Ferritin", also={field: below}) == result_rows.Checked()
+@pytest.mark.parametrize(
+    ("below", "also"),
+    [
+        ("Low", {"flag": "Low"}),
+        ("(15-300)", {"reference_range": "(15-300)"}),
+        ("15-300", {"reference_range": "15-300"}),
+        ("(15 - 300) Low", {"flag": "Low"}),
+        ("(15 - 300) Low", {"reference_range": "15 - 300"}),
+        ("(15 - 300) Low", {"reference_range": "(15 - 300)", "flag": "Low"}),
+        ("15 - 300 Low", {"flag": "Low"}),
+    ],
+)
+@pytest.mark.parametrize("next_row", [("Sodium", "140", "mmol/L", "133-146"), ("Potassium", "4.1mmol/L", "3.5-5.3")])
+def test_a_range_or_flag_under_its_own_figure_stays_and_raises_no_doubt(
+    below: str, also: dict[str, str], next_row: tuple[str, ...]
+) -> None:
+    page = Page([("Ferritin", "8", "ug/L"), ("", below), next_row])
+    assert page.check(["8"], name="Ferritin", unit="ug/L", also=also) == result_rows.Checked()
 
 
-@pytest.mark.parametrize("beside", ["12/03/2019", "R19-332223", "2100871"])
+@pytest.mark.parametrize(
+    ("rows", "also"),
+    [
+        ([("Potassium", "4.1mmol/L", "3.5-5.3")], {"reference_range": "3.5-5.3"}),
+        ([("Potassium", "4.1mmol/L"), ("", "(3.5-5.3)")], {"reference_range": "(3.5-5.3)"}),
+        ([("Cholesterol", "7.9mmol/L", "High")], {"flag": "High"}),
+        ([("Cholesterol", "7.9H")], {"flag": "H"}),
+        ([("Cholesterol", "7.9mmol/L"), ("", "High")], {"flag": "High"}),
+        ([("Platelets", "123456", "Low")], {"flag": "Low"}),
+        ([("Potassium", "", "3.5-5.3")], {"reference_range": "3.5-5.3"}),
+    ],
+)
+def test_a_range_or_flag_of_the_next_result_is_never_stored_and_the_result_is_marked(
+    rows: list[tuple[str, ...]], also: dict[str, str]
+) -> None:
+    page = Page([("Ferritin", "8", "ug/L"), *rows])
+    got = page.check(["8"], name="Ferritin", unit="ug/L", also=also)
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+
+
+@pytest.mark.parametrize("figure", ["4.8mmol/L", "7.9H", "123456", "45%", "<0.1"])
+def test_a_name_on_the_row_of_a_figure_with_its_unit_attached_is_not_stored(figure: str) -> None:
+    got = Page([("Ferritin", "8", "ug/L"), ("Cholesterol", figure)]).check(["8"], name="Cholesterol")
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"test"}))
+
+
+@pytest.mark.parametrize("beside", ["12/03/2019", "R19-332223", "2100871", "3.", "2019"])
 def test_a_date_or_a_code_beside_the_name_is_not_a_figure(beside: str) -> None:
     page = Page([(beside, "Ferritin"), ("", "8", "ug/L")])
     r = fields_of()
@@ -208,10 +247,6 @@ def test_a_finding_in_words_is_compared_where_the_value_stands(figure: str) -> N
 def test_a_unit_alone_is_not_a_figure(unit: str) -> None:
     page = Page([("Platelets", unit), ("Neutrophils", "4.1", unit)])
     assert page.check(["Platelets", unit], name="Platelets").doubt == result_rows.NO_VALUE
-    assert page.check(["4.1", unit], name="Neutrophils", unit=unit) in (
-        result_rows.Checked(),
-        result_rows.Checked(result_rows.OTHER_ROW),
-    )
     assert page.check(["4.1"], name="Neutrophils", unit=unit) == result_rows.Checked()
 
 
@@ -221,3 +256,12 @@ def test_on_a_typed_out_page_the_name_must_stand_right_before_the_figure() -> No
     assert page.check(["4.8", "mmol/L"], name="Cholesterol") == result_rows.Checked()
     assert page.check(["4.8"], name="Cholesterol", unit="mmol/L") == result_rows.Checked()
     assert page.check(["4.8", "mmol/L"], name="TSH").doubt == result_rows.OTHER_ROW
+
+
+def test_on_a_typed_out_page_a_range_must_follow_the_figure() -> None:
+    page = Page([("Ferritin", "8", "ug/L", "(15-300)", "Low"), ("Potassium", "4.1", "mmol/L", "3.5-5.3")])
+    page.layout = result_rows.Layout((w, (0.0,) * 8) for w in page.words)
+    also = {"reference_range": "(15-300)", "flag": "Low"}
+    assert page.check(["8", "ug/L"], name="Ferritin", also=also) == result_rows.Checked()
+    other = page.check(["8", "ug/L"], name="Ferritin", also={"reference_range": "3.5-5.3"})
+    assert other == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))

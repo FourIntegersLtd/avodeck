@@ -82,6 +82,20 @@ class Layout:
         """The live words on `word_id`'s row, in the order they are printed along it."""
         return sorted((w for w in live if self.together(word_id, w)), key=self._along)
 
+    def row_below(self, word_id: str, live: Iterable[str]) -> list[str]:
+        """The next row of live words under `word_id`'s, or none."""
+        own = self._places.get(word_id)
+        under = [
+            w
+            for w in live
+            if own is not None
+            and (place := self._places.get(w)) is not None
+            and place.turn == own.turn
+            and place.across > own.across
+            and not self.together(word_id, w)
+        ]
+        return self.row(min(under, key=lambda w: self._places[w].across), under) if under else []
+
     def _along(self, word_id: str) -> float:
         place = self._places.get(word_id)
         return place.along if place else 0.0
@@ -113,8 +127,12 @@ def _without(ids: list[str], words: Mapping[str, str], what: str) -> list[str]:
 
 # "mmol/L", "%", "10^9/L", "x10*9/L": the shape of a unit, with no figure of its own
 _UNIT_SHAPE = re.compile(r"^\W*(?:[^\d]*[/%][^\d]*|x?10\s*[\^*]\s*\d+\S*)$", re.IGNORECASE)
-# A figure standing as a word of its own ("8", "<0.1", "45%"), not a code ("R19-332223", "2100871")
-_FIGURE = re.compile(r"^[^\w<>≤≥+-]*[<>≤≥+-]?=?\d{1,5}(?:[.,]\d+)?%?[^\w]*$")
+# A figure as printed: "8", "<0.1", "45%", "4.1mmol/L", "7.9H". Not a code ("R19-332223", "2100871"), a year, a number
+# in a list ("3.") or one end of a range in brackets.
+_FIGURE = re.compile(r"^[<>≤≥+-]?=?(?!(?:19|20)\d\d$)\d{1,6}(?:[.,]\d+)?(?:%|[^\W\d]\S*)?$")
+_RANGE = re.compile(
+    r"[(\[][^)\]]*[)\]]|[<>≤≥]=?\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:-|\u2013|\u2014)\s*\d+(?:[.,]\d+)?"
+)
 
 
 def _run_of(ids: list[str], words: Mapping[str, str], what: str) -> list[list[str]]:
@@ -140,6 +158,18 @@ def _digits(atoms: Iterable[str]) -> list[str]:
     return [atom for atom in atoms if any(c.isdigit() for c in atom)]
 
 
+def _only_notes(row: list[str], words: Mapping[str, str], notes: Iterable[str]) -> bool:
+    """Whether a row holds only a range and flags for the figure above it: with these and any range taken out, no
+    figure is left, and it does not open with a word of its own, as the next result does with its name."""
+    if not row:
+        return False
+    said = {atom for note in notes for atom in provenance.atoms(note)}
+    opens = provenance.atoms(words[row[0]])
+    if any(atom.isalpha() and atom not in said for atom in opens):
+        return False
+    return not any(c.isdigit() for c in _RANGE.sub(" ", " ".join(words[w] for w in row)))
+
+
 def check_result(
     result: ResultFields,
     fields: Mapping[str, Any],
@@ -159,7 +189,9 @@ def check_result(
     words of its own in front, as the next row of a table does. Without a name nothing can be
     compared, so the expert checks it. A name or unit found on another row that has a figure of its own is left out;
     otherwise (a name over two lines, a unit in the heading) it is kept with the mark. A normal range or a flag
-    is left out only when it is another figure's; one printed under its own figure stays, and raises no doubt."""
+    belongs to the figure on its row, or on the row right above when its own row holds nothing else. Any other is left
+    out, and the expert checks the result: a wrong range could hide an abnormal figure, and a
+    lost one must not go unseen."""
     on_fact = set(word_ids)
     cited = [w for w in words if w in on_fact]
     name, figure, unit = (_said(fields, f) for f in (result.test, result.value, result.unit))
@@ -178,9 +210,9 @@ def check_result(
     if not stated:
         return Checked(NO_VALUE)
     numbers = _digits(stated)
+    live = list(words)
+    first, last = live.index(cited[0]), live.index(cited[-1])
     if not all(layout.placed(w) for w in cited):
-        live = list(words)
-        first, last = live.index(cited[0]), live.index(cited[-1])
         row, whole = live[max(0, first - len(name.split())) : last + 1 + len(unit.split())], True
     elif numbers:
         row = layout.row(next((w for w in finding if set(numbers) & set(text([w]))), cited[0]), words)
@@ -202,12 +234,19 @@ def check_result(
             any(_FIGURE.match(words[w]) and w not in date_words for w in rest) for rest in holding
         )
 
+    beside = {f: said for f in (result.reference_range, result.flag) if f and (said := _said(fields, f))}
+    if numbers and not layout.placed(cited[0]):  # typed out: a range or flag follows the figure
+        near = live[first : last + 2 + sum(len(what.split()) for what in (unit, *beside.values()))]
+    elif numbers:
+        below = layout.row_below(row[0], words)
+        near = below if _only_notes(below, words, beside.values()) else []
+    else:
+        near = row  # a finding in words: nothing is compared
+    strays = {f for f, what in beside.items() if numbers and not printed(what, row) and not printed(what, near)}
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
     # The figure itself is in the cited words, wherever else on the page it may also be printed.
     leave_out = {result.value} if not printed(figure, cited) else set()
-    doubt = OTHER_ROW if apart or leave_out or not whole or not name else None
+    doubt = OTHER_ROW if apart or leave_out or strays or not whole or not name else None
     if numbers:
-        leave_out |= {f for f, what in apart if of_another_row(what)}
-        beside = [(f, _said(fields, f)) for f in (result.reference_range, result.flag) if f]
-        leave_out |= {f for f, what in beside if not printed(what, row) and of_another_row(what)}
+        leave_out |= strays | {f for f, what in apart if of_another_row(what)}
     return Checked(doubt, frozenset(leave_out))
