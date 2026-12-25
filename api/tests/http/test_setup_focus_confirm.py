@@ -44,7 +44,11 @@ def focus_on(seed: Any, world: dict[str, uuid.UUID]) -> Iterator[None]:
 async def confirm(client: Any, world: dict[str, uuid.UUID]) -> Any:
     """Confirm what the screen shows now: its fingerprint goes back as `seen`, which every confirm must carry."""
     shown = (await client.get(url(world, "focus"))).json()  # someone refused the page is refused the confirm too
-    return await client.post(url(world, "focus/confirm"), json={"seen": shown.get("fingerprint", "0" * 64)})
+    seen = {"seen": shown.get("fingerprint", "0" * 64)}
+    done = await client.post(url(world, "focus/confirm"), json=seen)
+    if done.status_code == 409 and done.json()["error"]["code"] == "no_words":  # warned, as the expert is, and goes on
+        done = await client.post(url(world, "focus/confirm"), json={**seen, "without_words": True})
+    return done
 
 
 def give_period(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> None:
@@ -222,7 +226,7 @@ async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(
         return await real(*args, **kwargs)
 
     client = await client_for(world["expert"])
-    seen = {"seen": (await client.get(url(world, "focus"))).json()["fingerprint"]}
+    seen = {"seen": (await client.get(url(world, "focus"))).json()["fingerprint"], "without_words": True}
     monkeypatch.setattr(routes_focus, "_snapshot", slow)
     done = await asyncio.gather(*(client.post(url(world, "focus/confirm"), json=seen) for _ in range(4)))
     assert [d.status_code for d in done] == [200, 200, 200, 200]
@@ -230,3 +234,46 @@ async def test_confirms_at_the_same_moment_record_one_version_and_none_fails(
     assert {d.json()["version"] for d in done} == {1}
     versions = admin.execute("select count(*) from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert versions == (1,)
+
+
+async def test_an_issue_with_no_ticked_word_is_confirmed_only_after_a_warning(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """WRONG-015: nothing is searched for such an issue, so the server says which it is and records nothing until the
+    expert says to go on."""
+    rows = arrange(admin, world)
+    bare = add_focus_issue(admin, world["case"], number=4, text="Whether the advice was adequate")
+    add_focus_term(admin, world["case"], bare, "colic", origin="ai", status="suggested")  # offered, not ticked
+    client = await client_for(world["expert"])
+    seen = (await client.get(url(world, "focus"))).json()["fingerprint"]
+
+    refused = await client.post(url(world, "focus/confirm"), json={"seen": seen})
+    assert refused.status_code == 409, refused.text
+    assert (refused.json()["error"]["code"], refused.json()["error"]["issues"]) == ("no_words", [4])
+    left = admin.execute(
+        "select (select count(*) from app.focus_versions where case_id = %s),"
+        " (select status from app.focus_issues where id = %s), (select status from app.focus_issues where id = %s)",
+        (world["case"], rows["letter"], bare),
+    ).fetchone()
+    assert left == (0, "suggested", "suggested")  # nothing was confirmed on the way
+
+    done = await client.post(url(world, "focus/confirm"), json={"seen": seen, "without_words": True})
+    assert done.status_code == 200, done.text
+    assert (done.json()["issues"], done.json()["words"]) == (3, 3)
+    # confirming the same again records nothing, so there is nothing to warn of
+    now = (await client.get(url(world, "focus"))).json()["fingerprint"]
+    again = await client.post(url(world, "focus/confirm"), json={"seen": now})
+    assert again.status_code == 200 and again.json()["changed"] is False
+
+
+async def test_no_warning_when_every_issue_has_a_word_or_every_issue_is_taken_out(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    arrange(admin, world)  # the removed issue's word does not matter
+    client = await client_for(world["expert"])
+    for issues in (2, 0):
+        seen = (await client.get(url(world, "focus"))).json()["fingerprint"]
+        done = await client.post(url(world, "focus/confirm"), json={"seen": seen})
+        assert done.status_code == 200, done.text
+        assert done.json()["issues"] == issues
+        admin.execute("update app.focus_issues set status = 'removed' where case_id = %s", (world["case"],))

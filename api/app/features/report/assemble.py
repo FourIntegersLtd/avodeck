@@ -42,6 +42,7 @@ from app.core.storage import CaseFileStorage
 from app.features.report import method_help
 from app.features.report.provenance import Completeness, completeness, page_states, usable_pages
 from app.features.report.scope_facts import current_spot_check, fact_lines, gone_words, pile_in_sight, scope_facts
+from app.features.report.scope_unread import software_unread, unread_lines
 from app.features.report.words import by_number, counted, page_ranges, section_label, word, wording
 
 OPINION = "opinion"
@@ -58,6 +59,7 @@ REFERENCES = "references"
 REVIEW_SCOPE = "review_scope"
 GENERATED = frozenset({OPINION, DECLARATIONS, METHODOLOGY, CHRONOLOGY, DOCUMENTS_LIST, REVIEW_SCOPE})
 SECTION_PURPOSE = "report_section_text"
+# A change of layout in `docx_out.py` or `pdf_out.py` counts too: without it here an older draft can still be signed.
 BUILD_FORMAT = 1  # raise it when what is printed changes in code and no wording does: older drafts are then built again
 PARAGRAPH_PURPOSE = "report_paragraph"
 VALUE_PURPOSE = "report_citation_value"
@@ -533,22 +535,36 @@ async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, cr
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
     """The confirmed focus version the "What I reviewed" appendix is about: only while focused review is on for the
-    CASE (`focus.on_for_case`: the `focus_filter` flag for the case's NAMED EXPERT and the expert's choice, the case's
-    own or else their account default, whoever asks and in the worker alike) and a confirmed version exists
+    CASE (`focus.on_for_case`: the `focus_filter` flag for the case's NAMED EXPERT and the choice saved on the case,
+    never their account default, whoever asks and in the worker alike) and a confirmed version exists
     (decision 0039); otherwise None and the report is as it always was, whatever an earlier build stored."""
     if not await focus.on_for_case(conn, case_id):
         return None
     return await focus.current_focus_version(conn, case_id)
 
 
+OpenedPages = Callable[[AsyncConnection, uuid.UUID, uuid.UUID], Awaitable[set[uuid.UUID]]]
+
+
+async def opened_page_ids(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
+    """`served_page_ids` for a request, access checked once (`app.report_opened_page_ids`, 0621): the API's row-level
+    security on the table checks it again for every page the person opened."""
+    cur = await conn.execute("select app.report_opened_page_ids(%s, %s)", (case_id, person_id))
+    return {row[0] for row in await cur.fetchall()}
+
+
 async def review_scope(
-    conn: AsyncConnection, case_id: uuid.UUID, reads: PageReadLog | None, pack: MergedPack
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    reads: PageReadLog | None,
+    pack: MergedPack,
+    opened_pages: OpenedPages = served_page_ids,
 ) -> list[Para] | None:
     """What the expert reviewed, in words: the records read in full, those read through an entry, those opened and
     not read and those not opened (page numbers only), the issues and words used, the spot check, the facts of the
     sort (`scope_facts`: entries to read in full, entries opened, searches, earlier checks) and what the AI did.
     None when the appendix does not apply. It holds the expert's own issue words, which they confirmed, and no record
-    text."""
+    text. A request passes `opened_page_ids`; the build's own job reads the table."""
     version = await review_scope_active(conn, case_id)
     if version is None:
         return None
@@ -572,9 +588,10 @@ async def review_scope(
             if r.person_id == expert and r.counts_for_citing and r.via != "entry" and r.page_no in number
         }
         via_entry -= whole
-        served = await served_page_ids(conn, case_id, expert)
+        served = await opened_pages(conn, case_id, expert)
     full = read - via_entry
-    # A page that cannot be read and has no typing is its own kind of page: "could not read", not "did not open".
+    # A page that cannot be read and has no typing is its own kind of page, said as it is: the
+    # computer could not read it, nobody typed it in and the expert has not marked it as read (opened or not).
     unreadable = sorted(s.no for pid, s in pages.items() if pid not in read and s.untyped)
     unread = {pid: s for pid, s in pages.items() if pid not in read and not s.untyped}
     opened_unread = sorted(s.no for pid, s in unread.items() if pid in served)
@@ -631,8 +648,9 @@ async def review_scope(
         conn, case_id, version, read=read, opened=read | (served & set(pages)), pages=set(pages), copies=copies
     )
     gone = gone_words(facts, version.version, language)
+    software = unread_lines(await software_unread(conn, case_id, version), language)
     out.append(Para(await _spot_check_line(conn, case_id, language, gone)))
-    out += [Para(line) for line in fact_lines(facts, pack)]
+    out += [Para(line) for line in fact_lines(facts, pack, software)]
     out.append(Para(word(language, "scope_ai")))
     # `focus_terms.origin` is `pack`, `ai` or `expert`; None for a version confirmed before it was kept. It says where
     # a word came from, not that the expert was shown it or ticked it, so neither does the report (FR-03).

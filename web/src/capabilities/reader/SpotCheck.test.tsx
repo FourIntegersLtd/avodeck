@@ -122,6 +122,15 @@ describe("The spot check of a hundred", () => {
     expect(log.views).toEqual(["cursor=20&limit=20", "cursor=20&limit=20"]);
   });
 
+  // ROUGH-020: a word found here names no issue, so it goes on all of them.
+  test("says that a word found here is ticked on every issue, where it is typed and where it is used", async () => {
+    mock({ answers: allAnswered(45), waiting: ["pallor"] });
+    renderAt(AT);
+    await on(1);
+    expect(screen.getByText("These words will be ticked on every issue you have kept in this case.")).toBeVisible();
+    expect(screen.getByText("Is there a word we should look for? When you use it, we tick it on every issue you have kept. To look for it on one issue only, add it to that issue instead. We keep it here until the check is done.")).toBeVisible();
+  });
+
   test("an address with no such part opens the first", async () => {
     mock();
     renderAt(`${AT}&from=lots`);

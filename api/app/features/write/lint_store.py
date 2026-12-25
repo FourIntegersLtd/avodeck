@@ -94,9 +94,16 @@ async def dismissed_issues(
 
 
 async def open_issues(
-    conn: DbConn, crypto: Crypto, case_id: uuid.UUID, opinion_id: uuid.UUID, *, issue_id: uuid.UUID | None = None
+    conn: DbConn,
+    crypto: Crypto,
+    case_id: uuid.UUID,
+    opinion_id: uuid.UUID,
+    *,
+    issue_id: uuid.UUID | None = None,
+    body: str | None = None,
 ) -> list[LintIssueOut]:
-    """The opinion's open warnings, in the order of its sentences (or the one warning `issue_id`)."""
+    """The opinion's open warnings, in the order of its sentences (or the one warning `issue_id`).
+    `body` is the opinion's saved words, from a caller that already has them; without it they are read here."""
     where, arg = ("id = %s", issue_id) if issue_id else ("opinion_id = %s and status = 'open'", opinion_id)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
@@ -105,12 +112,11 @@ async def open_issues(
             (arg,),
         )
         rows = await cur.fetchall()
-    body_row = await (await conn.execute("select body from app.opinions where id = %s", (opinion_id,))).fetchone()
-    spans = (
-        sentence_spans((await crypto.decrypt(conn, case_id, bytes(body_row[0]), purpose=BODY)).decode())
-        if body_row
-        else []
-    )
+    if body is None:
+        found = await (await conn.execute("select body from app.opinions where id = %s", (opinion_id,))).fetchone()
+        if found is not None:
+            body = (await crypto.decrypt(conn, case_id, bytes(found[0]), purpose=BODY)).decode()
+    spans = [] if body is None else sentence_spans(body)
     return [
         LintIssueOut(
             **{

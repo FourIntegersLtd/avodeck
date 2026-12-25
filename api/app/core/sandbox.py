@@ -80,6 +80,9 @@ class SandboxError(Exception):
 # --- the pool --------------------------------------------------------------------------------------------
 
 _ENV_KEPT = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "VIRTUAL_ENV", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")
+# A child handles one page at a time. Left alone, numpy's and scipy's OpenBLAS each start a thread per host CPU and
+# reserve address space for every one, which on a many-CPU host passes the child's limit and ends it mid-call.
+_ONE_THREAD = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 _live: set[subprocess.Popen[bytes]] = set()
 
 
@@ -88,6 +91,7 @@ def _child_env() -> dict[str, str]:
     env = {name: os.environ[name] for name in _ENV_KEPT if name in os.environ}
     env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.update(dict.fromkeys(_ONE_THREAD, "1"))
     return env
 
 

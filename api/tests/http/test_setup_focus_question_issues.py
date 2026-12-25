@@ -327,7 +327,7 @@ async def test_questions_confirmed_before_it_was_switched_on_are_made_issues_the
     flag_on: None,
     admin: psycopg.Connection,
 ) -> None:
-    admin.execute("update app.people set focus_review_default = false where id = %s", (world["expert"],))
+    admin.execute("update app.focus_case_choices set enabled = false where case_id = %s", (world["case"],))
     client = await client_for(world["expert"])
     got = await read_letter(client, world, worker_db)
     finish_jobs(admin, world)
@@ -357,7 +357,7 @@ async def test_a_reworded_question_seeded_on_switching_on_stops_the_letter_pass_
     flag_on: None,
     admin: psycopg.Connection,
 ) -> None:
-    admin.execute("update app.people set focus_review_default = false where id = %s", (world["expert"],))
+    admin.execute("update app.focus_case_choices set enabled = false where case_id = %s", (world["case"],))
     client = await client_for(world["expert"])
     got = await read_letter(client, world, worker_db)
     finish_jobs(admin, world)
@@ -370,6 +370,121 @@ async def test_a_reworded_question_seeded_on_switching_on_stops_the_letter_pass_
     assert [r[1] for r in rows(admin, world)] == ["Was the urgent referral made in time?", ISSUES[0]]
 
 
+# --- on without the switch ever being pressed (WRONG-009) -------------------------------------------------------
+
+
+def on_with_no_seeding(admin: psycopg.Connection, world: dict[str, uuid.UUID], enabled: bool) -> None:
+    """The case's row as it stands when nothing pressed the case's own switch, so none of its steps ran."""
+    admin.execute(
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, %s, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (world["case"], enabled, world["expert"]),
+    )
+
+
+async def test_issues_still_to_find_are_said_and_found_when_the_expert_asks(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    on_with_no_seeding(admin, world, False)
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    finish_jobs(admin, world)
+    await confirm(client, world, by_number(got)[1])
+    await confirm(client, world, by_number(got)[3])
+    on_with_no_seeding(admin, world, True)
+
+    shown = (await client.get(url(world, "focus"))).json()
+    assert (shown["issues"], shown["reading"], shown["issues_to_find"]) == ([], False, True)
+    before = len(jobs(admin, world))
+    found = await client.post(url(world, "focus/find-issues"))
+    assert found.status_code == 200, found.text
+    assert found.json() == {"found": 2, "reading": True}
+    shown = (await client.get(url(world, "focus"))).json()
+    assert [i["text_verbatim"] for i in shown["issues"]] == [by_number(got)[n]["text_verbatim"] for n in (1, 3)]
+    assert (shown["reading"], shown["issues_to_find"]) == (True, False)  # the letter's own issues are on their way
+    again = await client.post(url(world, "focus/find-issues"))  # a double tap makes nothing twice
+    assert again.json() == {"found": 0, "reading": True}
+    assert len(jobs(admin, world)) == before + 1
+
+    letter_pass = jobs(admin, world)[-1][0]
+    await run_job(worker_db, world, str(letter_pass))
+    for status in ("running", "done"):
+        admin.execute("update app.jobs set status = %s where id = %s", (status, letter_pass))
+    shown = (await client.get(url(world, "focus"))).json()
+    assert len(shown["issues"]) == 3 and (shown["reading"], shown["issues_to_find"]) == (False, False)
+    assert (await client.post(url(world, "focus/find-issues"))).json() == {"found": 0, "reading": False}
+    changed = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'focus.choice_changed'", (world["case"],)
+    ).fetchone()
+    assert changed == (0,)  # nobody changed the switch, and nothing says they did
+
+
+async def test_a_letter_that_waits_for_a_name_is_not_said_to_be_being_read(
+    client_for: ClientFor, world: dict[str, uuid.UUID], flag_on: None, admin: psycopg.Connection
+) -> None:
+    """Nothing reads a letter before the person it is about is named, so "still reading" would stand for ever."""
+    on_with_no_seeding(admin, world, True)
+    client = await client_for(world["expert"])
+    await add_letter(client, world)
+    assert (await client.get(url(world, "focus"))).json()["reading"] is True
+    admin.execute("delete from app.case_subject_identity where case_id = %s", (world["case"],))
+    shown = (await client.get(url(world, "focus"))).json()
+    assert (shown["reading"], shown["issues_to_find"]) == (False, False)
+    assert (await client.get(url(world, "questions"))).json()["warnings"] == ["setup.questions.warning.needs_name"]
+
+
+async def test_after_the_letter_pass_failed_the_way_on_is_to_read_the_letter_again(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    flag_on: None,
+    admin: psycopg.Connection,
+) -> None:
+    on_with_no_seeding(admin, world, False)
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    finish_jobs(admin, world)
+    on_with_no_seeding(admin, world, True)
+    assert (await client.get(url(world, "focus"))).json()["letter_failed"] is False
+    assert (await client.post(url(world, "focus/find-issues"))).json()["reading"] is True
+    looked = admin.execute(
+        "select count(*) from app.audit_log where case_id = %s and action = 'focus.issues_looked_for'",
+        (world["case"],),
+    ).fetchone()
+    assert looked == (1,)
+    letter_pass = jobs(admin, world)[-1][0]
+    for status in ("running", "failed"):
+        admin.execute("update app.jobs set status = %s where id = %s", (status, letter_pass))
+    shown = (await client.get(url(world, "focus"))).json()
+    assert (shown["issues"], shown["reading"], shown["issues_to_find"]) == ([], False, False)
+    assert shown["letter_failed"] is True
+    assert (await client.get(url(world, "questions"))).json()["read_failed"] is True  # where "Read it again" is
+    await confirm(client, world, by_number(got)[1])  # its issue is there, and the letter's own are still missing
+    shown = (await client.get(url(world, "focus"))).json()
+    assert (len(shown["issues"]), shown["letter_failed"]) == (1, True)
+
+
+async def test_only_the_named_expert_asks_for_the_issues_and_only_while_it_is_on(
+    client_for: ClientFor, world: dict[str, uuid.UUID], flag_on: None, admin: psycopg.Connection
+) -> None:
+    on_with_no_seeding(admin, world, True)
+    path = url(world, "focus/find-issues")
+    assert (await (await client_for(None)).post(path)).status_code == 401
+    for person in ("assistant", "viewer"):
+        assert (await (await client_for(world[person])).post(path)).status_code == 403, person
+    assert (await (await client_for(world["outsider"])).post(path)).status_code == 404
+    client = await client_for(world["expert"])
+    assert (await client.post(path)).json() == {"found": 0, "reading": False}  # no letter and no question yet
+    on_with_no_seeding(admin, world, False)
+    assert (await client.post(path)).status_code == 404
+
+
 # --- no wording of its own in the code, and no text in logs ---------------------------------------------------
 
 
@@ -378,8 +493,8 @@ async def test_it_works_under_the_fixture_packs_and_adds_the_packs_words_not_the
 ) -> None:
     expert = seed.person()
     org = seed.org(kind="personal", members={expert: "owner"})
-    case = seed.case(org, expert, status="active")  # the fixture packs
     admin.execute("update app.people set focus_review_default = true where id = %s", (expert,))
+    case = seed.case(org, expert, status="active")  # the fixture packs
     seed.flag("focus_filter", "person", expert)
     topic = FIXTURE.raw("specialty", "focus_topics.yaml")["topics"][0]
     wording = f"Whether the {topic['triggers'][0]} was recognised"

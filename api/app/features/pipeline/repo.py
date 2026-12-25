@@ -28,6 +28,20 @@ NOT_SET_ASIDE = (
     " and (p.duplicate_of_page_id is null or coalesce(a.duplicate_status, '') <> 'confirmed'))"
 )
 
+# A copy the bundle and copies screens show as "set aside" (`summary_counts`), whose original is still in the records:
+# confirmed by the expert, or suggested by the software, which matched the words. Those screens never also list it as
+# missed (WRONG-008): the page it copies carries what it says, and is listed itself when it was not read. A copy only a
+# person suggested stays listed until the expert decides, since no words were compared. So does a copy of a page taken
+# out ("not this patient"), which may be the only one left. Needs `p` and `a`.
+SHOWN_AS_COPY = (
+    "(p.duplicate_of_page_id is not null"
+    " and (a.duplicate_status = 'confirmed' or a.duplicate_status = 'suggested' and a.duplicate_by is null)"
+    " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
+)
+_UNREAD = (
+    "((p.text_source is null and p.image_path is not null) or (p.text_source is not null and a.extracted_at is null))"
+)
+
 RECORDS_KIND = "records"  # the core document kind that becomes numbered pages
 
 
@@ -668,18 +682,37 @@ async def pages_to_extract(
 
 
 async def unread_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list[int]:
-    """Pages of the records the processing has not finished: no words yet, or words not yet extracted. Copies and
-    pages set aside are not pages to read (U-015)."""
+    """Pages of the records the processing has not finished: no words yet, or words not yet extracted. Copies,
+    suggested ones too, and pages set aside are not pages to read (U-015, WRONG-008)."""
     cur = await conn.execute(
         "select p.bundle_page_no from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
         + NOT_SET_ASIDE
-        + " and ((p.text_source is null and p.image_path is not null)"
-        " or (p.text_source is not null and a.extracted_at is null))"
-        " order by p.bundle_page_no",
+        + " and not "
+        + SHOWN_AS_COPY
+        + " and "
+        + _UNREAD
+        + " order by p.bundle_page_no",
         (case_id,),
     )
     return [int(r[0]) for r in await cur.fetchall()]
+
+
+async def unread_copy_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
+    """The copies nobody has confirmed that `unread_page_numbers` leaves out: the records transcript still waits for
+    them, so the screen offers to read them, without calling them missed."""
+    cur = await conn.execute(
+        "select count(*) from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + " and "
+        + SHOWN_AS_COPY
+        + " and "
+        + _UNREAD,
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return int(row[0]) if row else 0
 
 
 async def no_fact_pages(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list[int], list[int]]:
@@ -692,6 +725,8 @@ async def no_fact_pages(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list
         " from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
         + NOT_SET_ASIDE
+        + " and not "
+        + SHOWN_AS_COPY
         + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
         " and not exists (select 1 from app.facts f where f.page_id = p.id"
         " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread', 'duplicate'))"
@@ -956,6 +991,17 @@ async def pages_to_hash(conn: AsyncConnection, case_id: uuid.UUID) -> list[uuid.
         (case_id,),
     )
     return [r[0] for r in await cur.fetchall()]
+
+
+NO_HASH_STEP = "nohash_"  # a `job_steps` row per page this job could not hash
+
+
+async def unhashable_pages(conn: AsyncConnection, job_id: uuid.UUID) -> set[uuid.UUID]:
+    """The pages this job has already failed to hash."""
+    cur = await conn.execute(
+        "select step from app.job_steps where job_id = %s and starts_with(step, %s)", (job_id, NO_HASH_STEP)
+    )
+    return {uuid.UUID(r[0].removeprefix(NO_HASH_STEP)) for r in await cur.fetchall()}
 
 
 async def store_hashes(
