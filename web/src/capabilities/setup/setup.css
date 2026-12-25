@@ -20,8 +20,12 @@
 .av-setup-chip { font-size: var(--text-body); padding: var(--space-1) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface-soft); }
 .av-setup-footer { position: sticky; bottom: 0; background: var(--surface-soft); padding: var(--space-3) 0; align-items: center; gap: var(--space-4); }
 .av-setup-addissue { scroll-margin: var(--space-4) 0 calc(var(--button-min-height) + var(--space-7)); }
-/* In a short window, or a narrow one where its buttons wrap, the bar would cover what is being filled in, so it stays at the end of the page. */
-@media (max-height: 640px), (max-width: 800px) { .av-setup-footer { position: static; } }
+/* On a small screen the bar still stays at the bottom. Its buttons wrap there and make it taller, so it wraps tightly, and
+   what takes the cursor scrolls that much further clear of it. */
+@media (max-width: 800px) {
+  .av-setup-footer { flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) 0; }
+  .av-setup-addissue, .av-page:has(.av-setup-footer) :is(input, textarea, select, a, button) { scroll-margin-bottom: 240px; }
+}
 .av-setup-count { color: var(--ink-soft); }
 .av-setup-eyebrow { font-size: var(--text-small); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-soft); margin: 0; }
 .av-setup-answer { font-weight: 600; color: var(--green); }
