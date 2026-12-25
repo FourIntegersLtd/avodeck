@@ -34,6 +34,11 @@ NOT_YET_PREPARED = frozenset({"draft", "processing"})
 
 _ANSWERED = "('confirmed', 'edited')"
 
+# The facts there are to decide: on a page that is there to read, and not taken back by the system. A suggestion the
+# system withdrew (a duplicate, a page read again) is stored as rejected, but nobody decided it.
+_FACTS_TO_DECIDE = f"""from app.facts f join app.pages p on p.id = f.page_id
+            where f.case_id = %(case)s and f.withdrawn_reason is null and {not_set_aside_sql("p")}"""
+
 # Each meter as two scalar SQL expressions over the case (`%(case)s`): (done, total).
 # Pages set aside are not there to read, as in the reader's own progress; a copy only suggested still is.
 METERS: dict[str, tuple[str, str]] = {
@@ -48,8 +53,8 @@ METERS: dict[str, tuple[str, str]] = {
         "(select count(*) from app.questions where case_id = %(case)s)",
     ),
     "facts_decided": (
-        "(select count(*) from app.facts where case_id = %(case)s and status <> 'suggested')",
-        "(select count(*) from app.facts where case_id = %(case)s)",
+        f"(select count(*) {_FACTS_TO_DECIDE} and f.status <> 'suggested')",
+        f"(select count(*) {_FACTS_TO_DECIDE})",
     ),
     "questions_with_opinion": (
         f"""(select count(*) from app.questions q where q.case_id = %(case)s and q.status in {_ANSWERED}

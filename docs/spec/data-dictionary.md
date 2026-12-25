@@ -541,7 +541,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear and none was set (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
 | available_at / availability_basis | When the clinician could first have seen it, and how we know. Set through `app.set_fact_availability()`, which keeps the fact version |
 | status | Suggested, checked by the expert, not right, or changed |
-| withdrawn_reason | Set when the system, not the expert, withdrew a suggestion: `reread` (the page was read again), `replaced` (a clearer copy or a new run), `split` (the page was cut in two), `duplicate` (the same fact was stored twice on the page). Empty for the expert's own "not right" |
+| withdrawn_reason | Set when the system, not the expert, withdrew a suggestion: `reread` (the page was read again), `replaced` (a clearer copy or a new run), `split` (the page was cut in two), `duplicate` (the same fact was stored twice on the page). Empty for the expert's own "not right". A withdrawn fact is not shown to the expert and not counted as checked |
 | version | Goes up when the fact is changed, so citations know |
 | model_task / model_id / prompt_version | Which AI task, model and instructions suggested it |
 
