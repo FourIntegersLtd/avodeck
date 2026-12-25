@@ -288,7 +288,88 @@ def test_pv02_control_a_status_change_with_its_log_row_in_the_same_transaction_i
 ) -> None:
     fact_id, move = _move(admin, db_world, start, end)
     as_expert(api_conn, db_world)
-    assert attempt(api_conn, move, log_row(db_world, fact_id, action="correct")) is None
+    if start == "rejected":  # BLOCKS-001: the check log says it was checked before it was marked not right
+        admin.execute(*log_row(db_world, fact_id, action="correct"))
+        admin.execute(*log_row(db_world, fact_id, action="not_right"))
+    assert attempt(api_conn, move, log_row(db_world, fact_id, action="undo" if start == "rejected" else "correct")) is (
+        None
+    )
+
+
+# BLOCKS-001: a fact marked not right goes back only to what the check log says it was.
+HISTORIES: dict[str, tuple[list[str], str | None]] = {
+    "never checked": (["not_right"], "suggested"),
+    "checked": (["correct", "not_right"], "verified"),
+    "changed": (["correct", "edit", "not_right"], "edited"),
+    "changed, then confirmed after a re-read": (["edit", "correct", "not_right"], "edited"),
+    "moved after its check": (["correct", "move", "not_right"], "verified"),
+    "check undone": (["correct", "undo", "not_right"], "suggested"),
+    "rejected and undone before": (["edit", "not_right", "undo", "not_right"], "edited"),
+    "wrongly checked by the old Undo": (["not_right", "correct", "not_right"], "verified"),
+    "a new named expert since": (["correct", "reset", "not_right"], "suggested"),
+    "rejected with no row in the log": ([], None),
+}
+
+
+@pytest.mark.parametrize("history", sorted(HISTORIES))
+def test_a_fact_marked_not_right_goes_back_only_to_what_it_was(
+    admin: psycopg.Connection, api_conn: psycopg.Connection, db_world: dict[str, Any], history: str
+) -> None:
+    actions, allowed = HISTORIES[history]
+    fact_id = _fact(admin, db_world, "rejected")
+    for action in actions:
+        admin.execute(*log_row(db_world, fact_id, person=action != "reset", action=action))
+    as_expert(api_conn, db_world)
+    # Every refused status first, the allowed one last, so each of the three is tried for every history.
+    for target in sorted(("suggested", "verified", "edited"), key=lambda t: (t == allowed, t)):
+        out = attempt(
+            api_conn,
+            ("update app.facts set status = %s where id = %s", (target, fact_id)),
+            log_row(db_world, fact_id, action="undo"),
+        )
+        assert out == (None if target == allowed else REFUSED), target
+        now = api_conn.execute("select status from app.facts where id = %s", (fact_id,)).fetchone()
+        assert now == (target if target == allowed else "rejected",)
+
+
+def test_a_fact_marked_not_right_does_not_become_a_suggestion_without_a_log_row(
+    admin: psycopg.Connection, api_conn: psycopg.Connection, db_world: dict[str, Any]
+) -> None:
+    fact_id = _fact(admin, db_world, "rejected")
+    admin.execute(*log_row(db_world, fact_id, action="not_right"))
+    as_expert(api_conn, db_world)
+    move = ("update app.facts set status = 'suggested' where id = %s", (fact_id,))
+    assert attempt(api_conn, move) == REFUSED
+    assert attempt(api_conn, move, log_row(db_world, fact_id, action="undo")) is None
+
+
+def test_an_earlier_undo_of_a_page_set_aside_does_not_check_a_fact_marked_not_right_since(
+    admin: psycopg.Connection, api_conn: psycopg.Connection, db_world: dict[str, Any]
+) -> None:
+    """Only the undo being made now may use the list it kept (`prior_facts`), not one from before."""
+    fact_id = _fact(admin, db_world, "rejected")
+    admin.execute(*log_row(db_world, fact_id, action="not_right"))
+    admin.execute(
+        "insert into app.page_quarantines (case_id, bundle_id, page_id, status, reason, closed_at, prior_facts)"
+        " select %s, p.bundle_id, p.id, 'undone', 'not_this_person', now() - interval '1 day',"
+        " jsonb_build_array(jsonb_build_object('id', %s::uuid, 'status', 'verified')) from app.pages p where p.id = %s",
+        (db_world["case"], fact_id, db_world["page"]),
+    )
+    admin.execute("update app.pages set quarantined = true where id = %s", (db_world["page"],))
+    as_expert(api_conn, db_world)
+    move = ("update app.facts set status = 'verified' where id = %s", (fact_id,))
+    assert attempt(api_conn, move, log_row(db_world, fact_id, action="correct")) == REFUSED
+
+
+def test_a_withdrawn_suggestion_is_not_put_back_by_the_running_app(
+    admin: psycopg.Connection, api_conn: psycopg.Connection, db_world: dict[str, Any]
+) -> None:
+    fact_id = _fact(admin, db_world, "suggested")
+    admin.execute("update app.facts set status = 'rejected', withdrawn_reason = 'reread' where id = %s", (fact_id,))
+    admin.execute(*log_row(db_world, fact_id, action="not_right"))
+    as_expert(api_conn, db_world)
+    move = ("update app.facts set status = 'suggested' where id = %s", (fact_id,))
+    assert attempt(api_conn, move, log_row(db_world, fact_id, action="undo")) == REFUSED
 
 
 def test_pv02_a_status_change_of_another_fact_is_not_covered_by_this_facts_log_row(
