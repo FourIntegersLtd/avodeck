@@ -46,6 +46,13 @@ const VERIFY_AT_CITE = "verify_at_cite";
 const openFact = (facts: Fact[] | null, focus: string | null, cite: boolean) =>
   facts?.find((f) => f.id === focus) ?? (cite ? null : (facts?.find((f) => f.status === "suggested") ?? facts?.[0] ?? null));
 type Action = "correct" | "not_right" | "edit";
+
+/** Why a check, or taking one back, was refused, where the server gives a reason of its own. */
+function refusal(error: unknown): string {
+  const code = error instanceof ApiError ? error.code : null;
+  if (code === "fact_relied_on" || code === "undo_first" || code === "nothing_to_undo") return w(`read.error.${code}`);
+  return errorMessage(error);
+}
 type EditDraft = { id: string; text: string; words: string[]; fields: Record<string, string>; eventDate: string | null; misread: boolean };
 
 type MoveDraft = { id: string; page: number; words: PageWord[] | null; chosen: string[]; problem: string | null; readFirst: boolean };
@@ -429,7 +436,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         const notOnPage = refused && error.code !== "words_needed" && error.code !== "invalid_fields";
         const text = refused
           ? w(error.code === "words_needed" ? "read.error.words_needed" : error.code === "invalid_fields" ? "read.error.invalid_fields" : "read.error.not_in_page")
-          : errorMessage(error, {});
+          : refusal(error);
         if (inForm) setFormError({ text, typeOut: notOnPage, tick: notOnPage && editing?.id === fact.id, action: errorAction(error, caseId) });
         else setNotice(text);
       }
@@ -574,7 +581,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         setNotice(w("read.error.stale"));
         await loadFacts();
       } else {
-        setNotice(error instanceof ApiError && error.code === "fact_relied_on" ? w("read.error.fact_relied_on") : errorMessage(error));
+        setNotice(refusal(error));
       }
     } finally {
       setBusy(false);

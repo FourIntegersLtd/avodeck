@@ -143,7 +143,7 @@ export const QUESTION_2 = "00000000-0000-0000-0000-0000000000b2";
 
 /** The issues as `GET /focus` answers, with nothing waiting to be confirmed. */
 export const focusNow = (over: Partial<Schemas["FocusOut"]> = {}): Schemas["FocusOut"] => ({
-  fingerprint: "a".repeat(64), pending_changes: false, packs_updated: false, unticked_for_you: 0, index_date: null, period: null, issues: [], version: 1, reading: false, ai_terms_available: false, ...over,
+  fingerprint: "a".repeat(64), pending_changes: false, packs_updated: false, unticked_for_you: 0, index_date: null, period: null, issues: [], version: 1, reading: false, issues_to_find: false, letter_failed: false, ai_terms_available: false, ...over,
 });
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
@@ -181,6 +181,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     clipRemoves: [],
   };
   let clips = [...(opts.clips ?? [])];
+  const beforeRejection = new Map<string, Schemas["FactOut"]["status"]>();
   let turn = opts.turn ?? 0;
   let asked = false;
   const listed = (n: number) => ({ page_no: n, page_id: pageId(n), source_type: null, read: (opts.readPages ?? []).includes(n), in_period: null, unreadable: false, duplicate_of_page_no: null, turn: 0 });
@@ -310,10 +311,12 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
       const current = api.facts.find((f) => f.id === params.id)!;
       const status = body.action === "correct" ? "verified" : body.action === "not_right" ? "rejected" : "edited";
+      if (status === "rejected") beforeRejection.set(current.id, current.status);
       const next = {
         ...current,
         status: body.action === "correct" && current.needs_recheck ? current.status : status,
         needs_recheck: false,
+        can_undo_not_right: status === "rejected",
         version: current.version + 1,
         value: body.action === "edit" && body.new_value != null ? String(body.new_value) : current.value,
         fields: body.action === "edit" && body.fields != null ? { ...current.fields, ...(body.fields as Record<string, unknown>) } : current.fields,
@@ -325,7 +328,9 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       api.undos.push({ id: String(params.id), ifMatch: request.headers.get("If-Match") });
       if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
       const current = api.facts.find((f) => f.id === params.id)!;
-      const next = { ...current, status: "suggested" as const, version: current.version + 1 };
+      // As the server does it: back to what it was before "Not right", else to a suggestion.
+      const status = current.status === "rejected" ? (beforeRejection.get(current.id) ?? "suggested") : ("suggested" as const);
+      const next = { ...current, status, version: current.version + 1 };
       api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
       return json(next, 200);
     }),

@@ -91,7 +91,11 @@ def big(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
         add_run(admin, w, route)
     for person in (expert, assistant, viewer, stranger):
         seed.flag("focus_filter", "person", person)
-    admin.execute("insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (case, expert))
+    admin.execute(
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (case, expert),
+    )
     return w
 
 

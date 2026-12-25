@@ -107,7 +107,9 @@ async def test_nothing_confirmed_yet(
 ) -> None:
     fresh = seed.case(seed.org(kind="personal", members={world["expert"]: "owner"}), world["expert"], status="active")
     admin.execute(
-        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (fresh, world["expert"])
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (fresh, world["expert"]),
     )
     got = await (await client_for(world["expert"])).get(f"/v1/cases/{fresh}/focus/searches")
     assert (got.status_code, got.json()) == (200, {"focus_version": None, "searches": []})

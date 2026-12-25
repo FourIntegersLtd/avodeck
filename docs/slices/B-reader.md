@@ -8,7 +8,7 @@ The expert reads every page of the bundle themselves. AI suggestions for a page 
 ## Screens
 - 09 Reading (`S09-Reader`): page image, "Mark as read", suggestions with highlighted words, keyboard navigation, progress
 - 10 Pages we couldn't read (`S10-CouldntRead`): queue, expert transcription (typed or dictated), relevance, clearer-copy request, optional second reading
-- 09c Reading by what matters (S09c, at `/cases/{id}/read/reading-order?group=`; the old address `read/piles?pile=` leads there; ADR 0039, on for a case only when the staff flag `focus_filter` is on AND the expert's choice for the case resolves to on: the case's own choice, else the account default, else off; either off, the reader is as before): the entries in groups (matches, possible, always shown, could not be read reliably, not matched), nothing hidden and page order one tap away, one "I've read this" for each entry, the words that matched marked on the page once it is read, and the spot check of the "not matched" group
+- 09c Reading by what matters (S09c, at `/cases/{id}/read/reading-order?group=`; the old address `read/piles?pile=` leads there; ADR 0039, on for a case only when the staff flag `focus_filter` is on AND the choice saved on the case is on; either off, the reader is as before): the entries in groups (matches, possible, always shown, could not be read reliably, not matched), nothing hidden and page order one tap away, one "I've read this" for each entry, the words that matched marked on the page once it is read, and the spot check of the "not matched" group
 - Today cards: registers "pages left to read" and "pages to type out" via `NeedsYouItem`
 
 ## Endpoints (architecture 5.2)
@@ -159,6 +159,7 @@ Pull requests 2 (reader web) and 6 of the plan. Table owned: `focus_spot_checks`
 ## UX audit fixes (2026-12-22, decisions 0041 to 0046)
 
 - Undo a check: `POST /cases/{id}/facts/{fact_id}/undo` (named expert, action `undo_check`). Refused once an opinion, report section, written answer, report change, citation, point or Points against flag rests on the fact (migrations 0237, 0238). The log takes the action `undo` (migration 0237).
+- Undo "Not right" (QA 25 Dec, BLOCKS-001): the same route gives a rejected fact back the status the check log says it had (suggested, verified or edited; migration 0240). `correct` on a rejected fact is refused, so an undo never checks a fact. `FactOut.can_undo_not_right` says whether the Undo button is shown.
 - Checking a fact (verify or check a set) queues slice D's `suggest_links` job when the case has a confirmed question and none is already waiting.
 - Bulk check: `POST /cases/{id}/pages/{n}/facts/check` (named expert, action `bulk_check`), only after the page is read.
 - Keys that save something are off until switched on under "Keyboard shortcuts"; the setting lasts for the visit.

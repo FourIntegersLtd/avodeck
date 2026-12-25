@@ -1293,7 +1293,8 @@ export interface paths {
         put?: never;
         /**
          * Undo Check
-         * @description Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact.
+         * @description Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
+         *     the fact. "Not right": rejected to the status the check log says the fact had before.
          */
         post: operations["undo_check_v1_cases__case_id__facts__fact_id__undo_post"];
         delete?: never;
@@ -1440,6 +1441,7 @@ export interface paths {
          * @description Record the issues and ticked words as the next focus version, unless they are what the last version holds.
          *     `seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.
          *     A case confirmed before may be confirmed with every issue taken out: the version then holds none.
+         *     An issue with no ticked word is confirmed only `without_words` (409 `no_words`): no word is looked for on it.
          */
         post: operations["confirm_focus_v1_cases__case_id__focus_confirm_post"];
         delete?: never;
@@ -1462,6 +1464,27 @@ export interface paths {
         get: operations["count_core_v1_cases__case_id__focus_core_count_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cases/{case_id}/focus/find-issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find Issues
+         * @description Look for the issues that were never looked for (`FocusOut.issues_to_find`): what the case's own switch does when
+         *     it is pressed, for a case where focused review is on and nobody pressed it. The switch itself is not touched.
+         */
+        post: operations["find_issues_v1_cases__case_id__focus_find_issues_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3427,7 +3450,8 @@ export interface paths {
         put?: never;
         /**
          * Run Final Check
-         * @description `?build=true` ("Check my report"): the same job builds the report first, then checks it.
+         * @description `?build=true` ("Check my report"): the same job first builds a new draft if the report would now print
+         *     something else, then checks it (ROUGH-016).
          */
         post: operations["run_final_check_v1_cases__case_id__report_final_check_post"];
         delete?: never;
@@ -6349,6 +6373,11 @@ export interface components {
              */
             unopened_documents: components["schemas"]["Document"][];
             /**
+             * Unread Copies
+             * @default 0
+             */
+            unread_copies: number;
+            /**
              * Unread Pages
              * @default []
              */
@@ -8353,6 +8382,12 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Can Undo Not Right
+             * @description Marked not right by the expert, so `undo` can put it back to what it was.
+             * @default false
+             */
+            can_undo_not_right: boolean;
+            /**
              * Cites Correction
              * @description Cites words the expert read differently from the computer ('Read by you').
              * @default false
@@ -8450,6 +8485,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** New Draft No */
+            new_draft_no?: number | null;
             /**
              * Not Run
              * @default []
@@ -8621,7 +8658,7 @@ export interface components {
         FocusChoiceOut: {
             /**
              * Account Default
-             * @description The expert's default for their cases.
+             * @description What the expert's next new case will start with.
              */
             account_default: boolean;
             /**
@@ -8631,7 +8668,7 @@ export interface components {
             available: boolean;
             /**
              * Case Choice
-             * @description The expert's choice for this case; none while none was made.
+             * @description The choice saved on this case.
              */
             case_choice: boolean | null;
             /**
@@ -8651,6 +8688,11 @@ export interface components {
              * @description The `fingerprint` of the `GET /focus` the expert was shown.
              */
             seen: string;
+            /**
+             * Without Words
+             * @description The expert was told which issues have no ticked word, so no word is looked for on them, and goes on. Without it such a confirm is refused: 409 `no_words`, with the numbers of those `issues`.
+             */
+            without_words?: boolean | null;
         };
         /** FocusConfirmedOut */
         FocusConfirmedOut: {
@@ -8689,6 +8731,19 @@ export interface components {
         FocusDefaultIn: {
             /** Enabled */
             enabled: boolean;
+        };
+        /** FocusFoundOut */
+        FocusFoundOut: {
+            /**
+             * Found
+             * @description How many issues the questions already confirmed gave now.
+             */
+            found: number;
+            /**
+             * Reading
+             * @description A letter is being read for its issues, so more may appear.
+             */
+            reading: boolean;
         };
         /** FocusIssueOut */
         FocusIssueOut: {
@@ -8744,6 +8799,16 @@ export interface components {
             index_date: string | null;
             /** Issues */
             issues: components["schemas"]["FocusIssueOut"][];
+            /**
+             * Issues To Find
+             * @description Issues were never looked for in a letter already read, or a question the expert confirmed has given none: `POST /focus/find-issues` does both. False while a letter is being read.
+             */
+            issues_to_find: boolean;
+            /**
+             * Letter Failed
+             * @description The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again` tries once more. False while one is being read.
+             */
+            letter_failed: boolean;
             /**
              * Packs Updated
              * @description The packs or the searches have changed since the newest confirmed version and the expert changed nothing: the records are still sorted by the earlier ones until they confirm again.
@@ -8937,6 +9002,29 @@ export interface components {
             url: string | null;
             /** Version Label */
             version_label: string;
+        };
+        /**
+         * GuidanceDates
+         * @description Days the guidance was looked up for, both ends included, and where they came from: `period` the one confirmed
+         *     for the issues, `case` the case's own period of care, `question` the question's wording, `event` the days around
+         *     the confirmed date of the event, `entry` the date of one entry, `asked` the day the request named.
+         */
+        GuidanceDates: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "period" | "case" | "question" | "event" | "entry" | "asked";
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -15262,6 +15350,11 @@ export interface components {
             chips: components["schemas"]["Chip"][];
             /** Guidance */
             guidance: components["schemas"]["WorkspaceGuidance"][];
+            /**
+             * Guidance Dates
+             * @default []
+             */
+            guidance_dates: components["schemas"]["GuidanceDates"][];
             /** Guidance On */
             guidance_on: string | null;
             /** Legal Test */
@@ -19404,6 +19497,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CoreCountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error: the `code` says which (architecture 5.1) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    find_issues_v1_cases__case_id__focus_find_issues_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FocusFoundOut"];
                 };
             };
             /** @description Validation Error */

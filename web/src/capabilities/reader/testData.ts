@@ -71,6 +71,7 @@ export function fact(n: number, over: Partial<Schemas["FactOut"]> = {}): Schemas
     event_date: "2024-05-15",
     status: "suggested",
     cites_correction: false,
+    can_undo_not_right: over.status === "rejected",
     version: 1,
     flagged: false,
     needs_recheck: false,

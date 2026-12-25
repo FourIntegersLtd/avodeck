@@ -19,7 +19,7 @@ A field ending in `_id` points to a row in another table (e.g. `page_id` → a p
 | timezone | Their local time zone, used to show dates and deadlines |
 | home_region | Which country's system they belong to (UK, Australia, Canada) |
 | records_custodian | Someone they nominate to look after their served cases if they die or can't work (name and email, both or neither; `PUT /me/custodian`, step-up) |
-| focus_review_default | Whether they want focused review (decision 0039) in their cases unless a case says otherwise. Off until they choose. Shown on Account and security only while the staff flag is on for them; `PUT /me/focus-default`, no step-up |
+| focus_review_default | Whether their new cases start with focused review on (decision 0039). Each case keeps the setting it was made with, so changing this changes no case that exists. Off until they choose. Shown on Account and security only while the staff flag is on for them; `PUT /me/focus-default`, no step-up |
 | closed_at | When they closed their account (empty if active). From then on they can only sign in to read the served cases they are named on |
 | email_bounced_at | When an email to them bounced; no more emails until the address changes |
 | must_change_password | They signed in with a temporary password from Avodeck support and must choose their own before anything else (cleared when they change or reset it; the app cannot set it directly) |
@@ -456,7 +456,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | availability_evidence | When the page was received, filed, seen or sent to the clinician: each with its words on the page and the date read by code in the pack's date order (empty when the printed date could be read two ways) |
 | needs_human / reason | Whether a person must check the page, with a short reason: OCR or words-check reasons (`ocr_failed` when the reading service failed, `altered` when the page file no longer matches its fingerprint, `no_words` when the page was read and is really empty, `invalid_output`, and the words check's own codes `not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`), or, when the page reads cleanly but extraction found too little of it, `no_facts` (nothing kept) or `low_coverage` (under half the page's words covered). A short page with some words but no facts gets the lighter `few_words` (fewer than 40 countable words, the line below which the coverage check never speaks); it does not ask for a person to check. A suggested copy (`duplicate_status` = `suggested`) is still read and extracted; only an expert-confirmed copy is set aside |
 | model_id | Which model read the page |
-| refusal_codes | Every reason a suggestion on the page was refused for the words check (`not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`): codes only, never text. `reason` keeps the first |
+| refusal_codes | Every reason a suggestion on the page was refused for the words check (`not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`), or dropped because it cites a crossed-out word (`crossed_out`): codes only, never text. `reason` keeps the first |
 | read_failure | Why the page has no words: `ocr_failed` (the reading service failed) or `altered` (the page file changed). Empty for a page read as it is, including one read as empty (`reason` = `no_words`) |
 | duplicate_status / duplicate_by / duplicate_at / duplicate_version | Whether it was set aside as a duplicate, who decided and when (If-Match) |
 | references_checked_at | When its mentions of other documents were checked |
@@ -539,6 +539,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | word_ids[] | The exact words on the page it came from, the proof |
 | bbox | The box drawn around it on the page |
 | event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear and none was set (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
+| date_word_ids | The words on the page that print the date: in the words the fact cites, or above them. Empty when the date was stored before this was kept (0165), was typed by the expert, or the page was read again |
 | available_at / availability_basis | When the clinician could first have seen it, and how we know. Set through `app.set_fact_availability()`, which keeps the fact version |
 | status | Suggested, checked by the expert, not right, or changed |
 | withdrawn_reason | Set when the system, not the expert, withdrew a suggestion: `reread` (the page was read again), `replaced` (a clearer copy or a new run), `split` (the page was cut in two), `duplicate` (the same fact was stored twice on the page). Empty for the expert's own "not right". A withdrawn fact is not shown to the expert and not counted as checked |
@@ -550,7 +551,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | person_id | Who checked it; empty only for `remapped` rows, which the reading job writes (0207) |
 | seq | Its place in the case's list of checks |
-| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check was taken back (decision 0042, 0237), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
+| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check, or the "not right", was taken back (decision 0042, 0237, 0240), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
 | old_value / new_value / reason | What it was, what it became, and why |
 | (shown to the client) | A fact read by the client carries `verified_by` and `verified_at`: the person and time of its latest check, taken from this log; empty while the fact is only suggested |
 | old_fields / new_fields | The details before and after a change |
@@ -1028,7 +1029,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style | Page references or paragraph references |
 | acknowledged_declaration_version | The pack declaration version the expert has read |
-| build_for_job | The final check run that must first build the report ("Check my report") |
+| build_for_job | The final check run that must first build the report again if it would now print something else ("Check my report") |
 
 ### report_section_texts
 | Field | In plain words |
@@ -1055,6 +1056,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | front_matter_sha | A fingerprint (no words) of the title page, conflicts statement, added declaration lines and questions as printed, so a draft whose details have since changed cannot be signed |
 | writing_sha | A fingerprint (no words) of the opinions and report sections the draft was built from, so a draft whose words have since changed cannot be signed |
 | builder_version | A marker (no words) of Avodeck's wording and layout when the draft was built. A draft with an older marker, or none, is out of date until it is built again. A signed report is never compared |
+| printed_sha | A fingerprint (no words) of everything the draft printed: words, citations, pictures, headings, citation style and template. "Check my report" makes a new draft only when this would be different now; a draft with none is built again |
 | clips | The pictures the draft printed (number, clip, picture fingerprint, page, place) and any picture that could not be printed or any marker left in while pictures were off (with its reason). No captions and no words |
 
 ## Money
@@ -1497,10 +1499,10 @@ Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's. The period works the same way: confirming freezes it into the version with the pack versions, the rule set and the routes (all left out when no period is set). A pack, a rule set or a set of routes that has changed since the last confirm is not the expert's change: `pending_changes` stays false and `packs_updated` is true until they confirm again.
 
 ### focus_case_choices
-Decision 0039 (amended), flag `focus_filter`. One row per case, made the first time the named expert switches focused review on or off for it.
+Decision 0039 (amended), flag `focus_filter`. One row per case, made with the case (migration 0092; cases made before it got theirs then).
 | Field | In plain words |
 |---|---|
-| enabled | On or off for this case. With no row the case follows the expert's own default (their account setting), and that is off until they choose |
-| set_by | The person who made the choice (always the named expert) |
-| created_at / set_at | When the choice was first made and when it last changed |
+| enabled | On or off for this case. It starts as the expert's account setting on the day the case is made, and only the case's own switch changes it |
+| set_by | The named expert, in whose name the choice stands: carried over from their account setting, or made with the case's own switch (that leaves an audit row, `focus.choice_changed`) |
+| created_at / set_at | When the row was made and when it last changed |
 Switching it off deletes nothing: confirmed focus versions, scores and spot checks stay, and a served report stays locked. The staff flag is still the kill switch: with it off for the named expert, focused review is off whatever is chosen here.

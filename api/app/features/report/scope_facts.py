@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from psycopg import AsyncConnection
@@ -114,9 +114,10 @@ async def pile_in_sight(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.U
     return {row.entry_id for row in rows if row.band == "none" and row.entry_id not in core}
 
 
-def fact_lines(facts: ScopeFacts, pack: MergedPack) -> list[str]:
+def fact_lines(facts: ScopeFacts, pack: MergedPack, unread: Sequence[str] = ()) -> list[str]:
     """The appendix's paragraphs for these facts, in order: earlier spot checks and what a sample does not show (they
-    follow the current check's own line), entries to read in full, entries opened, searches, and who set the order."""
+    follow the current check's own line), entries to read in full, entries opened, searches, `unread` (what the
+    software could not read reliably, `scope_unread.unread_lines`) and who set the order."""
     language = pack.language
     return [
         *_checks(facts, language),
@@ -124,6 +125,7 @@ def fact_lines(facts: ScopeFacts, pack: MergedPack) -> list[str]:
         *_not_sorted(facts, language),
         *_entries(facts, pack),
         *_searches(facts, language),
+        *unread,
         word(language, "scope_order"),
         *([word(language, "scope_order_ai_read")] if _ai_read_ran(facts) else []),
     ]

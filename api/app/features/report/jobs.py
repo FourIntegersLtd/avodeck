@@ -6,18 +6,24 @@ template (`docx_out.py`, falling back to the standard layout, F16) and as a PDF,
 paragraph (text sealed), one `citations` row per rendered citation (value and quote sealed) and a
 `report_builds` row (citation style, template, fallback, page count, pack versions). Older drafts and
 their files are kept. It runs once per job (a retried job does not build twice). No text reaches a log
-or a job row (rule 6).
+or a job row (rule 6). `report_builds.printed_sha` is a hash of everything the draft printed.
 
 `final_check` runs the core and pack checks (`checks.py`) on the case's latest draft and T-17 over the
 expert's own paragraphs, and stores one `final_check_runs` row: results as keys, outcomes and "Fix it"
 targets, warnings as places in the draft (never words), whether it passed and the pack versions.
+Asked for by "Check my report" (`build_for_job`), it first builds a new draft, but only when the latest one is not
+what the report would print now (ROUGH-016).
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import logging
 import uuid
+from pathlib import Path
+from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
@@ -27,7 +33,9 @@ from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.contracts.served import take_report_turn
 from app.core.crypto import CaseCrypto, SecretBox
 from app.core.jobs import JobContext, registry
+from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage, case_prefix
+from app.features.report import docx_out, pdf_out
 from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
@@ -37,7 +45,7 @@ from app.features.report.assemble import (
     builder_version,
     template_mapping,
 )
-from app.features.report.checks import gather, rules_sha, run_checks, tone_warnings
+from app.features.report.checks import draft_out_of_date, gather, rules_sha, run_checks, tone_warnings
 from app.features.report.common import is_served, pack_for
 from app.features.report.docx_out import render_docx
 from app.features.report.pdf_out import render_pdf
@@ -47,6 +55,9 @@ from app.features.report.words import word
 logger = logging.getLogger("app.report")
 
 TEMPLATE_PURPOSE = "report_template"
+# The code that lays the files out, so that after a release that changes it "Check my report" builds again. Signing
+# compares `BUILD_FORMAT` only: raise that too when older drafts must not be signed.
+LAYOUT = hashlib.sha256(b"".join(Path(str(m.__file__)).read_bytes() for m in (docx_out, pdf_out))).hexdigest()
 
 
 def file_path(case_id: uuid.UUID, version_id: uuid.UUID, name: str) -> str:
@@ -140,8 +151,79 @@ def build_clips(assembly: Assembly) -> dict[str, list[dict[str, object]]]:
     return {"figures": figures, "unresolved": unresolved}
 
 
-async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | None) -> uuid.UUID:
-    """Build a new draft of the case's report on the job's connection; returns its version id."""
+def printed_sha(
+    assembly: Assembly,
+    builder: str,
+    template: profile.ReportTemplate | None,
+    data: bytes | None,
+    headings: dict[str, str],
+) -> str:
+    """A hash of everything `render_docx`, `render_pdf` and `_store_rows` read, so of what a draft prints and cites.
+    Whatever they start to read must be added here: a draft it leaves out would be kept when it should be built again.
+    """
+    blocks: list[Any] = [
+        [
+            b.key,
+            b.locked,
+            headings.get(b.key) or assembly.heading(b.key),
+            [
+                [
+                    p.text,
+                    p.question_id,
+                    [
+                        [c.cite_no, c.page_no, c.quote, c.fact.id, c.fact.version, c.fact.page_id, c.fact.value]
+                        for c in p.cites
+                    ],
+                    # the picture's bytes were just compared with this sha256
+                    [p.figure.number, p.figure.clip_id, p.figure.sha256, p.figure.page_id, p.figure.region]
+                    if p.figure is not None
+                    else None,
+                ]
+                for p in b.paragraphs
+            ],
+        ]
+        for b in assembly.blocks
+    ]
+    parts = [
+        builder,
+        LAYOUT,
+        assembly.style,
+        assembly.language,
+        assembly.title,
+        blocks,
+        build_clips(assembly)["unresolved"],
+        assembly.front_matter_sha,
+        assembly.writing_sha,
+        [template.id, template.heading_map, template.mapping] if template is not None else None,
+        hashlib.sha256(data).hexdigest() if data is not None else None,  # None: it could not be opened (F16)
+    ]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+async def _unchanged_draft(
+    conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, crypto: CaseCrypto, printed: str
+) -> uuid.UUID | None:
+    """The newest version of this slice's report, if it is a draft that printed exactly `printed` and that signing
+    would not call out of date. Anything else (none, signed, older than the record of what it printed) is None."""
+    cur = await conn.execute(
+        "select v.id, v.status, b.printed_sha from app.report_versions v"
+        " left join app.report_builds b on b.report_version_id = v.id"
+        " where v.case_id = %s and v.type <> all(%s) order by v.version_no desc limit 1",
+        (case_id, list(AFTER_SERVING_TYPES)),
+    )
+    row = await cur.fetchone()
+    if row is None or row[1] != "draft" or row[2] != printed:
+        return None
+    version_id: uuid.UUID = row[0]
+    return version_id if await draft_out_of_date(conn, case_id, pack, crypto, version_id) is None else None
+
+
+async def build(
+    conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | None, *, only_if_changed: bool = False
+) -> uuid.UUID:
+    """Build a new draft of the case's report on the job's connection; returns its version id. `only_if_changed`
+    returns the latest draft instead when the report would print the same again; decided inside the report turn, so
+    a build that has just finished is seen."""
     services = current()
     crypto, storage = services.case_crypto(), services.files()
     await take_report_turn(conn, case_id)
@@ -158,6 +240,12 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
         texts = {int(h["index"]): str(h.get("text", "")) for h in template.heading_map if isinstance(h, dict)}
         mapped = template_mapping([b.key for b in assembly.blocks], template)
         headings = {k: texts[i] for k, i in mapped.items() if i in texts}
+    builder = builder_version(pack)
+    printed = printed_sha(assembly, builder, template, data, headings)
+    if only_if_changed:
+        same = await _unchanged_draft(conn, case_id, pack, crypto, printed)
+        if same is not None:
+            return same
     pdf_bytes, pages = render_pdf(assembly, headings)
 
     cur = await conn.execute(
@@ -180,7 +268,8 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     await conn.execute(
         "insert into app.report_builds (report_version_id, case_id, job_id, citation_style, template_id,"
         " template_fallback, page_count, pack_versions, clips, front_matter_sha,"
-        " writing_sha, builder_version) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " writing_sha, builder_version, printed_sha)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             version_id,
             case_id,
@@ -193,7 +282,8 @@ async def build(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
             Jsonb(build_clips(assembly)),
             assembly.front_matter_sha,
             assembly.writing_sha,
-            builder_version(pack),
+            builder,
+            printed,
         ),
     )
     return version_id
@@ -256,9 +346,9 @@ async def final_check(ctx: JobContext) -> None:
         cur = await conn.execute(
             "select 1 from app.report_settings where case_id = %s and build_for_job = %s", (ctx.case_id, ctx.job_id)
         )
-        # Whatever the draft prints may have changed since it was built, so "Check my report" always builds.
+        # Whatever the draft prints may have changed since it was built, so "Check my report" compares all of it.
         if await cur.fetchone() is not None:
-            await build(conn, ctx.case_id, ctx.job_id)
+            await build(conn, ctx.case_id, ctx.job_id, only_if_changed=True)
 
     async def work(conn: AsyncConnection) -> None:
         await check(conn, ctx.case_id, ctx.job_id)

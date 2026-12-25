@@ -1338,6 +1338,11 @@
             "title": "Unopened Documents",
             "type": "array"
           },
+          "unread_copies": {
+            "default": 0,
+            "title": "Unread Copies",
+            "type": "integer"
+          },
           "unread_pages": {
             "default": [],
             "items": {
@@ -6612,6 +6617,12 @@
             ],
             "title": "Bbox"
           },
+          "can_undo_not_right": {
+            "default": false,
+            "description": "Marked not right by the expert, so `undo` can put it back to what it was.",
+            "title": "Can Undo Not Right",
+            "type": "boolean"
+          },
           "cites_correction": {
             "default": false,
             "description": "Cites words the expert read differently from the computer ('Read by you').",
@@ -6793,6 +6804,17 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "new_draft_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Draft No"
           },
           "not_run": {
             "default": [],
@@ -7202,7 +7224,7 @@
       "FocusChoiceOut": {
         "properties": {
           "account_default": {
-            "description": "The expert's default for their cases.",
+            "description": "What the expert's next new case will start with.",
             "title": "Account Default",
             "type": "boolean"
           },
@@ -7220,7 +7242,7 @@
                 "type": "null"
               }
             ],
-            "description": "The expert's choice for this case; none while none was made.",
+            "description": "The choice saved on this case.",
             "title": "Case Choice"
           },
           "on": {
@@ -7272,6 +7294,18 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Seen",
             "type": "string"
+          },
+          "without_words": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The expert was told which issues have no ticked word, so no word is looked for on them, and goes on. Without it such a confirm is refused: 409 `no_words`, with the numbers of those `issues`.",
+            "title": "Without Words"
           }
         },
         "required": [
@@ -7367,6 +7401,26 @@
           "enabled"
         ],
         "title": "FocusDefaultIn",
+        "type": "object"
+      },
+      "FocusFoundOut": {
+        "properties": {
+          "found": {
+            "description": "How many issues the questions already confirmed gave now.",
+            "title": "Found",
+            "type": "integer"
+          },
+          "reading": {
+            "description": "A letter is being read for its issues, so more may appear.",
+            "title": "Reading",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "found",
+          "reading"
+        ],
+        "title": "FocusFoundOut",
         "type": "object"
       },
       "FocusIssueOut": {
@@ -7479,6 +7533,16 @@
             "title": "Issues",
             "type": "array"
           },
+          "issues_to_find": {
+            "description": "Issues were never looked for in a letter already read, or a question the expert confirmed has given none: `POST /focus/find-issues` does both. False while a letter is being read.",
+            "title": "Issues To Find",
+            "type": "boolean"
+          },
+          "letter_failed": {
+            "description": "The last reading of a letter failed, so issues of it may be missing. `POST /questions/read-again` tries once more. False while one is being read.",
+            "title": "Letter Failed",
+            "type": "boolean"
+          },
           "packs_updated": {
             "description": "The packs or the searches have changed since the newest confirmed version and the expert changed nothing: the records are still sorted by the earlier ones until they confirm again.",
             "title": "Packs Updated",
@@ -7529,6 +7593,8 @@
           "issues",
           "version",
           "reading",
+          "issues_to_find",
+          "letter_failed",
           "ai_terms_available",
           "pending_changes",
           "packs_updated",
@@ -7917,6 +7983,40 @@
           "url"
         ],
         "title": "Guidance",
+        "type": "object"
+      },
+      "GuidanceDates": {
+        "description": "Days the guidance was looked up for, both ends included, and where they came from: `period` the one confirmed\nfor the issues, `case` the case's own period of care, `question` the question's wording, `event` the days around\nthe confirmed date of the event, `entry` the date of one entry, `asked` the day the request named.",
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "period",
+              "case",
+              "question",
+              "event",
+              "entry",
+              "asked"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "source"
+        ],
+        "title": "GuidanceDates",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -12197,7 +12297,6 @@
         "additionalProperties": false,
         "properties": {
           "term": {
-            "maxLength": 60,
             "minLength": 1,
             "title": "Term",
             "type": "string"
@@ -24909,6 +25008,14 @@
             "title": "Guidance",
             "type": "array"
           },
+          "guidance_dates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GuidanceDates"
+            },
+            "title": "Guidance Dates",
+            "type": "array"
+          },
           "guidance_on": {
             "anyOf": [
               {
@@ -30782,7 +30889,7 @@
     },
     "/v1/cases/{case_id}/facts/{fact_id}/undo": {
       "post": {
-        "description": "Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact.",
+        "description": "Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on\nthe fact. \"Not right\": rejected to the status the check log says the fact had before.",
         "operationId": "undo_check_v1_cases__case_id__facts__fact_id__undo_post",
         "parameters": [
           {
@@ -31355,7 +31462,7 @@
     },
     "/v1/cases/{case_id}/focus/confirm": {
       "post": {
-        "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.\n`seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.\nA case confirmed before may be confirmed with every issue taken out: the version then holds none.",
+        "description": "Record the issues and ticked words as the next focus version, unless they are what the last version holds.\n`seen` says what the expert was shown: 409 `focus_changed`, and nothing recorded, when it is no longer that.\nA case confirmed before may be confirmed with every issue taken out: the version then holds none.\nAn issue with no ticked word is confirmed only `without_words` (409 `no_words`): no word is looked for on it.",
         "operationId": "confirm_focus_v1_cases__case_id__focus_confirm_post",
         "parameters": [
           {
@@ -31486,6 +31593,60 @@
           }
         },
         "summary": "Count Core",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/v1/cases/{case_id}/focus/find-issues": {
+      "post": {
+        "description": "Look for the issues that were never looked for (`FocusOut.issues_to_find`): what the case's own switch does when\nit is pressed, for a case where focused review is on and nobody pressed it. The switch itself is not touched.",
+        "operationId": "find_issues_v1_cases__case_id__focus_find_issues_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FocusFoundOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Error: the `code` says which (architecture 5.1)"
+          }
+        },
+        "summary": "Find Issues",
         "tags": [
           "setup"
         ]
@@ -39976,7 +40137,7 @@
     },
     "/v1/cases/{case_id}/report/final-check": {
       "post": {
-        "description": "`?build=true` (\"Check my report\"): the same job builds the report first, then checks it.",
+        "description": "`?build=true` (\"Check my report\"): the same job first builds a new draft if the report would now print\nsomething else, then checks it (ROUGH-016).",
         "operationId": "run_final_check_v1_cases__case_id__report_final_check_post",
         "parameters": [
           {

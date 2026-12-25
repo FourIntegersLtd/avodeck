@@ -3,10 +3,11 @@
 // words, and confirms once. The server finds the issues and the words; the browser only shows them and sends
 // what the expert did (rule 1: nothing is hidden, the issues only decide what comes first). The expert also sets the
 // dates they will read in full (decision 0048); the server refuses a confirm without them.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
-import { formatNumber } from "../../foundation/i18n/dates";
+import { formatList, formatNumber } from "../../foundation/i18n/dates";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { useOnCaseChange } from "../../foundation/lib/sse";
@@ -37,7 +38,7 @@ export function Issues() {
     return (
       <div className="av-page av-stack">
         <Notice>
-          <p>{sw(choice.data.case_choice === false ? "issues.off" : "issues.never_on")}</p>
+          <p>{sw("issues.off")}</p>
         </Notice>
         <div>
           <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>
@@ -64,6 +65,8 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const page = useRef<HTMLDivElement>(null);
   const [stops, setStops] = useState(0); // how often Confirm stopped at something typed and not saved
   const confirming = useBusy();
+  const finding = useBusy();
+  const ask = useConfirm();
   const [saved, setSaved] = useState(false);
   const [mustRead, setMustRead] = useState<string | null>(null); // how the last confirm changed the number
   const dates = useReadingDates(caseId, focus.period);
@@ -79,6 +82,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
   const done = focus.version !== null && focus.period !== null && !waiting && live.every((i) => i.status !== "suggested");
   const unconfirmed = focus.version !== null && waiting;
 
+  const waitingIssues = live.filter((i) => i.status === "suggested").length;
   const allOut = live.length === 0; // every issue taken out: a case confirmed before confirms that too
   const unticked = focus.unticked_for_you;
   const waitingWords = focus.packs_updated && !focus.pending_changes && !typing ? "issues.packs_updated" : allOut ? "issues.pending_none" : "issues.pending";
@@ -87,6 +91,16 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
     setNotice(message);
     reload();
   };
+  const find = () =>
+    finding.run(async () => {
+      setNotice(null);
+      try {
+        await unwrap(api.POST("/v1/cases/{case_id}/focus/find-issues", { params: { path: { case_id: caseId } } }));
+        reload();
+      } catch (err) {
+        setNotice(errorMessage(err));
+      }
+    });
   // One button saves everything: the dates as typed, then the issues and ticked words. A date refused stops it there.
   // It confirms only what was on the screen when it was pressed: anything else is shown first (audit row FR-02).
   const confirm = () =>
@@ -107,7 +121,15 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         const now: Focus = await unwrap(api.GET("/v1/cases/{case_id}/focus", path));
         const seen = attested(issues, dates.typed.start, dates.typed.end, event.typed);
         if (seen !== attested(now.issues, now.period?.start ?? "", now.period?.end ?? "", now.index_date ?? "")) return stale(sw("issues.changed_check"));
-        const out: Confirmed = await unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint } }));
+        const send = (without_words: boolean): Promise<Confirmed> =>
+          unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint, ...(without_words && { without_words }) } }));
+        const out = await send(false).catch(async (err: unknown) => {
+          if (!(err instanceof ApiError && err.code === "no_words")) throw err;
+          const bare = (err.extra.issues as number[]).map((number) => sw("issues.number", { number }));
+          const goOn = await ask({ title: sw("issues.bare_title"), message: sw("issues.bare", { issues: formatList(bare, null) }), confirmLabel: sw("issues.bare_yes"), cancelLabel: sw("issues.bare_no") });
+          return goOn ? send(true) : null;
+        });
+        if (!out) return reload(); // the dates typed are saved; nothing is confirmed
         setMustRead(mustReadChange(out));
         setSaved(true);
       } catch (err) {
@@ -135,10 +157,24 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
           <p>{notice}</p>
         </Notice>
       )}
-      {focus.issues.length === 0 && !focus.reading && (
-        <Notice>
-          <p>{sw("issues.none")}</p>
+      {focus.letter_failed && (
+        <Notice tone="warning">
+          <p>{sw("issues.letter_failed")}</p>
+          <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>
         </Notice>
+      )}
+      {focus.issues_to_find ? (
+        <Notice tone="warning">
+          <p>{sw(focus.issues.length === 0 && !focus.letter_failed ? "issues.find_none" : "issues.find_some")}</p>
+          <Button variant="secondary" busy={finding.busy} onClick={find}>{sw("issues.find")}</Button>
+        </Notice>
+      ) : (
+        focus.issues.length === 0 && !focus.reading && !focus.letter_failed && (
+          <Notice>
+            <p>{sw("issues.none")}</p>
+            <LinkButton variant="secondary" to={`/cases/${caseId}/questions`}>{sw("issues.off_back")}</LinkButton>
+          </Notice>
+        )
       )}
       {unticked > 0 && (
         <Notice tone="warning">
@@ -162,6 +198,7 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
       ))}
       {adding && <AddIssue caseId={caseId} stops={stops} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); reload(); }} />}
       <p role="status">{saved && done && mustRead}</p>
+      {waitingIssues > 0 && <p>{sw("issues.confirm_waiting", { count: waitingIssues })}</p>}
       <div className="av-row av-row--spread av-setup-footer">
         {!adding && <Button variant="secondary" onClick={() => setAdding(true)}>{sw("issues.add_issue")}</Button>}
         <span className="av-setup-count">
@@ -217,6 +254,7 @@ function IssueCard({ caseId, issue, suggestions, onTick, reload, onStale, stops 
       await work();
     } catch (err) {
       if (err instanceof ApiError && err.code === "stale") return onStale();
+      if (err instanceof ApiError && err.code === "word_too_long") return setError(sw("issues.word_too_long", { longest: Number(err.extra.longest) }));
       setError(errorMessage(err, { conflict: "setup.issues.word_exists" }));
     }
   };
@@ -340,6 +378,11 @@ function AddIssue({ caseId, stops, onClose, onAdded }: { caseId: string; stops: 
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const saving = useBusy();
+  const box = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    box.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    box.current?.scrollIntoView?.({ block: "nearest" }); // clear of the bar at the bottom (scroll-margin in setup.css)
+  }, []);
   const submit = () =>
     saving.run(async () => {
       setError(null);
@@ -351,7 +394,7 @@ function AddIssue({ caseId, stops, onClose, onAdded }: { caseId: string; stops: 
       }
     });
   return (
-    <form className="av-card av-stack av-setup-addissue" data-unsaved={!!text.trim() || undefined} aria-label={sw("issues.add_issue")} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form ref={box} className="av-card av-stack av-setup-addissue" data-unsaved={!!text.trim() || undefined} aria-label={sw("issues.add_issue")} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <TextArea label={sw("issues.issue_text")} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
       <Unsaved dirty={!!text.trim()} stops={stops} />
       {error && (
