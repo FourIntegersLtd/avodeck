@@ -210,18 +210,6 @@ def _two_ends(ids: list[str], words: Mapping[str, str]) -> list[str]:
     return []
 
 
-def _closed(own: list[str], after: list[str], words: Mapping[str, str], layout: Layout, notes: list[str]) -> list[str]:
-    """`own` without one of `notes` that runs on into the name `after` it ("8 High sensitivity CRP 5"): it stays when
-    it is closed off by a bracket or a comma, or stands in a column of its own."""
-    if not own or not after or words[own[-1]][-1:] in _CLOSED or not layout.touching(own[-1], after[0]):
-        return own
-    for what in notes:
-        for run in _run_of(own, words, what):
-            if run[-1] == own[-1]:
-                return own[: -len(run)]
-    return own
-
-
 def _digits(atoms: Iterable[str]) -> list[str]:
     return [atom for atom in atoms if any(c.isdigit() for c in atom)]
 
@@ -352,7 +340,7 @@ def check_result(
         nothing between but the unit, the range or a date: "High sensitivity troponin 3" has no flag.
 
         Not told apart, so not taken: a flag beside a limit, which may say what the limit is ("High >5.3"), and one or
-        two letters after a figure with no unit, which may be its unit ("3 L"), unless `alone_after` the figure."""
+        two letters after a figure with no unit, which may be its unit ("3 L")."""
         what = given["flag"]
         flag = provenance.atoms(what)
         if not flag:
@@ -380,8 +368,6 @@ def check_result(
             ):
                 continue  # the end of a unit ("mmol / L"), or the start of a remark ("(High sensitivity)")
             if may_be_unit:
-                if starts_at in order and starts == at + 1 and alone_after(run, flag):
-                    return True
                 continue
             if starts < at:
                 if starts > name_ends and len(lettered) <= len(run) and set(lettered) <= set(run):
@@ -389,23 +375,6 @@ def check_result(
             elif not beside_a_limit(ids, starts, ends):
                 return True
         return False
-
-    def alone_after(run: list[str], flag: list[str]) -> bool:
-        """Whether a short flag right after a figure with no unit is its flag: the only such word of the row, no other
-        figure before it, nothing but a range after it, and not read as a unit on this page."""
-        line = live if typed else row
-        if starts_at not in row or run[-1] not in line:
-            return False
-        ends = line.index(run[-1]) + 1
-        ranged = _two_ends(line[ends : ends + 3], words) or ends in {
-            line.index(said[0]) for said in _run_of(line[ends:], words, given["range"])[:1]
-        }
-        return (
-            (ends == len(line) or bool(ranged))
-            and tuple(flag) not in known_units
-            and (typed or len(_run_of(row, words, given["flag"])) == 1)
-            and not any(map(is_figure, row[: row.index(starts_at)]))
-        )
 
     def beside_it(field: str, ids: list[str]) -> bool:
         return marked(ids) if field == result.flag else printed(beside[field], ids)
@@ -514,6 +483,44 @@ def check_result(
         held = (text(row[n : n + named_by + 2]) for n in range(at + 1))
         return any(a[: len(wanted)] == wanted and a[len(wanted) :][:1] == numbers[:1] for a in held)
 
+    def kind_of(w: str) -> str | None:
+        """What a word beside the figures is: a "range", a "flag" or a "unit"."""
+        said = tuple(text([w]))
+        if w in two_ends or w in its_range or _LIMIT.match(words[w]):
+            return "range"
+        if said and (said == tuple(provenance.atoms(given["flag"])) or said in known_flags):
+            return "flag"
+        if said and (said == tuple(provenance.atoms(unit)) or said in known_units):
+            return "unit"
+        return "unit" if _UNIT_SHAPE.match(words[w]) else None
+
+    def settled(held: list[str]) -> list[str]:
+        """`held` without the ranges, flags and units at its end that may be those of the next result on the row.
+
+        Where the row has them before its first name, those before the next name are the next result's. Where it has
+        them after its last figure, or one is closed off by a comma or a bracket, or stands beside its figure with a
+        gap after it, they are this result's. Otherwise it cannot be told. A unit right after a figure is the
+        figure's, unless units come first."""
+        first = min([*others, at])
+        first_name = max((n for n in range(first) if is_word(row, n) or row[n] in own_name), default=0)
+        first_kinds = {kind_of(w) for w in row[:first_name]}
+        last_kinds = {kind_of(w) for w in row[max([*others, last]) + 1 :]}
+        while len(held) > 1 and held[-1] not in on_value:
+            tail = held[-1]
+            flagged = next((run for run in _run_of(held, words, given["flag"]) if run[-1] == tail), None)
+            kind = "flag" if flagged else kind_of(tail)
+            if kind is None:
+                break
+            if kind not in first_kinds and (
+                kind == "unit"
+                or kind in last_kinds
+                or words[tail][-1:] in _CLOSED
+                or (layout.touching(held[-2], tail) and not layout.touching(tail, row[order[tail] + 1]))
+            ):
+                break
+            held = held[: -len(flagged or [tail])]
+        return held
+
     others = [n for n, w in enumerate(row) if is_other(w)]
     shared = own
     crowded = False
@@ -525,10 +532,7 @@ def check_result(
         stop = min([*after[:1], *(name_next[:1] if after else []), len(row)])
         own = row[begins:stop]
         if after and stop not in after:
-            # Ranges come before the names on this row only if one stands in front of this name too.
-            front = row[begins - 1] if begins else ""
-            range_first = front in two_ends or bool(_LIMIT.match(words.get(front, "")))
-            own = _closed(own, row[stop:], words, layout, [given["flag"], *([given["range"]] if range_first else [])])
+            own = settled(own)
         # Columns of one test ("140 138 139 mmol/L 133-146"): figures with nothing between share a unit and a range,
         # printed after the last of them or between the name and the first.
         final = last
@@ -540,6 +544,8 @@ def check_result(
         if final > last:
             until = min([n for n in [*others, *name_next] if n > final], default=len(row))
             shared = row[begins:until]
+            if until in name_next:
+                shared = settled(shared)
         if own_name and figures_between:
             name_ends = order[own_name[-1]] + 1
             column = name_ends + figures_between[0]
