@@ -122,8 +122,8 @@ async def test_the_period_the_expert_confirmed_comes_before_the_question_s_wordi
         "update app.cases set period_start = '2010-01-01', period_end = '2024-12-31' where id = %s", (world.case,)
     )
     ask(admin, world, "Was care on 3 June 2018 reasonable?")
-    span = ("2017-01-01", "2018-12-31", "period")
-    assert await shown(client_for, world) == ("2017-01-01", [span], ["old"])
+    spans = [("2017-01-01", "2018-12-31", "period"), ("2018-06-03", "2018-06-03", "question")]
+    assert await shown(client_for, world) == ("2017-01-01", spans, ["old"])
 
 
 async def test_a_date_in_the_question_outside_the_confirmed_period_is_shown_as_well(
@@ -180,3 +180,12 @@ async def test_with_no_date_anywhere_there_is_none(
 ) -> None:
     admin.execute("update app.facts set event_date = null where case_id = %s", (world.case,))
     assert await shown(client_for, world) == (None, [], [])
+
+
+async def test_everyone_who_sees_the_question_gets_the_same_dates(
+    client_for: ClientFor, world: World, admin: psycopg.Connection
+) -> None:
+    ask(admin, world, "The patient, whose date of birth is 1 February 1950, was seen on 3 June 2018.")
+    for person in (world.expert, world.assistant, world.viewer):
+        got = (await (await client_for(person)).get(world.url(f"questions/{world.question}/workspace"))).json()
+        assert got["guidance_dates"] == [{"start": "2018-06-03", "end": "2018-06-03", "source": "question"}]

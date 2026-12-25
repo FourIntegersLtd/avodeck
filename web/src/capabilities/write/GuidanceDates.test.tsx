@@ -34,7 +34,7 @@ test("a period shows every version in force across it, each with its own dates",
 test("the date of one fact is said plainly to be only that", async () => {
   const { heading, card: c } = await card({ guidance_dates: [{ start: "2024-05-15", end: "2024-05-15", source: "entry" }] });
   expect(heading).toHaveTextContent("Guidance on 15 May 2024");
-  expect(c.getByText(/This is the date of one of your facts\. Check it is the right time\./)).toBeInTheDocument();
+  expect(c.getByText(/We could not find a date in the question.*This is the date of one of your facts\. Check it is the right time\./)).toBeInTheDocument();
   expect(c.getByText(M["write.opinion.guidance_force"]!)).toBeInTheDocument();
 });
 
@@ -51,4 +51,10 @@ test("two sets of dates are both named", async () => {
   expect(c.getByText(/^From 1 January 2017 to 31 December 2018\./)).toHaveTextContent(M["write.opinion.guidance_from.period"]!);
   expect(c.getByText(/^On 3 June 2021\./)).toHaveTextContent(M["write.opinion.guidance_from.question"]!);
   expect(c.getByRole("heading", { name: "Other guidance in force at that time, not matched to the questions (1)" })).toBeInTheDocument();
+});
+
+test("with nothing in force it still says which dates it looked at", async () => {
+  const { heading, card: c } = await card({ guidance: [], guidance_on: "2012-03-01", guidance_dates: [{ start: "2012-03-01", end: "2012-03-31", source: "question" }] });
+  expect(heading).toHaveTextContent("Guidance from 1 March 2012 to 31 March 2012");
+  expect(c.getByText("None of the guidance on our list was in force then.")).toBeInTheDocument();
 });

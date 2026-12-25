@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import pytest
@@ -75,8 +76,62 @@ def test_a_number_beside_a_date_is_not_a_day_of_it() -> None:
     assert days_named("The doctor may by 17 May 2021 have known.", DAY_FIRST, today=TODAY) == (ONE, ONE)
 
 
-def test_a_date_of_birth_is_not_a_day_of_care() -> None:
-    words = "The patient (DOB 01/02/1950) was seen on 17 May 2021."
-    assert days_named(words, DAY_FIRST, today=TODAY) == (ONE, ONE)
-    born = "Born 1 February 1950 and seen on 17 May 2021."
-    assert days_named(born, DAY_FIRST, today=TODAY, births=[date(1950, 2, 1)]) == (ONE, ONE)
+@pytest.mark.parametrize(
+    ("words", "start", "end"),
+    [
+        ("Was care since March 2015 reasonable?", date(2015, 3, 1), TODAY),
+        ("Was care since at least March 2015 reasonable?", date(2015, 3, 1), TODAY),
+        ("Was care from March 2015 onwards reasonable?", date(2015, 3, 1), TODAY),
+        ("Was care from 3 May 2015 to date reasonable?", date(2015, 5, 3), TODAY),
+        ("Was care from 2015 to date reasonable?", date(2015, 1, 1), TODAY),
+        ("Was care since March 2015 until May 2016 reasonable?", date(2015, 3, 1), date(2016, 5, 31)),
+        ("Was care in 2019 reasonable?", date(2019, 1, 1), date(2019, 12, 31)),
+        ("Was care during early 2020 reasonable?", date(2020, 1, 1), date(2020, 12, 31)),
+        ("Was care in 2019/20 reasonable?", date(2019, 1, 1), date(2020, 12, 31)),
+        ("Was care in 05/2021 reasonable?", date(2021, 5, 1), date(2021, 5, 31)),
+        ("Was care from 03/2021 to 05/2021 reasonable?", date(2021, 3, 1), date(2021, 5, 31)),
+        ("Was the review on 17 May 21 reasonable?", ONE, ONE),
+        ("Was care 17/05/21-20/05/21 reasonable?", ONE, date(2021, 5, 20)),
+        ("The visits of 15, 16 and 17 May 2021.", date(2021, 5, 15), ONE),
+        ("The visits of 3 March, 6 April and 17 May 2021.", date(2021, 3, 3), ONE),
+        ("The care in March, April and May 2021.", date(2021, 3, 1), date(2021, 5, 31)),
+        ("Was care between 15/05 and 17/05/2021 reasonable?", date(2021, 5, 15), ONE),
+    ],
+)
+def test_open_periods_years_and_lists_are_read_whole(words: str, start: date, end: date) -> None:
+    assert days_named(words, DAY_FIRST, today=TODAY) == (start, end)
+
+
+@pytest.mark.parametrize(
+    ("words", "wanted"),
+    [
+        ("Was the advice given between 1900 and 2000 on 17 May 2021 reasonable?", (ONE, ONE)),
+        ("Was the advice given between 2000 and 2030 hours on 17 May 2021 reasonable?", (ONE, ONE)),
+        ("Was it right to give 2000 to 2010 ml?", None),
+        ("Was a call between 2000 and 2015 hrs reasonable?", None),
+    ],
+)
+def test_clock_times_and_amounts_are_not_years(words: str, wanted: tuple[date, date] | None) -> None:
+    assert days_named(words, DAY_FIRST, today=TODAY) == wanted
+
+
+@pytest.mark.parametrize(
+    "born",
+    [
+        "The patient (DOB 01/02/1950)",
+        "The patient, born 1 February 1950,",
+        "The patient, born in 1950,",
+        "The patient, whose date of birth is 1 February 1950,",
+        "The patient (date of birth: February 1950)",
+    ],
+)
+def test_a_date_of_birth_is_not_a_day_of_care(born: str) -> None:
+    """Read from the words alone, so everyone who opens the question gets the same answer."""
+    assert days_named(f"{born} was seen on 17 May 2021.", DAY_FIRST, today=TODAY) == (ONE, ONE)
+    assert days_named(f"{born} was seen once.", DAY_FIRST, today=TODAY) is None
+
+
+def test_a_long_run_of_spaces_is_not_slow() -> None:
+    began = time.perf_counter()
+    assert days_named(f"On 17{' ' * 2900}May 2021?", DAY_FIRST, today=TODAY) == (ONE, ONE)
+    assert time.perf_counter() - began < 2
