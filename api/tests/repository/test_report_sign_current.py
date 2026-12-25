@@ -593,6 +593,61 @@ async def test_two_serves_at_once_serve_one_report_once(
     assert served(ready) == [first]
 
 
+@pytest.mark.parametrize("newest_first", [True, False])
+async def test_two_serves_waiting_behind_a_sign_serve_one_report(
+    ready: Case, api_dsn: str, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch, newest_first: bool
+) -> None:
+    """Both serves start while the second report is still a draft, and wait for its signature."""
+    first = (await ready.sign()).version.id
+    await ready.check()
+    newest = "select id from app.report_versions where case_id = %s order by version_no desc limit 1"
+    row = ready.admin.execute(newest, (ready.world.case,)).fetchone()
+    assert row is not None
+    second = row[0]
+    real = routes_sign._final_check_gate
+    signing, sign_on = anyio.Event(), anyio.Event()
+    outcome: dict[uuid.UUID, str] = {}
+
+    async def held(*args: Any, **kwargs: Any) -> None:
+        """The sign stops here, holding the case's versions, until both serves wait for it."""
+        signing.set()
+        await sign_on.wait()
+        await real(*args, **kwargs)
+
+    async def run(version_id: uuid.UUID) -> None:
+        outcome[version_id] = await serve_through_the_route(ready, version_id)
+
+    async def waiting(count: int) -> None:
+        for _ in range(100):
+            cur = await aconn.execute(
+                "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and usename = 'app_api'"
+                " and datname = current_database()"
+            )
+            if await cur.fetchone() == (count,):
+                return
+            await anyio.sleep(0.05)
+        pytest.fail(f"{count} serves should be waiting for the signature")
+
+    monkeypatch.setattr(routes_sign, "_final_check_gate", held)
+    ready.api_db = Database(api_dsn, max_size=3)  # one connection each: the sign and the two serves
+    await ready.api_db.open()
+    try:
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(ready.sign)
+            await signing.wait()
+            one, other = (second, first) if newest_first else (first, second)
+            tasks.start_soon(run, one)
+            await waiting(1)
+            tasks.start_soon(run, other)
+            await waiting(2)
+            sign_on.set()
+    finally:
+        await ready.api_db.close()
+    assert sorted(locked(ready)) == sorted([first, second])
+    assert sorted(outcome.values()) == ["served", "served_use_supplementary"]
+    assert served(ready) == [v for v, status in outcome.items() if status == "served"]
+
+
 async def test_signing_waits_for_the_first_version_before_it_holds_any_other(
     ready: Case, aconn: psycopg.AsyncConnection
 ) -> None:
