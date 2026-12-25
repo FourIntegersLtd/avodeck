@@ -1331,7 +1331,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             facts = []
             results = pack.focus_rule_facts().results
             live = {w: t for w, t in ordered if w not in struck}
-            date_words = {w for d in found for w in d.word_ids}
+            printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
+            date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
             layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
             for f in kept:
                 fields = dict(f.get("fields") or {})

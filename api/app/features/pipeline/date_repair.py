@@ -56,7 +56,9 @@ def _written(day: dt.date) -> tuple[int, int, int]:
     return day.day, day.month, day.year % 100
 
 
-def _printed(live: Sequence[tuple[str, str]], lines: Mapping[str, int] | None, pack: MergedPack) -> list[dates.Printed]:
+def printed_on(
+    live: Sequence[tuple[str, str]], lines: Mapping[str, int] | None, pack: MergedPack
+) -> list[dates.Printed]:
     """The dates printed in `live`, with those read as two or three words of one line ("12/05/ 86")."""
     found = dates.find(live, pack)
     used = {w for d in found for w in d.word_ids}
@@ -115,7 +117,7 @@ def _pointed(
     ("previous 01/02/2020") raises no doubt."""
     position = {w: i for i, (w, _) in enumerate(live)}
     cited = [position[w] for w in word_ids if w in position]
-    printed = [d for d in _printed(live, lines, pack) if not dates.is_birth(d, births)]
+    printed = [d for d in printed_on(live, lines, pack) if not dates.is_birth(d, births)]
     hits = _hits(pointed, [d for d in printed if set(d.word_ids) <= set(word_ids)], pack, cited=True)
     if hits:
         return (hits[0] if len({(d.value, d.ambiguous) for d in hits}) == 1 else None), True
@@ -487,7 +489,7 @@ def _dates_but_births(
     """The page's printed dates, without those printed after a birth label."""
     live = [(w, t) for w, t in ordered if w not in struck]
     births, _ = dates.labelled_births(live, pack, anchor)
-    return [d for d in _printed(live, lines, pack) if not set(d.word_ids) & births]
+    return [d for d in printed_on(live, lines, pack) if not set(d.word_ids) & births]
 
 
 def _prints(date: dates.Printed, day: dt.date) -> bool:
