@@ -8080,9 +8080,25 @@ export interface components {
         };
         /**
          * EntriesMoved
-         * @description Entries in another group than under the last version that was sorted: counts only (rule 6).
+         * @description Entries in another group than under the last version that was sorted: counts only (rule 6). An entry of the
+         *     must-read core moves with its own group, as in the counts of the groups; joining or leaving the core is apart.
          */
         EntriesMoved: {
+            /**
+             * Added
+             * @default 0
+             */
+            added: number;
+            /**
+             * Core Joined
+             * @default 0
+             */
+            core_joined: number;
+            /**
+             * Core Left
+             * @default 0
+             */
+            core_left: number;
             /** Earlier */
             earlier: number;
             /** Later */
@@ -14808,6 +14824,11 @@ export interface components {
             section?: string | null;
             /** Specialty */
             specialty: string | null;
+            /**
+             * Unsure
+             * @default []
+             */
+            unsure: components["schemas"]["TranscriptUnsure"][];
         };
         /** TranscriptFileIn */
         TranscriptFileIn: {
@@ -14908,6 +14929,23 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /**
+         * TranscriptUnsure
+         * @description Where the computer was not sure of the printed words: a place in the entry's lines, never the words.
+         */
+        TranscriptUnsure: {
+            /** End */
+            end: number;
+            /** Line */
+            line: number;
+            /**
+             * Part
+             * @enum {string}
+             */
+            part: "before" | "lines" | "after";
+            /** Start */
+            start: number;
         };
         /** TranscriptionIn */
         TranscriptionIn: {

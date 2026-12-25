@@ -7,7 +7,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { pageImage } from "../../foundation/lib/pageImageCache";
 import { errorAction, errorMessage, type ErrorAction } from "../../foundation/lib/errors";
-import { useResource } from "../../foundation/lib/useResource";
+import { useResource, type Resource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, LoadError, Loading, Menu, MenuItem as MenuRow, MenuLink, MenuSection, Notice, PageRef, ProgressBar, SplitDivider, turnBy, usePageView, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, SegmentedControl, LinkButton, Checkbox, Dialog } from "../../foundation/ui";
 import { casePath, count, periodRange, sourceLabel } from "./data";
@@ -26,7 +26,7 @@ import { NoPages } from "./NoPages";
 import { AgainstDialog } from "./AgainstDialog";
 import { ClipDraw, ClipMarks } from "./ClipDraw";
 import { ClipsTray } from "./ClipsTray";
-import { forgetClipImages, saveClip, useClips, type Clip, type Rect } from "./clips";
+import { forgetClipImages, saveClip, useClips, useLastAsked, useOnReturn, type Clip, type Rect } from "./clips";
 import { PageImage } from "./PageImage";
 import { PageStrip } from "./PageStrip";
 import { noteRead, useBundlePages } from "./bundlePages";
@@ -95,7 +95,7 @@ export function Reader() {
   };
   return (
     <>
-      <ReadPage key={n} pageNo={n} find={find} />
+      <OpenPage key={caseId} pageNo={n} find={find} />
       {open &&
         createPortal(
           <BundleSearch
@@ -151,7 +151,31 @@ type KeyPress = { key: string; shift: boolean };
 const SAVING_KEYS = new Set(["t", "u", "r", "c", "1"]);
 const PAGE_KEYS = new Set([...SAVING_KEYS, "j", "k", "n", "2", "3", "arrowright", "arrowleft"]);
 
-function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
+/** What the page needs that is about the whole case, not the page: asked for once, and kept as the pages turn. */
+interface CaseLists {
+  queue: Resource<Schemas["UnreadableQueue"]>;
+  clipList: ReturnType<typeof useClips>;
+}
+
+/** Holds the case's lists above the page, which starts afresh at every turn. Mount it with the case as its key. */
+function OpenPage({ pageNo, find }: { pageNo: number; find: Find }) {
+  const caseId = useCaseFrame().item.id;
+  const queueAsked = useLastAsked();
+  const queue = useResource(() => queueAsked.note(unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId)))), [caseId]);
+  useOnReturn(queue.reload); // another tab may have dealt with a page
+  const clipList = useClips(caseId);
+  useEffect(() => forgetClipImages, []); // the pictures kept for this case are let go on leaving it
+  // A list whose last request failed is asked for again at the next page, even while an older answer is still shown.
+  const retry = useRef(() => {});
+  retry.current = () => {
+    if (queueAsked.failed.current) queue.reload();
+    if (clipList.failed.current) clipList.reload();
+  };
+  useEffect(() => retry.current(), [pageNo]);
+  return <ReadPage key={pageNo} pageNo={pageNo} find={find} lists={{ queue, clipList }} />;
+}
+
+function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number; find: Find; lists: CaseLists }) {
   const { found } = find;
   const { item, pack } = useCaseFrame();
   const caseId = item.id;
@@ -166,11 +190,12 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
     () => unwrap(api.GET("/v1/cases/{case_id}/pages", { params: { path: { case_id: caseId }, query: { cursor: pageNo, limit: 1 } } })).then((r) => r.pages[0]?.page_no ?? null),
     [caseId, pageNo],
   );
-  const queue = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/pages/unreadable", casePath(caseId))).catch(() => null), [caseId]);
   // Flag `verify_at_cite`: findings are checked when they are cited, so the list counts nothing and opens nothing
-  // by itself. Unreadable flags mean off (the screen as it was).
-  const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => false), []);
+  // by itself. Unreadable flags mean the last answer had, else off (the screen as it was).
+  const lastCite = useRef(false);
+  const flags = useResource(() => unwrap(api.GET("/v1/feature-flags")).then((r) => r.flags[VERIFY_AT_CITE] === true).catch(() => lastCite.current), [], { cache: "reader/Reader#ReadPage:flags" });
   const cite = flags.data === true;
+  lastCite.current = cite;
   const [read, setRead] = useState(false);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
   const receivedDay = detail.data?.received_day;
@@ -178,8 +203,6 @@ function ReadPage({ pageNo, find }: { pageNo: number; find: Find }) {
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
   const [clipping, setClipping] = useState(false);
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
-  const clipList = useClips(caseId);
-  useEffect(() => forgetClipImages, [caseId]); // the pictures kept for this case are let go on leaving it
   const openClip = searchParams.get("clip"); // opened from the tray: its box is outlined
   const entryId = focused ? searchParams.get("entry") : null; // opened from a group: "I've read this page" reads that entry
   const { opened: openedEntry, settled: entryLookedFor } = useOpenedEntry(caseId, entryId, read); // why it is here, once its page is read
