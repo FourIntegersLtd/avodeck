@@ -2,9 +2,9 @@
 
 Cases come through row-level security, so only cases the person can see appear; closed ones are
 counted, deleted ones never show. A case whose report is late comes first.
-Each provider runs in its own savepoint: one that fails is skipped
-(its exception type is logged, never its message) and Today still loads. Items for cases not shown
-are dropped. `organisation_id` narrows everything to one organisation; `q` narrows the cards (and so their
+The providers run in one savepoint (each only reads): one that fails is skipped
+(its exception type is logged, never its message), the rest carry on in a new one, and Today still
+loads. Items for cases not shown are dropped. `organisation_id` narrows everything to one organisation; `q` narrows the cards (and so their
 items and `open_count`) to labels containing it, ignoring case. The counts are the server's: the browser
 only renders them.
 """
@@ -157,15 +157,17 @@ async def today(
     registry: NeedsYouRegistry = request.app.state.needs_you
     shown = {card.case_id for card in cards}
     items: list[NeedsYouItem] = []
-    if cards:
-        for name, provider in registry.providers.items():
-            try:
-                async with conn.transaction():
+    waiting = list(registry.providers.items()) if cards else []
+    while waiting:  # one savepoint for them all; one that fails undoes it, and the rest go on in the next
+        name = ""
+        try:
+            async with conn.transaction():
+                while waiting:
+                    name, provider = waiting.pop(0)
                     found = await provider(conn, list(cards))
-            except Exception as exc:  # noqa: BLE001 - one slice's failure must not stop Today
-                logger.warning("needs-you provider %s failed: %s", name, type(exc).__name__)
-                continue
-            items.extend(i for i in found if isinstance(i, NeedsYouItem) and i.case_id in shown)
+                    items.extend([i for i in found if isinstance(i, NeedsYouItem) and i.case_id in shown])
+        except Exception as exc:  # noqa: BLE001 - one slice's failure must not stop Today
+            logger.warning("needs-you provider %s failed: %s", name, type(exc).__name__)
     items.sort(key=lambda i: (i.rank, i.due_at or _LAST))
     return Today(
         cases=cards,
