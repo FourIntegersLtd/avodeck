@@ -85,7 +85,8 @@ describe("The find bar", () => {
     const { user } = renderAt(PATH);
     const bar = await open(user);
     await user.type(within(bar).getByRole("searchbox"), "chest pain");
-    await waitFor(() => expect(screen.getByRole("img", { name: "Page 12" })).toBeVisible()); // its empty frame may come first
+    // Its own picture, not the empty frame that comes first under the same name.
+    await waitFor(() => expect(screen.getByRole("img", { name: "Page 12" }).tagName).toBe("IMG"));
     expect(api.searches).toEqual([{ q: "chest pain" }]);
     expect(within(bar).getByText("Result 1 of 2")).toBeVisible();
     expect(screen.getAllByTestId(/^search-hit-/)).toHaveLength(1);
