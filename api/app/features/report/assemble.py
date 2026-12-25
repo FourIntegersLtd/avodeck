@@ -535,8 +535,8 @@ async def _title(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack, cr
 
 async def review_scope_active(conn: AsyncConnection, case_id: uuid.UUID) -> focus.FocusVersion | None:
     """The confirmed focus version the "What I reviewed" appendix is about: only while focused review is on for the
-    CASE (`focus.on_for_case`: the `focus_filter` flag for the case's NAMED EXPERT and the expert's choice, the case's
-    own or else their account default, whoever asks and in the worker alike) and a confirmed version exists
+    CASE (`focus.on_for_case`: the `focus_filter` flag for the case's NAMED EXPERT and the choice saved on the case,
+    never their account default, whoever asks and in the worker alike) and a confirmed version exists
     (decision 0039); otherwise None and the report is as it always was, whatever an earlier build stored."""
     if not await focus.on_for_case(conn, case_id):
         return None

@@ -524,8 +524,8 @@ class FocusChoiceIn(BaseModel):
 
 class FocusChoiceOut(BaseModel):
     available: bool = Field(description="The staff flag is on for the case's named expert, so the switch is shown.")
-    case_choice: bool | None = Field(description="The expert's choice for this case; none while none was made.")
-    account_default: bool = Field(description="The expert's default for their cases.")
+    case_choice: bool | None = Field(description="The choice saved on this case.")
+    account_default: bool = Field(description="What the expert's next new case will start with.")
     on: bool = Field(description="Focused review is on for this case: the flag AND the choice.")
     set_by: uuid.UUID | None
     set_at: datetime | None

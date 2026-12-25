@@ -213,7 +213,7 @@ describe.each([
     server.use(
       http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
       // Every screen of the step has a tab only when each has something to show (U-059: Issues needs focused review).
-      http.get(`/v1/cases/${CASE_A}/focus-choice`, () => json({ available: true, case_choice: null, account_default: true, on: true })),
+      http.get(`/v1/cases/${CASE_A}/focus-choice`, () => json({ available: true, case_choice: true, account_default: false, on: true })),
     );
     const router = createMemoryRouter(
       [{ path: "/cases/:caseId", element: <CaseLayout />, children: screens.map((k) => ({ path: `s-${k}`, handle: { screen: k }, element: <p>{`Screen ${k}`}</p> })) }],
@@ -244,7 +244,7 @@ test.each([
     http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
     http.get(`/v1/cases/${CASE_A}/focus-choice`, () => {
       asked = true;
-      return json({ available: true, case_choice: null, account_default: on, on });
+      return json({ available: true, case_choice: on, account_default: false, on });
     }),
   );
   renderCase(`/cases/${CASE_A}/probe`, "new_case");
@@ -273,7 +273,7 @@ describe.each([
       http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
       http.get(`/v1/cases/${CASE_A}/focus-choice`, () => {
         asked();
-        return json({ available: true, case_choice: null, account_default: on, on });
+        return json({ available: true, case_choice: on, account_default: false, on });
       }),
     );
     renderCase(`/cases/${CASE_A}/probe`, at);
