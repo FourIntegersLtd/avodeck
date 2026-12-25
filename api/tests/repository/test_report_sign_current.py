@@ -27,7 +27,8 @@ from app.core.errors import ApiError
 from app.core.jobs import JobContext
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
-from app.features.report import routes_serve, routes_sign
+from app.features.report import checks as report_checks
+from app.features.report import routes_serve, routes_sign, words
 from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import build as build_draft
 from app.features.report.jobs import check, final_check
@@ -371,6 +372,22 @@ async def test_a_served_report_never_asks_for_a_later_draft_to_be_built_again(re
     assert (await on_screen(ready)).older_wording is True
     serve(ready, signed.id)
     assert (await on_screen(ready)).older_wording is False
+
+
+@pytest.mark.parametrize("moved", ["wording", "layout"])
+async def test_a_draft_built_before_a_release_changed_what_it_prints_cannot_be_signed(
+    ready: Case, monkeypatch: pytest.MonkeyPatch, moved: str
+) -> None:
+    """Signing compares the whole marker the draft was built with: the standard words, and the code that lays the
+    files out (no `BUILD_FORMAT` to remember)."""
+    if moved == "wording":
+        monkeypatch.setitem(words._WORDS["en"], "no_tasks", "Said in other words.")
+    else:
+        monkeypatch.setattr(report_checks, "LAYOUT", "zz another layout", raising=False)
+    assert await ready.refused() == "final_check_needed"
+    assert (await on_screen(ready)).older_wording is True
+    await ready.check()
+    assert (await ready.sign()).version
 
 
 def reworded(pack: MergedPack) -> MergedPack:
