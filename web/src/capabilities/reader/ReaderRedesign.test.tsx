@@ -85,10 +85,29 @@ describe("The find bar", () => {
     const { user } = renderAt(PATH);
     const bar = await open(user);
     await user.type(within(bar).getByRole("searchbox"), "chest pain");
-    expect(await screen.findByRole("img", { name: "Page 12" })).toBeVisible();
+    // Its own picture, not the empty frame that comes first under the same name.
+    await waitFor(() => expect(screen.getByRole("img", { name: "Page 12" }).tagName).toBe("IMG"));
     expect(api.searches).toEqual([{ q: "chest pain" }]);
     expect(within(bar).getByText("Result 1 of 2")).toBeVisible();
     expect(screen.getAllByTestId(/^search-hit-/)).toHaveLength(1);
+  });
+
+  // The server records a page as opened when it sends its picture (the report says which pages were opened), so the
+  // picture is asked for by the page itself, never ahead of it.
+  test("the found page opens at once and asks for its own picture, never before it is open", async () => {
+    mockReader(launchPack, { searchHits: { 12: HITS[12], 40: HITS[40] } });
+    const openWhenAsked: string[] = [];
+    server.use(
+      http.get(`/v1/cases/${CASE_ID}/pages/12/image`, () => {
+        openWhenAsked.push((screen.getByRole("textbox", { name: "Go to page" }) as HTMLInputElement).value);
+        return new Promise<never>(() => undefined); // still on its way
+      }),
+    );
+    const { user } = renderAt(PATH);
+    const bar = await open(user);
+    await user.type(within(bar).getByRole("searchbox"), "chest pain");
+    await waitFor(() => expect(openWhenAsked).toHaveLength(1));
+    expect(openWhenAsked).toEqual(["12"]);
   });
 
   test("Enter goes to the next page with the words; the arrows step both ways", async () => {

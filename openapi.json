@@ -23790,6 +23790,14 @@
               }
             ],
             "title": "Specialty"
+          },
+          "unsure": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TranscriptUnsure"
+            },
+            "title": "Unsure",
+            "type": "array"
           }
         },
         "required": [
@@ -24000,6 +24008,40 @@
           "id"
         ],
         "title": "TranscriptSaved",
+        "type": "object"
+      },
+      "TranscriptUnsure": {
+        "description": "Where the computer was not sure of the printed words: a place in the entry's lines, never the words.",
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "part": {
+            "enum": [
+              "before",
+              "lines",
+              "after"
+            ],
+            "title": "Part",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part",
+          "line",
+          "start",
+          "end"
+        ],
+        "title": "TranscriptUnsure",
         "type": "object"
       },
       "TranscriptionIn": {
