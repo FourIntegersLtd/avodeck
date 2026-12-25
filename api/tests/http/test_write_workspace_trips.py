@@ -172,9 +172,13 @@ async def test_accounts_that_differ_are_counted_without_opening_a_claim(
 
 
 async def test_a_question_that_is_not_the_cases_or_not_confirmed_is_not_found(
-    client_for: ClientFor, world: World, admin: psycopg.Connection
+    client_for: ClientFor, world: World, seed: Seed, admin: psycopg.Connection
 ) -> None:
-    client = await client_for(world.expert)
+    """The other case is the same expert's own, so only the case in the path keeps its question out."""
+    org = seed.org(kind="personal", members={world.expert: "owner"})
+    elsewhere = add_question(admin, seed.case(org, world.expert), status="confirmed")
     unconfirmed = add_question(admin, world.case, number=2)
-    for question in (unconfirmed, uuid.uuid4()):
-        assert (await client.get(world.url(f"questions/{question}/workspace"))).status_code == 404
+    client = await client_for(world.expert)
+    for question in (elsewhere, unconfirmed, uuid.uuid4()):
+        for screen in ("workspace", "points"):
+            assert (await client.get(world.url(f"questions/{question}/{screen}"))).status_code == 404
