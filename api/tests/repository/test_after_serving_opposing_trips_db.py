@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import psycopg
@@ -255,5 +256,5 @@ async def test_new_pages_cost_no_trip_each_for_a_person_who_is_not_the_named_exp
     await listed(served.assistant)
     # BEGIN, when it was served, the pages, who is asking, their read log, what may matter, COMMIT.
     for person, read in ((served.assistant, 3), (served.viewer, 0)):
-        assert await measure(turns, lambda p=person: listed(p)) == 7
+        assert await measure(turns, partial(listed, person)) == 7
         assert (await listed(person)).read_count == read
