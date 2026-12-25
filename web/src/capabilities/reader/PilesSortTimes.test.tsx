@@ -19,7 +19,7 @@ function sorting(process: () => Response) {
   renderAt(`/cases/${CASE_ID}/read/reading-order`);
 }
 
-function sorted(moved?: { earlier: number; later: number }) {
+function sorted(moved?: { earlier: number; later: number; core_joined: number; core_left: number }) {
   mockOrder([orderEntry(11)]);
   const searches = [{ route: "words", status: "ran", considered: 1, raised: 0, not_covered: 0 }];
   server.use(http.get(`/v1/cases/${CASE_ID}/focus/searches`, () => json({ focus_version: 2, searches, ...(moved ? { moved } : {}) })));
@@ -44,13 +44,26 @@ test("when the times cannot be loaded, only the wait is said", async () => {
 });
 
 test("after a new sort the screen says how many entries moved each way", async () => {
-  sorted({ earlier: 3, later: 1 });
+  sorted({ earlier: 3, later: 1, core_joined: 0, core_left: 0 });
   const section = await screen.findByRole("region", { name: "How the searches went" });
-  expect(within(section).getByText("Entries moved since the last sort: 3 to an earlier group, 1 to a later group.")).toBeInTheDocument();
+  expect(within(section).getByText("4 entries have moved to another group since the last sort: 3 to an earlier group, 1 to a later group. Each one now counts in the group it moved to, and no longer in the group it left.")).toBeInTheDocument();
+  expect(within(section).queryByText(/Entries added to/)).not.toBeInTheDocument();
+});
+
+// QA 25 Dec, WRONG-011: "1 entry moved" beside two changed counts read as a mistake.
+test("one entry moved says why two counts changed", async () => {
+  sorted({ earlier: 1, later: 0, core_joined: 0, core_left: 0 });
+  expect(await screen.findByText("1 entry has moved to another group since the last sort: 1 to an earlier group, 0 to a later group. It now counts in the group it moved to, and no longer in the group it left, so two counts changed.")).toBeInTheDocument();
+});
+
+test("entries added to or taken off Must read in full are said apart from the moves", async () => {
+  sorted({ earlier: 0, later: 0, core_joined: 2, core_left: 1 });
+  expect(await screen.findByText('Entries added to "Must read in full" since the last sort: 2. Entries taken off it: 1. These entries also count in one of the other groups.')).toBeInTheDocument();
+  expect(screen.queryByText(/No entry has moved/)).not.toBeInTheDocument();
 });
 
 test("a new sort that moved nothing says so", async () => {
-  sorted({ earlier: 0, later: 0 });
+  sorted({ earlier: 0, later: 0, core_joined: 0, core_left: 0 });
   expect(await screen.findByText("No entry has moved to another group since the last sort.")).toBeInTheDocument();
 });
 
