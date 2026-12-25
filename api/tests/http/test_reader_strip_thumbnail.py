@@ -23,7 +23,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from app.core.crypto import CaseCrypto, CiphertextInvalid, LocalKeyProvider
 from app.core.db import Database
-from app.core.storage import CaseFileStorage
+from app.core.storage import CaseFileStorage, StorageError
 from app.features.pipeline.paths import page_image_path, thumbnail_path
 from app.features.pipeline.render import Pictures, encode
 from tests.support.files import build_app, local_storage
@@ -166,6 +166,22 @@ async def test_without_a_stored_thumbnail_the_small_copy_is_made_from_the_page_p
 
     await storage.delete([world["image"]])
     assert (await fetch(client, world, "small")).status_code == 404
+
+
+async def test_when_storage_fails_the_full_picture_is_not_asked_for_as_well(
+    client_for: Any, storage: Watched, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An outage or a throttle is not a missing thumbnail: one read, then the page picture is not available (404)."""
+    asked: list[str] = []
+
+    async def refuse(path: str) -> bytes:
+        asked.append(path)
+        raise StorageError("storage: SlowDown")
+
+    client = await client_for(world["expert"])
+    monkeypatch.setattr(storage, "get", refuse)
+    assert (await fetch(client, world, "small")).status_code == 404
+    assert asked == [world["thumb"]]
 
 
 async def test_a_page_with_no_picture_and_a_person_without_access_get_404_with_nothing_read(
