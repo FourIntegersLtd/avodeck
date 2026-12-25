@@ -746,8 +746,8 @@ A joint expert is one with two or more current instructing parties; no separate 
 | reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
 | word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
 | model_id / prompt_version | The model that answered, and its instructions' version |
-| times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again when the AI is known to have given none (it was away, busy or refused). After two without a usable answer it is not asked again for that version |
-| batch_id / job_id | Which batch and which job the answer came from, or is asking now |
+| times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again only when the question cannot have reached the AI (it was not there, or the cost limit was reached). A busy service or a refusal counts. After two without a usable answer it is not asked again for that version |
+| batch_id / job_id | Which batch and which job the answer came from, or is asking now. Only the run that wrote the batch may end its question |
 
 ### focus_route_runs
 | Field | In plain words |
