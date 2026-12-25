@@ -392,6 +392,21 @@ def test_an_answer_is_as_like_what_was_stored_as_the_facts_it_would_have_kept() 
     )
 
 
+def test_an_answer_with_a_fact_refused_is_less_like_than_the_same_answer_without_it() -> None:
+    # A group asked again after a refusal keeps the later answer, so the one with nothing refused is the one that
+    # stands, though both would have kept the same fact.
+    words = {"w1": "Sodium", "w2": "140"}
+    stored = collections.Counter({("result", "140"): 1})
+    first = {
+        "facts": [
+            {"kind": "result", "value": "140", "word_ids": ["w2"]},
+            {"kind": "result", "value": "9.9", "word_ids": ["w1"]},
+        ]
+    }
+    again = {"facts": [{"kind": "result", "value": "140", "word_ids": ["w2"]}]}
+    assert extraction_live.likeness(again, words, set(), stored) > extraction_live.likeness(first, words, set(), stored)
+
+
 def test_an_out_file_that_is_already_there_is_refused_before_anything_is_sent(
     tmp_path: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
