@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -864,6 +865,26 @@ async def test_a_page_read_again_while_the_fact_was_not_right_asks_for_a_check_a
     assert (undone["status"], undone["needs_recheck"]) == (fact["status"], before is not None)
     assert undone["bbox"] != fact["bbox"], "the box is where the words are now"
     assert fact["id"] not in await _citable(api_db, world)
+
+
+async def test_undo_waits_for_a_page_being_read_again_and_then_sees_its_new_words(
+    admin_dsn: str, api_db: Database, world: dict[str, Any]
+) -> None:
+    """The re-read does not see the fact as checked, so it does not flag it; Undo must not miss the re-read too."""
+    client = world["client"]
+    checked = await _checked(world)
+    rejected = (await act(client, world, checked, action="not_right")).json()
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as rereading:  # commits at the end of the block
+        await rereading.execute(_READ_AGAIN, (world["page_id"], checked["word_ids"]))
+        # `store_words` ends by changing the page's row, before it settles the checked facts
+        await rereading.execute("update app.pages set ocr_confidence = 0.9 where id = %s", (world["page_id"],))
+        undoing = asyncio.create_task(act(client, world, rejected, "undo"))
+        await asyncio.wait({undoing}, timeout=1)
+        waited = not undoing.done()
+    undone = (await asyncio.wait_for(undoing, 10)).json()
+    assert waited, "Undo did not wait for the re-read"
+    assert (undone["status"], undone["needs_recheck"]) == ("verified", True)
+    assert checked["id"] not in await _citable(api_db, world)
 
 
 async def test_please_check_put_on_a_fact_while_it_was_not_right_stays_when_that_is_undone(

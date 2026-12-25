@@ -320,19 +320,16 @@ def test_a_fact_marked_not_right_goes_back_only_to_what_it_was(
     for action in actions:
         admin.execute(*log_row(db_world, fact_id, person=action != "reset", action=action))
     as_expert(api_conn, db_world)
-    for target in ("suggested", "verified", "edited"):
+    # Every refused status first, the allowed one last, so each of the three is tried for every history.
+    for target in sorted(("suggested", "verified", "edited"), key=lambda t: (t == allowed, t)):
         out = attempt(
             api_conn,
             ("update app.facts set status = %s where id = %s", (target, fact_id)),
             log_row(db_world, fact_id, action="undo"),
         )
-        if target != allowed:
-            assert out == REFUSED, target
-            continue
-        assert out is None, target
-        admin_view = api_conn.execute("select status from app.facts where id = %s", (fact_id,)).fetchone()
-        assert admin_view == (target,)
-        break
+        assert out == (None if target == allowed else REFUSED), target
+        now = api_conn.execute("select status from app.facts where id = %s", (fact_id,)).fetchone()
+        assert now == (target if target == allowed else "rejected",)
 
 
 def test_a_fact_marked_not_right_does_not_become_a_suggestion_without_a_log_row(
