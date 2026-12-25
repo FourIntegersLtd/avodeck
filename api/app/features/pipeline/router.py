@@ -111,6 +111,7 @@ from app.features.pipeline.schemas import (
     SplitAsk,
 )
 from app.features.pipeline.service import REPAIR_FACT_DATES, REPROCESS_CASE, SCAN_DOCUMENT
+from app.features.pipeline.together import together
 
 pipeline_router = router(prefix="/v1/cases", tags=["pipeline"])
 
@@ -423,24 +424,34 @@ async def bundle_summary(
     conn: DbConn,
     response: Response,
 ) -> BundleSummary:
-    sources = await repo.source_counts(conn, case_id)
-    copies, unreadable, gaps, open_items = await repo.summary_counts(conn, case_id)
-    docs = await repo.documents(conn, case_id)
-    held = await repo.quarantines(conn, case_id)
-    foreign = await _foreign(conn, case_id)
+    async with together(conn) as reads:  # none needs another's answer: one wait for them all, not one each
+        sources_read = reads.ask(repo.source_counts(conn, case_id))
+        counts_read = reads.ask(repo.summary_counts(conn, case_id))
+        docs_read = reads.ask(repo.documents(conn, case_id))
+        held_read = reads.ask(repo.quarantines(conn, case_id))
+        foreign_read = reads.ask(_foreign(conn, case_id))
+        failed_read = reads.ask(record_entries.retryable_unread_pages(conn, case_id))
+        no_facts_read = reads.ask(repo.no_fact_pages(conn, case_id))
+        straightened_read = reads.ask(repo.straightened_count(conn, case_id))
+        exhibits_read = reads.ask(repo.exhibits(conn, case_id))
+        splits_read = reads.ask(repo.split_count(conn, case_id))
+        retry_read = reads.ask(repo.retry_progress(conn, case_id, cost_guard()))
+        unread_read = reads.ask(repo.unread_page_numbers(conn, case_id))
+        processing_read = reads.ask(_processing_open(conn, case_id))
+    sources, docs, held, failed = sources_read.result(), docs_read.result(), held_read.result(), failed_read.result()
+    copies, unreadable, gaps, open_items = counts_read.result()
+    unlisted_failed, unlisted_empty = no_facts_read.result()
     response.headers["cache-control"] = "private, no-store"
     suggested = [_quarantine(q) for q in held if q.status == "suggested"]
     set_aside = [_quarantine(q) for q in held if q.status in ("confirmed", "purged")]
     unopened = [_document(d) for d in docs if d.unreadable_reason]
-    failed = await record_entries.retryable_unread_pages(conn, case_id)
-    unlisted_failed, unlisted_empty = await repo.no_fact_pages(conn, case_id)
     unlisted = sorted(unlisted_failed + unlisted_empty)
     return BundleSummary(
         pages=sum(n for _, n, _ in sources),
         by_source=[SourceCount(source_type=k, pages=n, first_page_no=first) for k, n, first in sources],
         duplicates=copies,
         unreadable=unreadable,
-        straightened=await repo.straightened_count(conn, case_id),
+        straightened=straightened_read.result(),
         gaps=gaps,
         missing_items=open_items,
         documents=[_document(d) for d in docs],
@@ -453,14 +464,14 @@ async def bundle_summary(
         quarantine_confirmed=[q for q in set_aside if q.status == "confirmed"],
         suggested_count=len(suggested),
         set_aside_count=len(set_aside),
-        exhibits=[_exhibit(e) for e in await repo.exhibits(conn, case_id)],
-        foreign_language=[ForeignPage(page_id=p, page_no=n, language=code) for p, n, code in foreign],
-        splits=await repo.split_count(conn, case_id),
+        exhibits=[_exhibit(e) for e in exhibits_read.result()],
+        foreign_language=[ForeignPage(page_id=p, page_no=n, language=code) for p, n, code in foreign_read.result()],
+        splits=splits_read.result(),
         failed_pages=failed,
         retrying=failed > 0 and await record_entries.entries_status(conn, case_id) == "preparing",
-        retry=_retry_progress(await repo.retry_progress(conn, case_id, cost_guard())),
-        unread_pages=await repo.unread_page_numbers(conn, case_id),
-        processing=await _processing_open(conn, case_id),
+        retry=_retry_progress(retry_read.result()),
+        unread_pages=unread_read.result(),
+        processing=processing_read.result(),
         no_facts=NoFacts(count=len(unlisted), pages=unlisted, failed_pages=unlisted_failed, empty_pages=unlisted_empty),
     )
 
