@@ -98,7 +98,7 @@ describe("the Issues step with the choice off", () => {
     let asked404 = 0;
     server.use(http.get("/v1/cases/:caseId/focus", () => ((asked404 += 1), HttpResponse.json({ error: { code: "not_found", message: "x" } }, { status: 404 }))));
     renderAt(`/cases/${CASE_A}/issues`);
-    expect(await screen.findByText(/switched off/)).toBeInTheDocument();
+    expect(await screen.findByText(/is off\. Switch it on in/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to what you've been asked" })).toHaveAttribute("href", `/cases/${CASE_A}/questions`);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(asked404).toBe(0);

@@ -638,9 +638,10 @@ describe("the date of the event the case is about", () => {
   });
 });
 
-test("an expert who never switched it on is not told they switched it off", async () => {
+// Every case has a choice of its own from the day it is made (BLOCKS-002), so "off" does not say who switched it off.
+test.each([null, false])("with focused review off it never claims the expert switched it off (choice %s)", async (case_choice) => {
   inCase("launch");
-  nowFocusChoice({ available: true, case_choice: null, on: false });
+  nowFocusChoice({ available: true, case_choice, on: false });
   renderAt(PATH);
   expect(await screen.findByText(/"Focus on the issues in this case" is off\./)).toBeInTheDocument();
   expect(screen.queryByText(/You've switched off/)).toBeNull();

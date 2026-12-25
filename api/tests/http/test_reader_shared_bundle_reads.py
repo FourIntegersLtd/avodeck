@@ -35,7 +35,11 @@ def other(admin: psycopg.Connection, seed: Seed, world: dict[str, Any]) -> dict[
         "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s) where id = %s",
         (world["case"], case),
     )
-    admin.execute("insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (case, expert))
+    admin.execute(
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (case, expert),
+    )
     term = uuid.uuid4()
     version = add_focus_version(admin, case, 1, expert, {"issues": [], "terms": []})
     for n, band in ((1, "match"), (2, "none"), (3, "none"), (4, "none"), (5, "none")):

@@ -124,7 +124,9 @@ def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
     for person in (expert, assistant, viewer, stranger):
         seed.flag("focus_filter", "person", person)
     admin.execute(  # the expert's own choice for the case: on (the flag alone no longer turns focused review on)
-        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (case, expert)
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (case, expert),
     )
     return {
         "case": case,
@@ -339,7 +341,9 @@ async def test_a_case_with_no_confirmed_focus_says_so(
 ) -> None:
     other = seed.case(seed.org(members={world["expert"]: "owner"}), world["expert"], status="active")
     admin.execute(  # focused review is on for this case too (its own choice), it just has no confirmed version
-        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (other, world["expert"])
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (other, world["expert"]),
     )
     got = (await (await client_for(world["expert"])).get(f"/v1/cases/{other}/entries")).json()
     assert got["status"] == "none" and got["entries"] == [] and got["focus_version"] is None
@@ -505,16 +509,14 @@ async def test_with_the_flag_on_but_the_case_choice_off_the_routes_are_not_there
     assert (await client.get(f"{base(world)}/focus/spot-check")).status_code == 404
 
 
-async def test_with_the_flag_on_and_no_case_choice_the_account_default_decides(
+async def test_the_account_default_moves_no_case_already_made(
     client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
 ) -> None:
-    _choose(admin, world, None)
     client = await client_for(world["expert"])
-    assert (await client.get(f"{base(world)}/entries")).status_code == 404  # no default: off
-    admin.execute("update app.people set focus_review_default = true where id = %s", (world["expert"],))
-    assert (await client.get(f"{base(world)}/entries")).status_code == 200
-    _choose(admin, world, False)  # the case's own choice beats the default
-    assert (await client.get(f"{base(world)}/entries")).status_code == 404
+    for case_choice, default, status in ((True, False, 200), (False, True, 404), (None, True, 404)):
+        _choose(admin, world, case_choice)
+        admin.execute("update app.people set focus_review_default = %s where id = %s", (default, world["expert"]))
+        assert (await client.get(f"{base(world)}/entries")).status_code == status
 
 
 async def test_with_the_case_choice_off_a_picture_writes_no_served_row(
