@@ -376,3 +376,87 @@ async def test_two_pdf_copies_are_never_built_at_the_same_moment(
         await database.close()
     assert (built, most) == (3, 1)
     assert [await stored(storage, job) for job in jobs] == [True] * 3
+
+
+async def test_a_cancelled_build_that_was_waiting_its_turn_is_never_built(monkeypatch: pytest.MonkeyPatch) -> None:
+    started, release = threading.Event(), threading.Event()
+    built: list[str] = []
+
+    def build_pdf(name: str, **kw: Any) -> bytes:
+        built.append(name)
+        if name == "first":
+            started.set()
+            release.wait(10)
+        return name.encode()
+
+    monkeypatch.setattr(transcript_pdf, "build_pdf", build_pdf)
+    first = asyncio.create_task(transcript_jobs._build_pdf("first"))
+    assert await asyncio.to_thread(started.wait, 5)
+    waiting = asyncio.create_task(transcript_jobs._build_pdf("waiting"))
+    await asyncio.sleep(0.05)
+    waiting.cancel()
+    await asyncio.gather(waiting, return_exceptions=True)
+    release.set()
+    assert await first == b"first"
+    assert await asyncio.wait_for(transcript_jobs._build_pdf("next"), 5) == b"next"
+    assert built == ["first", "next"]
+
+
+async def test_a_cancelled_build_under_way_is_told_to_stop_and_the_next_one_goes_ahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started, ended = threading.Event(), threading.Event()
+    told: list[bool] = []
+
+    def build_pdf(name: str, *, stopped: Callable[[], bool] = lambda: False) -> bytes:
+        if name == "first":
+            started.set()
+            until = time.monotonic() + 3
+            while not stopped() and time.monotonic() < until:
+                time.sleep(0.01)
+            told.append(stopped())
+            ended.set()
+        return name.encode()
+
+    monkeypatch.setattr(transcript_pdf, "build_pdf", build_pdf)
+    first = asyncio.create_task(transcript_jobs._build_pdf("first"))
+    assert await asyncio.to_thread(started.wait, 5)
+    first.cancel()
+    assert isinstance((await asyncio.gather(first, return_exceptions=True))[0], asyncio.CancelledError)
+    assert await asyncio.wait_for(transcript_jobs._build_pdf("next"), 5) == b"next"
+    assert await asyncio.to_thread(ended.wait, 5) and told == [True]
+
+
+async def test_builds_run_on_one_thread_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    names: list[str] = []
+    monkeypatch.setattr(transcript_pdf, "build_pdf", lambda **kw: names.append(threading.current_thread().name) or b"")
+    for _ in range(3):
+        await transcript_jobs._build_pdf()
+    assert len(set(names)) == 1 and names[0].startswith("transcript-pdf")
+
+
+async def test_the_real_builder_stops_when_told_to(
+    worker_db: Database,
+    aconn: psycopg.AsyncConnection,
+    crypto: CaseCrypto,
+    storage: CaseFileStorage,
+    seed: Seed,
+    world: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await add_pages(aconn, crypto, storage, world, 1)
+    real = transcript_pdf.build_pdf
+    outcomes: list[str] = []
+
+    def build_pdf(*a: Any, **kw: Any) -> bytes:
+        kw["stopped"] = lambda: True
+        try:
+            return real(*a, **kw)
+        except transcript_pdf.BuildStopped:
+            outcomes.append("stopped")
+            raise
+
+    monkeypatch.setattr(transcript_pdf, "build_pdf", build_pdf)
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        await transcript_jobs.export_transcript_pdf(ctx(worker_db, seed, world))
+    assert outcomes == ["stopped"]
