@@ -6,6 +6,7 @@ bounds, the scoring and the compare. No network and no database. Messages name p
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 from typing import Any
 
@@ -333,12 +334,98 @@ def test_a_run_that_ends_is_kept_whole(tmp_path: Any) -> None:
     assert json.loads(out.read_text()) == result_with(recall=0.9)
 
 
-def test_a_page_asked_again_is_scored_on_its_later_answer_alone() -> None:
-    # The job stores the later answer over the earlier one, so the earlier one is not what was kept.
+def test_a_page_asked_again_is_scored_on_the_answer_the_run_kept() -> None:
+    # The job keeps a page's first answer unless the later one is better, so the one that stands is the one
+    # most like what was stored; the earlier one when they are as like as each other.
     first = extraction_live.Call(
         pages=(1, 2), answer={"pages": [{"page_no": 1, "facts": [1]}, {"page_no": 2, "facts": [1, 2]}]}
     )
     unanswered = extraction_live.Call(pages=(2,))
-    again = extraction_live.Call(pages=(2,), answer={"pages": [{"page_no": 2, "facts": []}, {"page_no": 9}]})
-    stands = extraction_live.standing([first, unanswered, again], [40, 41])
+    again = extraction_live.Call(pages=(2,), answer={"pages": [{"page_no": 2, "facts": []}]})
+    calls = [first, unanswered, again]
+
+    def two_were_stored(page: int, answer: Any) -> int:
+        return len(answer["facts"])
+
+    def none_was_stored(page: int, answer: Any) -> int:
+        return -len(answer["facts"])
+
+    assert extraction_live.standing(calls, [40, 41], two_were_stored) == {
+        40: {"page_no": 1, "facts": [1]},
+        41: {"page_no": 2, "facts": [1, 2]},
+    }
+    assert extraction_live.standing(calls, [40, 41], none_was_stored)[41] == {"page_no": 2, "facts": []}
+    assert extraction_live.standing(calls, [40, 41], lambda page, answer: 0)[41] == {"page_no": 2, "facts": [1, 2]}
+
+
+def test_an_answer_for_a_page_its_call_did_not_ask_about_is_not_scored() -> None:
+    # The job looks up only the pages a call asked for; a stray answer must not take a real one's place.
+    first = extraction_live.Call(pages=(1,), answer={"pages": [{"page_no": 1, "facts": [1]}]})
+    stray = extraction_live.Call(
+        pages=(2,), answer={"pages": [{"page_no": 2, "facts": []}, {"page_no": 1, "facts": []}, {"page_no": 9}]}
+    )
+    stands = extraction_live.standing([first, stray], [40, 41], lambda page, answer: -len(answer.get("facts", [])))
     assert stands == {40: {"page_no": 1, "facts": [1]}, 41: {"page_no": 2, "facts": []}}
+
+
+def test_an_answer_is_as_like_what_was_stored_as_the_facts_it_would_have_kept() -> None:
+    words = {"w1": "Sodium", "w2": "140", "w3": "Potassium", "w4": "4.1"}
+    stored = collections.Counter({("result", "140"): 1, ("result", "4.1"): 1})
+    both = {
+        "facts": [
+            {"kind": "result", "value": "140", "word_ids": ["w2"]},
+            {"kind": "result", "value": "4.1", "word_ids": ["w4"]},
+        ]
+    }
+    one_wrong = {
+        "facts": [
+            {"kind": "result", "value": "140", "word_ids": ["w2"]},
+            {"kind": "result", "value": "9.9", "word_ids": ["w4"]},
+        ]
+    }
+    crossed = {"facts": [{"kind": "result", "value": "140", "word_ids": ["w2"]}]}
+    assert extraction_live.likeness(both, words, set(), stored) > extraction_live.likeness(
+        one_wrong, words, set(), stored
+    )
+    assert extraction_live.likeness(crossed, words, {"w2"}, stored) < extraction_live.likeness(
+        crossed, words, set(), stored
+    )
+
+
+def test_an_out_file_that_is_already_there_is_refused_before_anything_is_sent(
+    tmp_path: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An earlier paid result is never written over: not by a new run, and not by a run that fails before it sends.
+    def never(**_: Any) -> Any:
+        raise AssertionError("the run started")
+
+    monkeypatch.setattr(extraction_live, "execute", never)
+    arguments = ["--task", "extraction-live", "--arm", "on", "--max-calls", "5", "--confirm-paid"]
+    out = tmp_path / "on.json"
+    out.write_text(json.dumps(result_with(recall=0.9)))
+    code = run.main([*arguments, "--out", str(out), "--scratch-dir", str(tmp_path)], env=cell_env())
+    assert code == run.NEEDS_CLOUD
+    assert "--out" in capsys.readouterr().err
+    assert json.loads(out.read_text()) == result_with(recall=0.9)
+
+
+def test_a_marker_that_cannot_be_written_does_not_hide_what_went_wrong(tmp_path: Any) -> None:
+    def fails() -> dict[str, Any]:
+        raise RuntimeError("words from a page")
+
+    with pytest.raises(RuntimeError):
+        extraction_live.keep(tmp_path / "gone" / "on.json", fails)
+
+
+def test_the_compare_command_says_that_one_call_is_not_a_whole_run(
+    tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = {
+        **result_with(recall=0.9),
+        "first_call": {"answered": True, "accepted_strict": True, "fallback_reason": None},
+    }
+    before, after = tmp_path / "a.json", tmp_path / "b.json"
+    before.write_text(json.dumps(first))
+    after.write_text(json.dumps(first))
+    assert run.main(["--compare", str(before), str(after)]) == 1
+    assert "one call" in capsys.readouterr().out
