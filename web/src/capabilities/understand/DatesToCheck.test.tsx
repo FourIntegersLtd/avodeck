@@ -80,3 +80,18 @@ test("the side panel's list of a day's entries says so to a screen reader, and t
   expect(await screen.findByRole("button", { name: new RegExp(`unsure one.*${CHECK}`) })).toBeInTheDocument();
   expect(container.querySelector(".av-story-window__span")?.parentElement?.textContent).toContain(CHECK);
 });
+
+test("a timeline card drops its date note once the expert has checked the entry", async () => {
+  inCase("launch");
+  const events = [
+    unsure(),
+    event({ fact_id: FACT_2, status: "verified", date_basis: "please_check", summary: "checked one", event_date: "2024-03-01", available_at: "2024-03-01" }),
+  ];
+  server.use(http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: lane(events) }))));
+  const { container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
+  await screen.findByRole("region", { name: "Lane one words" });
+  const card = (id: string) => container.querySelector<HTMLElement>(`.av-story-card[data-facts="${id}"]`)!;
+  const NOTE = "We weren't sure of this date, please check it on the page";
+  expect(within(card(FACT_1)).getByText(NOTE)).toBeInTheDocument();
+  expect(within(card(FACT_2)).queryByText(NOTE)).toBeNull();
+});

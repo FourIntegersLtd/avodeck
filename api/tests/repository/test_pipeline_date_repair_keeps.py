@@ -56,6 +56,7 @@ class Case:
         storage: CaseFileStorage,
         fields: dict[str, str] | None = None,
         born: list[dt.date] | None = None,
+        status: str = "suggested",
     ) -> tuple[Any, ...]:
         """Stores a suggestion citing `cited` on a page of `lines`, repairs twice, and reads it back."""
         words = [(text, line) for line, row in enumerate(lines) for text in row.split()]
@@ -64,7 +65,7 @@ class Case:
         fact = insert_fact(
             self.admin, self.case_id, self.page_id, "consultation", fields=fields or {}, value=cited,
             word_ids=[f"w{n}" for n in range(at + 1, at + len(want) + 1)], event_date=stored, date_basis=basis,
-            status="suggested",
+            status=status,
         )  # fmt: skip
         async with harness(
             admin=self.admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None,
@@ -224,3 +225,23 @@ async def test_a_possible_century_is_not_swapped_when_later_records_arrive(
     case.admin.execute("update app.documents set received_on = %s where id = %s", (dt.date(2024, 1, 1), case.document))
     got = await case.run(["06/09/10 TSH 4"], "TSH 4", dt.date(1910, 9, 6), "printed_century", fields=fields, **env)
     assert got == (dt.date(1910, 9, 6), "printed_century")
+
+
+async def test_a_birth_date_in_the_cited_words_is_never_a_facts_date(case: Case, env: dict[str, Any]) -> None:
+    """With no pointer the only date cited was taken, a birth date too."""
+    got = await case.run(
+        ["DOB 14/03/1969 TSH 4"], "DOB 14/03/1969 TSH 4", None, None, born=[dt.date(1969, 3, 14)], **env
+    )
+    assert got == (None, None)
+
+
+async def test_a_mark_put_on_under_a_heading_stays_on_a_second_run(case: Case, env: dict[str, Any]) -> None:
+    """The first run marks it (its own line opens with a date); the second saw the same day there and unmarked it."""
+    got = await case.run(["12/05/2021 Consultation", "12/05/21 TSH 4"], "TSH 4", DAY, "printed", **env)
+    assert got == (DAY, "please_check")
+
+
+async def test_a_checked_fact_never_gains_an_unsure_date(case: Case, env: dict[str, Any]) -> None:
+    lines = ["12/05/2021 Consultation", "Review: 14/06/2021", "TSH 4"]
+    got = await case.run(lines, "TSH 4", None, None, fields={"date": "12/05/2021"}, status="verified", **env)
+    assert got == (None, None)
