@@ -49,7 +49,7 @@ archived ──reopen──▶ active (if not past delete_after)
 | `duplicate_of_page_id` | null → page (worker suggestion or expert); page → null (expert undo). Only a page whose `page_analysis.duplicate_status` is `confirmed` is set aside; a `suggested` copy is still read, extracted and counted as a gap page | A, B |
 | `source_page_index` | Set once at numbering, never changes (database trigger `pages_source_index_guard`) | A |
 | `bundles.page_high_water` | Rises only (database trigger `bundles_high_water_guard`); new pages are numbered after it | A |
-| `facts.withdrawn_reason` | null → `reread`, `replaced`, `split` or `duplicate` when the system withdraws a suggestion (`rejected`); cleared if the fact leaves `rejected`; never set by the API | A |
+| `facts.withdrawn_reason` | null → `reread`, `replaced`, `split` or `duplicate` when the system withdraws a suggestion (`rejected`); cleared if the fact leaves `rejected`; never set by the API. A withdrawn fact is nobody's decision: it is not shown on its page as "Not right" and is in neither number of the step's progress | A |
 | `relevance` | null → yes/background; any → any by the expert | B |
 | `needs_clearer_copy` | false → true → false (expert, `PATCH …/pages/{n}`); true puts the page on the instructing-party request draft (08b) | B |
 | read state | unread → read (append-only `page_reads`); never back to unread | B |
