@@ -5,6 +5,7 @@ A page's words can be stored column by column, so "Cholesterol 2.6 mU/L" can be 
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable, Sequence
 
@@ -938,3 +939,35 @@ def test_a_row_of_many_ranges_takes_a_few_looks_at_each_word(monkeypatch: pytest
     fields = {str(r.test): "Ferritin", str(r.reference_range): "1-2"}
     result_rows.check_result(r, fields, "8", page.ids("8"), page.words, page.layout)
     assert looked < 400 * len(page.words)
+
+
+CELLS = {
+    "CRP": {"name": "CRP", "figure": "45", "unit": "mg/L", "range": "<5", "flag": "High"},
+    "eGFR": {"name": "eGFR", "figure": "50", "unit": "mL/min", "range": ">60", "flag": "Low"},
+}
+
+
+@pytest.mark.parametrize("line", [False, True], ids=["columns", "one line"])
+def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_unmarked(line: bool) -> None:
+    """Every order with the name before the figure, with each result whole or without one cell."""
+    r, one, two = fields_of(), CELLS["CRP"], CELLS["eGFR"]
+    keys = {"unit": str(r.unit), "range": str(r.reference_range), "flag": str(r.flag)}
+    kept = []
+    for order in itertools.permutations(one):
+        if order.index("name") > order.index("figure"):
+            continue
+        for missing in itertools.product(("", *keys), repeat=2):
+            cells = [c[k] for c, gone in zip((one, two), missing, strict=True) for k in order if k != gone]
+            page = Page([(" ".join(cells),)]) if line else Page([tuple(cells)])
+            for its, other, gone in ((one, two, missing[1]), (two, one, missing[0])):
+                for what in keys.keys() - {gone}:
+                    # Not covered: nothing shows that units come first when the row starts with a name.
+                    if what == "unit" and its is one and cells[0] == one["name"]:
+                        continue
+                    got = page.check(
+                        [its["figure"]], name=its["name"], also={keys[what]: other[what]},
+                        units=[one["unit"], two["unit"]], flags=[one["flag"], two["flag"]],
+                    )  # fmt: skip
+                    if got.doubt is None:
+                        kept.append(("|".join(cells), its["name"], other[what]))
+    assert kept == []
