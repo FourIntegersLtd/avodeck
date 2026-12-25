@@ -1072,3 +1072,15 @@ describe.each([["launch", launchPack], ["fixture", fixturePack]] as const)("word
     expect(within(sure).queryByText(/marked words/)).toBeNull();
   });
 });
+
+test("an entry whose date needs checking does not sit under a plain year or month", async () => {
+  mockReader(launchPack);
+  mockTranscript("ready", [
+    entry(1, { event_date: "2019-03-01" }),
+    entry(2, { event_date: "2019-03-02", date_basis: "please_check" }),
+  ]);
+  renderAt(SECTION);
+  await screen.findByRole("heading", { level: 3, name: "2019" });
+  expect(screen.getByRole("heading", { level: 3, name: "2019 · Please check this date on the page" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 4, name: "March · Please check this date on the page" })).toBeVisible();
+});

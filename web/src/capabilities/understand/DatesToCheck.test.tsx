@@ -1,0 +1,54 @@
+// Wherever a date the software was not sure of is printed, the screen says to check it on the page.
+import { screen, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { http, HttpResponse, json, server } from "../../test/api";
+import { CASE_A } from "../../test/fixtures";
+import { renderAt } from "../../test/render";
+import { consultation, entry, event, FACT_1, FACT_2, FACT_3, finding, inCase, link, timeline } from "./testing";
+
+const CHECK = "Please check this date on the page";
+
+test("the consultation view says so on the heading, the entries and the later notes", async () => {
+  inCase("launch");
+  server.use(
+    http.get("/v1/cases/:caseId/consultations/:factId", () =>
+      json(consultation({ entry: entry({ date_to_check: true }), known: [entry({ fact_id: FACT_2, date_to_check: true })], unknown: [], later: [] })),
+    ),
+    http.get("/v1/cases/:caseId/consultations/:factId/later-notes", () =>
+      json({ notes: [{ fact_id: FACT_3, kind: "consultation", page_no: 131, event_date: "2024-08-08", available_at: "2024-08-09", has_note: false, date_to_check: true }] }),
+    ),
+    http.get("/v1/cases/:caseId/pages/:pageNo/image", () => new HttpResponse(new Uint8Array([137]), { headers: { "content-type": "image/png" } })),
+    http.get("/v1/cases/:caseId/comments", () => json({ comments: [] })),
+  );
+  renderAt(`/cases/${CASE_A}/consultation/${FACT_1}`);
+  await screen.findByRole("region", { name: "What was in the record that day" });
+  expect((await screen.findAllByText(CHECK, { exact: false })).length).toBeGreaterThanOrEqual(3);
+});
+
+test("things to look at and the links say so", async () => {
+  inCase("launch");
+  const unsure = finding();
+  unsure.evidence = unsure.evidence.map((e, i) => ({ ...e, date_to_check: i === 0 }));
+  server.use(
+    http.get("/v1/cases/:caseId/findings", () => json({ findings: [unsure] })),
+    http.get("/v1/me/checks", () => json({ checks: [] })),
+    http.get("/v1/cases/:caseId/fact-links", () => json({ links: [link({ date_to_check: true })] })),
+    http.get("/v1/cases/:caseId/timeline", () => json(timeline())),
+  );
+  renderAt(`/cases/${CASE_A}/things-to-look-at`);
+  const links = await screen.findByRole("region", { name: "Links to the questions" });
+  expect(await within(links).findByText(CHECK, { exact: false })).toBeVisible();
+  expect(screen.getAllByText(CHECK, { exact: false })).toHaveLength(2);
+});
+
+test("the timeline's list and side panel say so of a suggestion, not of a checked entry", async () => {
+  inCase("launch");
+  const events = [
+    event({ fact_id: FACT_1, status: "suggested", checked: false, date_basis: "please_check", summary: "unsure one" }),
+    event({ fact_id: FACT_2, status: "verified", date_basis: "please_check", summary: "checked one" }),
+  ];
+  server.use(http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: [{ key: "lane_0", label: "Lane one words", grouped_by_day: false, events }] }))));
+  renderAt(`/cases/${CASE_A}/timeline?view=list`);
+  await screen.findByText(/unsure one/);
+  expect(screen.getAllByText(CHECK, { exact: false })).toHaveLength(1);
+});

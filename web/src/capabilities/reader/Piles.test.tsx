@@ -410,3 +410,13 @@ describe("Showing more entries", () => {
     expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
   });
 });
+
+test("an entry whose date needs checking says so, in the lists and in the spot check", async () => {
+  mockPiles(launchPack, {
+    entries: { match: [entry(1, { date_basis: "please_check" }), entry(2)] },
+    spot: { ...NO_SPOT, drawn: true, entries: [{ ...spotEntry(7), event_date: "2020-05-06", date_basis: "please_check" }, spotEntry(8)], sample_size: 100 },
+  });
+  renderAt(PATH);
+  await screen.findByRole("heading", { level: 1, name: "Your reading order" });
+  await waitFor(() => expect(screen.getAllByText("Please check this date on the page")).toHaveLength(2));
+});
