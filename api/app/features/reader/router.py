@@ -747,7 +747,8 @@ async def undo_check(
         if earlier.status is None or before["withdrawn_reason"]:
             raise ApiError("nothing_to_undo", "There is no record of this being marked as not right.", 409)
         status = earlier.status
-        recheck = status in _CHECKED and earlier.please_check
+        # `needs_recheck`: a re-read under way as it was rejected can put the flag on afterwards.
+        recheck = status in _CHECKED and (earlier.please_check or before["needs_recheck"])
         if earlier.read_again:  # a rejected fact is not moved with its words when its page is read again
             bbox = await repo.word_box(conn, before["page_id"], before["word_ids"])
     elif before["status"] != "verified":
