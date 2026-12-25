@@ -2,8 +2,8 @@
 // related words we will look for (tick to keep), the expert's own issues and words, and one "Confirm issues".
 // The words come from the server; the browser only shows them and sends what the expert did.
 import { delay } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vitest";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
@@ -101,6 +101,41 @@ test("an issue with no ready words says so, and the expert can add a word of the
   await user.click(within(card).getByRole("button", { name: "Add this word" }));
   await waitFor(() => expect(sent).toEqual({ term: "colonoscopy" }));
   expect(await within(card).findByRole("checkbox", { name: "colonoscopy" })).toBeChecked();
+});
+
+// ROUGH-020
+test("a word that is too long is refused in plain words, with the longest the server takes", async () => {
+  shown("launch", { issues: [NO_WORDS] });
+  server.use(http.post("/v1/cases/:caseId/focus/issues/:id/terms", () => apiError(422, "word_too_long", { longest: 60 })));
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 2" });
+  await user.click(within(card).getByRole("button", { name: "Add your own word" }));
+  await user.click(within(card).getByLabelText("Your word"));
+  await user.paste("x".repeat(400));
+  await user.click(within(card).getByRole("button", { name: "Add this word" }));
+  expect(await within(card).findByText("That is too long. Please keep the word or short phrase to 60 characters or fewer.")).toBeInTheDocument();
+});
+
+test("the message about the days goes as soon as a day is changed", async () => {
+  shown("launch");
+  server.use(http.put("/v1/cases/:caseId/focus/period", () => apiError(422, "invalid")));
+  const { user } = renderAt(PATH);
+  const last = await screen.findByLabelText("Last day");
+  fireEvent.change(last, { target: { value: "2023-12-31" } });
+  await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+  expect(await screen.findByText("The last day is before the first day. Please check both days.")).toBeInTheDocument();
+  fireEvent.change(last, { target: { value: "2024-06-30" } });
+  expect(screen.queryByText("The last day is before the first day. Please check both days.")).toBeNull();
+});
+
+test("the box for an issue of your own takes the cursor and is brought into view", async () => {
+  shown("launch");
+  const into = vi.fn();
+  Element.prototype.scrollIntoView = into;
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: "Add an issue of your own" }));
+  expect(screen.getByLabelText("The issue, in your words")).toHaveFocus();
+  expect(into).toHaveBeenCalled();
 });
 
 test("a word that is already there shows a plain message", async () => {

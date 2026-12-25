@@ -302,6 +302,7 @@ function SpotCheck({
               </li>
             ))}
           </ul>
+          <p>{w("piles.found_everywhere")}</p>
           {!view.answered ? (
             <p>{w("piles.found_wait")}</p>
           ) : (
