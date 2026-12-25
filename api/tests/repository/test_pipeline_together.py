@@ -179,4 +179,3 @@ async def test_a_read_that_fails_in_the_code_surfaces_and_does_not_hide_the_othe
                 tasks.append(reads.ask(broken(conn) if n == place else one(conn, f"select {n}")))
     assert [t.result() for i, t in enumerate(tasks) if i != place] == [[n] for n in range(5) if n != place]
     assert await clean(small)
-

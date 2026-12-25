@@ -35999,6 +35999,7 @@
     },
     "/v1/cases/{case_id}/pages/{page_id}/duplicate": {
       "patch": {
+        "description": "Keep the copy set aside, or bring the page back. Confirming takes the page out of what is read and cited,\nso it is the named expert's alone (permissions.md).",
         "operationId": "review_duplicate_v1_cases__case_id__pages__page_id__duplicate_patch",
         "parameters": [
           {

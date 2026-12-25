@@ -5,6 +5,8 @@ repair plays each fact's check log again, reading such a "correct" as the undo i
 has decided on since is theirs and stays. Values are made up.
 """
 
+# ruff: noqa: F811 (the fixture of the guard tests is imported and then named as an argument)
+
 from __future__ import annotations
 
 import uuid

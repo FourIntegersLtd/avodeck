@@ -64,7 +64,8 @@ class Masked:
             ):
                 here = [s for s in spans if offsets[start] <= s.start and s.end < offsets[end]]
                 if len(marks) > 1 and len(here) == len(marks):
-                    self._names[word_id] = [(m.group(), plain[s.start : s.end]) for m, s in zip(marks, here, strict=True)]
+                    pairs = zip(marks, here, strict=True)
+                    self._names[word_id] = [(m.group(), plain[s.start : s.end]) for m, s in pairs]
                 else:
                     names = shown[len(before) : len(shown) - len(after)]
                     self._names[word_id] = [(names, printed[len(before) : len(printed) - len(after)])]

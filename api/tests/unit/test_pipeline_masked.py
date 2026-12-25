@@ -199,7 +199,7 @@ def test_one_of_two_names_printed_side_by_side_is_read_back(page_says: str, copi
     ids = [line.partition(" ")[0] for line in shown.split("\n")]
     texts = [line.partition(" ")[2] for line in shown.split("\n")]
     shared = next(i for i, t in enumerate(texts) if t.count("[NAME_") == 2)
-    cited = ids[:shared + 1] if copied.startswith(("Seen", "with")) else ids[shared:]
+    cited = ids[: shared + 1] if copied.startswith(("Seen", "with")) else ids[shared:]
     fact = {"kind": "k", "value": copied, "word_ids": cited, "fields": {}}
     back = hidden.restore({"facts": [fact], "entries": []})
     assert back["facts"][0]["value"] == printed

@@ -14,8 +14,8 @@ import psycopg
 import pytest
 
 from app.core.crypto import CaseCrypto, LocalKeyProvider
-from tests.support.db import ClientFor
 from tests.fixtures.stub_facts import load_stub_facts
+from tests.support.db import ClientFor
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio

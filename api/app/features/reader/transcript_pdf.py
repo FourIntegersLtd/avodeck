@@ -454,7 +454,8 @@ def build_pdf(
     case_label: str | None = None,
     stopped: Callable[[], bool] | None = None,
 ) -> bytes:
-    """`stopped` is asked as each part is laid out and ends the build with `BuildStopped`. `pictures` are (page number, image bytes) in page order; a page with no picture shows a "not available" line.
+    """`stopped` is asked as each part is laid out and ends the build with `BuildStopped`.
+    `pictures` are (page number, image bytes) in page order; a page with no picture shows a "not available" line.
     `case_label` is the name the case already shows to its members; the cover prints it when there is one."""
     ensure_complete(layout)
     width = A4[0] - 2 * _MARGIN_X

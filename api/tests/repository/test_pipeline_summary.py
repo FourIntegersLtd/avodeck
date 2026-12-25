@@ -305,7 +305,8 @@ async def test_every_field_of_the_summary_is_what_its_reads_give_asked_one_at_a_
     )
     admin.execute(
         "insert into app.page_quarantines (case_id, bundle_id, page_id, reason, status)"
-        " select %s, p.bundle_id, p.id, 'other_name', case p.bundle_page_no when 1 then 'confirmed' else 'suggested' end"
+        " select %s, p.bundle_id, p.id, 'other_name',"
+        " case p.bundle_page_no when 1 then 'confirmed' else 'suggested' end"
         " from app.pages p where p.bundle_id = (select bundle_id from app.cases where id = %s)"
         " and p.bundle_page_no in (1, 4)",
         (case_id, case_id),
