@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 
 import pytest
 
+from app.core.ai import provenance
 from app.core.focus_rules import ResultFields
 from app.core.packs import default_library
 from app.features.pipeline import result_rows
@@ -39,9 +40,10 @@ class Page:
         self.words: dict[str, str] = {}
         boxes: list[tuple[str, list[float]]] = []
         for r, c, cell in cells:
-            for n, text in enumerate(cell.split()):
+            x = 1.0 + 2 * c
+            for text in cell.split():  # a word space apart in a cell, a wide gap between cells
                 word_id = f"w{len(self.words) + 1}"
-                x, y, wide = 1 + 2 * c + 0.7 * n, 1 + PITCH * r, 0.08 * len(text)
+                y, wide = 1 + PITCH * r, 0.05 * len(text)
                 corners = [(x, y), (x + wide, y), (x + wide, y + HEIGHT), (x, y + HEIGHT)]
                 box = [
                     v
@@ -50,6 +52,7 @@ class Page:
                 ]
                 self.words[word_id] = text
                 boxes.append((word_id, box))
+                x += wide + 0.05
         self.boxes = dict(boxes)
         self.layout = result_rows.Layout(boxes)
 
@@ -267,8 +270,8 @@ def test_on_a_typed_out_page_a_range_must_follow_the_figure() -> None:
     page = Page([("Potassium", "4.1", "mmol/L", "3.5-5.3"), ("Ferritin", "8", "ug/L", "(15-300)", "Low")])
     page.layout = result_rows.Layout((w, (0.0,) * 8) for w in page.words)
     also = {"reference_range": "(15-300)", "flag": "Low"}
-    assert page.check(["8", "ug/L"], name="Ferritin", also=also) == result_rows.Checked()
-    other = page.check(["8", "ug/L"], name="Ferritin", also={"reference_range": "3.5-5.3"})
+    assert page.check(["8", "ug/L"], name="Ferritin", unit="ug/L", also=also) == result_rows.Checked()
+    other = page.check(["8", "ug/L"], name="Ferritin", unit="ug/L", also={"reference_range": "3.5-5.3"})
     assert other == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))
 
 
@@ -293,6 +296,7 @@ def typed(text: str) -> Page:
         ("3.5-5.3 High sensitivity CRP <5", {"reference_range": "3.5-5.3", "flag": "High"}),
         ("15-300 Potassium 4.1 mmol/L", {"reference_range": "15-300"}),  # its own, but the words cannot show it
         ("Low Potassium 4.1 mmol/L", {"flag": "Low"}),  # the same
+        ("(15 - 300) Low Potassium 4.1 mmol/L", {"reference_range": "15 - 300", "flag": "Low"}),  # the same
     ],
 )
 @pytest.mark.parametrize("cited", [["Ferritin", "8", "ug/L"], ["8", "ug/L"], ["8"]])
@@ -307,7 +311,7 @@ def test_on_a_typed_out_page_a_range_or_flag_that_may_be_the_next_results_is_lef
 @pytest.mark.parametrize("notes", ["(15 - 300) Low", "Low (15 - 300)", "(15 - 300), Low", "(15 - 300 ug/L) Low"])
 @pytest.mark.parametrize("cited", [["Ferritin", "8", "ug/L"], ["8", "ug/L"], ["8"]])
 def test_on_a_typed_out_page_a_range_and_flag_after_the_last_result_stay(notes: str, cited: list[str]) -> None:
-    page = typed(f"Potassium 4.1 mmol/L 3.5-5.3 High Ferritin 8 ug/L {notes}")
+    page = typed(f"Potassium 4.1 mmol/L 3.5-5.3 Ferritin 8 ug/L {notes}")
     also = {"flag": "Low", "reference_range": "15 - 300"}
     assert page.check(cited, name="Ferritin", unit="ug/L", also=also) == result_rows.Checked()
 
@@ -464,3 +468,119 @@ def test_on_a_typed_out_page_a_name_shaped_like_a_unit_is_the_next_results(
 def test_a_flag_in_the_brackets_of_a_range_stays(note: str, flag: str) -> None:
     page = Page([("Ferritin", "8", "ug/L", note)])
     assert page.check(["8"], name="Ferritin", unit="ug/L", also={"flag": flag}) == result_rows.Checked()
+
+
+def test_a_typed_out_flag_in_front_of_a_figure_cited_alone_is_left_out_and_marked() -> None:
+    got = typed("Sodium L 128 mmol/L").check(["128"], name="Sodium", unit="mmol/L", also={"flag": "L"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
+
+
+@pytest.mark.parametrize("filler", ["word", "Low", "ug/L", "-"])
+def test_a_long_citation_takes_a_few_looks_at_each_word(filler: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It runs in the worker, between other jobs. Steps are counted, not seconds."""
+    looked = 0
+    atoms = provenance.atoms
+
+    def counted(text: str) -> list[str]:
+        nonlocal looked
+        looked += len(text.split()) or 1
+        return atoms(text)
+
+    page = typed(" ".join(["Ferritin", *[filler] * 400, "8 ug/L Low"]))
+    r = fields_of()
+    fields = {str(r.test): "Ferritin", str(r.unit): "ug/L", str(r.flag): "Low"}
+    monkeypatch.setattr(provenance, "atoms", counted)
+    result_rows.check_result(r, fields, " ".join(page.words.values()), list(page.words), page.words, page.layout)
+    assert looked < 400 * len(page.words)
+
+
+SIDE_BY_SIDE = [("TSH", "2.6", "mU/L", "0.3-4.2", "Cholesterol", "7.9", "mmol/L", "High")]
+
+
+@pytest.mark.parametrize(
+    ("figure", "name", "unit", "also", "left_out"),
+    [
+        ("2.6", "TSH", "mU/L", {"reference_range": "0.3-4.2"}, {"reference_range"}),  # it could open the next one
+        ("7.9", "Cholesterol", "mmol/L", {"flag": "High"}, set()),
+        ("2.6", "Cholesterol", "mU/L", {}, {"test"}),
+        ("7.9", "TSH", "mmol/L", {}, {"test"}),
+        ("2.6", "TSH", "mmol/L", {}, {"unit"}),
+        ("2.6", "TSH", "mU/L", {"flag": "High"}, {"flag"}),
+        ("7.9", "Cholesterol", "mmol/L", {"reference_range": "0.3-4.2"}, {"reference_range"}),
+    ],
+)
+def test_two_results_side_by_side_on_a_row_are_both_marked(
+    figure: str, name: str, unit: str, also: dict[str, str], left_out: set[str]
+) -> None:
+    got = Page(SIDE_BY_SIDE).check([figure], name=name, unit=unit, also=also)
+    fields = fields_of()
+    named = {"test": fields.test, "unit": fields.unit}
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(str(named.get(f, f)) for f in left_out))
+
+
+def test_a_finding_in_words_beside_a_result_with_a_figure_is_marked() -> None:
+    page = Page([("Protein", "Trace", "Cholesterol", "7.9", "High")])
+    got = page.check(["Trace"], name="Protein", also={"flag": "High"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        ("Sodium", "140", "138", "139", "mmol/L"),  # earlier results
+        ("Biochemistry", "Sodium", "140", "mmol/L", "133 - 146"),
+        ("Sodium", "140", "mmol/L", "(14.0 g/L)"),  # in a second unit
+        ("Sodium:", "140", "mmol/L", "Final"),
+    ],
+)
+def test_other_columns_of_one_result_raise_no_doubt(row: tuple[str, ...]) -> None:
+    assert Page([row]).check(["140"], name="Sodium", unit="mmol/L") == result_rows.Checked()
+
+
+@pytest.mark.parametrize("make", [lambda text: Page([(text, "", "4.8", "mmol/L")]), lambda text: typed(text + " 4.8")])
+@pytest.mark.parametrize(
+    ("text", "given", "whole"),
+    [
+        ("HDL cholesterol", "cholesterol", False),
+        ("Cholesterol ratio", "Cholesterol", False),
+        ("HDL-cholesterol", "cholesterol", False),
+        ("HDL cholesterol", "HDL cholesterol", True),
+        ("Lipids: cholesterol", "cholesterol", True),
+    ],
+)
+def test_a_name_that_is_only_part_of_the_printed_name_is_marked(
+    make: Callable[[str], Page], text: str, given: str, whole: bool
+) -> None:
+    page = make(text)
+    cited = [*text.split(), "4.8"] if not page.boxes else ["4.8"]
+    assert page.check(cited, name=given, figure="4.8").doubt == (None if whole else result_rows.OTHER_ROW)
+
+
+@pytest.mark.parametrize("make", [lambda text: Page([tuple(text.split())]), lambda text: typed(text)])
+@pytest.mark.parametrize(
+    ("text", "flag", "kept"),
+    [
+        ("Volume 3 L", "L", False),  # litres, or low
+        ("Volume 3L", "L", False),
+        ("INR 3 High", "High", True),
+        ("HbA1c 3 High >5.3", "High", False),  # what the limit is, or what the result is
+        ("HbA1c 3 High 4.0-5.3", "High", True),
+    ],
+)
+def test_a_flag_that_may_be_a_unit_or_may_name_a_limit_is_left_out_and_marked(
+    make: Callable[[str], Page], text: str, flag: str, kept: bool
+) -> None:
+    page = make(text)
+    got = page.check(text.split()[:2], name=text.split()[0], also={"flag": flag})
+    assert got == (result_rows.Checked() if kept else result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"})))
+
+
+@pytest.mark.parametrize("unit", ["ug/L", ""])
+def test_a_typed_out_citation_that_runs_into_the_next_name_is_marked(unit: str) -> None:
+    text = f"Ferritin 8 {unit} Cholesterol/HDL <5".replace("  ", " ")
+    also = {"reference_range": "<5"}
+    got = typed(text).check(text.split()[:-1], name="Ferritin", unit=unit, figure="8", also=also)
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset(also))
+    for cited in (["Ferritin", "8", "Potassium"], ["8", "Potassium"]):
+        got = typed("Ferritin 8 Potassium").check(cited, name="Potassium", figure="8")
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({fields_of().test}))
