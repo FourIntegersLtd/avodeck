@@ -1,9 +1,9 @@
 name: CI api
 
 # The repository is public, so its Actions minutes are free and what CI costs is waiting. The checks therefore run as
-# jobs side by side: lint, types, packs and pip-audit (`static`); the tests in six shards, each on its own machine with
-# its own local Supabase (`tests`); the few tests that need the real database, then red-then-green
-# (`real-database`); and OpenAPI fuzzing (`fuzz`). Each job pays for its own set-up, so this uses more machine minutes
+# jobs side by side: lint, types, packs and pip-audit (`static`); the tests in seven shards, each on its own machine with
+# its own local Supabase (`tests`); the few tests that need the real database or a quiet machine, then
+# red-then-green (`real-database`); and OpenAPI fuzzing (`fuzz`). Each job pays for its own set-up, so this uses more machine minutes
 # than one job would. If the repository becomes private, fewer shards cost less: change the list in `tests`, nothing else.
 #
 # A shard is a set of whole test files, balanced by the seconds in api/.test_durations.json; a file that is not in there
@@ -154,7 +154,8 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/audit.txt"
           exit "$status"
 
-  # Every test, the guards (tests/guards) among them, except the few marked `serial_db`. `loadfile` keeps a file on one
+  # Every test, the guards (tests/guards) among them, except the few marked `serial_db` and the files that time the
+  # machine (both in `real-database`). `loadfile` keeps a file on one
   # worker, because some files end with a test that reads what the others did. The files come longest first and are
   # started in that order (xdist would start the files with most tests first, and a long single test last).
   tests:
@@ -165,7 +166,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/api-database
@@ -199,6 +200,15 @@ jobs:
         env:
           COVERAGE_FILE: ${{ github.workspace }}/out/coverage-serial
         run: poetry run pytest -q -m serial_db --cov=app --cov-report= --junitxml=../out/serial.xml
+      # Files that assert a limit of well under a second: beside three busy workers they measure the neighbours. The
+      # list is QUIET in the script, which leaves them out of every shard.
+      - name: Tests that time the machine, with nothing beside them
+        working-directory: api
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/out/coverage-quiet
+        run: |
+          files=$(python3 ../scripts/shard_api_tests.py --quiet)
+          poetry run pytest -q -m "not serial_db" --cov=app --cov-report= --durations=5 --junitxml=../out/quiet.xml $files
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: api-serial, path: out/, overwrite: true, if-no-files-found: ignore, retention-days: 7 }
@@ -262,7 +272,7 @@ jobs:
         with: { pattern: api-*, path: out, merge-multiple: true }
       - name: Every collected test ran exactly once
         if: needs.decide.outputs.tests == 'true'
-        run: python3 scripts/check_tests_ran.py out/collected.txt out/shard-*.xml out/serial.xml
+        run: python3 scripts/check_tests_ran.py out/collected.txt out/shard-*.xml out/serial.xml out/quiet.xml
       - name: Coverage floor (85, as `make -C api test`), over all jobs together
         if: needs.decide.outputs.tests == 'true'
         working-directory: api
@@ -272,10 +282,7 @@ jobs:
           poetry run coverage report --fail-under=85 | tail -5
       - name: Seconds each test file took (to rebalance the shards, commit this as api/.test_durations.json)
         if: needs.decide.outputs.tests == 'true'
-        run: python3 scripts/shard_api_tests.py --durations out/shard-*.xml > durations.json
-      - if: needs.decide.outputs.tests == 'true'
-        uses: actions/upload-artifact@v7
-        with: { name: test-durations, path: durations.json, overwrite: true, retention-days: 14 }
+        run: python3 scripts/shard_api_tests.py --durations out/shard-*.xml out/quiet.xml
       # Last, so the marker means every job and every step above passed.
       - name: Mark this code as tested, so the same code is not tested again on main
         if: needs.decide.outputs.tests == 'true' && github.event_name == 'pull_request'

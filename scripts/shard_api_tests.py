@@ -2,6 +2,7 @@
 """Splits the API test files between CI's test jobs, so that they take about the same time.
 
 Usage:  shard_api_tests.py <shard 1..N> <N>              prints that shard's test files, longest first
+        shard_api_tests.py --quiet                       prints the files in no shard: they run alone
         shard_api_tests.py --durations <junit.xml>...    prints a new api/.test_durations.json from JUnit reports
 
 A file is never split. Longest first, each goes to the shard with the least to do, by the seconds recorded in
@@ -20,6 +21,14 @@ from pathlib import Path
 
 API = Path(__file__).resolve().parent.parent / "api"
 DURATIONS = API / ".test_durations.json"
+# These assert a wall-clock limit well under a second, so what runs beside them on the machine can fail them. CI runs
+# them one at a time, with nothing beside them.
+QUIET = (
+    "tests/http/test_reader_search_cache_routes.py",
+    "tests/unit/test_foundation_pool_limits.py",
+    "tests/unit/test_foundation_sandbox_speed.py",
+    "tests/unit/test_write_lint_regex.py",
+)
 
 
 def test_files() -> list[str]:
@@ -37,7 +46,7 @@ def weights(files: list[str]) -> dict[str, float]:
 
 
 def split(count: int) -> list[list[str]]:
-    weight = weights(test_files())
+    weight = weights([f for f in test_files() if f not in QUIET])
     if len(weight) < count:
         sys.exit(f"{len(weight)} test files cannot fill {count} shards")  # pytest given no files would run them all
     loads = [0.0] * count
@@ -65,5 +74,7 @@ def durations_from_junit(reports: list[str]) -> dict[str, float]:
 if __name__ == "__main__":
     if sys.argv[1] == "--durations":
         print(json.dumps(durations_from_junit(sys.argv[2:]), indent=1))
+    elif sys.argv[1] == "--quiet":
+        print("\n".join(QUIET))
     else:
         print("\n".join(split(int(sys.argv[2]))[int(sys.argv[1]) - 1]))
