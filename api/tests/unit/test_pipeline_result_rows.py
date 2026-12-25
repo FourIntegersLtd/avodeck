@@ -978,6 +978,26 @@ def test_the_next_results_columns_are_not_this_ones_when_its_value_is_words(
         assert got.doubt == result_rows.OTHER_ROW and left_out in got.leave_out, row
 
 
+@pytest.mark.parametrize("value", ["haemolysed", "pending", "Not detected"])
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also", "left_out"),
+    [
+        # The result before it, and the last of three, have words for a value.
+        ("Na|?|mmol/L|133-146|K|4.1|mmol/L|3.5-5.3", "4.1", "K", "mmol/L", {"reference_range": "133-146"},
+         "reference_range"),
+        ("Hb|?|g/L|130-170|Ferritin|9|ug/L|15-300", "9", "Ferritin", "g/L", {}, "unit"),
+        ("K|4.1|133-146|Na|140|<5|CRP|?", "4.1", "K", "", {"reference_range": "133-146"}, "reference_range"),
+        ("g/L|130 to 170|Hb|180|bpm|60 to 100|Pulse|72|mg/L|< 5|CRP|?", "180", "Hb", "bpm", {}, "unit"),
+    ],
+)  # fmt: skip
+def test_a_result_in_words_before_or_at_the_end_does_not_lend_its_columns(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str], left_out: str, value: str
+) -> None:
+    for page in both_ways(row.replace("?", value)):
+        got = page.check([figure], name=name, unit=unit, also=also)
+        assert got.doubt == result_rows.OTHER_ROW and left_out in got.leave_out, row
+
+
 @pytest.mark.parametrize("comment", ["", "|Final", "|Above high reference limit"])
 @pytest.mark.parametrize("front", ["", "Biochemistry|"])
 def test_a_comment_after_a_result_raises_no_doubt(front: str, comment: str) -> None:
@@ -993,24 +1013,26 @@ CELLS = {
 
 
 @pytest.mark.parametrize(
-    ("line", "ranges", "value"),
+    ("line", "ranges", "values"),
     [
-        (False, ("<5", ">60"), "50"),
-        (True, ("<5", ">60"), "50"),
-        (False, ("< 5", "> 60"), "50"),
-        (True, ("0 - 5", "60 - 90"), "50"),
-        (False, ("0 to 5", "60 to 90"), "50"),
-        (False, ("<5", ">60"), "pending"),
-        (True, ("0-5", "60-90"), "Not detected"),
+        (False, ("<5", ">60"), ("45", "50")),
+        (True, ("<5", ">60"), ("45", "50")),
+        (False, ("< 5", "> 60"), ("45", "50")),
+        (True, ("0 - 5", "60 - 90"), ("45", "50")),
+        (False, ("0 to 5", "60 to 90"), ("45", "50")),
+        (False, ("<5", ">60"), ("45", "pending")),
+        (True, ("0-5", "60-90"), ("45", "Not detected")),
+        (False, ("<5", ">60"), ("pending", "50")),
+        (True, ("0-5", "60-90"), ("Not detected", "50")),
     ],
 )
 def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_unmarked(
-    line: bool, ranges: tuple[str, str], value: str
+    line: bool, ranges: tuple[str, str], values: tuple[str, str]
 ) -> None:
     """Every order with the name before the figure, with each result whole or without one cell."""
     r = fields_of()
     one, two = ({**cells, "range": says} for cells, says in zip(CELLS.values(), ranges, strict=True))
-    two["figure"] = value  # a figure, or words
+    one["figure"], two["figure"] = values  # figures, or words
     keys = {"unit": str(r.unit), "range": str(r.reference_range), "flag": str(r.flag)}
     kept = []
     for order in itertools.permutations(one):
