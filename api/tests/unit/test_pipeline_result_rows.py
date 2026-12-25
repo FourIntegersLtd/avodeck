@@ -584,3 +584,89 @@ def test_a_typed_out_citation_that_runs_into_the_next_name_is_marked(unit: str) 
     for cited in (["Ferritin", "8", "Potassium"], ["8", "Potassium"]):
         got = typed("Ferritin 8 Potassium").check(cited, name="Potassium", figure="8")
         assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({fields_of().test}))
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        ("Cholesterol/HDL", "4.1"),
+        ("Chol", "7.9*"),
+        ("Chol", "*7.9"),
+        ("Chol", "(7.9)"),
+        ("Platelets", "1,250,000"),
+        ("BP", "120/80"),
+        ("Chol:7.9",),
+        ("B12", "1950"),
+    ],
+)
+def test_another_result_on_the_row_is_seen_however_it_is_printed(beside: tuple[str, ...]) -> None:
+    page = Page([("TSH", "2.6", "mU/L", *beside, "High")])
+    got = page.check(["2.6"], name="TSH", unit="mU/L", also={"flag": "High"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
+
+
+@pytest.mark.parametrize("make", [lambda text: Page([(text, "", "1.8")]), lambda text: typed(text + " 1.8")])
+@pytest.mark.parametrize(
+    ("text", "given"),
+    [
+        ("Cholesterol, HDL", "Cholesterol"),
+        ("Cholesterol - HDL", "Cholesterol"),
+        ("Cholesterol: HDL", "Cholesterol"),
+        ("HDL - cholesterol", "cholesterol"),
+        ("(HDL) cholesterol", "cholesterol"),
+        ("Non-HDL cholesterol", "HDL cholesterol"),
+    ],
+)
+def test_part_of_a_name_is_marked_whatever_joins_it_to_the_rest(
+    make: Callable[[str], Page], text: str, given: str
+) -> None:
+    assert make(text).check(["1.8"], name=given).doubt == result_rows.OTHER_ROW
+
+
+@pytest.mark.parametrize(
+    ("name", "unit", "left_out"),
+    [("Ferritin", "ug/L", set()), ("Ferritin", "mmol/L", {"unit"}), ("Potassium", "mmol/L", {"unit", "test"})],
+)
+def test_a_typed_out_citation_of_two_results_takes_only_what_is_beside_the_figure(
+    name: str, unit: str, left_out: set[str]
+) -> None:
+    text = "Ferritin 8 ug/L Potassium 4.1 mmol/L"
+    got = typed(text).check(text.split(), name=name, unit=unit, figure="8")
+    assert got == result_rows.Checked(result_rows.OTHER_ROW if left_out else None, frozenset(left_out))
+
+
+@pytest.mark.parametrize("notes", ["High - >5.3", "High = >5.3", "High ( >5.3 )", "High mmol/L >5.3", ">5.3 High"])
+def test_a_flag_beside_a_limit_is_left_out_whatever_is_between(notes: str) -> None:
+    unit = "mmol/L" if "mmol/L" in notes else ""
+    got = Page([("Glucose", "7.9", notes)]).check(["7.9"], name="Glucose", unit=unit, also={"flag": "High"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
+
+
+@pytest.mark.parametrize("value", ["3 * L", "3 - L"])
+def test_a_short_flag_with_no_unit_is_left_out_whatever_is_between(value: str) -> None:
+    got = Page([("Volume", value)]).check(["3"], name="Volume", also={"flag": "L"})
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"flag"}))
+
+
+def test_a_name_printed_after_the_figure_is_not_its_name() -> None:
+    got = Page([("Ferritin", "8", "Protein", "Trace")]).check(["8"], name="Protein")
+    assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"test"}))
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also"),
+    [
+        (("Sodium", "138", "140"), "140", "Sodium", "", {}),
+        (("HbA1c", "41 mmol/mol", "5.9 %"), "5.9", "HbA1c", "%", {}),
+        (("HbA1c", "41 mmol/mol", "5.9 %"), "41", "HbA1c", "mmol/mol", {}),
+        (("Sodium", "140", "mmol/L", "133 to 146", "H"), "140", "Sodium", "mmol/L",
+         {"reference_range": "133 to 146", "flag": "H"}),
+        (("CRP", "45", "mg/L", "<5"), "45", "CRP", "mg/L", {"reference_range": "<5"}),
+        (("CRP", "<5", "mg/L"), "<5", "CRP", "mg/L", {}),
+        (("Sodium", "140", "mmol/L", "133 - 146", "09:30"), "140", "Sodium", "mmol/L", {}),
+    ],
+)  # fmt: skip
+def test_ordinary_rows_stay_clean(
+    row: tuple[str, ...], figure: str, name: str, unit: str, also: dict[str, str]
+) -> None:
+    assert Page([row]).check([figure], name=name, unit=unit, also=also) == result_rows.Checked()
