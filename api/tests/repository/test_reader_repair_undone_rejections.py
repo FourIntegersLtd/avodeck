@@ -14,7 +14,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from tests.security.test_reader_provenance_integrity import _fact, db_world, log_row  # noqa: F401
+from tests.security.test_reader_provenance_integrity import _fact, db_world  # noqa: F401
 
 pytestmark = pytest.mark.anyio
 MIGRATIONS = Path(__file__).resolve().parents[3] / "supabase" / "migrations"
@@ -31,11 +31,11 @@ def history(admin: psycopg.Connection, w: dict[str, Any], status: str, actions: 
     fact_id = _fact(admin, w, status)
     for entry in actions:
         action, _, reason = entry.partition(":")
-        query, params = log_row(w, fact_id, action=action)
-        if reason:
-            query = query.replace("(case_id,", "(reason, case_id,", 1).replace("values (", "values (%s, ", 1)
-            params = (reason, *params)
-        admin.execute(query, params)
+        admin.execute(
+            "insert into app.fact_verifications (case_id, fact_id, person_id, action, old_value, new_value, reason)"
+            " values (%s, %s, %s, %s, 'val', 'val', %s)",
+            (w["case"], fact_id, w["expert"], action, reason or None),
+        )
     return fact_id
 
 
