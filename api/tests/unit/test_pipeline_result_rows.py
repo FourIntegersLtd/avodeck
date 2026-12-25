@@ -929,6 +929,28 @@ def test_a_cell_before_the_name_that_no_result_was_read_with_may_be_a_unit() -> 
     assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"unit"}))
 
 
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit"),
+    [
+        ("fL|80 to 100|MCV|77|g/L|130 to 170|Hb|180", "77", "MCV", "g/L"),
+        ("seconds|<14|PT|12|mmol/L|133-146|Na|140", "12", "PT", "mmol/L"),
+        ("seconds|< 14|PT|12|mmol/L|133-146|Na|140", "12", "PT", "mmol/L"),
+    ],
+)
+def test_a_first_unit_that_was_not_read_and_its_range_are_columns_too(
+    row: str, figure: str, name: str, unit: str
+) -> None:
+    for page in both_ways(row):
+        got = page.check([figure], name=name, unit=unit, units=["g/L", "mmol/L"])
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"unit"}))
+
+
+def test_a_result_that_is_a_limit_does_not_doubt_the_next_ones_unit_when_units_follow() -> None:
+    for page in both_ways("CRP|<5|mg/L|K|4.1|mmol/L|Na|140|mmol/L"):
+        got = page.check(["4.1"], name="K", unit="mmol/L", units=["mg/L", "mmol/L"])
+        assert got == result_rows.Checked()
+
+
 def test_a_row_of_many_ranges_takes_a_few_looks_at_each_word(monkeypatch: pytest.MonkeyPatch) -> None:
     looked = 0
     atoms = provenance.atoms
