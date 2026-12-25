@@ -146,6 +146,8 @@ def compare(
         bool(a)
         and not before.get("partial")
         and not after.get("partial")
+        and "first_call" not in before  # one batch answered is not a run to compare
+        and "first_call" not in after
         and before.get("sample", {}).get("pages") == after.get("sample", {}).get("pages")
         and before.get("pages", {}).get("scored") == after.get("pages", {}).get("scored")
     )

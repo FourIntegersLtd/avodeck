@@ -378,6 +378,17 @@ def _spread(values: Sequence[float]) -> dict[str, float]:
     return {f"p{q}": round(ordered[max(0, math.ceil(q / 100 * len(ordered)) - 1)], 2) for q in (50, 95)}
 
 
+def standing(calls: Sequence[Call], run_pages: Sequence[int]) -> dict[int, Mapping[str, Any]]:
+    """Each page's answer that stands. A page asked again has its later answer stored over the earlier one,
+    so the later one alone is scored: the earlier one is not what the run kept."""
+    found: dict[int, Mapping[str, Any]] = {}
+    for call in calls:
+        for number, answer in extract.pages_of(call.answer).items():
+            if 1 <= number <= len(run_pages):
+                found[run_pages[number - 1]] = answer
+    return found
+
+
 def _report(client: CappedClient, lines: _Lines, read: _Read, run_pages: Sequence[int]) -> dict[str, Any]:
     pack = default_library().combine(*CODES)
     scored = sorted(read.analysed)
@@ -389,26 +400,22 @@ def _report(client: CappedClient, lines: _Lines, read: _Read, run_pages: Sequenc
     availability = collections.Counter(kept=0, dropped=0)
     references = collections.Counter(kept=0, dropped=0)
     referred: dict[int, int] = {}
-    for call in client.calls:
-        for number, answer in extract.pages_of(call.answer).items():
-            if not 1 <= number <= len(run_pages):
-                continue
-            page = run_pages[number - 1]
-            ordered, struck = read.words.get(page, []), read.struck.get(page, set())
-            words = dict(ordered)
-            answers.append(answer)
-            sorted_facts = extract.sort_facts(answer, words, struck)
-            passed += len(sorted_facts.kept)
-            refused += sorted_facts.refused
-            struck_out += sorted_facts.struck
-            checked += len(sorted_facts.kept) + sorted_facts.refused
-            items = list(answer.get("availability_evidence") or [])
-            kept = len(extract.sort_evidence(answer, ordered, struck, pack))
-            availability.update(kept=kept, dropped=len(items) - kept)
-            cited = [list(r.get("word_ids") or []) for r in answer.get("references_out") or []]
-            good = sum(1 for ids in cited if ids and all(i in words for i in ids))
-            references.update(kept=good, dropped=len(cited) - good)
-            referred[page] = good
+    for page, answer in standing(client.calls, run_pages).items():
+        ordered, struck = read.words.get(page, []), read.struck.get(page, set())
+        words = dict(ordered)
+        answers.append(answer)
+        sorted_facts = extract.sort_facts(answer, words, struck)
+        passed += len(sorted_facts.kept)
+        refused += sorted_facts.refused
+        struck_out += sorted_facts.struck
+        checked += len(sorted_facts.kept) + sorted_facts.refused
+        items = list(answer.get("availability_evidence") or [])
+        kept = len(extract.sort_evidence(answer, ordered, struck, pack))
+        availability.update(kept=kept, dropped=len(items) - kept)
+        cited = [list(r.get("word_ids") or []) for r in answer.get("references_out") or []]
+        good = sum(1 for ids in cited if ids and all(i in words for i in ids))
+        references.update(kept=good, dropped=len(cited) - good)
+        referred[page] = good
 
     pages = {p["page"]: p for p in _expected("pages.json")}
     wanted_availability = found_availability = wanted_references = found_references = 0
@@ -532,6 +539,24 @@ def _bundle_source() -> Source:
     )
 
 
+def _check_out(out: Path) -> None:
+    """A result that cannot be written is found out before the run is paid for, not after."""
+    if out.is_dir() or not out.parent.is_dir() or not os.access(out.parent, os.W_OK):
+        raise ValueError(f"--out {out} cannot be written: its folder is missing or read-only, or it is a folder")
+
+
+def keep(out: Path, run: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Write the run's result to `out`. A run that fails leaves a result marked partial there, over any older
+    one at the same path, naming the kind of failure and none of its words (they can carry page text)."""
+    try:
+        result = run()
+    except BaseException as problem:
+        out.write_text(json.dumps({"partial": True, "failed": type(problem).__name__}))
+        raise
+    out.write_text(json.dumps(result, indent=1, sort_keys=True, default=str))
+    return result
+
+
 def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
     source_env = dict(os.environ if env is None else env)
     if not args.confirm_paid:
@@ -551,6 +576,7 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
         print(f"extraction-live needs {' '.join(missing)}", file=sys.stderr)
         return NEEDS_CLOUD
     try:
+        _check_out(args.out)
         settings = ai_settings(source_env)
         if not settings.direct_models:
             raise ConfigError("AI_PRIMARY_PROVIDER=anthropic is not set")
@@ -566,20 +592,24 @@ def command(args: argparse.Namespace, env: Mapping[str, str] | None) -> int:
     for name in [n for n in os.environ if n.startswith(("DATABASE_URL", "SUPABASE_", "RESEND_", "SENTRY_"))]:
         del os.environ[name]  # nothing in this run may reach the app's own database or services
     os.environ["KEY_PROVIDER"] = "local"  # the run seals with a throwaway key
-    result = asyncio.run(
-        execute(
-            sample=sample.pages,
-            source=source,
-            env=source_env,
-            scratch=scratch,
-            arm=args.arm,
-            max_calls=1 if args.max_calls is None else args.max_calls,  # None: --first-call-only
-            first_call_only=args.first_call_only,
-            client_factory=lambda settings: LiveAnthropic(settings, source_env["ANTHROPIC_API_KEY"].strip()),
+
+    def whole_run() -> dict[str, Any]:
+        found = asyncio.run(
+            execute(
+                sample=sample.pages,
+                source=source,
+                env=source_env,
+                scratch=scratch,
+                arm=args.arm,
+                max_calls=1 if args.max_calls is None else args.max_calls,  # None: --first-call-only
+                first_call_only=args.first_call_only,
+                client_factory=lambda settings: LiveAnthropic(settings, source_env["ANTHROPIC_API_KEY"].strip()),
+            )
         )
-    )
-    result["sample"]["styles"] = sample.styles
-    args.out.write_text(json.dumps(result, indent=1, sort_keys=True, default=str))
+        found["sample"]["styles"] = sample.styles
+        return found
+
+    result = keep(args.out, whole_run)
     calls = result["calls"]
     print(
         f"calls sent={calls['sent']} answered={calls['answered']} accepted_strict={calls['accepted_strict']}"
