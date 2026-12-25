@@ -20,7 +20,7 @@ const LIST = {
 };
 const SEARCHES = {
   focus_version: 2,
-  moved: { earlier: 3, later: 1, core_joined: 1, core_left: 0 },
+  moved: { earlier: 3, later: 1, core_joined: 1, core_left: 2, added: 3 },
   searches: [["words", "ran"], ["codes", "off"], ["meaning", "partial"], ["rules", "failed"], ["ai_read", "not_finished"]].map(([route, status]) => ({ route, status, considered: 0, raised: 0, not_covered: 0 })),
 };
 // What the check's words would confirm with them: something of each kind waits, so all of its notice is laid out.
