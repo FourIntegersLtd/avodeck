@@ -655,11 +655,14 @@ async def test_signing_waits_for_the_first_version_before_it_holds_any_other(
     neither can hold a row the other needs next."""
     ids = "select id from app.report_versions where case_id = %s order by id"
     newest = "select id from app.report_versions where case_id = %s order by version_no desc limit 1"
-    while True:  # until the draft to sign is not itself the first one
+    for n in range(30):  # until the draft to sign is not itself the first one
+        rename(ready, f"Zed Quill {n}")  # a report that prints the same makes no new draft, so change what it prints
         await ready.check()
         versions = [r[0] for r in ready.admin.execute(ids, (ready.world.case,)).fetchall()]
         if ready.admin.execute(newest, (ready.world.case,)).fetchone() != (versions[0],):
             break
+    else:
+        pytest.fail("no new draft's id came after the first one's")
     waiting = False
     async with anyio.create_task_group() as tasks:
         with ready.admin.transaction():
