@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Any
 
 import httpx
@@ -1101,3 +1102,47 @@ async def test_not_right_waits_for_a_page_being_read_again_and_undo_then_asks_fo
     undone = (await act(client, world, rejected, "undo")).json()
     assert (undone["status"], undone["needs_recheck"]) == ("verified", True)
     assert checked["id"] not in await _citable(api_db, world)
+
+
+@pytest.mark.parametrize("action", ["correct", "move", "check"])
+async def test_every_fact_action_waits_for_a_page_being_set_aside(
+    seed: Seed,
+    admin_dsn: str,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: dict[str, Any],
+    action: str,
+) -> None:
+    """One lock order, the page row before its facts and the audit trail: a fact action that took them in another
+    order while the page was being set aside could be ended by the database with an error."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"] and f["word_ids"])
+    if action == "move":
+        await clearer_copy(seed, admin, aconn, world, 901)
+        await read(client, world, 901)
+        call = act(client, world, fact, "move", to_page_no=901, word_ids=fact["word_ids"])
+    elif action == "check":
+        result = insert_fact(
+            admin,
+            world["case"],
+            world["page_id"],
+            "result",
+            {},
+            fact["value"],
+            fact["word_ids"],
+            date(2024, 5, 15),
+            "suggested",
+        )
+        body = {"facts": [{"id": str(result), "version": 1}]}
+        call = client.post(f"{base(world)}/pages/118/facts/check", json=body)
+    else:
+        call = act(client, world, fact, action="correct")
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as setting_aside:
+        await setting_aside.execute("select 1 from app.pages where id = %s for update", (world["page_id"],))
+        pressing = asyncio.create_task(call)
+        await asyncio.wait({pressing}, timeout=1)
+        waited = not pressing.done()
+    done = await asyncio.wait_for(pressing, 10)
+    assert waited, f"{action} did not wait for the page"
+    assert done.status_code == 200, done.text
