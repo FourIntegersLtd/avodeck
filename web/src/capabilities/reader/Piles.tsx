@@ -127,6 +127,9 @@ function Searches({ caseId, changed, stopped, locale }: { caseId: string; change
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
   const moved = data.moved; // left out when there is no earlier sort
+  const movedCount = moved ? moved.earlier + moved.later : 0;
+  // Said apart from the moves: the total of "Must read in full" is on the screen too, and an entry in it has a group as well.
+  const others = moved ? ([["piles.core_joined", moved.core_joined ?? 0], ["piles.core_left", moved.core_left ?? 0], ["piles.sort_added", moved.added ?? 0]] as const).filter(([, n]) => n > 0) : [];
   const outcome = (route: (typeof SEARCHES)[number]) => {
     const status = data.searches.find((s) => s.route === route)?.status ?? "off";
     return w(`piles.search_${status === "not_finished" && !stopped ? "running" : status}`);
@@ -139,7 +142,11 @@ function Searches({ caseId, changed, stopped, locale }: { caseId: string; change
           <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
         ))}
       </ul>
-      {moved && <p>{w(moved.earlier + moved.later > 0 ? "piles.moved" : "piles.moved_none", { earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
+      {moved && movedCount > 0 && <p>{w("piles.moved", { count: movedCount, earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
+      {others.map(([key, n]) => (
+        <p key={key}>{w(key, { count: n })}</p>
+      ))}
+      {moved && movedCount === 0 && others.length === 0 && <p>{w("piles.moved_none")}</p>}
     </section>
   );
 }

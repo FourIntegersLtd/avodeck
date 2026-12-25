@@ -271,7 +271,8 @@ async def test_what_must_not_rest_on_an_order_about_to_change_still_waits(
 ) -> None:
     sort(admin, world, confirm(admin, world, 2), {**SAME, 1: "none"})
     client = await client_for(world["expert"])
-    assert (await _get(client, world, "focus/searches"))["moved"] == {"earlier": 0, "later": 1}
+    moved = (await _get(client, world, "focus/searches"))["moved"]
+    assert (moved["earlier"], moved["later"]) == (0, 1)
     job = sort_again(admin, seed, world)
     assert "moved" not in await _get(client, world, "focus/searches")
     refused = await client.post(f"{base(world)}/focus/spot-check")
