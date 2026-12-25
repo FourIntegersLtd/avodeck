@@ -104,11 +104,8 @@ export async function removeClip(caseId: string, clipId: string): Promise<void> 
   await unwrap(api.DELETE("/v1/cases/{case_id}/clips/{clip_id}", { params: { path: { case_id: caseId, clip_id: clipId } } }));
 }
 
-/** The case's clips, newest first. */
-export function useClips(caseId: string) {
-  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId))).then((r) => r.clips), [caseId]);
-  // Another tab or a colleague may have changed the list: ask again when this window is looked at again (events, no timer).
-  const { reload } = found;
+/** Asks again when this window is looked at again: another tab or a colleague may have changed the answer (events, no timer). */
+export function useOnReturn(reload: () => void) {
   useEffect(() => {
     const again = () => {
       if (document.visibilityState !== "hidden") reload();
@@ -120,6 +117,13 @@ export function useClips(caseId: string) {
       document.removeEventListener("visibilitychange", again);
     };
   }, [reload]);
+}
+
+/** The case's clips, newest first. */
+export function useClips(caseId: string) {
+  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId))).then((r) => r.clips), [caseId]);
+  const { reload } = found;
+  useOnReturn(reload);
   return { clips: found.data ?? [], reload, loading: found.loading, error: found.error };
 }
 
