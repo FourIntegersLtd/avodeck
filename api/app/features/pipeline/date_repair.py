@@ -182,7 +182,7 @@ def _resolve(
     if pointed:
         printed, sure = _pointed(pointed, ids, live, lines, pack, births)
     else:
-        found = dates.find(cited, pack)
+        found = [d for d in dates.find(cited, pack) if not dates.is_birth(d, births)]  # a birth date dates nothing
         printed, sure = found[0] if len(found) == 1 else None, True
     if printed is not None and printed.ambiguous and allow_century:
         printed = dates.resolve_century(printed, anchor or dt.date.today())
@@ -432,7 +432,12 @@ def repaired(
         words = _dated_above(
             stored, word_ids, ordered, struck, lines, pack, anchor=anchor, dates_of_birth=dates_of_birth
         )
-        if words is None:
+        held = still_printed(
+            kind, fields, stored, word_ids, ordered, struck, lines, pack,
+            anchor=anchor, dates_of_birth=dates_of_birth,
+        )  # fmt: skip
+        # The same "dated line between" rule that puts a mark on, so the next run does not take it off again.
+        if words is None or held is None or held.basis == dates.PLEASE_CHECK:
             return None  # not read again with nothing dated between: the date stays, and so does its mark
         if got.when != stored:
             got = Dated(stored, dates.LINE_ABOVE, (), words)
@@ -467,6 +472,8 @@ def repaired(
     if stored is not None and not marked and got.when == stored and has_words:
         return None  # the date it has holds
     _, checked_basis = dates.checked(got.when, got.basis, dates_of_birth, anchor)
+    if checked and stored is None and checked_basis == dates.PLEASE_CHECK:
+        return None  # the expert has checked the fact: nothing unsure is put on it now
     return replace(got, basis=checked_basis)
 
 
