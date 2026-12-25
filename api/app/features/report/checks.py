@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -36,7 +37,7 @@ from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
-from app.features.report import ai_tasks
+from app.features.report import ai_tasks, docx_out, pdf_out
 from app.features.report.assemble import (
     DECLARATIONS,
     OPINION,
@@ -59,6 +60,10 @@ from app.features.report.assemble import (
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
 from app.features.report.scope_facts import current_spot_check, pile_in_sight, unsorted_entries
 from app.features.report.words import months, word
+
+# The code that lays the files out, so that after a release that changes it a draft is out of date: "Check my report"
+# builds it again, and it cannot be signed before that.
+LAYOUT = hashlib.sha256(b"".join(Path(str(m.__file__)).read_bytes() for m in (docx_out, pdf_out))).hexdigest()
 
 CORE = (
     "report_built",
@@ -479,6 +484,12 @@ async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: 
     return [_said(r) for r in stored] != [_said(now)]
 
 
+def draft_marker(pack: MergedPack) -> str:
+    """The whole marker a draft is stored with and signing compares: the builder's (wording, pack, `BUILD_FORMAT`)
+    and the code that lays the files out."""
+    return f"{builder_version(pack)}-{LAYOUT}"
+
+
 async def draft_out_of_date(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -511,7 +522,7 @@ async def draft_out_of_date(
         return "writing"
     if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
         return "details"
-    if built_with != builder_version(pack):
+    if built_with != draft_marker(pack):
         return "builder"
     return None
 

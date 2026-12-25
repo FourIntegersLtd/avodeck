@@ -22,7 +22,6 @@ import hashlib
 import json
 import logging
 import uuid
-from pathlib import Path
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -35,17 +34,23 @@ from app.core.crypto import CaseCrypto, SecretBox
 from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage, case_prefix
-from app.features.report import docx_out, pdf_out
 from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
     VALUE_PURPOSE,
     Assembly,
     assemble,
-    builder_version,
     template_mapping,
 )
-from app.features.report.checks import draft_out_of_date, gather, rules_sha, run_checks, tone_warnings
+from app.features.report.checks import (
+    LAYOUT,
+    draft_marker,
+    draft_out_of_date,
+    gather,
+    rules_sha,
+    run_checks,
+    tone_warnings,
+)
 from app.features.report.common import is_served, pack_for
 from app.features.report.docx_out import render_docx
 from app.features.report.pdf_out import render_pdf
@@ -55,10 +60,6 @@ from app.features.report.words import word
 logger = logging.getLogger("app.report")
 
 TEMPLATE_PURPOSE = "report_template"
-# The code that lays the files out, so that after a release that changes it "Check my report" builds again. Signing
-# compares `BUILD_FORMAT` only: raise that too when older drafts must not be signed.
-LAYOUT = hashlib.sha256(b"".join(Path(str(m.__file__)).read_bytes() for m in (docx_out, pdf_out))).hexdigest()
-
 
 def file_path(case_id: uuid.UUID, version_id: uuid.UUID, name: str) -> str:
     return f"{case_prefix(case_id)}/report/{version_id}/{name}"
@@ -259,7 +260,7 @@ async def build(
         texts = {int(h["index"]): str(h.get("text", "")) for h in template.heading_map if isinstance(h, dict)}
         mapped = template_mapping([b.key for b in assembly.blocks], template)
         headings = {k: texts[i] for k, i in mapped.items() if i in texts}
-    builder = builder_version(pack)
+    builder = draft_marker(pack)
     printed = printed_sha(assembly, builder, template, data, headings)
     if only_if_changed:
         same = await _unchanged_draft(conn, case_id, pack, crypto, printed)
