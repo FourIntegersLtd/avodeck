@@ -28,6 +28,7 @@ from app.core.jobs import JobContext
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
 from app.features.report import checks as report_checks
+from app.features.report import jobs as report_jobs
 from app.features.report import routes_serve, routes_sign, words
 from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import build as build_draft
@@ -388,6 +389,46 @@ async def test_a_draft_built_before_a_release_changed_what_it_prints_cannot_be_s
     assert (await on_screen(ready)).older_wording is True
     await ready.check()
     assert (await ready.sign()).version
+
+
+HELPED = "The software checked the wording of my report and pointed out phrases to look at again."
+
+
+def forget_the_wording_checks(case: Case) -> None:
+    """As a case the final check has never looked at."""
+    with case.admin.transaction():
+        case.admin.execute("set local session_replication_role = replica")
+        case.admin.execute("delete from app.ai_calls where case_id = %s", (case.world.case,))
+        case.admin.execute("delete from app.final_check_runs where case_id = %s", (case.world.case,))
+
+
+async def could_not_run(*_: Any) -> tuple[list[dict[str, Any]], str]:
+    return [], "not_run"
+
+
+async def test_a_report_cannot_be_signed_saying_its_wording_was_checked_when_it_was_not(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forget_the_wording_checks(ready)
+    monkeypatch.setattr(report_jobs, "tone_warnings", could_not_run)
+    await ready.another_draft()  # built expecting the check, which then could not run
+    assert await ready.refused() == "final_check_needed"
+    await ready.check()
+    assert HELPED not in await ready.signed_lines(aconn)
+
+
+async def test_a_report_cannot_be_signed_leaving_out_a_wording_check_that_ran(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forget_the_wording_checks(ready)
+    with monkeypatch.context() as outage:
+        outage.setattr(report_jobs, "tone_warnings", could_not_run)
+        await ready.check()
+        await ready.another_draft()  # built after the failure: says nothing of a wording check
+    await ready.check()  # the service is back and reads the wording of this same draft
+    assert await ready.refused() == "final_check_needed"
+    await ready.check()
+    assert HELPED in await ready.signed_lines(aconn)
 
 
 def reworded(pack: MergedPack) -> MergedPack:
