@@ -27,12 +27,16 @@ NOT_SET_ASIDE = (
     " and (p.duplicate_of_page_id is null or coalesce(a.duplicate_status, '') <> 'confirmed'))"
 )
 
-# What the bundle and copies screens show as "set aside": any copy, suggested or confirmed (`summary_counts`). A page
-# they show that way is never also listed there as missed (WRONG-008): the page it copies carries what it says, and is
-# listed itself when it was not read. Kept in the bundle ("Keep this page"), it is listed again. Needs `p` and `a`.
-NOT_SHOWN_SET_ASIDE = (
-    "(p.superseded_by_page_id is null"
-    " and (p.duplicate_of_page_id is null or coalesce(a.duplicate_status, '') not in ('suggested', 'confirmed')))"
+# A copy the bundle and copies screens show as "set aside", suggested or confirmed (`summary_counts`), whose original is
+# still in the records. Those screens never also list it as missed (WRONG-008): the page it copies carries what it
+# says, and is listed itself when it was not read. A copy of a page taken out ("not this patient") may be the only one
+# left, so it is listed. Needs `p` and `a`.
+SHOWN_AS_COPY = (
+    "(p.duplicate_of_page_id is not null and coalesce(a.duplicate_status, '') in ('suggested', 'confirmed')"
+    " and exists (select 1 from app.pages o where o.id = p.duplicate_of_page_id and not o.quarantined))"
+)
+_UNREAD = (
+    "((p.text_source is null and p.image_path is not null) or (p.text_source is not null and a.extracted_at is null))"
 )
 
 RECORDS_KIND = "records"  # the core document kind that becomes numbered pages
@@ -680,22 +684,29 @@ async def unread_page_numbers(conn: AsyncConnection, case_id: uuid.UUID) -> list
     cur = await conn.execute(
         "select p.bundle_page_no from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
-        + NOT_SHOWN_SET_ASIDE
-        + " and ((p.text_source is null and p.image_path is not null)"
-        " or (p.text_source is not null and a.extracted_at is null))"
-        " order by p.bundle_page_no",
+        + NOT_SET_ASIDE
+        + " and not "
+        + SHOWN_AS_COPY
+        + " and "
+        + _UNREAD
+        + " order by p.bundle_page_no",
         (case_id,),
     )
     return [int(r[0]) for r in await cur.fetchall()]
 
 
-async def failed_page_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
-    """The pages the model failed on that can be tried again, without those shown as copies set aside."""
-    ids = await record_entries.retryable_unread_page_ids(conn, case_id)
+async def unread_copy_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
+    """The copies nobody has confirmed that `unread_page_numbers` leaves out: the records transcript still waits for
+    them, so the screen offers to read them, without calling them missed."""
     cur = await conn.execute(
-        "select count(*) from app.pages p left join app.page_analysis a on a.page_id = p.id where p.id = any(%s) and "
-        + NOT_SHOWN_SET_ASIDE,
-        (ids,),
+        "select count(*) from app.pages p left join app.page_analysis a on a.page_id = p.id"
+        " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
+        + NOT_SET_ASIDE
+        + " and "
+        + SHOWN_AS_COPY
+        + " and "
+        + _UNREAD,
+        (case_id,),
     )
     row = await cur.fetchone()
     return int(row[0]) if row else 0
@@ -710,7 +721,9 @@ async def no_fact_pages(conn: AsyncConnection, case_id: uuid.UUID) -> tuple[list
         " or coalesce(a.reason, '') in ('ocr_failed', 'altered', 'invalid_output', 'not_in_words')"
         " from app.pages p left join app.page_analysis a on a.page_id = p.id"
         " where p.bundle_id = (select bundle_id from app.cases where id = %s) and not p.quarantined and "
-        + NOT_SHOWN_SET_ASIDE
+        + NOT_SET_ASIDE
+        + " and not "
+        + SHOWN_AS_COPY
         + " and (a.extracted_at is not null or (p.unreadable and p.image_path is null))"
         " and not exists (select 1 from app.facts f where f.page_id = p.id"
         " and coalesce(f.withdrawn_reason, '') not in ('replaced', 'reread', 'duplicate'))"

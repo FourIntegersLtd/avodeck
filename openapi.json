@@ -1338,6 +1338,11 @@
             "title": "Unopened Documents",
             "type": "array"
           },
+          "unread_copies": {
+            "default": 0,
+            "title": "Unread Copies",
+            "type": "integer"
+          },
           "unread_pages": {
             "default": [],
             "items": {

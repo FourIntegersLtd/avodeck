@@ -6349,6 +6349,11 @@ export interface components {
              */
             unopened_documents: components["schemas"]["Document"][];
             /**
+             * Unread Copies
+             * @default 0
+             */
+            unread_copies: number;
+            /**
              * Unread Pages
              * @default []
              */

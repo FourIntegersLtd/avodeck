@@ -48,11 +48,31 @@ async def test_a_copy_shown_as_set_aside_is_not_listed_as_missed(
     async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
         assert (await repo.summary_counts(conn, case_id))[0] == 6, "all six copies are shown as set aside"
         assert await repo.unread_page_numbers(conn, case_id) == [1, 2]
+        assert await repo.unread_copy_count(conn, case_id) == 1, "still offered for reading, not called missed"
         assert await repo.no_fact_pages(conn, case_id) == ([8], [5])
-        assert await repo.failed_page_count(conn, case_id) == 1
         # The reading itself still takes a copy nobody has confirmed (PV-09).
         assert [n for _, n in await repo.pages_to_extract(conn, case_id)] == [1, 2, 3]
         # The expert keeps the page: it is not a copy, so now it is a page that was not read.
         await conn.execute("update app.pages set duplicate_of_page_id = null where id = %s", (pages[3],))
         await conn.execute("update app.page_analysis set duplicate_status = 'kept' where page_id = %s", (pages[3],))
         assert await repo.unread_page_numbers(conn, case_id) == [1, 2, 3]
+
+
+async def test_a_copy_of_a_page_taken_out_of_the_records_is_listed(
+    seed: Seed, admin: psycopg.Connection, admin_dsn: str
+) -> None:
+    """The original was set aside as not this patient's: the copy may be all that is left of what it says."""
+    expert = seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, status="active")
+    document = seed.document(case_id)
+    original, copy = seed.page(case_id, document, 1), seed.page(case_id, document, 2)
+    admin.execute("update app.pages set text_source = 'ocr', duplicate_of_page_id = %s where id = %s", (original, copy))
+    admin.execute(
+        "insert into app.page_analysis (page_id, bundle_id, duplicate_status)"
+        " values (%s, (select bundle_id from app.cases where id = %s), 'suggested')",
+        (copy, case_id),
+    )
+    admin.execute("update app.pages set quarantined = true where id = %s", (original,))
+    async with await psycopg.AsyncConnection.connect(admin_dsn) as conn:
+        assert await repo.unread_page_numbers(conn, case_id) == [2]
+        assert await repo.unread_copy_count(conn, case_id) == 0
