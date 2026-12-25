@@ -157,6 +157,10 @@ async def review_duplicate(
     scope: CurrentScope,
     response: Response,
 ) -> DuplicatePage:
+    """Keep the copy set aside, or bring the page back. Confirming takes the page out of what is read and cited,
+    so it is the named expert's alone (permissions.md)."""
+    if body.action == "confirm" and not _confirms_copies(access):
+        raise ApiError("forbidden", "You cannot do that on this case.", 403)
     current = await repo.copy_review(conn, case_id, page_id)
     if current is None:
         raise _not_found()
@@ -196,7 +200,7 @@ async def set_aside_page(
         raise ApiError("invalid", "A page cannot be a copy of itself.", 422)
     if (await repo.copy_review(conn, case_id, original_id) or page).copy_of_page_id is not None:
         raise ApiError("conflict", "That page is itself a copy.", 409)
-    decided = _decides(access)
+    decided = _confirms_copies(access)
     moved = await repo.set_aside_as_copy(
         conn, page_id, original_id, "confirmed" if decided else "suggested", scope.person_id
     )
@@ -214,6 +218,10 @@ async def set_aside_page(
     assert after is not None
     response.headers["etag"] = etag(moved)
     return _page(after)
+
+
+def _confirms_copies(access: CaseAccess) -> bool:
+    return "page.confirm_duplicate" in access.allowed_actions
 
 
 @pipeline_router.get("/{case_id}/pages/{page_no}/thumbnail", response_class=Response)
