@@ -337,14 +337,56 @@ async def test_the_appendix_of_a_focused_review_makes_one_new_draft_when_it_woul
         case.admin.execute("delete from app.feature_flags where key = 'focus_filter' and scope = 'cell'")
 
 
-async def test_the_tone_checks_own_statement_is_printed_once(
+SAID = "The software checked the wording of my report and pointed out phrases to look at again."
+
+
+async def methodology_says(c: Case) -> bool:
+    client = await c.client_for(c.world.expert)
+    found = await client.get(c.world.url("report/paragraphs"), params={"section": "methodology"})
+    assert found.status_code == 200, found.text
+    return SAID in [p["text"] for p in found.json()["paragraphs"]]
+
+
+async def press_build(c: Case) -> None:
+    async with c.worker_db.job(c.world.case) as conn:
+        await report_jobs.build(conn, c.world.case, None)
+
+
+def with_wording_check(reads: Reads, storage: CaseFileStorage) -> None:
+    configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), Quiet())))
+
+
+async def test_the_first_check_after_a_build_makes_no_draft(
     case: Case, reads: Reads, storage: CaseFileStorage
 ) -> None:
-    """The first tone check adds "The software checked the wording of my report" to what the report must say, so the
-    next check makes the draft that says it; after that nothing is new."""
-    configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), Quiet())))
-    made = [(await case.check())["new_draft_no"] for _ in range(4)]
-    assert made == [1, 2, None, None]
+    """A report cannot be signed without the wording check, so the build already says the software checks it: the
+    check itself changes nothing that is printed."""
+    with_wording_check(reads, storage)
+    await press_build(case)
+    assert await methodology_says(case)
+    made = [(await case.check())["new_draft_no"] for _ in range(3)]
+    assert made == [None, None, None] and case.versions() == [1]
+
+
+async def test_a_build_with_no_wording_check_to_run_does_not_say_there_was_one(case: Case) -> None:
+    await press_build(case)
+    assert not await methodology_says(case)
+
+
+async def test_a_wording_check_that_could_not_run_is_not_claimed(
+    case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check could not run and no call was made: the next check takes the sentence out again."""
+    with_wording_check(reads, storage)
+    await press_build(case)
+
+    async def paused(*_: Any) -> tuple[list[dict[str, Any]], str]:
+        return [], "not_run"
+
+    monkeypatch.setattr(report_jobs, "tone_warnings", paused)
+    assert (await case.check())["new_draft_no"] is None
+    assert (await case.check())["new_draft_no"] == 2
+    assert not await methodology_says(case)
 
 
 async def test_a_draft_made_as_the_page_is_reloaded_is_still_named_by_the_check_that_follows(
