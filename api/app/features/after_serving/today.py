@@ -54,12 +54,13 @@ async def new_pages(conn: AsyncConnection, cards: list[CaseCard]) -> list[NeedsY
         return []
     rows = await fetch_all(
         conn,
-        # Worked out once for each case (materialized), never once for each page.
+        # The serving is looked up once for each case (materialized), and pages only for the cases that have one.
         "with served as materialized (select id, bundle_id, app.after_serving_served_at(id) as served_at"
         f" from app.cases where id in {_MINE})"
-        " select s.id as case_id, app.current_person_id() as me, array_agg(p.id) as pages from served s"
-        " join app.pages p on p.bundle_id = s.bundle_id and p.created_at > s.served_at"
-        " where p.bundle_page_no is not null group by s.id order by s.id",
+        " select s.id as case_id, app.current_person_id() as me, n.pages from served s"
+        " cross join lateral (select array_agg(p.id) as pages from app.pages p where p.bundle_id = s.bundle_id"
+        " and p.created_at > s.served_at and p.bundle_page_no is not null) n"
+        " where s.served_at is not null and n.pages is not null order by s.id",
         (_ids(cards),),
     )
     app = events.current_app()
