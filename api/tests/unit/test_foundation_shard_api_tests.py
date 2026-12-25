@@ -76,6 +76,19 @@ def test_more_shards_than_files_is_refused_because_pytest_without_files_runs_the
         script.split(2)
 
 
+def test_a_file_that_times_the_machine_is_in_no_shard_because_it_runs_alone(
+    script: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files(tmp_path, {"tests/test_a.py": 1, "tests/test_b.py": 1, "tests/test_timed.py": 1})
+    monkeypatch.setattr(script, "QUIET", ("tests/test_timed.py",))
+    assert sorted(f for shard in script.split(2) for f in shard) == ["tests/test_a.py", "tests/test_b.py"]
+
+
+def test_the_files_that_run_alone_exist(script: ModuleType) -> None:
+    api = SCRIPT.parents[1] / "api"
+    assert script.QUIET and all((api / f).is_file() for f in script.QUIET)
+
+
 def test_the_durations_come_from_the_reports_by_file(script: ModuleType, tmp_path: Path) -> None:
     files(tmp_path, {"tests/unit/test_a.py": 1, "tests/unit/test_b.py": 1})
     report = tmp_path / "a.xml"

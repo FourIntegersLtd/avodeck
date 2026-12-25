@@ -38,3 +38,8 @@ def test_the_shards_are_numbered_from_one_and_counted_by_the_matrix() -> None:
     assert shards == list(range(1, len(shards) + 1))
     assert JOBS["tests"]["strategy"]["fail-fast"] is False
     assert any("${{ matrix.shard }} ${{ strategy.job-total }}" in s.get("run", "") for s in JOBS["tests"]["steps"])
+
+
+def test_the_files_no_shard_runs_are_run_by_the_real_database_job() -> None:
+    runs = [s.get("run", "") for s in JOBS["real-database"]["steps"]]
+    assert any("shard_api_tests.py --quiet" in run and '-m "not serial_db"' in run for run in runs)
