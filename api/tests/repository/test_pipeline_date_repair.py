@@ -375,3 +375,50 @@ async def test_repair_job_reads_century_and_line_above_for_suggested_facts(
     assert got[full] == (dt.date(1990, 5, 12), "printed")
     assert got[bad] == (None, None)
     assert got[mid] == (None, None)  # the line above it holds no readable date
+
+
+async def test_repair_job_takes_back_a_suggestions_date_that_is_not_printed_where_it_is(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    """Facts stored before BLOCKS-004: free, no model is asked. What the expert checked is left alone."""
+    expert = seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=LAUNCH.case_row())
+    page_id = seed.page(case_id, seed.document(case_id), 1)
+    pack = default_library().combine(*LAUNCH.codes)
+    field = dates.date_field(pack, "result")
+    assert field is not None
+    rows = [("w1", "12.5.86", 0), ("w2", "TSH", 0), ("w3", "8.9", 0), ("w4", "19.9.86", 100), ("w5", "TSH", 100)]
+    wrong = dt.date(1988, 6, 12)
+
+    def fact(word: str, pointed: str | None, when: dt.date, status: str = "suggested") -> uuid.UUID:
+        return insert_fact(
+            admin, case_id, page_id, "result", fields={field: pointed} if pointed else {}, value="TSH",
+            word_ids=[word], status=status, event_date=when, date_basis="printed_century",
+        )  # fmt: skip
+
+    bad = fact("w2", None, wrong)  # its details lost a date that is not on the page
+    other_line = fact("w5", "12.5.86", dt.date(1986, 5, 12))
+    good = fact("w5", "19.9.86", dt.date(1986, 9, 19))
+    checked = fact("w2", None, wrong, "verified")
+    async with harness(
+        admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
+        expert=expert, case_id=case_id, ocr_store=None,
+    ) as h:  # fmt: skip
+        await _store_words(h, admin, api_db, expert, case_id, page_id, rows)
+        assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
+        assert set((await h.drain()).values()) == {"done"}
+
+    def row(fact_id: uuid.UUID) -> Any:
+        return admin.execute(
+            "select event_date, date_basis, date_word_ids from app.facts where id = %s", (fact_id,)
+        ).fetchone()
+
+    assert row(bad) == (dt.date(1986, 5, 12), "line_above", ["w1"])
+    assert row(other_line) == (None, "please_check", [])
+    assert row(good)[:2] == (dt.date(1986, 9, 19), "printed_century")
+    assert row(checked) == (wrong, "printed_century", []), "the expert's own check is never rewritten"

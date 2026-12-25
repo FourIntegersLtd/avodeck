@@ -32,6 +32,18 @@ test("once the expert has checked it, the warning goes", async () => {
   expect(screen.queryByText(SHAKY)).not.toBeInTheDocument();
 });
 
+test("once checked, the card still says the words were hard to read; one marked not right does not", async () => {
+  mockReader(launchPack, { alreadyRead: true, facts: [shaky({ status: "verified" })] });
+  const { unmount } = renderAt(`/cases/${CASE_ID}/read/118`);
+  const card = await screen.findByRole("article", { name: /Dr P consultation/ });
+  expect(within(card).getByText(/hard to read. You have checked them/)).toBeVisible();
+  unmount();
+  mockReader(launchPack, { alreadyRead: true, facts: [shaky({ status: "rejected" })] });
+  renderAt(`/cases/${CASE_ID}/read/118`);
+  await screen.findByRole("button", { name: /Dr P consultation/ });
+  expect(screen.queryByText(/hard to read/)).not.toBeInTheDocument();
+});
+
 test("with no page we couldn't read, the screen says so and counts nothing", async () => {
   mockReader(launchPack, { queue: [] });
   renderAt(`/cases/${CASE_ID}/read/couldnt-read`);
