@@ -84,3 +84,48 @@ async def test_a_joined_or_empty_result_is_marked_and_a_whole_one_is_not(
         assert set(flagged) == {(by_value["2.6 mU/L"]["id"], None), (by_value["Ferritin"]["id"], None)}
         assert result.test not in by_value["2.6 mU/L"]["fields"], "the other row's name is not stored with the figure"
         assert by_value["4.8 mmol/L"]["fields"][result.test] == "Cholesterol"
+
+
+async def test_a_date_split_over_two_words_is_not_read_as_a_figure_beside_a_result(
+    admin: psycopg.Connection,
+    api_db: Database,
+    worker_dsn: str,
+    auth_env: dict[str, str],
+    seed: Seed,
+    storage: CaseFileStorage,
+) -> None:
+    """ "12/05/ 86" under a result's range: its "86" is no figure, so the range stays with the result above."""
+    combo = BOTH[0]
+    pack = default_library().combine(*combo.codes)
+    result = pack.focus_rule_facts().results
+    assert result is not None and result.unit is not None
+    fields = {result.test: "TSH", result.value: "2.6", result.unit: "mU/L", "reference_range": "(0.4-4.0)"}
+    answer = response(
+        {
+            "source_type": pack.source_types()[0]["key"],
+            "printed_dates": [],
+            "facts": [
+                {
+                    "kind": result.fact_kind, "clinician_role": None, "fields": fields, "value": "TSH 2.6 mU/L",
+                    "word_ids": ["p1w1", "p1w2", "p1w3"],
+                }
+            ],
+            "references_out": [],
+            "availability_evidence": [],
+            "actions_requested_of_clinician": [],
+            "entries": [],
+        }
+    )  # fmt: skip
+    expert = seed.person()
+    case_id = seed.case(seed.org(members={expert: "owner"}), expert, packs=combo.case_row())
+    async with harness(
+        admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
+        expert=expert, case_id=case_id, bedrock=ScriptedBedrock([answer]),
+    ) as h:  # fmt: skip
+        await h.upload(text_pdf([["TSH 2.6 mU/L", "(0.4-4.0)", "12/05/ 86 Clinic"]]))
+        assert set((await h.drain()).values()) == {"done"}
+        [stored] = facts_of(h)
+        flagged = admin.execute(
+            "select fact_id from app.fact_flags where case_id = %s and flagged_for = 'recheck'", (case_id,)
+        ).fetchall()
+    assert (stored["fields"].get("reference_range"), flagged) == ("(0.4-4.0)", [])
