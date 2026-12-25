@@ -37,7 +37,7 @@ async def aconn(admin_dsn: str) -> AsyncIterator[psycopg.AsyncConnection]:
         yield c
 
 
-@pytest.mark.parametrize(("name", "combo"), zip(GOLDEN, BOTH, strict=True), ids=list(GOLDEN))
+@pytest.mark.parametrize(("name", "combo"), list(zip(GOLDEN, BOTH, strict=True)), ids=list(GOLDEN))
 async def test_what_a_draft_prints_changes_only_with_the_builders_marker(
     seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, name: str, combo: Combo
 ) -> None:
