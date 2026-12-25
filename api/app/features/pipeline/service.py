@@ -1990,8 +1990,9 @@ async def repair_fact_dates(ctx: JobContext) -> None:
     An entry that has a date of its own is left alone; one dated with a birth date (recorded, or printed after a
     birth label) is dated again, and a card that holds two or more lines starting with different dates is split
     into one entry per dated line. A birth date is never used as an entry's date. The date of birth is often recorded
-    after the pages were read, so an entry or an unchecked fact dated before it (or after today) is dated again with it
-    known: one that has no other date is marked `please_check`, never shown as a plain date."""
+    after the pages were read, so an entry or an unchecked fact dated before it (or after today) is read again
+    with it known: a two-digit year may fit the other century, and what still cannot be right is `please_check`, never
+    shown as a plain date. A mark that a corrected date of birth makes needless goes the same way."""
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
@@ -2070,10 +2071,9 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                 birth_dated = row.event_date is not None and dates.is_birth(
                     dates.Printed((), row.event_date, None, False), every
                 )
-                impossible = (
-                    row.event_date is not None
-                    and row.date_basis != dates.PLEASE_CHECK
-                    and dates.doubtful(row.event_date, who.dates_of_birth)
+                # Marked and possible (the date of birth was put right since), or not marked and impossible.
+                impossible = row.event_date is not None and (
+                    dates.doubtful(row.event_date, who.dates_of_birth) == (row.date_basis != dates.PLEASE_CHECK)
                 )
                 if row.event_date is not None and not birth_dated and not impossible:
                     # a dated entry is changed only when its date is a birth date or cannot be one in the records
@@ -2108,6 +2108,8 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                             repaired += 1
                             sort_again = True
                     continue
+                if impossible and dated[0] == (None, None):
+                    dated[0] = (None, dates.PLEASE_CHECK)  # the date taken back leaves its mark
                 await repo.replace_entry(
                     conn,
                     row.entry_id,

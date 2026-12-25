@@ -597,7 +597,7 @@ def repair_entry_date(
         blocked=[(e.first_n, e.last_n) for e in page_entries],
     )
     if above is not None:
-        return above, above_basis
+        return dates.checked(above, above_basis, births)
     return when, basis
 
 

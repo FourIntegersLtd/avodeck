@@ -2416,7 +2416,14 @@ async def mark_impossible_facts(conn: AsyncConnection, case_id: uuid.UUID, born:
         " and (event_date < %s::date or event_date > %s)",
         (case_id, born, dt.date.today()),
     )
-    return cur.rowcount
+    marked = cur.rowcount
+    # Marked before, and possible now that the date of birth was put right: undated, so this run reads it again.
+    await conn.execute(
+        "update app.facts set event_date = null where case_id = %s and status = 'suggested'"
+        " and date_basis = 'please_check' and event_date >= coalesce(%s::date, '-infinity') and event_date <= %s",
+        (case_id, born, dt.date.today()),
+    )
+    return marked
 
 
 async def set_fact_event_date(

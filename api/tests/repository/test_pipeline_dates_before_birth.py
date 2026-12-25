@@ -26,6 +26,8 @@ pytestmark = pytest.mark.anyio
 
 BORN = dt.date(1969, 3, 14)
 ROWS = ["12/05/45 cough", "03/06/1945 fever", "04/07/72 rash", "05/08/1980 review", "06/09/1945 or 07/10/1981 seen"]
+# Each of these entries starts under its date, which belongs to no entry.
+ABOVE = ["08/11/1945", "wheeze", "09/12/45", "headache"]
 
 
 @pytest.fixture
@@ -52,7 +54,7 @@ async def test_the_repair_pass_catches_dates_before_the_birth(
     old = [dt.date(1945, 5, 12), dt.date(1945, 6, 3), dt.date(1872, 7, 4), dt.date(1980, 8, 5), dt.date(1945, 9, 6)]
     bases = ["printed_century", "printed", "printed_century", "printed", "printed"]
 
-    words = [(text, line) for line, row in enumerate(ROWS) for text in row.split()]
+    words = [(text, line) for line, row in enumerate([*ROWS, *ABOVE]) for text in row.split()]
     entries: list[uuid.UUID] = []
     at = 1
     for row, day, basis in zip(ROWS, old, bases, strict=True):
@@ -67,6 +69,17 @@ async def test_the_repair_pass_catches_dates_before_the_birth(
         entries.append(got[0])
         at += size
 
+    above: list[uuid.UUID] = []
+    for n, day in ((at + 1, dt.date(1945, 11, 8)), (at + 3, dt.date(1945, 12, 9))):
+        got = admin.execute(
+            "insert into app.record_entries (page_id, bundle_id, kind, first_n, last_n, event_date, date_basis,"
+            " extraction_version) values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s,"
+            " 'line_above', 'v') returning id",
+            (page_id, case_id, kind, n, n, day),
+        ).fetchone()
+        assert got is not None
+        above.append(got[0])
+
     def fact(day: dt.date, basis: str, status: str = "suggested") -> uuid.UUID:
         return insert_fact(
             admin, case_id, page_id, "consultation", value="cough", word_ids=["w2"], status=status, event_date=day,
@@ -74,6 +87,13 @@ async def test_the_repair_pass_catches_dates_before_the_birth(
         )  # fmt: skip
 
     century, printed = fact(old[0], "printed_century"), fact(old[1], "printed")
+    cleared = fact(old[3], "please_check")  # marked while the date of birth was written wrong
+    typed = fact(old[1], "expert_entered")
+    marked = entries[3]
+    admin.execute("update app.record_entries set date_basis = 'please_check' where id = %s", (marked,))
+    admin.execute(
+        "update app.facts set fields = '{\"date\": \"05/08/1980\"}', word_ids = '{w7,w8}' where id = %s", (cleared,)
+    )
     checked, fine = fact(old[1], "printed", "verified"), fact(old[3], "printed")
     async with harness(
         admin=admin, api_db=api_db, worker_dsn=worker_dsn, auth_env=auth_env, client_for=None, storage=storage,
@@ -90,7 +110,9 @@ async def test_the_repair_pass_catches_dates_before_the_birth(
                 )
 
         def dated(table: str, row: uuid.UUID) -> Any:
-            return admin.execute(f"select event_date, date_basis from app.{table} where id = %s", (row,)).fetchone()  # noqa: S608
+    admin.execute(
+        "update app.facts set fields = '{\"date\": \"05/08/1980\"}', word_ids = '{w7,w8}' where id = %s", (cleared,)
+    )
 
         for _ in range(2):  # a second run changes nothing more
             assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
@@ -102,6 +124,12 @@ async def test_the_repair_pass_catches_dates_before_the_birth(
                 (old[3], "printed"),
                 (None, "please_check"),  # two dates, neither chosen
             ]
+            assert [dated("record_entries", e) for e in above] == [
+                (dt.date(1945, 11, 8), "please_check"),
+                (None, "please_check"),
+            ]
+            assert dated("facts", cleared) == (old[3], "printed")
+            assert dated("facts", typed) == (old[1], "expert_entered")
             assert dated("facts", century) == (None, "please_check")
             assert dated("facts", printed) == (old[1], "please_check")
             assert dated("facts", fine) == (old[3], "printed")
