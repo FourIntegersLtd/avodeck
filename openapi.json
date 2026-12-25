@@ -6618,6 +6618,18 @@
             "title": "Cites Correction",
             "type": "boolean"
           },
+          "date_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the date was read; 'please_check': unclear, or not printed where the fact is.",
+            "title": "Date Basis"
+          },
           "event_date": {
             "anyOf": [
               {

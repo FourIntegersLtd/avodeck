@@ -8358,6 +8358,11 @@ export interface components {
              * @default false
              */
             cites_correction: boolean;
+            /**
+             * Date Basis
+             * @description How the date was read; 'please_check': unclear, or not printed where the fact is.
+             */
+            date_basis?: string | null;
             /** Event Date */
             event_date: string | null;
             /** Fields */

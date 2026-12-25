@@ -64,6 +64,17 @@ def read_date(text: str, pack: MergedPack) -> dt.date | None:
     return _read(text.strip(), pack.date_order, pack.language)
 
 
+@lru_cache(maxsize=4096)
+def _day_name(word: str, language: str) -> bool:
+    return dateparser.parse(word, languages=[language], settings={"PARSERS": ["absolute-time"]}) is not None
+
+
+def names_a_day(word: str, pack: MergedPack) -> bool:
+    """Whether a word without digits is the name of a day (or month) in the pack's language: "Tue", "Monday"."""
+    clean = _EDGES.sub("", word)
+    return clean.isalpha() and _day_name(clean, pack.language)
+
+
 def _numeric(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     order, language = pack.date_order, pack.language
     match = _NUMERIC.match(text)

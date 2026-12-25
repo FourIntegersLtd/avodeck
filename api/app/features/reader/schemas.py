@@ -71,6 +71,9 @@ class FactOut(BaseModel):
     word_ids: list[str]
     bbox: dict[str, Any] | None
     event_date: date | None
+    date_basis: str | None = Field(
+        default=None, description="How the date was read; 'please_check': unclear, or not printed where the fact is."
+    )
     status: str
     version: int
     flagged: bool = Field(description="Sent to Points against (a 'points' flag) only.")

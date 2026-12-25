@@ -85,7 +85,6 @@ def test_a_date_in_the_heading_well_above_a_table_is_read(pack: MergedPack) -> N
 def test_a_date_after_the_value_on_its_line_is_read(pack: MergedPack) -> None:
     page = ["Collected 01/02/2024", "Sodium 140 mmol/L 12/03/2024"]
     assert date_of(pack, page, "Sodium 140", "12/03/2024").when == dt.date(2024, 3, 12)
-    assert date_of(pack, page, "Sodium 140", "01/02/2024").basis == dates.PLEASE_CHECK
 
 
 @pytest.mark.parametrize("label", ["", "Date: ", "Tue "])
@@ -93,6 +92,44 @@ def test_an_earlier_visits_date_is_refused_however_the_visit_line_opens(pack: Me
     page = [f"{label}12/05/2020 seen", "TSH 1.1", f"{label}19/09/2020 seen", "TSH 4.1"]
     assert date_of(pack, page, "TSH 4.1", "12/05/2020").basis == dates.PLEASE_CHECK
     assert date_of(pack, page, "TSH 4.1", "19/09/2020").when == dt.date(2020, 9, 19)
+
+
+@pytest.mark.parametrize(
+    ("page", "cited"),
+    [
+        (["12/05/2021 Consultation", "BP 140/90 (previous 01/02/2020)"], "BP 140/90"),
+        (["12/05/2021 Consultation", "BP 140/90 (previous 01/02/2020)"], "BP 140/90 (previous 01/02/2020)"),
+        (["12/05/2021 Consultation", "Review due 14/06/2021 bloods"], "bloods"),
+        (["12/05/2021 Consultation", "Review due 14/06/2021 bloods"], "Review due 14/06/2021 bloods"),
+        (["12/05/2021 Consultation", "Since 01/05/2021 chest pain", "BP 140/90"], "BP 140/90"),
+    ],
+)
+def test_another_date_near_the_fact_does_not_cost_it_its_own(pack: MergedPack, page: list[str], cited: str) -> None:
+    got = date_of(pack, page, cited, "12/05/2021")
+    assert (got.when, got.basis) == (dt.date(2021, 5, 12), dates.PRINTED)
+
+
+@pytest.mark.parametrize("cited", ["TSH 8.9", "12.5.86 TSH 8.9"])
+def test_a_short_year_the_model_wrote_in_full_is_read_from_the_page(pack: MergedPack, cited: str) -> None:
+    got = date_of(pack, CARD, cited, "12/05/1986")
+    assert (got.when, got.basis) == (dt.date(1986, 5, 12), dates.PRINTED_CENTURY)
+    assert date_of(pack, CARD, cited, "12/05/1988").basis == dates.PLEASE_CHECK
+
+
+@pytest.mark.parametrize("line", ["12/05/ 86", "12 /05/ 86", "12/ 05/86"])
+def test_a_date_read_as_two_or_three_words_is_found(pack: MergedPack, line: str) -> None:
+    ordered, lines = laid_out([f"{line} TSH 8.9"])
+    field = dates.date_field(pack, KIND)
+    assert field is not None
+    ids = [w for w, _ in ordered[-2:]]
+
+    def read(pointed: str) -> date_repair.Dated:
+        return date_repair.date_a_fact(KIND, {field: pointed}, ids, ordered, set(), lines, pack, anchor=ANCHOR)
+
+    got = read("12/05/86")
+    assert (got.when, got.basis) == (dt.date(1986, 5, 12), dates.PRINTED_CENTURY)
+    assert list(got.date_word_ids) == [w for w, _ in ordered[:-2]]
+    assert read("12/06/86").basis == dates.PLEASE_CHECK
 
 
 def test_dated_lines_of_one_heading_are_all_read(pack: MergedPack) -> None:

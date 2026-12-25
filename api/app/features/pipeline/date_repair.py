@@ -10,12 +10,15 @@ Without a pointer, a single unambiguous date in the cited words is used, then th
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.core.packs import MergedPack
 from app.features.pipeline import dates
+
+_BETWEEN = tuple("/.-")  # what stands between the parts of a numeric date
 
 
 @dataclass(frozen=True)
@@ -26,27 +29,60 @@ class Dated:
     date_word_ids: tuple[str, ...] = ()  # the words that print the date
 
 
-def _hits(pointed: str, found: Sequence[dates.Printed], pack: MergedPack) -> list[dates.Printed]:
-    """The dates in `found` that `pointed` writes. A whole date matches a whole date only (the century of a two-digit
-    year is the code's to read, never the model's); a two-digit year matches its last two digits."""
+def _hits(pointed: str, found: Sequence[dates.Printed], pack: MergedPack, *, cited: bool) -> list[dates.Printed]:
+    """The dates in `found` that `pointed` writes: the same day, month and year. A year printed with two digits
+    matches on those two, and its century is still the code's to read. The model's own form of a date (`2024-04-03`)
+    matches such a year only in the cited words."""
     whole = dates.pointer(pointed, pack)
     if whole is not None:
         full = [d for d in found if not d.ambiguous]
-        return [d for d in full if d.value == whole] or [d for d in full if d.other == whole]
-    short = dates.find([(str(n), t) for n, t in enumerate(pointed.split())], pack)
-    if len(short) != 1:
-        return []
-    want = short[0].value
-    return [
-        d for d in found if (d.value.day, d.value.month, d.value.year % 100) == (want.day, want.month, want.year % 100)
-    ]
+        exact = [d for d in full if d.value == whole] or [d for d in full if d.other == whole]
+        if exact or (dates.ISO.match(pointed) and not cited):
+            return exact
+        want = whole
+    else:
+        short = dates.find([(str(n), t) for n, t in enumerate(pointed.split())], pack)
+        if len(short) != 1:
+            return []
+        want = short[0].value
+        if any(not d.ambiguous and _written(d.value) == _written(want) for d in found):
+            return [d for d in found if _written(d.value) == _written(want)]
+    return [d for d in found if (d.ambiguous or whole is None) and _written(d.value) == _written(want)]
 
 
-def _opens_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:
-    """Whether the date starting at `at` opens its line, bare or after one short word ("Date:", a weekday)."""
+def _written(day: dt.date) -> tuple[int, int, int]:
+    return day.day, day.month, day.year % 100
+
+
+def _printed(live: Sequence[tuple[str, str]], lines: Mapping[str, int] | None, pack: MergedPack) -> list[dates.Printed]:
+    """The dates printed in `live`, with those read as two or three words of one line ("12/05/ 86")."""
+    found = dates.find(live, pack)
+    used = {w for d in found for w in d.word_ids}
+    for i in range(len(live)):
+        for size in (3, 2):
+            part = live[i : i + size]
+            if len(part) < size or used & {w for w, _ in part}:
+                continue
+            if lines is not None and len({lines.get(w) for w, _ in part}) != 1:
+                continue
+            texts = [t for _, t in part]
+            if any(a[-1:] not in _BETWEEN and b[:1] not in _BETWEEN for a, b in itertools.pairwise(texts)):
+                continue
+            joined = dates.find([("", "".join(texts))], pack)
+            if len(joined) == 1:
+                found.append(replace(joined[0], word_ids=tuple(w for w, _ in part)))
+                used |= set(found[-1].word_ids)
+    place = {w: n for n, (w, _) in enumerate(live)}
+    return sorted(found, key=lambda d: place[d.word_ids[0]])
+
+
+def _opens_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int], pack: MergedPack) -> bool:
+    """Whether the date starting at `at` opens its line: bare, or after a label ("Date:") or the day of the week."""
     line = lines.get(live[at][0])
     before = [text for word_id, text in live[max(0, at - 2) : at] if lines.get(word_id) == line]
-    return len(before) < 2 and not any(c.isdigit() for text in before for c in text)  # a second date opens nothing
+    if len(before) < 2 and any(c.isdigit() for text in before for c in text):
+        return False  # a second date on the line opens nothing
+    return not before or len(before) == 1 and (before[0].endswith(":") or dates.names_a_day(before[0], pack))
 
 
 def _ends_line(at: int, live: Sequence[tuple[str, str]], lines: Mapping[str, int]) -> bool:
@@ -61,27 +97,28 @@ def _pointed(
     pack: MergedPack,
     births: Collection[dt.date],
 ) -> dates.Printed | None:
-    """The printed date the model points at, when it stands in the cited words or (with `lines`) on the fact's line
-    or above it. A birth date dates nothing.
+    """The printed date the model points at, when it stands in the cited words or (with `lines`) on their line or above
+    them. A birth date dates nothing.
 
-    A date printed in the cited words, or else on their line, is the fact's own: a pointer that disagrees is refused.
-    So is one that skips over the nearest dated line above, as on a card with a line a visit. A dated line is one that
-    opens with a date, bare or after one short word; lines right above it that end with a date too (requested,
-    collected, reported) are one heading with it."""
+    A line that opens with a date, bare or after a label or the day of the week, is dated by it: a pointer to a date
+    elsewhere is refused for a fact on that line, and so is one that skips over such a line above the fact, as on a
+    card with a line a visit. Lines right above it that end with a date too (requested, collected, reported) are one
+    heading with it. Any other date near the fact ("previous 01/02/2020", "review due 14/06/2021") refuses nothing."""
     position = {w: i for i, (w, _) in enumerate(live)}
     cited = [position[w] for w in word_ids if w in position]
-    printed = [d for d in dates.find(live, pack) if not dates.is_birth(d, births)]
-    own = [d for d in printed if set(d.word_ids) <= set(word_ids)]
-    if own or lines is None or live[min(cited)][0] not in lines:
-        hits = _hits(pointed, own, pack)
+    printed = [d for d in _printed(live, lines, pack) if not dates.is_birth(d, births)]
+    hits = _hits(pointed, [d for d in printed if set(d.word_ids) <= set(word_ids)], pack, cited=True)
+    if hits:
         return hits[0] if len({(d.value, d.ambiguous) for d in hits}) == 1 else None
+    if lines is None or live[min(cited)][0] not in lines:
+        return None
     here = {lines[live[i][0]] for i in cited if live[i][0] in lines}
     beside = [d for d in printed if lines.get(d.word_ids[0]) in here]
-    if beside:
-        hits = _hits(pointed, beside, pack)
+    hits = _hits(pointed, beside, pack, cited=False)
+    if hits or any(_opens_line(position[d.word_ids[0]], live, lines, pack) for d in beside):
         return hits[0] if hits else None
-    above = [d for d in printed if position[d.word_ids[-1]] < min(cited)]
-    opens = [n for n, d in enumerate(above) if _opens_line(position[d.word_ids[0]], live, lines)]
+    above = [d for d in printed if position[d.word_ids[-1]] < min(cited) and d not in beside]
+    opens = [n for n, d in enumerate(above) if _opens_line(position[d.word_ids[0]], live, lines, pack)]
     if opens:
         first = opens[-1]
         while first > 0 and all(
@@ -91,7 +128,7 @@ def _pointed(
                 break
             first -= 1
         above = above[first:]
-    hits = _hits(pointed, above, pack)
+    hits = _hits(pointed, above, pack, cited=False)
     return hits[-1] if hits else None
 
 

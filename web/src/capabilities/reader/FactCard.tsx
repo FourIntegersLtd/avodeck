@@ -173,6 +173,7 @@ export function FactCard(p: FactCardProps) {
           )}
         </div>
       )}
+      {!rejected && fact.date_basis === "please_check" && <p className="rd-note">{w("fact.date_unclear")}</p>}
       {fact.flagged && (
         <p className="rd-cuts">
           <strong>{w("fact.in_points_against")}</strong>
