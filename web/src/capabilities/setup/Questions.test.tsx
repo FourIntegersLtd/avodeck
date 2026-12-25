@@ -285,7 +285,7 @@ test("Continue stays on the right, where the confirm button was", async () => {
 // ROUGH-020: the empty list says what is true of the letter.
 describe("with no question to show", () => {
   const NOT_FOUND = /We didn't find any questions in this letter/;
-  const NO_LETTER = "There is no letter in this case yet. Add the letter and we will find the questions in it, or add them yourself.";
+  const NO_LETTER = "There is no letter in this case yet. Add the letter and we will find the questions in it.";
   const NONE = { questions: [], assumptions: [] };
 
   test("a case with no letter says so and leads to adding one", async () => {
@@ -293,6 +293,15 @@ describe("with no question to show", () => {
     renderAt(`/cases/${CASE_A}/questions`);
     expect(await screen.findByText(NO_LETTER)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Add the letter" })).toHaveAttribute("href", `/cases/${CASE_A}/details`);
+    expect(screen.queryByText(NOT_FOUND)).toBeNull();
+    // the server keeps a question with its letter, so there is nowhere to put one yet
+    expect(screen.queryByRole("button", { name: "Add a question we missed" })).toBeNull();
+  });
+
+  test("a letter added without its file is not said to hold no questions", async () => {
+    asked("launch", { ...NONE, warnings: ["setup.questions.warning.letter_without_file"] });
+    renderAt(`/cases/${CASE_A}/questions`);
+    expect(await screen.findByText(/added without its file/)).toBeInTheDocument();
     expect(screen.queryByText(NOT_FOUND)).toBeNull();
   });
 

@@ -127,8 +127,8 @@ describe("The spot check of a hundred", () => {
     mock({ answers: allAnswered(45), waiting: ["pallor"] });
     renderAt(AT);
     await on(1);
-    expect(screen.getByText("These words will be ticked on every issue in this case. To look for a word on one issue only, add it to that issue instead.")).toBeVisible();
-    expect(screen.getByText("Is there a word we should look for on every issue? We keep it here until the check is done.")).toBeVisible();
+    expect(screen.getByText("These words will be ticked on every issue you have kept in this case.")).toBeVisible();
+    expect(screen.getByText("Is there a word we should look for? When you use it, we tick it on every issue you have kept. To look for it on one issue only, add it to that issue instead. We keep it here until the check is done.")).toBeVisible();
   });
 
   test("an address with no such part opens the first", async () => {
