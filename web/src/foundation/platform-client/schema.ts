@@ -1293,7 +1293,8 @@ export interface paths {
         put?: never;
         /**
          * Undo Check
-         * @description Take a check back (decision 0042): verified to suggested, while nothing written rests on the fact.
+         * @description Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
+         *     the fact. "Not right": rejected to the status the check log says the fact had before.
          */
         post: operations["undo_check_v1_cases__case_id__facts__fact_id__undo_post"];
         delete?: never;

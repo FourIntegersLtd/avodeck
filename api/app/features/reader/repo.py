@@ -311,8 +311,11 @@ DATE_BASIS_EXPERT = "expert_entered"
 # Checking facts (S09) ------------------------------------------------------------------------------
 
 # `flagged` is the Points against flag only; `needs_recheck` is "Please check" after a page is read again.
-_FACT_COLUMNS = """f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status, f.version,
-    array(select u.word_id from unnest(f.word_ids) with ordinality as u(word_id, i)
+# The check a fact stands on. After "Not right" is undone (0240) that is the check from before it, not the undo.
+_LATEST_CHECK = """from app.fact_verifications v where v.fact_id = f.id and v.action not in ('reset', 'undo')
+        and (f.status = 'rejected' or v.action <> 'not_right') order by v.seq desc limit 1"""
+_FACT_COLUMNS = f"""f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_date, f.date_basis, f.status,
+    f.version, array(select u.word_id from unnest(f.word_ids) with ordinality as u(word_id, i)
           where exists (select 1 from app.ocr_words o where o.page_id = f.page_id and o.word_id = u.word_id
             and o.confidence < %(unsure)s) and not exists (select 1 from app.word_corrections c
             where c.page_id = f.page_id and c.superseded_at is null and u.word_id = any (c.word_ids))
@@ -321,10 +324,8 @@ _FACT_COLUMNS = """f.id, f.kind, f.fields, f.value, f.word_ids, f.bbox, f.event_
     exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = %(recheck)s) as needs_recheck,
     exists (select 1 from app.word_corrections c where c.page_id = f.page_id and c.superseded_at is null
             and c.word_ids && f.word_ids) as cites_correction,
-    case when f.status <> 'suggested' then (select v.person_id from app.fact_verifications v
-        where v.fact_id = f.id and v.action <> 'reset' order by v.seq desc limit 1) end as verified_by,
-    case when f.status <> 'suggested' then (select v.at from app.fact_verifications v
-        where v.fact_id = f.id and v.action <> 'reset' order by v.seq desc limit 1) end as verified_at"""
+    case when f.status <> 'suggested' then (select v.person_id {_LATEST_CHECK}) end as verified_by,
+    case when f.status <> 'suggested' then (select v.at {_LATEST_CHECK}) end as verified_at"""
 UNSURE_BELOW = 0.6  # a cited word read with less confidence than this is said to be unsure (U-067)
 _FLAGS = {"points": POINTS, "recheck": RECHECK, "unsure": UNSURE_BELOW}
 
@@ -332,7 +333,7 @@ _FLAGS = {"points": POINTS, "recheck": RECHECK, "unsure": UNSURE_BELOW}
 async def fact(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> dict[str, Any] | None:
     """A fact on a page that is not set aside, with its page's id, number and clearer copy."""
     cur = await conn.execute(
-        f"""select {_FACT_COLUMNS}, f.page_id, p.bundle_page_no as page_no, p.superseded_by_page_id
+        f"""select {_FACT_COLUMNS}, f.page_id, p.bundle_page_no as page_no, p.superseded_by_page_id, f.withdrawn_reason
             from app.facts f join app.pages p on p.id = f.page_id
             where f.case_id = %(case)s and f.id = %(fact)s and not p.quarantined""",  # noqa: S608
         {"case": case_id, "fact": fact_id, **_FLAGS},
@@ -468,6 +469,21 @@ async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
     cur = await conn.execute("select app.fact_relied_on(%s)", (fact_id,))
     row = await cur.fetchone()
     return bool(row and row[0])
+
+
+async def before_rejection(conn: AsyncConnection, fact_id: uuid.UUID) -> tuple[str | None, bool]:
+    """What a rejected fact was before it was marked not right, from the check log (0240; None when it was not the
+    expert who rejected it), and whether that took a "Please check" flag off it."""
+    cur = await conn.execute(
+        """select app.fact_status_before_rejection(%(fact)s), exists (
+             select 1 from app.fact_flag_history h where h.fact_id = %(fact)s and h.flagged_for = %(recheck)s
+               and h.at = (select v.at from app.fact_verifications v where v.fact_id = %(fact)s
+                           and v.action = 'not_right' order by v.seq desc limit 1))""",
+        {"fact": fact_id, "recheck": RECHECK},
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return row[0], row[1]
 
 
 async def change_fact(
