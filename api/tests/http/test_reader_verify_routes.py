@@ -144,8 +144,8 @@ async def test_not_right_rejects_it_with_an_optional_reason_and_can_be_undone(
     shown = {f["id"]: f for f in await facts(client, world)}
     assert shown[fact["id"]]["status"] == "rejected", "a rejected suggestion stays on the page so it can be undone"
     again = await act(client, world, shown[fact["id"]], action="correct")
-    assert again.status_code == 200 and again.json()["status"] == "verified"
-    assert [(r[0], r[6]) for r in log(admin, fact["id"])] == [("not_right", "wrong_page"), ("correct", None)]
+    assert again.status_code == 409, "the database takes back a rejection only to what the fact was: never checked"
+    assert [(r[0], r[6]) for r in log(admin, fact["id"])] == [("not_right", "wrong_page")]
 
 
 async def test_an_edit_must_be_found_in_the_words_it_cites(admin: psycopg.Connection, world: dict[str, Any]) -> None:
@@ -693,6 +693,46 @@ async def test_undo_needs_the_current_version(world: dict[str, Any]) -> None:
     checked = await _checked(world)
     stale_copy = {**checked, "version": checked["version"] - 1}
     assert (await act(world["client"], world, stale_copy, "undo")).status_code == 412
+
+
+@pytest.mark.parametrize("before", [None, "edit"])
+async def test_the_database_refuses_correct_on_a_fact_marked_not_right_that_it_would_check(
+    admin: psycopg.Connection, world: dict[str, Any], before: str | None
+) -> None:
+    """Migration 0240 (BLOCKS-001): the screen's Undo sends `correct`, which checked a fact nobody had accepted. The
+    database answers 409, not an error of ours, and nothing of the request is kept."""
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["value"])
+    if before:
+        fact = (await act(client, world, fact, action=before, new_value=fact["value"].upper())).json()
+    rejected = (await act(client, world, fact, action="not_right")).json()
+    logged = log(admin, fact["id"])
+    refused = await act(client, world, rejected, action="correct")
+    assert refused.status_code == 409, refused.text
+    now = next(f for f in await facts(client, world) if f["id"] == fact["id"])
+    assert (now["status"], now["version"]) == ("rejected", rejected["version"])
+    assert log(admin, fact["id"]) == logged
+
+
+async def test_a_page_set_aside_comes_back_with_the_edited_fact_of_another_case_on_the_bundle(
+    admin: psycopg.Connection, seed: Seed, world: dict[str, Any]
+) -> None:
+    """ADR 0034: two cases of one expert on one bundle. Undoing it from one case restores the facts of both."""
+    client, expert = world["client"], world["expert"]
+    other = seed.case(
+        seed.org(kind="personal", members={expert: "owner"}), expert, status="active", packs=LAUNCH.case_row()
+    )
+    admin.execute(
+        "update app.cases set bundle_id = (select bundle_id from app.cases where id = %s) where id = %s",
+        (world["case"], other),
+    )
+    fact = insert_fact(admin, other, world["page_id"], "zz_result", value="val", status="edited")
+    url = f"{base(world)}/pages/{world['page_id']}/quarantine"
+    assert (await client.post(url, json={"reason": "not_this_person"})).status_code == 200
+    undone = await client.delete(url)
+    assert undone.status_code == 200, undone.text
+    assert admin.execute("select status from app.facts where id = %s", (fact,)).fetchone() == ("verified",)
 
 
 def _cite_in_opinion(admin: psycopg.Connection, world: dict[str, Any], fact_id: str) -> None:
