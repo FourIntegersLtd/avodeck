@@ -22,6 +22,7 @@ from app.core.ai.kit import AiKit
 from app.core.crypto import CaseCrypto
 from app.core.packs import default_library, load_library
 from app.core.storage import CaseFileStorage
+from app.features.setup.focus import MAX_WORD_LENGTH
 from app.features.setup.services import SetupServices, configure
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     PARTY,
@@ -419,3 +420,9 @@ async def test_a_word_that_is_too_long_is_said_to_be_too_long(
     assert "xxx" not in refused.text
     assert (await client.post(path, json={"term": "  " + "y" * 60 + " "})).status_code == 201  # as it is kept
     assert (await client.post(path, json={"term": "   "})).status_code == 422
+
+
+async def test_the_schema_says_the_longest_word_so_the_typed_client_carries_it(app: Any) -> None:  # noqa: F811
+    """The route answers a longer word itself (422 `word_too_long`, with the limit), and the schema still says it."""
+    term = app.openapi()["components"]["schemas"]["NewTerm"]["properties"]["term"]
+    assert term["maxLength"] == MAX_WORD_LENGTH and term["minLength"] == 1

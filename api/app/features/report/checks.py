@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -36,9 +37,10 @@ from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
-from app.features.report import ai_tasks
+from app.features.report import ai_tasks, docx_out, pdf_out
 from app.features.report.assemble import (
     DECLARATIONS,
+    METHODOLOGY,
     OPINION,
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
@@ -59,6 +61,10 @@ from app.features.report.assemble import (
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
 from app.features.report.scope_facts import current_spot_check, pile_in_sight, unsorted_entries
 from app.features.report.words import months, word
+
+# The code that lays the files out, so that after a release that changes it a draft is out of date: "Check my report"
+# builds it again, and it cannot be signed before that.
+LAYOUT = hashlib.sha256(b"".join(Path(str(m.__file__)).read_bytes() for m in (docx_out, pdf_out))).hexdigest()
 
 CORE = (
     "report_built",
@@ -479,6 +485,12 @@ async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: 
     return [_said(r) for r in stored] != [_said(now)]
 
 
+def draft_marker(pack: MergedPack) -> str:
+    """The whole marker a draft is stored with and signing compares: the builder's (wording, pack, `BUILD_FORMAT`)
+    and the code that lays the files out."""
+    return f"{builder_version(pack)}-{LAYOUT}"
+
+
 async def draft_out_of_date(
     conn: AsyncConnection,
     case_id: uuid.UUID,
@@ -511,7 +523,7 @@ async def draft_out_of_date(
         return "writing"
     if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
         return "details"
-    if built_with != builder_version(pack):
+    if built_with != draft_marker(pack):
         return "builder"
     return None
 
@@ -1085,3 +1097,34 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
             }
         )
     return out, "done"
+
+
+async def wording_misstated(i: Inputs, status: str) -> bool | None:
+    """A draft says the software checked its wording before the check has run. When the checks of this draft, the one
+    of `status` and any before it, did otherwise, what the draft should say instead: whether the software read the
+    expert's words. None when the draft is right."""
+    printed = [p.text for p in i.paragraphs if p.section == METHODOLOGY]
+    cur = await i.conn.execute(
+        "select exists (select 1 from app.final_check_runs where report_version_id = %s and warnings_status = 'done')",
+        (i.version_id,),
+    )
+    row = await cur.fetchone()
+    ran = (status == "done" or bool(row and row[0])) and bool(_expert_paragraphs(i))
+    if not printed or (word(i.pack.language, "help_wording") in printed) is ran:
+        return None  # right, or a pack with no such section, which says nothing either way
+    return ran
+
+
+def moved_warnings(warnings: Sequence[dict[str, Any]], read: Inputs, rebuilt: Inputs) -> list[dict[str, Any]]:
+    """The wording warnings on the draft that was `read`, at their places on the draft `rebuilt` from the same words."""
+    was, now = _expert_paragraphs(read), _expert_paragraphs(rebuilt)
+    at = {str(p.id): n for n, p in enumerate(was)}
+    out = []
+    for warning in warnings:
+        n = at[warning["paragraph_id"]]
+        if n < len(now) and now[n].text == was[n].text:
+            p = now[n]
+            question = str(p.question_id) if p.question_id else None
+            place = {"paragraph_id": str(p.id), "para_no": p.para_no, "section": p.section, "question_id": question}
+            out.append({**warning, **place})
+    return out

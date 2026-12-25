@@ -27,7 +27,9 @@ from app.core.errors import ApiError
 from app.core.jobs import JobContext
 from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
-from app.features.report import routes_serve, routes_sign
+from app.features.report import checks as report_checks
+from app.features.report import jobs as report_jobs
+from app.features.report import routes_serve, routes_sign, words
 from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import build as build_draft
 from app.features.report.jobs import check, final_check
@@ -371,6 +373,68 @@ async def test_a_served_report_never_asks_for_a_later_draft_to_be_built_again(re
     assert (await on_screen(ready)).older_wording is True
     serve(ready, signed.id)
     assert (await on_screen(ready)).older_wording is False
+
+
+@pytest.mark.parametrize("moved", ["wording", "layout"])
+async def test_a_draft_built_before_a_release_changed_what_it_prints_cannot_be_signed(
+    ready: Case, monkeypatch: pytest.MonkeyPatch, moved: str
+) -> None:
+    """Signing compares the whole marker the draft was built with: the standard words, and the code that lays the
+    files out (no `BUILD_FORMAT` to remember)."""
+    if moved == "wording":
+        monkeypatch.setitem(words._WORDS["en"], "no_tasks", "Said in other words.")
+    else:
+        monkeypatch.setattr(report_checks, "LAYOUT", "zz another layout", raising=False)
+    assert await ready.refused() == "final_check_needed"
+    assert (await on_screen(ready)).older_wording is True
+    await ready.check()
+    assert (await ready.sign()).version
+
+
+HELPED = "The software checked the wording of my report and pointed out phrases to look at again."
+
+
+async def signed_body(case: Case, aconn: psycopg.AsyncConnection) -> list[str]:
+    """The signed report's section text, which sits in content controls (`signed_lines` sees the headings only)."""
+    version = (await case.sign()).version
+    row = case.admin.execute("select docx_path from app.report_versions where id = %s", (version.id,)).fetchone()
+    assert row is not None
+    data = await CRYPTO.decrypt(aconn, case.world.case, await case.storage.get(row[0]), purpose=row[0])
+    return [text for _, text, _ in body_paragraphs(data)]
+
+
+def forget_the_wording_checks(case: Case) -> None:
+    """As a case the final check has never looked at."""
+    with case.admin.transaction():
+        case.admin.execute("set local session_replication_role = replica")
+        case.admin.execute("delete from app.ai_calls where case_id = %s", (case.world.case,))
+        case.admin.execute("delete from app.final_check_runs where case_id = %s", (case.world.case,))
+
+
+async def could_not_run(*_: Any) -> tuple[list[dict[str, Any]], str]:
+    return [], "not_run"
+
+
+async def test_a_report_is_not_signed_saying_its_wording_was_checked_when_it_was_not(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forget_the_wording_checks(ready)
+    monkeypatch.setattr(report_jobs, "tone_warnings", could_not_run)
+    await ready.another_draft()  # built expecting the check, which then could not run
+    lines = await signed_body(ready, aconn)
+    assert len(lines) > 10 and HELPED not in lines
+
+
+async def test_a_report_is_not_signed_leaving_out_a_wording_check_that_ran(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forget_the_wording_checks(ready)
+    with monkeypatch.context() as outage:
+        outage.setattr(report_jobs, "tone_warnings", could_not_run)
+        await ready.check()
+        await ready.another_draft()  # built after the failure: says nothing of a wording check
+    await ready.check()  # the service is back and reads the wording
+    assert HELPED in await signed_body(ready, aconn)
 
 
 def reworded(pack: MergedPack) -> MergedPack:

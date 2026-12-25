@@ -34,7 +34,7 @@ test("a period shows every version in force across it, each with its own dates",
 test("the date of one fact is said plainly to be only that", async () => {
   const { heading, card: c } = await card({ guidance_dates: [{ start: "2024-05-15", end: "2024-05-15", source: "entry" }] });
   expect(heading).toHaveTextContent("Guidance on 15 May 2024");
-  expect(c.getByText(/We could not find a date in the question.*This is the date of one of your facts\. Check it is the right time\./)).toBeInTheDocument();
+  expect(c.getByText(/We could not find a date of care in the question.*A letter's date does not count\..*This is the date of one of your facts\. Check it is the right time\./)).toBeInTheDocument();
   expect(c.getByText(M["write.opinion.guidance_force"]!)).toBeInTheDocument();
 });
 
@@ -57,4 +57,9 @@ test("with nothing in force it still says which dates it looked at", async () =>
   const { heading, card: c } = await card({ guidance: [], guidance_on: "2012-03-01", guidance_dates: [{ start: "2012-03-01", end: "2012-03-31", source: "question" }] });
   expect(heading).toHaveTextContent("Guidance from 1 March 2012 to 31 March 2012");
   expect(c.getByText("None of the guidance on our list was in force then.")).toBeInTheDocument();
+});
+
+test.each(["entry", "event"] as const)("with no date of care in the question, the card says a letter's date does not count (%s)", async (source) => {
+  const { card: c } = await card({ guidance_dates: [{ start: "2024-05-15", end: "2024-05-15", source }] });
+  expect(c.getByText(/We could not find a date of care in the question.*A letter's date does not count\./)).toBeInTheDocument();
 });

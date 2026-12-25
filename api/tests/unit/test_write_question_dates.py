@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from datetime import date
 
 import pytest
 
-from app.core.packs import default_library
+from app.core.packs import MergedPack, default_library
 from app.features.write.question_dates import days_named
 from tests.support.packs import FIXTURE, LAUNCH
 
@@ -149,3 +150,36 @@ def test_a_long_run_of_spaces_is_not_slow() -> None:
     began = time.perf_counter()
     assert days_named(f"On 17{' ' * 2900}May 2021?", DAY_FIRST, today=TODAY) == (ONE, ONE)
     assert time.perf_counter() - began < 2
+
+
+def joined_with(words: list[str] | None) -> MergedPack:
+    """The case's pack with these words for joining two dates, or with none given."""
+    pack = copy.deepcopy(DAY_FIRST)
+    pack.vocabulary.pop("period_joining_words", None)
+    if words:
+        pack.vocabulary["period_joining_words"] = words
+    return pack
+
+
+def test_the_words_that_join_two_dates_come_from_the_pack() -> None:
+    other = joined_with(["bis"])
+    assert days_named("Care 3 bis 17 May 2021?", other, today=TODAY) == (date(2021, 5, 3), ONE)
+    assert days_named("Care in 2015 bis 2018?", other, today=TODAY) == (date(2015, 1, 1), date(2018, 12, 31))
+    assert days_named("Care from 3 to 17 May 2021?", other, today=TODAY) == (ONE, ONE)
+
+
+def test_with_no_joining_words_in_the_pack_only_a_dash_joins_dates() -> None:
+    none = joined_with(None)
+    assert days_named("Care from 3 to 17 May 2021?", none, today=TODAY) == (ONE, ONE)
+    assert days_named("Care 3-17 May 2021?", none, today=TODAY) == (date(2021, 5, 3), ONE)
+
+
+@pytest.mark.parametrize("pack", [DAY_FIRST, MONTH_FIRST], ids=["launch", "fixture"])
+def test_every_pack_says_which_words_join_two_dates(pack: MergedPack) -> None:
+    assert "and" in pack.vocabulary.get("period_joining_words", [])
+
+
+@pytest.mark.parametrize("pack", [DAY_FIRST, MONTH_FIRST], ids=["launch", "fixture"])
+@pytest.mark.parametrize("task", ["T-02", "T-04", "T-06", "T-06b", "T-06c", "T-07d"])
+def test_the_joining_words_are_read_by_code_and_never_sent_to_a_model(pack: MergedPack, task: str) -> None:
+    assert "period_joining_words" not in pack.prompt_context(task)["vocabulary"]

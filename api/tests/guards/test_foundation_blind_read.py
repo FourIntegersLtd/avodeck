@@ -42,6 +42,11 @@ class StubReads:
     async def read_page_ids(self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
         return set()
 
+    async def own_read_page_ids(
+        self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
+    ) -> set[uuid.UUID]:
+        return set()
+
 
 def stub_routes(reads: StubReads) -> APIRouter:
     stub = router()

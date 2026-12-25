@@ -410,6 +410,13 @@
           "instructing_side": "petitioners",
           "other_side": "respondents"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "practice": "clinic",
         "report_rules_name": "Rule Z",
         "request_extension": {
@@ -571,6 +578,13 @@
           "instructing_side": "petitioners",
           "other_side": "respondents"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "report_rules_name": "Rule Z",
         "request_extension": {
           "days": "9",
@@ -1514,6 +1528,13 @@
           "joint": "jointly instructed parties",
           "other_side": "defendants"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "practice": "GP surgery",
         "report_rules_name": "Part 35",
         "request_extension": {
@@ -1790,6 +1811,13 @@
           "joint": "jointly instructed parties",
           "other_side": "defendants"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "report_rules_name": "Part 35",
         "request_extension": {
           "days": "14",

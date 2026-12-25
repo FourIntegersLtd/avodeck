@@ -43,3 +43,5 @@ party_roles_plural: {instructing_side: petitioners, other_side: respondents}
 subject_status_hint: zz hint about the present or absent subject
 party_name_ignore_words: [zzthe, zzand, zzco]
 court_number: Zz docket number
+# The words that join two dates into a period, read in a question's own wording (slice E). A dash always does.
+period_joining_words: [to, and, until, till, through]

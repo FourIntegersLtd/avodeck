@@ -22,12 +22,12 @@ import hashlib
 import json
 import logging
 import uuid
-from pathlib import Path
 from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from app.core.ai.kit import AiKit
 from app.core.contracts import profile
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.contracts.served import take_report_turn
@@ -35,17 +35,25 @@ from app.core.crypto import CaseCrypto, SecretBox
 from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage, case_prefix
-from app.features.report import docx_out, pdf_out
 from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
     VALUE_PURPOSE,
     Assembly,
     assemble,
-    builder_version,
     template_mapping,
 )
-from app.features.report.checks import draft_out_of_date, gather, rules_sha, run_checks, tone_warnings
+from app.features.report.checks import (
+    LAYOUT,
+    draft_marker,
+    draft_out_of_date,
+    gather,
+    moved_warnings,
+    rules_sha,
+    run_checks,
+    tone_warnings,
+    wording_misstated,
+)
 from app.features.report.common import is_served, pack_for
 from app.features.report.docx_out import render_docx
 from app.features.report.pdf_out import render_pdf
@@ -55,10 +63,6 @@ from app.features.report.words import word
 logger = logging.getLogger("app.report")
 
 TEMPLATE_PURPOSE = "report_template"
-# The code that lays the files out, so that after a release that changes it "Check my report" builds again. Signing
-# compares `BUILD_FORMAT` only: raise that too when older drafts must not be signed.
-LAYOUT = hashlib.sha256(b"".join(Path(str(m.__file__)).read_bytes() for m in (docx_out, pdf_out))).hexdigest()
-
 
 def file_path(case_id: uuid.UUID, version_id: uuid.UUID, name: str) -> str:
     return f"{case_prefix(case_id)}/report/{version_id}/{name}"
@@ -237,12 +241,29 @@ async def _unchanged_draft(
     return version_id if await draft_out_of_date(conn, case_id, pack, crypto, version_id) is None else None
 
 
+async def _checks_wording(conn: AsyncConnection, case_id: uuid.UUID, kit: AiKit | None) -> bool:
+    """Whether the wording check can be expected to run: the cell has a model, and the last final check of this
+    case did not fail to run it."""
+    if kit is None:
+        return False
+    cur = await conn.execute(
+        "select warnings_status from app.final_check_runs where case_id = %s order by at desc limit 1", (case_id,)
+    )
+    row = await cur.fetchone()
+    return row is None or row[0] != "not_run"
+
+
 async def build(
-    conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | None, *, only_if_changed: bool = False
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    job_id: uuid.UUID | None,
+    *,
+    only_if_changed: bool = False,
+    checks_wording: bool | None = None,
 ) -> uuid.UUID:
     """Build a new draft of the case's report on the job's connection; returns its version id. `only_if_changed`
     returns the latest draft instead when the report would print the same again; decided inside the report turn, so
-    a build that has just finished is seen."""
+    a build that has just finished is seen. `checks_wording`: what the wording check did, if known."""
     services = current()
     crypto, storage = services.case_crypto(), services.files()
     await take_report_turn(conn, case_id)
@@ -252,14 +273,26 @@ async def build(
     style = str(row[0]) if row else "page"
     template = await profile.report_template(conn, case_id)
     data = await _template_file(storage, crypto, template) if template is not None else None
-    assembly = await assemble(conn, case_id, pack, services.reads, crypto, template, style, storage)
+    assembly = await assemble(
+        conn,
+        case_id,
+        pack,
+        services.reads,
+        crypto,
+        template,
+        style,
+        storage,
+        checks_wording=(
+            await _checks_wording(conn, case_id, services.kit) if checks_wording is None else checks_wording
+        ),
+    )
     docx_bytes, fallback = render_docx(assembly, data, template)
     headings: dict[str, str] = {}
     if template is not None and not fallback:
         texts = {int(h["index"]): str(h.get("text", "")) for h in template.heading_map if isinstance(h, dict)}
         mapped = template_mapping([b.key for b in assembly.blocks], template)
         headings = {k: texts[i] for k, i in mapped.items() if i in texts}
-    builder = builder_version(pack)
+    builder = draft_marker(pack)
     printed = printed_sha(assembly, builder, template, data, headings)
     if only_if_changed:
         same = await _unchanged_draft(conn, case_id, pack, crypto, printed)
@@ -340,6 +373,15 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
     results = await run_checks(inputs)
     warnings, status = await tone_warnings(inputs, services.kit)
+    ran = await wording_misstated(inputs, status)
+    # A draft that says otherwise than what this run did is built again to say what happened, and that one is checked,
+    # so a run that passes can be signed and the wording check blocks nothing. An older draft is failing already.
+    if ran is not None and await draft_out_of_date(conn, case_id, pack, services.case_crypto(), version_id) is None:
+        version_id = await build(conn, case_id, job_id, checks_wording=ran)
+        read = inputs
+        inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
+        results = await run_checks(inputs)
+        warnings = moved_warnings(warnings, read, inputs)
     cur = await conn.execute(
         "insert into app.final_check_runs (case_id, report_version_id, results, warnings, warnings_status, passed,"
         " pack_versions, rules_sha, job_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",

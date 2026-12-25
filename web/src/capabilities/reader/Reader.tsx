@@ -1262,7 +1262,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
               )}
             </>
           )}
-          {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} />}
+          {tab === "clips" && <ClipsTray caseId={caseId} clips={clipList.clips} reload={clipList.reload} onOpen={openClipFrom} loading={clipList.loading} failed={!!clipList.error} />}
           {canNote ? <MyNotes caseId={caseId} pageNo={pageNo} trailing={hardLink} tab={tab} /> : tab === "page" && <div className="rd-notes"><div className="rd-notes__line">{hardLink}</div></div>}
         </aside>
       </div>

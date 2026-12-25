@@ -2,7 +2,8 @@
 // geometry of the box the expert draws (all in fractions 0 to 1 of the page as shown, whatever the zoom or turn), the
 // calls to the server, and the picture of a clip for other screens. The server cuts; the browser only says where.
 import { useCallback, useEffect, useRef } from "react";
-import { api, onSignedOut, unwrap, type Schemas } from "../../foundation/platform-client";
+import { onForgetPages } from "../../foundation/lib/pageImageCache";
+import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { useResource } from "../../foundation/lib/useResource";
 
 export type Clip = Schemas["ClipOut"];
@@ -161,5 +162,6 @@ export function forgetClipImages() {
   pictures.clear();
 }
 
-// A session that ends leaves no patient's picture in memory behind it.
-onSignedOut(forgetClipImages);
+// Kept no longer than the page pictures: a session that ends, signing out, or a different person on the tab leaves no
+// patient's picture in memory behind it.
+onForgetPages(forgetClipImages);

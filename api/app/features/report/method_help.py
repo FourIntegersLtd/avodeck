@@ -10,6 +10,8 @@ from app.features.report.words import word
 if TYPE_CHECKING:
     from app.features.report.assemble import Methodology
 
+WORDING_TASKS = frozenset({"T-15a", "T-17"})  # the software reading the expert's words
+
 # The kinds of help in the order the report says them, each with the AI tasks (architecture 6) it covers.
 _HELP: tuple[tuple[str, frozenset[str]], ...] = (
     ("help_read", frozenset({"ocr.page_read"})),
@@ -20,7 +22,7 @@ _HELP: tuple[tuple[str, frozenset[str]], ...] = (
     ("help_missing", frozenset({"T-07c"})),
     ("help_links", frozenset({"T-11", "T-14a", "T-14b", "T-14c"})),
     ("help_checks", frozenset({"T-13a"})),
-    ("help_wording", frozenset({"T-15a", "T-17"})),
+    ("help_wording", WORDING_TASKS),
     ("help_court", frozenset({"T-22a", "T-22b", "T-22c", "T-24"})),
 )
 
@@ -29,6 +31,9 @@ def sentences(found: Methodology, language: str) -> list[str]:
     """One plain sentence per kind of help used: no task, model, region, prompt version or date (N-003). A task not
     listed above is still declared, by the general sentence."""
     used = {t.task_id for t in found.tasks}
+    if found.wording_check_due is not None:
+        # a report says it of the words it prints, so a check of an earlier draft does not count
+        used = used - WORDING_TASKS | ({"T-17"} if found.wording_check_due else set())
     said = []
     for key, tasks in _HELP:
         if not used & tasks:
