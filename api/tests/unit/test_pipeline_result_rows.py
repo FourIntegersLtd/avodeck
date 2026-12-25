@@ -951,6 +951,37 @@ def test_a_result_that_is_a_limit_does_not_doubt_the_next_ones_unit_when_units_f
         assert got == result_rows.Checked()
 
 
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also", "left_out"),
+    [
+        ("3.5-5.3|-|K|4.1|mmol/L|133-146|-|Na|140|mmol/L", "4.1", "K", "mmol/L", {"reference_range": "133-146"},
+         "reference_range"),
+        ("3.5-5.3|-|K|4.1|mmol/L|133-146|-|Na|haemolysed|mmol/L", "4.1", "K", "mmol/L",
+         {"reference_range": "133-146"}, "reference_range"),
+        ("K|4.1|mmol/L|High|-|Na|140", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("H|Hb|180|g/L|L|*|Ferritin|pending", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
+        ("g/L|Hb|180|ug/L|-|Ferritin|9", "180", "Hb", "ug/L", {}, "unit"),
+        ("K|4.1|mmol/L|High - sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("K|4.1|mmol/L|High \u2013 sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("K|4.1|mmol/L|High - sensitivity CRP|pending", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("K|4.1|mmol/L|High, sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+    ],
+)  # fmt: skip
+def test_a_mark_on_its_own_hides_neither_the_next_name_nor_its_columns(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str], left_out: str
+) -> None:
+    for page in both_ways(row):
+        got = page.check([figure], name=name, unit=unit, also=also)
+        assert got.doubt == result_rows.OTHER_ROW and left_out in got.leave_out, row
+
+
+@pytest.mark.parametrize("flag", ["Low", "L", "Low.", "Low,", "Low|-"])
+def test_a_flag_at_the_end_of_a_row_stays_whatever_mark_follows_it(flag: str) -> None:
+    for page in both_ways(f"Hb|90|g/L|{flag}"):
+        got = page.check(["90"], name="Hb", unit="g/L", also={"flag": flag.strip("|-.,")})
+        assert got == result_rows.Checked()
+
+
 def test_a_row_of_many_ranges_takes_a_few_looks_at_each_word(monkeypatch: pytest.MonkeyPatch) -> None:
     looked = 0
     atoms = provenance.atoms
@@ -1035,21 +1066,24 @@ CELLS = {
 
 
 @pytest.mark.parametrize(
-    ("line", "ranges", "values"),
+    ("line", "ranges", "values", "empty"),
     [
-        (False, ("<5", ">60"), ("45", "50")),
-        (True, ("<5", ">60"), ("45", "50")),
-        (False, ("< 5", "> 60"), ("45", "50")),
-        (True, ("0 - 5", "60 - 90"), ("45", "50")),
-        (False, ("0 to 5", "60 to 90"), ("45", "50")),
-        (False, ("<5", ">60"), ("45", "pending")),
-        (True, ("0-5", "60-90"), ("45", "Not detected")),
-        (False, ("<5", ">60"), ("pending", "50")),
-        (True, ("0-5", "60-90"), ("Not detected", "50")),
+        (False, ("<5", ">60"), ("45", "50"), ""),
+        (True, ("<5", ">60"), ("45", "50"), ""),
+        (False, ("< 5", "> 60"), ("45", "50"), ""),
+        (True, ("0 - 5", "60 - 90"), ("45", "50"), ""),
+        (False, ("0 to 5", "60 to 90"), ("45", "50"), ""),
+        (False, ("<5", ">60"), ("45", "pending"), ""),
+        (True, ("0-5", "60-90"), ("45", "Not detected"), ""),
+        (False, ("<5", ">60"), ("pending", "50"), ""),
+        (True, ("0-5", "60-90"), ("Not detected", "50"), ""),
+        (False, ("<5", ">60"), ("45", "50"), "-"),
+        (True, ("0-5", "60-90"), ("45", "50"), "-"),
+        (False, ("0-5", "60-90"), ("45", "pending"), "*"),
     ],
 )
 def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_unmarked(
-    line: bool, ranges: tuple[str, str], values: tuple[str, str]
+    line: bool, ranges: tuple[str, str], values: tuple[str, str], empty: str
 ) -> None:
     """Every order with the name before the figure, with each result whole or without one cell."""
     r = fields_of()
@@ -1061,12 +1095,17 @@ def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_un
         if order.index("name") > order.index("figure"):
             continue
         for missing in itertools.product(("", *keys), repeat=2):
-            cells = [c[k] for c, gone in zip((one, two), missing, strict=True) for k in order if k != gone]
+            cells = [
+                empty if k == gone else c[k]
+                for c, gone in zip((one, two), missing, strict=True)
+                for k in order
+                if k != gone or empty
+            ]
             page = Page([(" ".join(cells),)]) if line else Page([tuple(cells)])
             for its, other, gone in ((one, two, missing[1]), (two, one, missing[0])):
                 for what in keys.keys() - {gone}:
                     # Not covered: nothing shows that units come first when the row starts with a name.
-                    if what == "unit" and its is one and cells[0] == one["name"]:
+                    if what == "unit" and its is one and next(c for c in cells if c != empty) == one["name"]:
                         continue
                     got = page.check(
                         its["figure"].split(), name=its["name"], also={keys[what]: other[what]},
