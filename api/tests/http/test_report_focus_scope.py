@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -521,9 +522,13 @@ async def test_a_page_that_could_not_be_read_is_listed_apart_from_pages_not_open
     text = await appendix(client_for, world)
     assert text[0] == (
         "I received 4 pages. I read 2 pages in full. I did not open 1 page; its page number is listed at the end of"
-        " this appendix. I could not read 1 page; its page number is listed at the end of this appendix."
+        " this appendix. I have not read 1 page that the computer could not read and nobody has typed in;"
+        " its page number is listed at the end of this appendix."
     )
-    assert text[-2:] == ["Pages not opened: 4", "Pages that could not be read: 3"]
+    assert text[-2:] == [
+        "Pages not opened: 4",
+        "Pages I have not read, that the computer could not read and nobody has typed in: 3",
+    ]
 
 
 @pytest.mark.usefixtures("flag_on")
@@ -1097,11 +1102,11 @@ async def test_with_the_flag_off_and_the_choice_on_focused_review_is_off(
 
 @pytest.mark.parametrize(
     ("case_choice", "default", "focused"),
-    [(None, True, True), (None, False, False), (False, True, False), (True, False, True)],
-    ids=["default_on", "default_off", "case_off_beats_default_on", "case_on_beats_default_off"],
+    [(False, True, False), (True, False, True)],
+    ids=["case_off_default_on", "case_on_default_off"],
 )
-async def test_the_choice_is_the_cases_own_else_the_named_experts_account_default_else_off(
-    case_choice: bool | None,
+async def test_the_choice_is_the_cases_own_and_never_the_account_default(
+    case_choice: bool,
     default: bool,
     focused: bool,
     client_for: ClientFor,
@@ -1116,9 +1121,7 @@ async def test_the_choice_is_the_cases_own_else_the_named_experts_account_defaul
     await ready(seed, admin, aconn, world, reads)
     version = confirm_focus(admin, world.case, world.expert)
     draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
-    admin.execute("delete from app.focus_case_choices where case_id = %s", (world.case,))
-    if case_choice is not None:
-        set_choice(admin, world.case, world.expert, case_choice)
+    set_choice(admin, world.case, world.expert, case_choice)
     admin.execute("update app.people set focus_review_default = %s where id = %s", (default, world.expert))
     # the viewer's default is the opposite: it is the named expert's that counts, not that of whoever is asking
     admin.execute("update app.people set focus_review_default = %s where id = %s", (not default, world.viewer))
@@ -1129,6 +1132,35 @@ async def test_the_choice_is_the_cases_own_else_the_named_experts_account_defaul
     assert (len(await appendix(client_for, world)) > 0) is focused
     sections = (await (await client_for(world.viewer)).get(world.url("report"))).json()["sections"]
     assert (SCOPE in [s["key"] for s in sections]) is focused
+
+
+async def test_switching_the_account_default_off_keeps_the_appendix_of_a_rebuilt_report(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    """BLOCKS-002: the account switch is for new cases. It took "What I reviewed" out of a report rebuilt after it."""
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    client = await client_for(world.expert)
+    assert (await client.put("/v1/me/focus-default", json={"enabled": True})).status_code == 200
+    admin.execute(
+        "delete from app.focus_case_choices where case_id = %s", (world.case,)
+    )  # its own switch never pressed
+    (script,) = (Path(__file__).resolve().parents[3] / "supabase" / "migrations").glob("0092_foundation_*.sql")
+    admin.execute(script.read_text())
+    await build_now(client_for, worker_db, world)
+    before = await appendix(client_for, world)
+    assert len(before) > 0
+    assert (await client.put("/v1/me/focus-default", json={"enabled": False})).status_code == 200
+    await build_now(client_for, worker_db, world)
+    assert await appendix(client_for, world) == before
 
 
 @pytest.mark.parametrize("what", ["paragraphs_section", "sections", "final_check"])

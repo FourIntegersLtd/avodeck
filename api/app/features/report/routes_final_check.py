@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
+from psycopg import AsyncConnection
 from pydantic import BaseModel, model_serializer
 
 from app.core.contracts.focus import SPOT_CHECK_SAMPLE_SIZE
@@ -32,6 +33,7 @@ from app.features.report.checks import (
 )
 from app.features.report.common import Build, Crypto, Pack, Queued, Reads, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
+from app.features.report.read_once import ReadOnce
 from app.features.report.router import router
 
 
@@ -152,6 +154,7 @@ async def _acknowledged(conn: Any, case_id: uuid.UUID) -> str | None:
 async def latest_final_check(
     case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack, reads: Reads = None
 ) -> FinalCheckOut:
+    conn = cast(AsyncConnection, ReadOnce(conn))  # several of the comparisons below need the same lists
     cur = await conn.execute(
         "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions, rules_sha,"
         + _NEW_DRAFT
@@ -169,18 +172,14 @@ async def latest_final_check(
     )
     newest = await cur.fetchone()
     shown: list[Warning] = []
-    texts: dict[uuid.UUID, str] = {}
+    flagged = list({uuid.UUID(w["paragraph_id"]) for w in warnings})
+    cur = await conn.execute("select id, text from app.report_paragraphs where id = any(%s)", (flagged,))
+    texts: dict[uuid.UUID, str] = {
+        pid: (await crypto.decrypt(conn, case_id, bytes(sealed), purpose=PARAGRAPH_PURPOSE)).decode()
+        for pid, sealed in await cur.fetchall()
+    }
     for w in warnings:
-        pid = uuid.UUID(w["paragraph_id"])
-        if pid not in texts:
-            cur = await conn.execute("select text from app.report_paragraphs where id = %s", (pid,))
-            sealed = await cur.fetchone()
-            texts[pid] = (
-                (await crypto.decrypt(conn, case_id, bytes(sealed[0]), purpose=PARAGRAPH_PURPOSE)).decode()
-                if sealed
-                else ""
-            )
-        words = texts[pid][int(w["start"]) : int(w["end"])]
+        words = texts.get(uuid.UUID(w["paragraph_id"]), "")[int(w["start"]) : int(w["end"])]
         if words:
             shown.append(Warning(**{k: v for k, v in w.items() if k not in ("start", "end")}, words=words))
     acknowledged = await _acknowledged(conn, case_id)

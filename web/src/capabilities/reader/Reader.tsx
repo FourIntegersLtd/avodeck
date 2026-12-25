@@ -20,6 +20,7 @@ import { BundleSearch, SearchMarks } from "./BundleSearch";
 import { Highlights, UnsureMarks } from "./Highlights";
 import { MatchMarks, useMatchMarks } from "./MatchMarks";
 import { useFocusChoice, useFocusOn } from "../../foundation/lib/focus";
+import { screenPath } from "../../foundation/lib/screens";
 import { checkLink, checkPart, nextEntry, orderLink, PAGE_ORDER } from "./entryLinks";
 import { MyNotes } from "./MyNotes";
 import { NoPages } from "./NoPages";
@@ -45,6 +46,13 @@ const VERIFY_AT_CITE = "verify_at_cite";
 const openFact = (facts: Fact[] | null, focus: string | null, cite: boolean) =>
   facts?.find((f) => f.id === focus) ?? (cite ? null : (facts?.find((f) => f.status === "suggested") ?? facts?.[0] ?? null));
 type Action = "correct" | "not_right" | "edit";
+
+/** Why a check, or taking one back, was refused, where the server gives a reason of its own. */
+function refusal(error: unknown): string {
+  const code = error instanceof ApiError ? error.code : null;
+  if (code === "fact_relied_on" || code === "undo_first" || code === "nothing_to_undo") return w(`read.error.${code}`);
+  return errorMessage(error);
+}
 type EditDraft = { id: string; text: string; words: string[]; fields: Record<string, string>; eventDate: string | null; misread: boolean };
 
 type MoveDraft = { id: string; page: number; words: PageWord[] | null; chosen: string[]; problem: string | null; readFirst: boolean };
@@ -193,6 +201,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [lastChecked, setLastChecked] = useState<string | null>(null);
   const receivedDay = detail.data?.received_day;
   const focused = useFocusOn(caseId); // the staff flag and the expert's choice for the case
+  const focusChoice = useFocusChoice(caseId).data;
   // Clips (decision 0040): a box drawn over the page is cut and kept by the server. Not reading: it records no read.
   const [clipping, setClipping] = useState(false);
   const [clipBar, setClipBar] = useState<HTMLElement | null>(null);
@@ -260,6 +269,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
   const [beside, setBeside] = useState<number | null>(null);
   const [besideText, setBesideText] = useState<string | null>(null);
   const [besideError, setBesideError] = useState<string | null>(null);
+  const canChooseFocus = (item.allowed_actions ?? []).includes("question.confirm");
   const canNote = (item.allowed_actions ?? []).includes("page.read");
   // The toolbar's "More tools" panel and "Find words" (open again on the next page while a search is held).
   const [more, setMore] = useState(false);
@@ -426,7 +436,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         const notOnPage = refused && error.code !== "words_needed" && error.code !== "invalid_fields";
         const text = refused
           ? w(error.code === "words_needed" ? "read.error.words_needed" : error.code === "invalid_fields" ? "read.error.invalid_fields" : "read.error.not_in_page")
-          : errorMessage(error, {});
+          : refusal(error);
         if (inForm) setFormError({ text, typeOut: notOnPage, tick: notOnPage && editing?.id === fact.id, action: errorAction(error, caseId) });
         else setNotice(text);
       }
@@ -571,7 +581,7 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
         setNotice(w("read.error.stale"));
         await loadFacts();
       } else {
-        setNotice(error instanceof ApiError && error.code === "fact_relied_on" ? w("read.error.fact_relied_on") : errorMessage(error));
+        setNotice(refusal(error));
       }
     } finally {
       setBusy(false);
@@ -1215,6 +1225,12 @@ function ReadPage({ pageNo, find, lists: { queue, clipList } }: { pageNo: number
           <div className="rd-tabs">
             <SegmentedControl label={w("read.panel")} value={tab} onChange={(v) => setTab(v as PanelTab)} options={(["page", "notes", "clips"] as const).map((value) => ({ value, label: w(`read.panel.${value}`) }))} />
           </div>
+          {tab === "page" && focusChoice?.available && !focusChoice.on && progress.data?.read === 0 && canChooseFocus && (
+            <Notice>
+              <p>{w("read.can_focus")}</p>
+              <LinkButton variant="secondary" to={screenPath("questions", { caseId }) ?? `/cases/${caseId}`}>{w("read.can_focus_link")}</LinkButton>
+            </Notice>
+          )}
           {tab === "page" && allRead && (
             <div className="rd-done">
               <p>{w("read.all_read", { total: count(progress.data!.total, pack.locale) })}</p>

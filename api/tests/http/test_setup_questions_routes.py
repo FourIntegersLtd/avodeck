@@ -136,12 +136,12 @@ def world(seed: Seed) -> dict[str, uuid.UUID]:
     expert, assistant, viewer, outsider = (seed.person() for _ in range(4))
     org = seed.org(kind="team", members={expert: "expert", assistant: "assistant", viewer: "expert"})
     seed.org(kind="personal", members={outsider: "owner"})
+    # The expert's account default for focused review is on when the case is made (decision 0039, amended), so the tests
+    # that switch the staff flag on see focused review on; a test of the choice itself sets the case's choice.
+    seed.admin.execute("update app.people set focus_review_default = true where id = %s", (expert,))
     case = seed.case(
         org, expert, status="active", members={assistant: "assistant", viewer: "viewer"}, packs=LAUNCH.case_row()
     )
-    # The expert's account default for focused review is on (decision 0039, amended), so the tests that switch the staff
-    # flag on see focused review on; a test of the choice itself sets the default or the case's choice as it needs.
-    seed.admin.execute("update app.people set focus_review_default = true where id = %s", (expert,))
     return {"expert": expert, "assistant": assistant, "viewer": viewer, "outsider": outsider, "case": case}
 
 

@@ -48,7 +48,7 @@ async def seen(client: Any, world: World) -> dict[str, Any]:
 
 
 async def confirm(client: Any, world: World, fingerprint: str) -> Any:
-    return await client.post(url(world, "focus/confirm"), json={"seen": fingerprint})
+    return await client.post(url(world, "focus/confirm"), json={"seen": fingerprint, "without_words": True})
 
 
 def versions(admin: psycopg.Connection, world: World) -> int:

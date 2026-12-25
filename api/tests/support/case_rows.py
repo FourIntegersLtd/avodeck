@@ -271,7 +271,9 @@ def _pipeline_tables(admin: psycopg.Connection, seed: Seed, w: CaseWorld) -> dic
     )
     admin.execute("insert into app.focus_settings (case_id, index_date) values (%s, '2025-01-02')", (w.case,))
     admin.execute(  # the expert's own choice of focused review for the case
-        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (w.case, w.expert)
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (w.case, w.expert),
     )
     admin.execute(  # a clip of the page's top left quarter
         "insert into app.clips (case_id, page_id, region, image_path, sha256, width_px, height_px, created_by)"

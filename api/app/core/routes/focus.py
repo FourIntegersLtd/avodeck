@@ -1,12 +1,14 @@
 """The user's choice of focused review (decision 0039, amended), beneath the staff flag `focus_filter`.
 
-- `GET/PUT /v1/me/focus-default`: the person's own account default for their cases (S28). Shown only while the flag
-  is on for them (`available`); the PUT answers 404 while it is off. No step-up: not sign, send, export, delete or
-  a retention change.
+- `GET/PUT /v1/me/focus-default`: the person's own account default for their NEW cases (S28): each case keeps the one
+  it was made with (migration 0092), so the PUT changes no case that exists. Shown only while the flag is on for them
+  (`available`); the PUT answers 404 while it is off. No step-up: not sign, send, export, delete or a retention
+  change.
 - `GET /v1/cases/{case_id}/focus-choice`: what the screens show and the slices read (`app.core.contracts.focus`):
-  whether the flag is on for the case's named expert, the case's own choice, the expert's account default and the
-  resolved answer. `case.view_content`; anyone else gets 404 (rule 9). The case's choice is recorded by slice C's route
-  through `focus.set_case_choice`; the server sends the resolved boolean, the browser decides nothing.
+  whether the flag is on for the case's named expert, the choice saved on the case, the expert's account default (for
+  new cases only) and the resolved answer. `case.view_content`; anyone else gets 404 (rule 9). The case's choice is
+  recorded by slice C's route through `focus.set_case_choice`; the server sends the resolved boolean, the browser
+  decides nothing.
 All through row-level security as the signed-in person. Nothing here deletes anything.
 """
 

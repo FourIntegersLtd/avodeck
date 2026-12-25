@@ -117,6 +117,21 @@ function Unticked({ caseId, words }: { caseId: string; words: number }) {
   );
 }
 
+/** The way on when there is no order and none is being made: a confirm on the issues starts the sort, also once more after one that failed. */
+function ToIssues({ caseId, status }: { caseId: string; status: Pile["status"] }) {
+  const issues = screenPath("issues", { caseId });
+  return (
+    <>
+      {status !== "none" && <p>{w(status === "failed" ? "piles.sort_retry" : "piles.sort_idle")}</p>}
+      {issues && (
+        <LinkButton variant="secondary" to={issues}>
+          {w(status === "none" ? "piles.to_issues" : "piles.unticked_link")}
+        </LinkButton>
+      )}
+    </>
+  );
+}
+
 /** Every search there is, in the order they are named to the expert. */
 const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
 
@@ -287,6 +302,7 @@ function SpotCheck({
               </li>
             ))}
           </ul>
+          <p>{w("piles.found_everywhere")}</p>
           {!view.answered ? (
             <p>{w("piles.found_wait")}</p>
           ) : (
@@ -463,12 +479,12 @@ export function Piles() {
     <div className="rd-piles">
       {bar}
       <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
-      <p className="rd-piles__lead">{w("piles.lead")}</p>
+      {!notice && <p className="rd-piles__lead">{w("piles.lead")}</p>}
       <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} locale={locale} />
       {notice ? (
         <Notice tone={data.status === "failed" ? "amber" : "info"}>
           <p>{w(notice)}</p>
-          {data.status === "scoring" && <SortSince caseId={caseId} changed={changed} locale={locale} />}
+          {data.status === "scoring" ? <SortSince caseId={caseId} changed={changed} locale={locale} /> : <ToIssues caseId={caseId} status={data.status} />}
         </Notice>
       ) : (
         <>

@@ -166,6 +166,14 @@ const fieldsOf = (o: OpinionOut | null): Fields => ({
   provisional: o?.provisional ?? false,
   test: o?.test_text ?? "",
 });
+/** Why the guidance card uses the dates it does. A day the address itself named needs no reason. */
+const DATES_FROM = {
+  period: "opinion.guidance_from.period",
+  case: "opinion.guidance_from.case",
+  question: "opinion.guidance_from.question",
+  event: "opinion.guidance_from.event",
+  entry: "opinion.guidance_from.entry",
+} as const;
 const dateOf = (iso: string, withTime = false) => (withTime ? formatMoment(iso, undefined) : formatDay(iso, undefined));
 
 export function Opinion() {
@@ -569,14 +577,23 @@ function Editor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The dates the server looked the guidance up for, and where each came from (WRONG-014).
+  const guidanceDates = space.guidance_dates ?? [];
+  const oneDay = guidanceDates.length === 0 || (guidanceDates.length === 1 && guidanceDates[0]!.start === guidanceDates[0]!.end);
   const guidanceEntry = (g: Schemas["WorkspaceGuidance"]) => (
-    <div key={g.code}>
+    <div key={`${g.code} ${g.version_label}`}>
       <p>
         {g.url ? <a href={g.url}>{g.title}</a> : g.title}
         <br />
         <span className="av-muted">{g.source}</span>
       </p>
-      <span className="av-write-badge">{w("opinion.guidance_force")}</span>
+      <span className="av-write-badge">
+        {oneDay
+          ? w("opinion.guidance_force")
+          : g.in_force_to
+            ? w("opinion.guidance_force_until", { start: dateOf(g.in_force_from), end: dateOf(g.in_force_to) })
+            : w("opinion.guidance_force_from", { start: dateOf(g.in_force_from) })}
+      </span>
     </div>
   );
   // The server sets apart what matches no asked question (N-036).
@@ -771,18 +788,36 @@ function Editor({
               onClose={() => setFinding(null)}
             />
           )}
-          {space.guidance.length + otherGuidance.length > 0 && space.guidance_on && (
+          {space.guidance.length + otherGuidance.length + guidanceDates.length > 0 && space.guidance_on && (
             <section
               className="av-card av-stack"
               aria-labelledby="guidance-title"
             >
               <h3 id="guidance-title">
-                {w("opinion.guidance", { date: dateOf(space.guidance_on) })}
+                {guidanceDates.length > 1
+                  ? w("opinion.guidance_spans")
+                  : oneDay
+                    ? w("opinion.guidance", { date: dateOf(space.guidance_on) })
+                    : w("opinion.guidance_span", { start: dateOf(guidanceDates[0]!.start), end: dateOf(guidanceDates[0]!.end) })}
               </h3>
+              {guidanceDates.map((d) => {
+                if (d.source === "asked") return null;
+                const why = w(DATES_FROM[d.source]);
+                return (
+                  <p key={d.source}>
+                    {guidanceDates.length === 1
+                      ? why
+                      : d.start === d.end
+                        ? w("opinion.guidance_day_from", { date: dateOf(d.start), why })
+                        : w("opinion.guidance_span_from", { start: dateOf(d.start), end: dateOf(d.end), why })}
+                  </p>
+                );
+              })}
+              {space.guidance.length + otherGuidance.length === 0 && <p>{w("opinion.guidance_none")}</p>}
               {space.guidance.map(guidanceEntry)}
               {otherGuidance.length > 0 && (
                 <div className="av-stack">
-                  <h4>{w("opinion.other_guidance", { count: otherGuidance.length })}</h4>
+                  <h4>{w(oneDay ? "opinion.other_guidance" : "opinion.other_guidance_span", { count: otherGuidance.length })}</h4>
                   {otherGuidance.map(guidanceEntry)}
                 </div>
               )}

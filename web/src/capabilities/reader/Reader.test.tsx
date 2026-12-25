@@ -97,7 +97,7 @@ describe.each([
     expect(screen.getByText("Checked by you")).toBeVisible();
   });
 
-  test("Not right asks why first, sends the short reason on Mark as not right, and Undo checks it again", async () => {
+  test("Not right asks why first, sends the short reason on Mark as not right, and Undo takes it back without checking it", async () => {
     const api = mockReader(pack, { alreadyRead: true });
     const { user } = renderAt(PATH);
     const c = await screen.findByRole("article", { name: /Dr P consultation/ });
@@ -112,8 +112,9 @@ describe.each([
     const rejected = await screen.findByRole("button", { name: "Undo" });
     expect(rejected).toBeVisible();
     await user.click(rejected);
-    await waitFor(() => expect(api.verifies).toHaveLength(2));
-    expect(api.verifies[1]).toMatchObject({ ifMatch: '"2"', body: { action: "correct" } });
+    await waitFor(() => expect(api.undos).toEqual([{ id: factId(1), ifMatch: '"2"' }]));
+    expect(api.verifies).toHaveLength(1); // nothing was sent as a check
+    expect(await within(await screen.findByRole("article", { name: /Dr P consultation/ })).findByRole("button", { name: "Correct" })).toBeVisible();
   });
 
   test("Change a detail sends the new value with the cited words", async () => {
@@ -250,6 +251,7 @@ describe.each([
     await user.keyboard("1");
     await user.click(screen.getByRole("button", { name: /Anusol HC/ }));
     const rejected = await screen.findByRole("article", { name: /Anusol/ });
+    await user.keyboard("1");
     await user.keyboard("2");
     await user.keyboard("3");
     expect(within(rejected).queryByLabelText("The right words")).not.toBeInTheDocument();

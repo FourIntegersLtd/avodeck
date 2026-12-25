@@ -2,8 +2,8 @@
 // related words we will look for (tick to keep), the expert's own issues and words, and one "Confirm issues".
 // The words come from the server; the browser only shows them and sends what the expert did.
 import { delay } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vitest";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
@@ -101,6 +101,41 @@ test("an issue with no ready words says so, and the expert can add a word of the
   await user.click(within(card).getByRole("button", { name: "Add this word" }));
   await waitFor(() => expect(sent).toEqual({ term: "colonoscopy" }));
   expect(await within(card).findByRole("checkbox", { name: "colonoscopy" })).toBeChecked();
+});
+
+// ROUGH-020
+test("a word that is too long is refused in plain words, with the longest the server takes", async () => {
+  shown("launch", { issues: [NO_WORDS] });
+  server.use(http.post("/v1/cases/:caseId/focus/issues/:id/terms", () => apiError(422, "word_too_long", { longest: 60 })));
+  const { user } = renderAt(PATH);
+  const card = await screen.findByRole("article", { name: "Issue 2" });
+  await user.click(within(card).getByRole("button", { name: "Add your own word" }));
+  await user.click(within(card).getByLabelText("Your word"));
+  await user.paste("x".repeat(400));
+  await user.click(within(card).getByRole("button", { name: "Add this word" }));
+  expect(await within(card).findByText("That is too long. Please keep the word or short phrase to 60 characters or fewer.")).toBeInTheDocument();
+});
+
+test("the message about the days goes as soon as a day is changed", async () => {
+  shown("launch");
+  server.use(http.put("/v1/cases/:caseId/focus/period", () => apiError(422, "invalid")));
+  const { user } = renderAt(PATH);
+  const last = await screen.findByLabelText("Last day");
+  fireEvent.change(last, { target: { value: "2023-12-31" } });
+  await user.click(screen.getByRole("button", { name: "Confirm issues" }));
+  expect(await screen.findByText("The last day is before the first day. Please check both days.")).toBeInTheDocument();
+  fireEvent.change(last, { target: { value: "2024-06-30" } });
+  expect(screen.queryByText("The last day is before the first day. Please check both days.")).toBeNull();
+});
+
+test("the box for an issue of your own takes the cursor and is brought into view", async () => {
+  shown("launch");
+  const into = vi.fn();
+  Element.prototype.scrollIntoView = into;
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: "Add an issue of your own" }));
+  expect(screen.getByLabelText("The issue, in your words")).toHaveFocus();
+  expect(into).toHaveBeenCalled();
 });
 
 test("a word that is already there shows a plain message", async () => {
@@ -213,11 +248,117 @@ test("confirming sends one request, then offers to carry on", async () => {
   expect(next).toHaveAttribute("href", `/cases/${CASE_A}/preparing`);
 });
 
+// WRONG-015: nothing is searched for an issue with no ticked word, so the expert is told before it is confirmed.
+describe("confirming an issue with no ticked word", () => {
+  /** A server that warns first and records only once the expert says to go on. */
+  function warns(): unknown[] {
+    const sent: unknown[] = [];
+    shown("launch", { issues: [focusIssue(), NO_WORDS] });
+    server.use(
+      http.post("/v1/cases/:caseId/focus/confirm", async ({ request }) => {
+        const body = (await request.json()) as { without_words?: boolean };
+        sent.push(body);
+        if (!body.without_words) return apiError(409, "no_words", { issues: [2] });
+        nowFocus({ issues: [focusIssue({ status: "confirmed" }), { ...NO_WORDS, status: "confirmed" }], version: 1 });
+        return json({ version: 1, issues: 2, words: 2, changed: true, scoring_queued: true });
+      }),
+    );
+    return sent;
+  }
+
+  test("warns which issue it is, and going back confirms nothing", async () => {
+    const sent = warns();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    const warning = await screen.findByRole("dialog", { name: "Confirm with no words ticked?" });
+    expect(within(warning).getByText(/^No words are ticked for: Issue 2\. We will have no words to look for there/)).toBeInTheDocument();
+    await user.click(within(warning).getByRole("button", { name: "Go back and choose words" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull(); // a choice, not a fault
+  });
+
+  test("going on confirms what was on the screen", async () => {
+    const sent = warns();
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm without words" }));
+    expect(await screen.findByRole("link", { name: "Continue" })).toBeInTheDocument();
+    expect(sent[1]).toEqual({ ...(sent[0] as object), without_words: true });
+  });
+});
+
+test("the screen says that one press also confirms the issues still waiting", async () => {
+  const both = (second: "suggested" | "confirmed") => [focusIssue(), { ...focusIssue({ status: second }), id: NO_WORDS.id, number: 2 }];
+  shown("launch", { issues: both("suggested") });
+  const first = renderAt(PATH);
+  expect(await screen.findByText('"Confirm issues" also confirms the 2 issues still marked "Waiting for you".')).toBeInTheDocument();
+  first.unmount();
+  shown("launch", { issues: both("confirmed") });
+  renderAt(PATH);
+  expect(await screen.findByText('"Confirm issues" also confirms the issue still marked "Waiting for you".')).toBeInTheDocument();
+});
+
 test("there is nothing to confirm without an issue, and the screen says so", async () => {
   shown("launch", { issues: [] });
   renderAt(PATH);
-  expect(await screen.findByText("No issues yet. Add one of your own, or read the letter again.")).toBeInTheDocument();
+  expect(await screen.findByText(/^There are no issues here yet\. You can add one of your own below/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Back to what you've been asked" })).toHaveAttribute("href", `/cases/${CASE_A}/questions`);
+  expect(screen.queryByRole("button", { name: "Find the issues" })).toBeNull();
   expect(screen.getByRole("button", { name: "Confirm issues" })).toBeDisabled();
+});
+
+// WRONG-009: focused review can be on in a case nobody pressed the switch in, so its issues were never looked for.
+describe("issues that were never looked for", () => {
+  const NONE = "We haven't looked for the issues in this case yet. We can take them from your letter and from any questions you confirmed.";
+  const SOME = "Some of the questions you confirmed are not in this list yet, or we haven't looked for issues in your letter.";
+
+  test("an empty list says so and one button finds them", async () => {
+    shown("launch", { issues: [], issues_to_find: true });
+    let asked = 0;
+    server.use(
+      http.post("/v1/cases/:caseId/focus/find-issues", () => {
+        asked += 1;
+        nowFocus({ issues: [focusIssue()], reading: true });
+        return json({ found: 1, reading: true });
+      }),
+    );
+    const { user, container } = renderAt(PATH);
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+    expect(await axeViolations(container)).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Find the issues" }));
+    expect(await screen.findByRole("article", { name: "Issue 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Find the issues" })).toBeNull();
+    expect(asked).toBe(1);
+  });
+
+  test("beside issues already there it says that some are missing", async () => {
+    shown("launch", { issues_to_find: true });
+    renderAt(PATH);
+    expect(await screen.findByText(SOME)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find the issues" })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["some issues are there", [focusIssue()]],
+    ["there are none", []],
+  ])("when the letter could not be read for its issues it says so and leads to reading it again (%s)", async (_what, issues) => {
+    shown("launch", { issues, letter_failed: true });
+    renderAt(PATH);
+    expect(await screen.findByText("We couldn't read your letter for its issues, so some may be missing here. You can read it again under \"What you've been asked\".")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Back to what you've been asked" })).toHaveLength(1);
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
+  test("a refusal is said and the button stays", async () => {
+    shown("launch", { issues: [], issues_to_find: true });
+    server.use(http.post("/v1/cases/:caseId/focus/find-issues", () => apiError(500, "internal")));
+    const { user } = renderAt(PATH);
+    await user.click(await screen.findByRole("button", { name: "Find the issues" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find the issues" })).toBeEnabled();
+  });
 });
 
 test("while the letter is still being read the screen says so", async () => {
@@ -638,9 +779,10 @@ describe("the date of the event the case is about", () => {
   });
 });
 
-test("an expert who never switched it on is not told they switched it off", async () => {
+// Every case has a choice of its own from the day it is made (BLOCKS-002), so "off" does not say who switched it off.
+test.each([null, false])("with focused review off it never claims the expert switched it off (choice %s)", async (case_choice) => {
   inCase("launch");
-  nowFocusChoice({ available: true, case_choice: null, on: false });
+  nowFocusChoice({ available: true, case_choice, on: false });
   renderAt(PATH);
   expect(await screen.findByText(/"Focus on the issues in this case" is off\./)).toBeInTheDocument();
   expect(screen.queryByText(/You've switched off/)).toBeNull();
