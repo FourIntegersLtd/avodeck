@@ -7,6 +7,7 @@ Each batch is its own short transaction that takes only rows still plain, locked
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 
@@ -19,17 +20,19 @@ from app.features.pipeline.wiring import current
 
 SEAL_FACT_VALUES = "seal_fact_values"
 BATCH = 200
+HELD_TRIES = 10
 
 logger = logging.getLogger("app.pipeline")
 
 
 async def seal_batch(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, *, limit: int = BATCH) -> int:
-    """Seals up to `limit` of the case's plain values; returns how many."""
+    """Seals up to `limit` of the case's plain values; returns how many. A fact someone holds is left for later, so
+    this never waits for a row while holding others and cannot deadlock with the case being used."""
     if not await sealing_ready(conn):
         return 0
     cur = await conn.execute(
         "select id, value from app.facts where case_id = %s and value is not null order by id limit %s"
-        " for no key update",
+        " for no key update skip locked",
         (case_id, limit),
     )
     rows = await cur.fetchall()
@@ -42,11 +45,18 @@ async def seal_batch(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UU
 @jobs.registry.kind(SEAL_FACT_VALUES, interactive=False, changes_case=False)
 async def seal_fact_values(ctx: jobs.JobContext) -> None:
     crypto = current().crypto
-    total = 0
-    while True:
+    total, held = 0, 0
+    while held < HELD_TRIES:
         async with ctx.transaction() as conn:
             sealed = await seal_batch(conn, crypto, ctx.case_id)
+            cur = await conn.execute(
+                "select exists (select 1 from app.facts where case_id = %s and value is not null)", (ctx.case_id,)
+            )
+            row = await cur.fetchone()
         total += sealed
-        if not sealed:
+        if not (row and row[0]):
             break
+        if not sealed:  # every fact left is held by someone: give them a moment (the command takes up the rest)
+            held += 1
+            await asyncio.sleep(1)
     logger.info("fact values sealed job=%s case=%s count=%s", ctx.job_id, ctx.case_id, total)

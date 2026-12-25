@@ -607,6 +607,7 @@ async def verify_fact(
     scope: CurrentScope,
 ) -> FactOut:
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
+    await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
     status = _CHECKS.get((before["status"], body.action))
     rechecking = before["needs_recheck"] and before["status"] in _CHECKED
@@ -732,6 +733,7 @@ async def move_fact(
 ) -> FactOut:
     """Move a fact to the clearer copy of its page, citing that page's words. History is kept."""
     await repo.hold_page_of(conn, case_id, fact_id)
+    await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
     if await served.cited_in_served(conn, case_id, fact_id):
         raise _served()
@@ -778,6 +780,7 @@ async def undo_check(
     """Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
     the fact. "Not right": rejected to the status the check log says the fact had before."""
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
+    await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
     before = await _checkable(request, conn, case_id, fact_id, version, scope)
     rejection = before["status"] == "rejected"
     status, recheck, bbox = "suggested", False, before["bbox"]

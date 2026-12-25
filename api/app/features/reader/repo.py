@@ -342,7 +342,7 @@ def _figures(word_ids: list[str], date_word_ids: list[str], value: str | None, f
     not a whole date, that the value does not print."""
     if value is None:
         return set(date_word_ids)
-    said = [v if isinstance(v, str) else json.dumps(v) for v in fields.values() if v is not None]
+    said = [v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in fields.values() if v is not None]
     detail = any(_DIGIT.search(x) and not _WHOLE_DATE.search(x) and x not in value for x in said)
     parts = re.split(r"\s+", value)
     matched = len(parts) == len(word_ids)

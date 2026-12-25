@@ -1,4 +1,4 @@
--- Undo 0241. The sealed values are lost: run only where none were written (`value_sealed` empty).
+-- Undo 0242. The sealed values are lost: run only where none were written (`value_sealed` empty).
 
 set role app_migrator;
 
