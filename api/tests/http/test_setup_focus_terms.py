@@ -422,7 +422,7 @@ async def test_a_word_that_is_too_long_is_said_to_be_too_long(
     assert (await client.post(path, json={"term": "   "})).status_code == 422
 
 
-def test_the_schema_says_the_longest_word_so_the_typed_client_carries_it(app: Any) -> None:  # noqa: F811
+async def test_the_schema_says_the_longest_word_so_the_typed_client_carries_it(app: Any) -> None:  # noqa: F811
     """The route answers a longer word itself (422 `word_too_long`, with the limit), and the schema still says it."""
     term = app.openapi()["components"]["schemas"]["NewTerm"]["properties"]["term"]
     assert term["maxLength"] == MAX_WORD_LENGTH and term["minLength"] == 1
