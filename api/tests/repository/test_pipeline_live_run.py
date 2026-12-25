@@ -156,5 +156,5 @@ async def test_the_guard_still_refuses_any_other_port(
         dsns = [admin_dsn, api_dsn, worker_dsn]
         dsns[n] = dsns[n].replace(f":{scratch_port}/", f":{scratch_port + 1}/")
         with pytest.raises(ValueError, match="scratch database"):
-            await execute(fake, *dsns, auth_env)
+            await execute(fake, dsns[0], dsns[1], dsns[2], auth_env)
     assert fake.requests == []
