@@ -30,6 +30,7 @@ from app.features.report.assemble import (
     OPINION,
     PARAGRAPH_PURPOSE,
     REVIEW_SCOPE,
+    ai_tasks_used,
     builder_version,
     methodology,
     pack_file,
@@ -405,7 +406,7 @@ async def paragraphs(
 
 @router.get("/cases/{case_id}/report/methodology", response_model=MethodologyOut)
 async def methodology_appendix(case_id: uuid.UUID, access: View, conn: DbConn, reads: Reads) -> MethodologyOut:
-    found = await methodology(conn, case_id, reads)
+    found = await methodology(conn, case_id, reads, ai_tasks_used)
     return MethodologyOut(
         pages_read=found.pages_read,
         pages_total=found.pages_total,
