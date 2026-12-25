@@ -54,6 +54,16 @@ async def test_the_values_read_from_a_purged_page_are_gone(h: Harness) -> None:
     assert ("synthetic value", {"k": "synthetic"}, "suggested") in facts_of(h, 1)
 
 
+async def test_a_sealed_value_read_from_a_purged_page_is_gone_too(h: Harness) -> None:
+    add_fact(h, OTHER_PAGE)
+    h.admin.execute(
+        "update app.facts set value = null, value_sealed = 'x' where page_id = %s", (page_id(h, OTHER_PAGE),)
+    )
+    await purge(h, confirmed_on(h) + dt.timedelta(days=h.days))  # type: ignore[attr-defined]
+    cur = h.admin.execute("select value_sealed from app.facts where page_id = %s", (page_id(h, OTHER_PAGE),))
+    assert [r[0] for r in cur.fetchall()] in ([None], [None, None], [None, None, None])
+
+
 async def test_the_source_file_goes_only_when_every_page_of_it_is_purged(h: Harness) -> None:
     days: int = h.days  # type: ignore[attr-defined]
     path = source_path(h)
