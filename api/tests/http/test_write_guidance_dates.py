@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import psycopg
@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from psycopg.types.json import Jsonb
 
 from app.core.db import Database
+from app.core.packs import default_library
 from app.features.write.ports import Guidance
 from app.features.write.services import WriteServices, configure
 from tests.fixtures.write.world import Reads, World, app_for, build, of_the_packs_kind
@@ -69,7 +70,7 @@ def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> 
 
 
 def ask(admin: psycopg.Connection, w: World, words: str) -> None:
-    admin.execute("update app.questions set status = 'edited', confirmed_text = %s where id = %s", (words, w.question))
+    admin.execute("update app.questions set confirmed_text = %s where id = %s", (words, w.question))
 
 
 def confirm_focus(seed: Seed, w: World, **snapshot: str) -> None:
@@ -142,6 +143,19 @@ async def test_the_case_s_own_period_of_care_is_used_when_no_period_is_confirmed
     )
     span = ("2017-01-01", "2018-12-31", "case")
     assert await shown(client_for, world) == ("2017-01-01", [span], ["old"])
+
+
+async def test_the_date_of_the_event_comes_before_one_entrys_but_after_the_question_s_wording(
+    client_for: ClientFor, world: World, admin: psycopg.Connection, seed: Seed, combo: Combo
+) -> None:
+    """A version confirmed with only the date of the event stands for the pack's days either side of it."""
+    confirm_focus(seed, world, index_date="2018-06-15")
+    days = int(default_library().combine(*combo.codes).focus_always_show()["days_around_index"])
+    assert days > 0
+    start, end = (str(date(2018, 6, 15) + timedelta(days=n)) for n in (-days, days))
+    assert (await shown(client_for, world))[1] == [(start, end, "event")]
+    ask(admin, world, "Was care on 3 June 2021 reasonable?")
+    assert (await shown(client_for, world))[1] == [("2021-06-03", "2021-06-03", "question")]
 
 
 async def test_a_period_is_not_used_while_focused_review_is_off(
