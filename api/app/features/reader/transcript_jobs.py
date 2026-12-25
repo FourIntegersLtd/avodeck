@@ -10,8 +10,11 @@ Logs carry exception types only and never a word of the record (rule 6).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -33,6 +36,8 @@ log = logging.getLogger(__name__)
 KIND = "export_transcript"
 KIND_PDF = "export_transcript_pdf"
 PAGE = 200
+PICTURES_AT_ONCE = 6  # full-size page pictures fetched, opened and held at the same time
+_ONE_PDF = threading.Lock()  # the PDF library's fonts, with their read position, are shared by the whole process
 DOWNLOADED = "case.transcript_downloaded"
 # Jobs made from this day on record the hash of what they build; a file with no recorded hash is not handed over.
 HASH_RECORDED_FROM = datetime(2026, 11, 12, tzinfo=UTC)
@@ -158,7 +163,8 @@ async def export_transcript(ctx: JobContext) -> None:
         if made is None:
             return
         layout, pack, received, _ = made
-        document = transcript_docx.build(
+        document = await asyncio.to_thread(  # a long bundle takes a while: the event loop must stay free (F6)
+            transcript_docx.build,
             layout, date_order=pack.date_order, language=pack.language, received=received, prepared_on=_today(pack),
             case_label=await _case_label(conn, ctx.case_id),
         )  # fmt: skip
@@ -168,37 +174,71 @@ async def export_transcript(ctx: JobContext) -> None:
 
 
 async def _picture(
-    conn: AsyncConnection, storage: CaseFileStorage, crypto: CaseCrypto, case_id: uuid.UUID, path: str
+    storage: CaseFileStorage, crypto: CaseCrypto, key: bytes, case_id: uuid.UUID, path: str
 ) -> bytes | None:
     """One page picture, opened in memory only; None when it cannot be fetched (the file goes on without it)."""
     try:
         # shrunk at once, so a long bundle never holds every full-size picture at the same time
-        return transcript_pdf.prepare_picture(
-            await crypto.decrypt(conn, case_id, await storage.get(path), purpose=path)
+        return await asyncio.to_thread(
+            transcript_pdf.prepare_picture,
+            await crypto.open_with(key, case_id, await storage.get(path), purpose=path),
         )
     except Exception as error:  # noqa: BLE001 - one missing picture must not stop the file; only the type is logged
         log.warning("transcript picture unavailable (%s)", type(error).__name__)
         return None
 
 
+async def _pictures(
+    storage: CaseFileStorage,
+    crypto: CaseCrypto,
+    key: bytes,
+    case_id: uuid.UUID,
+    pages: Sequence[tuple[int, str | None]],
+) -> list[tuple[int, bytes | None]]:
+    """Every page's picture in page order, at most PICTURES_AT_ONCE under way. No database connection is used, so
+    none is shared; a stop or an error ends the pictures under way before this returns."""
+    found: list[tuple[int, bytes | None]] = [(number, None) for number, _ in pages]
+    waiting = iter(enumerate(pages))
+
+    async def fetch() -> None:
+        for at, (number, path) in waiting:
+            if path:
+                found[at] = (number, await _picture(storage, crypto, key, case_id, path))
+
+    async with asyncio.TaskGroup() as group:
+        for _ in range(PICTURES_AT_ONCE):
+            group.create_task(fetch())
+    return found
+
+
+def _build_pdf(*args: Any, **kwargs: Any) -> bytes:
+    """`build_pdf`, one at a time in the process. Runs on a thread, so waiting for a turn holds up nothing else."""
+    with _ONE_PDF:
+        return transcript_pdf.build_pdf(*args, **kwargs)
+
+
 async def export_transcript_pdf(ctx: JobContext) -> None:
-    """Builds the requester's PDF: the same layout as the Word copy, then a picture of every page."""
+    """Builds the requester's PDF: the same layout as the Word copy, then a picture of every page.
+
+    The slow part (pictures, building) holds no connection and stays off the event loop, so the worker's heartbeat
+    and its other jobs go on (F6)."""
     storage, crypto = services.get_storage(), services.get_crypto()
     async with ctx.transaction() as conn:
         made = await _layout(ctx, conn)
         if made is None:
             return
         layout, pack, received, _ = made
-        pictures: list[tuple[int, bytes | None]] = []
-        for number, image_path in await repo.page_pictures(conn, ctx.case_id):
-            pictures.append(
-                (number, await _picture(conn, storage, crypto, ctx.case_id, image_path) if image_path else None)
-            )
-        document = transcript_pdf.build_pdf(
-            layout, pictures, date_order=pack.date_order, language=pack.language, received=received,
-            prepared_on=_today(pack), case_label=await _case_label(conn, ctx.case_id),
-        )  # fmt: skip
-        path = transcript_path(ctx.case_id, ctx.job_id, "pdf")
+        pages = await repo.page_pictures(conn, ctx.case_id)
+        case_label = await _case_label(conn, ctx.case_id)
+        key = await crypto.key(conn, ctx.case_id, create=True)
+    pictures = await _pictures(storage, crypto, key, ctx.case_id, pages)
+    document = await asyncio.to_thread(
+        _build_pdf, layout, pictures, date_order=pack.date_order, language=pack.language, received=received,
+        prepared_on=_today(pack), case_label=case_label,
+    )  # fmt: skip
+    path = transcript_path(ctx.case_id, ctx.job_id, "pdf")
+    crypto.forget(ctx.case_id)  # ask the database again: nothing is stored once the case's key is destroyed
+    async with ctx.transaction() as conn:
         await storage.put(path, await crypto.encrypt(conn, ctx.case_id, document, purpose=path))
         await _record_hash(conn, ctx.job_id, "pdf", document)
 
