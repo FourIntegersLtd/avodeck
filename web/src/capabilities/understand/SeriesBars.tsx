@@ -5,6 +5,8 @@ import type { Schemas } from "../../foundation/platform-client";
 import { ROW } from "./boardGeometry";
 import { seriesIssues } from "./series.words";
 import { longDate } from "./shared";
+import { dateToCheck } from "./TimelineBoard";
+import { w } from "./words";
 import "./series.css";
 
 type Event = Schemas["Event"];
@@ -71,6 +73,7 @@ export function SeriesBars({ lane, toX, onOpen }: { lane: Lane; toX: (iso: strin
           >
             <span className="av-series-bar__label">{bar.label}</span>
             <span className="av-visually-hidden"> · {seriesIssues(bar.count, longDate(bar.first), longDate(bar.last))}</span>
+            {events.some(dateToCheck) && <span className="av-visually-hidden"> · {w("common.date_please_check")}</span>}
             <span className="av-series-bar__band" aria-hidden="true" style={{ background: lane.colour ?? "var(--ink-soft)" }}>
               {events.map((e) => (e.event_date ? <span key={e.fact_id} className="av-series-bar__tick" style={{ left: toX(e.event_date) - left }} /> : null))}
             </span>

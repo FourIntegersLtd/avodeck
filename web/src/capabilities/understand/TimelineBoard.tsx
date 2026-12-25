@@ -12,7 +12,7 @@ import { SeriesBars, seriesFacts, seriesRows } from "./SeriesBars";
 import { useCardMotion } from "./useCardMotion";
 import { TimelineFooter } from "./TimelineFooter";
 import { DateMarkIcon, LaneIcon } from "./laneIcons";
-import { axisIso, kindWord, longDate, NotCheckedTag, useKindWord, useNotChecked } from "./shared";
+import { axisIso, DateToCheck, kindWord, longDate, NotCheckedTag, useKindWord, useNotChecked } from "./shared";
 import { axisMarks, dayMs, foldChips, groupByDay, layoutLane, levelFor, type Level, type StoryGroup } from "./storyLayout";
 import { w, type WordKey } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
@@ -36,7 +36,8 @@ export const dateMark = (events: Event[]) =>
   events.map((e) => (e.date_basis && (e.date_basis !== "please_check" || dateToCheck(e)) ? DATE_MARKS[e.date_basis] : undefined)).find((k) => k);
 
 export const entryName = (e: Event, word: (kind: string) => string = kindWord) => {
-  return e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word);
+  const name = e.summary ? w("timeline.card_name", { label: entryLabel(e, word), words: e.summary }) : entryLabel(e, word);
+  return dateToCheck(e) ? `${name}. ${w("common.date_please_check")}` : name;
 };
 
 /** Splits lane entries without a date for the axis out to the "not on a line yet" list. */
@@ -195,7 +196,8 @@ function LaneRow({
             ))}
             {layout.chips.map((chip) => {
               const events = chip.groups.flatMap((g) => g.events);
-              const near = longDate(chip.groups[0]!.date);
+              const day = longDate(chip.groups[0]!.date);
+              const near = events.some(dateToCheck) ? `${day}. ${w("common.date_please_check")}` : day;
               return (
                 <button
                   key={chip.groups[0]!.key}
@@ -332,6 +334,7 @@ export function TimelineBoard({
                   <button type="button" className="av-story-unplaced__open" data-facts={e.fact_id} aria-label={entryName(e, word)} onClick={() => onOpen([e], e.fact_id)}>
                     {e.summary || entryLabel(e, word)}
                   </button>
+                  {dateToCheck(e) && <DateToCheck />}
                   <PageRef page={e.page_no} />
                 </li>
               ))}

@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { consultation, entry, event, FACT_1, FACT_2, FACT_3, finding, inCase, link, timeline } from "./testing";
+import { consultation, entry, event, FACT_1, FACT_2, FACT_3, finding, inCase, link, overview, timeline } from "./testing";
 
 const CHECK = "Please check this date on the page";
 
@@ -67,14 +67,16 @@ test("an unplaced entry says so, on screen and to a screen reader", async () => 
 
 test("the side panel's list of a day's entries says so to a screen reader, and the dates shown above say so", async () => {
   inCase("launch");
-  const events = [unsure(), event({ fact_id: FACT_2, summary: "sure one" })];
+  const first = unsure({ fact_id: FACT_3, summary: "first month", event_date: "2024-02-19", available_at: "2024-02-19" });
+  const events = [first, unsure(), event({ fact_id: FACT_2, summary: "sure one" })];
   server.use(
     http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: lane(events) }))),
+    http.get("/v1/cases/:caseId/timeline/overview", () => json(overview())),
     http.get("/v1/cases/:caseId/pages/:pageNo/image", () => new HttpResponse(new Uint8Array([137]), { headers: { "content-type": "image/png" } })),
   );
   const { user, container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
   await screen.findByRole("region", { name: "Lane one words" });
-  await user.click(container.querySelector<HTMLElement>(".av-story-card")!);
+  await user.click(container.querySelector<HTMLElement>(`.av-story-card[data-facts*="${FACT_1}"]`)!);
   expect(await screen.findByRole("button", { name: new RegExp(`unsure one.*${CHECK}`) })).toBeInTheDocument();
   expect(container.querySelector(".av-story-window__span")?.parentElement?.textContent).toContain(CHECK);
 });

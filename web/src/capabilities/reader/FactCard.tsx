@@ -155,6 +155,7 @@ export function FactCard(p: FactCardProps) {
               {w("read.related", { kind: kindLabel(p.pack, r.kind), date: longDate(r.event_date) })}
               <br />
               {w(done ? "read.related_checked" : "read.related_open", { value: r.value ?? "" })}
+              {!done && r.date_to_check && <br />}
               {!done && r.date_to_check && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
             </span>
           </p>

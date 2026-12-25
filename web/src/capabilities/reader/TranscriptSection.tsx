@@ -15,6 +15,10 @@ type Year = Schemas["OutlineYear"];
 /** How many entries one press of "Show the next" brings. */
 export const PAGE_SIZE = 50;
 
+/** A year's name on its buttons: a year whose every date needs checking says so. */
+const yearLabel = (year: Year) =>
+  year.year === null ? w("transcript.undated_heading") : year.date_to_check ? w("transcript.heading_date_unclear", { heading: String(year.year) }) : String(year.year);
+
 const yearOf = (entry: Entry) => (entry.event_date ? Number(entry.event_date.slice(0, 4)) : null);
 const monthOf = (entry: Entry) => (entry.event_date ? Number(entry.event_date.slice(5, 7)) : null);
 export const yearId = (year: number | null) => `year-${year ?? "none"}`;
@@ -50,7 +54,7 @@ function Rail({ sections, appendices, current, locale, onYear, years }: RailProp
                   {years.map((year) => (
                     <li key={year.offset}>
                       <button type="button" className="rd-rail__year" onClick={() => onYear(year)}>
-                        {year.year === null ? w("transcript.undated_heading") : year.date_to_check ? w("transcript.heading_date_unclear", { heading: String(year.year) }) : year.year}
+                        {yearLabel(year)}
                       </button>
                     </li>
                   ))}
@@ -174,7 +178,7 @@ export function TranscriptSection({ section, number, sections, appendices: lists
           <div role="group" aria-label={w("transcript.years")} className="rd-years">
             {section.years.map((year) => (
               <button key={year.offset} type="button" className="rd-year" onClick={() => onYear(year)}>
-                {year.year ?? w("transcript.undated_heading")}
+                {yearLabel(year)}
               </button>
             ))}
           </div>
