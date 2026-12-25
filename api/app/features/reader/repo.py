@@ -465,6 +465,17 @@ async def flag_unsupported(
             await set_flag(conn, case_id, fact_id, RECHECK, person_id, on=True)
 
 
+async def doubted_when_read(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
+    """Whether the reading job marked the suggestion as it stored it (F149), before any check took the mark away."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.fact_flag_history h join app.facts f on f.id = h.fact_id where f.id = %s"
+        " and h.flagged_for = %s and h.flagged_by is null and h.flagged_at = f.created_at)",
+        (fact_id, RECHECK),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def relied_on(conn: AsyncConnection, fact_id: uuid.UUID) -> bool:
     """Whether something written rests on the fact: a citation, a point or the Points against flag (0237)."""
     cur = await conn.execute("select app.fact_relied_on(%s)", (fact_id,))

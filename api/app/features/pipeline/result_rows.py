@@ -6,7 +6,8 @@ pack's result kind and its fields, `MergedPack.focus_rule_facts().results`) is a
 on the picture: name, figure and unit must sit on one printed line or table row of the words the fact cites.
 
 - `Layout(boxes)`: where each word is. Two words share a row when their middles are no further apart, across the
-  direction the page's words run in, than half the taller one: a page scanned at an angle still reads by row.
+  direction their text runs in, than half the taller one: a page scanned at an angle still reads by row, and print up
+  the margin neither tilts the page nor shares a row with it.
 - `check_result(...)`: whether there is a doubt for the expert, and which fields to leave out.
 
 Nothing is put right by guessing: a doubtful result is kept and marked for the expert to check. A word with no place
@@ -31,9 +32,21 @@ _SAME_ROW = 0.5  # of the taller word's height: far less than the space between 
 
 @dataclass(frozen=True)
 class _Place:
+    turn: int  # which way the text runs, in quarter turns: print up the margin is not on a row of the page
     along: float  # position in the direction the words run
     across: float  # position from one line to the next
     height: float
+
+
+def _middle_angle(angles: list[tuple[float, float]]) -> float:
+    """The angle half the text (by length) lies on either side of; one odd word does not move it."""
+    angles.sort()
+    half, passed = sum(length for _, length in angles) / 2, 0.0
+    for angle, length in angles:
+        passed += length
+        if passed >= half:
+            return angle
+    return 0.0
 
 
 class Layout:
@@ -41,22 +54,28 @@ class Layout:
 
     def __init__(self, boxes: Iterable[tuple[str, Sequence[float]]]) -> None:
         usable = {w: list(b) for w, b in boxes if len(b) == 8 and math.hypot(b[6] - b[0], b[7] - b[1]) > 0}
-        dx = sum(b[2] - b[0] for b in usable.values())
-        dy = sum(b[3] - b[1] for b in usable.values())
-        length = math.hypot(dx, dy)
-        ux, uy = (dx / length, dy / length) if length else (1.0, 0.0)
+        turns: dict[int, list[tuple[float, float]]] = {}
+        turn_of: dict[str, int] = {}
+        for word_id, b in usable.items():
+            angle = math.atan2(b[3] - b[1], b[2] - b[0])
+            turn = round(angle / (math.pi / 2))
+            turn_of[word_id] = turn % 4
+            turns.setdefault(turn % 4, []).append((angle - turn * math.pi / 2, math.hypot(b[2] - b[0], b[3] - b[1])))
+        slope = {turn: _middle_angle(angles) + turn * math.pi / 2 for turn, angles in turns.items()}
         self._places: dict[str, _Place] = {}
         for word_id, b in usable.items():
+            turn = turn_of[word_id]
+            ux, uy = math.cos(slope[turn]), math.sin(slope[turn])
             x, y = sum(b[0::2]) / 4, sum(b[1::2]) / 4
             self._places[word_id] = _Place(
-                along=x * ux + y * uy, across=y * ux - x * uy, height=math.hypot(b[6] - b[0], b[7] - b[1])
+                turn, along=x * ux + y * uy, across=y * ux - x * uy, height=math.hypot(b[6] - b[0], b[7] - b[1])
             )
 
     def together(self, a: str, b: str) -> bool:
         one, two = self._places.get(a), self._places.get(b)
         if one is None or two is None:
             return a == b
-        return abs(one.across - two.across) <= _SAME_ROW * max(one.height, two.height)
+        return one.turn == two.turn and abs(one.across - two.across) <= _SAME_ROW * max(one.height, two.height)
 
     def row(self, word_id: str, live: Iterable[str]) -> list[str]:
         """The live words on `word_id`'s row, in the order they are printed along it."""
@@ -81,12 +100,18 @@ def _said(fields: Mapping[str, Any], name: str | None) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _without(atoms: list[str], part: list[str]) -> list[str]:
-    """`atoms` with the first whole run of `part` taken out."""
-    for i in range(len(atoms) - len(part) + 1 if part else 0):
-        if atoms[i : i + len(part)] == part:
-            return atoms[:i] + atoms[i + len(part) :]
-    return atoms
+def _without(ids: list[str], words: Mapping[str, str], what: str) -> list[str]:
+    """`ids` without the first run of words that says `what`."""
+    wanted = provenance.atoms(what)
+    for size in range(1, len(ids) + 1) if wanted else ():
+        for i in range(len(ids) - size + 1):
+            if provenance.atoms(" ".join(words[w] for w in ids[i : i + size])) == wanted:
+                return ids[:i] + ids[i + size :]
+    return ids
+
+
+def _digits(atoms: Iterable[str]) -> list[str]:
+    return [atom for atom in atoms if any(c.isdigit() for c in atom)]
 
 
 def check_result(
@@ -101,15 +126,13 @@ def check_result(
     order; the fact has already passed the provenance check, so `value` is in the words it cites.
 
     A result with a figure has all its cited words, its name, its figure and its unit on one row. A finding in words
-    ("Normal") may run over several lines: its name is on the row of one of them. A normal range or a flag printed
-    elsewhere is left out; it raises no doubt, since a range is often printed under the figure."""
-    cited = [w for w in words if w in set(word_ids)]
+    ("Normal") may run over several lines: its name is on the row it starts on. Without a name nothing can be
+    compared, so the expert checks it. A name or unit found on another row that has a figure of its own is left out;
+    otherwise (a name over two lines, a unit in the heading) it is kept with the mark. A normal range or a flag
+    printed elsewhere is left out; it raises no doubt, since a range is often printed under the figure."""
+    on_fact = set(word_ids)
+    cited = [w for w in words if w in on_fact]
     name, figure, unit = (_said(fields, f) for f in (result.test, result.value, result.unit))
-    stated = provenance.atoms(figure) or _without(
-        _without(provenance.atoms(value), provenance.atoms(name)), provenance.atoms(unit)
-    )
-    if not stated:
-        return Checked(NO_VALUE)
 
     def text(ids: Iterable[str]) -> list[str]:
         return provenance.atoms(" ".join(words[w] for w in ids))
@@ -118,28 +141,34 @@ def check_result(
         wanted = provenance.atoms(what)
         return not wanted or provenance.contains_whole(text(ids), wanted)
 
-    # The figure itself is in the cited words, wherever else on the page it may also be printed.
-    missing: set[str] = {result.value} if figure and not printed(figure, cited) else set()
-    numbers = [atom for atom in stated if any(c.isdigit() for c in atom)]
-    measured = bool(numbers)
+    # What the cited words say besides the name and the unit. A word shaped like a unit ("a/b", "%") is no finding.
+    finding = _without(_without(cited, words, name), words, unit)
+    finding = [w for w in finding if text([w]) and (_digits(text([w])) or not set("/%") & set(words[w]))]
+    stated = provenance.atoms(figure) or text(finding)
+    if not stated:
+        return Checked(NO_VALUE)
+    numbers = _digits(stated)
     if not all(layout.placed(w) for w in cited):
         live = list(words)
         first, last = live.index(cited[0]), live.index(cited[-1])
-        rows = [live[max(0, first - len(name.split())) : last + 1 + len(unit.split())]]
-        whole = True
-    elif measured:
-        anchor = next((w for w in cited if set(numbers) & set(text([w]))), cited[0])
-        rows = [layout.row(anchor, words)]
-        whole = all(w in set(rows[0]) for w in cited)
+        row, whole = live[max(0, first - len(name.split())) : last + 1 + len(unit.split())], True
+    elif numbers:
+        row = layout.row(next((w for w in finding if set(numbers) & set(text([w]))), cited[0]), words)
+        whole = set(cited) <= set(row)
     else:
-        rows = [layout.row(w, words) for w in cited]
-        whole = True
-    around = {result.test: name, result.unit: unit}
-    missing |= {f for f, what in around.items() if f and not any(printed(what, row) for row in rows)}
-    beside = {f: _said(fields, f) for f in (result.reference_range, result.flag) if f}
-    elsewhere = {f for f, what in beside.items() if measured and not any(printed(what, row) for row in rows)}
-    if whole and not missing:
-        return Checked(leave_out=frozenset(elsewhere))
-    if not measured:  # a finding in words under its heading: the name is kept, and the expert checks it
-        missing.discard(result.test)
-    return Checked(OTHER_ROW, frozenset(missing | elsewhere))
+        row, whole = layout.row((finding or cited)[0], words), True
+
+    def of_another_row(what: str) -> bool:
+        """Whether `what` is printed on a row that has a figure of its own, beside or around it."""
+        rows = (layout.row(w, words) for w in words if layout.placed(w))
+        return any(printed(what, r) and _digits(text(_without(r, words, what))) for r in rows)
+
+    apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
+    # The figure itself is in the cited words, wherever else on the page it may also be printed.
+    leave_out = {result.value} if not printed(figure, cited) else set()
+    doubt = OTHER_ROW if apart or leave_out or not whole or not name else None
+    if numbers:
+        leave_out |= {f for f, what in apart if of_another_row(what)}
+        beside = [(f, _said(fields, f)) for f in (result.reference_range, result.flag) if f]
+        leave_out |= {f for f, what in beside if not printed(what, row)}
+    return Checked(doubt, frozenset(leave_out))

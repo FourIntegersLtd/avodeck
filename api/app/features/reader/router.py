@@ -756,10 +756,11 @@ async def undo_check(
     )
     out = _changed(response, after)
     assert after is not None
-    await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=False)
+    doubted = await repo.doubted_when_read(conn, fact_id)  # undoing the check brings the mark it answered back
+    await repo.set_flag(conn, case_id, fact_id, RECHECK, scope.person_id, on=doubted)
     await repo.log_check(conn, case_id, scope.person_id, "undo", before, after)
     await audit.record(conn, action="fact.check_undone", target=f"fact:{fact_id}", case_id=case_id)
-    return out.model_copy(update={"needs_recheck": False})
+    return out.model_copy(update={"needs_recheck": doubted})
 
 
 @router.post("/facts/{fact_id}/flag-point", response_model=FlagOut)

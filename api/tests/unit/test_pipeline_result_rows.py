@@ -49,6 +49,7 @@ class Page:
                 ]
                 self.words[word_id] = text
                 boxes.append((word_id, box))
+        self.boxes = dict(boxes)
         self.layout = result_rows.Layout(boxes)
 
     def ids(self, *texts: str) -> list[str]:
@@ -112,6 +113,47 @@ def test_a_name_with_no_value_is_doubted() -> None:
     page = Page(TABLE)
     assert page.check(["TSH"], name="TSH") == result_rows.Checked(result_rows.NO_VALUE)
     assert page.check(["TSH"], name="TSH", unit="mU/L").doubt == result_rows.NO_VALUE
+
+
+def test_a_result_with_nothing_that_names_it_is_doubted() -> None:
+    page = Page(TABLE)
+    assert page.check(["TSH"]).doubt is not None
+    assert page.check(["2.6", "mU/L"]).doubt is not None
+
+
+def test_a_name_and_a_unit_with_no_figure_is_doubted_whether_or_not_the_unit_is_given() -> None:
+    page = Page([("TSH", "mU/L")])
+    assert page.check(["TSH", "mU/L"], name="TSH").doubt == result_rows.NO_VALUE
+    assert page.check(["TSH", "mU/L"], name="TSH", unit="mU/L").doubt == result_rows.NO_VALUE
+
+
+def test_a_finding_in_words_joined_to_another_rows_name_is_doubted() -> None:
+    page = Page([("Culture", "Negative"), ("Serology", "Positive")], by_column=True)
+    assert list(page.words.values()) == ["Culture", "Serology", "Negative", "Positive"]
+    assert page.check(["Serology", "Negative"], name="Serology").doubt == result_rows.OTHER_ROW
+    assert page.check(["Serology", "Negative"], name="Serology", figure="Negative").doubt == result_rows.OTHER_ROW
+    assert page.check(["Negative"], name="Culture") == result_rows.Checked()
+
+
+@pytest.mark.parametrize("sideways", [1, 3, 6])
+def test_print_up_the_margin_does_not_tilt_the_page(sideways: int) -> None:
+    page = Page(TABLE)
+    boxes = [(w, page.boxes[w]) for w in page.words]
+    for n in range(sideways):  # read from the bottom up, one above the other
+        y = 1.6 - 0.1 * n
+        page.words[f"m{n}"] = "REF123"
+        boxes.append((f"m{n}", [0.2, y, 0.2, y - 1.5, 0.32, y - 1.5, 0.32, y]))
+    page.layout = result_rows.Layout(boxes)
+    for name, figure, unit in TABLE:
+        assert page.check([figure], name=name, unit=unit) == result_rows.Checked()
+    assert page.check(["2.6", "mU/L"], name="Cholesterol").doubt == result_rows.OTHER_ROW
+
+
+def test_a_name_over_two_lines_or_a_unit_in_the_heading_is_marked_but_kept() -> None:
+    page = Page([("", "Result mmol/L"), ("Serum non-HDL", ""), ("cholesterol", "3.1"), ("Sodium", "140")])
+    kept = result_rows.Checked(result_rows.OTHER_ROW)
+    assert page.check(["3.1"], name="Serum non-HDL cholesterol") == kept
+    assert page.check(["3.1"], name="cholesterol", unit="mmol/L") == kept
 
 
 def test_a_name_with_a_number_in_it_is_not_taken_for_a_figure() -> None:

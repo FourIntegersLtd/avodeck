@@ -99,10 +99,11 @@ async def _refused(
     admin: psycopg.Connection, w: dict[str, Any], pairs: list[tuple[Any, int]], status: int, keep: list[uuid.UUID]
 ) -> None:
     before = _statuses(admin, keep)
+    logged = [log(admin, str(i)) for i in keep]
     response = await check(w["client"], w, pairs)
     assert response.status_code == status, response.text
     assert _statuses(admin, keep) == before
-    assert all(log(admin, str(i)) == [] for i in keep)
+    assert [log(admin, str(i)) for i in keep] == logged
 
 
 async def test_one_wrong_id_refuses_the_whole_request(
@@ -144,14 +145,18 @@ async def test_a_suggestion_marked_to_check_is_never_in_a_set(
     client = world["client"]
     await read(client, world)
     admin.execute(
-        "insert into app.fact_flags (case_id, fact_id, flagged_for) values (%s, %s, 'recheck')",
-        (world["case"], results[1]),
+        "insert into app.fact_flags (case_id, fact_id, flagged_for, at)"
+        " select case_id, id, 'recheck', created_at from app.facts where id = %s",  # stored with the fact
+        (results[1],),
     )
     await _refused(admin, world, _rows(admin, results), 409, results)
     marked = next(f for f in await facts(client, world) if f["id"] == str(results[1]))
     assert marked["needs_recheck"] is True
     done = await act(client, world, marked, action="correct")
     assert done.status_code == 200 and done.json()["needs_recheck"] is False
+    undone = await act(client, world, done.json(), "undo")
+    assert undone.status_code == 200 and undone.json()["needs_recheck"] is True, "undo brings the mark back"
+    await _refused(admin, world, _rows(admin, results), 409, results)
 
 
 async def test_only_the_named_expert_checks_a_set(
