@@ -349,7 +349,7 @@ Checked with no defect: name, court number and conflicts inside the build hash; 
 - **R7-03** · WRONG · fixed b23923fb · caused by `6f4618ad` · One empty count blanked a whole step on the step bar (reading showed nothing though pages were read). `api/app/core/step_progress.py`. Foundation.
 - **R7-04** · WRONG · fixed 65ec8ab7 · caused by `c4fb3b2f` · The page-facts answer format declared a second, open `fields` object, against the closed-and-bounded rule for AI output. `api/app/features/pipeline/extract.py`. Slice A.
 - **R7-05** · ROUGH · fixed 45950d5d · The timeline heading read "1501 entries" beside a foot reading "1,501". `web/src/capabilities/understand/Timeline.tsx`. Slice D.
-- **R7-06** · ROUGH · open · older than this branch (`ea870afe`) · The timeline speed test is titled "under one second" but allows 5 seconds; measured locally at 948 ms for the list and 275 ms for the chart. Tighten the limit or change the stated number. `web/e2e/understand/screens.spec.ts`. Slice D.
+- **R7-06** · ROUGH · open · older than this branch (`ea870afe`) · The timeline speed test is titled "under one second" but allows 5 seconds; measured locally at 948 ms for the list and 275 ms for the chart. Tighten the limit or change the stated number. `web/e2e/understand/screens.spec.ts`. Slice D. The server side is separate and fixed 25 Dec 2026 (ROUGH-019): on a 900-page made-up case the timeline request ran one statement for each thing to look at, and its lists again for every entry. This row stays open for the browser test's limit.
 
 ## 14. Focused review audit, 24 Dec 2026 (browser session, case "Mrs A", 900 pages)
 
