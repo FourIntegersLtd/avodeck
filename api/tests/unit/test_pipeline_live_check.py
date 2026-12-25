@@ -122,6 +122,16 @@ def test_a_run_needs_a_call_cap(capsys: pytest.CaptureFixture[str]) -> None:
     assert "--max-calls" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("cap", ["0", "-1"])
+@pytest.mark.parametrize("mode", [[], ["--first-call-only"]])
+def test_a_call_cap_below_one_is_refused(cap: str, mode: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    # No --confirm-paid: the value is refused as the arguments are read, before anything could run.
+    with pytest.raises(SystemExit) as stop:
+        run.main(["--task", "extraction-live", "--arm", "on", "--max-calls", cap, *mode], env=cell_env())
+    assert stop.value.code == run.NEEDS_CLOUD
+    assert "--max-calls must be 1 or more" in capsys.readouterr().err
+
+
 def test_a_database_other_than_the_scratch_one_is_refused() -> None:
     with pytest.raises(ValueError):
         extraction_live.check_scratch_dsn("postgresql://postgres:postgres@127.0.0.1:55322/postgres")
