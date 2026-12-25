@@ -249,7 +249,8 @@ async def test_the_report_gives_the_same_figures_as_the_bundle_and_the_reading_o
     )
     left_out = (
         "Avodeck suggested 1 page with no facts listed as a copy of another page, which I have not confirmed."
-        " The page figures here do not count it; any entries on it are counted."
+        " Avodeck's count of pages with no facts listed does not include it; any entries on it are counted in the"
+        " entry figures."
     )
     at = said.index(pages)
     assert said[at : at + 4] == [pages, entries, about, left_out]

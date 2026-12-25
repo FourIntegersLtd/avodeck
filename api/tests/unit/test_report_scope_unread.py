@@ -9,11 +9,13 @@ from app.features.report.scope_unread import SoftwareUnread, unread_lines
 ABOUT = "These figures are about Avodeck's reading, not mine."
 COPY = (
     "Avodeck suggested 1 page with no facts listed as a copy of another page, which I have not confirmed."
-    " The page figures here do not count it; any entries on it are counted."
+    " Avodeck's count of pages with no facts listed does not include it; any entries on it are counted in the"
+    " entry figures."
 )
 COPIES = (
     "Avodeck suggested 3 pages with no facts listed as copies of other pages, which I have not confirmed."
-    " The page figures here do not count them; any entries on them are counted."
+    " Avodeck's count of pages with no facts listed does not include them; any entries on them are counted in the"
+    " entry figures."
 )
 
 
