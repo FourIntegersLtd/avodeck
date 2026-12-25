@@ -1968,7 +1968,7 @@ async def extract_entries(ctx: JobContext) -> None:
             else None
         )
         answer = extract.pages_of(raw).get(1) if raw is not None else None
-        output = dict(answer) if answer is not None else None
+        output = loaded.masked.restore(answer) if answer is not None else None
         lines = dates.line_numbers([(w.word_id, w.polygon) for w in loaded.stored])
         entries, rejected = _entries_of(output, loaded.ordered, loaded.struck, pack, who.dates_of_birth, lines)
         async with ctx.transaction() as conn:

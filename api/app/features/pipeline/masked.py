@@ -8,7 +8,9 @@ that could cost a clean page every fact.
 
 `Masked(ordered, sent)` compares the page's words with the text that was sent. `restore(answer)` gives the answer with
 the unseen ids of a masked run added after its first id, and each name placeholder replaced by the words printed
-there. The provenance check then runs as for any other value, so nothing is accepted that the page does not print.
+there. When a name is printed several ways ("Mrs Smith", "Ann Smith"), the way that the fact's own words support is
+taken; a field that is only a name is filled in when the page prints that name one way, else left to be dropped. The
+provenance check then runs as for any other value, so nothing is accepted that the page does not print.
 
 Only names are put back. A value holding any other identifier (a number, an address, a birth date) is still refused.
 """
@@ -19,7 +21,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.core.ai import pii
+from app.core.ai import pii, provenance
 
 _ANY = re.compile(r"\[[A-Z][A-Z_]*_\d+\]")
 _NAME = re.compile(rf"\[{pii.NAME}_\d+\]")
@@ -31,17 +33,25 @@ class Masked:
         place = {word_id: n for n, (word_id, _) in enumerate(ordered)}
         lines = [parts for line in sent.split("\n") if (parts := line.partition(" "))[0] in place]
         starts = [place[word_id] for word_id, _, _ in lines]
+        ends = [*starts[1:], len(ordered)] if starts else []  # a page with no words sent no lines
+        self._words = dict(ordered)
         self._run: dict[str, list[str]] = {}  # the first id of a masked run -> every id of it
-        self._names: dict[str, dict[str, str]] = {}  # a name's placeholder -> first id of a run -> the words there
-        for (word_id, _, shown), start, end in zip(lines, starts, [*starts[1:], len(ordered)], strict=True):
-            marks = _ANY.findall(shown)
+        self._names: dict[str, tuple[str, str]] = {}  # the same id -> its names as sent and as printed
+        for (word_id, _, shown), start, end in zip(lines, starts, ends, strict=True):
+            marks = list(_ANY.finditer(shown))
             if not marks:
                 continue
             self._run[word_id] = [w for w, _ in ordered[start:end]]
-            real = " ".join(" ".join(text.split()) for _, text in ordered[start:end])
-            before, _, after = shown.partition(marks[0])
-            if len(marks) == 1 and _NAME.fullmatch(marks[0]) and real.startswith(before) and real.endswith(after):
-                self._names.setdefault(marks[0], {})[word_id] = real[len(before) : len(real) - len(after)]
+            printed = " ".join(" ".join(text.split()) for _, text in ordered[start:end])
+            before, after = shown[: marks[0].start()], shown[marks[-1].end() :]
+            if (
+                all(_NAME.fullmatch(m.group()) for m in marks)
+                and len(before) + len(after) < len(printed)
+                and printed.startswith(before)
+                and printed.endswith(after)
+            ):
+                names = shown[len(before) : len(shown) - len(after)]
+                self._names[word_id] = (names, printed[len(before) : len(printed) - len(after)])
 
     def restore(self, answer: Mapping[str, Any]) -> dict[str, Any]:
         """The page's answer with its facts and entries as the page prints them; the rest is unchanged."""
@@ -56,25 +66,34 @@ class Masked:
     def _fact(self, fact: Mapping[str, Any]) -> dict[str, Any]:
         cited = [str(w) for w in fact.get("word_ids", [])]
         whole = list(dict.fromkeys(w for word_id in cited for w in self._run.get(word_id, [word_id])))
+        here = [self._names[w] for w in cited if w in self._names]
         fields = {
-            name: self._named(value, cited) if isinstance(value, str) else value
+            name: self._field(value) if isinstance(value, str) else value
             for name, value in (fact.get("fields") or {}).items()
         }
-        return {**fact, "fields": fields, "value": self._named(str(fact.get("value", "")), cited), "word_ids": whole}
+        value = self._read(str(fact.get("value", "")), here, whole)
+        return {**fact, "fields": fields, "value": value, "word_ids": whole}
 
-    def _named(self, text: str, cited: Sequence[str]) -> str:
-        """`text` with each name placeholder replaced: by the words at the run the fact cites, taken in order when it
-        cites several, else by those of the name's first run on the page."""
-        seen: dict[str, int] = {}
+    def _field(self, text: str) -> str:
+        everywhere = list(self._names.values())
+        if _NAME.sub("", text).strip(" ,.;:"):  # other words with the name say which of its places is meant
+            return self._read(text, everywhere, list(self._words))
+        printed = {there for names, there in everywhere if names == text.strip(" ,.;:")}
+        return printed.pop() if len(printed) == 1 else text
 
-        def words(match: re.Match[str]) -> str:
-            mark = match.group()
-            runs = self._names.get(mark)
-            if not runs:
-                return mark
-            here = [runs[w] for w in cited if w in runs] or list(runs.values())
-            n = seen.get(mark, 0)
-            seen[mark] = n + 1
-            return here[min(n, len(here) - 1)]
-
-        return _NAME.sub(words, text)
+    def _read(self, text: str, names: Sequence[tuple[str, str]], word_ids: Sequence[str]) -> str:
+        """`text` with its placeholders replaced by names printed one after another in `names`, starting at the first
+        one that makes a run of words found in `word_ids`; unchanged when none does."""
+        if not _NAME.search(text):
+            return text
+        for start in range(len(names)):
+            read, at = text, 0
+            for sent, printed in names[start:]:
+                found = read.find(sent, at)
+                if found < 0:
+                    break
+                read = read[:found] + printed + read[found + len(sent) :]
+                at = found + len(printed)
+            if not _NAME.search(read) and provenance.supported(read, word_ids, self._words):
+                return read
+        return text

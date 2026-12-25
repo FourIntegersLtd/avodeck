@@ -5,6 +5,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+import pytest
+
 from app.core.ai import pii
 from app.core.packs import default_library
 from app.features.pipeline import extract
@@ -71,6 +73,54 @@ def test_a_value_that_leaves_the_name_out_but_cites_past_it_is_kept() -> None:
     assert restored("in clinic", ids)["value"] == "in clinic"
 
 
+def page(text: str) -> tuple[list[tuple[str, str]], str]:
+    words = [(f"p1w{n}", t) for n, t in enumerate(text.split(), start=1)]
+    stripped = pii.strip(
+        extract.plain_text(words), pack=default_library().combine(*LAUNCH.codes), names=[NAME], dates_of_birth=[]
+    )
+    return words, extract.page_text(words, stripped.text)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "I reviewed Mrs Anna Testcase in clinic",
+        "I reviewed TESTCASE Anna in clinic",
+        "I reviewed Testcase, Anna in clinic",
+        "I reviewed Anna/Maria in clinic",
+        "I reviewed (Anna Maria Testcase) in clinic",
+        "I reviewed Anna Testcase's notes in clinic",
+    ],
+)
+def test_a_name_in_any_written_form_is_read_back(sentence: str) -> None:
+    words, shown = page(sentence)
+    lines = [line.partition(" ") for line in shown.split("\n")]
+    copied = {"kind": "k", "value": " ".join(t for _, _, t in lines), "word_ids": [w for w, _, _ in lines]}
+    assert "[NAME_" in copied["value"]
+    back = Masked(words, shown).restore({"facts": [copied], "entries": []})
+    (fact,) = extract.sort_facts(back, dict(words), set()).kept
+    assert fact["value"] == sentence
+
+
+def test_a_later_way_of_writing_the_name_is_read_where_the_words_say_it() -> None:
+    words, shown = page("Anna Maria Testcase attended. Mrs Testcase reports fatigue")
+    lines = [line.partition(" ") for line in shown.split("\n")]
+    fact = {"kind": "k", "value": "Mrs [NAME_1] reports fatigue", "word_ids": [w for w, _, _ in lines], "fields": {}}
+    back = Masked(words, shown).restore({"facts": [fact], "entries": []})
+    assert back["facts"][0]["value"] == "Mrs Testcase reports fatigue"
+
+
+def test_a_field_that_is_only_a_name_is_filled_in_when_the_page_prints_it_one_way() -> None:
+    def clinician(text: str) -> str:
+        words, shown = page(text)
+        fact = {"kind": "k", "value": "attended", "word_ids": ["p1w4"], "fields": {"clinician": "[NAME_1]"}}
+        return str(Masked(words, shown).restore({"facts": [fact], "entries": []})["facts"][0]["fields"]["clinician"])
+
+    assert clinician("Anna Maria Testcase attended today") == NAME
+    two = clinician("Anna Maria Testcase attended today. Seen by Dr Paul Testcase who agrees")
+    assert two == "[NAME_1]", "which of the two is meant cannot be told, so the field is dropped"
+
+
 def test_nothing_the_page_does_not_print_is_accepted() -> None:
     _, ids = as_the_model_saw("reviewed", "today.")
     invented = {"kind": "k", "value": "reviewed [NAME_1] in hospital", "word_ids": ids, "fields": {}}
@@ -99,3 +149,8 @@ def test_a_fact_dropped_for_a_crossed_out_word_leaves_a_code() -> None:
     fact = {"kind": "k", "value": "clinic", "word_ids": ["p1w17"], "fields": {}}
     got = extract.sort_facts({"facts": [fact]}, TEXTS, {"p1w17"})
     assert (got.kept, got.refused, got.codes) == ([], 0, [extract.CROSSED_OUT])
+
+
+def test_a_page_with_no_words_has_nothing_to_read_back() -> None:
+    answer = {"facts": [], "entries": []}
+    assert Masked([], "").restore(answer) == answer
