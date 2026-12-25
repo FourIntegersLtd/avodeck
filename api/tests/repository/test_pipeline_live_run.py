@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -66,6 +67,16 @@ class StandIn:
                 }
             )
         return ModelResponse(output={"pages": pages}, input_tokens=100, output_tokens=50, model_id=request.model_id)
+
+
+@pytest.fixture(autouse=True)
+def scratch_port(monkeypatch: pytest.MonkeyPatch, admin_dsn: str) -> int:
+    """These runs take the test database they are given as their scratch one (CI's port is not the founder's
+    scratch port); the guard itself is unchanged and still refuses every other port."""
+    port = urlsplit(admin_dsn).port
+    assert port is not None
+    monkeypatch.setattr(extraction_live, "SCRATCH_PORT", port)
+    return port
 
 
 def source() -> extraction_live.Source:
@@ -135,3 +146,15 @@ async def test_first_call_only_sends_exactly_one_call(
 
     assert len(fake.requests) == 1
     assert result["first_call"] == {"accepted_strict": True, "fallback_reason": None, "answered": True}
+
+
+async def test_the_guard_still_refuses_any_other_port(
+    scratch_port: int, admin_dsn: str, api_dsn: str, worker_dsn: str, auth_env: dict[str, str]
+) -> None:
+    fake = StandIn()
+    for n in range(3):
+        dsns = [admin_dsn, api_dsn, worker_dsn]
+        dsns[n] = dsns[n].replace(f":{scratch_port}/", f":{scratch_port + 1}/")
+        with pytest.raises(ValueError, match="scratch database"):
+            await execute(fake, *dsns, auth_env)
+    assert fake.requests == []
