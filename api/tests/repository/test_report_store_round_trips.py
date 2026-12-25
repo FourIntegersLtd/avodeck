@@ -189,3 +189,32 @@ async def test_a_locked_version_still_takes_no_rows(
         "select count(*) from app.report_paragraphs where report_version_id = %s", (version,)
     ).fetchone()
     assert row == (0,)
+
+
+async def test_a_refused_citation_leaves_no_paragraph_behind(
+    counted: tuple[Callable[..., Database], Turns], admin: psycopg.Connection, world: World
+) -> None:
+    """The paragraphs are sent first and are taken; then the database refuses a citation (its entry is not in the
+    records). The job's transaction goes back whole: no version, paragraph or citation is left half stored."""
+    db, _ = await open_db(counted)
+    assembly = report(world, 3, 1)
+    last = assembly.blocks[-1].paragraphs[-1].cites[-1]
+    last.fact = last.fact.model_copy(update={"id": uuid.uuid4()})
+    version = uuid.uuid4()
+    with pytest.raises(psycopg.errors.IntegrityError) as refused:
+        async with db.job(world.case) as conn:
+            await CRYPTO.key(conn, world.case, create=True)
+            await conn.execute(
+                "insert into app.report_versions (id, case_id, version_no, type, display_name)"
+                " values (%s, %s, 1, 'main', 'zz')",
+                (version, world.case),
+            )
+            await _store_rows(conn, CRYPTO, world.case, version, assembly)
+    assert refused.value.diag.table_name == "citations", "the paragraphs had been taken by then"
+    for table, column in (
+        ("report_versions", "id"),
+        ("report_paragraphs", "report_version_id"),
+        ("citations", "report_version_id"),
+    ):
+        row = admin.execute(f"select count(*) from app.{table} where {column} = %s".encode(), (version,)).fetchone()
+        assert row == (0,), table
