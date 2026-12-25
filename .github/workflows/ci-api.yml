@@ -219,7 +219,7 @@ jobs:
         with: { package_json_file: web/package.json }
       - uses: actions/setup-node@v7
         if: github.event_name == 'pull_request'
-        with: { node-version: "20" }  # no pnpm cache: nothing here installs web packages, and an empty cache path fails the post step
+        with: { node-version: "22" }  # no pnpm cache: nothing here installs web packages, and an empty cache path fails the post step
       - name: Red-then-green check
         if: github.event_name == 'pull_request'
         run: poetry -P api run python scripts/check_red_green.py origin/${{ github.base_ref }}
