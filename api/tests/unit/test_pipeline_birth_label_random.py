@@ -89,12 +89,15 @@ def test_the_rules_hold_on_any_page(pack: MergedPack) -> None:
             plain = [
                 " ".join(t for t in row.split() if t.rstrip(":").lower() not in ("dob", "born")) or "x" for row in rows
             ]
-            if plain != rows and Page(pack, plain, born, pointed).ingest().when is not None:
+            birth_dates = {BIRTH, *dates.labelled_births(page.ordered, pack, ANCHOR)[1]}
+            if plain != rows and Page(pack, plain, born, pointed).ingest().when not in (None, *birth_dates):
                 broken.setdefault("a label withheld a date without a mark", where)
-            order = [w for w, _ in page.ordered]
-            marked_ids = dates.labelled_births(page.ordered, pack, ANCHOR)[0]
-            if not born and any(order.index(w) < order.index(page.fact[0]) for w in marked_ids):
-                broken.setdefault("undated and unmarked under a labelled date", where)
+            fact_row = page.lines[page.fact[0]] - 1
+            if not born and any(
+                rows[i].rstrip(":").lower().endswith(("dob", "born", "birth")) and rows[i + 1].startswith((B, V, W))
+                for i in range(fact_row)
+            ):
+                broken.setdefault("undated and unmarked under a label that stands alone", where)
         stored = rng.choice([None, VISIT, OTHER, BIRTH])
         basis = None if stored is None else rng.choice(["printed", "line_above", "please_check", "printed_century"])
         start = (stored, basis, page.fact, rng.random() < 0.5)

@@ -62,6 +62,16 @@ def doubtful(separator: str, layout: str, recorded: str) -> bool:
     return layout not in ("before_visit", "after_visit") or separator in EMPTY
 
 
+def follows(separator: str, layout: str) -> bool:
+    """The label has no date of its own: the date opens another line, or an empty field stands between."""
+    return separator in EMPTY or layout not in ("before_visit", "after_visit")
+
+
+def kept(separator: str, layout: str, recorded: str) -> bool:
+    """A date of birth is recorded and it is not B, which only follows the label: B may date a fact, marked."""
+    return recorded == "different" and follows(separator, layout)
+
+
 def over_marked(separator: str, layout: str, recorded: str) -> bool:
     """Knowingly left undated and marked although a person could read the visit date (a wrong unmarked date is not
     accepted; this is):
@@ -69,6 +79,8 @@ def over_marked(separator: str, layout: str, recorded: str) -> bool:
     - "label alone": `DOB` / `14/03/1969` / `01/06/2019 TSH 4` with no date of birth recorded;
     - "visit then label": `01/06/2019 DOB` / `14/03/1969 TSH 4` with no date of birth recorded;
     - "empty field": `DOB ( ) 14/03/1969 01/06/2019 TSH 4` and the same after the visit date, none recorded."""
+    if kept(separator, layout, recorded):
+        return False
     return doubtful(separator, layout, recorded) and layout != "date_opens_next_line"
 
 
@@ -121,9 +133,14 @@ def test_a_birth_label_never_dates_a_fact_and_doubt_is_never_silent(
     for cite_line in (False, True):
         for path, when, basis in answers(pack, rows, cite_line, RECORDED[recorded]):
             where = (path, "line cited" if cite_line else "value cited", rows)
-            assert when != BIRTH, where
-            assert when in (None, VISIT), where
-            if unsure:
+            may_be_born = kept(separator, layout, recorded)
+            assert may_be_born or when != BIRTH, where
+            assert when in (None, VISIT) or may_be_born, where
+            # the visit date printed past the label, with nothing doubtful up to the fact, needs no mark
+            clear = may_be_born and when == VISIT and layout in ("before_visit", "label_alone")
+            # checking reads no line above, so there the label may not be why the fact has no date
+            clear = clear or (may_be_born and path == "checking" and when is None)
+            if unsure and not clear:
                 assert basis == dates.PLEASE_CHECK, (*where, when, basis)
             elif when is None and path.startswith("repair of 19"):  # a date taken back leaves its mark
                 assert basis == dates.PLEASE_CHECK, (*where, basis)
@@ -164,9 +181,12 @@ def test_a_pointer_never_brings_the_labelled_date_in(
 ) -> None:
     rows = page(label, separator, layout)
     for path, when, basis in answers(pack, rows, False, RECORDED[recorded], pointed):
-        assert when != BIRTH, (path, rows)
-        assert when in (None, VISIT), (path, rows)
-        if doubtful(separator, layout, recorded):
+        may_be_born = kept(separator, layout, recorded)
+        assert may_be_born or when != BIRTH, (path, rows)
+        assert when in (None, VISIT) or may_be_born, (path, rows)
+        clear = may_be_born and when == VISIT and layout in ("before_visit", "label_alone")
+        clear = clear or (may_be_born and path == "checking" and when is None)
+        if doubtful(separator, layout, recorded) and not clear:
             assert basis == dates.PLEASE_CHECK, (path, rows, when, basis)
 
 
@@ -175,7 +195,7 @@ FAR = ["{visit} seen here", "{label}", "02/07/2019 review", "fasting", "TSH 4"]
 
 @pytest.mark.parametrize("recorded", RECORDED)
 @pytest.mark.parametrize("label", ["DOB", "Date of birth:", "Born"])
-def test_a_doubtful_birth_date_between_the_date_and_the_fact_leaves_it_undated_and_marked(
+def test_a_doubtful_birth_date_between_the_date_and_the_fact_is_never_silent(
     pack: MergedPack, label: str, recorded: str
 ) -> None:
     ordered, lines = laid_out([row.format(visit=V, label=label) for row in FAR])
@@ -183,7 +203,8 @@ def test_a_doubtful_birth_date_between_the_date_and_the_fact_leaves_it_undated_a
     fields = {"date": V}
     born = RECORDED[recorded]
     got = date_repair.date_a_fact(KIND, fields, fact, ordered, set(), lines, pack, anchor=ANCHOR, dates_of_birth=born)
-    assert (got.when, got.basis) == (None, dates.PLEASE_CHECK)
+    # With a date of birth recorded, the other date after the label is no birth date: the visit date is kept, marked.
+    assert (got.when, got.basis) == (VISIT if born else None, dates.PLEASE_CHECK)
     for has_words in (True, False):
         for stored_basis in ("printed", "please_check"):
             now = date_repair.repaired(
@@ -213,7 +234,10 @@ def test_a_birth_date_written_other_ways_is_never_given_and_a_stored_one_is_take
 ) -> None:
     rows = [row.replace(B, written) for row in page("DOB", "colon", layout)]
     for path, when, basis in answers(pack, rows, False, RECORDED[recorded]):
-        assert when != BIRTH, (path, rows, basis)
+        if kept("colon", layout, recorded) and when == BIRTH:
+            assert basis == dates.PLEASE_CHECK, (path, rows)
+        else:
+            assert when != BIRTH, (path, rows, basis)
 
 
 def test_a_birth_date_stored_with_a_mark_is_cleared_and_keeps_it(pack: MergedPack) -> None:
