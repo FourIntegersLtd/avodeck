@@ -80,7 +80,10 @@ _DATE = (
     r"\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+[A-Za-z]{3,9}[\s.\-/,]+\d{2,4}"
 )
 DOB_LABELLED = re.compile(
-    r"\b(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth|Born(?:\s+on)?)\s*[:\-]?\s*(" + _DATE + r")", re.I
+    # Brackets and punctuation may stand between the label and its date: "DOB (14/03/1969)", "DOB - [14/03/1969]".
+    r"\b(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth|Born(?:\s+on)?)"
+    r"[\s:\-.,;=()\[\]{}<>\u2013\u2014\"'*|]{0,8}(" + _DATE + r")",
+    re.I,
 )
 # UK phone numbers: +44 / 0044 / leading 0, then 9-10 digits in groups. (?<!\w) not \b so a leading "+" works.
 UK_PHONE = re.compile(r"(?<![\w£$€,.])(?:(?:\+44|0044)\s*\(?0?\)?|0)\s*[1-9]\d{1,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b")
