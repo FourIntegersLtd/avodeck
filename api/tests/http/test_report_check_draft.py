@@ -21,8 +21,10 @@ from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
 from app.core.db import Database
 from app.core.jobs import JobContext
+from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.report import assemble as assembling
+from app.features.report import checks as report_checks
 from app.features.report import jobs as report_jobs
 from app.features.report.jobs import final_check
 from app.features.report.services import ReportServices, configure
@@ -437,16 +439,14 @@ async def test_the_first_check_of_a_case_that_cannot_run_the_wording_check_still
     assert (await case.check())["new_draft_no"] is None
 
 
-OPINION_ONLY = (
-    "The software checked the wording of my opinion while I wrote it and pointed out phrases to look at again."
-)
+OPINION_ONLY = "My opinion was sent to the software to have its wording checked while I wrote it."
 
 
-def used_on_the_opinion_screen(c: Case) -> None:
+def used_on_the_opinion_screen(c: Case, outcome: str = "ok") -> None:
     c.admin.execute(
         "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens, output_tokens,"
-        " outcome) values (%s, 'T-15a', 'zz.model', 'eu-west-2', 'zz', 1, 1, 'ok')",
-        (c.world.case,),
+        " outcome) values (%s, 'T-15a', 'zz.model', 'eu-west-2', 'zz', 1, 1, %s)",
+        (c.world.case, outcome),
     )
 
 
@@ -510,9 +510,7 @@ async def test_a_picture_that_cannot_be_opened_is_not_words_the_wording_check_wo
     assert not await methodology_says(case)
 
 
-EARLIER = (
-    "The software checked the wording of an earlier draft of this report and pointed out phrases to look at again."
-)
+EARLIER = "An earlier draft of this report was sent to the software to have its wording checked."
 
 
 def questions_are(c: Case, status: str) -> None:
@@ -551,6 +549,71 @@ async def test_an_earlier_drafts_wording_check_is_still_said_when_this_drafts_co
     lines = await methodology_lines(case)
     assert EARLIER in lines and SAID not in lines and OPINION_ONLY not in lines
     assert (await case.check())["new_draft_no"] is None
+
+
+class Unusable(Quiet):
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        return ModelResponse(output={"issues": "none"}, input_tokens=100, output_tokens=10)
+
+
+def claims_a_check(lines: list[str]) -> bool:
+    return any("checked the wording" in line or "pointed out" in line for line in lines)
+
+
+async def test_an_answer_nobody_could_use_is_said_as_words_sent_and_no_more(
+    case: Case, reads: Reads, storage: CaseFileStorage
+) -> None:
+    configure(ReportServices(crypto=CRYPTO, storage=storage, reads=reads, kit=AiKit(cell(), Unusable())))
+    found = await case.check()
+    assert found["passed"] is True and found["warnings_status"] == "not_run"
+    lines = await methodology_lines(case)
+    assert EARLIER in lines and not claims_a_check(lines)
+
+
+async def test_an_unusable_answer_on_the_opinion_screen_is_said_as_words_sent_and_no_more(case: Case) -> None:
+    used_on_the_opinion_screen(case, "invalid_output")
+    await case.check()
+    lines = await methodology_lines(case)
+    assert OPINION_ONLY in lines and not claims_a_check(lines)
+
+
+class Counting:
+    """The case's crypto, noting what each text it opens is for."""
+
+    def __init__(self) -> None:
+        self.opened: list[str] = []
+
+    async def decrypt(self, conn: Any, case_id: uuid.UUID, blob: bytes, *, purpose: str = "") -> bytes:
+        self.opened.append(purpose)
+        return await CRYPTO.decrypt(conn, case_id, blob, purpose=purpose)
+
+
+async def test_finding_what_a_check_read_opens_only_the_experts_sections_of_the_newest_draft_that_holds_it(
+    case: Case, reads: Reads, storage: CaseFileStorage
+) -> None:
+    with_wording_check(reads, storage)
+    await case.check()
+    await change_opinion(case)
+    await case.check()
+    assert case.versions() == [1, 2]
+    pack = default_library().combine(*LAUNCH.codes)
+    rows = case.admin.execute(
+        "select p.text from app.report_paragraphs p join app.report_versions v on v.id = p.report_version_id"
+        " where v.case_id = %s and v.version_no = 2 and p.section = any(%s)",
+        (case.world.case, ["opinion", *assembling.writable_keys(pack)]),
+    ).fetchall()
+    newest = [
+        (await CRYPTO.decrypt(case.aconn, case.world.case, bytes(r[0]), purpose=assembling.PARAGRAPH_PURPOSE)).decode()
+        for r in rows
+    ]
+    wanted = [text for text in newest if "Then reviewed" in text]
+    assert wanted, "the rewritten words are only in the newest draft"
+    counting = Counting()
+    async with case.worker_db.job(case.world.case) as conn:
+        assert await report_checks.read_by_a_check(
+            conn, case.world.case, pack, counting, wanted  # type: ignore[arg-type]
+        )
+    assert len(counting.opened) == len(newest)
 
 
 async def test_a_draft_made_as_the_page_is_reloaded_is_still_named_by_the_check_that_follows(
