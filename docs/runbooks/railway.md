@@ -122,6 +122,18 @@ The queue names in the metrics are `interactive`, `bulk` and, until it drains af
 Not run by Railway. From the founder's Mac, before deploying code that needs them:
 `supabase db push --linked`
 
+**Sealing fact values (0242 and 0243).** The order matters: **code first, then the migrations.** The new code runs without 0242 (it writes and reads plain). An older **worker** running after 0242 misreads a value the new API has sealed, with no error: a report build prints it as blank, for example in a chronology line.
+
+`.github/workflows/deploy-migrations.yml` applies migrations by itself when a change to `supabase/migrations/` reaches `main`, which is the same moment the services start deploying. So disable that workflow before the merge (Actions, "Deploy migrations", Disable), and enable it again after step 2.
+
+1. Deploy the API and both workers (`worker`, `worker-interactive`) and confirm that no old instance is left.
+2. Apply the migrations: `supabase db push --linked --include-all` (without `--include-all` a number lower than one already applied is skipped). 0242 gives up if it cannot lock the facts table within 3 seconds; run it again.
+3. **From here on, never roll back to older code:** it cannot read a sealed value.
+4. Run `poetry run python -m app.features.pipeline.seal_values_cli` with `DATABASE_URL_DIRECT` set, once per cell, and wait for the jobs. It queues one `seal_fact_values` job for each case that still holds a plain value, and is safe to run again while people are working.
+5. Repeat until it exits 0 **and** `select count(*) from app.facts where value is not null` is 0. The count is the test of "finished": exit 0 also means "only just queued" (it prints how many cases it queued) or that a job left rows someone was holding. It exits non-zero when a case could not take a job, or a case's last job failed with values still plain (the worker's log names the ids). A case on hold does not run its job until it is released, so its values stay plain, and the count above 0, until then.
+
+A change of named expert queues the job for that case itself (a check made before sealing is undone from the log, which keeps the value plain).
+
 ## Web app (Vercel)
 
 The browser calls the API **directly** on `https://api.avodeck.com` (ADR 0031). Vercel serves static files

@@ -20,8 +20,9 @@ from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
-# p1w1 TSH, p1w2 2.6, p1w3 mU/L; p1w4 Cholesterol, p1w5 4.8, p1w6 mmol/L; p1w7 Ferritin
-LINES = ["TSH 2.6 mU/L", "Cholesterol 4.8 mmol/L", "Ferritin"]
+# p1w1 TSH, p1w2 2.6, p1w3 mU/L; p1w4 Cholesterol, p1w5 4.8, p1w6 mmol/L; p1w7 Ferritin;
+# p1w8 Weight, p1w9 72, p1w10 kg, p1w11 BMI, p1w12 24.5, p1w13 kg/m2
+LINES = ["TSH 2.6 mU/L", "Cholesterol 4.8 mmol/L", "Ferritin", "Weight 72 kg BMI 24.5 kg/m2"]
 
 
 @pytest.fixture
@@ -60,6 +61,9 @@ async def test_a_joined_or_empty_result_is_marked_and_a_whole_one_is_not(
             "facts": [
                 fact("Cholesterol", "2.6 mU/L", ["p1w2", "p1w3"], {result.value: "2.6", result.unit: "mU/L"}),
                 fact("Ferritin", "Ferritin", ["p1w7"], {}),
+                fact("Weight", "72 kg", ["p1w9", "p1w10"], {result.value: "72", result.unit: "kg"}),
+                # "kg" is not taken for the start of the name, because the page's other result was read with it.
+                fact("BMI", "24.5 kg/m2", ["p1w12", "p1w13"], {result.value: "24.5", result.unit: "kg/m2"}),
                 fact("Cholesterol", "4.8 mmol/L", ["p1w5", "p1w6"], {result.value: "4.8", result.unit: "mmol/L"}),
             ],
             "references_out": [],
@@ -77,7 +81,7 @@ async def test_a_joined_or_empty_result_is_marked_and_a_whole_one_is_not(
         await h.upload(text_pdf([LINES]))
         assert set((await h.drain()).values()) == {"done"}
         by_value = {f["value"]: f for f in facts_of(h)}
-        assert set(by_value) == {"2.6 mU/L", "Ferritin", "4.8 mmol/L"}
+        assert set(by_value) == {"2.6 mU/L", "Ferritin", "4.8 mmol/L", "72 kg", "24.5 kg/m2"}
         flagged = admin.execute(
             "select fact_id, person_id from app.fact_flags where case_id = %s and flagged_for = 'recheck'", (case_id,)
         ).fetchall()

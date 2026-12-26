@@ -32,6 +32,7 @@ from app.core.contracts.focus import (
     version_settings,
 )
 from app.core.contracts.pipeline import EntryPointMissing
+from app.core.contracts.record_entries import checked_date_entries
 from app.core.errors import ApiError
 from app.core.http import CurrentScope, DbConn
 from app.core.packs import MergedPack, PackError, PackLibrary
@@ -255,7 +256,7 @@ async def _entry_rows(
         row[0]: {"kind": row[1], "event_date": row[2], "page": row[3], "date_basis": row[4], "read": bool(row[5])}
         for row in await cur.fetchall()
     }
-    for entry_id in await repo.checked_date_entries(conn, case_id, list(found)):
+    for entry_id in await checked_date_entries(conn, case_id, list(found)):
         found[entry_id]["date_basis"] = None  # the expert has checked what gives the date
     return found
 

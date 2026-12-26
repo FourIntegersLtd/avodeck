@@ -17,8 +17,9 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
 from app.core.contracts.fact_flags import RECHECK
+from app.core.contracts.fact_values import open_rows, value_columns
 from app.core.contracts.reading import PageReadLog
-from app.features.understand import arrival
+from app.features.understand import arrival, services
 from app.features.understand.common import case_pack
 
 CHECKED = ("verified", "edited")
@@ -94,7 +95,7 @@ _VISIBLE = (
 )
 """The entries a person may see (rule 3); its parameters: the case and the pages the person has read."""
 _BASE = (
-    "select f.id as fact_id, f.page_id, p.bundle_page_no as page_no, f.kind, f.fields, f.value, f.event_date,"
+    "select f.id as fact_id, f.page_id, p.bundle_page_no as page_no, f.kind, f.fields, {value}, f.event_date,"
     " case when o.unknown then null else coalesce(o.at, (f.available_at at time zone 'UTC')::date,"
     " case when f.availability_basis is null then n.day end) end as available_at, f.status, f.version,"
     " p.source_type as source, f.bbox, f.date_basis, w.n as first_word_n,"
@@ -233,7 +234,8 @@ async def visible_facts(
         if paged
         else "s.event_date nulls last, s.page_no, s.fact_id"
     )
-    sql = f"select * from ({_BASE}) s{' where ' + ' and '.join(where) if where else ''} order by {order}"
+    base = _BASE.replace("{value}", await value_columns(conn))
+    sql = f"select * from ({base}) s{' where ' + ' and '.join(where) if where else ''} order by {order}"
     params: list[Any] = [*await arrivals(request, conn, case_id), case_id, list(read)]
     # the placeholders run in text order: base, then the filters, then the order by
     params += args + ([_FAR, _FAR] if paged else [])
@@ -242,7 +244,9 @@ async def visible_facts(
         params.append(limit)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(sql, params)
-        return [SeenFact(**row) for row in await cur.fetchall()]
+        rows = await cur.fetchall()
+    await open_rows(conn, lambda: services.current().words(), case_id, rows, id_key="fact_id")
+    return [SeenFact(**row) for row in rows]
 
 
 @dataclass(frozen=True)

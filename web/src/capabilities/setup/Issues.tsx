@@ -101,6 +101,10 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         setNotice(errorMessage(err));
       }
     });
+  const askWithoutWords = (numbers: number[]) => {
+    const bare = numbers.map((number) => sw("issues.number", { number }));
+    return ask({ title: sw("issues.bare_title"), message: sw("issues.bare", { issues: formatList(bare, null) }), confirmLabel: sw("issues.bare_yes"), cancelLabel: sw("issues.bare_no") });
+  };
   // One button saves everything: the dates as typed, then the issues and ticked words. A date refused stops it there.
   // It confirms only what was on the screen when it was pressed: anything else is shown first (audit row FR-02).
   const confirm = () =>
@@ -114,20 +118,33 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         return draft.focus();
       }
       if (!(await ticks.settled())) return; // the issue says why
+      const path = { params: { path: { case_id: caseId } } };
+      // The server refuses an issue with no ticked word until the expert says to go on. When dates were typed too, that
+      // is asked first, so that going back leaves nothing half saved.
+      let goingOn = false;
+      if (dates.unsaved || event.unsaved) {
+        try {
+          const before: Focus = await unwrap(api.GET("/v1/cases/{case_id}/focus", path));
+          const bare = before.issues.filter((i) => i.status !== "removed" && !i.terms.some((w) => w.ticked)).map((i) => i.number);
+          if (bare.length > 0) {
+            if (!(await askWithoutWords(bare))) return;
+            goingOn = true;
+          }
+        } catch (err) {
+          return setNotice(errorMessage(err));
+        }
+      }
       if (!(await dates.save())) return;
       if (!(await event.save())) return reload();
       try {
-        const path = { params: { path: { case_id: caseId } } };
         const now: Focus = await unwrap(api.GET("/v1/cases/{case_id}/focus", path));
         const seen = attested(issues, dates.typed.start, dates.typed.end, event.typed);
         if (seen !== attested(now.issues, now.period?.start ?? "", now.period?.end ?? "", now.index_date ?? "")) return stale(sw("issues.changed_check"));
         const send = (without_words: boolean): Promise<Confirmed> =>
           unwrap(api.POST("/v1/cases/{case_id}/focus/confirm", { ...path, body: { seen: now.fingerprint, ...(without_words && { without_words }) } }));
-        const out = await send(false).catch(async (err: unknown) => {
+        const out = await send(goingOn).catch(async (err: unknown) => {
           if (!(err instanceof ApiError && err.code === "no_words")) throw err;
-          const bare = (err.extra.issues as number[]).map((number) => sw("issues.number", { number }));
-          const goOn = await ask({ title: sw("issues.bare_title"), message: sw("issues.bare", { issues: formatList(bare, null) }), confirmLabel: sw("issues.bare_yes"), cancelLabel: sw("issues.bare_no") });
-          return goOn ? send(true) : null;
+          return (await askWithoutWords(err.extra.issues as number[])) ? send(true) : null;
         });
         if (!out) return reload(); // the dates typed are saved; nothing is confirmed
         setMustRead(mustReadChange(out));
@@ -136,7 +153,12 @@ function IssuesView({ caseId, focus, reload }: { caseId: string; focus: Focus; r
         if (err instanceof ApiError && err.code === "focus_changed") return stale(sw("issues.changed_check"));
         if (err instanceof ApiError && err.code === "stale") return stale();
         if (err instanceof ApiError && (err.status === 422 || err.code === "no_issues") && !dates.typed.start) dates.ask(sw("issues.dates_needed"), "start");
-        else setNotice(errorMessage(err));
+        // a refusal this page has no words for comes from a newer release than the one it was loaded with
+        else {
+          const said = errorMessage(err);
+          const unknown = err instanceof ApiError && err.status === 409 && err.code !== "no_issues" && said === t("errors.generic");
+          setNotice(unknown ? t("app.route_error.body") : said);
+        }
       }
       reload();
     });

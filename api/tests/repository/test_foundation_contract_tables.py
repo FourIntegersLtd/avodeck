@@ -377,6 +377,9 @@ class StubReads:
     async def read_page_ids(self, conn: object, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
         return self.read.get(person_id, set())
 
+    async def own_read_page_ids(self, conn: object, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
+        raise AssertionError("citable_facts counts citing reads only")
+
 
 @pytest.mark.anyio
 async def test_only_verified_facts_on_pages_the_named_expert_has_read_are_citable(

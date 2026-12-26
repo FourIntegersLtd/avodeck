@@ -18,9 +18,10 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, require_case_access
+from app.core.contracts.fact_values import open_rows, value_columns
 from app.core.http import DbConn, etag
 from app.core.jobs import registry
-from app.features.understand import jobs  # noqa: F401  (registers rerun_checks)
+from app.features.understand import jobs, services  # noqa: F401  (jobs registers rerun_checks)
 from app.features.understand.common import case_pack, not_found
 from app.features.understand.router import router
 
@@ -100,7 +101,7 @@ _F = (
 _SHOWN = "(f.status = 'open' or f.decision is not null)"
 
 
-async def _with_evidence(conn: DbConn, rows: list[dict[str, Any]], pack: Any) -> list[FindingOut]:
+async def _with_evidence(conn: DbConn, case_id: uuid.UUID, rows: list[dict[str, Any]], pack: Any) -> list[FindingOut]:
     titles = pack.vocabulary.get("finding_titles")
     titles = titles if isinstance(titles, dict) else {}
     icons = {str(c["key"]): c.get("icon") for c in pack.checks()}
@@ -108,13 +109,16 @@ async def _with_evidence(conn: DbConn, rows: list[dict[str, Any]], pack: Any) ->
     got: dict[uuid.UUID, Evidence] = {}
     if ids:
         async with conn.cursor(row_factory=dict_row) as cur:
+            columns = await value_columns(conn)
             await cur.execute(
-                "select f.id as fact_id, f.kind, p.bundle_page_no as page_no, f.event_date, f.value,"
+                f"select f.id as fact_id, f.kind, p.bundle_page_no as page_no, f.event_date, {columns},"  # noqa: S608
                 " coalesce(f.status = 'suggested' and f.date_basis = 'please_check', false) as date_to_check"
                 " from app.facts f join app.pages p on p.id = f.page_id where f.id = any (%s)",
                 (list(ids),),
             )
-            for r in await cur.fetchall():
+            found = await cur.fetchall()
+            await open_rows(conn, lambda: services.current().words(), case_id, found, id_key="fact_id")
+            for r in found:
                 text = " ".join((r.pop("value") or "").split())
                 got[r["fact_id"]] = Evidence(**r, summary=text[:80] or None)
     return [
@@ -159,7 +163,7 @@ async def _one(request: Request, conn: DbConn, case_id: uuid.UUID, finding_id: u
         row = await cur.fetchone()
     if row is None:
         raise not_found()
-    return (await _with_evidence(conn, [row], await case_pack(request, conn, case_id)))[0]
+    return (await _with_evidence(conn, case_id, [row], await case_pack(request, conn, case_id)))[0]
 
 
 @router.get("/cases/{case_id}/findings", response_model=Findings)
@@ -172,7 +176,7 @@ async def list_findings(case_id: uuid.UUID, access: View, request: Request, conn
         )
         rows = await cur.fetchall()
     pack = await case_pack(request, conn, case_id)
-    out = await _with_evidence(conn, rows, pack)
+    out = await _with_evidence(conn, case_id, rows, pack)
     return Findings(
         findings=out,
         done=sum(1 for f in out if f.decision is not None),

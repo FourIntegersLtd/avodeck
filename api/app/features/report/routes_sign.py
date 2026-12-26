@@ -30,6 +30,7 @@ from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.email_address import is_email
 from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.instructing_parties import instructing_party_contacts
+from app.core.contracts.wording_lock import try_hold_for_signing
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.features.report.checks import (
@@ -39,6 +40,7 @@ from app.features.report.checks import (
     named_expert,
     scope_problems,
     standing_problems,
+    wording_help_unsaid,
 )
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, hold_versions, is_served, not_found
 from app.features.report.jobs import file_path, latest_draft
@@ -136,6 +138,11 @@ async def _signed_name(conn: Any, case_id: uuid.UUID, kind: str, language: str) 
     return word(language, "supplementary" if kind == "supplementary" else "report", n=n)
 
 
+async def _wording_help_said(conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, version_id: uuid.UUID) -> None:
+    if await wording_help_unsaid(conn, case_id, pack.language, crypto, version_id):
+        raise conflict("final_check_needed", "The report does not yet say what help you used. Check my report again.")
+
+
 async def _scope_unchanged(
     conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
 ) -> None:
@@ -182,6 +189,14 @@ async def sign_report(
         raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
     if stale == "builder":
         raise conflict("final_check_needed", "The report's standard wording has changed. Check my report again.")
+    # A check of the words that is with the model has stored no call yet, so the gate below cannot see it. Held to the
+    # seal: none can start in between.
+    if not await try_hold_for_signing(conn, case_id):
+        raise conflict(
+            "final_check_needed",
+            "A check of your wording is still running. Check my report again when it has finished.",
+        )
+    await _wording_help_said(conn, case_id, pack, crypto, version_id)
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and
@@ -189,7 +204,7 @@ async def sign_report(
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
     await _findings_decided(conn, case_id)
-    if await citation_problems(conn, case_id, reads) or await standing_problems(conn, case_id, crypto, reads):
+    if await citation_problems(conn, case_id, reads, crypto) or await standing_problems(conn, case_id, crypto, reads):
         raise conflict("citation_problems", "A cited fact has changed since the final check.")
     cur = await conn.execute(
         "select acknowledged_declaration_version from app.report_settings where case_id = %s", (case_id,)
@@ -259,6 +274,7 @@ async def sign_report(
     name = await _signed_name(conn, case_id, kind, pack.language)
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
     await _findings_decided(conn, case_id)
+    await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
     cur = await conn.execute(
         "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
         " sha256 = %s where id = %s returning locked_at, sha256",

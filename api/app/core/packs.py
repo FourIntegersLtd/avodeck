@@ -75,6 +75,7 @@ REGISTRIES = frozenset(
 )
 _SCREEN_ONLY_VOCABULARY = frozenset(
     {
+        "period_joining_words",  # read by code in a question's own wording, never sent to a model
         "request_notes",
         "request_extension",
         "lanes",

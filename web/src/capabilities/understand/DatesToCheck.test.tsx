@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
+import { chipLeft, MARKED_CHIP } from "./boardGeometry";
 import { consultation, entry, event, FACT_1, FACT_2, FACT_3, finding, inCase, link, overview, timeline } from "./testing";
 
 const CHECK = "Please check this date on the page";
@@ -119,13 +120,34 @@ test("the dates shown follow the whole record, not the entries the filter leaves
   await waitFor(() => expect(container.querySelector(".av-story-window__span")?.parentElement?.textContent).toContain(CHECK));
 });
 
-test("a counted mark and a series bar carry a mark that can be seen", async () => {
+async function bar(first: string, last: string) {
   inCase("launch");
-  const events = [unsure({ series_key: "results:1", kind: "result" }), unsure({ fact_id: FACT_2, series_key: "results:1", kind: "result", event_date: "2024-05-16", available_at: "2024-05-16" })];
-  const series = [{ key: "results:1", label: "Hb", first: "2024-05-15", last: "2024-05-16", count: 2, fact_ids: [FACT_1, FACT_2] }];
+  const events = [
+    unsure({ series_key: "results:1", kind: "result", event_date: first, available_at: first }),
+    unsure({ fact_id: FACT_2, series_key: "results:1", kind: "result", event_date: last, available_at: last }),
+  ];
+  const series = [{ key: "results:1", label: "Hb", first, last, count: 2, fact_ids: [FACT_1, FACT_2] }];
   server.use(http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes: [{ ...lane(events)[0]!, series }] }))));
   const { container } = renderAt(`/cases/${CASE_A}/timeline?view=chart`);
   await screen.findByRole("region", { name: "Lane one words" });
-  const bar = container.querySelector<HTMLElement>(".av-series-bar")!;
-  expect(within(bar).getByText("Check the date")).not.toHaveClass("av-visually-hidden");
+  return container.querySelector<HTMLElement>(".av-series-bar")!;
+}
+
+test("a wide series bar carries the mark in words, outside the label that is cut off", async () => {
+  const wide = await bar("2024-02-19", "2024-05-15");
+  expect(within(wide).getByText("Check the date")).not.toHaveClass("av-visually-hidden");
+  expect(within(wide).getByText("Check the date").closest(".av-series-bar__label")).toBeNull();
+});
+
+test("a narrow series bar shows the small mark alone, and is named the same", async () => {
+  const narrow = await bar("2024-05-15", "2024-05-16");
+  expect(within(narrow).queryByText("Check the date")).toBeNull();
+  expect(narrow.querySelector(".av-story-card__check svg")).not.toBeNull();
+  expect(narrow).toHaveAccessibleName(new RegExp(CHECK));
+});
+
+test("a counted mark stays inside the right edge, however wide it is", () => {
+  expect(chipLeft(990, 1000, false)).toBe(936);
+  expect(chipLeft(990, 1000, true)).toBe(1000 - MARKED_CHIP);
+  expect(chipLeft(-5, 1000, true)).toBe(0);
 });

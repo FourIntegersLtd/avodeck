@@ -32,14 +32,13 @@ from app.features.report.assemble import (
     PARAGRAPH_PURPOSE,
     REVIEW_SCOPE,
     ai_tasks_used,
-    builder_version,
     methodology,
     pack_file,
     review_scope_active,
     section_keys,
     template_order,
 )
-from app.features.report.checks import built_sections, found_in
+from app.features.report.checks import built_sections, draft_marker, found_in
 from app.features.report.common import (
     Build,
     Crypto,
@@ -260,7 +259,7 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     return ReportOut(
         court_track_label=track_label,
         locked=served,
-        older_wording=draft and not served and rows[0][9] != builder_version(pack),
+        older_wording=draft and not served and rows[0][9] != draft_marker(pack),
         version=versions[0] if versions else None,
         versions=versions,
         sections=[

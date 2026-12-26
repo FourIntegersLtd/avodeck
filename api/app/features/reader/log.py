@@ -11,6 +11,7 @@ import uuid
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.reading import PageReads
 from app.features.reader import repo
 
 
@@ -20,3 +21,8 @@ class ReaderPageReadLog:
 
     async def read_page_ids(self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
         return await repo.citing_read_page_ids(conn, case_id, person_id)
+
+    async def own_read_page_ids(
+        self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
+    ) -> set[uuid.UUID]:
+        return await PageReads().own_read_page_ids(conn, case_id, person_id)

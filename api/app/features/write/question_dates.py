@@ -25,9 +25,6 @@ Days = tuple[date, date]
 """The first and the last day, both included."""
 
 _Table = dict[str, tuple[str, ...]]
-_JOINING: _Table = {"en": ("to", "and", "until", "till", "through")}
-"""The words that join two dates into a period, by language. A dash joins them in any language."""
-
 _OPENS = {"en": (("since",), ("onwards", "onward", "to date", "to now", "to the present", "until now"))}
 """What makes a date the start of a period still running: words before it, and words after it."""
 
@@ -213,7 +210,9 @@ def _shorter_before(
 
 
 def _join(pack: MergedPack) -> str:
-    words = "|".join(_JOINING.get(pack.language.split("-")[0], ()))
+    """What stands between two dates of one period: the pack's `period_joining_words`, or a dash in any language."""
+    said = pack.vocabulary.get("period_joining_words")
+    words = "|".join(re.escape(str(w)) for w in said) if isinstance(said, list) else ""
     dash = r"\s*[-\u2013\u2014]\s*"
     return rf"(?:{dash}|\s+(?:{words})\s+)" if words else rf"(?:{dash})"
 

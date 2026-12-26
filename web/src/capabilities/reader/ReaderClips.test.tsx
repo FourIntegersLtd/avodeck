@@ -4,8 +4,10 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Schemas } from "../../foundation/platform-client";
 import { fixturePack, launchPack } from "../../test/fixtures";
+import { apiError, http, HttpResponse, server } from "../../test/api";
 import { renderAt } from "../../test/render";
-import { unwrap } from "../../foundation/platform-client";
+import { api as client, unwrap } from "../../foundation/platform-client";
+import { claimResourceCache } from "../../foundation/lib/resourceCache";
 import { forgetPages } from "../../foundation/lib/pageImageCache";
 import { forgetView } from "./viewer";
 import { forgetClipImages } from "./clips";
@@ -148,6 +150,35 @@ describe.each([
     const ended = { response: new Response(null, { status: 401 }), error: { error: { code: "session_expired" } } };
     await unwrap(Promise.resolve(ended)).catch(() => undefined);
     await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(url));
+  });
+
+  test("a different person on this tab releases the clip pictures", async () => {
+    uniqueUrls();
+    mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
+    renderAt(PATH);
+    const url = await thumbUrl();
+    claimResourceCache("another-person"); // signed in elsewhere: this tab never saw a session end
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(url));
+  });
+
+  test("signing out releases the clip pictures", async () => {
+    uniqueUrls();
+    mockReader(pack, { clips: [clip(1, 118, "Blood test")] });
+    server.use(http.post("/v1/auth/sign-out", () => new HttpResponse(null, { status: 204 })));
+    renderAt(PATH);
+    const url = await thumbUrl();
+    await unwrap(client.POST("/v1/auth/sign-out"));
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith(url));
+  });
+
+  test("a list that could not be loaded is not said to be empty", async () => {
+    mockReader(pack, {});
+    server.use(http.get("/v1/cases/:caseId/clips", () => apiError(500, "server_error")));
+    const { user } = renderAt(PATH);
+    await openTab(user, "My clips");
+    const tray = await screen.findByRole("region", { name: "Clips" });
+    expect(await within(tray).findByRole("alert", {}, { timeout: 4000 })).toHaveTextContent("We couldn't load your clips. Reload this page to try again.");
+    expect(within(tray).queryByText(/No clips yet/)).toBeNull();
   });
 
   test("the tray asks for the list again when the window gets focus back", async () => {

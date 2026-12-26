@@ -33,10 +33,12 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.http import etag
 from app.features.pipeline.paths import word_purpose
+from app.features.reader import timeline_date
 from app.features.reader.log import ReaderPageReadLog
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question
 from tests.support.db import scope_for
+from tests.support.fact_values import log_as_read
 from tests.support.facts_seed import insert_fact
 from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.packs import BOTH, LAUNCH, Combo
@@ -101,11 +103,8 @@ async def act(
 
 
 def log(admin: psycopg.Connection, fact_id: str) -> list[tuple[Any, ...]]:
-    return admin.execute(
-        "select action, person_id, old_value, new_value, old_word_ids, new_word_ids, reason, old_page_id, new_page_id"
-        " from app.fact_verifications where fact_id = %s order by seq",
-        (fact_id,),
-    ).fetchall()
+    columns = "action, person_id, old_value, new_value, old_word_ids, new_word_ids, reason, old_page_id, new_page_id"
+    return log_as_read(admin, CRYPTO, fact_id, columns)
 
 
 async def test_a_suggestion_on_an_unread_page_cannot_be_checked(
@@ -314,10 +313,7 @@ async def test_a_change_updates_the_details_and_box_and_logs_old_and_new(
     assert body["bbox"] is not None and body["bbox"] != second["bbox"]
     for side in ("x0", "y0", "x1", "y1"):
         assert abs(body["bbox"][side] - first["bbox"][side]) < 0.01, side
-    row = admin.execute(
-        "select old_fields, new_fields, old_value, new_value from app.fact_verifications where fact_id = %s",
-        (second["id"],),
-    ).fetchone()
+    [row] = log_as_read(admin, CRYPTO, second["id"], "old_fields, new_fields, old_value, new_value")
     assert row == (second["fields"], new_fields, second["value"], first["value"])
 
 
@@ -693,7 +689,7 @@ async def test_a_suggestion_and_an_edited_fact_have_nothing_to_undo(world: dict[
 async def _citable(api_db: Database, world: dict[str, Any]) -> dict[str, Any]:
     """What a report may cite, without what every change moves (version, time)."""
     async with api_db.request(scope_for(world["expert"])) as conn:
-        found = await citable_facts(conn, world["case"], ReaderPageReadLog())
+        found = await citable_facts(conn, world["case"], ReaderPageReadLog(), CRYPTO)
     return {str(f.id): f.model_dump(exclude={"version", "updated_at"}) for f in found}
 
 
@@ -1210,3 +1206,47 @@ async def test_another_record_of_the_day_says_when_its_date_needs_checking(
     listed = await facts(client, world)
     related = next(f for f in listed if f["kind"] == "prescription")["related"]
     assert {r["kind"]: r["date_to_check"] for r in related} == {"examination": True, "safety_netting": False}
+
+
+async def test_checking_keeps_the_mark_on_a_date_that_was_refused(
+    admin: psycopg.Connection, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check resolver answers "no date, please check": that is what is stored, not nothing at all."""
+
+    async def refused(*_: Any) -> tuple[None, str]:
+        return None, "please_check"
+
+    monkeypatch.setattr(timeline_date, "resolve_for_verify", refused)
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["kind"] == "examination")
+    admin.execute("update app.facts set event_date = null, date_basis = null where id = %s", (fact["id"],))
+    fact = next(f for f in await facts(client, world) if f["id"] == fact["id"])
+    assert (await act(client, world, fact, action="correct")).status_code == 200
+    stored = admin.execute("select event_date, date_basis from app.facts where id = %s", (fact["id"],)).fetchone()
+    assert stored == (None, "please_check")
+
+
+@pytest.mark.parametrize(
+    "steps", [("correct",), ("correct", "undo"), ("not_right",), ("not_right", "undo")], ids="-".join
+)
+async def test_the_mark_on_an_undated_fact_survives_checking_and_its_undo(
+    steps: tuple[str, ...], admin: psycopg.Connection, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check resolver reads no line positions, so it may find no doubt where ingest did: the mark stays."""
+
+    async def nothing(*_: Any) -> tuple[None, None]:
+        return None, None
+
+    monkeypatch.setattr(timeline_date, "resolve_for_verify", nothing)
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["kind"] == "examination")
+    admin.execute("update app.facts set event_date = null, date_basis = 'please_check' where id = %s", (fact["id"],))
+    for step in steps:
+        fact = next(f for f in await facts(client, world) if f["id"] == fact["id"])
+        call = {"what": "undo"} if step == "undo" else {"action": step}  # checking is one route with an action
+        response = await act(client, world, fact, **call)
+        assert response.status_code == 200, response.text
+        stored = admin.execute("select event_date, date_basis from app.facts where id = %s", (fact["id"],)).fetchone()
+        assert stored == (None, "please_check"), step

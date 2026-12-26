@@ -245,3 +245,119 @@ async def test_a_checked_fact_never_gains_an_unsure_date(case: Case, env: dict[s
     lines = ["12/05/2021 Consultation", "Review: 14/06/2021", "TSH 4"]
     got = await case.run(lines, "TSH 4", None, None, fields={"date": "12/05/2021"}, status="verified", **env)
     assert got == (None, None)
+
+
+@pytest.mark.parametrize(
+    "lines", [["DOB 14/03/1969 TSH 4"], ["DOB 14/03/1969", "TSH 4"]], ids=["same line", "line above"]
+)
+async def test_a_labelled_birth_date_is_never_a_facts_date_with_none_recorded(
+    case: Case, env: dict[str, Any], lines: list[str]
+) -> None:
+    cited = lines[-1]
+    assert await case.run(lines, cited, None, None, **env) == (None, None)
+
+
+async def test_a_checked_fact_gains_no_date_the_software_worked_out(case: Case, env: dict[str, Any]) -> None:
+    """A century chosen after the expert checked it would show as certain: they never saw it."""
+    lines = ["12/05/86 TSH 4"]
+    assert await case.run(lines, "12/05/86 TSH 4", None, None, status="verified", **env) == (None, None)
+
+
+BORN = [dt.date(1969, 3, 14)]
+
+
+@pytest.mark.parametrize(
+    ("lines", "born"),
+    [
+        (["DOB:", "02/05/2019 TSH 4"], []),
+        (["DOB:", "02/05/2019 TSH 4"], BORN),
+        (["Born 02/05/2019 TSH 4"], BORN),
+    ],
+    ids=["label alone", "label alone, birth recorded", "not the recorded birth date"],
+)
+async def test_a_date_a_birth_label_may_not_own_leaves_the_fact_marked_never_silently_undated(
+    case: Case, env: dict[str, Any], lines: list[str], born: list[dt.date]
+) -> None:
+    cited = lines[-1].removeprefix("Born ")
+    assert await case.run(lines, cited, None, None, born=born, **env) == (None, "please_check")
+
+
+@pytest.mark.parametrize("born", [[], BORN], ids=["none recorded", "recorded and the same"])
+async def test_a_date_right_after_a_birth_label_on_its_line_is_left_out_with_no_mark(
+    case: Case, env: dict[str, Any], born: list[dt.date]
+) -> None:
+    assert await case.run(["DOB: 14/03/1969", "TSH 4"], "TSH 4", None, None, born=born, **env) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "line", ["DOB (14/03/1969) TSH 4", "Date of birth: [14/03/1969] TSH 4", "DOB - (14/03/1969) TSH 4"]
+)
+async def test_brackets_between_a_birth_label_and_its_date_do_not_hide_it(
+    case: Case, env: dict[str, Any], line: str
+) -> None:
+    assert await case.run([line], line, None, None, **env) == (None, None)
+
+
+BIRTH_NOTE = ["10/05/2019 Baby born.", "12/05/2019 Discharged, Hb 98"]
+
+
+@pytest.mark.parametrize("born", [[], BORN], ids=["none recorded", "recorded"])
+async def test_born_at_the_end_of_a_sentence_is_not_a_birth_label(
+    case: Case, env: dict[str, Any], born: list[dt.date]
+) -> None:
+    got = await case.run(BIRTH_NOTE, BIRTH_NOTE[1], None, None, born=born, **env)
+    assert got == (dt.date(2019, 5, 12), "printed")
+
+
+async def test_two_dates_around_born_stay_two_dates(case: Case, env: dict[str, Any]) -> None:
+    line = " ".join(BIRTH_NOTE)
+    assert await case.run([line], line, None, None, **env) == (None, None)
+
+
+@pytest.mark.parametrize("cited", ["TSH 4", "02/07/2019 TSH 4"])
+async def test_a_doubtful_birth_reading_never_lets_another_date_through_unmarked(
+    case: Case, env: dict[str, Any], cited: str
+) -> None:
+    lines = ["Visit 01/06/2019 DOB:", "02/07/2019 TSH 4"]
+    assert await case.run(lines, cited, None, None, **env) == (None, "please_check")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [["DOB:", "- 02/05/2019 TSH 4"], ["DOB:", "| 02/05/2019 TSH 4"], ["DOB: ( ) 02/05/2019 TSH 4"],
+     ["DOB: || 02/05/2019 TSH 4"]],
+    ids=["dash opens the line", "bar opens the line", "empty brackets", "empty cell"],
+)  # fmt: skip
+async def test_punctuation_after_an_empty_birth_label_is_not_the_label(
+    case: Case, env: dict[str, Any], lines: list[str]
+) -> None:
+    assert await case.run(lines, "TSH 4", None, None, **env) == (None, "please_check")
+
+
+async def test_one_cell_border_between_a_birth_label_and_its_date_is_no_doubt(case: Case, env: dict[str, Any]) -> None:
+    assert await case.run(["DOB | 14/03/1969", "TSH 4"], "TSH 4", None, None, **env) == (None, None)
+
+
+@pytest.mark.parametrize("basis", ["printed", "line_above"])
+async def test_the_repair_marks_a_doubtful_date_whatever_words_are_kept_with_it(
+    case: Case, env: dict[str, Any], basis: str
+) -> None:
+    lines = ["Visit 01/06/2019 DOB:", "02/07/2019 TSH 4"]
+    got = await case.run(lines, "TSH 4", dt.date(2019, 6, 1), basis, **env)
+    assert got == (dt.date(2019, 6, 1), "please_check")
+
+
+async def test_the_pointer_still_corrects_a_stored_date_beside_a_doubtful_birth_reading(
+    case: Case, env: dict[str, Any]
+) -> None:
+    lines = ["DOB", "01/06/2019 TSH 4", "01/07/2019 Hb 98"]
+    got = await case.run(lines, "Hb 98", dt.date(2019, 6, 1), "printed", fields={"date": "01/07/2019"}, **env)
+    assert got == (dt.date(2019, 7, 1), "please_check")
+
+
+async def test_the_recorded_date_of_birth_under_its_label_costs_the_fact_nothing(
+    case: Case, env: dict[str, Any]
+) -> None:
+    lines = ["Date of birth", "14/03/1969", "01/06/2019 TSH 4"]
+    got = await case.run(lines, "01/06/2019 TSH 4", None, None, born=BORN, **env)
+    assert got == (dt.date(2019, 6, 1), "printed")

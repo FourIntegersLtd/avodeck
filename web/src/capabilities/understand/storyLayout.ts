@@ -1,5 +1,6 @@
 // S11 story board layout. Drawing only: which card goes where. What counts as a thing to look at, a status or a
 // link is the server's; here we group, rank and pack what it sent so nothing overlaps.
+import { CHIP, chipLeft, MARKED_CHIP } from "./boardGeometry";
 import type { Schemas } from "../../foundation/platform-client";
 import { axisIso, statusOf } from "./shared";
 import { DEFAULT_LOCALE } from "../../foundation/i18n/dates";
@@ -113,6 +114,29 @@ export function foldChips(folded: Placed[], span: number): FoldChip[] {
     chips.push(open);
   }
   return chips.map(({ x, count, groups }) => ({ x, count, groups }));
+}
+
+export type PlacedChip = FoldChip & { left: number };
+
+/** Where the counted chips stand. A chip that says to check a date is wider, and near the right edge it is moved in:
+ *  one that would then cover the chip before it is counted together with it, so no two ever overlap. */
+export function placeChips(chips: FoldChip[], track: number, saysToCheck: (chip: FoldChip) => boolean): PlacedChip[] {
+  const placed: (PlacedChip & { width: number })[] = [];
+  for (let chip of chips) {
+    for (;;) {
+      const wide = saysToCheck(chip);
+      const left = chipLeft(chip.x, track, wide);
+      const before = placed[placed.length - 1];
+      if (before && left < before.left + before.width) {
+        placed.pop();
+        chip = { x: before.x, count: before.count + chip.count, groups: [...before.groups, ...chip.groups] };
+        continue;
+      }
+      placed.push({ ...chip, left, width: wide ? MARKED_CHIP : CHIP });
+      break;
+    }
+  }
+  return placed;
 }
 
 /** How detailed the board is for a window: over three years, years; four months or less, days. */

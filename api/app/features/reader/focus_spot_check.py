@@ -18,7 +18,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from app.core.contracts.focus import SPOT_CHECK_OLD_SAMPLE_SIZE, SPOT_CHECK_SAMPLE_SIZE
-from app.features.reader import repo
+from app.core.contracts.record_entries import checked_date_entries
 
 SAMPLE_SIZE = SPOT_CHECK_SAMPLE_SIZE
 MAX_WORDS = 100  # as the table's check (0239)
@@ -167,7 +167,7 @@ async def entries(
                 "read": bool(read),
             }
         )
-    settled = await repo.checked_date_entries(conn, case_id, [e["id"] for e in out])
+    settled = await checked_date_entries(conn, case_id, [e["id"] for e in out])
     return [{**e, "date_basis": None} if e["id"] in settled else e for e in out]
 
 

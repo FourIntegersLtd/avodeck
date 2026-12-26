@@ -18,12 +18,13 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
 from app.core.ai.kit import AiKit, InvalidOutput
-from app.core.contracts import focus, opinions, profile, questions
+from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
 from app.core.contracts.clips import ClipUnavailable, clip_image
@@ -32,22 +33,26 @@ from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
 from app.core.contracts.step_meters import answered_count
+from app.core.contracts.wording_lock import hold_for_a_check
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
-from app.features.report import ai_tasks
+from app.features.report import ai_tasks, docx_out, method_help, pdf_out
 from app.features.report.assemble import (
     DECLARATIONS,
+    METHODOLOGY,
     OPINION,
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
     OpenedPages,
+    ai_tasks_used,
     builder_version,
     front_matter_sha,
     opened_page_ids,
+    own_words,
     pack_file,
     review_scope,
     review_scope_active,
@@ -59,6 +64,10 @@ from app.features.report.assemble import (
 from app.features.report.provenance import Completeness, PageState, completeness, page_states
 from app.features.report.scope_facts import current_spot_check, pile_in_sight, unsorted_entries
 from app.features.report.words import months, word
+
+# The code that lays the files out, so that after a release that changes it a draft is out of date: "Check my report"
+# builds it again, and it cannot be signed before that.
+LAYOUT = hashlib.sha256(b"".join(Path(str(m.__file__)).read_bytes() for m in (docx_out, pdf_out))).hexdigest()
 
 CORE = (
     "report_built",
@@ -324,8 +333,8 @@ async def gather(
         paragraphs=paragraphs,
         scope_text=[p.text for p in paragraphs if p.section == REVIEW_SCOPE],
         citations=citations,
-        citable={f.id: f for f in await citable_facts(conn, case_id, reads)},
-        problems=await citation_problems(conn, case_id, reads),
+        citable={f.id: f for f in await citable_facts(conn, case_id, reads, crypto)},
+        problems=await citation_problems(conn, case_id, reads, crypto),
         opinions=await opinions.latest_opinions(conn, case_id, crypto),
         questions=await questions.confirmed_questions(conn, case_id),
         sections={k: body for k, (body, _) in texts.items()},
@@ -452,7 +461,7 @@ async def standing_problems(
     for o in await opinions.latest_opinions(conn, case_id, crypto):
         if any(unusable(c.page_id) for c in o.citations):
             return True
-    citable = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    citable = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     for _, refs in (await section_texts(conn, case_id, crypto)).values():
         for c in refs:
             fact = citable.get(c.fact_id)
@@ -477,6 +486,31 @@ async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: 
     now = Result("findings_decided", "core").failing(await _to_decide(conn, case_id)).out()
     stored = [r for r in results if r["source"] == "core" and r["key"] == "findings_decided"]
     return [_said(r) for r in stored] != [_said(now)]
+
+
+async def wording_help_unsaid(
+    conn: AsyncConnection, case_id: uuid.UUID, language: str, crypto: CaseCrypto, version_id: uuid.UUID
+) -> bool:
+    """Whether the draft says less of the help with its wording than the panel lists (`method_help.says_less`). The
+    help can be used after the draft was built, with no word changed."""
+    listed = {t.task_id for t in await ai_tasks_used(conn, case_id)}
+    if not listed & method_help.WORDING_TASKS:  # nothing to open for
+        return False
+    cur = await conn.execute(
+        "select text from app.report_paragraphs where report_version_id = %s and section = %s",
+        (version_id, METHODOLOGY),
+    )
+    rows = await cur.fetchall()
+    if not rows:  # a pack with no such section says nothing either way
+        return False
+    printed = [(await crypto.decrypt(conn, case_id, bytes(r[0]), purpose=PARAGRAPH_PURPOSE)).decode() for r in rows]
+    return method_help.says_less(printed, listed, language)
+
+
+def draft_marker(pack: MergedPack) -> str:
+    """The whole marker a draft is stored with and signing compares: the builder's (wording, pack, `BUILD_FORMAT`)
+    and the code that lays the files out."""
+    return f"{builder_version(pack)}-{LAYOUT}"
 
 
 async def draft_out_of_date(
@@ -511,7 +545,7 @@ async def draft_out_of_date(
         return "writing"
     if details and printed_sha is not None and printed_sha != await front_matter_sha(conn, case_id, pack, crypto):
         return "details"
-    if built_with != builder_version(pack):
+    if built_with != draft_marker(pack):
         return "builder"
     return None
 
@@ -1009,24 +1043,10 @@ async def run_checks(i: Inputs) -> list[Result]:
 
 
 def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
-    """The expert's own paragraphs: opinions (without each question's heading line) and written sections."""
-    own = set(writable_keys(i.pack))
-    seen: set[uuid.UUID] = set()
-    figure_lines = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
-    # the line naming the view is written by the build in the pack's words, not by the expert
-    views = {word(i.pack.language, "opinion_view", view=str(v["label"])) for v in i.pack.opinion_views()}
-    out = []
-    for p in i.paragraphs:
-        if p.section == OPINION and p.text in views:
-            continue
-        if p.para_no in figure_lines:
-            continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
-        if p.section == OPINION and p.question_id is not None and p.question_id not in seen:
-            seen.add(p.question_id)  # "Question n: ..." is the instructing party's wording
-            continue
-        if p.section == OPINION or p.section in own:
-            out.append(p)
-    return out
+    """The expert's own paragraphs, as `assemble.own_words` has them."""
+    figures = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
+    rows = [(p.section, p.text, p.question_id, p.para_no in figures) for p in i.paragraphs]
+    return [i.paragraphs[n] for n in own_words(i.pack, rows)]
 
 
 def _span(words: str, text: str) -> tuple[int, int] | None:
@@ -1035,6 +1055,13 @@ def _span(words: str, text: str) -> tuple[int, int] | None:
         return None
     found = re.search(r"\s+".join(map(re.escape, parts)), text, re.IGNORECASE)
     return (found.start(), found.end()) if found else None
+
+
+async def still_a_draft(conn: AsyncConnection, version_id: uuid.UUID) -> bool:
+    """Read afresh: signing may have sealed the version since this check set off."""
+    cur = await conn.execute("select status from app.report_versions where id = %s", (version_id,))
+    row = await cur.fetchone()
+    return row is not None and row[0] == "draft"
 
 
 async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, Any]], str]:
@@ -1050,6 +1077,9 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
     task = ai_tasks.t17(i.pack, len(paragraphs))
     who = await identity_for(i.conn, i.crypto, i.case_id)
     try:
+        await hold_for_a_check(i.conn, i.case_id)  # signing waits for this answer (core/contracts/wording_lock)
+        if not await still_a_draft(i.conn, i.version_id):  # sealed while we gathered: nothing more is sent
+            return [], "not_run"
         answer = await kit.run(
             i.conn,
             task,
@@ -1085,3 +1115,69 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
             }
         )
     return out, "done"
+
+
+async def read_by_a_check(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    texts: Sequence[str],
+) -> bool:
+    """Whether one final check's wording check read every one of these paragraphs: its run was `done` and the
+    paragraphs were the expert's own on the draft it ran on. A run of a draft with none read nothing."""
+    if not texts:
+        return False
+    cur = await conn.execute(
+        "select b.report_version_id, b.clips from app.report_builds b"
+        " join app.report_versions v on v.id = b.report_version_id where b.case_id = %s and exists (select 1"
+        " from app.final_check_runs r where r.report_version_id = b.report_version_id and r.warnings_status = 'done')"
+        " order by v.version_no desc",
+        (case_id,),
+    )
+    own_sections = [OPINION, *writable_keys(pack)]  # nothing else holds the expert's words, so nothing else is opened
+    for version_id, clips in await cur.fetchall():
+        figures = {int(f["para_no"]) for f in (clips or {}).get("figures", []) if f.get("para_no") is not None}
+        cur = await conn.execute(
+            "select para_no, section, question_id, text from app.report_paragraphs where report_version_id = %s"
+            " and section = any(%s) order by para_no",
+            (version_id, own_sections),
+        )
+        rows = [
+            (str(section), (await crypto.decrypt(conn, case_id, bytes(sealed), purpose=PARAGRAPH_PURPOSE)).decode(),
+             question, int(para_no) in figures)
+            for para_no, section, question, sealed in await cur.fetchall()
+        ]  # fmt: skip
+        if set(texts) <= {rows[n][1] for n in own_words(pack, rows)}:
+            return True
+    return False
+
+
+async def wording_misstated(i: Inputs, status: str) -> bool | None:
+    """A draft says what the software did with its wording before the check has run. When the check of `status`, or
+    one before it, left that untrue or saying less than the panel, what the draft should be built with: whether the
+    software read the expert's words. None when the draft is right."""
+    printed = [p.text for p in i.paragraphs if p.section == METHODOLOGY]
+    if not printed:  # a pack with no such section says nothing either way
+        return None
+    texts = [p.text for p in _expert_paragraphs(i)]
+    ran = bool(texts) and (status == "done" or await read_by_a_check(i.conn, i.case_id, i.pack, i.crypto, texts))
+    if (word(i.pack.language, method_help.CHECKED) in printed) is not ran:
+        return ran
+    listed = {t.task_id for t in await ai_calls.ai_call_summary(i.conn, i.case_id)}
+    return ran if method_help.says_less(printed, listed, i.pack.language) else None
+
+
+def moved_warnings(warnings: Sequence[dict[str, Any]], read: Inputs, rebuilt: Inputs) -> list[dict[str, Any]]:
+    """The wording warnings on the draft that was `read`, at their places on the draft `rebuilt` from the same words."""
+    was, now = _expert_paragraphs(read), _expert_paragraphs(rebuilt)
+    at = {str(p.id): n for n, p in enumerate(was)}
+    out = []
+    for warning in warnings:
+        n = at[warning["paragraph_id"]]
+        if n < len(now) and now[n].text == was[n].text:
+            p = now[n]
+            question = str(p.question_id) if p.question_id else None
+            place = {"paragraph_id": str(p.id), "para_no": p.para_no, "section": p.section, "question_id": question}
+            out.append({**warning, **place})
+    return out

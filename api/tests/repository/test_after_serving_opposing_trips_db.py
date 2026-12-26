@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import psycopg
@@ -235,3 +236,25 @@ async def test_new_pages_already_read_cost_no_trip_each_and_an_assistants_own_re
     assert [p.read for p in assistant.pages] == [True] + [False] * 7
     assert [m.fact_id for m in assistant.pages[0].may_matter] == [fact]
     assert viewer.read_count == 0 and all(p.may_matter == [] for p in viewer.pages)
+
+
+async def test_new_pages_cost_no_trip_each_for_a_person_who_is_not_the_named_expert(
+    counted: Counted, api_db: Database, seed: Seed, admin: psycopg.Connection, aconn: AsyncConnection, served: World
+) -> None:
+    """Their reads never count for citing, so the list of citing reads leaves them all out."""
+    make, turns = counted
+    db = make()
+    await db.open()
+    added = seed.document(served.case)
+    pages = [seed.page(served.case, added, n) for n in range(4, 20)]
+    await record_read(api_db, served, served.assistant, *pages[:3])
+
+    async def listed(person: uuid.UUID) -> NewSinceServed:
+        async with db.request(scope_for(person)) as conn:
+            return await new_since_served(served.case, None, conn, LOG)  # type: ignore[arg-type]
+
+    await listed(served.assistant)
+    # BEGIN, when it was served, the pages, who is asking, their read log, what may matter, COMMIT.
+    for person, read in ((served.assistant, 3), (served.viewer, 0)):
+        assert await measure(turns, partial(listed, person)) == 7
+        assert (await listed(person)).read_count == read

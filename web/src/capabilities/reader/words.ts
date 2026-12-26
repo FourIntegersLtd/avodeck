@@ -468,6 +468,7 @@ export const WORDS = {
   "clips.cancel": "Cancel",
   "clips.saved": "Clip saved. Draw another, or press Clip to stop.",
   "clips.tray_title": "Clips",
+  "clips.tray_failed": "We couldn't load your clips. Reload this page to try again.",
   "clips.tray_empty": "No clips yet. Choose More, then Clip, to keep part of a page.",
   "clips.actions": "Rename or remove {{name}}",
   "clips.thumb_alt": "Clip from page {{page}}",

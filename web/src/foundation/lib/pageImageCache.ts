@@ -77,9 +77,11 @@ onMutation(({ path }) => path === "/v1/auth/sign-out" && forgetPages());
 export function forgetPage(caseId: string, pageNo: number) {
   const key = `${caseId}/${pageNo}`;
   const page = kept.get(key);
-  if (!page) return;
   kept.delete(key);
-  release(page);
+  if (page) release(page);
+  const strip = small.get(key); // the strip's picture of the same page is as old
+  small.delete(key);
+  strip?.then((made) => URL.revokeObjectURL(made)).catch(() => undefined);
 }
 
 /** How many small pictures the page strip keeps (a few KB each). */

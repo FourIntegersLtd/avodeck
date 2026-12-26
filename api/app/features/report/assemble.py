@@ -19,7 +19,7 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -148,6 +148,9 @@ class Methodology:
     pages_suggested_copies: int = 0  # not set aside until confirmed: they are in `pages_total`
     pages_scanned: int = 0  # pages whose words came from reading an image, not from the file's text
     incomplete: Completeness = field(default_factory=Completeness)
+    # For a draft: whether its final check is to have the software read the expert's words. None for the panel, which
+    # says what has been used on the case.
+    wording_check_due: bool | None = None
 
 
 def pack_file(pack: MergedPack, name: str) -> dict[str, Any]:
@@ -170,6 +173,26 @@ def section_keys(pack: MergedPack) -> list[str]:
 def writable_keys(pack: MergedPack) -> list[str]:
     """The sections the expert writes in their own words on screen 16."""
     return [k for k in section_keys(pack) if k not in GENERATED]
+
+
+def own_words(pack: MergedPack, rows: Sequence[tuple[str, str, uuid.UUID | None, bool]]) -> list[int]:
+    """Which of a report's paragraphs, as (section, text, question, is a figure), hold the expert's own words: the
+    opinions and written sections, without each question's heading line, the line naming the view, a picture's
+    caption, or a line with no word in it (a picture that could not be opened prints `[?]`). One rule for the build,
+    which says the words will be read, and for the check that reads them."""
+    own = set(writable_keys(pack))
+    views = {word(pack.language, "opinion_view", view=str(v["label"])) for v in pack.opinion_views()}
+    headed: set[uuid.UUID] = set()
+    found = []
+    for n, (section, text, question, figure) in enumerate(rows):
+        if figure or (section == OPINION and text in views):
+            continue
+        if section == OPINION and question is not None and question not in headed:
+            headed.add(question)  # "Question n: ..." is the instructing party's wording
+            continue
+        if (section == OPINION or section in own) and any(c.isalnum() for c in text):
+            found.append(n)
+    return found
 
 
 def template_order(keys: Sequence[str], template: profile.ReportTemplate | None) -> list[str]:
@@ -445,10 +468,15 @@ async def assemble(
     template: profile.ReportTemplate | None,
     style: str,
     storage: CaseFileStorage | None = None,
+    *,
+    checks_wording: Callable[[Sequence[str]], Awaitable[bool]] | None = None,
 ) -> Assembly:
+    """`checks_wording`: asked, with the expert's own paragraphs as this draft prints them, whether the software's
+    wording check has read them or is to, so the methodology says so from the start and the check itself changes
+    nothing that is printed."""
     language = pack.language
     page_nos = usable_pages(await page_states(conn, case_id))  # a citation to any other page is `[?]` (PV-14)
-    citable = await citable_facts(conn, case_id, reads)
+    citable = await citable_facts(conn, case_id, reads, crypto)
     writing = await _writing(conn, case_id, crypto)
     texts = writing.texts
     found = writing.opinions if OPINION in section_keys(pack) else []
@@ -471,7 +499,7 @@ async def assemble(
             blocks.append(Block(key, _declarations(pack, front), locked=True))
             continue
         elif key == METHODOLOGY:
-            paragraphs = _methodology(await methodology(conn, case_id, reads), language)
+            paragraphs = []  # written once every other block is: it speaks of the words they print
         elif key == CHRONOLOGY:
             paragraphs = _chronology(citable, page_nos, pack, language, style)
         elif key == DOCUMENTS_LIST:
@@ -481,6 +509,13 @@ async def assemble(
         else:
             paragraphs = []
         blocks.append(Block(key, paragraphs))
+    printed = [(b.key, p.text, p.question_id, p.figure is not None) for b in blocks for p in b.paragraphs]
+    own = [printed[n][1] for n in own_words(pack, printed)]
+    due = bool(own) and checks_wording is not None and await checks_wording(own)
+    for block in blocks:
+        if block.key == METHODOLOGY:
+            found_help = replace(await methodology(conn, case_id, reads), wording_check_due=due)
+            block.paragraphs = _methodology(found_help, language)
     scope = await review_scope(conn, case_id, reads, pack)
     if scope is not None:
         blocks.append(Block(REVIEW_SCOPE, scope))
@@ -830,7 +865,7 @@ def _methodology(found: Methodology, language: str) -> list[Para]:
     if gaps.shortfall:
         out.append(Para(word(language, "incomplete_shortfall", n=gaps.shortfall)))
     out += [Para(text) for text in method_help.sentences(found, language)]
-    if not found.tasks:
+    if not found.tasks and not found.wording_check_due:
         out.append(Para(word(language, "no_tasks")))
     return out
 

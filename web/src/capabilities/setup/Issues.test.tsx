@@ -289,6 +289,65 @@ describe("confirming an issue with no ticked word", () => {
   });
 });
 
+describe("dates typed while an issue has no ticked word", () => {
+  /** A server that keeps the days typed, shows an issue with no word, and refuses to confirm it unasked. */
+  function typedAndBare(): unknown[] {
+    const issues = [focusIssue(), NO_WORDS];
+    shown("launch", { issues });
+    const sent: unknown[] = [];
+    server.use(
+      http.put("/v1/cases/:caseId/focus/period", async ({ request }) => {
+        const period = (await request.json()) as { start: string; end: string };
+        sent.push(period);
+        nowFocus({ issues, period });
+        return json(period);
+      }),
+      http.post("/v1/cases/:caseId/focus/confirm", async ({ request }) => {
+        const body = (await request.json()) as { without_words?: boolean };
+        if (!body.without_words) return apiError(409, "no_words", { issues: [2] });
+        sent.push("confirm without words");
+        return json({ version: 1, issues: 2, words: 2, changed: true, scoring_queued: true });
+      }),
+    );
+    return sent;
+  }
+
+  async function typeAndConfirm() {
+    const view = renderAt(PATH);
+    fireEvent.change(await screen.findByLabelText("First day"), { target: { value: "2021-03-01" } });
+    fireEvent.change(screen.getByLabelText("Last day"), { target: { value: "2021-06-30" } });
+    await view.user.click(screen.getByRole("button", { name: "Confirm issues" }));
+    return view;
+  }
+
+  test("going back saves no date: the warning comes before anything is sent", async () => {
+    const sent = typedAndBare();
+    const { user } = await typeAndConfirm();
+    const warning = await screen.findByRole("dialog", { name: "Confirm with no words ticked?" });
+    expect(sent).toEqual([]);
+    await user.click(within(warning).getByRole("button", { name: "Go back and choose words" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([]);
+    expect(screen.getByLabelText("First day")).toHaveValue("2021-03-01"); // what was typed is still there
+  });
+
+  test("going on saves the dates, then confirms without asking twice", async () => {
+    const sent = typedAndBare();
+    const { user } = await typeAndConfirm();
+    await user.click(await screen.findByRole("button", { name: "Confirm without words" }));
+    await waitFor(() => expect(sent).toEqual([{ start: "2021-03-01", end: "2021-06-30" }, "confirm without words"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+test("a refusal this page does not know, from a newer release, asks for the page to be reloaded", async () => {
+  shown("launch", { issues: [focusIssue()] });
+  server.use(http.post("/v1/cases/:caseId/focus/confirm", () => apiError(409, "a_rule_added_later")));
+  const { user } = renderAt(PATH);
+  await user.click(await screen.findByRole("button", { name: "Confirm issues" }));
+  expect(await screen.findByText("Your work is saved. Reload the page to carry on.")).toBeInTheDocument();
+});
+
 test("the screen says that one press also confirms the issues still waiting", async () => {
   const both = (second: "suggested" | "confirmed") => [focusIssue(), { ...focusIssue({ status: second }), id: NO_WORDS.id, number: 2 }];
   shown("launch", { issues: both("suggested") });

@@ -112,7 +112,8 @@ class Database:
         wait at once (0 = any number); past either, the caller gets `PoolBusy` (503 `busy`). A positive
         `statement_timeout_ms` cancels any statement that runs longer, also as `PoolBusy`. The API sets all
         three; the worker keeps the defaults because bundle steps are long."""
-        # prepare_threshold=None: Supavisor transaction mode cannot keep prepared statements.
+        # prepare_threshold=None: the cell uses the session pooler (ADR 0021), but a transaction pooler cannot keep
+        # prepared statements, so none are made.
         self.max_size = max_size
         self.statement_timeout_ms = statement_timeout_ms
         self._holds: dict[AsyncConnection, _Hold] = {}  # request connections that may still be given back early

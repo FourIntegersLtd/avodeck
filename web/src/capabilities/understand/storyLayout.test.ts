@@ -1,7 +1,8 @@
 // S11 story board layout: entries are grouped by lane and day, ranked by what matters most, packed into a few
 // rows without overlapping, and whatever does not fit is folded into counted marks. Pure functions, no browser.
 import { describe, expect, test } from "vitest";
-import { axisMarks, AXIS_CHAR_PX, foldChips, groupByDay, layoutLane, levelFor, nextEntryAfter, type StoryGroup } from "./storyLayout";
+import { MARKED_CHIP } from "./boardGeometry";
+import { axisMarks, AXIS_CHAR_PX, foldChips, groupByDay, layoutLane, levelFor, nextEntryAfter, placeChips, type StoryGroup } from "./storyLayout";
 import { event, Q_1 } from "./testing";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -92,6 +93,22 @@ describe("foldChips", () => {
     );
     expect(chips.map((c) => c.count)).toEqual([5, 1]);
     expect(chips[0]!.groups).toHaveLength(2);
+  });
+});
+
+describe("placeChips", () => {
+  const TO_CHECK = {} as StoryGroup; // stands for a group holding a date to check
+  const chip = (x: number, n = 1, groups: StoryGroup[] = []) => ({ x, count: n, groups });
+  const marked = (c: { groups: StoryGroup[] }) => c.groups.includes(TO_CHECK);
+
+  test("a wider, marked chip never covers its neighbour: the two are counted together", () => {
+    const got = placeChips([chip(800, 3), chip(990, 2, [TO_CHECK])], 1000, marked);
+    expect(got.map((c) => [c.left, c.count])).toEqual([[1000 - MARKED_CHIP, 5]]);
+  });
+
+  test("chips with room for both keep their places", () => {
+    const got = placeChips([chip(100), chip(400), chip(990, 1, [TO_CHECK])], 1000, marked);
+    expect(got.map((c) => c.left)).toEqual([100, 400, 1000 - MARKED_CHIP]);
   });
 });
 

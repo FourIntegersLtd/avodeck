@@ -282,13 +282,14 @@ async def page_facts(
     case_id: uuid.UUID,
     page_no: int,
     access: Annotated[CaseAccess, Depends(require_page_read())],
+    request: Request,
     conn: DbConn,
     scope: CurrentScope,
 ) -> FactList:
     r = await _page(conn, case_id, page_no, scope)
     if r["is_confirmed_copy"]:  # a confirmed copy's facts show on the original; a suggested copy shows its own
         return FactList(facts=[])
-    rows = await repo.page_facts(conn, case_id, r["id"])
+    rows = await repo.page_facts(conn, case_id, r["id"], getattr(request.app.state, "crypto", None))
     return FactList(
         facts=[FactOut(**f) for f in rows],
         total=len(rows),
@@ -415,9 +416,11 @@ def _crypto(request: Request) -> CaseCrypto:
     return crypto
 
 
-async def _checkable(conn: DbConn, case_id: uuid.UUID, fact_id: uuid.UUID, version: int, scope: CurrentScope) -> dict:  # type: ignore[type-arg]
+async def _checkable(
+    request: Request, conn: DbConn, case_id: uuid.UUID, fact_id: uuid.UUID, version: int, scope: CurrentScope
+) -> dict:  # type: ignore[type-arg]
     """The fact, once the expert has read its page (rule 3) and holds its current version."""
-    found = await repo.fact(conn, case_id, fact_id)
+    found = await repo.fact(conn, case_id, fact_id, _crypto(request))
     if found is None:
         raise _fact_not_found()
     if not await repo.has_read(conn, case_id, found["page_no"], scope.person_id):
@@ -484,12 +487,15 @@ async def _resolved_date(
     fields: dict,  # type: ignore[type-arg]
     word_ids: list[str],
 ) -> tuple[date | None, str | None]:
-    """The date an undated fact gets as it is checked, and how it was read; both None when there is none."""
+    """The date an undated fact gets as it is checked, and how it was read; both None when there is none. A date
+    that was refused comes back as no date, `please_check`, so the mark stays."""
     library: PackLibrary = request.app.state.packs
     resolved, basis = await timeline_date.resolve_for_verify(
         conn, _crypto(request), library, case_id, before["page_id"], before["kind"], fields, word_ids
     )
-    return (None, None) if resolved is None else (resolved, basis)
+    if resolved is None:
+        return None, basis if basis == "please_check" else None
+    return resolved, basis
 
 
 async def _results_kinds(request: Request, conn: DbConn, case_id: uuid.UUID) -> set[str]:
@@ -536,7 +542,7 @@ async def check_set(
     await repo.hold_facts(conn, [item.id for item in body.facts])
     found = []
     for item in body.facts:
-        before = await repo.fact(conn, case_id, item.id)
+        before = await repo.fact(conn, case_id, item.id, _crypto(request))
         if before is None or before["page_no"] != page_no:
             raise _fact_not_found()
         if before["version"] != item.version:
@@ -563,8 +569,9 @@ async def check_set(
             conn,
             before["id"],
             before["version"],
+            case_id=case_id,
+            crypto=_crypto(request),
             status="verified",
-            value=before["value"],
             word_ids=before["word_ids"],
             page_id=before["page_id"],
             bbox=before["bbox"],
@@ -603,7 +610,8 @@ async def verify_fact(
     scope: CurrentScope,
 ) -> FactOut:
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
-    before = await _checkable(conn, case_id, fact_id, version, scope)
+    await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
+    before = await _checkable(request, conn, case_id, fact_id, version, scope)
     status = _CHECKS.get((before["status"], body.action))
     rechecking = before["needs_recheck"] and before["status"] in _CHECKED
     if status is None and rechecking and body.action in ("correct", "edit"):
@@ -675,8 +683,10 @@ async def verify_fact(
         conn,
         fact_id,
         version,
+        case_id=case_id,
+        crypto=_crypto(request),
         status=status,
-        value=value,
+        new_value=None if value == before["value"] else value,
         word_ids=word_ids,
         page_id=before["page_id"],
         bbox=bbox,
@@ -726,7 +736,8 @@ async def move_fact(
 ) -> FactOut:
     """Move a fact to the clearer copy of its page, citing that page's words. History is kept."""
     await repo.hold_page_of(conn, case_id, fact_id)
-    before = await _checkable(conn, case_id, fact_id, version, scope)
+    await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
+    before = await _checkable(request, conn, case_id, fact_id, version, scope)
     if await served.cited_in_served(conn, case_id, fact_id):
         raise _served()
     target = await repo.page_id_by_no(conn, case_id, body.to_page_no)
@@ -743,8 +754,9 @@ async def move_fact(
         conn,
         fact_id,
         version,
+        case_id=case_id,
+        crypto=_crypto(request),
         status=before["status"],
-        value=before["value"],
         word_ids=body.word_ids,
         page_id=target,
         bbox=await repo.word_box(conn, target, body.word_ids),
@@ -771,7 +783,8 @@ async def undo_check(
     """Take the last decision back. A check (decision 0042): verified to suggested, while nothing written rests on
     the fact. "Not right": rejected to the status the check log says the fact had before."""
     await repo.hold_page_of(conn, case_id, fact_id)  # before anything is read of the fact or its words
-    before = await _checkable(conn, case_id, fact_id, version, scope)
+    await repo.hold_facts(conn, [fact_id])  # nor may the sealing of its value run between
+    before = await _checkable(request, conn, case_id, fact_id, version, scope)
     rejection = before["status"] == "rejected"
     status, recheck, bbox = "suggested", False, before["bbox"]
     if rejection:
@@ -794,8 +807,9 @@ async def undo_check(
         conn,
         fact_id,
         version,
+        case_id=case_id,
+        crypto=_crypto(request),
         status=status,
-        value=before["value"],
         word_ids=before["word_ids"],
         page_id=before["page_id"],
         bbox=bbox,
@@ -815,10 +829,10 @@ async def undo_check(
 
 @router.post("/facts/{fact_id}/flag-point", response_model=FlagOut)
 async def flag_point(
-    case_id: uuid.UUID, fact_id: uuid.UUID, access: Verify, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, fact_id: uuid.UUID, access: Verify, request: Request, conn: DbConn, scope: CurrentScope
 ) -> FlagOut:
     """Send a checked fact to Points against (slice E reads it through core/contracts/fact_flags)."""
-    found = await repo.fact(conn, case_id, fact_id)
+    found = await repo.fact(conn, case_id, fact_id, _crypto(request))
     if found is None:
         raise _fact_not_found()
     if found["status"] not in _CHECKED:
@@ -830,9 +844,9 @@ async def flag_point(
 
 @router.delete("/facts/{fact_id}/flag-point", response_model=FlagOut)
 async def unflag_point(
-    case_id: uuid.UUID, fact_id: uuid.UUID, access: Verify, conn: DbConn, scope: CurrentScope
+    case_id: uuid.UUID, fact_id: uuid.UUID, access: Verify, request: Request, conn: DbConn, scope: CurrentScope
 ) -> FlagOut:
-    if await repo.fact(conn, case_id, fact_id) is None:
+    if await repo.fact(conn, case_id, fact_id, _crypto(request)) is None:
         raise _fact_not_found()
     if await repo.set_flag(conn, case_id, fact_id, POINTS, scope.person_id, on=False):
         await audit.record(conn, action="fact.flag_removed", target=f"fact:{fact_id}", case_id=case_id)

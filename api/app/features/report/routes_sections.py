@@ -91,7 +91,7 @@ async def save_section(
         raise invalid("key")
     if sorted(set(markers(saving.body))) != list(range(1, len(saving.citations) + 1)):
         raise invalid("citations")
-    citable = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    citable = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     for position, citation in enumerate(saving.citations, start=1):
         fact = citable.get(citation.fact_id)
         if fact is None or fact.page_id != citation.page_id or not quote_within(citation.quote_verbatim, fact.value):

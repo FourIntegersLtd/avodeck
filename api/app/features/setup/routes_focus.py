@@ -250,7 +250,8 @@ class IssueUpdate(BaseModel):
 class NewTerm(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    term: Word
+    # said in the schema, checked by the route: its answer names the limit in plain words
+    term: Word = Field(json_schema_extra={"maxLength": focus.MAX_WORD_LENGTH})
 
 
 class TermUpdate(BaseModel):

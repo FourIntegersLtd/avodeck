@@ -58,6 +58,7 @@ from tests.support.isolation_files import (  # noqa: F401  (fixtures)
     seed_trial_pack_latest,
 )
 from tests.support.isolation_http import Sender, iso_app, iso_seed, iso_send, iso_world, leaked  # noqa: F401  (fixtures)
+from tests.support.isolation_seal import CRYPTO
 from tests.support.isolation_world import IsolationWorld, Tenant, build_isolation_world
 
 pytestmark = pytest.mark.anyio
@@ -136,6 +137,9 @@ def said(response: httpx.Response) -> str:
 
 
 async def fetch(send: Sender, person: uuid.UUID, tenant: Tenant, obj: Obj, **kw: Any) -> httpx.Response:
+    # A cold key cache every time, as a process that has just started: otherwise a role the database hides the case
+    # key from is served or not by whether another test happened to unwrap it in the last half minute.
+    CRYPTO.forget_all()
     return await send(person, "GET", obj.url(tenant), params=obj.params or None, **kw)
 
 

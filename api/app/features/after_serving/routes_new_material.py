@@ -79,19 +79,15 @@ class NewSinceServed(BaseModel):
 async def _read_by_viewer(
     conn: Any, case_id: uuid.UUID, numbers: Mapping[uuid.UUID, int | None], reads: Any
 ) -> set[uuid.UUID]:
-    """Which of these pages (page id -> its number) this viewer has read. The log's list of citing reads answers for
-    the named expert at once; it leaves out everyone else's reads, so the pages not on it are asked one by one."""
+    """Which of these pages (page id -> its number) this viewer has read themselves, in one look at the read log
+    whoever is asking. A page with no number is never read."""
     if not numbers or reads is None:
         return set()
     me = await person_id(conn)
     if me is None:
         return set()
-    citing = await reads.read_page_ids(conn, case_id, me)
-    return {
-        page_id
-        for page_id, page_no in numbers.items()
-        if page_no is not None and (page_id in citing or await reads.has_read(conn, case_id, page_no, me))
-    }
+    mine = await reads.own_read_page_ids(conn, case_id, me)
+    return {page_id for page_id, page_no in numbers.items() if page_no is not None and page_id in mine}
 
 
 @router.get("/cases/{case_id}/new-since-served", response_model=NewSinceServed, response_model_exclude_unset=True)
