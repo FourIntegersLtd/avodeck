@@ -450,7 +450,31 @@ def check_result(
     last = max((order[w] for w in on_value if w in order), default=at)
     ranges = _run_of(row, words, given["range"])  # one of them is this result's: the next after the figure
     its_range = next((run for run in ranges if order[run[0]] > last), ranges[-1] if ranges else [])
-    two_ends = {w for n in range(len(row)) for w in _two_ends(row[n : n + 3], words)}
+
+    def in_words_between(line: list[str], n: int) -> bool:
+        """Whether the word at `n` joins two figures in small letters, as in "80 to 100"."""
+        if not 0 < n < len(line) - 1 or not words[line[n]].isalpha() or not words[line[n]].islower():
+            return False
+        beside = (line[n - 1], line[n + 1])
+        return all(words[w][:1].isdigit() and layout.touching(line[n], w) for w in beside)
+
+    def range_at(n: int) -> list[str]:
+        """The words of a range with two ends that starts at `n`. A dash on its own may be an empty cell: then the
+        ends do not rise ("170 - 128"), stand in two columns, or the second one opens a range that does
+        ("128 - 130 - 170", "128 - 130 to 170")."""
+        said = _two_ends(row[n : n + 3], words)
+        if len(said) < 3:
+            return said
+        after = _two_ends(row[n + 2 : n + 5], words)
+        if not joined(said) or in_words_between(row, n + 3) or (len(after) == 3 and joined(after)):
+            return []
+        return said
+
+    def joined(said: list[str]) -> bool:
+        low, high = (float(re.sub(r"[^\d.,]", "", words[w]).strip(".,").replace(",", ".")) for w in (said[0], said[2]))
+        return low < high and all(layout.touching(a, b) for a, b in zip(said, said[1:], strict=False))
+
+    two_ends = {w for n in range(len(row)) for w in range_at(n)}
     notes = {w for what in (unit, given["flag"]) for run in _run_of(row, words, what) for w in run}
     notes |= {*its_range, *two_ends, *date_words}
 
@@ -571,13 +595,6 @@ def check_result(
         named = [n for n in range(start, len(row)) if is_word(row, n) and not kind_of(row[n])]
         gaps = [n for n in range(len(row) - 1) if not layout.touching(row[n], row[n + 1])]
         return bool(named) and (columns_first or (gaps[-1] >= named[0] if gaps else len(named) > 1))
-
-    def in_words_between(line: list[str], n: int) -> bool:
-        """Whether the word at `n` joins two figures in small letters, as in "80 to 100"."""
-        if not 0 < n < len(line) - 1 or not words[line[n]].isalpha() or not words[line[n]].islower():
-            return False
-        beside = (line[n - 1], line[n + 1])
-        return all(words[w][:1].isdigit() and layout.touching(line[n], w) for w in beside)
 
     def columns_of(line: list[str], figures: list[int]) -> tuple[set[str | None], set[str | None], bool]:
         """What the row has before its first name and after its last figure, and whether a cell of its own before the
