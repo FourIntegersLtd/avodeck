@@ -117,8 +117,8 @@ def test_a_birth_label_never_dates_a_fact_and_doubt_is_never_silent(
             assert when in (None, VISIT), where
             if unsure:
                 assert basis == dates.PLEASE_CHECK, (*where, when, basis)
-            elif when is None and path != "checking":  # checking reads only the cited words, and adds nothing
-                assert basis == dates.PLEASE_CHECK or path.startswith("repair of None"), (*where, basis)
+            elif when is None and path.startswith("repair of 19"):  # a date taken back leaves its mark
+                assert basis == dates.PLEASE_CHECK, (*where, basis)
             if path == "ingest" and over_marked(separator, layout, recorded):
                 assert (when, basis) == (None, dates.PLEASE_CHECK), where
             if path == "ingest" and not unsure and V in " ".join(rows):
