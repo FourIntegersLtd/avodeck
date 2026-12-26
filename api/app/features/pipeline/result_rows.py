@@ -217,12 +217,13 @@ def _two_ends(ids: list[str], words: Mapping[str, str]) -> list[str]:
 
 
 def _number(word: str) -> float | None:
-    """The number a word prints, or None: with a mark between thousands ("1,000"), or a decimal point or comma."""
-    found = re.search(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?", word)
-    if found is None:
-        return None
-    said = found.group()
-    return float(said.replace(",", "") if re.match(r"\d{1,3}(?:,\d{3})+", said) else said.replace(",", "."))
+    """The number a word prints, or None: with commas between thousands ("1,000"), or a decimal point or comma. What
+    starts with a nought has no thousands: "0,125" is a decimal."""
+    if found := re.search(r"(?<!\d)[1-9]\d{0,2}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:[.,]\d+)?", word):
+        said = found.group()
+        thousands = re.match(r"[1-9]\d{0,2}(?:,\d{3})+(?!\d)", said)
+        return float(said.replace(",", "" if thousands else "."))
+    return None
 
 
 def _digits(atoms: Iterable[str]) -> list[str]:
