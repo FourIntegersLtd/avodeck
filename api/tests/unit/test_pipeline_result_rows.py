@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import random
 from collections.abc import Callable, Sequence
 
 import pytest
@@ -1152,3 +1153,93 @@ def test_marks_before_a_range_are_no_part_of_it(marks: str) -> None:
     for page in both_ways(f"K|4.1|mmol/L|{marks}|3.5-5.3"):
         got = page.check(["4.1"], name="K", unit="mmol/L", also={"reference_range": "3.5-5.3"})
         assert got == result_rows.Checked()
+
+
+@pytest.mark.parametrize("its_range", ["( 3.5- 5.3 )", "( 3.5 -5.3 )", "[ 3.5 \u20135.3 ]", ", 3.5- 5.3"])
+def test_a_range_split_over_words_in_brackets_stays_and_costs_no_result(its_range: str) -> None:
+    for page in both_ways(f"K|4.1|mmol/L|{its_range}"):
+        got = page.check(["4.1"], name="K", unit="mmol/L", also={"reference_range": its_range})
+        assert got == result_rows.Checked()
+    for page in both_ways(f"K|4.1|mmol/L|{its_range}|Na|140"):
+        assert page.check(["140"], name="Na") == result_rows.Checked()
+
+
+def test_a_check_that_fails_marks_the_result_and_leaves_its_notes_out(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The page's words are never in the log (rule 6): only the kind of fact and the kind of error."""
+
+    def broken(*_: object) -> result_rows.Checked:
+        raise ValueError("could not convert string to float: 'K 4.1'")
+
+    monkeypatch.setattr(result_rows, "check_result", broken)
+    page, r = Page([("K", "4.1", "mmol/L")]), fields_of()
+    fields = {str(r.test): "K", str(r.unit): "mmol/L", str(r.flag): "High", str(r.reference_range): "3.5-5.3"}
+    got = result_rows.check_or_mark(r, fields, "4.1", page.ids("4.1"), page.words, page.layout, (), (), ())
+    assert got == result_rows.Checked(result_rows.NOT_CHECKED, frozenset({r.unit, r.flag, r.reference_range}))
+    assert "ValueError" in caplog.text and r.fact_kind in caplog.text
+    assert "4.1" not in caplog.text and "mmol" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "its_range"),
+    [
+        ("K mmol/L 3.5 - 5.3 - 4.1 Hb g/L 130 - 170 - 180 CRP mg/L 0 - 5 - 9", "180", "Hb", "g/L", "0 - 5"),
+        ("Na mmol/L 133 - 146 - 140 K mmol/L 3.5 - 5.3 - 5.9", "140", "Na", "mmol/L", "3.5 - 5.3"),
+        ("Na mmol/L 133 - 146 - 140 K mmol/L 3.5 - 5.3 - 5.9", "5.9", "K", "mmol/L", "133 - 146"),
+    ],
+)
+def test_three_numbers_joined_by_dashes_on_a_line_do_not_show_whose_the_range_is(
+    row: str, figure: str, name: str, unit: str, its_range: str
+) -> None:
+    got = Page([(row,)]).check([figure], name=name, unit=unit, also={"reference_range": its_range})
+    assert got.doubt == result_rows.OTHER_ROW and "reference_range" in got.leave_out
+
+
+def test_a_thousands_mark_does_not_make_a_range_fall() -> None:
+    for page in both_ways("Hb|140|g/L|130 - 170|Ferritin|300|ug/L|50 - 1,000"):
+        for figure, name, unit, its_range in (
+            ("140", "Hb", "g/L", "130 - 170"),
+            ("300", "Ferritin", "ug/L", "50 - 1,000"),
+        ):
+            got = page.check([figure], name=name, unit=unit, also={"reference_range": its_range})
+            assert got == result_rows.Checked()
+
+
+def test_random_rows_never_raise_and_never_keep_another_results_note() -> None:
+    """Two or three results in any order of columns, with cells missing or a bare mark, values in words, and ranges
+    printed in many ways, in columns and on one line."""
+    draw, r, kept = random.Random(459), fields_of(), []
+    keys = {"unit": str(r.unit), "range": str(r.reference_range), "flag": str(r.flag)}
+    ranges = [
+        ("0-5", "60-90", "130-170"), ("0 - 5", "60 - 90", "130 - 170"), ("<5", ">60", "<170"), ("< 5", "> 60", "< 170"),
+        ("0 to 5", "60 to 90", "130 to 170"), ("( 0- 5 )", "( 60- 90 )", "( 130- 170 )"), ("[0 -5]", "[60 -90]", "[130 -170]"),
+    ]  # fmt: skip
+    results = [("CRP", "45", "mg/L", "High"), ("eGFR", "50", "mL/min", "Low"), ("Hb", "128", "g/L", "Abnormal")]
+    orders = [o for o in itertools.permutations(("name", "figure", *keys)) if o.index("name") < o.index("figure")]
+    for _ in range(400):
+        order, style = draw.choice(orders), draw.choice(ranges)
+        empty = draw.choice(["", "-", "\u2013", "*", "( )", "[ ]", "--"])
+        chosen = []
+        for i in draw.sample(range(3), draw.choice([2, 3])):
+            name, figure, unit, flag = results[i]
+            words = draw.random() < 0.25
+            cell = {"name": name, "figure": draw.choice(["pending", "Not detected"]) if words else figure}
+            cell |= {"unit": unit, "range": style[i], "flag": flag}
+            chosen.append({k: cell[k] if k not in keys or draw.random() > 0.25 else empty for k in order})
+        cells = [c for one in chosen for c in one.values() if c]
+        for page in (Page([tuple(cells)]), Page([(" ".join(cells),)])):
+            for mine, its in enumerate(chosen):
+                for theirs, other in enumerate(chosen):
+                    for what in keys:
+                        if mine == theirs or other[what] == empty or not its["figure"].isdigit():
+                            continue
+                        if what == "unit" and theirs == mine + 1 and cells[0] == chosen[0]["name"]:
+                            continue  # not covered: units that come first on a row that starts with a name
+                        got = page.check(
+                            [its["figure"]], name=its["name"], also={keys[what]: other[what]},
+                            units=[x[2] for x in results], flags=[x[3] for x in results],
+                        )  # fmt: skip
+                        if got.doubt is None:
+                            kept.append(("|".join(cells), its["name"], other[what]))
+    assert kept == []
