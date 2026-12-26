@@ -313,7 +313,7 @@ def _births_by_label(
         text = f"{text} {word}" if text else word
     ids: set[str] = set()
     births: list[dt.date] = []
-    for start, end, kind in _identifiers(text, pack.identifier_recognisers()):
+    for start, end, kind in pack.identifier_recognisers()(text):
         if kind != DATE_OF_BIRTH:
             continue
         ids.update(w for (w, _), (a, b) in zip(words, spans, strict=True) if a < end and b > start)
@@ -325,11 +325,6 @@ def _births_by_label(
             read = resolve_century(read, anchor)
         births.append(read.value)
     return frozenset(ids), tuple(births)
-
-
-@lru_cache(maxsize=64)  # one page's words are searched many times while its facts are dated
-def _identifiers(text: str, recognise: Callable[[str], list[tuple[int, int, str]]]) -> tuple[tuple[int, int, str], ...]:
-    return tuple(recognise(text))
 
 
 @lru_cache(maxsize=4096)
