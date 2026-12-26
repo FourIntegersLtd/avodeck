@@ -33,7 +33,7 @@ PLEASE_CHECK = "please_check"
 _SWAPPED = {"DMY": "MDY", "MDY": "DMY"}  # the other reading of a day-and-month date
 _NUMERIC = re.compile(r"^\W*\d{1,2}[/.\-]\d{1,2}[/.\-](\d{2}|\d{4})\W*$")
 _YEAR_FIRST = re.compile(r"^\W*\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}\W*$")
-_YEAR_FIRST_PARTS = re.compile(r"(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})")
+_YEAR_FIRST_PARTS = re.compile(r"(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})(?!\d)")  # a time may follow
 _MONTH_WORD = re.compile(r"^\W*\d{1,2}[/.\-][^\W\d_]{3,}\.?[/.\-]\d{4}\W*$")
 _DAY = re.compile(r"^\W*\d{1,2}\W*$")
 _WORD = re.compile(r"^\W*[^\W\d_]{3,}\W*$")
@@ -94,7 +94,7 @@ def kept_page_reads() -> int:
 
 @lru_cache(maxsize=4096)
 def _read(text: str, order: str, language: str) -> dt.date | None:
-    if year_first := _YEAR_FIRST_PARTS.fullmatch(text):  # year, month, day, whatever the pack's order
+    if year_first := _YEAR_FIRST_PARTS.match(text.lstrip("([{")):  # year, month, day, whatever the pack's order
         try:
             return dt.date(*(int(part) for part in year_first.groups()))
         except ValueError:

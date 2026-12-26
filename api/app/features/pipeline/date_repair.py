@@ -153,6 +153,7 @@ class _Births:
     soft: frozenset[str] = frozenset()  # may be a real date: kept, and a fact they touch is marked
     dates: frozenset[dt.date] = frozenset()  # birth dates: a stored one is cleared
     soft_dates: frozenset[dt.date] = frozenset()  # also marked where another printing of them dates a fact
+    blank: frozenset[str] = frozenset()  # on the label behind a blank field: a fact left undated there is marked
 
 
 def birth_reading(
@@ -161,12 +162,9 @@ def birth_reading(
     pack: MergedPack,
     anchor: dt.date | None,
     births: Collection[dt.date],
-    *,
-    blank_fields: bool = False,
 ) -> _Births:
-    """`blank_fields`: a blank to write on ("DOB ____ 01/06/2019") is an empty field too, as it is for an entry."""
     placed = None if lines is None else tuple(lines.items())
-    return _reading(tuple(live), placed, pack, anchor, tuple(births), blank_fields)
+    return _reading(tuple(live), placed, pack, anchor, tuple(births))
 
 
 @dates.page_scoped  # every step of dating one fact asks for the same reading
@@ -176,7 +174,6 @@ def _reading(
     pack: MergedPack,
     anchor: dt.date | None,
     births: tuple[dt.date, ...],
-    blank_fields: bool,
 ) -> _Births:
     """The recorded date of birth is the birth date wherever it stands, and never in doubt. Another date printed by
     a birth label is written on the label (same line, nothing empty between), or merely follows it (it opens the next
@@ -190,7 +187,7 @@ def _reading(
         return _Births(dates=frozenset(births))
     place = {w: i for i, (w, _) in enumerate(live)}
     left_out, doubtful, soft, known = set(labelled), set[str](), set[str](), set(births)
-    soft_dates = set[dt.date]()
+    soft_dates, blank = set[dt.date](), set[str]()
     for date in dates.find([(w, t) for w, t in live if w in labelled], pack):
         if births and dates.is_birth(date, births):
             continue
@@ -199,10 +196,13 @@ def _reading(
         while at >= 0 and not any(c.isalpha() for c in live[at][1]):
             at -= 1
         between = "".join(t for _, t in live[at + 1 : place[first]])
-        fields = ("()", "[]", "{}", "<>", "||", *(("__",) if blank_fields else ()))
-        empty = any(mark in between for mark in fields)
+        empty = any(mark in between for mark in ("()", "[]", "{}", "<>", "||"))
         own_line = lines is None or (at >= 0 and lines.get(live[at][0]) == lines.get(first))
-        follows = empty or not own_line
+        # Behind only a blank field on the label's own line ("____", "=", "<", "[ ]") it is written on the label.
+        behind_blank = own_line and bool(between) and set(between) <= set("_=<>[](){}")
+        if behind_blank:
+            blank |= set(date.word_ids)
+        follows = not own_line or (empty and not (births and behind_blank))
         if births and follows:
             soft |= set(date.word_ids)
             left_out -= set(date.word_ids)
@@ -212,7 +212,14 @@ def _reading(
             doubtful |= set(date.word_ids)
         read = dates.resolve_century(date, anchor or dt.date.today())
         known.add(read.value)
-    return _Births(frozenset(left_out), frozenset(doubtful), frozenset(soft), frozenset(known), frozenset(soft_dates))
+    return _Births(
+        frozenset(left_out),
+        frozenset(doubtful),
+        frozenset(soft),
+        frozenset(known),
+        frozenset(soft_dates),
+        frozenset(blank),
+    )
 
 
 def _between(
@@ -237,7 +244,7 @@ def guard_entry(
     if reading.doubtful & words:
         return None, dates.PLEASE_CHECK
     if when is None:
-        return None, dates.PLEASE_CHECK if basis or reading.soft & words else None
+        return None, dates.PLEASE_CHECK if basis or (reading.soft | reading.blank) & words else None
     if when in reading.soft_dates or _between(reading.soft, date_word_ids, span[:1], live):
         return when, dates.PLEASE_CHECK
     return when, basis
@@ -262,7 +269,7 @@ def _guarded(
     if reading.doubtful & near:
         return refused
     if got.when is None:  # a doubtful date anywhere above may be the one that should have dated it
-        labelled = reading.doubtful | reading.soft
+        labelled = reading.doubtful | reading.soft | reading.blank
         return refused if _between(labelled, [live[0][0]] if live else [], word_ids, live) else got
     if got.when in reading.dates or _between(reading.doubtful, got.date_word_ids, word_ids, live):
         return refused

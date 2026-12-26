@@ -77,8 +77,12 @@ POSTCODED_ADDRESS = re.compile(
 # A date written after a date-of-birth label ("DOB: 12/03/1961", "Date of birth 12 March 1961").
 _DATE = (
     r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|"
-    # Not the front of a numeric date: in "born 37 weeks 01/06/2019" the "37 weeks 01" is no date.
-    r"\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+[A-Za-z]{3,9}[\s.\-/,]+(?!\d{0,4}[/.\-]\d{1,2}[/.\-]\d)\d{2,4}"
+    r"\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+"
+    # A month name may be followed by any numbers. Another word may not be followed by the front of a numeric date:
+    # in "born 37 weeks 01/06/2019" the "37 weeks 01" is no date.
+    r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}[\s.\-/,]+"
+    r"|[A-Za-z]{3,9}[\s.\-/,]+(?!\d{0,4}[/.\-]\d{1,2}[/.\-]\d))"
+    r"\d{2,4}"
 )
 DOB_LABELLED = re.compile(
     # Brackets, blanks and punctuation may stand between the label and its date ("DOB (14/03/1969)", "DOB ____ ...").

@@ -443,7 +443,7 @@ def page_births(
     """The page's birth dates and the words that never date anything, as facts read them (`date_repair`): with a
     date of birth recorded, a date that only follows an empty or doubtful label is not one of either."""
     live = [(w, t) for w, t in ordered if w not in struck]
-    reading = date_repair.birth_reading(live, lines, pack, anchor, births, blank_fields=True)
+    reading = date_repair.birth_reading(live, lines, pack, anchor, births)
     return set(reading.dates), set(reading.left_out)
 
 
@@ -570,7 +570,7 @@ def _read_entry_date(
     else:
         basis = dates.PLEASE_CHECK if found else None
     live = [(w, t) for w, t in ordered if w not in struck]
-    reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth), blank_fields=True)
+    reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
     cited = [w for d in found if d.value == chosen for w in d.word_ids]
     return date_repair.guard_entry(chosen, basis, cited, [w for w, _ in inside], live, reading)
 
@@ -615,7 +615,7 @@ def repair_entry_date(
     )
     if above is not None:
         live = [(w, t) for w, t in ordered if w not in struck]
-        reading = date_repair.birth_reading(live, lines, pack, anchor, births, blank_fields=True)
+        reading = date_repair.birth_reading(live, lines, pack, anchor, births)
         place = {w: n for n, (w, _) in enumerate(ordered)}
         span = [w for w, _ in ordered[min(place[w] for w in above_words) : entry.last_n] if w not in struck]
         above, above_basis = date_repair.guard_entry(above, above_basis, above_words, span, live, reading)
@@ -667,11 +667,17 @@ def repair_entry_row(
     keeps_mark = marked and dates.has_birth_label(live, pack)
     if len(pieces) == 1 and stored is None:  # only a date found, or the mark a birth label asks for, is written
         when, found_basis = dated[0]
-        if when is not None and found_basis not in (None, dates.PLEASE_CHECK):
-            return [(pieces[0], when, dates.PLEASE_CHECK if keeps_mark else found_basis)]
+        # A label that keeps a date (it may not own it), or has one behind a blank field, makes the repair follow
+        # what reading the page gave: it fills in no date of its own.
+        reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
+        blank_line = bool(reading.doubtful) and any("__" in text for _, text in live)  # a blank to write on
+        follows_reading = bool(reading.soft or reading.blank) or blank_line
+        clean = found_basis is not None and found_basis != dates.PLEASE_CHECK
+        if when is not None and found_basis is not None and clean and not follows_reading:
+            return [(pieces[0], when, found_basis)]
         inside = {w for n, (w, _) in enumerate(ordered, start=1) if whole.first_n <= n <= whole.last_n}
         labelled, _ = dates.labelled_births(live, pack, anchor)
-        if basis is None and found_basis == dates.PLEASE_CHECK and inside & labelled:
+        if basis is None and when is None and found_basis == dates.PLEASE_CHECK and inside & labelled:
             return [(pieces[0], when, found_basis)]
         return None
     if read_again and not birth_dated and stored not in [when for when, _ in dated]:
