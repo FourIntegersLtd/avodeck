@@ -19,12 +19,15 @@ import pytest
 
 from app.core.ai.ocr import OcrPage, OcrWord
 from app.core.contracts import fact_values
+from app.core.contracts.document_words import word_purpose
 from app.core.contracts.facts import citable_facts
 from app.core.crypto import CryptoError
 from app.core.db import Database
+from app.core.packs import default_library
 from app.features.pipeline import repo
 from app.features.pipeline.repo import NewFact
 from tests.repository.test_pipeline_fact_values_sealed import NAMED, a_page, columns, seal
+from tests.support.db import scope_for
 from tests.support.fact_values import cell_crypto, open_sealed
 from tests.support.facts_seed import insert_fact
 
@@ -169,3 +172,102 @@ async def test_the_backfill_leaves_a_fact_someone_holds_and_does_not_wait_for_it
             holder.rollback()
     assert (columns(admin, free)["value"], columns(admin, held)["value"]) == (None, "Zz 1")
     assert await seal(worker_db, case) == 1  # taken up the next time
+
+
+async def test_a_new_reading_of_the_words_flags_a_sealed_checked_value_they_no_longer_show(
+    admin: psycopg.Connection, worker_db: Database, api_db: Database, seed: Any
+) -> None:
+    from app.features.reader import repo as reader_repo
+
+    expert, case, page = a_page(admin, seed)
+    fact = insert_fact(admin, case, page, "zz_visit", {}, "zz cough", ["w1", "w2"], status="verified")
+    async with worker_db.job(case) as conn:
+        for word, text in [("w1", "zz"), ("w2", "sneeze"), *((f"w{n}", "x") for n in range(3, 10))]:
+            sealed = await cell_crypto().encrypt(conn, case, text.encode(), purpose=word_purpose(page, word))
+            admin.execute(
+                "update app.ocr_words set text = %s where page_id = %s and word_id = %s", (sealed, page, word)
+            )
+    await seal(worker_db, case)
+    async with api_db.request(scope_for(expert)) as conn:
+        await reader_repo.flag_unsupported(conn, cell_crypto(), case, page, ["w2"], expert, except_fact=uuid.uuid4())
+    flagged = admin.execute("select flagged_for from app.fact_flags where fact_id = %s", (fact,)).fetchall()
+    assert flagged == [("recheck",)]
+
+
+async def test_the_timeline_facts_open_a_sealed_value(
+    admin: psycopg.Connection, worker_db: Database, api_db: Database, seed: Any
+) -> None:
+    from app.features.understand import repo as timeline
+    from app.features.understand import services
+
+    expert, case, page = a_page(admin, seed)
+    insert_fact(admin, case, page, "zz_visit", {}, NAMED, status="verified")
+    await seal(worker_db, case)
+    services.configure(
+        services.UnderstandServices(kit=None, crypto=cell_crypto(), embedder=None, packs=default_library())  # type: ignore[arg-type]
+    )
+    state = SimpleNamespace(packs=default_library())
+    request = SimpleNamespace(app=SimpleNamespace(state=state), state=SimpleNamespace())
+    try:
+        async with api_db.request(scope_for(expert)) as conn:
+            seen = await timeline.visible_facts(request, conn, case)  # type: ignore[arg-type]
+    finally:
+        services.configure(None)
+    assert [f.value for f in seen] == [NAMED]
+
+
+async def test_a_value_that_does_not_open_back_to_itself_stays_plain_and_fails_the_job(
+    admin: psycopg.Connection, worker_db: Database, seed: Any, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    from app.features.pipeline import fact_seal
+
+    _, case, page = a_page(admin, seed)
+    fact = insert_fact(admin, case, page, "zz_visit", {}, NAMED, status="suggested")
+    before = columns(admin, fact)
+
+    async def wrong(*args: Any, **kwargs: Any) -> str:
+        return "zz something else"
+
+    monkeypatch.setattr(fact_seal, "open_value", wrong)
+    monkeypatch.setattr(fact_seal, "current", lambda: SimpleNamespace(crypto=cell_crypto()))
+
+    @asynccontextmanager
+    async def transaction() -> AsyncIterator[Any]:
+        async with worker_db.job(case) as conn:
+            yield conn
+
+    ctx = SimpleNamespace(case_id=case, job_id=uuid.uuid4(), transaction=transaction)
+    with pytest.raises(fact_seal.SealProofFailed):
+        await fact_seal.seal_fact_values(ctx)  # type: ignore[arg-type]
+    assert columns(admin, fact) == before
+    assert str(fact) in caplog.text and "Canary" not in caplog.text
+
+
+async def test_the_command_reports_a_case_whose_last_sealing_failed_and_exits_non_zero(
+    admin: psycopg.Connection, worker_db: Database, seed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.features.pipeline import seal_values_cli
+
+    _, case, page = a_page(admin, seed)
+    insert_fact(admin, case, page, "zz_visit", {}, NAMED, status="suggested")
+    admin.execute("insert into app.jobs (case_id, kind, priority) values (%s, 'seal_fact_values', 0)", (case,))
+    for status in ("running", "failed"):
+        admin.execute("update app.jobs set status = %s where case_id = %s", (status, case))
+    problems: list[uuid.UUID] = []
+    assert case in await seal_values_cli.queue(worker_db, [case], problems=problems)
+    assert problems == [case]
+
+    async def one_problem(case_ids: list[uuid.UUID] | None) -> tuple[int, int]:
+        return 1, 1
+
+    monkeypatch.setattr(seal_values_cli, "_run", one_problem)
+    assert await asyncio.to_thread(seal_values_cli.main, []) == 1
+
+
+def test_0242_gives_up_rather_than_queueing_everyone_and_validates_on_its_own() -> None:
+    folder = Path(__file__).resolve().parents[3] / "supabase" / "migrations"
+    adds = (folder / "0242_reader_fact_value_sealed.sql").read_text()
+    assert "set lock_timeout = '3s';" in adds and "reset lock_timeout;" in adds
+    assert "validate constraint" not in adds
+    validates = (folder / "0243_reader_fact_value_once_validated.sql").read_text()
+    assert "validate constraint facts_value_once" in validates

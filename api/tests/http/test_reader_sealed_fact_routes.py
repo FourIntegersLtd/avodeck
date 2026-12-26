@@ -12,8 +12,19 @@ import psycopg
 import pytest
 
 from app.core.db import Database
-from tests.http.test_reader_verify_routes import CRYPTO, aconn, act, app, base, facts, read, world  # noqa: F401
-from tests.support.fact_values import open_sealed
+from tests.http.test_reader_verify_routes import (  # noqa: F401
+    CRYPTO,
+    aconn,
+    act,
+    app,
+    base,
+    clearer_copy,
+    facts,
+    read,
+    world,
+)
+from tests.support.fact_values import open_sealed, seal_case
+from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
@@ -84,3 +95,23 @@ async def test_a_check_made_while_the_backfill_is_sealing_logs_no_plain_value(
         "select old_value, new_value from app.fact_verifications where fact_id = %s", (fact["id"],)
     ).fetchall()
     assert logged == [(None, None)]
+
+
+async def test_an_undone_check_and_a_move_show_a_sealed_value(
+    seed: Seed, admin: psycopg.Connection, aconn: psycopg.AsyncConnection, worker_dsn: str, world: dict[str, Any]
+) -> None:
+    client = world["client"]
+    await read(client, world)
+    plain = (await facts(client, world))[0]
+    await seal_case(worker_dsn, CRYPTO, world["case"])
+    fact = (await facts(client, world))[0]
+    checked = await act(client, world, fact, action="correct")
+    assert checked.status_code == 200, checked.text
+    undone = await act(client, world, checked.json(), "undo")
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["value"] == plain["value"]
+    await clearer_copy(seed, admin, aconn, world, 901)
+    await read(client, world, 901)
+    moved = await act(client, world, undone.json(), "move", to_page_no=901, word_ids=undone.json()["word_ids"])
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["value"] == plain["value"]

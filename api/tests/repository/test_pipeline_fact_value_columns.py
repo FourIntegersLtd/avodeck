@@ -144,4 +144,4 @@ def test_the_backfill_job_kind_is_listed_for_the_bulk_queue(admin: psycopg.Conne
     found = admin.execute(
         "select action, interactive from app.job_kind_actions where kind = 'seal_fact_values'"
     ).fetchone()
-    assert found == ("case.upload", False)
+    assert found == ("case.reassign_named_expert", False)  # an owner or admin queues it on reassigning

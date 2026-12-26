@@ -25,6 +25,7 @@ from app.features.write.services import WriteServices, configure
 from tests.fixtures.write.world import PLAN, Reads, World, app_for, build
 from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
+from tests.support.fact_values import seal_case
 from tests.support.packs import BOTH, LAUNCH, Combo
 from tests.support.seed import Seed
 
@@ -246,3 +247,14 @@ async def test_the_reply_names_the_live_points_and_leaves_out_the_dismissed(
     got = (await client.get(world.url(f"questions/{world.question}/points"))).json()
     assert {p["id"] for p in got["points"]} == {str(kept), str(gone)}
     assert [p["id"] for p in got["live"]] == [str(kept)]
+
+
+async def test_a_sealed_value_shows_on_points_and_unused_facts(
+    client_for: ClientFor, world: World, admin: psycopg.Connection, app: FastAPI, worker_dsn: str, flags: Flags
+) -> None:
+    suggest(admin, world, world.result, "supports_claim")
+    add_fact(admin, world.case, world.read_page, status="verified", value="safety netting advice given")
+    await seal_case(worker_dsn, app.state.crypto, world.case)
+    listed = await points(await client_for(world.expert), world)
+    assert listed["points"][0]["fact"]["value"]
+    assert [f["value"] for f in listed["unused"] if f["value"] == "safety netting advice given"]

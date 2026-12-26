@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
+from app.features.report.assemble import VALUE_PURPOSE
 from app.features.report.jobs import build_report
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.world import (
@@ -43,6 +44,7 @@ from tests.fixtures.report.world import (
 )
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
+from tests.support.fact_values import seal_case
 from tests.support.files import local_storage
 from tests.support.packs import BOTH, Combo
 from tests.support.seed import Seed
@@ -492,3 +494,21 @@ async def test_the_scanned_page_count_is_pages_read_from_an_image_not_calls_made
     paragraphs = body_paragraphs(await latest_docx(admin, storage, aconn, world))
     said = [t for _, t, tag in paragraphs if tag == "section:methodology" and "scanned" in t]
     assert said == ["The software read the text on 1 scanned page."]
+
+
+@pytest.mark.usefixtures("services")
+async def test_a_report_built_on_sealed_values_keeps_each_cited_value(
+    client_for: ClientFor,
+    worker_db: Database,
+    worker_dsn: str,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+) -> None:
+    held = "select value from app.facts where id = any(%s) order by value"
+    wanted = [r[0] for r in admin.execute(held, ([world.plan, world.result],)).fetchall()]
+    await seal_case(worker_dsn, CRYPTO, world.case)
+    await build_now(client_for, worker_db, world)
+    rows = admin.execute("select value_snapshot from app.citations where case_id = %s", (world.case,)).fetchall()
+    kept = [(await CRYPTO.decrypt(aconn, world.case, bytes(r[0]), purpose=VALUE_PURPOSE)).decode() for r in rows]
+    assert sorted(kept) == sorted(wanted) and all(wanted)

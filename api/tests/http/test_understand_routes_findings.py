@@ -19,6 +19,7 @@ import pytest
 
 from app.core.packs import default_library
 from tests.support.db import ClientFor
+from tests.support.fact_values import cell_crypto, seal_case
 from tests.support.packs import FIXTURE
 from tests.support.seed import Seed
 
@@ -208,3 +209,10 @@ async def test_evidence_says_when_a_suggestions_date_needs_checking(client_for: 
     got = (await client.get(f"/v1/cases/{case.id}/findings")).json()
     evidence = next(f for f in got["findings"] if f["id"] == str(finding))["evidence"]
     assert [e["date_to_check"] for e in evidence] == [False, False]
+
+
+async def test_a_findings_evidence_shows_a_sealed_value(client_for: ClientFor, case: Case, worker_dsn: str) -> None:
+    case.finding()
+    await seal_case(worker_dsn, cell_crypto(), case.id)
+    body = (await (await client_for(case.assistant)).get(f"/v1/cases/{case.id}/findings")).json()
+    assert [e["summary"] for e in body["findings"][0]["evidence"]] == ["9"]

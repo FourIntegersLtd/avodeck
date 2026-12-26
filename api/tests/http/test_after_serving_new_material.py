@@ -27,6 +27,7 @@ from app.core.ai.bedrock import ModelRequest
 from app.core.db import Database
 from app.core.http import etag
 from app.core.storage import CaseFileStorage
+from tests.fixtures.report.world import CRYPTO
 from tests.fixtures.test_after_serving_world import (  # noqa: F401
     PARAGRAPHS,
     Reads,
@@ -51,6 +52,7 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
 )
 from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
+from tests.support.fact_values import seal_case
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -485,3 +487,28 @@ async def test_claims_come_grouped_with_the_server_counting_those_needing_attent
     assert done.status_code == 200 and done.json()["needs_attention"] is False
     again = (await expert.get(served.url(f"opposing-reports/{document}"))).json()
     assert again["needs_attention_count"] == len(flagged) - 1
+
+
+async def test_the_check_of_new_pages_is_offered_a_sealed_value_opened(
+    client_for: ClientFor,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: AsyncConnection,
+    worker_db: Database,
+    worker_dsn: str,
+    model: Scripted,
+    served: World,
+) -> None:
+    pages = await add_new_pages(seed, admin, aconn, served)
+    add_fact(admin, served.case, pages[9], value=PLANTED, word_ids=["w1", "w2", "w3"])
+    await seal_case(worker_dsn, CRYPTO, served.case)
+    offered: list[str] = []
+
+    def t21a(request: ModelRequest) -> dict[str, Any]:
+        offered.append(request.text)
+        return {"items": []}
+
+    model.answers["T-21a"] = t21a
+    queued = await (await client_for(served.expert)).post(served.url("new-since-served/check"))
+    await run_job(worker_db, served, queued, "find_may_matter")
+    assert PLANTED in offered[0]

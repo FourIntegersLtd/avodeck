@@ -49,6 +49,7 @@ from tests.security.test_pipeline_ai_injection import (  # noqa: F401  (fixtures
 )
 from tests.security.test_pipeline_ai_integrity import ScriptedOcr, reading_with
 from tests.support.db import scope_for
+from tests.support.fact_values import log_as_read
 from tests.support.facts_seed import insert_fact
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
@@ -528,7 +529,9 @@ async def test_PV02_a_quarantine_and_its_undo_log_the_checked_fact_with_old_and_
     assert (await h.client.post(quarantine_url(h, 1), json={"reason": "not_this_person"})).status_code == 200
     assert (await h.client.delete(quarantine_url(h, 1))).status_code == 200
     rows = h.admin.execute(
-        "select v.old_value is not distinct from f.value and v.new_value is not distinct from f.value,"
+        "select v.old_value is not distinct from f.value and v.new_value is not distinct from f.value"
+        " and v.old_value_sealed is not distinct from f.value_sealed"
+        " and v.new_value_sealed is not distinct from f.value_sealed,"
         " v.old_fields is not distinct from f.fields and v.new_fields is not distinct from f.fields,"
         " v.old_word_ids is not distinct from f.word_ids and v.new_word_ids is not distinct from f.word_ids,"
         " v.old_page_id = f.page_id and v.new_page_id = f.page_id,"
@@ -540,6 +543,9 @@ async def test_PV02_a_quarantine_and_its_undo_log_the_checked_fact_with_old_and_
     assert len(rows) == 2, f"{len(rows)} log rows for a quarantine and its undo"
     for n, row in enumerate(rows):
         assert row == (True,) * 6, f"log row {n} has an empty or wrong old side: {row}"
+    (now,) = [f["value"] for f in facts_of(h) if f["id"] == fact_row["id"]]  # opened, as the application reads it
+    logged = log_as_read(h.admin, h.crypto, fact_row["id"], "old_value, new_value")
+    assert now and logged == [(now, now)] * 2, "the log's two sides are not the fact's value"
 
 
 # --- Set-aside: a replaced page is set aside wherever the pipeline counts pages --------------------------------------

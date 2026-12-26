@@ -20,6 +20,7 @@ from app.core.db import Database
 from tests.fixtures.write.world import PLAN, Reads, World, app_for, build
 from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
+from tests.support.fact_values import seal_case
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -80,3 +81,14 @@ async def test_the_number_of_queries_does_not_grow_with_the_number_of_offered_pa
     many, queries_many = await queries_for_workspace(client, world)
     assert len(many) == 6
     assert queries_many == queries_one
+
+
+async def test_a_suggested_finding_with_a_sealed_value_is_offered_with_it(
+    client_for: ClientFor, world: World, admin: psycopg.Connection, app: FastAPI, worker_dsn: str
+) -> None:
+    read(admin, world, world.read_page, world.co_expert, citing=False)
+    client = await client_for(world.co_expert)
+    before = (await client.get(world.url(f"questions/{world.question}/workspace"))).json()["suggested"]
+    await seal_case(worker_dsn, app.state.crypto, world.case)
+    after = (await client.get(world.url(f"questions/{world.question}/workspace"))).json()["suggested"]
+    assert after == before and after[0]["value"] == PLAN

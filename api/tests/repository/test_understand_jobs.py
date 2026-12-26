@@ -33,6 +33,7 @@ from app.features.understand.services import UnderstandServices, configure, curr
 from tests.support.ai import ScriptedBedrock, cell, response
 from tests.support.contracts import QUESTION_PATH
 from tests.support.db import scope_for
+from tests.support.fact_values import seal_case
 from tests.support.facts_seed import insert_fact
 from tests.support.packs import BOTH, LAUNCH, Combo
 from tests.support.seed import Seed
@@ -733,3 +734,14 @@ async def test_an_expert_s_own_check_runs_with_the_pack_s_checks_and_only_for_th
     [found] = findings(b, "own_abc")
     assert found["evidence_fact_ids"] == [subject] and found["rule"] == "not_followed_up"
     assert "own_abc" in runs(b)[0][2]
+
+
+async def test_the_checks_read_a_sealed_value(bundle: Bundle, worker_dsn: str) -> None:
+    from app.features.understand import jobs
+
+    b = bundle
+    page = await b.page(b.own_source)
+    b.fact(page, b.own, "w1", "2024-02-01", value="zz sealed words")
+    await seal_case(worker_dsn, b.crypto, b.case)
+    async with b.db.job(b.case) as conn:
+        assert [f.value for f in await jobs._checked_facts(conn, b.case)] == ["zz sealed words"]

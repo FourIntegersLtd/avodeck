@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from psycopg.rows import tuple_row
 
 from app.core.crypto import CaseCrypto, key_provider_from_env
+from app.core.db import Database
 
 
 async def open_sealed(
@@ -57,3 +58,18 @@ def log_as_read(admin: psycopg.Connection, crypto: CaseCrypto, fact_id: Any, col
                 got[names.index(name)] = open_now(admin, crypto, case_id, uuid.UUID(str(fact_id)), sealed)
         out.append(tuple(got))
     return out
+
+
+async def seal_case(worker_dsn: str, crypto: CaseCrypto, case_id: uuid.UUID) -> int:
+    """Seals every plain value of the case, as the backfill does, so a test's seeded facts are sealed ones."""
+    from app.features.pipeline.fact_seal import seal_batch
+
+    database = Database(worker_dsn, max_size=1)
+    await database.open()
+    try:
+        async with database.job(case_id) as conn:
+            sealed = await seal_batch(conn, crypto, case_id, limit=10_000)
+    finally:
+        await database.close()
+    assert sealed, "nothing was sealed, so the test would not be about a sealed value"
+    return sealed
