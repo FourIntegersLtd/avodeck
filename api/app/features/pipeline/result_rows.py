@@ -190,6 +190,7 @@ _UNIT_SHAPE = re.compile(r"^\W*(?:[^\d]*[/%][^\d]*|x?10\s*[\^*]\s*\d+\S*)$", re.
 _FIGURE = re.compile(r"^[<>≤≥+-]?=?(?!(?:19|20)\d\d$)\d{1,6}(?:[.,]\d+)?(?:%|[^\W\d]\S*)?$")
 _LIMITS = r"[<>≤≥]=?\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:-|\u2013|\u2014)\s*\d+(?:[.,]\d+)?"
 _RANGE = re.compile(_LIMITS)
+_THREE_JOINED = re.compile(r"\d+(?:[.,]\d+)*(?:\s*[-\u2013\u2014]\s*\d+(?:[.,]\d+)*){2}")
 _LIMIT = re.compile(r"[^\w<>≤≥]*[<>≤≥]")
 _SIGN = re.compile(r"^[^\w<>≤≥]*[<>≤≥]=?$")
 _LIMIT_AHEAD = re.compile(r"[<>≤≥][^\w<>≤≥]*\d+(?:[.,]\d+)?[^\w<>≤≥]*$")
@@ -498,9 +499,11 @@ def check_result(
         ends do not rise ("170 - 128"), stand in two columns, or one of them is an end of another range
         ("128 - 130 - 170", "128 - 130 to 170")."""
         said = _two_ends(row[n : n + 3], words)
+        if in_chain & set(said):  # "0 - 5 - 45"
+            return []
         if len(said) < 3:
             return said
-        if in_words_between(row, n - 1) or chained(n) or (n > 1 and chained(n - 2)):  # "0 to 5 - 45", "0 - 5 - 45"
+        if in_words_between(row, n - 1):  # "0 to 5 - 45"
             return []
         if not joined(said) or in_words_between(row, n + 3):
             return []
@@ -513,15 +516,18 @@ def check_result(
             return False
         return all(layout.touching(a, b) for a, b in zip(said, said[1:], strict=False))
 
-    def chained(n: int) -> bool:
-        """Whether three numbers joined by dashes start at `n` ("130 - 170 - 180"): a dash may be an empty cell, and
-        nothing shows which two are the range."""
-        five = row[n : n + 5]
-        first, second = _two_ends(five[:3], words), _two_ends(five[2:], words)
-        return len(first) == len(second) == 3 and all(
-            layout.touching(a, b) for a, b in zip(five, five[1:], strict=False)
-        )
+    def chained(n: int) -> list[str]:
+        """The words of three numbers joined by dashes that start at `n` ("130 - 170 - 180", "130- 170 - 180"), or none:
+        a dash may be an empty cell, and nothing shows which two are the range. A range in one word does."""
+        for size in range(2, 6):
+            run = row[n : n + size]
+            if len(run) < size or not layout.touching(run[-2], run[-1]) or run[-1] in date_words:
+                return []
+            if _THREE_JOINED.fullmatch(" ".join(words[w] for w in run).strip(" ,;()[]")):
+                return [] if any(_RANGE.search(words[w]) for w in run) else run
+        return []
 
+    in_chain = {w for n in range(len(row)) for w in chained(n)}
     two_ends = {w for n in range(len(row)) for w in range_at(n)}
     notes = {w for what in (unit, given["flag"]) for run in _run_of(row, words, what) for w in run}
     notes |= {*its_range, *two_ends, *date_words}
@@ -736,7 +742,7 @@ def check_result(
     near = below if _only_notes(below, words, [*beside.values(), unit]) and not wants_a_range(after_it) else []
     held = {f: own if f == result.flag else shared for f in beside}
     strays = {f for f in beside if not beside_it(f, held[f]) and not (near and beside_it(f, near))}
-    if parted and given["range"] and any(chained(n) for n in range(len(row) - 4)):
+    if parted and given["range"] and in_chain:
         strays |= {str(result.reference_range)}  # another result's range may be any two of the three
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
     if numbers and name and starts_at in row and printed(name, row) and not printed(name, row[: at + 1]):
