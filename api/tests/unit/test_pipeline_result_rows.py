@@ -1145,3 +1145,10 @@ def test_a_dash_beside_a_figure_does_not_hide_the_figure_in_a_range(
             units=["mg/L", "g/L", "mL/min"], flags=["High", "Low"],
         )  # fmt: skip
         assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))
+
+
+@pytest.mark.parametrize("marks", ["[ ]", "( )", ", (", "- -", "\u2013", "[ ] -", "( - )"])
+def test_marks_before_a_range_are_no_part_of_it(marks: str) -> None:
+    for page in both_ways(f"K|4.1|mmol/L|{marks}|3.5-5.3"):
+        got = page.check(["4.1"], name="K", unit="mmol/L", also={"reference_range": "3.5-5.3"})
+        assert got == result_rows.Checked()
