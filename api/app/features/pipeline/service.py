@@ -2130,62 +2130,32 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     was=fact.event_date,
                 ):
                     repaired += 1
-            every, _ = extract.page_births(ordered, struck, pack, who.dates_of_birth, anchor)
             for row in undated:
                 if row.first_n > len(ordered):
                     continue
                 first, last = ordered[row.first_n - 1][0], ordered[min(row.last_n, len(ordered)) - 1][0]
                 whole = extract.Entry(row.kind, first, last, row.first_n, row.last_n, None, None)
-                birth_dated = row.event_date is not None and dates.is_birth(
-                    dates.Printed((), row.event_date, None, False), every
+                written = extract.repair_entry_row(
+                    whole,
+                    ordered,
+                    struck,
+                    lines,
+                    pack,
+                    stored=row.event_date,
+                    basis=row.date_basis,
+                    dates_of_birth=who.dates_of_birth,
+                    anchor=anchor,
+                    page_size=len(ordered),
+                    page_entries=page_entries,
                 )
-                marked = row.date_basis == dates.PLEASE_CHECK
-                read_again = row.event_date is not None and (
-                    dates.doubtful(row.event_date, who.dates_of_birth, anchor) != marked
-                )  # not marked and impossible, or marked and possible (the date of birth was put right since)
-                if row.event_date is not None and not birth_dated and not read_again:
-                    # a dated entry is changed only when its date is a birth date or cannot be one in the records
-                    # (before the birth, after today), or it is a card to split
-                    pieces = extract.split_at_dated_lines(
-                        whole, ordered, struck, lines, pack, who.dates_of_birth, anchor
-                    )
-                    if len(pieces) == 1:
-                        continue
-                else:
-                    pieces = extract.split_at_dated_lines(
-                        whole, ordered, struck, lines, pack, who.dates_of_birth, anchor
-                    )
-                dated = [
-                    extract.repair_entry_date(
-                        piece,
-                        ordered,
-                        struck,
-                        lines,
-                        pack,
-                        dates_of_birth=who.dates_of_birth,
-                        anchor=anchor,
-                        page_size=len(ordered),
-                        page_entries=page_entries,
-                    )
-                    for piece in pieces
-                ]
-                if len(pieces) == 1 and row.event_date is None:  # as before: only a date found is written
-                    when, basis = dated[0]
-                    if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
-                        if await repo.set_entry_event_date(conn, row.entry_id, when, basis):
-                            repaired += 1
-                            sort_again = True
+                if written is None:
                     continue
-                if read_again and marked and not birth_dated and row.event_date not in [when for when, _ in dated]:
-                    continue  # possible now, but not read again: the date stays, and so does its mark
-                if (
-                    read_again
-                    and not marked
-                    and not birth_dated
-                    and row.event_date not in [when for when, _ in dated]
-                    and (dated[0][0] is None or dated[0][1] == dates.PLEASE_CHECK)
-                ):
-                    dated[0] = (row.event_date, dates.PLEASE_CHECK)  # no better date: kept, and marked to check
+                if len(written) == 1 and row.event_date is None:
+                    _, when, basis = written[0]
+                    if await repo.set_entry_event_date(conn, row.entry_id, when, basis or dates.PLEASE_CHECK):
+                        repaired += 1
+                        sort_again = sort_again or when is not None
+                    continue
                 await repo.replace_entry(
                     conn,
                     row.entry_id,
@@ -2193,11 +2163,11 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                         repo.NewEntry(
                             kind=row.kind, first_n=p.first_n, last_n=p.last_n, event_date=when, date_basis=basis
                         )
-                        for p, (when, basis) in zip(pieces, dated, strict=True)
+                        for p, when, basis in written
                     ],
                 )
                 repaired += 1
-                sort_again = sort_again or len(pieces) > 1 or dated[0][0] != row.event_date
+                sort_again = sort_again or len(written) > 1 or written[0][1] != row.event_date
             # New pieces have no pile yet, and what was found in words that moved is gone from the kept one. An entry
             # with another date, or none now, may have to be read in full.
             if sort_again:

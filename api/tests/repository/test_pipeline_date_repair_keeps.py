@@ -203,7 +203,9 @@ async def test_a_date_after_the_records_were_received_stays_marked_as_time_passe
 async def test_a_second_run_never_takes_the_mark_off_a_wrong_date(
     case: Case, env: dict[str, Any], lines: list[str], stored: dt.date, basis: str, born: list[dt.date]
 ) -> None:
-    assert await case.run(lines, "TSH 4", stored, basis, born=born, **env) == (stored, "please_check")
+    # A stored date that is the recorded date of birth is cleared and stays marked; any other stays, marked.
+    after = None if stored in born else stored
+    assert await case.run(lines, "TSH 4", stored, basis, born=born, **env) == (after, "please_check")
 
 
 @pytest.mark.parametrize(
@@ -270,16 +272,22 @@ BORN = [dt.date(1969, 3, 14)]
     ("lines", "born"),
     [
         (["DOB:", "02/05/2019 TSH 4"], []),
-        (["DOB:", "02/05/2019 TSH 4"], BORN),
         (["Born 02/05/2019 TSH 4"], BORN),
     ],
-    ids=["label alone", "label alone, birth recorded", "not the recorded birth date"],
+    ids=["label alone", "not the recorded birth date"],
 )
 async def test_a_date_a_birth_label_may_not_own_leaves_the_fact_marked_never_silently_undated(
     case: Case, env: dict[str, Any], lines: list[str], born: list[dt.date]
 ) -> None:
     cited = lines[-1].removeprefix("Born ")
     assert await case.run(lines, cited, None, None, born=born, **env) == (None, "please_check")
+
+
+async def test_another_date_after_a_label_alone_is_kept_and_marked_when_the_birth_date_is_recorded(
+    case: Case, env: dict[str, Any]
+) -> None:
+    got = await case.run(["DOB:", "02/05/2019 TSH 4"], "02/05/2019 TSH 4", None, None, born=BORN, **env)
+    assert got == (dt.date(2019, 5, 2), "please_check")
 
 
 @pytest.mark.parametrize("born", [[], BORN], ids=["none recorded", "recorded and the same"])

@@ -144,22 +144,51 @@ def _pointed(
     return hits[-1], hits[-1] in above[first:]
 
 
-def _doubtful_births(
+@dataclass(frozen=True)
+class _Births:
+    """What the page's birth labels mean for dating (F12)."""
+
+    left_out: frozenset[str] = frozenset()  # words no date is read from
+    doubtful: frozenset[str] = frozenset()  # a fact they could date, or that they stand before, gets no date
+    soft: frozenset[str] = frozenset()  # may be a real date: kept, and a fact they touch is marked
+    dates: frozenset[dt.date] = frozenset()  # birth dates: a stored one is cleared
+    soft_dates: frozenset[dt.date] = frozenset()  # also marked where another printing of them dates a fact
+    blank: frozenset[str] = frozenset()  # on the label behind a blank field: a fact left undated there is marked
+    unsure: frozenset[dt.date] = frozenset()  # doubtful or behind a blank: an entry printing one again is marked
+
+
+def birth_reading(
     live: Sequence[tuple[str, str]],
     lines: Mapping[str, int] | None,
     pack: MergedPack,
     anchor: dt.date | None,
     births: Collection[dt.date],
-) -> set[str]:
-    """The words of dates a birth label may or may not own. The recorded date of birth is never among them: it is the
-    birth date wherever it stands. Another date is doubtful when a date of birth is recorded (it is another day), when
-    it opens the line after the label, or when an empty bracket or cell stands between them. The label is the last word
-    before the date that holds a letter: a dash or bar is not one."""
+) -> _Births:
+    placed = None if lines is None else tuple(lines.items())
+    return _reading(tuple(live), placed, pack, anchor, tuple(births))
+
+
+@dates.page_scoped  # every step of dating one fact asks for the same reading
+def _reading(
+    live: tuple[tuple[str, str], ...],
+    placed: tuple[tuple[str, int], ...] | None,
+    pack: MergedPack,
+    anchor: dt.date | None,
+    births: tuple[dt.date, ...],
+) -> _Births:
+    """The recorded date of birth is the birth date wherever it stands, and never in doubt. Another date printed by
+    a birth label is written on the label (same line, nothing empty between), or merely follows it (it opens the next
+    line, or an empty bracket or cell stands between). The label is the last word before the date that holds a letter.
+
+    With no date of birth recorded, both are birth dates, and one that merely follows is doubtful. With one recorded,
+    a date on the label is left out and doubtful (it is another day), and one that merely follows is kept, marked."""
+    lines = None if placed is None else dict(placed)
     labelled, _ = dates.labelled_births(live, pack, anchor)
     if not labelled:
-        return set()
+        return _Births(dates=frozenset(births))
     place = {w: i for i, (w, _) in enumerate(live)}
-    out: set[str] = set()
+    left_out, doubtful, soft, known = set(labelled), set[str](), set[str](), set(births)
+    soft_dates, blank, unsure = set[dt.date](), set[str](), set[dt.date]()
     for date in dates.find([(w, t) for w, t in live if w in labelled], pack):
         if births and dates.is_birth(date, births):
             continue
@@ -170,31 +199,93 @@ def _doubtful_births(
         between = "".join(t for _, t in live[at + 1 : place[first]])
         empty = any(mark in between for mark in ("()", "[]", "{}", "<>", "||"))
         own_line = lines is None or (at >= 0 and lines.get(live[at][0]) == lines.get(first))
-        if empty or not own_line or births:
-            out |= set(date.word_ids)
-    return out
+        # Behind only a blank field on the label's own line ("____", "=", "<", "[ ]"), alone, glued to the label or
+        # after its punctuation, it is written on the label.
+        label = live[at][1] if at >= 0 else ""
+        gap = label[max((n + 1 for n, c in enumerate(label) if c.isalpha()), default=0) :] + between
+        behind_blank = own_line and bool(set(gap) & set("_=<>[](){}")) and not any(c.isalnum() for c in gap)
+        if behind_blank:
+            blank |= set(date.word_ids)
+        follows = not own_line or (empty and not (births and behind_blank))
+        if births and follows:
+            soft |= set(date.word_ids)
+            left_out -= set(date.word_ids)
+            soft_dates.add(dates.resolve_century(date, anchor or dt.date.today()).value)
+            continue
+        if births or follows:
+            doubtful |= set(date.word_ids)
+        read = dates.resolve_century(date, anchor or dt.date.today())
+        known.add(read.value)
+        if births or follows or behind_blank:
+            unsure.add(read.value)
+    return _Births(
+        frozenset(left_out),
+        frozenset(doubtful),
+        frozenset(soft),
+        frozenset(known),
+        frozenset(soft_dates),
+        frozenset(blank),
+        frozenset(unsure),
+    )
 
 
-def _doubt_near(
+def _between(
+    marked: Collection[str], one: Collection[str], other: Collection[str], live: Sequence[tuple[str, str]]
+) -> bool:
+    """Whether any of `marked` stands among or between the words of `one` and `other`."""
+    place = {w: i for i, (w, _) in enumerate(live)}
+    span = [place[w] for w in (*one, *other) if w in place]
+    return bool(span) and any(min(span) <= place[w] <= max(span) for w in marked if w in place)
+
+
+def guard_entry(
+    when: dt.date | None,
+    basis: str | None,
+    date_word_ids: Collection[str],
+    span: Sequence[str],
+    live: Sequence[tuple[str, str]],
+    reading: _Births,
+) -> tuple[dt.date | None, str | None]:
+    """`_guarded` for an entry, whose words (`span`, from the date's when it is above the entry) hold its date."""
+    words = set(span)
+    if reading.doubtful & words:
+        return None, dates.PLEASE_CHECK
+    if when is None:
+        return None, dates.PLEASE_CHECK if basis or (reading.soft | reading.blank) & words else None
+    if when in reading.soft_dates or _between(reading.soft, date_word_ids, span[:1], live):
+        return when, dates.PLEASE_CHECK
+    return when, basis
+
+
+def _guarded(
+    got: Dated,
     word_ids: Sequence[str],
     live: Sequence[tuple[str, str]],
     lines: Mapping[str, int] | None,
-    pack: MergedPack,
-    anchor: dt.date | None,
-    births: Collection[dt.date],
-) -> bool:
-    """Whether a doubtful birth reading is one that could date the fact: in the cited words, on their line or on the
-    line above."""
-    unsure = _doubtful_births(live, lines, pack, anchor, births)
-    if not unsure:
-        return False
-    near = set(word_ids)
+    reading: _Births,
+) -> Dated:
+    """`got` as the page's birth labels allow it: never a birth date, never a date past a doubtful birth reading, and
+    never left undated without a mark when such a reading is why."""
+    refused = Dated(basis=dates.PLEASE_CHECK, birth_doubt=True)
+    near = set(word_ids) if lines is None else set[str]()
     if lines is not None:
-        first = min((lines[w] for w in word_ids if w in lines), default=None)
-        near |= {w for w, _ in live if first is not None and lines.get(w) in (first - 1, first)}
-    return bool(unsure & near)
+        # The fact's last line and the one above it. A date kept with the fact since ingest widens its cited words
+        # upwards, and the repair must see what ingest saw.
+        last = max((lines[w] for w in word_ids if w in lines), default=None)
+        near |= {w for w, _ in live if last is not None and lines.get(w) in (last - 1, last)}
+    if reading.doubtful & near:
+        return refused
+    if got.when is None:  # a doubtful date anywhere above may be the one that should have dated it
+        labelled = reading.doubtful | reading.soft | reading.blank
+        return refused if _between(labelled, [live[0][0]] if live else [], word_ids, live) else got
+    if got.when in reading.dates or _between(reading.doubtful, got.date_word_ids, word_ids, live):
+        return refused
+    if got.when in reading.soft_dates or _between(reading.soft, got.date_word_ids, word_ids, live):
+        return replace(got, basis=dates.PLEASE_CHECK)
+    return got
 
 
+@dates.reading_pages()
 def resolve_fact_event_date(
     kind: str,
     fields: Mapping[str, Any],
@@ -212,8 +303,6 @@ def resolve_fact_event_date(
     (word id and polygon) tell the lines, so a birth label that stands alone is seen as it is at ingest."""
     live = [(w, t) for w, t in ordered if w not in struck]
     lines = None if boxes is None else dates.line_numbers(boxes)
-    if _doubt_near(word_ids, live, lines, pack, anchor, dates_of_birth):
-        return None, dates.PLEASE_CHECK  # before any date is read: never another one unmarked
     got = _resolve(
         kind, fields, word_ids, ordered, struck, None, pack, allow_century=allow_century, anchor=anchor,
         births=dates_of_birth,
@@ -221,7 +310,8 @@ def resolve_fact_event_date(
     # The same guards as at ingest (`date_a_fact`): nothing from before the birth, nothing silently left out.
     born = min(dates_of_birth, default=None)
     if got.when is not None and born is not None and got.when < born:
-        return None, dates.PLEASE_CHECK
+        got = Dated(basis=dates.PLEASE_CHECK)
+    got = _guarded(got, word_ids, live, lines, birth_reading(live, lines, pack, anchor, dates_of_birth))
     return got.when, got.basis
 
 
@@ -240,9 +330,8 @@ def _resolve(
 ) -> Dated:
     ids = set(word_ids)
     live = [(w, t) for w, t in ordered if w not in struck]
-    # A date printed after a birth label dates nothing, whether or not a date of birth is recorded.
-    labelled, _ = dates.labelled_births(live, pack, anchor)
-    live = [(w, t) for w, t in live if w not in labelled]
+    left_out = birth_reading(live, lines, pack, anchor, births).left_out  # a birth date dates nothing
+    live = [(w, t) for w, t in live if w not in left_out]
     cited = [(w, t) for w, t in live if w in ids]
     if not cited:
         return Dated()
@@ -261,6 +350,7 @@ def _resolve(
     return Dated(printed.value, basis, (), printed.word_ids)
 
 
+@dates.reading_pages()
 def line_above_date(
     kind: str,
     fields: Mapping[str, Any],
@@ -283,6 +373,7 @@ def line_above_date(
     return line_above_of(word_ids, ordered, struck, lines, pack, anchor=anchor, skip=skip)
 
 
+@dates.reading_pages()
 def line_above_of(
     word_ids: Sequence[str],
     ordered: Sequence[tuple[str, str]],
@@ -306,10 +397,10 @@ def line_above_of(
         return None, None, []
     here = lines[live[first][0]]
     anchor = anchor or dt.date.today()
-    labelled, _ = dates.labelled_births(live, pack, anchor)
+    left_out = birth_reading(live, lines, pack, anchor, skip).left_out
     nearest: tuple[int, dates.Printed] | None = None
     for printed in dates.find(live, pack):
-        if set(printed.word_ids) & labelled:
+        if set(printed.word_ids) & left_out:
             continue
         last = position[printed.word_ids[-1]]
         if last >= first or lines.get(printed.word_ids[-1]) not in (here, here - 1):
@@ -387,6 +478,7 @@ def resolve_dated(
     return got.when, got.basis, list(got.cite)
 
 
+@dates.reading_pages()
 def date_a_fact(
     kind: str,
     fields: Mapping[str, Any],
@@ -405,9 +497,26 @@ def date_a_fact(
     With no date, basis is `please_check` when the model pointed at a date that is not printed where the fact is,
     or could not be read, else None."""
     live = [(w, t) for w, t in ordered if w not in struck]
-    if _doubt_near(word_ids, live, lines, pack, anchor, dates_of_birth):
-        # Asked before any date is read: no date and marked, never another date unmarked.
-        return Dated(basis=dates.PLEASE_CHECK, birth_doubt=True)
+    got = _chosen(
+        kind, fields, word_ids, ordered, struck, lines, pack,
+        anchor=anchor, line_above=line_above, dates_of_birth=dates_of_birth,
+    )  # fmt: skip
+    return _guarded(got, word_ids, live, lines, birth_reading(live, lines, pack, anchor, dates_of_birth))
+
+
+def _chosen(
+    kind: str,
+    fields: Mapping[str, Any],
+    word_ids: Sequence[str],
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    *,
+    anchor: dt.date,
+    line_above: bool,
+    dates_of_birth: Collection[dt.date],
+) -> Dated:
     got = _resolve(
         kind, fields, word_ids, ordered, struck, lines, pack, allow_century=True, anchor=anchor, births=dates_of_birth
     )
@@ -428,6 +537,7 @@ def date_a_fact(
     return Dated()
 
 
+@dates.reading_pages()
 def still_printed(
     kind: str,
     fields: Mapping[str, Any],
@@ -458,6 +568,7 @@ def still_printed(
     return None
 
 
+@dates.reading_pages()
 def repaired(
     kind: str,
     fields: Mapping[str, Any],
@@ -480,8 +591,32 @@ def repaired(
     A date is never dropped while it is printed on the page, only marked `please_check`. Another date takes its place
     only when the pointer kept with the fact says so, or it is the same printed day read in the other century. A date
     the software refused is never filled in without a pointer, so a second run gives the same answer."""
+    if checked and stored is not None:
+        return None  # the expert's own: its date is never changed here
     field = dates.date_field(pack, kind)
     pointed = str((fields.get(field) if field else None) or "").strip()
+    live = [(w, t) for w, t in ordered if w not in struck]
+    reading = birth_reading(live, lines, pack, anchor, dates_of_birth)
+
+    def pointers_date() -> Dated | None:
+        """The date the kept pointer gives beside a birth reading, unless it is a birth date itself."""
+        read = _resolve(
+            kind, fields, word_ids, ordered, struck, lines, pack,
+            allow_century=True, anchor=anchor, births=dates_of_birth,
+        )  # fmt: skip
+        if not pointed or read.when is None or read.when == stored or read.when in reading.dates:
+            return None
+        first = date_a_fact(
+            kind, fields, word_ids, ordered, struck, lines, pack,
+            anchor=anchor, line_above=not checked, dates_of_birth=dates_of_birth,
+        )  # fmt: skip
+        found = first if first.when == read.when else replace(read, basis=dates.PLEASE_CHECK)
+        if basis == dates.PLEASE_CHECK and dates.has_birth_label(live, pack):
+            return replace(found, basis=dates.PLEASE_CHECK)  # a page with a birth label keeps its marks
+        return found
+
+    if stored is not None and stored in reading.dates:  # a birth date dates nothing: another takes its place, or none
+        return pointers_date() or Dated(basis=dates.PLEASE_CHECK)
     marked = stored is not None and basis == dates.PLEASE_CHECK
     if stored is not None and marked and dates.doubtful(stored, dates_of_birth, anchor):
         return None  # marked and still impossible
@@ -495,14 +630,8 @@ def repaired(
         labelled = dates.labelled_births([(w, t) for w, t in ordered if w not in struck], pack, anchor)[1]
         if stored not in labelled:
             return None  # a date from the line above is read again only when it is, or may be, a birth date
-    if got.birth_doubt and pointed and stored is not None and not marked:
-        # The kept pointer still says which date is the fact's: a stored date it contradicts is corrected, marked.
-        read = _resolve(
-            kind, fields, word_ids, ordered, struck, lines, pack,
-            allow_century=True, anchor=anchor, births=dates_of_birth,
-        )  # fmt: skip
-        if read.when is not None and read.when != stored:
-            return replace(read, basis=dates.PLEASE_CHECK)
+    if got.birth_doubt and stored is not None and not marked and (corrected := pointers_date()) is not None:
+        return corrected  # the kept pointer still says which date is the fact's
     another_century = (
         stored is not None and got.when is not None and got.when != stored and _written(got.when) == _written(stored)
     )
@@ -553,7 +682,7 @@ def repaired(
         if held is not None:
             got = held
         elif got.when != stored and not other_century and not pointed_to:
-            words = _printed_at_all(stored, ordered, struck, lines, pack, anchor=anchor)
+            words = _printed_at_all(stored, ordered, struck, lines, pack, anchor=anchor, dates_of_birth=dates_of_birth)
             if words is None:
                 got = Dated(basis=dates.PLEASE_CHECK)  # printed nowhere on the page: it was never read from it
             else:
@@ -561,6 +690,11 @@ def repaired(
     if stored is not None and not marked and got.when == stored and has_words and got.basis != dates.PLEASE_CHECK:
         return None  # the date it has holds
     _, checked_basis = dates.checked(got.when, got.basis, dates_of_birth, anchor)
+    if basis == dates.PLEASE_CHECK and checked_basis != dates.PLEASE_CHECK and dates.has_birth_label(live, pack):
+        # A page with a birth label keeps its marks: the repair cannot tell why one was put there.
+        if stored is not None or got.when is None:
+            return None
+        checked_basis = dates.PLEASE_CHECK
     if checked and stored is None and checked_basis != dates.PRINTED:
         return None  # the expert has checked the fact and no screen marks it: only a date printed in full is added
     return replace(got, basis=checked_basis)
@@ -572,11 +706,12 @@ def _dates_but_births(
     lines: Mapping[str, int],
     pack: MergedPack,
     anchor: dt.date,
+    dates_of_birth: Collection[dt.date] = (),
 ) -> list[dates.Printed]:
-    """The page's printed dates, without those printed after a birth label."""
+    """The page's printed dates, without those a birth label leaves out."""
     live = [(w, t) for w, t in ordered if w not in struck]
-    births, _ = dates.labelled_births(live, pack, anchor)
-    return [d for d in printed_on(live, lines, pack) if not set(d.word_ids) & births]
+    left_out = birth_reading(live, lines, pack, anchor, dates_of_birth).left_out
+    return [d for d in printed_on(live, lines, pack) if not set(d.word_ids) & left_out]
 
 
 def _prints(date: dates.Printed, day: dt.date) -> bool:
@@ -593,15 +728,17 @@ def _printed_at_all(
     pack: MergedPack,
     *,
     anchor: dt.date,
+    dates_of_birth: Collection[dt.date] = (),
 ) -> tuple[str, ...] | None:
     """The words that print `day` anywhere on the page, or None: as a date the software reads, or else as its day,
     month and year side by side in a form it does not. A loose match only ever keeps a date, marked."""
-    found = _dates_but_births(ordered, struck, lines, pack, anchor)
+    found = _dates_but_births(ordered, struck, lines, pack, anchor, dates_of_birth)
     read = next((d.word_ids for d in found if _prints(d, day)), None)
     if read:
         return read
-    labelled, _ = dates.labelled_births([(w, t) for w, t in ordered if w not in struck], pack, anchor)
-    return _written_loosely(day, ordered, struck | labelled, lines, pack)
+    live = [(w, t) for w, t in ordered if w not in struck]
+    left_out = birth_reading(live, lines, pack, anchor, dates_of_birth).left_out
+    return _written_loosely(day, ordered, struck | left_out, lines, pack)
 
 
 _PARTS = re.compile(r"\d+(?:[^\W\d_]{1,3}(?![^\W\d_]))?|[^\W\d_]+")  # "12th" is one part, 12
@@ -657,9 +794,8 @@ def _dated_above(
     last = max((lines[w] for w in word_ids if w in lines), default=None)
     if last is None:
         return None
-    found = [
-        d for d in _dates_but_births(ordered, struck, lines, pack, anchor) if not dates.is_birth(d, dates_of_birth)
-    ]
+    dated = _dates_but_births(ordered, struck, lines, pack, anchor, dates_of_birth)
+    found = [d for d in dated if not dates.is_birth(d, dates_of_birth)]
     above = [(lines[d.word_ids[-1]], d) for d in found if lines.get(d.word_ids[-1], last + 1) <= last]
     if not above:
         return None
