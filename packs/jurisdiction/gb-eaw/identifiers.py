@@ -84,7 +84,9 @@ DOB_LABELLED = re.compile(
     # After "born", which ends ordinary sentences ("Baby born. 12/05/2019 Discharged"), never a full stop, comma or
     # semicolon, nor a bracket closing one that did not open here. Both runs are bounded, so a long run costs nothing.
     r"\b(?:(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth)[\s:\-.,;=()\[\]{}<>\u2013\u2014\"'*|_]{0,40}"
-    r"|Born(?:\s+on)?(?:[\s:\-\u2013\u2014|(\[{<=_]|\(\s?\)|\[\s?\]|\{\s?\}|<\s?>){0,40})(" + _DATE + r")",
+    # "<" after "born" is "under" ("born <37 weeks"): taken only as an empty "< >" or right before a whole date.
+    r"|Born(?:\s+on)?(?:[\s:\-\u2013\u2014|(\[{=_]|\(\s?\)|\[\s?\]|\{\s?\}|<\s?>|<(?=\s?\d{1,2}[/.\-]\d{1,2}[/.\-]))"
+    r"{0,40})(" + _DATE + r")(?![/.\-]?\d)",  # not the front of another date: "born 37 weeks 01/06/2019"
     re.I,
 )
 # UK phone numbers: +44 / 0044 / leading 0, then 9-10 digits in groups. (?<!\w) not \b so a leading "+" works.

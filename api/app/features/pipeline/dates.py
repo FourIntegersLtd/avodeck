@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -89,6 +89,7 @@ def _numeric(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     return Printed((word_id,), value, other if other != value else None, ambiguous=len(match.group(1)) == 2)
 
 
+@lru_cache(maxsize=8192)  # the same words are read again and again while a page's facts are dated
 def _single(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     if _YEAR_FIRST.match(text) or _MONTH_WORD.match(text):
         value = _read(_EDGES.sub("", text), pack.date_order, pack.language)
@@ -98,6 +99,11 @@ def _single(word_id: str, text: str, pack: MergedPack) -> Printed | None:
 
 def find(words: Sequence[tuple[str, str]], pack: MergedPack) -> list[Printed]:
     """The dates printed in `words` (`(word_id, text)` in reading order)."""
+    return list(_found(tuple(words), pack))
+
+
+@lru_cache(maxsize=64)  # small: it holds page words. One page is searched many times while its facts are dated
+def _found(words: tuple[tuple[str, str], ...], pack: MergedPack) -> tuple[Printed, ...]:
     found: list[Printed] = []
     i = 0
     while i < len(words):
@@ -128,7 +134,7 @@ def find(words: Sequence[tuple[str, str]], pack: MergedPack) -> list[Printed]:
                 i += 3
                 continue
         i += 1
-    return found
+    return tuple(found)
 
 
 def is_birth(printed: Printed, births: Collection[dt.date]) -> bool:
@@ -190,6 +196,7 @@ def event_date(model_date: str | None, found: Sequence[Printed], pack: MergedPac
     return values.pop(), PRINTED
 
 
+@lru_cache(maxsize=512)  # dating asks for it several times a fact, and the registry is copied on every read
 def date_field(pack: MergedPack, kind: str) -> str | None:
     for entry in pack.fact_kinds():
         if entry["key"] == kind:
@@ -288,8 +295,16 @@ def labelled_births(
     """The words of every date printed directly after a birth label, and those dates (read in the pack's date
     order; a two-digit year in the latest century not after `anchor`). The label words belong to the pack: its
     identifier recogniser says which text is a date of birth, so nothing country-specific is written here."""
+    ids, births = _births_by_label(tuple(words), pack, anchor)
+    return set(ids), list(births)
+
+
+@lru_cache(maxsize=64)
+def _births_by_label(
+    words: tuple[tuple[str, str], ...], pack: MergedPack, anchor: dt.date | None
+) -> tuple[frozenset[str], tuple[dt.date, ...]]:
     if not words:
-        return set(), []
+        return frozenset(), ()
     spans: list[tuple[int, int]] = []
     text = ""
     for _, word in words:
@@ -298,7 +313,7 @@ def labelled_births(
         text = f"{text} {word}" if text else word
     ids: set[str] = set()
     births: list[dt.date] = []
-    for start, end, kind in pack.identifier_recognisers()(text):
+    for start, end, kind in _identifiers(text, pack.identifier_recognisers()):
         if kind != DATE_OF_BIRTH:
             continue
         ids.update(w for (w, _), (a, b) in zip(words, spans, strict=True) if a < end and b > start)
@@ -309,4 +324,28 @@ def labelled_births(
         if read.ambiguous and anchor is not None:
             read = resolve_century(read, anchor)
         births.append(read.value)
-    return ids, births
+    return frozenset(ids), tuple(births)
+
+
+@lru_cache(maxsize=64)  # one page's words are searched many times while its facts are dated
+def _identifiers(text: str, recognise: Callable[[str], list[tuple[int, int, str]]]) -> tuple[tuple[int, int, str], ...]:
+    return tuple(recognise(text))
+
+
+@lru_cache(maxsize=4096)
+def _ends_a_birth_label(phrase: str, recognise: Callable[[str], Iterable[tuple[int, int, str]]]) -> bool:
+    probe = f"{phrase} 01/01/2000"
+    return any(kind == DATE_OF_BIRTH and start == len(phrase) + 1 for start, _, kind in recognise(probe))
+
+
+def has_birth_label(words: Sequence[tuple[str, str]], pack: MergedPack) -> bool:
+    """Whether a birth label stands anywhere on the page, with a date of its own or not. What a label is belongs to
+    the pack's identifier recogniser, asked whether a date written after these words would be a date of birth."""
+    texts = [t for _, t in words]
+    recognise = pack.identifier_recognisers()
+    return any(
+        _ends_a_birth_label(" ".join(texts[max(0, i - back) : i + 1]), recognise)
+        for i, t in enumerate(texts)
+        if any(c.isalpha() for c in t)
+        for back in (0, 1, 2)
+    )
