@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Schemas } from "../../foundation/platform-client";
 import { PageRef } from "../../foundation/ui";
-import { CARD, CHIP_ROW, chipLeft, GAP, HEAD, ROW } from "./boardGeometry";
+import { CARD, CHIP_ROW, GAP, HEAD, ROW } from "./boardGeometry";
 import { GapConnectors } from "./GapConnectors";
 import { useHighlightAttrs } from "./highlight";
 import { QuestionChip } from "./QuestionChip";
@@ -13,7 +13,7 @@ import { useCardMotion } from "./useCardMotion";
 import { TimelineFooter } from "./TimelineFooter";
 import { DateMarkIcon, LaneIcon } from "./laneIcons";
 import { axisIso, DateToCheck, kindWord, longDate, NotCheckedTag, useKindWord, useNotChecked } from "./shared";
-import { axisMarks, dayMs, foldChips, groupByDay, layoutLane, levelFor, type Level, type StoryGroup } from "./storyLayout";
+import { axisMarks, dayMs, foldChips, groupByDay, layoutLane, levelFor, placeChips, type Level, type StoryGroup } from "./storyLayout";
 import { w, type WordKey } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
 
@@ -31,11 +31,11 @@ const shortDay = (iso: string) => formatDay(iso, undefined, "short");
 export const entryLabel = (e: Event, word: (kind: string) => string = kindWord) => w("timeline.card_label", { kind: word(e.kind), date: longDate(axisIso(e)) });
 const DATE_MARKS: Record<string, WordKey> = { printed_century: "timeline.date_assumed_century", line_above: "timeline.date_from_line_above", please_check: "timeline.date_unclear" };
 /** The mark a sighted reader sees where the full note has no room: an icon and words, never colour alone. */
-export function SeenDateMark() {
+export function SeenDateMark({ small = false }: { small?: boolean }) {
   return (
     <span className="av-story-card__check" aria-hidden="true">
       <DateMarkIcon />
-      <span>{w("timeline.check_the_date")}</span>
+      {!small && <span>{w("timeline.check_the_date")}</span>}
     </span>
   );
 }
@@ -204,7 +204,7 @@ function LaneRow({
             {layout.cards.map((c) => (
               <GroupCard key={c.group.key} group={c.group} x={c.x} row={reserve + c.row} numbers={numbers} selected={!!selectedId && c.group.events.some((e) => e.fact_id === selectedId)} onOpen={onOpen} />
             ))}
-            {layout.chips.map((chip) => {
+            {placeChips(layout.chips, track, (c) => c.groups.some((g) => g.events.some(dateToCheck))).map((chip) => {
               const events = chip.groups.flatMap((g) => g.events);
               const day = longDate(chip.groups[0]!.date);
               const near = events.some(dateToCheck) ? `${day}. ${w("common.date_please_check")}` : day;
@@ -213,7 +213,7 @@ function LaneRow({
                   key={chip.groups[0]!.key}
                   type="button"
                   className={events.some(dateToCheck) ? "av-story-more av-story-more--marked" : "av-story-more"}
-                  style={{ left: chipLeft(chip.x, track, events.some(dateToCheck)), top: (reserve + used) * ROW + 8 }}
+                  style={{ left: chip.left, top: (reserve + used) * ROW + 8 }}
                   data-facts={events.map((e) => e.fact_id).join(" ")}
                   onClick={() => onOpen(events)}
                 >

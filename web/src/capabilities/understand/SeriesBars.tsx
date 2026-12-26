@@ -16,6 +16,7 @@ type Bar = NonNullable<Lane["series"]>[number];
 const MAX_ROWS = 3;
 const LABEL_MARGIN_DAYS = 30;
 const MIN_WIDTH = 48;
+const ROOM_FOR_WORDS = 200; // narrower, the mark is its icon alone: words would be cut off and crowd out the label
 const DAY = 86_400_000;
 
 /** The bars that fit, each with its row: packed greedily by time (dates, not pixels), at most three rows. */
@@ -73,7 +74,7 @@ export function SeriesBars({ lane, toX, onOpen }: { lane: Lane; toX: (iso: strin
           >
             <span className="av-series-bar__head">
               <span className="av-series-bar__label">{bar.label}</span>
-              {events.some(dateToCheck) && <SeenDateMark />}
+              {events.some(dateToCheck) && <SeenDateMark small={width < ROOM_FOR_WORDS} />}
             </span>
             <span className="av-visually-hidden"> · {seriesIssues(bar.count, longDate(bar.first), longDate(bar.last))}</span>
             {events.some(dateToCheck) && <span className="av-visually-hidden"> · {w("common.date_please_check")}</span>}

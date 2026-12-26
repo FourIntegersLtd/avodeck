@@ -261,3 +261,38 @@ async def test_a_checked_fact_gains_no_date_the_software_worked_out(case: Case, 
     """A century chosen after the expert checked it would show as certain: they never saw it."""
     lines = ["12/05/86 TSH 4"]
     assert await case.run(lines, "12/05/86 TSH 4", None, None, status="verified", **env) == (None, None)
+
+
+BORN = [dt.date(1969, 3, 14)]
+
+
+@pytest.mark.parametrize(
+    ("lines", "born"),
+    [
+        (["DOB:", "02/05/2019 TSH 4"], []),
+        (["DOB:", "02/05/2019 TSH 4"], BORN),
+        (["Born 02/05/2019 TSH 4"], BORN),
+    ],
+    ids=["label alone", "label alone, birth recorded", "not the recorded birth date"],
+)
+async def test_a_date_a_birth_label_may_not_own_leaves_the_fact_marked_never_silently_undated(
+    case: Case, env: dict[str, Any], lines: list[str], born: list[dt.date]
+) -> None:
+    cited = lines[-1].removeprefix("Born ")
+    assert await case.run(lines, cited, None, None, born=born, **env) == (None, "please_check")
+
+
+@pytest.mark.parametrize("born", [[], BORN], ids=["none recorded", "recorded and the same"])
+async def test_a_date_right_after_a_birth_label_on_its_line_is_left_out_with_no_mark(
+    case: Case, env: dict[str, Any], born: list[dt.date]
+) -> None:
+    assert await case.run(["DOB: 14/03/1969", "TSH 4"], "TSH 4", None, None, born=born, **env) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "line", ["DOB (14/03/1969) TSH 4", "Date of birth: [14/03/1969] TSH 4", "DOB - (14/03/1969) TSH 4"]
+)
+async def test_brackets_between_a_birth_label_and_its_date_do_not_hide_it(
+    case: Case, env: dict[str, Any], line: str
+) -> None:
+    assert await case.run([line], line, None, None, **env) == (None, None)

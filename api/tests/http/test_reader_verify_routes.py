@@ -33,6 +33,7 @@ from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.http import etag
 from app.features.pipeline.paths import word_purpose
+from app.features.reader import timeline_date
 from app.features.reader.log import ReaderPageReadLog
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question
@@ -1205,3 +1206,22 @@ async def test_another_record_of_the_day_says_when_its_date_needs_checking(
     listed = await facts(client, world)
     related = next(f for f in listed if f["kind"] == "prescription")["related"]
     assert {r["kind"]: r["date_to_check"] for r in related} == {"examination": True, "safety_netting": False}
+
+
+async def test_checking_keeps_the_mark_on_a_date_that_was_refused(
+    admin: psycopg.Connection, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check resolver answers "no date, please check": that is what is stored, not nothing at all."""
+
+    async def refused(*_: Any) -> tuple[None, str]:
+        return None, "please_check"
+
+    monkeypatch.setattr(timeline_date, "resolve_for_verify", refused)
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["kind"] == "examination")
+    admin.execute("update app.facts set event_date = null, date_basis = null where id = %s", (fact["id"],))
+    fact = next(f for f in await facts(client, world) if f["id"] == fact["id"])
+    assert (await act(client, world, fact, action="correct")).status_code == 200
+    stored = admin.execute("select event_date, date_basis from app.facts where id = %s", (fact["id"],)).fetchone()
+    assert stored == (None, "please_check")

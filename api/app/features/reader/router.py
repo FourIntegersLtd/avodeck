@@ -487,12 +487,15 @@ async def _resolved_date(
     fields: dict,  # type: ignore[type-arg]
     word_ids: list[str],
 ) -> tuple[date | None, str | None]:
-    """The date an undated fact gets as it is checked, and how it was read; both None when there is none."""
+    """The date an undated fact gets as it is checked, and how it was read; both None when there is none. A date
+    that was refused comes back as no date, `please_check`, so the mark stays."""
     library: PackLibrary = request.app.state.packs
     resolved, basis = await timeline_date.resolve_for_verify(
         conn, _crypto(request), library, case_id, before["page_id"], before["kind"], fields, word_ids
     )
-    return (None, None) if resolved is None else (resolved, basis)
+    if resolved is None:
+        return None, basis if basis == "please_check" else None
+    return resolved, basis
 
 
 async def _results_kinds(request: Request, conn: DbConn, case_id: uuid.UUID) -> set[str]:
