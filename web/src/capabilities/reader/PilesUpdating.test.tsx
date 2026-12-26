@@ -28,7 +28,7 @@ test("the order stays and is said to be being updated", async () => {
 test("with everything on the must-read list read, it is still said that the list may change", async () => {
   mockOrder([orderEntry(3, { core: true, core_reason: "kind", read: true, locked: false }), orderEntry(4)], { updating: true });
   at("core");
-  expect(await screen.findByRole("link", { name: /^Must read in full 1 of 1 read/ })).toBeVisible();
+  expect((await screen.findByRole("heading", { level: 2, name: "Must read in full" })).parentElement).toHaveTextContent("1 of 1 read");
   expect(screen.getByText(NOTE)).toBeVisible();
 });
 

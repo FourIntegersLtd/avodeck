@@ -80,6 +80,7 @@ test("a clip drawn on the reader is dragged into the opinion, kept after a reloa
   // 2. The opinion: drag the clip card into the gap between the two paragraphs.
   await test.step("drag the clip into the gap between two paragraphs", async () => {
     await page.goto(OPINION);
+    await page.getByRole("button", { name: /^Clips/ }).click();
     const panel = page.getByRole("region", { name: "Clips" });
     await expect(panel.getByText("The blood test", { exact: true })).toBeVisible();
     const handle = page.getByLabel(`Drag clip from page ${PAGE_NO} into the report`);

@@ -53,7 +53,7 @@ for (const { name, pack } of PACKS) {
         await expect(page.getByText("Search by meaning: This search ran on part of the records")).toBeVisible();
         await expect(page.getByRole("status").filter({ hasText: "We unticked 12 words" }).getByRole("link", { name: "Check your issues" })).toBeVisible();
         const colour = (text: string) => page.getByText(text, { exact: true }).first().evaluate((el) => getComputedStyle(el).color);
-        expect(await colour("Not read yet")).toBe("rgb(79, 89, 83)"); // slate, never the green of what is done
+        expect(await colour("Not read yet")).toBe("rgb(22, 32, 27)"); // ink, never the green of what is done nor a faded grey
         expect(await colour("You've read this")).toBe("rgb(30, 107, 78)");
         if (pile === "none") {
           await expect(page.getByText("100 of 100 answered")).toBeVisible();

@@ -309,6 +309,7 @@ test("checked facts not linked to the question are listed, and one click uses on
   const { user } = renderAt(url);
   const list = await screen.findByRole("region", { name: M["write.opinion.unlinked"] });
   expect(screen.getByText(/checked it and linked it to this question/)).toBeInTheDocument();
+  await user.click(within(list).getByRole("button", { name: `${M["write.opinion.unlinked"]} 1` })); // starts closed
   await user.click(within(list).getByRole("button", { name: M["write.opinion.use_fact"]! }));
   await waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "POST", body: { fact_id: FACT_2, question_id: Q1 } }));
   expect(await screen.findByRole("button", { name: /Weight loss of a stone.*p\.214/ })).toBeInTheDocument();

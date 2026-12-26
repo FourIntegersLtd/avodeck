@@ -47,3 +47,11 @@
 .av-write-check__words { margin: 0; padding: var(--space-3) var(--space-4); background: var(--surface); border-radius: var(--radius); font-family: Georgia, serif; font-size: 17px; }
 .av-write-check .av-pageview__paper { max-height: 40vh; }
 .av-write-mark { position: absolute; background: color-mix(in srgb, var(--highlighter) 60%, transparent); outline: 2px solid var(--highlighter-border); border-radius: 2px; pointer-events: none; }
+/* S15 left column: headings that open and close, and long lists that scroll inside themselves. */
+.av-write-disclosure { margin: 0; }
+.av-write-disclosure button { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--button-min-height); padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.av-write-disclosure svg { flex: none; }
+.av-write-disclosure button[aria-expanded="true"] svg { transform: rotate(90deg); }
+/* The padding keeps room for the focus ring, which a scrolling box would otherwise cut off. */
+.av-write-scroll { max-height: 50vh; overflow-y: auto; padding: var(--space-2); scroll-padding: var(--space-2); }
+.av-write-clips .av-clips__title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
