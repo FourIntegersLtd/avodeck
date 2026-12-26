@@ -301,3 +301,11 @@ def test_entries_of_an_earlier_check_that_are_no_longer_in_the_records_are_count
 def test_the_picture_sent_to_a_colleague_carries_the_name_the_screens_use() -> None:
     """The screens say "Checks by colleagues"; "spot check" is the expert's own sample of the records."""
     assert word("en", "spot_check_watermark", ref="1a2b3c4d") == "Check by a colleague 1a2b3c4d"
+
+
+def test_entries_whose_date_is_to_check_are_their_own_group_not_a_year(pack: MergedPack, facts: ScopeFacts) -> None:
+    kind = facts.entries[0].kind
+    entries = (*facts.entries, EntryOpened(kind, 1945, True, to_check=True))
+    lines = fact_lines(replace(facts, entries=entries), pack)
+    by_year = next(line for line in lines if line.startswith("Entries by year"))
+    assert "date to check: 1 opened, 0 not opened" in by_year and "1945" not in by_year

@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
+import { chipLeft, MARKED_CHIP } from "./boardGeometry";
 import { consultation, entry, event, FACT_1, FACT_2, FACT_3, finding, inCase, link, overview, timeline } from "./testing";
 
 const CHECK = "Please check this date on the page";
@@ -128,4 +129,12 @@ test("a counted mark and a series bar carry a mark that can be seen", async () =
   await screen.findByRole("region", { name: "Lane one words" });
   const bar = container.querySelector<HTMLElement>(".av-series-bar")!;
   expect(within(bar).getByText("Check the date")).not.toHaveClass("av-visually-hidden");
+  // never inside the label that is cut off with an ellipsis
+  expect(within(bar).getByText("Check the date").closest(".av-series-bar__label")).toBeNull();
+});
+
+test("a counted mark stays inside the right edge, however wide it is", () => {
+  expect(chipLeft(990, 1000, false)).toBe(936);
+  expect(chipLeft(990, 1000, true)).toBe(1000 - MARKED_CHIP);
+  expect(chipLeft(-5, 1000, true)).toBe(0);
 });

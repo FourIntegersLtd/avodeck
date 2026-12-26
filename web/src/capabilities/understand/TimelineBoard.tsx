@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Schemas } from "../../foundation/platform-client";
 import { PageRef } from "../../foundation/ui";
-import { CARD, CHIP_ROW, GAP, HEAD, ROW } from "./boardGeometry";
+import { CARD, CHIP_ROW, chipLeft, GAP, HEAD, ROW } from "./boardGeometry";
 import { GapConnectors } from "./GapConnectors";
 import { useHighlightAttrs } from "./highlight";
 import { QuestionChip } from "./QuestionChip";
@@ -212,8 +212,8 @@ function LaneRow({
                 <button
                   key={chip.groups[0]!.key}
                   type="button"
-                  className="av-story-more"
-                  style={{ left: Math.max(0, Math.min(chip.x, track - 64)), top: (reserve + used) * ROW + 8 }}
+                  className={events.some(dateToCheck) ? "av-story-more av-story-more--marked" : "av-story-more"}
+                  style={{ left: chipLeft(chip.x, track, events.some(dateToCheck)), top: (reserve + used) * ROW + 8 }}
                   data-facts={events.map((e) => e.fact_id).join(" ")}
                   onClick={() => onOpen(events)}
                 >
