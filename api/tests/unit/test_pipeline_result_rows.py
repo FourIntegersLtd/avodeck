@@ -1114,3 +1114,14 @@ def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_un
                     if got.doubt is None:
                         kept.append(("|".join(cells), its["name"], other[what]))
     assert kept == []
+
+
+@pytest.mark.parametrize("its_range", ["130 - 170", "130 to 170", "130-170"])
+@pytest.mark.parametrize("empty", ["-", "\u2013"])
+def test_a_dash_between_a_figure_and_its_range_does_not_make_the_figure_part_of_it(its_range: str, empty: str) -> None:
+    also = {"reference_range": its_range}
+    for page in both_ways(f"CRP|45|High|0-5|mg/L|Hb|128|{empty}|{its_range}|g/L"):
+        got = page.check(["45"], name="CRP", unit="mg/L", also=also, units=["mg/L", "g/L"])
+        assert got.doubt == result_rows.OTHER_ROW and "reference_range" in got.leave_out
+    for page in both_ways(f"Hb|128|{empty}|{its_range}|g/L"):
+        assert page.check(["128"], name="Hb", unit="g/L", also=also) == result_rows.Checked()
