@@ -204,7 +204,7 @@ async def test_the_timeline_facts_open_a_sealed_value(
     insert_fact(admin, case, page, "zz_visit", {}, NAMED, status="verified")
     await seal(worker_db, case)
     services.configure(
-        services.UnderstandServices(kit=None, crypto=cell_crypto(), embedder=None, packs=default_library())  # type: ignore[arg-type]
+        services.UnderstandServices(kit=None, crypto=cell_crypto(), embedder=None, packs=default_library())
     )
     state = SimpleNamespace(packs=default_library())
     request = SimpleNamespace(app=SimpleNamespace(state=state), state=SimpleNamespace())
