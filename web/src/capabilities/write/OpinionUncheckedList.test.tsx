@@ -1,0 +1,134 @@
+// S15, the left column: the long lists (findings not checked yet, checked facts not on the question) draw the first
+// five, the rest on asking, and "Not checked yet" opens and closes. Nothing is dropped or re-ordered.
+import { act, screen, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+import { http, json, server } from "../../test/api";
+import { CASE_A } from "../../test/fixtures";
+import { axeViolations, renderAt } from "../../test/render";
+import { chip, Q1, Q2, serve, suggestedFact, workspace } from "./testing";
+
+const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
+const id = (n: number) => `f0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const findings = (count: number) => Array.from({ length: count }, (_, i) => suggestedFact({ fact_id: id(i + 1), value: `Finding ${i + 1}` }));
+const unlinked = (count: number) => Array.from({ length: count }, (_, i) => chip({ fact_id: id(i + 101), value: `Loose fact ${i + 1}` }));
+
+function start(over: Parameters<typeof workspace>[1]) {
+  server.use(http.get("/v1/feature-flags", () => json({ flags: { verify_at_cite: true } })));
+  serve("launch", { workspace: workspace("launch", over) });
+  return renderAt(url);
+}
+
+const section = async (name: RegExp) => (await screen.findByRole("heading", { name })).closest("section")!;
+const drawn = (el: HTMLElement, words: RegExp) => within(el).queryAllByText(words).map((n) => n.textContent);
+const names = (word: string, count: number) => Array.from({ length: count }, (_, i) => `${word} ${i + 1}`);
+
+describe("Not checked yet", () => {
+  test("draws the first five in the server's order, then all of them on asking", async () => {
+    const { user } = start({ suggested: findings(12) });
+    const list = await section(/Not checked yet/);
+    expect(drawn(list, /^Finding \d+$/)).toEqual(names("Finding", 5));
+    await user.click(within(list).getByRole("button", { name: "Show all 12" }));
+    expect(drawn(list, /^Finding \d+$/)).toEqual(names("Finding", 12));
+    expect(await axeViolations(list)).toEqual([]);
+    await user.click(within(list).getByRole("button", { name: "Show fewer" }));
+    expect(drawn(list, /^Finding \d+$/)).toEqual(names("Finding", 5));
+  });
+
+  test("the heading carries the count and closes and opens the section", async () => {
+    const { user } = start({ suggested: findings(12) });
+    const list = await section(/Not checked yet/);
+    const heading = within(list).getByRole("button", { name: "Not checked yet 12" });
+    expect(heading).toHaveAttribute("aria-expanded", "true");
+    const body = document.getElementById(heading.getAttribute("aria-controls")!)!;
+    expect(body).toBeVisible();
+    await user.click(heading);
+    expect(heading).toHaveAttribute("aria-expanded", "false");
+    expect(body).not.toBeVisible();
+    expect(within(list).queryByRole("button", { name: "Show all 12" })).not.toBeInTheDocument();
+    await user.click(heading);
+    expect(body).toBeVisible();
+  });
+
+  test("with three findings there is no Show all", async () => {
+    start({ suggested: findings(3) });
+    const list = await section(/Not checked yet/);
+    expect(drawn(list, /^Finding \d+$/)).toEqual(names("Finding", 3));
+    expect(within(list).queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
+  });
+
+  test("another question starts open with the first five", async () => {
+    const { user, router } = start({ suggested: findings(12) });
+    let list = await section(/Not checked yet/);
+    await user.click(within(list).getByRole("button", { name: "Show all 12" }));
+    await user.click(within(list).getByRole("button", { name: "Not checked yet 12" }));
+    await act(() => router.navigate(`/cases/${CASE_A}/opinion?q=${Q2}`));
+    await screen.findByRole("heading", { name: "The facts for question 2" });
+    list = await section(/Not checked yet/);
+    expect(within(list).getByRole("button", { name: "Not checked yet 12" })).toHaveAttribute("aria-expanded", "true");
+    expect(drawn(list, /^Finding \d+$/)).toEqual(names("Finding", 5));
+  });
+});
+
+describe("Checked, not linked to this question yet", () => {
+  test("starts closed with its count, then draws five of eight, then all of them on asking", async () => {
+    const { user } = start({ unlinked: unlinked(8) });
+    const list = await section(/Checked, not linked/);
+    const heading = within(list).getByRole("button", { name: "Checked, not linked to this question yet 8" });
+    expect(heading).toHaveAttribute("aria-expanded", "false");
+    expect(drawn(list, /^Loose fact \d+$/)).toEqual([]);
+    await user.click(heading);
+    expect(drawn(list, /^Loose fact \d+$/)).toEqual(names("Loose fact", 5));
+    await user.click(within(list).getByRole("button", { name: "Show all 8" }));
+    expect(drawn(list, /^Loose fact \d+$/)).toEqual(names("Loose fact", 8));
+    await user.click(within(list).getByRole("button", { name: "Show fewer" }));
+    expect(drawn(list, /^Loose fact \d+$/)).toEqual(names("Loose fact", 5));
+  });
+});
+
+describe("the left column", () => {
+  const facts = (count: number) => Array.from({ length: count }, (_, i) => chip({ fact_id: id(i + 201), value: `Own fact ${i + 1}` }));
+  const clips = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: id(i + 301), page_no: 1, region: { x0: 0.1, y0: 0.2, x1: 0.6, y1: 0.4 }, rotation: 0, label: `Clip name ${i + 1}`, width_px: 900,
+      height_px: 400, sha256: "a".repeat(64), created_by: "p", created_at: "2026-11-17T10:00:00Z", removed_at: null,
+    }));
+  const withClips = (over: Parameters<typeof workspace>[1]) => {
+    const view = start(over);
+    server.use(
+      http.get("/v1/cases/:caseId/clips", () => json({ clips: clips(2) })),
+      http.get("/v1/cases/:caseId/clips/:id/image", () => json({}, 404)),
+    );
+    return view;
+  };
+
+  test("runs facts, not checked yet, clips, then not linked", async () => {
+    const { container } = withClips({ suggested: findings(2), unlinked: unlinked(2) });
+    await screen.findByRole("button", { name: "Clips 2" });
+    const headings = within(container.querySelector("aside")!).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings.slice(0, 4)).toEqual([
+      "The facts for question 1", "Not checked yet 2", "Clips 2", "Checked, not linked to this question yet 2",
+    ]);
+  });
+
+  test("the facts are always open: the first eight, then all of them on asking", async () => {
+    const { user } = start({ chips: facts(11) });
+    const list = await section(/The facts for question/);
+    expect(within(list).queryByRole("button", { name: /The facts for question/ })).not.toBeInTheDocument();
+    expect(drawn(list, /^Own fact \d+$/)).toEqual(names("Own fact", 8));
+    await user.click(within(list).getByRole("button", { name: "Show all 11" }));
+    expect(drawn(list, /^Own fact \d+$/)).toEqual(names("Own fact", 11));
+    await user.click(within(list).getByRole("button", { name: "Show fewer" }));
+    expect(drawn(list, /^Own fact \d+$/)).toEqual(names("Own fact", 8));
+  });
+
+  test("the clips start closed, and the panel shows when they are opened", async () => {
+    const { user } = withClips({});
+    const heading = await screen.findByRole("button", { name: "Clips 2" });
+    expect(heading).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Clips" })).not.toBeInTheDocument();
+    await user.click(heading);
+    expect(heading).toHaveAttribute("aria-expanded", "true");
+    const panel = screen.getByRole("region", { name: "Clips" });
+    expect(await within(panel).findByText("Clip name 1")).toBeInTheDocument();
+  });
+});
