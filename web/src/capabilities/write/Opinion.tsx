@@ -189,6 +189,7 @@ export function Opinion() {
 }
 
 function Loader({ caseId, chosen }: { caseId: string; chosen: Chosen }) {
+  const [failedReads, setFailedReads] = useState(0); // a failed re-read keeps what is shown, and says nothing
   const found = useResource(
     async () => {
       await leaving.get(`${caseId}/${chosen.current.id}`);
@@ -196,7 +197,10 @@ function Loader({ caseId, chosen }: { caseId: string; chosen: Chosen }) {
         api.GET("/v1/cases/{case_id}/questions/{question_id}/workspace", {
           params: { path: { case_id: caseId, question_id: chosen.current.id } },
         }),
-      );
+      ).catch((err: unknown) => {
+        setFailedReads((n) => n + 1);
+        throw err;
+      });
     },
     [caseId, chosen.current.id],
   );
@@ -212,7 +216,7 @@ function Loader({ caseId, chosen }: { caseId: string; chosen: Chosen }) {
         <Loading />
       </div>
     );
-  return <Editor caseId={caseId} chosen={chosen} space={found.data} reload={found.reload} />;
+  return <Editor caseId={caseId} chosen={chosen} space={found.data} reload={found.reload} failedReads={failedReads} />;
 }
 
 function Editor({
@@ -220,12 +224,14 @@ function Editor({
   chosen,
   space,
   reload,
+  failedReads,
 }: {
   caseId: string;
   chosen: Chosen;
   space: Workspace;
   /** Reads the workspace again; the open opinion stays as it is. */
   reload: () => void;
+  failedReads: number;
 }) {
   const questionId = chosen.current.id;
   const previous = chosen.all[chosen.all.findIndex((q) => q.id === questionId) - 1];
@@ -524,6 +530,12 @@ function Editor({
     linkedChip.current.scrollIntoView?.({ block: "nearest" });
     setLinked(null);
   }, [linked, space.chips]);
+  // A scroll only follows the link that asked for it: it lapses if the list is narrowed, or the read fails.
+  useEffect(() => setLinked(null), [failedReads]);
+  const showAllFacts = (all: boolean) => {
+    if (!all) setLinked(null);
+    setAllFacts(all);
+  };
 
   // U-062: "Add the page" opens the fact list on that page, with the caret at the end of the sentence.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
@@ -556,6 +568,7 @@ function Editor({
       goToSentence(issue);
       return;
     }
+    setLinked(null);
     setPageFilter(Number(page));
     const [only, more] = space.chips.filter((c) => c.page_no === Number(page));
     // One checked fact on that page: that is the page to add.
@@ -735,10 +748,10 @@ function Editor({
             {pageFilter !== null && (
               <div className="av-stack">
                 <p>{w(onPage(space.chips).length > 0 ? "opinion.page_facts" : "opinion.page_none", { page: pageFilter })}</p>
-                <Button variant="quiet" onClick={() => setPageFilter(null)}>{w("opinion.all_facts")}</Button>
+                <Button variant="quiet" onClick={() => { setLinked(null); setPageFilter(null); }}>{w("opinion.all_facts")}</Button>
               </div>
             )}
-            <ShortList items={onPage(space.chips)} first={8} open={[allFacts, setAllFacts]}>
+            <ShortList items={onPage(space.chips)} first={8} open={[allFacts, showAllFacts]}>
               {(chip) => (
                 <button key={chip.fact_id} ref={chip.fact_id === linked ? linkedChip : undefined} type="button" className="av-write-chip" onClick={() => insert(chip)}>
                   <span>{chip.value}</span>

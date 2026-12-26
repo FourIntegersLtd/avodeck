@@ -53,5 +53,5 @@
 .av-write-disclosure svg { flex: none; }
 .av-write-disclosure button[aria-expanded="true"] svg { transform: rotate(90deg); }
 /* The padding keeps room for the focus ring, which a scrolling box would otherwise cut off. */
-.av-write-scroll { max-height: 50vh; overflow-y: auto; padding: var(--space-2); }
+.av-write-scroll { max-height: 50vh; overflow-y: auto; padding: var(--space-2); scroll-padding: var(--space-2); }
 .av-write-clips .av-clips__title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
