@@ -1125,3 +1125,22 @@ def test_a_dash_between_a_figure_and_its_range_does_not_make_the_figure_part_of_
         assert got.doubt == result_rows.OTHER_ROW and "reference_range" in got.leave_out
     for page in both_ways(f"Hb|128|{empty}|{its_range}|g/L"):
         assert page.check(["128"], name="Hb", unit="g/L", also=also) == result_rows.Checked()
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "its_range"),
+    [
+        ("CRP|45|High|0-5|mg/L|Hb|128|\u2013|130 to 170|g/L", "45", "CRP", "130 to 170"),
+        ("\u2013|eGFR|50|Low|> 60|g/L|Hb|128|\u2013|130 - 170", "50", "eGFR", "130 - 170"),
+        ("eGFR|-|Low|50|mL/min|CRP|-|-|45|-|Hb|130 - 170|-|128|g/L", "45", "CRP", "130 - 170"),
+    ],
+)
+def test_a_dash_beside_a_figure_does_not_hide_the_figure_in_a_range(
+    row: str, figure: str, name: str, its_range: str
+) -> None:
+    for page in both_ways(row):
+        got = page.check(
+            [figure], name=name, also={"reference_range": its_range},
+            units=["mg/L", "g/L", "mL/min"], flags=["High", "Low"],
+        )  # fmt: skip
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))
