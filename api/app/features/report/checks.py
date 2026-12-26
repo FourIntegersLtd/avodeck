@@ -1057,6 +1057,13 @@ def _span(words: str, text: str) -> tuple[int, int] | None:
     return (found.start(), found.end()) if found else None
 
 
+async def still_a_draft(conn: AsyncConnection, version_id: uuid.UUID) -> bool:
+    """Read afresh: signing may have sealed the version since this check set off."""
+    cur = await conn.execute("select status from app.report_versions where id = %s", (version_id,))
+    row = await cur.fetchone()
+    return row is not None and row[0] == "draft"
+
+
 async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, Any]], str]:
     """T-17 over the expert's own paragraphs: warnings as places (paragraph, offsets, kind), never words."""
     paragraphs = _expert_paragraphs(i)
@@ -1071,6 +1078,8 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
     who = await identity_for(i.conn, i.crypto, i.case_id)
     try:
         await hold_for_a_check(i.conn, i.case_id)  # signing waits for this answer (core/contracts/wording_lock)
+        if not await still_a_draft(i.conn, i.version_id):  # sealed while we gathered: nothing more is sent
+            return [], "not_run"
         answer = await kit.run(
             i.conn,
             task,

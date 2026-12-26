@@ -53,6 +53,7 @@ from app.features.report.checks import (
     read_by_a_check,
     rules_sha,
     run_checks,
+    still_a_draft,
     tone_warnings,
     wording_misstated,
 )
@@ -380,6 +381,8 @@ async def check(conn: AsyncConnection, case_id: uuid.UUID, job_id: uuid.UUID | N
     inputs = await gather(conn, case_id, pack, services.case_crypto(), services.reads, version_id, services.files())
     results = await run_checks(inputs)
     warnings, status = await tone_warnings(inputs, services.kit)
+    if not await still_a_draft(conn, version_id):  # sealed while we checked: its last run stands, nothing is built
+        return None
     ran = await wording_misstated(inputs, status)
     # A draft that says otherwise than what this run did is built again to say what happened, and that one is checked,
     # so a run that passes can be signed and the wording check blocks nothing. An older draft is failing already.
