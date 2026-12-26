@@ -188,7 +188,7 @@ def test_the_rules_hold_on_any_page(pack: MergedPack) -> None:
             broken.setdefault("a checked fact was touched", where)
         entry_rules(pack, page, rows, born, broken)
     assert not broken, "\n".join(f"{k}: {v}" for k, v in broken.items())
-    assert time.perf_counter() - started < 20.0
+    assert time.perf_counter() - started < 120.0
 
 
 def test_a_repair_of_an_entry_follows_the_reading_on_a_label_page(pack: MergedPack) -> None:

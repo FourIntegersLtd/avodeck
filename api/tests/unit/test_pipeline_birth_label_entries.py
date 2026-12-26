@@ -221,3 +221,17 @@ def test_a_stored_birth_date_with_no_label_is_read_right_once(pack: MergedPack) 
         state = state if got is None else got[0][1:]
         seen.append(state)
     assert seen == [(dt.date(2019, 7, 2), dates.PRINTED_CENTURY)] * 2
+
+
+GLUED = ["DOB:14/03/1969", "DOB(14/03/1969)", "Born:14/03/1969", "D.O.B.14/03/1969", "Date of birth:14/03/1969"]
+
+
+@pytest.mark.parametrize("line", GLUED)
+def test_a_label_glued_to_its_date_is_still_a_birth_label(pack: MergedPack, line: str) -> None:
+    words = [(f"w{i}", text) for i, text in enumerate(f"{line} TSH 4".split())]
+    assert dates.has_birth_label(words, pack)
+
+
+def test_a_page_with_no_label_has_no_birth_label(pack: MergedPack) -> None:
+    words = [(f"w{i}", text) for i, text in enumerate("01/06/2019 TSH 4".split())]
+    assert not dates.has_birth_label(words, pack)
