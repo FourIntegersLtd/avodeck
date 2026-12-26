@@ -8,6 +8,7 @@ from __future__ import annotations
 import itertools
 import math
 import random
+import re
 from collections.abc import Callable, Sequence
 
 import pytest
@@ -1189,10 +1190,14 @@ def test_a_check_that_fails_marks_the_result_and_leaves_its_notes_out(
         ("Na mmol/L 133 - 146 - 140 K mmol/L 3.5 - 5.3 - 5.9", "5.9", "K", "mmol/L", "133 - 146"),
     ],
 )
+@pytest.mark.parametrize("dash", [" - ", "- ", " -", " \u2013", " \u2013 "])
 def test_three_numbers_joined_by_dashes_on_a_line_do_not_show_whose_the_range_is(
-    row: str, figure: str, name: str, unit: str, its_range: str
+    row: str, figure: str, name: str, unit: str, its_range: str, dash: str
 ) -> None:
-    got = Page([(row,)]).check([figure], name=name, unit=unit, also={"reference_range": its_range})
+    """The range's own dash may touch either of its numbers; the one before the figure is an empty cell."""
+    low, high = its_range.split(" - ")
+    row = re.sub(r"(\S+) - (\S+) - ", rf"\1{dash}\2 - ", row)
+    got = Page([(row,)]).check([figure], name=name, unit=unit, also={"reference_range": f"{low}{dash}{high}"})
     assert got.doubt == result_rows.OTHER_ROW and "reference_range" in got.leave_out
 
 
@@ -1244,3 +1249,10 @@ def test_random_rows_never_raise_and_never_keep_another_results_note() -> None:
                         if got.doubt is None:
                             kept.append(("|".join(cells), its["name"], other[what]))
     assert kept == []
+
+
+@pytest.mark.parametrize("its_range", ["133-146", "133\u2013146"])
+def test_a_range_in_one_word_is_told_from_the_dash_beside_it(its_range: str) -> None:
+    page = Page([(f"Na 140 - {its_range} mmol/L K 4.1 - 3.5-5.3 mmol/L",)])
+    got = page.check(["140"], name="Na", unit="mmol/L", also={"reference_range": its_range})
+    assert got == result_rows.Checked()
