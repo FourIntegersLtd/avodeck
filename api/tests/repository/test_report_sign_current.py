@@ -22,6 +22,7 @@ from app.core.ai.bedrock import ModelRequest, ModelResponse
 from app.core.ai.kit import AiKit
 from app.core.auth.access import CaseAccess, check_case_access
 from app.core.contracts import opinions
+from app.core.contracts.wording_lock import try_hold_for_signing
 from app.core.db import Database
 from app.core.errors import ApiError
 from app.core.jobs import JobContext
@@ -561,6 +562,48 @@ async def test_signing_is_refused_while_a_final_check_is_with_the_model(ready: C
         await ready.check()  # nothing changed: the run before it passed, and this one is with the model
     assert said == ["final_check_needed"]
     assert (await ready.sign()).version
+
+
+async def test_a_final_check_that_reaches_the_words_after_the_seal_leaves_the_signed_report_alone(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    """The check is still gathering when the expert signs: it waits for the seal, then asks no model and writes no
+    run, so the panel cannot come to list help the locked report never mentions."""
+    admin, case_id = ready.admin, ready.world.case
+
+    def state() -> list[Any]:
+        return [
+            admin.execute(sql, (case_id,)).fetchall()
+            for sql in (
+                "select task_id, count(*) from app.ai_calls where case_id = %s group by task_id order by task_id",
+                "select count(*) from app.final_check_runs where case_id = %s",
+                "select id, version_no from app.report_versions where case_id = %s order by version_no",
+            )
+        ]
+
+    before = state()
+    waiting = "select count(*) from pg_locks where locktype = 'advisory' and not granted"
+    with anyio.fail_after(60):
+        async with anyio.create_task_group() as tasks:
+            async with ready.api_db.request(scope_for(ready.world.expert)) as sealing:
+                assert await try_hold_for_signing(sealing, case_id)
+                tasks.start_soon(ready.check)
+                while (await (await aconn.execute(waiting)).fetchone() or (0,))[0] == 0:
+                    await anyio.sleep(0.05)
+                signed = await routes_sign.sign_report(
+                    case_id,
+                    SignIn(declaration_confirmed=True),
+                    cast(CaseAccess, None),
+                    sealing,
+                    CRYPTO,
+                    ready.storage,
+                    ready.reads,
+                    ready.pack,
+                )
+                sealed = "select status, sha256 from app.report_versions where id = %s"
+                at_the_seal = await (await sealing.execute(sealed, (signed.version.id,))).fetchone()
+    assert state() == before, "no model was asked, no run written and no draft made"
+    assert admin.execute(sealed, (signed.version.id,)).fetchone() == at_the_seal
 
 
 def reworded(pack: MergedPack) -> MergedPack:
