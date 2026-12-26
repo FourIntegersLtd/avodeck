@@ -378,11 +378,18 @@ def check_result(
         return False
 
     def runs_on(run: list[str]) -> bool:
-        """Whether a flag word goes straight on into another word, and so may start a name: "High sensitivity CRP"."""
-        if not stated or run[-1] not in row or words[run[-1]][-1:] in _CLOSED:
+        """Whether a flag word goes straight on into another word, and so may start a name: "High sensitivity CRP",
+        "High - sensitivity CRP". One in brackets does not."""
+        if not stated or run[-1] not in row or words[run[-1]].rstrip(",;.:")[-1:] in (")", "]"):
             return False
         n = row.index(run[-1]) + 1
-        return n < len(row) and is_word(row, n) and layout.touching(run[-1], row[n])
+        while n < len(row) and is_mark(row[n]) and layout.touching(row[n - 1], row[n]):
+            n += 1
+        return n < len(row) and is_word(row, n) and layout.touching(row[n - 1], row[n])
+
+    def is_mark(w: str) -> bool:
+        """Whether the word is a mark on its own, as in an empty cell ("-", "*"): it is nobody's."""
+        return not any(c.isalnum() for c in words[w])
 
     def beside_it(field: str, ids: list[str]) -> bool:
         return marked(ids) if field == result.flag else printed(beside[field], ids)
@@ -539,6 +546,9 @@ def check_result(
             what = provenance.atoms(" ".join(words[w] for w in run))
             kind = "flag" if given["flag"] and what == provenance.atoms(given["flag"]) else kind_of(tail)
             kind = "unit" if unit and what == provenance.atoms(unit) else kind
+            if kind is None and is_mark(tail):
+                end -= 1
+                continue
             if kind is None:
                 break
             end -= len(run)
