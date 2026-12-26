@@ -960,6 +960,7 @@ def test_a_result_that_is_a_limit_does_not_doubt_the_next_ones_unit_when_units_f
          {"reference_range": "133-146"}, "reference_range"),
         ("K|4.1|mmol/L|High|-|Na|140", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
         ("H|Hb|180|g/L|L|*|Ferritin|pending", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
+        ("-|INR|2.4|mmol/L|Na|140", "2.4", "INR", "mmol/L", {}, "unit"),
         ("g/L|Hb|180|ug/L|-|Ferritin|9", "180", "Hb", "ug/L", {}, "unit"),
         ("K|4.1|mmol/L|High - sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
         ("K|4.1|mmol/L|High \u2013 sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
@@ -1105,7 +1106,7 @@ def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_un
             for its, other, gone in ((one, two, missing[1]), (two, one, missing[0])):
                 for what in keys.keys() - {gone}:
                     # Not covered: nothing shows that units come first when the row starts with a name.
-                    if what == "unit" and its is one and next(c for c in cells if c != empty) == one["name"]:
+                    if what == "unit" and its is one and cells[0] == one["name"]:
                         continue
                     got = page.check(
                         its["figure"].split(), name=its["name"], also={keys[what]: other[what]},
