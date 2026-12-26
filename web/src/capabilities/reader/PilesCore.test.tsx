@@ -88,12 +88,12 @@ describe.each([
     expect(await screen.findByLabelText("Entry on page 13")).toBeVisible();
     const links = (await tabs()).getAllByRole("link");
     expect(links[0]).toHaveTextContent("Must read in full");
-    expect(links[0]).toHaveTextContent("3 of 12 read");
+    expect(screen.getByRole("heading", { level: 2, name: "Must read in full" }).parentElement).toHaveTextContent("3 of 12 read");
     expect(links[0]).toHaveAttribute("aria-current", "page");
     expect(links[0]).toHaveAttribute("href", `${PATH}?group=core`);
     expect(links.filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Must read in full" })).getAllByRole("article")).toHaveLength(2);
-    expect(screen.getByText(/The entries you must read in full are in the first group/)).toBeVisible(); // one name for them
+    expect(screen.getByText(/The entries to read in full are in the first group/)).toBeVisible(); // one name for them
     expect(await axeViolations(container)).toEqual([]);
   });
 });
@@ -150,7 +150,7 @@ describe("How each search went", () => {
     // a search that had nothing to look for is not one that is switched off
     mockLists(launchPack, { core: [core(3)], total: 1, read: 0 }, [{ route: "codes", status: "nothing" }]);
     renderAt(PATH);
-    expect(await screen.findByText("Search for codes in the records: This search had nothing to look for")).toBeVisible();
+    expect(await screen.findByText("Search for codes in the records: This search had nothing to look for")).toBeInTheDocument(); // folded away
   });
 
   test("while the records are being sorted, or when that failed, it is still said", async () => {
