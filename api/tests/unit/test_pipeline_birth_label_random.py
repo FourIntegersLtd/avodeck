@@ -169,3 +169,34 @@ def test_the_rules_hold_on_any_page(pack: MergedPack) -> None:
         entry_rules(pack, page, rows, born, broken)
     assert not broken, "\n".join(f"{k}: {v}" for k, v in broken.items())
     assert time.perf_counter() - started < 20.0
+
+
+def test_a_repair_of_an_entry_follows_the_reading_on_a_label_page(pack: MergedPack) -> None:
+    """As the job runs them: reading a page takes no two-digit year and no line above; the repair may read both,
+    but never past a label that keeps a date or has one behind a blank."""
+    rng = random.Random(7)  # noqa: S311
+    labels = [*LABELS, "DOB ____"]
+    broken: list[str] = []
+    for _ in range(4000):
+        rows = []
+        for _ in range(rng.randint(2, 5)):
+            row = [rng.choice([B, V, W, "seen", "review", "12/06/18"]) for _ in range(rng.randint(0, 2))]
+            if rng.random() < 0.4:
+                row.insert(rng.randint(0, len(row)), rng.choice(labels))
+            rows.append(" ".join(row) or "note")
+        born = rng.choice([[], [BIRTH]])
+        ordered, lines = laid_out(rows)
+        starts = [i for i, (w, _) in enumerate(ordered, 1) if i == 1 or lines[w] != lines[ordered[i - 2][0]]]
+        piece = extract.split_at_dated_lines(whole(ordered, rng.choice(starts)), ordered, set(), lines, pack, born)[0]
+        read = extract.entry_date(piece, ordered, set(), pack, born, lines, len(ordered), received=ANCHOR)
+        live = list(ordered)
+        reading = date_repair.birth_reading(live, lines, pack, ANCHOR, born)
+        if read[0] is not None or not (reading.soft or reading.blank):
+            continue
+        got = extract.repair_entry_row(
+            piece, ordered, set(), lines, pack, stored=None, basis=read[1], dates_of_birth=born, anchor=ANCHOR,
+            page_size=len(ordered), page_entries=[piece],
+        )  # fmt: skip
+        if got is not None and got[0][1] is not None:
+            broken.append(f"{rows} born={bool(born)}: {read} -> {got[0][1:]}")
+    assert not broken, f"{len(broken)}: {broken[:3]}"
