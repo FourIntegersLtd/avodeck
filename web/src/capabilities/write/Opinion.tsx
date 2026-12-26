@@ -39,6 +39,7 @@ import {
 import { QuestionTabs, ReasonDialog, versionTag, WithQuestion, KindBadge, type Chosen } from "./shared";
 import { CheckAndCite, type Checked, type Finding } from "./CheckAndCite";
 import { useWriteClips } from "./useWriteClips";
+import { Disclosure, ShortList } from "./Lists";
 import { w } from "./words";
 import { cites, MARKER, readable, toShown, toStored, type Label } from "./citeText";
 
@@ -232,7 +233,6 @@ function Editor({
   const navigate = useNavigate();
   // Clips (decision 0040): saved clips sit beside the text and can be placed between its paragraphs.
   const clipList = useWriteClips(caseId);
-  const [clipsShown, setClipsShown] = useState(true);
   const prose = useRef<ProseWithFiguresHandle>(null);
   const paraRef = space.question.para_ref ?? question.para_ref;
   const key = `${caseId}/${questionId}`;
@@ -509,11 +509,21 @@ function Editor({
   const linkToQuestion = async (factId: string) => {
     try {
       await unwrap(api.POST("/v1/cases/{case_id}/fact-links", { params: { path: { case_id: caseId } }, body: { fact_id: factId, question_id: questionId } }));
+      setAllFacts(true); // facts run in page order: a late one would be behind "Show all"
+      setLinked(factId);
       reload();
     } catch (err) {
       setMessage(errorMessage(err));
     }
   };
+  const [allFacts, setAllFacts] = useState(false);
+  const [linked, setLinked] = useState<string | null>(null);
+  const linkedChip = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!linkedChip.current) return; // not read back yet
+    linkedChip.current.scrollIntoView?.({ block: "nearest" });
+    setLinked(null);
+  }, [linked, space.chips]);
 
   // U-062: "Add the page" opens the fact list on that page, with the caret at the end of the sentence.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
@@ -728,23 +738,38 @@ function Editor({
                 <Button variant="quiet" onClick={() => setPageFilter(null)}>{w("opinion.all_facts")}</Button>
               </div>
             )}
-            {onPage(space.chips).map((chip) => (
-              <button
-                key={chip.fact_id}
-                type="button"
-                className="av-write-chip"
-                onClick={() => insert(chip)}
-              >
-                <span>{chip.value}</span>
-                <PageRef page={chip.page_no} />
-              </button>
-            ))}
+            <ShortList items={onPage(space.chips)} first={8} open={[allFacts, setAllFacts]}>
+              {(chip) => (
+                <button key={chip.fact_id} ref={chip.fact_id === linked ? linkedChip : undefined} type="button" className="av-write-chip" onClick={() => insert(chip)}>
+                  <span>{chip.value}</span>
+                  <PageRef page={chip.page_no} />
+                </button>
+              )}
+            </ShortList>
           </section>
+          {unchecked.length > 0 && (
+            <Disclosure title={w("opinion.unchecked")} count={unchecked.length} startOpen>
+              <p className="av-muted">{w("opinion.unchecked_hint")}</p>
+              <ShortList items={unchecked} first={5}>
+                {(f) => (
+                  <button key={f.fact_id} type="button" className="av-write-chip" onClick={() => setFinding(f)}>
+                    <span>{f.value}</span>
+                    <PageRef page={f.page_no} />
+                  </button>
+                )}
+              </ShortList>
+            </Disclosure>
+          )}
+          <Disclosure title={w("opinion.clips")} count={clipList.tray.length} region={false} className="av-write-clips">
+            <div className="av-write-scroll">
+              <ClipsPanel clips={clipList.tray} loadImage={clipList.loadImage} />
+            </div>
+          </Disclosure>
           {space.unlinked.length > 0 && (
-            <section className="av-card av-stack" aria-labelledby="unlinked-title" data-chips>
-              <h3 id="unlinked-title">{w("opinion.unlinked")}</h3>
-              <ul className="av-write-list">
-                {onPage(space.unlinked).map((f) => (
+            <Disclosure title={w("opinion.unlinked")} count={onPage(space.unlinked).length}>
+              {onPage(space.unlinked).length === 0 && <p className="av-muted">{w("opinion.page_empty")}</p>}
+              <ShortList items={onPage(space.unlinked)} first={5} as="ul" className="av-write-list">
+                {(f) => (
                   <li key={f.fact_id} className="av-write-item av-stack">
                     <div className="av-write-item__head">
                       <span>{f.value}</span>
@@ -752,27 +777,9 @@ function Editor({
                     </div>
                     <Button variant="secondary" onClick={() => linkToQuestion(f.fact_id)}>{w("opinion.use_fact")}</Button>
                   </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <div className="av-stack" data-chips>
-            <Button variant="secondary" aria-expanded={clipsShown} onClick={() => setClipsShown((v) => !v)}>
-              {clipsShown ? w("opinion.clips_hide") : w("opinion.clips_show")}
-            </Button>
-            {clipsShown && <ClipsPanel clips={clipList.tray} loadImage={clipList.loadImage} />}
-          </div>
-          {unchecked.length > 0 && (
-            <section className="av-card" aria-labelledby="unchecked-title" data-chips>
-              <h3 id="unchecked-title">{w("opinion.unchecked")}</h3>
-              <p className="av-muted">{w("opinion.unchecked_hint")}</p>
-              {unchecked.map((f) => (
-                <button key={f.fact_id} type="button" className="av-write-chip" onClick={() => setFinding(f)}>
-                  <span>{f.value}</span>
-                  <PageRef page={f.page_no} />
-                </button>
-              ))}
-            </section>
+                )}
+              </ShortList>
+            </Disclosure>
           )}
           {finding && (
             <CheckAndCite

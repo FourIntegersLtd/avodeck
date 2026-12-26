@@ -65,7 +65,7 @@ describe("with verify_at_cite on", () => {
     serve("launch", { workspace: withFinding() });
     reader([]);
     const { user } = renderAt(url);
-    expect(await screen.findByRole("heading", { name: "Not checked yet" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Not checked yet/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Bleeding for 3 weeks/ })).toBeInTheDocument(); // the checked facts stay
     const box = await openBox(user);
     expect(within(box).getByText("Weight loss of a stone")).toBeInTheDocument();
@@ -229,7 +229,7 @@ describe("with verify_at_cite off", () => {
     serve("launch", { workspace: withFinding() });
     renderAt(url);
     expect(await screen.findByRole("button", { name: /Bleeding for 3 weeks/ })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Not checked yet" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Not checked yet/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Weight loss of a stone/ })).not.toBeInTheDocument();
   });
 
@@ -238,7 +238,7 @@ describe("with verify_at_cite off", () => {
     serve("launch", { workspace: withFinding() });
     renderAt(url);
     expect(await screen.findByRole("button", { name: /Bleeding for 3 weeks/ })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Not checked yet" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Not checked yet/ })).not.toBeInTheDocument();
   });
 });
 
