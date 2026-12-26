@@ -1220,6 +1220,9 @@ def test_random_rows_never_raise_and_never_keep_another_results_note() -> None:
         ("0-5", "60-90", "130-170"), ("0 - 5", "60 - 90", "130 - 170"), ("<5", ">60", "<170"), ("< 5", "> 60", "< 170"),
         ("0 to 5", "60 to 90", "130 to 170"), ("( 0- 5 )", "( 60- 90 )", "( 130- 170 )"),
         ("[0 -5]", "[60 -90]", "[130 -170]"),
+        ("0- 5", "60- 90", "130- 170"),
+        ("0 \u20135", "60 \u201390", "130 \u2013170"),
+        ("(0 - 5)", "(60 - 90)", "(130 - 170)"),
     ]  # fmt: skip
     results = [("CRP", "45", "mg/L", "High"), ("eGFR", "50", "mL/min", "Low"), ("Hb", "128", "g/L", "Abnormal")]
     orders = [o for o in itertools.permutations(("name", "figure", *keys)) if o.index("name") < o.index("figure")]
