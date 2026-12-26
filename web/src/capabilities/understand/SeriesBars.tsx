@@ -71,8 +71,8 @@ export function SeriesBars({ lane, toX, onOpen }: { lane: Lane; toX: (iso: strin
             data-facts={bar.fact_ids.join(" ")}
             onClick={() => onOpen(events, bar.fact_ids[0])}
           >
-            <span className="av-series-bar__label">
-              {bar.label}
+            <span className="av-series-bar__head">
+              <span className="av-series-bar__label">{bar.label}</span>
               {events.some(dateToCheck) && <SeenDateMark />}
             </span>
             <span className="av-visually-hidden"> · {seriesIssues(bar.count, longDate(bar.first), longDate(bar.last))}</span>

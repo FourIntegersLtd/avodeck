@@ -245,3 +245,19 @@ async def test_a_checked_fact_never_gains_an_unsure_date(case: Case, env: dict[s
     lines = ["12/05/2021 Consultation", "Review: 14/06/2021", "TSH 4"]
     got = await case.run(lines, "TSH 4", None, None, fields={"date": "12/05/2021"}, status="verified", **env)
     assert got == (None, None)
+
+
+@pytest.mark.parametrize(
+    "lines", [["DOB 14/03/1969 TSH 4"], ["DOB 14/03/1969", "TSH 4"]], ids=["same line", "line above"]
+)
+async def test_a_labelled_birth_date_is_never_a_facts_date_with_none_recorded(
+    case: Case, env: dict[str, Any], lines: list[str]
+) -> None:
+    cited = lines[-1]
+    assert await case.run(lines, cited, None, None, **env) == (None, None)
+
+
+async def test_a_checked_fact_gains_no_date_the_software_worked_out(case: Case, env: dict[str, Any]) -> None:
+    """A century chosen after the expert checked it would show as certain: they never saw it."""
+    lines = ["12/05/86 TSH 4"]
+    assert await case.run(lines, "12/05/86 TSH 4", None, None, status="verified", **env) == (None, None)
