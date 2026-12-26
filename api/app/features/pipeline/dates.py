@@ -94,7 +94,9 @@ def kept_page_reads() -> int:
 
 @lru_cache(maxsize=4096)
 def _read(text: str, order: str, language: str) -> dt.date | None:
-    if year_first := _YEAR_FIRST_PARTS.match(text.lstrip("([{")):  # year, month, day, whatever the pack's order
+    if year_first := _YEAR_FIRST_PARTS.match(
+        text.lstrip("([{\"'\u201c\u2018")
+    ):  # year, month, day, whatever the pack's order
         try:
             return dt.date(*(int(part) for part in year_first.groups()))
         except ValueError:

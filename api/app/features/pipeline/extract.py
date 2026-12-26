@@ -508,6 +508,11 @@ def _only_in_footer(
 
 
 @dates.reading_pages()
+def _prints_again(inside: Sequence[tuple[str, str]], pack: MergedPack, days: Collection[dt.date]) -> bool:
+    """Whether the entry's words print one of `days` (the page's doubtful birth readings)."""
+    return any(d.value in days for d in dates.find(inside, pack))
+
+
 def entry_date(
     entry: Entry,
     ordered: Sequence[tuple[str, str]],
@@ -572,7 +577,10 @@ def _read_entry_date(
     live = [(w, t) for w, t in ordered if w not in struck]
     reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
     cited = [w for d in found if d.value == chosen for w in d.word_ids]
-    return date_repair.guard_entry(chosen, basis, cited, [w for w, _ in inside], live, reading)
+    when, basis = date_repair.guard_entry(chosen, basis, cited, [w for w, _ in inside], live, reading)
+    if when is None and _prints_again(inside, pack, reading.unsure):
+        return None, dates.PLEASE_CHECK
+    return when, basis
 
 
 @dates.reading_pages()
@@ -674,10 +682,12 @@ def repair_entry_row(
         follows_reading = bool(reading.soft or reading.blank) or blank_line
         clean = found_basis is not None and found_basis != dates.PLEASE_CHECK
         if when is not None and found_basis is not None and clean and not follows_reading:
-            return [(pieces[0], when, found_basis)]
-        inside = {w for n, (w, _) in enumerate(ordered, start=1) if whole.first_n <= n <= whole.last_n}
+            return [(pieces[0], when, dates.PLEASE_CHECK if keeps_mark else found_basis)]
+        own = [(w, t) for n, (w, t) in enumerate(ordered, start=1) if whole.first_n <= n <= whole.last_n]
+        inside = {w for w, _ in own}
         labelled, _ = dates.labelled_births(live, pack, anchor)
-        if basis is None and when is None and found_basis == dates.PLEASE_CHECK and inside & labelled:
+        label_asks = bool(inside & labelled) or _prints_again(own, pack, reading.unsure)
+        if basis is None and when is None and found_basis == dates.PLEASE_CHECK and label_asks:
             return [(pieces[0], when, found_basis)]
         return None
     if read_again and not birth_dated and stored not in [when for when, _ in dated]:

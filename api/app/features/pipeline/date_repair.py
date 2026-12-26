@@ -154,6 +154,7 @@ class _Births:
     dates: frozenset[dt.date] = frozenset()  # birth dates: a stored one is cleared
     soft_dates: frozenset[dt.date] = frozenset()  # also marked where another printing of them dates a fact
     blank: frozenset[str] = frozenset()  # on the label behind a blank field: a fact left undated there is marked
+    unsure: frozenset[dt.date] = frozenset()  # doubtful or behind a blank: an entry printing one again is marked
 
 
 def birth_reading(
@@ -187,7 +188,7 @@ def _reading(
         return _Births(dates=frozenset(births))
     place = {w: i for i, (w, _) in enumerate(live)}
     left_out, doubtful, soft, known = set(labelled), set[str](), set[str](), set(births)
-    soft_dates, blank = set[dt.date](), set[str]()
+    soft_dates, blank, unsure = set[dt.date](), set[str](), set[dt.date]()
     for date in dates.find([(w, t) for w, t in live if w in labelled], pack):
         if births and dates.is_birth(date, births):
             continue
@@ -198,8 +199,11 @@ def _reading(
         between = "".join(t for _, t in live[at + 1 : place[first]])
         empty = any(mark in between for mark in ("()", "[]", "{}", "<>", "||"))
         own_line = lines is None or (at >= 0 and lines.get(live[at][0]) == lines.get(first))
-        # Behind only a blank field on the label's own line ("____", "=", "<", "[ ]") it is written on the label.
-        behind_blank = own_line and bool(between) and set(between) <= set("_=<>[](){}")
+        # Behind only a blank field on the label's own line ("____", "=", "<", "[ ]"), alone, glued to the label or
+        # after its punctuation, it is written on the label.
+        label = live[at][1] if at >= 0 else ""
+        gap = label[max((n + 1 for n, c in enumerate(label) if c.isalpha()), default=0) :] + between
+        behind_blank = own_line and bool(set(gap) & set("_=<>[](){}")) and not any(c.isalnum() for c in gap)
         if behind_blank:
             blank |= set(date.word_ids)
         follows = not own_line or (empty and not (births and behind_blank))
@@ -212,6 +216,8 @@ def _reading(
             doubtful |= set(date.word_ids)
         read = dates.resolve_century(date, anchor or dt.date.today())
         known.add(read.value)
+        if births or follows or behind_blank:
+            unsure.add(read.value)
     return _Births(
         frozenset(left_out),
         frozenset(doubtful),
@@ -219,6 +225,7 @@ def _reading(
         frozenset(known),
         frozenset(soft_dates),
         frozenset(blank),
+        frozenset(unsure),
     )
 
 
