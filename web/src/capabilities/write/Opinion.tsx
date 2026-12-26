@@ -509,11 +509,21 @@ function Editor({
   const linkToQuestion = async (factId: string) => {
     try {
       await unwrap(api.POST("/v1/cases/{case_id}/fact-links", { params: { path: { case_id: caseId } }, body: { fact_id: factId, question_id: questionId } }));
+      setAllFacts(true); // facts run in page order: a late one would be behind "Show all"
+      setLinked(factId);
       reload();
     } catch (err) {
       setMessage(errorMessage(err));
     }
   };
+  const [allFacts, setAllFacts] = useState(false);
+  const [linked, setLinked] = useState<string | null>(null);
+  const linkedChip = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!linkedChip.current) return; // not read back yet
+    linkedChip.current.scrollIntoView?.({ block: "nearest" });
+    setLinked(null);
+  }, [linked, space.chips]);
 
   // U-062: "Add the page" opens the fact list on that page, with the caret at the end of the sentence.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
@@ -728,9 +738,9 @@ function Editor({
                 <Button variant="quiet" onClick={() => setPageFilter(null)}>{w("opinion.all_facts")}</Button>
               </div>
             )}
-            <ShortList items={onPage(space.chips)} first={8}>
+            <ShortList items={onPage(space.chips)} first={8} open={[allFacts, setAllFacts]}>
               {(chip) => (
-                <button key={chip.fact_id} type="button" className="av-write-chip" onClick={() => insert(chip)}>
+                <button key={chip.fact_id} ref={chip.fact_id === linked ? linkedChip : undefined} type="button" className="av-write-chip" onClick={() => insert(chip)}>
                   <span>{chip.value}</span>
                   <PageRef page={chip.page_no} />
                 </button>
@@ -757,6 +767,7 @@ function Editor({
           </Disclosure>
           {space.unlinked.length > 0 && (
             <Disclosure title={w("opinion.unlinked")} count={onPage(space.unlinked).length}>
+              {onPage(space.unlinked).length === 0 && <p className="av-muted">{w("opinion.page_empty")}</p>}
               <ShortList items={onPage(space.unlinked)} first={5} as="ul" className="av-write-list">
                 {(f) => (
                   <li key={f.fact_id} className="av-write-item av-stack">

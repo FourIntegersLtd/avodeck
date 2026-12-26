@@ -52,6 +52,6 @@
 .av-write-disclosure button { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--button-min-height); padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .av-write-disclosure svg { flex: none; }
 .av-write-disclosure button[aria-expanded="true"] svg { transform: rotate(90deg); }
-.av-write-scroll { max-height: 50vh; overflow-y: auto; }
-.av-write-scroll .av-write-chip:focus-visible { outline-offset: -3px; }
+/* The padding keeps room for the focus ring, which a scrolling box would otherwise cut off. */
+.av-write-scroll { max-height: 50vh; overflow-y: auto; padding: var(--space-2); }
 .av-write-clips .av-clips__title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
