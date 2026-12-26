@@ -378,11 +378,18 @@ def check_result(
         return False
 
     def runs_on(run: list[str]) -> bool:
-        """Whether a flag word goes straight on into another word, and so may start a name: "High sensitivity CRP"."""
-        if not stated or run[-1] not in row or words[run[-1]][-1:] in _CLOSED:
+        """Whether a flag word goes straight on into another word, and so may start a name: "High sensitivity CRP",
+        "High - sensitivity CRP". One in brackets does not."""
+        if not stated or run[-1] not in row or words[run[-1]].rstrip(",;.:")[-1:] in (")", "]"):
             return False
         n = row.index(run[-1]) + 1
-        return n < len(row) and is_word(row, n) and layout.touching(run[-1], row[n])
+        while n < len(row) and is_mark(row[n]) and layout.touching(row[n - 1], row[n]):
+            n += 1
+        return n < len(row) and is_word(row, n) and layout.touching(row[n - 1], row[n])
+
+    def is_mark(w: str) -> bool:
+        """Whether the word is a mark on its own, as in an empty cell ("-", "*"): it is nobody's."""
+        return not any(c.isalnum() for c in words[w])
 
     def beside_it(field: str, ids: list[str]) -> bool:
         return marked(ids) if field == result.flag else printed(beside[field], ids)
@@ -443,7 +450,31 @@ def check_result(
     last = max((order[w] for w in on_value if w in order), default=at)
     ranges = _run_of(row, words, given["range"])  # one of them is this result's: the next after the figure
     its_range = next((run for run in ranges if order[run[0]] > last), ranges[-1] if ranges else [])
-    two_ends = {w for n in range(len(row)) for w in _two_ends(row[n : n + 3], words)}
+
+    def in_words_between(line: list[str], n: int) -> bool:
+        """Whether the word at `n` joins two figures in small letters, as in "80 to 100"."""
+        if not 0 < n < len(line) - 1 or not words[line[n]].isalpha() or not words[line[n]].islower():
+            return False
+        beside = (line[n - 1], line[n + 1])
+        return all(words[w][:1].isdigit() and layout.touching(line[n], w) for w in beside)
+
+    def range_at(n: int) -> list[str]:
+        """The words of a range with two ends that starts at `n`. A dash on its own may be an empty cell: then the
+        ends do not rise ("170 - 128"), stand in two columns, or the second one opens a range that does
+        ("128 - 130 - 170", "128 - 130 to 170")."""
+        said = _two_ends(row[n : n + 3], words)
+        if len(said) < 3:
+            return said
+        after = _two_ends(row[n + 2 : n + 5], words)
+        if not joined(said) or in_words_between(row, n + 3) or (len(after) == 3 and joined(after)):
+            return []
+        return said
+
+    def joined(said: list[str]) -> bool:
+        low, high = (float(re.sub(r"[^\d.,]", "", words[w]).strip(".,").replace(",", ".")) for w in (said[0], said[2]))
+        return low < high and all(layout.touching(a, b) for a, b in zip(said, said[1:], strict=False))
+
+    two_ends = {w for n in range(len(row)) for w in range_at(n)}
     notes = {w for what in (unit, given["flag"]) for run in _run_of(row, words, what) for w in run}
     notes |= {*its_range, *two_ends, *date_words}
 
@@ -539,6 +570,9 @@ def check_result(
             what = provenance.atoms(" ".join(words[w] for w in run))
             kind = "flag" if given["flag"] and what == provenance.atoms(given["flag"]) else kind_of(tail)
             kind = "unit" if unit and what == provenance.atoms(unit) else kind
+            if kind is None and is_mark(tail):
+                end -= 1
+                continue
             if kind is None:
                 break
             end -= len(run)
@@ -562,13 +596,6 @@ def check_result(
         gaps = [n for n in range(len(row) - 1) if not layout.touching(row[n], row[n + 1])]
         return bool(named) and (columns_first or (gaps[-1] >= named[0] if gaps else len(named) > 1))
 
-    def in_words_between(line: list[str], n: int) -> bool:
-        """Whether the word at `n` joins two figures in small letters, as in "80 to 100"."""
-        if not 0 < n < len(line) - 1 or not words[line[n]].isalpha() or not words[line[n]].islower():
-            return False
-        beside = (line[n - 1], line[n + 1])
-        return all(words[w][:1].isdigit() and layout.touching(line[n], w) for w in beside)
-
     def columns_of(line: list[str], figures: list[int]) -> tuple[set[str | None], set[str | None], bool]:
         """What the row has before its first name and after its last figure, and whether a cell of its own before the
         first name is none of these."""
@@ -586,6 +613,8 @@ def check_result(
         unknown |= line[first : first + 1] != [starts_at] and (
             is_limit(line[first]) or in_words_between(line, first + 1)
         )
+        # And so does one that opens with an empty cell ("- | INR | 2.4").
+        unknown |= bool(line) and is_mark(line[0]) and not kind_of(line[0]) and line[0] not in said_in
         firsts = {kind_of(w) for w in line[:first_name]}
         after = {kind_of(w) for w in line[final + 1 :]}
         if line[final : final + 1] == said_in[-1:]:

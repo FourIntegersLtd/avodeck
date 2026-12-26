@@ -951,6 +951,38 @@ def test_a_result_that_is_a_limit_does_not_doubt_the_next_ones_unit_when_units_f
         assert got == result_rows.Checked()
 
 
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "unit", "also", "left_out"),
+    [
+        ("3.5-5.3|-|K|4.1|mmol/L|133-146|-|Na|140|mmol/L", "4.1", "K", "mmol/L", {"reference_range": "133-146"},
+         "reference_range"),
+        ("3.5-5.3|-|K|4.1|mmol/L|133-146|-|Na|haemolysed|mmol/L", "4.1", "K", "mmol/L",
+         {"reference_range": "133-146"}, "reference_range"),
+        ("K|4.1|mmol/L|High|-|Na|140", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("H|Hb|180|g/L|L|*|Ferritin|pending", "180", "Hb", "g/L", {"flag": "L"}, "flag"),
+        ("-|INR|2.4|mmol/L|Na|140", "2.4", "INR", "mmol/L", {}, "unit"),
+        ("g/L|Hb|180|ug/L|-|Ferritin|9", "180", "Hb", "ug/L", {}, "unit"),
+        ("K|4.1|mmol/L|High - sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("K|4.1|mmol/L|High \u2013 sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("K|4.1|mmol/L|High - sensitivity CRP|pending", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+        ("K|4.1|mmol/L|High, sensitivity CRP|3", "4.1", "K", "mmol/L", {"flag": "High"}, "flag"),
+    ],
+)  # fmt: skip
+def test_a_mark_on_its_own_hides_neither_the_next_name_nor_its_columns(
+    row: str, figure: str, name: str, unit: str, also: dict[str, str], left_out: str
+) -> None:
+    for page in both_ways(row):
+        got = page.check([figure], name=name, unit=unit, also=also)
+        assert got.doubt == result_rows.OTHER_ROW and left_out in got.leave_out, row
+
+
+@pytest.mark.parametrize("flag", ["Low", "L", "Low.", "Low,", "Low|-"])
+def test_a_flag_at_the_end_of_a_row_stays_whatever_mark_follows_it(flag: str) -> None:
+    for page in both_ways(f"Hb|90|g/L|{flag}"):
+        got = page.check(["90"], name="Hb", unit="g/L", also={"flag": flag.strip("|-.,")})
+        assert got == result_rows.Checked()
+
+
 def test_a_row_of_many_ranges_takes_a_few_looks_at_each_word(monkeypatch: pytest.MonkeyPatch) -> None:
     looked = 0
     atoms = provenance.atoms
@@ -1035,21 +1067,24 @@ CELLS = {
 
 
 @pytest.mark.parametrize(
-    ("line", "ranges", "values"),
+    ("line", "ranges", "values", "empty"),
     [
-        (False, ("<5", ">60"), ("45", "50")),
-        (True, ("<5", ">60"), ("45", "50")),
-        (False, ("< 5", "> 60"), ("45", "50")),
-        (True, ("0 - 5", "60 - 90"), ("45", "50")),
-        (False, ("0 to 5", "60 to 90"), ("45", "50")),
-        (False, ("<5", ">60"), ("45", "pending")),
-        (True, ("0-5", "60-90"), ("45", "Not detected")),
-        (False, ("<5", ">60"), ("pending", "50")),
-        (True, ("0-5", "60-90"), ("Not detected", "50")),
+        (False, ("<5", ">60"), ("45", "50"), ""),
+        (True, ("<5", ">60"), ("45", "50"), ""),
+        (False, ("< 5", "> 60"), ("45", "50"), ""),
+        (True, ("0 - 5", "60 - 90"), ("45", "50"), ""),
+        (False, ("0 to 5", "60 to 90"), ("45", "50"), ""),
+        (False, ("<5", ">60"), ("45", "pending"), ""),
+        (True, ("0-5", "60-90"), ("45", "Not detected"), ""),
+        (False, ("<5", ">60"), ("pending", "50"), ""),
+        (True, ("0-5", "60-90"), ("Not detected", "50"), ""),
+        (False, ("<5", ">60"), ("45", "50"), "-"),
+        (True, ("0-5", "60-90"), ("45", "50"), "-"),
+        (False, ("0-5", "60-90"), ("45", "pending"), "*"),
     ],
 )
 def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_unmarked(
-    line: bool, ranges: tuple[str, str], values: tuple[str, str]
+    line: bool, ranges: tuple[str, str], values: tuple[str, str], empty: str
 ) -> None:
     """Every order with the name before the figure, with each result whole or without one cell."""
     r = fields_of()
@@ -1061,7 +1096,12 @@ def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_un
         if order.index("name") > order.index("figure"):
             continue
         for missing in itertools.product(("", *keys), repeat=2):
-            cells = [c[k] for c, gone in zip((one, two), missing, strict=True) for k in order if k != gone]
+            cells = [
+                empty if k == gone else c[k]
+                for c, gone in zip((one, two), missing, strict=True)
+                for k in order
+                if k != gone or empty
+            ]
             page = Page([(" ".join(cells),)]) if line else Page([tuple(cells)])
             for its, other, gone in ((one, two, missing[1]), (two, one, missing[0])):
                 for what in keys.keys() - {gone}:
@@ -1075,3 +1115,33 @@ def test_in_every_order_of_the_columns_the_other_results_cells_are_never_kept_un
                     if got.doubt is None:
                         kept.append(("|".join(cells), its["name"], other[what]))
     assert kept == []
+
+
+@pytest.mark.parametrize("its_range", ["130 - 170", "130 to 170", "130-170"])
+@pytest.mark.parametrize("empty", ["-", "\u2013"])
+def test_a_dash_between_a_figure_and_its_range_does_not_make_the_figure_part_of_it(its_range: str, empty: str) -> None:
+    also = {"reference_range": its_range}
+    for page in both_ways(f"CRP|45|High|0-5|mg/L|Hb|128|{empty}|{its_range}|g/L"):
+        got = page.check(["45"], name="CRP", unit="mg/L", also=also, units=["mg/L", "g/L"])
+        assert got.doubt == result_rows.OTHER_ROW and "reference_range" in got.leave_out
+    for page in both_ways(f"Hb|128|{empty}|{its_range}|g/L"):
+        assert page.check(["128"], name="Hb", unit="g/L", also=also) == result_rows.Checked()
+
+
+@pytest.mark.parametrize(
+    ("row", "figure", "name", "its_range"),
+    [
+        ("CRP|45|High|0-5|mg/L|Hb|128|\u2013|130 to 170|g/L", "45", "CRP", "130 to 170"),
+        ("\u2013|eGFR|50|Low|> 60|g/L|Hb|128|\u2013|130 - 170", "50", "eGFR", "130 - 170"),
+        ("eGFR|-|Low|50|mL/min|CRP|-|-|45|-|Hb|130 - 170|-|128|g/L", "45", "CRP", "130 - 170"),
+    ],
+)
+def test_a_dash_beside_a_figure_does_not_hide_the_figure_in_a_range(
+    row: str, figure: str, name: str, its_range: str
+) -> None:
+    for page in both_ways(row):
+        got = page.check(
+            [figure], name=name, also={"reference_range": its_range},
+            units=["mg/L", "g/L", "mL/min"], flags=["High", "Low"],
+        )  # fmt: skip
+        assert got == result_rows.Checked(result_rows.OTHER_ROW, frozenset({"reference_range"}))
