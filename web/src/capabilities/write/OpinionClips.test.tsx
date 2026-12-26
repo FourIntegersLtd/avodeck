@@ -126,6 +126,28 @@ test("Add to report places the clip and the next save sends clip_refs with the m
   expect(body.body).toMatch(/^One paragraph\.\n+\[\[clip:1\]\]\n*/);
 });
 
+test("closing and opening Clips keeps the placed clip and what the panel shows", async () => {
+  setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
+  renderAt(url);
+  await screen.findByRole("figure");
+  const panel = await openClips();
+  expect(within(panel).getByText("In report")).toBeInTheDocument();
+  const heading = screen.getByRole("button", { name: "Clips 1" });
+  fireEvent.click(heading);
+  expect(screen.queryByRole("region", { name: "Clips" })).not.toBeInTheDocument();
+  expect(screen.getByRole("figure")).toBeInTheDocument();
+  fireEvent.click(heading);
+  const again = screen.getByRole("region", { name: "Clips" });
+  expect(within(again).getByText("Blood test")).toBeInTheDocument();
+  expect(within(again).getByText("In report")).toBeInTheDocument();
+});
+
+test("with no clips the heading says 0", async () => {
+  setup("launch", { clips: [] });
+  renderAt(url);
+  expect(await screen.findByRole("button", { name: "Clips 0" })).toBeInTheDocument();
+});
+
 test.each([undefined, false])("with the flags saying %s a save carries clip_refs", async (flag) => {
   const { sent, record } = setup("launch", { flag, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: "Start", version: 4 } });
   saveStub(sent, record);

@@ -1,11 +1,13 @@
 // S15, the left column: the long lists (findings not checked yet, checked facts not on the question) draw the first
 // five, the rest on asking, and "Not checked yet" opens and closes. Nothing is dropped or re-ordered.
-import { act, screen, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vitest";
 import { http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { chip, Q1, Q2, serve, suggestedFact, workspace } from "./testing";
+import { chip, lintIssue, opinionOut, Q1, Q2, serve, suggestedFact, workspace } from "./testing";
+import { WRITE_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
 const id = (n: number) => `f0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -131,4 +133,65 @@ describe("the left column", () => {
     const panel = screen.getByRole("region", { name: "Clips" });
     expect(await within(panel).findByText("Clip name 1")).toBeInTheDocument();
   });
+});
+
+describe("Use for this question", () => {
+  test("opens the whole facts list, so a fact from a late page is there to see", async () => {
+    const own = Array.from({ length: 8 }, (_, i) => chip({ fact_id: id(i + 201), value: `Own fact ${i + 1}`, page_no: i + 1 }));
+    const late = chip({ fact_id: id(400), value: "Late fact", page_no: 900 });
+    let linked = false;
+    const { user } = start({ chips: own, unlinked: [late] });
+    server.use(
+      http.get("/v1/cases/:caseId/questions/:q/workspace", () => json(workspace("launch", linked ? { chips: [...own, late], unlinked: [] } : { chips: own, unlinked: [late] }))),
+      http.post("/v1/cases/:caseId/fact-links", () => {
+        linked = true;
+        return json({}, 201);
+      }),
+    );
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const loose = await section(/Checked, not linked/);
+    await user.click(within(loose).getByRole("button", { name: /^Checked, not linked/ }));
+    await user.click(within(loose).getByRole("button", { name: "Use for this question" }));
+    const facts = await section(/The facts for question/);
+    const chipButton = await within(facts).findByRole("button", { name: /Late fact/ });
+    await waitFor(() => expect(scrolled.mock.contexts).toContain(chipButton));
+    expect(drawn(facts, /^Own fact \d+$/)).toEqual(names("Own fact", 8));
+  });
+});
+
+describe("the page filter and the lists", () => {
+  const own = [chip({ fact_id: id(201), value: "Own fact 1", page_no: 118 }), chip({ fact_id: id(202), value: "Own fact 2", page_no: 214 }), chip({ fact_id: id(203), value: "Own fact 3", page_no: 214 })];
+  const loose = (page: (n: number) => number) => unlinked(8).map((c, i) => ({ ...c, page_no: page(i + 1) }));
+  const filtered = async (page: (n: number) => number) => {
+    const issue = lintIssue({ words: "page 214", sentence_start: 0, sentence_end: 17 });
+    const view = start({ chips: own, unlinked: loose(page), opinion: opinionOut({ body: "Noted (page 214).", lint: [issue] }) });
+    await view.user.click(await screen.findByRole("button", { name: M["write.opinion.add_page"]! }));
+    return view;
+  };
+
+  test("rows and counts are those of the page, and Show all facts restores them", async () => {
+    const { user } = await filtered((n) => (n > 6 ? 214 : 1));
+    const facts = await section(/The facts for question/);
+    const other = await section(/Checked, not linked/);
+    expect(drawn(facts, /^Own fact \d+$/)).toEqual(["Own fact 2", "Own fact 3"]);
+    await user.click(within(other).getByRole("button", { name: "Checked, not linked to this question yet 2" }));
+    expect(drawn(other, /^Loose fact \d+$/)).toEqual(["Loose fact 7", "Loose fact 8"]);
+    await user.click(within(facts).getByRole("button", { name: M["write.opinion.all_facts"]! }));
+    expect(drawn(facts, /^Own fact \d+$/)).toEqual(names("Own fact", 3));
+    expect(within(other).getByRole("button", { name: "Checked, not linked to this question yet 8" })).toBeInTheDocument();
+    expect(drawn(other, /^Loose fact \d+$/)).toEqual(names("Loose fact", 5));
+  });
+
+  test("with nothing on the page the heading says 0 and the section says so", async () => {
+    const { user } = await filtered(() => 1);
+    const other = await section(/Checked, not linked/);
+    await user.click(within(other).getByRole("button", { name: "Checked, not linked to this question yet 0" }));
+    expect(within(other).getByText("Nothing here for this page.")).toBeInTheDocument();
+  });
+});
+
+test("a focus ring inside a scrolling list is not cut off", () => {
+  const css = readFileSync("src/capabilities/write/write.css", "utf8");
+  expect(css).toMatch(/\.av-write-scroll \{[^}]*padding: var\(--space-2\)/);
 });
