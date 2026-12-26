@@ -674,9 +674,7 @@ def repair_entry_row(
     ]
     reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
     # A mark stays only where a label leaves a birth date in doubt: beside a clear one it was for something else.
-    keeps_mark = marked and (
-        bool(reading.unsure) or stored in dates_of_birth or dates.ends_a_line_with_a_birth_label(live, lines, pack)
-    )
+    keeps_mark = marked and (bool(reading.unsure) or dates.ends_a_line_with_a_birth_label(live, lines, pack))
     if len(pieces) == 1 and stored is None:  # only a date found, or the mark a birth label asks for, is written
         when, found_basis = dated[0]
         # A label that keeps a date (it may not own it), or has one behind a blank field, makes the repair follow
