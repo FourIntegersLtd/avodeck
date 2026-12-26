@@ -634,7 +634,9 @@ async def change_fact(
     # A date the check leaves alone keeps how it was read; a date taken away takes its basis with it (PV-03).
     basis_sql = ", date_basis = %(date_basis)s" if date_basis is not None else ""
     if date_basis is None and event_date is None:
-        basis_sql = ", date_basis = null"
+        # But a date that was refused stays marked, however the fact is checked, moved or put back.
+        basis_sql = ", date_basis = case when f.event_date is null and f.date_basis = 'please_check'"
+        basis_sql += " then f.date_basis end"
     value_sql, sealed = "", None
     if new_value is not None:
         if await sealing_ready(conn):

@@ -151,9 +151,10 @@ def _doubtful_births(
     anchor: dt.date | None,
     births: Collection[dt.date],
 ) -> set[str]:
-    """The words of dates a birth label may or may not own: the date opens the line after the label, or a date of
-    birth is recorded and this is another day. A date right after its label, on the label's line, and the recorded
-    birth date or with none recorded, is surely the birth date (and is not among these)."""
+    """The words of dates a birth label may or may not own: the date opens the line after the label, an empty bracket
+    or cell stands between them, or a date of birth is recorded and this is another day. A date right after its label,
+    on the label's line, and the recorded birth date or with none recorded, is surely the birth date (and is not among
+    these). The label is the last word before the date that holds a letter: a dash or bar is not one."""
     labelled, _ = dates.labelled_births(live, pack, anchor)
     if not labelled:
         return set()
@@ -161,9 +162,13 @@ def _doubtful_births(
     out: set[str] = set()
     for date in dates.find([(w, t) for w, t in live if w in labelled], pack):
         first = date.word_ids[0]
-        before = live[place[first] - 1][0] if place[first] else None
-        own_line = lines is None or (before is not None and lines.get(before) == lines.get(first))
-        if not own_line or (births and not dates.is_birth(date, births)):
+        at = place[first] - 1
+        while at >= 0 and not any(c.isalpha() for c in live[at][1]):
+            at -= 1
+        between = "".join(t for _, t in live[at + 1 : place[first]])
+        empty = any(mark in between for mark in ("()", "[]", "{}", "<>", "||"))
+        own_line = lines is None or (at >= 0 and lines.get(live[at][0]) == lines.get(first))
+        if empty or not own_line or (births and not dates.is_birth(date, births)):
             out |= set(date.word_ids)
     return out
 
@@ -181,6 +186,9 @@ def resolve_fact_event_date(
     dates_of_birth: Collection[dt.date] = (),
 ) -> tuple[dt.date | None, str | None]:
     """The contract's form (slice B, when a fact is checked): only the words the fact cites are looked at."""
+    live = [(w, t) for w, t in ordered if w not in struck]
+    if set(word_ids) & _doubtful_births(live, None, pack, anchor, dates_of_birth):
+        return None, dates.PLEASE_CHECK  # before any date is read: never another one unmarked
     got = _resolve(
         kind, fields, word_ids, ordered, struck, None, pack, allow_century=allow_century, anchor=anchor,
         births=dates_of_birth,
@@ -189,10 +197,6 @@ def resolve_fact_event_date(
     born = min(dates_of_birth, default=None)
     if got.when is not None and born is not None and got.when < born:
         return None, dates.PLEASE_CHECK
-    if got.when is None:
-        live = [(w, t) for w, t in ordered if w not in struck]
-        if set(word_ids) & _doubtful_births(live, None, pack, anchor, dates_of_birth):
-            return None, dates.PLEASE_CHECK
     return got.when, got.basis
 
 
@@ -375,6 +379,14 @@ def date_a_fact(
 
     With no date, basis is `please_check` when the model pointed at a date that is not printed where the fact is,
     or could not be read, else None."""
+    live = [(w, t) for w, t in ordered if w not in struck]
+    if unsure := _doubtful_births(live, lines, pack, anchor, dates_of_birth):
+        # Asked before any date is read. A date in the cited words, on their line or on the line above is one that
+        # could date the fact: then it gets no date and is marked, never another date unmarked.
+        first = min((lines[w] for w in word_ids if w in lines), default=None)
+        near = {w for w, _ in live if first is not None and lines.get(w) in (first - 1, first)} | set(word_ids)
+        if unsure & near:
+            return Dated(basis=dates.PLEASE_CHECK, birth_doubt=True)
     got = _resolve(
         kind, fields, word_ids, ordered, struck, lines, pack, allow_century=True, anchor=anchor, births=dates_of_birth
     )
@@ -389,13 +401,6 @@ def date_a_fact(
         )
         if when is not None:
             return Dated(when, basis, tuple(extra), tuple(extra))
-    live = [(w, t) for w, t in ordered if w not in struck]
-    if unsure := _doubtful_births(live, lines, pack, anchor, dates_of_birth):
-        # A date in the cited words, on their line or on the line above is one that could have dated the fact.
-        first = min((lines[w] for w in word_ids if w in lines), default=None)
-        near = {w for w, _ in live if first is not None and lines.get(w) in (first - 1, first)} | set(word_ids)
-        if unsure & near:
-            return Dated(basis=dates.PLEASE_CHECK, birth_doubt=True)
     field = dates.date_field(pack, kind)
     if field and str(fields.get(field) or "").strip():
         return Dated(basis=dates.PLEASE_CHECK)
