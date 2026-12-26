@@ -174,7 +174,8 @@ begin
     perform app.refuse('the named expert cannot change after serving');
   end if;
   perform set_config('app.fact_checks_reset', new.id::text, true);
-  for f in select * from app.facts where case_id = new.id and status <> 'suggested' order by created_at, id
+  -- 0242: each row is held, so the sealing job cannot change one between its being read and written back.
+  for f in select * from app.facts where case_id = new.id and status <> 'suggested' order by created_at, id for update
   loop
     select coalesce(max(r.seq), -1) into last_reset
     from app.fact_verifications r where r.fact_id = f.id and r.action = 'reset';

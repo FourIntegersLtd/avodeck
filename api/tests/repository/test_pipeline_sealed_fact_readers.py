@@ -271,3 +271,51 @@ def test_0242_gives_up_rather_than_queueing_everyone_and_validates_on_its_own() 
     assert "validate constraint" not in adds
     validates = (folder / "0243_reader_fact_value_once_validated.sql").read_text()
     assert "validate constraint facts_value_once" in validates
+
+
+async def test_a_reassignment_during_the_backfill_waits_for_it_and_logs_no_plain_value(
+    admin: psycopg.Connection, admin_dsn: str, worker_db: Database, seed: Any
+) -> None:
+    _, case, page = a_page(admin, seed)
+    other = seed.person()
+    facts = [
+        insert_fact(admin, case, page, "zz_visit", {}, NAMED, status=status) for status in ("verified", "rejected")
+    ]
+
+    def reassign() -> None:
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            conn.execute("set lock_timeout = '10s'")
+            conn.execute("update app.cases set named_expert_id = %s where id = %s", (other, case))
+
+    async with worker_db.job(case) as conn:  # sealed, and not yet committed
+        from app.features.pipeline.fact_seal import seal_batch
+
+        assert await seal_batch(conn, cell_crypto(), case) == 2
+        moving = asyncio.create_task(asyncio.to_thread(reassign))
+        await asyncio.sleep(1)
+    await moving
+    for fact in facts:
+        assert columns(admin, fact)["value"] is None and columns(admin, fact)["sealed"] is not None
+    logged = admin.execute(
+        "select old_value, new_value from app.fact_verifications where case_id = %s and action = 'reset'", (case,)
+    ).fetchall()
+    assert logged == [(None, None), (None, None)]
+
+
+async def test_holding_a_fact_for_a_check_lets_another_expert_step_flag_it(
+    admin: psycopg.Connection, admin_dsn: str, worker_db: Database, api_db: Database, seed: Any
+) -> None:
+    """Two corrections of overlapping words each hold their own fact and flag the other's: the flag's foreign key
+    must not wait for the hold, or they deadlock."""
+    from app.features.reader import repo as reader_repo
+
+    expert, case, page = a_page(admin, seed)
+    fact = insert_fact(admin, case, page, "zz_visit", {}, NAMED, status="verified")
+    async with api_db.request(scope_for(expert)) as conn:
+        await reader_repo.hold_facts(conn, [fact])
+        with psycopg.connect(admin_dsn, autocommit=True) as other:
+            other.execute("set lock_timeout = '2s'")
+            other.execute(
+                "insert into app.fact_flags (case_id, fact_id, flagged_for, person_id) values (%s, %s, 'recheck', %s)",
+                (case, fact, expert),
+            )

@@ -573,7 +573,7 @@ async def hold_page(conn: AsyncConnection, case_id: uuid.UUID, page_no: int) -> 
 async def hold_facts(conn: AsyncConnection, fact_ids: Sequence[uuid.UUID]) -> None:
     """Holds a set's facts, in one order, before the first check is logged: the log's and the audit trail's locks
     last to the end of the transaction, and someone holding one of the facts may be waiting for them."""
-    await conn.execute("select 1 from app.facts where id = any(%s) order by id for update", (list(fact_ids),))
+    await conn.execute("select 1 from app.facts where id = any(%s) order by id for no key update", (list(fact_ids),))
 
 
 class BeforeRejection(NamedTuple):
