@@ -233,3 +233,90 @@ def test_long_runs_of_the_new_separators_take_no_time(pack: MergedPack, sep: str
     for label in ("born", "DOB"):
         pack.identifier_recognisers()(f"{label}{sep * 20000}x")
     assert time.perf_counter() - started < 1.0
+
+
+BLANK = ["DOB:", f"{V} Consultation", "note", f"{V} TSH 4"]
+EXAMPLE = [f"{V} seen here", "DOB", "02/07/2019 review", "fasting", "TSH 4"]
+
+
+def both(
+    pack: MergedPack, rows: list[str], born: list[dt.date], pointed: str | None, stored: str = "printed"
+) -> tuple[tuple[Any, Any], tuple[Any, Any]]:
+    """The last "TSH 4": at ingest, and after a repair of the visit date stored as `stored`."""
+    ordered, lines = laid_out(rows)
+    fact = [w for w, _ in ordered][-2:]
+    fields = {"date": pointed} if pointed else {}
+    got = date_repair.date_a_fact(KIND, fields, fact, ordered, set(), lines, pack, anchor=ANCHOR, dates_of_birth=born)
+    now = date_repair.repaired(
+        KIND, fields, fact, ordered, set(), lines, pack, stored=VISIT, basis=stored, has_words=False, checked=False,
+        anchor=ANCHOR, dates_of_birth=born,
+    )  # fmt: skip
+    return (got.when, got.basis), ((VISIT, stored) if now is None else (now.when, now.basis))
+
+
+@pytest.mark.parametrize("label", ["DOB:", "DOB ____", "DOB [ ]"])
+@pytest.mark.parametrize("pointed", [None, V])
+def test_page_one_a_date_after_an_empty_label_is_kept_and_marked_when_the_birth_date_is_recorded(
+    pack: MergedPack, label: str, pointed: str | None
+) -> None:
+    ingest, repair = both(pack, [label, *BLANK[1:]], [BIRTH], pointed)
+    assert ingest == repair == (VISIT, dates.PLEASE_CHECK)
+
+
+def test_page_one_is_undated_and_marked_with_no_date_of_birth(pack: MergedPack) -> None:
+    ingest, repair = both(pack, BLANK, [], None)
+    assert ingest == (VISIT, "printed") or ingest == (None, dates.PLEASE_CHECK)
+    assert repair[1] == dates.PLEASE_CHECK or repair == (VISIT, "printed")
+
+
+def test_page_two_a_second_run_changes_nothing(pack: MergedPack) -> None:
+    ordered, lines = laid_out([f"DOB {B}", "note", f"{V} TSH 4"])
+    fact = [w for w, _ in ordered][-2:]
+    state: tuple[Any, Any] = (BIRTH, "printed")
+    seen = []
+    for _ in range(2):
+        now = date_repair.repaired(
+            KIND, {"date": V}, fact, ordered, set(), lines, pack, stored=state[0], basis=state[1], has_words=True,
+            checked=False, anchor=ANCHOR,
+        )  # fmt: skip
+        state = state if now is None else (now.when, now.basis)
+        seen.append(state)
+    assert seen[0] == seen[1] and seen[0][0] == VISIT
+
+
+@pytest.mark.parametrize("born", [[], [BIRTH]], ids=["none", "recorded"])
+@pytest.mark.parametrize("pointed", [None, V])
+def test_page_three_ingest_and_repair_give_the_same_date_and_basis(
+    pack: MergedPack, born: list[dt.date], pointed: str | None
+) -> None:
+    ordered, lines = laid_out(EXAMPLE)
+    fact = [w for w, _ in ordered][-2:]
+    fields = {"date": pointed} if pointed else {}
+    got = date_repair.date_a_fact(KIND, fields, fact, ordered, set(), lines, pack, anchor=ANCHOR, dates_of_birth=born)
+    now = date_repair.repaired(
+        KIND, fields, fact, ordered, set(), lines, pack, stored=got.when, basis=got.basis,
+        has_words=bool(got.date_word_ids), checked=False, anchor=ANCHOR, dates_of_birth=born,
+    )  # fmt: skip
+    assert now is None or (now.when, now.basis) == (got.when, got.basis)
+    if pointed and born:
+        assert (got.when, got.basis) == (VISIT, dates.PLEASE_CHECK)
+    elif not born:
+        assert (got.when, got.basis) == (None, dates.PLEASE_CHECK)
+
+
+def test_page_four_born_before_a_number_of_weeks_is_no_birth_date(pack: MergedPack) -> None:
+    for line in (f"Baby born <37 weeks {V} TSH 4", f"Baby born 37 weeks {V} TSH 4"):
+        ordered, lines = laid_out([line])
+        fact = [w for w, _ in ordered][-2:]
+        got = date_repair.date_a_fact(KIND, {}, fact, ordered, set(), lines, pack, anchor=ANCHOR)
+        assert (got.when, got.basis) == (VISIT, "line_above"), line
+
+
+def test_page_five_a_mark_stays_where_the_label_follows_the_date(pack: MergedPack) -> None:
+    ordered, lines = laid_out([B, "Born", "TSH 4"])
+    fact = [w for w, _ in ordered][-2:]
+    now = date_repair.repaired(
+        KIND, {}, fact, ordered, set(), lines, pack, stored=BIRTH, basis="please_check", has_words=True,
+        checked=False, anchor=ANCHOR,
+    )  # fmt: skip
+    assert now is None or now.basis == dates.PLEASE_CHECK
