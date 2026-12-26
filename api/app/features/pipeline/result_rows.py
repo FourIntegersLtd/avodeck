@@ -613,6 +613,8 @@ def check_result(
         unknown |= line[first : first + 1] != [starts_at] and (
             is_limit(line[first]) or in_words_between(line, first + 1)
         )
+        # And so does one that opens with an empty cell ("- | INR | 2.4").
+        unknown |= bool(line) and is_mark(line[0]) and not kind_of(line[0]) and line[0] not in said_in
         firsts = {kind_of(w) for w in line[:first_name]}
         after = {kind_of(w) for w in line[final + 1 :]}
         if line[final : final + 1] == said_in[-1:]:
