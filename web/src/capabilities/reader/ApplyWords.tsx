@@ -31,7 +31,7 @@ function Waiting({ caseId, focus, locale }: { caseId: string; focus: Focus; loca
         {focus.unticked_for_you > 0 && <li>{w("piles.confirms_unticked", { count: focus.unticked_for_you })}</li>}
       </ul>
       {issues && (
-        <LinkButton variant="secondary" to={issues}>
+        <LinkButton variant="outline" to={issues}>
           {w("piles.unticked_link")}
         </LinkButton>
       )}
