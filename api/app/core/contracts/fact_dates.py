@@ -29,6 +29,7 @@ class ResolveFactEventDate(Protocol):
         allow_century: bool = False,
         anchor: dt.date | None = None,
         dates_of_birth: Collection[dt.date] = (),
+        boxes: Sequence[tuple[str, Sequence[float]]] | None = None,
     ) -> tuple[dt.date | None, str | None]: ...
 
 
@@ -78,6 +79,7 @@ def resolve_fact_event_date(
     allow_century: bool = False,
     anchor: dt.date | None = None,
     dates_of_birth: Collection[dt.date] = (),
+    boxes: Sequence[tuple[str, Sequence[float]]] | None = None,
 ) -> tuple[dt.date | None, str | None]:
     return _resolve_entry.get()(
         kind,
@@ -89,4 +91,5 @@ def resolve_fact_event_date(
         allow_century=allow_century,
         anchor=anchor,
         dates_of_birth=dates_of_birth,
+        boxes=boxes,
     )
