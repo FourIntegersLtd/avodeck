@@ -120,11 +120,11 @@ export type PlacedChip = FoldChip & { left: number };
 
 /** Where the counted chips stand. A chip that says to check a date is wider, and near the right edge it is moved in:
  *  one that would then cover the chip before it is counted together with it, so no two ever overlap. */
-export function placeChips(chips: FoldChip[], track: number, marked: (chip: FoldChip) => boolean): PlacedChip[] {
+export function placeChips(chips: FoldChip[], track: number, saysToCheck: (chip: FoldChip) => boolean): PlacedChip[] {
   const placed: (PlacedChip & { width: number })[] = [];
   for (let chip of chips) {
     for (;;) {
-      const wide = marked(chip);
+      const wide = saysToCheck(chip);
       const left = chipLeft(chip.x, track, wide);
       const before = placed[placed.length - 1];
       if (before && left < before.left + before.width) {
