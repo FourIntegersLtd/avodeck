@@ -206,3 +206,18 @@ def test_a_clear_birth_label_does_not_keep_a_two_digit_entry_marked(
     )  # fmt: skip
     assert got is not None
     assert got[0][1:] == (dt.date(2018, 6, 12), dates.PRINTED_CENTURY)
+
+
+def test_a_stored_birth_date_with_no_label_is_read_right_once(pack: MergedPack) -> None:
+    ordered, lines = laid_out(["02.07.19", "TSH 4"])
+    piece = whole(ordered)
+    state: tuple[Any, Any] = (BIRTH, dates.PLEASE_CHECK)
+    seen = []
+    for _ in range(2):
+        got = extract.repair_entry_row(
+            piece, ordered, set(), lines, pack, stored=state[0], basis=state[1], dates_of_birth=[BIRTH],
+            anchor=ANCHOR, page_size=len(ordered), page_entries=[piece],
+        )  # fmt: skip
+        state = state if got is None else got[0][1:]
+        seen.append(state)
+    assert seen == [(dt.date(2019, 7, 2), dates.PRINTED_CENTURY)] * 2
