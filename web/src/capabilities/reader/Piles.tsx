@@ -4,13 +4,13 @@
 // server sorts and records everything (which group, why, what was read, the draw and its answers); nothing is hidden and
 // page order is one tap away. Until a page is read only the names of the searches are shown (rule 3). The answers carry
 // ids and page numbers, never the words of a page, and the address carries term ids, never the expert's words (rule 6).
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
 import { humanise } from "../../foundation/i18n";
 import { formatDay, formatMoment } from "../../foundation/i18n/dates";
-import { useResource } from "../../foundation/lib/useResource";
+import { useResource, type Resource } from "../../foundation/lib/useResource";
 import { screenPath } from "../../foundation/lib/screens";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useFocusChoice } from "../../foundation/lib/focus";
@@ -174,11 +174,27 @@ function ToIssues({ caseId, status }: { caseId: string; status: Pile["status"] }
 /** Every search there is, in the order they are named to the expert. */
 const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
 
+/** What stays of the block below when the window's width moves it, which draws it anew: what the expert chose to see
+ * of it (kept only while what needs seeing is as it was when they chose), and whether focus was in it. */
+type Kept = { chosen: { attention: boolean; open: boolean } | null; choose: (chosen: { attention: boolean; open: boolean }) => void; focused: { current: boolean } };
+
 /** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped.
  * One the server does not list was not part of this sort: it is switched off, and is said to be. */
-function Searches({ caseId, changed, status, locale }: { caseId: string; changed: number; status: Pile["status"]; locale: string | null | undefined }) {
+function Searches({ searches, kept, status, locale }: { searches: Resource<Schemas["FocusSearchesOut"] | null>; kept: Kept; status: Pile["status"]; locale: string | null | undefined }) {
+  const { data, error } = searches;
+  const summary = useRef<HTMLElement>(null);
+  const { focused } = kept;
+  const drawnNow = !!data && data.searches.length > 0;
+  useLayoutEffect(() => {
+    const node = summary.current; // all of the block that takes focus
+    if (!node) return;
+    if (focused.current) node.focus();
+    focused.current = false;
+    return () => {
+      focused.current = document.activeElement === node; // read while it is still in the page
+    };
+  }, [focused, drawnNow]);
   const stopped = status === "failed" || status === "idle";
-  const { data, error } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })), [caseId, changed]);
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
   const moved = data.moved; // left out when there is no earlier sort
@@ -194,8 +210,8 @@ function Searches({ caseId, changed, status, locale }: { caseId: string; changed
   const attention = stopped || status === "partial" || movedCount > 0 || others.length > 0 || SEARCHES.some((route) => ["partial", "failed", "not_finished"].includes(statusOf(route)));
   return (
     <section className="rd-searches" aria-labelledby="rd-searches">
-      <details open={attention}>
-        <summary>
+      <details open={kept.chosen?.attention === attention ? kept.chosen.open : attention} onToggle={(e) => kept.choose({ attention, open: e.currentTarget.open })}>
+        <summary ref={summary}>
           <h2 id="rd-searches">{w("piles.searches")}</h2>
         </summary>
         <ul aria-labelledby="rd-searches">
@@ -454,8 +470,12 @@ export function Piles() {
   const shownPile = useRef(pile);
   shownPile.current = pile;
   const wide = useWide();
-  const [more, setMore] = useState<{ entries: Entry[]; next: number | null } | null>(null);
   const [changed, setChanged] = useState(0);
+  const [chosen, choose] = useState<Kept["chosen"]>(null);
+  const focused = useRef(false);
+  // Held here, not in the block, so that moving it asks for nothing again and resets nothing.
+  const searched = useResource(async () => (on ? unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })) : null), [caseId, changed, on]);
+  const [more, setMore] = useState<{ entries: Entry[]; next: number | null } | null>(null);
   const [moreProblem, setMoreProblem] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startMessage, setStartMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
@@ -537,7 +557,7 @@ export function Piles() {
   const totals = { count: total, total: count(total, locale), core: count(coreTotal, locale), first: w("piles.group_match") };
   const notice = NOT_IN_ORDER[data.status];
 
-  const searches = <Searches caseId={caseId} changed={changed} status={data.status} locale={locale} />;
+  const searches = <Searches searches={searched} kept={{ chosen, choose, focused }} status={data.status} locale={locale} />;
   const coreProgress = core.data ? w("piles.core_progress", { read: count(core.data.core_read, locale), total: count(coreTotal, locale) }) : null;
   // How far through the open group. What must be read in full has the server's own figures; another group is counted
   // only when all of it is here, else its total is said.
