@@ -110,7 +110,9 @@ def withheld_by_a_label(rows: list[str], born: list[dt.date], first: int, last: 
         if not label or not label[1].lower().rstrip(":").endswith(("dob", "born", "birth")):
             continue
         gap = label[2] + "".join(t for t, _ in words[at + 1 : i])
-        behind = words[at][1] == line and bool(set(gap) & BLANKS) and not any(c.isalnum() for c in gap)
+        if any(c.isalnum() for c in gap):
+            continue  # something is written on the label already
+        behind = words[at][1] == line and bool(set(gap) & BLANKS)
         if behind or words[at][1] != line:
             if i >= first:
                 return True
