@@ -510,6 +510,49 @@ async def test_a_picture_that_cannot_be_opened_is_not_words_the_wording_check_wo
     assert not await methodology_says(case)
 
 
+EARLIER = (
+    "The software checked the wording of an earlier draft of this report and pointed out phrases to look at again."
+)
+
+
+def questions_are(c: Case, status: str) -> None:
+    """Reopened by new instructions (their opinions stop printing), or confirmed again."""
+    with c.admin.transaction():
+        c.admin.execute("set local session_replication_role = replica")
+        c.admin.execute("update app.questions set status = %s where id = %s", (status, c.world.question))
+
+
+@pytest.mark.parametrize("sections", ["no other words", "other words"])
+async def test_a_check_that_did_not_read_every_paragraph_now_printed_does_not_count(
+    case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch, sections: str
+) -> None:
+    """With the question reopened the check reads nothing, or only the written sections. The saved writing is the same
+    once it is confirmed again, but the opinion printed then was never read."""
+    if sections == "no other words":
+        only_words_left(case)
+    with_wording_check(reads, storage)
+    questions_are(case, "suggested")
+    await case.check()
+    questions_are(case, "confirmed")
+    monkeypatch.setattr(report_jobs, "tone_warnings", paused)
+    await case.check()
+    assert not await methodology_says(case)
+
+
+async def test_an_earlier_drafts_wording_check_is_still_said_when_this_drafts_could_not_run(
+    case: Case, reads: Reads, storage: CaseFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The panel lists it, so the report does too."""
+    with_wording_check(reads, storage)
+    assert (await case.check())["passed"] is True
+    await change_opinion(case)
+    monkeypatch.setattr(report_jobs, "tone_warnings", paused)
+    assert (await case.check())["passed"] is True
+    lines = await methodology_lines(case)
+    assert EARLIER in lines and SAID not in lines and OPINION_ONLY not in lines
+    assert (await case.check())["new_draft_no"] is None
+
+
 async def test_a_draft_made_as_the_page_is_reloaded_is_still_named_by_the_check_that_follows(
     case: Case, monkeypatch: pytest.MonkeyPatch
 ) -> None:
