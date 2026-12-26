@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 
 from app.core.packs import MergedPack, default_library
-from app.features.pipeline import date_repair, dates
+from app.features.pipeline import date_repair, dates, extract
 from tests.support.packs import LAUNCH
-from tests.unit.test_pipeline_entries import laid_out
+from tests.unit.test_pipeline_entries import laid_out, whole
 
 ANCHOR = dt.date(2026, 1, 10)
 KIND = "result"
@@ -67,6 +67,37 @@ class Page:
         return now.when, now.basis, cited, bool(now.date_word_ids)
 
 
+def entry_rules(pack: MergedPack, page: Page, rows: list[str], born: list[dt.date], broken: dict[str, str]) -> None:
+    """The same rules for the page's entries: as read, as the repair leaves them, and after a second run."""
+    ordered, lines = page.ordered, page.lines
+    kw: dict[str, Any] = {"dates_of_birth": born, "anchor": ANCHOR, "page_size": len(ordered)}
+    where = f"{rows} born={bool(born)}"
+    for piece in extract.split_at_dated_lines(whole(ordered), ordered, set(), lines, pack, born):
+        when, basis = extract.entry_date(piece, ordered, set(), pack, born, lines, len(ordered), anchor=ANCHOR)
+        if born and when == BIRTH:
+            broken.setdefault("an entry was given the recorded date of birth", where)
+        first = lines[piece.first_word_id] - 1
+        last = lines[piece.last_word_id] - 1
+        if (
+            when is None
+            and basis is None
+            and any(
+                rows[i].rstrip(":").lower().endswith(("dob", "born", "birth")) and rows[i + 1].startswith((B, V, W))
+                for i in range(first, last)
+            )
+        ):
+            broken.setdefault("an entry is undated and unmarked under a label that stands alone", where)
+        state = (when, basis)
+        for _ in range(2):
+            got = extract.repair_entry_row(
+                piece, ordered, set(), lines, pack, stored=state[0], basis=state[1], page_entries=[piece], **kw
+            )
+            if got is not None and len(got) == 1:
+                state = got[0][1:]
+            if state != (when, basis):
+                broken.setdefault("an entry's repair differs from ingest", f"{where}: {(when, basis)} -> {state}")
+
+
 def test_the_rules_hold_on_any_page(pack: MergedPack) -> None:
     rng = random.Random(20261225)  # noqa: S311 - a fixed seed makes the pages repeatable
     broken: dict[str, str] = {}
@@ -100,6 +131,8 @@ def test_the_rules_hold_on_any_page(pack: MergedPack) -> None:
                 broken.setdefault("undated and unmarked under a label that stands alone", where)
         stored = rng.choice([None, VISIT, OTHER, BIRTH])
         basis = None if stored is None else rng.choice(["printed", "line_above", "please_check", "printed_century"])
+        if stored is None and pointed and rng.random() < 0.5:
+            basis = "please_check"  # refused before, and a pointer to read it from
         start = (stored, basis, page.fact, rng.random() < 0.5)
         once = page.repair(start)
         twice = page.repair(once)
@@ -112,5 +145,6 @@ def test_the_rules_hold_on_any_page(pack: MergedPack) -> None:
             broken.setdefault("a mark came off on a page with a birth label", f"{where} from {start[:2]}: {once[:2]}")
         if stored is not None and page.repair(start, checked=True) != start:
             broken.setdefault("a checked fact was touched", where)
+        entry_rules(pack, page, rows, born, broken)
     assert not broken, "\n".join(f"{k}: {v}" for k, v in broken.items())
-    assert time.perf_counter() - started < 2.0
+    assert time.perf_counter() - started < 20.0

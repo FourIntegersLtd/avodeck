@@ -289,8 +289,7 @@ def test_page_one_a_date_after_an_empty_label_is_kept_and_marked_when_the_birth_
 
 def test_page_one_is_undated_and_marked_with_no_date_of_birth(pack: MergedPack) -> None:
     ingest, repair = both(pack, BLANK, [], None)
-    assert ingest == (VISIT, "printed") or ingest == (None, dates.PLEASE_CHECK)
-    assert repair[1] == dates.PLEASE_CHECK or repair == (VISIT, "printed")
+    assert ingest == repair == (None, dates.PLEASE_CHECK)
 
 
 def test_page_two_a_second_run_changes_nothing(pack: MergedPack) -> None:
