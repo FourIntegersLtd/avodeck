@@ -1250,7 +1250,8 @@ async def test_the_mark_on_an_undated_fact_survives_checking_and_its_undo(
     admin.execute("update app.facts set event_date = null, date_basis = 'please_check' where id = %s", (fact["id"],))
     for step in steps:
         fact = next(f for f in await facts(client, world) if f["id"] == fact["id"])
-        response = await act(client, world, fact, step)
+        call = {"what": "undo"} if step == "undo" else {"action": step}  # checking is one route with an action
+        response = await act(client, world, fact, **call)
         assert response.status_code == 200, response.text
         stored = admin.execute("select event_date, date_basis from app.facts where id = %s", (fact["id"],)).fetchone()
         assert stored == (None, "please_check"), step
