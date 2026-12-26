@@ -203,7 +203,9 @@ async def test_a_date_after_the_records_were_received_stays_marked_as_time_passe
 async def test_a_second_run_never_takes_the_mark_off_a_wrong_date(
     case: Case, env: dict[str, Any], lines: list[str], stored: dt.date, basis: str, born: list[dt.date]
 ) -> None:
-    assert await case.run(lines, "TSH 4", stored, basis, born=born, **env) == (stored, "please_check")
+    # A stored date that is the recorded date of birth is cleared and stays marked; any other stays, marked.
+    after = None if stored in born else stored
+    assert await case.run(lines, "TSH 4", stored, basis, born=born, **env) == (after, "please_check")
 
 
 @pytest.mark.parametrize(
