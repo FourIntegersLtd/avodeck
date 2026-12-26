@@ -10,11 +10,14 @@
 -- redefined here up to 0240, so an earlier number could neither add the columns nor replace the functions.
 -- Safe with the code from before it, which never fills a sealed column.
 
+-- It takes exclusive locks on the two tables, so it gives up when it cannot have them within 3 seconds (everyone who
+-- comes after it waits behind it); then run it again. The stored rows are checked by 0243.
+
 set role app_migrator;
+set lock_timeout = '3s';
 
 alter table app.facts add column value_sealed bytea;
 alter table app.facts add constraint facts_value_once check (value is null or value_sealed is null) not valid;
-alter table app.facts validate constraint facts_value_once;
 
 alter table app.fact_verifications
   add column old_value_sealed bytea,
@@ -260,6 +263,9 @@ $$;
 revoke all on function app.cases_with_plain_fact_values() from public, app_api, app_worker;
 grant execute on function app.cases_with_plain_fact_values() to app_worker;
 
-insert into app.job_kind_actions (kind, action, interactive) values ('seal_fact_values', 'case.upload', false);
+-- The command queues it from inside the case's job; a reassignment queues it as the owner or admin who made it.
+insert into app.job_kind_actions (kind, action, interactive, max_active)
+  values ('seal_fact_values', 'case.reassign_named_expert', false, 100);
 
+reset lock_timeout;
 reset role;

@@ -122,7 +122,15 @@ The queue names in the metrics are `interactive`, `bulk` and, until it drains af
 Not run by Railway. From the founder's Mac, before deploying code that needs them:
 `supabase db push --linked`
 
-**Sealing old fact values (0242), once per cell.** After migration 0242 is applied and the API and both workers run code that knows `facts.value_sealed`, run `poetry run python -m app.features.pipeline.seal_values_cli` with `DATABASE_URL_DIRECT` set. Deploy the API before or together with the workers: new code writes sealed values as soon as 0242 is applied, and an older API shows such a fact with no value. It queues one `seal_fact_values` job for each case that still holds a plain value and prints a count only. Safe to run again, and while people are working. Do not run it while any older API or worker is still up: that code cannot read a sealed value and would show the fact with none. The work is finished when `select count(*) from app.facts where value is not null` is 0. A new named expert can put a plain value back (a check made before sealing is undone from the log, which keeps it plain), so run the command again and see 0 immediately before any migration that drops the column.
+**Sealing fact values (0242 and 0243).**
+
+1. Apply the migrations. By hand it is `supabase db push --linked --include-all`: without `--include-all` a number lower than one already applied is skipped. 0242 gives up if it cannot lock the facts table within 3 seconds; run it again.
+2. Deploy the new API first, then both workers (`worker`, `worker-interactive`). From the moment new code meets 0242, new facts and edits are stored sealed. An API still running older code shows those values blank until it is replaced (it shows nothing rather than something wrong, and refuses a check of them).
+3. **No rolling back to older code once anything is sealed:** it cannot read a sealed value.
+4. Once all three run the new code, run `poetry run python -m app.features.pipeline.seal_values_cli` with `DATABASE_URL_DIRECT` set, once per cell. It queues one `seal_fact_values` job for each case that still holds a plain value, and is safe to run again while people are working.
+5. Run it again after the jobs have finished, and repeat until it exits 0 and `select count(*) from app.facts where value is not null` is 0. It exits non-zero when a case could not take a job, or a case's last job failed with values still plain (the worker's log names the ids).
+
+A change of named expert queues the job for that case itself (a check made before sealing is undone from the log, which keeps the value plain).
 
 ## Web app (Vercel)
 

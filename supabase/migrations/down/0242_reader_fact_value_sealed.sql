@@ -1,6 +1,7 @@
 -- Undo 0242. The sealed values are lost: run only where none were written (`value_sealed` empty).
 
 set role app_migrator;
+set lock_timeout = '3s';
 
 do $$
 begin
@@ -212,4 +213,5 @@ drop function app.fact_only_sealed(app.facts, app.facts);
 alter table app.fact_verifications drop column old_value_sealed, drop column new_value_sealed;
 alter table app.facts drop constraint facts_value_once, drop column value_sealed;
 
+reset lock_timeout;
 reset role;

@@ -1,0 +1,1 @@
+-- Undo 0243: nothing to undo (a validated rule is dropped with its column by the undo of 0242).
