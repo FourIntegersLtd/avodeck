@@ -4,7 +4,7 @@
 // server sorts and records everything (which group, why, what was read, the draw and its answers); nothing is hidden and
 // page order is one tap away. Until a page is read only the names of the searches are shown (rule 3). The answers carry
 // ids and page numbers, never the words of a page, and the address carries term ids, never the expert's words (rule 6).
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -29,32 +29,52 @@ type Pile = Schemas["PileList"];
 const LIST_LIMIT = 500; // the most the server gives at once
 const SPOT_LIMIT = 20; // a part of the spot check that can be done in one sitting
 
-function EntryHead({ kind, date, basis, locale }: { kind: string; date: string | null; basis: string | null | undefined; locale: string | null | undefined }) {
+function EntryHead({ entry, locale }: { entry: Pick<Entry, "kind" | "event_date" | "date_basis" | "first_page" | "last_page">; locale: string | null | undefined }) {
+  const { kind, event_date: date, date_basis: basis, first_page: first, last_page: last } = entry;
   return (
     <div className="rd-pile-entry__head">
       <span className="rd-pile-entry__kind">{humanise(kind)}</span>
       {date && <span className="rd-pile-entry__date">{formatDay(date, locale)}</span>}
       {date && basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
+      <span className="rd-pile-entry__pages">{last > first ? w("piles.pages", { first, last }) : w("piles.page", { page: first })}</span>
     </div>
   );
 }
 
+function ReadBadge({ read }: { read: boolean }) {
+  return (
+    <span className={`rd-pile-entry__read${read ? "" : " rd-pile-entry__read--not"}`}>
+      {read && (
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 13l4 4L19 7" />
+        </svg>
+      )}
+      {w(read ? "piles.is_read" : "piles.not_read")}
+    </span>
+  );
+}
+
+const rowClass = (read: boolean) => `rd-pile-entry${read ? " rd-pile-entry--read" : ""}`;
+
+/** `next`: the first unread entry of the list, which gets the main button. */
 function EntryRow({
   caseId,
   entry,
   terms,
   locale,
+  next,
 }: {
   caseId: string;
   entry: Entry;
   terms: Pile["terms"];
   locale: string | null | undefined;
+  next: boolean;
 }) {
   const names = [...new Set(entry.matched.map((m) => terms.find((x) => x.id === m.term_id)?.term).filter((n): n is string => !!n))];
   return (
     <li>
-      <article className="rd-pile-entry" aria-label={w("piles.entry_label", { page: entry.first_page })}>
-        <EntryHead kind={entry.kind} date={entry.event_date} basis={entry.date_basis} locale={locale} />
+      <article className={rowClass(entry.read)} aria-label={w("piles.entry_label", { page: entry.first_page })}>
+        <EntryHead entry={entry} locale={locale} />
         {entry.core && entry.core_reason && <p className="rd-pile-entry__core">{w(`piles.core_${entry.core_reason}`)}</p>}
         {names.length > 0 && (
           <ul className="rd-chips">
@@ -67,10 +87,10 @@ function EntryRow({
         )}
         <Why entry={entry} terms={terms} list />
         <div className="rd-pile-entry__actions">
-          <LinkButton variant="secondary" to={pageLink(caseId, entry)}>
+          <LinkButton variant={next ? "primary" : "secondary"} to={pageLink(caseId, entry)}>
             {w("piles.read_page", { page: entry.first_page })}
           </LinkButton>
-          <span className={`rd-pile-entry__read${entry.read ? "" : " rd-pile-entry__read--not"}`}>{w(entry.read ? "piles.is_read" : "piles.not_read")}</span>
+          <ReadBadge read={entry.read} />
         </div>
       </article>
     </li>
@@ -80,8 +100,9 @@ function EntryRow({
 type Part = { key: "full" | "raised" | "rest"; entries: Entry[] };
 
 /** The entries under a heading each time what they are changes: to read in full, raised by a search, or the rest. They
- * stay in the order the server sent them. */
-function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined }) {
+ * stay in the order the server sent them. In the list of what must be read in full (`core`) the group's own heading
+ * names that part, so it has none of its own. */
+function Parts({ caseId, entries, terms, locale, core }: { caseId: string; entries: Entry[]; terms: Pile["terms"]; locale: string | null | undefined; core: boolean }) {
   const parts: Part[] = [];
   for (const entry of entries) {
     const key = entry.core ? "full" : entry.routes.length > 0 ? "raised" : "rest";
@@ -89,17 +110,21 @@ function Parts({ caseId, entries, terms, locale }: { caseId: string; entries: En
     if (last?.key === key) last.entries.push(entry);
     else parts.push({ key, entries: [entry] });
   }
-  return parts.map((p, i) => (
-    <section key={i} className={`rd-part rd-part--${p.key}`} aria-labelledby={`rd-part-${i}`}>
-      <h2 id={`rd-part-${i}`}>{w(`piles.part_${p.key}`)}</h2>
-      {p.key !== "rest" && <p>{w(`piles.part_${p.key}_lead`)}</p>}
-      <ul className="rd-pile-list">
-        {p.entries.map((e) => (
-          <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} />
-        ))}
-      </ul>
-    </section>
-  ));
+  const unread = entries.find((e) => !e.read)?.id;
+  return parts.map((p, i) => {
+    const headed = !(core && p.key === "full");
+    return (
+      <section key={i} className={`rd-part rd-part--${p.key}`} aria-labelledby={headed ? `rd-part-${i}` : "rd-group"}>
+        {headed && <h3 id={`rd-part-${i}`}>{w(`piles.part_${p.key}`)}</h3>}
+        {p.key !== "rest" && <p>{w(`piles.part_${p.key}_lead`)}</p>}
+        <ul className="rd-pile-list">
+          {p.entries.map((e) => (
+            <EntryRow key={e.id} caseId={caseId} entry={e} terms={terms} locale={locale} next={e.id === unread} />
+          ))}
+        </ul>
+      </section>
+    );
+  });
 }
 
 /** Words we had ticked for the expert and unticked: the list still rests on them until the issues are confirmed again. */
@@ -138,7 +163,8 @@ const SEARCHES = ["words", "codes", "meaning", "rules", "ai_read"] as const;
 
 /** How each search went, one line each. While nothing is recorded for one it is still running, unless the sort stopped.
  * One the server does not list was not part of this sort: it is switched off, and is said to be. */
-function Searches({ caseId, changed, stopped, locale }: { caseId: string; changed: number; stopped: boolean; locale: string | null | undefined }) {
+function Searches({ caseId, changed, status, locale }: { caseId: string; changed: number; status: Pile["status"]; locale: string | null | undefined }) {
+  const stopped = status === "failed" || status === "idle";
   const { data, error } = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/focus/searches", { params: { path: { case_id: caseId } } })), [caseId, changed]);
   if (error) return <p className="rd-note">{w("piles.searches_problem")}</p>;
   if (!data || data.searches.length === 0) return null;
@@ -146,23 +172,30 @@ function Searches({ caseId, changed, stopped, locale }: { caseId: string; change
   const movedCount = moved ? moved.earlier + moved.later : 0;
   // Said apart from the moves: the total of "Must read in full" is on the screen too, and an entry in it has a group as well.
   const others = moved ? ([["piles.core_joined", moved.core_joined ?? 0], ["piles.core_left", moved.core_left ?? 0], ["piles.sort_added", moved.added ?? 0]] as const).filter(([, n]) => n > 0) : [];
+  const statusOf = (route: (typeof SEARCHES)[number]) => data.searches.find((s) => s.route === route)?.status ?? "off";
   const outcome = (route: (typeof SEARCHES)[number]) => {
-    const status = data.searches.find((s) => s.route === route)?.status ?? "off";
-    return w(`piles.search_${status === "not_finished" && !stopped ? "running" : status}`);
+    const found = statusOf(route);
+    return w(`piles.search_${found === "not_finished" && !stopped ? "running" : found}`);
   };
+  // Folded away only when there is nothing the expert needs to see.
+  const attention = stopped || status === "partial" || SEARCHES.some((route) => ["partial", "failed", "not_finished"].includes(statusOf(route)));
   return (
     <section className="rd-searches" aria-labelledby="rd-searches">
-      <h2 id="rd-searches">{w("piles.searches")}</h2>
-      <ul aria-labelledby="rd-searches">
-        {SEARCHES.map((route) => (
-          <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
+      <details open={attention}>
+        <summary>
+          <h2 id="rd-searches">{w("piles.searches")}</h2>
+        </summary>
+        <ul aria-labelledby="rd-searches">
+          {SEARCHES.map((route) => (
+            <li key={route}>{w("piles.why_detail", { search: w(`piles.route_${route}`), detail: outcome(route) })}</li>
+          ))}
+        </ul>
+        {moved && movedCount > 0 && <p>{w("piles.moved", { count: movedCount, earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
+        {others.map(([key, n]) => (
+          <p key={key}>{w(key, { count: n })}</p>
         ))}
-      </ul>
-      {moved && movedCount > 0 && <p>{w("piles.moved", { count: movedCount, earlier: count(moved.earlier, locale), later: count(moved.later, locale) })}</p>}
-      {others.map(([key, n]) => (
-        <p key={key}>{w(key, { count: n })}</p>
-      ))}
-      {moved && movedCount === 0 && others.length === 0 && <p>{w("piles.moved_none")}</p>}
+        {moved && movedCount === 0 && others.length === 0 && <p>{w("piles.moved_none")}</p>}
+      </details>
     </section>
   );
 }
@@ -333,8 +366,8 @@ function SpotCheck({
         <ul className="rd-pile-list">
           {view.entries.map((e) => (
             <li key={e.id}>
-              <article className="rd-pile-entry" aria-label={w("piles.entry_label", { page: e.first_page })}>
-                <EntryHead kind={e.kind} date={e.event_date} basis={e.date_basis} locale={locale} />
+              <article className={rowClass(e.read)} aria-label={w("piles.entry_label", { page: e.first_page })}>
+                <EntryHead entry={e} locale={locale} />
                 <div className="rd-pile-entry__actions">
                   <LinkButton variant="secondary" to={pageLink(caseId, e)} state={fromCheck(cursor)}>
                     {w("piles.read_page", { page: e.first_page })}
@@ -423,18 +456,26 @@ export function Piles() {
   if (!on) return <Navigate to={`/cases/${caseId}/read`} replace />;
   const data: Pile | null | undefined = list.data;
   // Always there, even when the list cannot be loaded: the Read step opens here, and page order must stay within reach.
-  const bar = (
-    <div className="rd-piles__bar">
+  const pageOrder = (
+    <LinkButton variant="secondary" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>
+      {w("piles.page_order")}
+    </LinkButton>
+  );
+  // One shape whether loaded or not, so the link to page order stays the same element as buttons come in around it.
+  const header = (before?: ReactNode, after?: ReactNode) => (
+    <>
       <h1>{w("piles.heading")}</h1>
-      <LinkButton variant="secondary" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>
-        {w("piles.page_order")}
-      </LinkButton>
-    </div>
+      <div className="rd-piles__start">
+        {before}
+        {pageOrder}
+        {after}
+      </div>
+    </>
   );
   if (!data || !pile) {
     return (
       <div className="rd-piles">
-        {bar}
+        {header()}
         {list.error ? <LoadError onRetry={list.reload} /> : <Loading />}
       </div>
     );
@@ -476,74 +517,90 @@ export function Piles() {
   const totals = { total: count(total, locale), core: count(coreTotal, locale), first: w("piles.group_match") };
   const notice = NOT_IN_ORDER[data.status];
 
+  const searches = <Searches caseId={caseId} changed={changed} status={data.status} locale={locale} />;
+  // How far through the open group: counted only when all of it is here, else the server's total.
+  const groupTotal = pile === "core" ? coreTotal : (data.counts[pile] ?? 0);
+  const groupProgress =
+    next !== null
+      ? w("piles.group_total", { count: groupTotal })
+      : entries.length > 0
+        ? w("piles.core_progress", { read: count(entries.filter((e) => e.read).length, locale), total: count(entries.length, locale) })
+        : null;
+  const tab = (key: ListKey, name: string, badge: string | null) => (
+    <li key={key}>
+      <Link className="rd-pile-tab" to={orderLink(caseId, key)} aria-current={key === pile ? "page" : undefined}>
+        <span>{name}</span> {badge !== null && <span className="rd-pile-tab__count">{badge}</span>}
+      </Link>
+    </li>
+  );
+
   return (
     <div className="rd-piles">
-      {bar}
-      <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
+      {header(
+        !notice && pile !== "none" && (
+          <Button disabled={starting} onClick={() => void start()}>
+            {w("piles.start")}
+          </Button>
+        ),
+        !notice && pile !== "none" && canSpotCheck && (data.counts.none ?? 0) > 0 && (
+          <LinkButton variant="secondary" to={checkLink(caseId, 0)}>
+            {w("piles.spot_heading")}
+          </LinkButton>
+        ),
+      )}
+      {!notice && startMessage && <Notice tone={startMessage.tone}>{startMessage.text}</Notice>}
       {!notice && <p className="rd-piles__lead">{w("piles.lead")}</p>}
-      <Searches caseId={caseId} changed={changed} stopped={data.status === "failed" || data.status === "idle"} locale={locale} />
+      <Unticked caseId={caseId} words={data.unticked_for_you ?? 0 /* left out by the server when there are none */} />
       {notice ? (
-        <Notice tone={data.status === "failed" ? "amber" : "info"}>
-          <p>{w(notice)}</p>
-          {data.status === "scoring" ? <SortSince caseId={caseId} changed={changed} locale={locale} /> : <ToIssues caseId={caseId} status={data.status} />}
-        </Notice>
+        <>
+          <Notice tone={data.status === "failed" ? "amber" : "info"}>
+            <p>{w(notice)}</p>
+            {data.status === "scoring" ? <SortSince caseId={caseId} changed={changed} locale={locale} /> : <ToIssues caseId={caseId} status={data.status} />}
+          </Notice>
+          {searches}
+        </>
       ) : (
         <>
-          {startMessage && <Notice tone={startMessage.tone}>{startMessage.text}</Notice>}
-          {pile !== "none" && (
-            <div className="rd-piles__start">
-              <Button disabled={starting} onClick={() => void start()}>
-                {w("piles.start")}
-              </Button>
-              {canSpotCheck && (data.counts.none ?? 0) > 0 && (
-                <LinkButton variant="secondary" to={checkLink(caseId, 0)}>
-                  {w("piles.spot_heading")}
+          {data.updating && <Notice tone="info">{w("piles.updating")}</Notice>}
+          {data.status === "partial" && <Notice tone="amber">{w("piles.partial")}</Notice>}
+          <div className="rd-piles__cols">
+            <div className="rd-piles__side">
+              <nav aria-label={w("piles.groups")}>
+                <ul className="rd-piles__groups">
+                  {tab("core", w("piles.group_core"), core.data ? w("piles.core_progress", { read: count(core.data.core_read, locale), total: count(coreTotal, locale) }) : null)}
+                  {visible.map((p) => tab(p, w(`piles.group_${p}` as WordKey), count(data.counts[p] ?? 0, locale)))}
+                </ul>
+              </nav>
+              <p className="rd-piles__total">{w(coreTotal > 0 ? "piles.total_core" : "piles.total", totals)}</p>
+              {searches}
+            </div>
+            <div className="rd-piles__main">
+              {pile === "none" && <SpotCheck caseId={caseId} locale={locale} changed={changed} canAnswer={canSpotCheck} onApplied={reload} />}
+              <div className="rd-piles__group">
+                <h2 id="rd-group">{w(`piles.group_${pile}` as WordKey)}</h2>
+                {groupProgress && <p>{groupProgress}</p>}
+              </div>
+              {entries.length === 0 ? (
+                <p className="rd-note">{w("piles.empty")}</p>
+              ) : (
+                <Parts caseId={caseId} entries={entries} terms={data.terms} locale={locale} core={pile === "core"} />
+              )}
+              {moreProblem && <Notice tone="error">{moreProblem}</Notice>}
+              {next !== null && (
+                <>
+                  <p>{w(pile === "core" ? "piles.more_core" : "piles.more_waiting")}</p>
+                  <Button variant="secondary" onClick={showMore}>
+                    {w("piles.more")}
+                  </Button>
+                </>
+              )}
+              {pile === "unreadable" && (
+                <LinkButton variant="secondary" to={`/cases/${caseId}/read/couldnt-read`}>
+                  {w("piles.couldnt_read_flow")}
                 </LinkButton>
               )}
             </div>
-          )}
-          <p>{w(coreTotal > 0 ? "piles.total_core" : "piles.total", totals)}</p>
-          <nav aria-label={w("piles.groups")} className="rd-piles__groups">
-            <Link className="rd-pile-tab" to={orderLink(caseId, "core")} aria-current={pile === "core" ? "page" : undefined}>
-              <span>{w("piles.group_core")}</span>{" "}
-              {core.data && <span className="rd-pile-tab__count">{w("piles.core_progress", { read: count(core.data.core_read, locale), total: count(coreTotal, locale) })}</span>}
-            </Link>
-            {visible.map((p) => (
-              <Link key={p} className="rd-pile-tab" to={orderLink(caseId, p)} aria-current={p === pile ? "page" : undefined}>
-                <span>{w(`piles.group_${p}` as WordKey)}</span> <span className="rd-pile-tab__count">{count(data.counts[p] ?? 0, locale)}</span>
-              </Link>
-            ))}
-          </nav>
-          {data.updating && <Notice tone="info">{w("piles.updating")}</Notice>}
-          {data.status === "partial" && <Notice tone="amber">{w("piles.partial")}</Notice>}
-          {pile === "none" && (
-            <SpotCheck
-              caseId={caseId}
-              locale={locale}
-              changed={changed}
-              canAnswer={canSpotCheck}
-              onApplied={reload}
-            />
-          )}
-          {entries.length === 0 ? (
-            <p className="rd-note">{w("piles.empty")}</p>
-          ) : (
-            <Parts caseId={caseId} entries={entries} terms={data.terms} locale={locale} />
-          )}
-          {moreProblem && <Notice tone="error">{moreProblem}</Notice>}
-          {next !== null && (
-            <>
-              <p>{w(pile === "core" ? "piles.more_core" : "piles.more_waiting")}</p>
-              <Button variant="secondary" onClick={showMore}>
-                {w("piles.more")}
-              </Button>
-            </>
-          )}
-          {pile === "unreadable" && (
-            <LinkButton variant="secondary" to={`/cases/${caseId}/read/couldnt-read`}>
-              {w("piles.couldnt_read_flow")}
-            </LinkButton>
-          )}
+          </div>
         </>
       )}
     </div>
