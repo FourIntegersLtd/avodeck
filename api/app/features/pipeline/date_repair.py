@@ -195,6 +195,28 @@ def _doubt_near(
     return bool(unsure & near)
 
 
+def _doubt_between(
+    date_words: Collection[str],
+    word_ids: Collection[str],
+    live: Sequence[tuple[str, str]],
+    lines: Mapping[str, int] | None,
+    pack: MergedPack,
+    anchor: dt.date | None,
+    births: Collection[dt.date],
+) -> bool:
+    """Whether a doubtful birth reading stands anywhere between the words of the date chosen and the fact. The date
+    is left out of what the date is read from, so nothing else sees that another dated line is in the way."""
+    unsure = _doubtful_births(live, lines, pack, anchor, births)
+    place = {w: i for i, (w, _) in enumerate(live)}
+    span = [place[w] for w in (*date_words, *word_ids) if w in place]
+    return bool(span) and any(min(span) <= place[w] <= max(span) for w in unsure)
+
+
+def _labelled(live: Sequence[tuple[str, str]], pack: MergedPack, anchor: dt.date | None) -> list[dt.date]:
+    """The dates the page prints after a birth label."""
+    return dates.labelled_births(live, pack, anchor)[1]
+
+
 def resolve_fact_event_date(
     kind: str,
     fields: Mapping[str, Any],
@@ -220,7 +242,11 @@ def resolve_fact_event_date(
     )  # fmt: skip
     # The same guards as at ingest (`date_a_fact`): nothing from before the birth, nothing silently left out.
     born = min(dates_of_birth, default=None)
-    if got.when is not None and born is not None and got.when < born:
+    if got.when is not None and (
+        (born is not None and got.when < born)
+        or got.when in _labelled(live, pack, anchor)
+        or _doubt_between(got.date_word_ids, word_ids, live, lines, pack, anchor, dates_of_birth)
+    ):
         return None, dates.PLEASE_CHECK
     return got.when, got.basis
 
@@ -408,6 +434,31 @@ def date_a_fact(
     if _doubt_near(word_ids, live, lines, pack, anchor, dates_of_birth):
         # Asked before any date is read: no date and marked, never another date unmarked.
         return Dated(basis=dates.PLEASE_CHECK, birth_doubt=True)
+    got = _chosen(
+        kind, fields, word_ids, ordered, struck, lines, pack,
+        anchor=anchor, line_above=line_above, dates_of_birth=dates_of_birth,
+    )  # fmt: skip
+    if got.when is not None and (
+        got.when in _labelled(live, pack, anchor)  # printed again without its label, it is still a birth date
+        or _doubt_between(got.date_word_ids, word_ids, live, lines, pack, anchor, dates_of_birth)
+    ):
+        return Dated(basis=dates.PLEASE_CHECK, birth_doubt=True)
+    return got
+
+
+def _chosen(
+    kind: str,
+    fields: Mapping[str, Any],
+    word_ids: Sequence[str],
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    *,
+    anchor: dt.date,
+    line_above: bool,
+    dates_of_birth: Collection[dt.date],
+) -> Dated:
     got = _resolve(
         kind, fields, word_ids, ordered, struck, lines, pack, allow_century=True, anchor=anchor, births=dates_of_birth
     )
@@ -480,8 +531,21 @@ def repaired(
     A date is never dropped while it is printed on the page, only marked `please_check`. Another date takes its place
     only when the pointer kept with the fact says so, or it is the same printed day read in the other century. A date
     the software refused is never filled in without a pointer, so a second run gives the same answer."""
+    if checked and stored is not None:
+        return None  # the expert's own: its date is never changed here
     field = dates.date_field(pack, kind)
     pointed = str((fields.get(field) if field else None) or "").strip()
+    if stored is not None:
+        live = [(w, t) for w, t in ordered if w not in struck]
+        births = [*dates_of_birth, *_labelled(live, pack, anchor)]
+        if stored in births:  # a birth date dates nothing: the pointer's other date takes its place, or none does
+            read = _resolve(
+                kind, fields, word_ids, ordered, struck, lines, pack,
+                allow_century=True, anchor=anchor, births=dates_of_birth,
+            )  # fmt: skip
+            if pointed and read.when is not None and read.when not in births:
+                return replace(read, basis=dates.PLEASE_CHECK)
+            return Dated(basis=dates.PLEASE_CHECK)
     marked = stored is not None and basis == dates.PLEASE_CHECK
     if stored is not None and marked and dates.doubtful(stored, dates_of_birth, anchor):
         return None  # marked and still impossible
@@ -501,7 +565,8 @@ def repaired(
             kind, fields, word_ids, ordered, struck, lines, pack,
             allow_century=True, anchor=anchor, births=dates_of_birth,
         )  # fmt: skip
-        if read.when is not None and read.when != stored:
+        live = [(w, t) for w, t in ordered if w not in struck]
+        if read.when is not None and read.when != stored and read.when not in _labelled(live, pack, anchor):
             return replace(read, basis=dates.PLEASE_CHECK)
     another_century = (
         stored is not None and got.when is not None and got.when != stored and _written(got.when) == _written(stored)

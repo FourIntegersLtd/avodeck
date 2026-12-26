@@ -80,11 +80,11 @@ _DATE = (
     r"\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+[A-Za-z]{3,9}[\s.\-/,]+\d{2,4}"
 )
 DOB_LABELLED = re.compile(
-    # Brackets and punctuation may stand between the label and its date ("DOB (14/03/1969)"). After "born", which ends
-    # ordinary sentences ("Baby born. 12/05/2019 Discharged"), never a full stop, comma or semicolon, nor a bracket
-    # closing one that did not open here. Both runs are bounded, so a long run of spaces costs nothing.
-    r"\b(?:(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth)[\s:\-.,;=()\[\]{}<>\u2013\u2014\"'*|]{0,8}"
-    r"|Born(?:\s+on)?(?:[\s:\-\u2013\u2014|(\[]|\(\s?\)){0,8})(" + _DATE + r")",
+    # Brackets, blanks and punctuation may stand between the label and its date ("DOB (14/03/1969)", "DOB ____ ...").
+    # After "born", which ends ordinary sentences ("Baby born. 12/05/2019 Discharged"), never a full stop, comma or
+    # semicolon, nor a bracket closing one that did not open here. Both runs are bounded, so a long run costs nothing.
+    r"\b(?:(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth)[\s:\-.,;=()\[\]{}<>\u2013\u2014\"'*|_]{0,40}"
+    r"|Born(?:\s+on)?(?:[\s:\-\u2013\u2014|(\[{<=_]|\(\s?\)|\[\s?\]|\{\s?\}|<\s?>){0,40})(" + _DATE + r")",
     re.I,
 )
 # UK phone numbers: +44 / 0044 / leading 0, then 9-10 digits in groups. (?<!\w) not \b so a leading "+" works.
