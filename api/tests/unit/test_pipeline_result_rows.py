@@ -1211,6 +1211,28 @@ def test_a_thousands_mark_does_not_make_a_range_fall() -> None:
             assert got == result_rows.Checked()
 
 
+@pytest.mark.parametrize(
+    ("said", "number"),
+    [("0,125", 0.125), ("(0,125", 0.125), ("00,125", 0.125), ("3,5", 3.5), ("1.25", 1.25), ("1,000", 1000.0),
+     ("12,500", 12500.0), ("1,000,000", 1000000.0), ("1,250.5", 1250.5), ("-", None), ("", None)],
+)  # fmt: skip
+def test_a_comma_after_a_nought_is_a_decimal_one(said: str, number: float | None) -> None:
+    assert result_rows._number(said) == number
+
+
+def test_a_range_from_a_decimal_comma_rises() -> None:
+    for page in both_ways("Fer|0,5|mg/L|0,125 - 1,2|Na|140|mmol/L|133 - 146"):
+        for figure, name, unit, its_range in (
+            ("0,5", "Fer", "mg/L", "0,125 - 1,2"),
+            ("140", "Na", "mmol/L", "133 - 146"),
+        ):
+            got = page.check([figure], name=name, unit=unit, also={"reference_range": its_range})
+            assert got == result_rows.Checked()
+    page = Page([("Fer", "0,125 - 1,2", "Raised", "140", "Plt", "Low", "1,250", "ng/L", "Bnp", "2,000")])
+    got = page.check(["1,250"], name="Plt", unit="ng/L", units=["ng/L"], flags=["Raised", "Low"])
+    assert got.doubt == result_rows.OTHER_ROW and "unit" in got.leave_out
+
+
 def test_random_rows_never_raise_and_never_keep_another_results_note() -> None:
     """Two or three results in any order of columns, with cells missing or a bare mark, values in words, and ranges
     printed in many ways, in columns and on one line."""
@@ -1241,12 +1263,12 @@ def test_random_rows_never_raise_and_never_keep_another_results_note() -> None:
             for mine, its in enumerate(chosen):
                 for theirs, other in enumerate(chosen):
                     for what in keys:
-                        if mine == theirs or other[what] == empty or not its["figure"].isdigit():
+                        if mine == theirs or other[what] == empty:
                             continue
                         if what == "unit" and theirs == mine + 1 and cells[0] == chosen[0]["name"]:
                             continue  # not covered: units that come first on a row that starts with a name
                         got = page.check(
-                            [its["figure"]], name=its["name"], also={keys[what]: other[what]},
+                            its["figure"].split(), name=its["name"], also={keys[what]: other[what]},
                             units=[x[2] for x in results], flags=[x[3] for x in results],
                         )  # fmt: skip
                         if got.doubt is None:
