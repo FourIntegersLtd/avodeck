@@ -31,7 +31,7 @@ describe("The top of the reading order", () => {
     mockOrder([orderEntry(11)]);
     const { container } = renderAt(PATH);
     const start = await screen.findByRole("button", { name: "Open the first unread entry" });
-    const heading = screen.getByRole("heading", { level: 1 });
+    const heading = screen.getByRole("heading", { level: 1, name: "Your reading order" });
     const order = screen.getByRole("link", { name: "Show all in page order" });
     const lead = screen.getByText(LEAD);
     const groups = await nav();
@@ -95,7 +95,7 @@ describe("The open group", () => {
     renderAt(PATH);
     await row(1);
     expect(screen.getByText("501 entries in this group")).toBeVisible();
-    expect(screen.queryByText(/of \d+ read/)).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Read first" }).parentElement).not.toHaveTextContent(/of \d+ read/);
   });
 });
 

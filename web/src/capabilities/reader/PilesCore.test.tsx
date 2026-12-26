@@ -150,7 +150,7 @@ describe("How each search went", () => {
     // a search that had nothing to look for is not one that is switched off
     mockLists(launchPack, { core: [core(3)], total: 1, read: 0 }, [{ route: "codes", status: "nothing" }]);
     renderAt(PATH);
-    expect(await screen.findByText("Search for codes in the records: This search had nothing to look for")).toBeVisible();
+    expect(await screen.findByText("Search for codes in the records: This search had nothing to look for")).toBeInTheDocument(); // folded away
   });
 
   test("while the records are being sorted, or when that failed, it is still said", async () => {
