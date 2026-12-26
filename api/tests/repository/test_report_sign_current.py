@@ -29,7 +29,7 @@ from app.core.packs import MergedPack, default_library
 from app.core.storage import CaseFileStorage
 from app.features.report import checks as report_checks
 from app.features.report import jobs as report_jobs
-from app.features.report import routes_serve, routes_sign, words
+from app.features.report import routes_serve, routes_sign, signing, words
 from app.features.report.assemble import SECTION_PURPOSE
 from app.features.report.jobs import build as build_draft
 from app.features.report.jobs import check, final_check
@@ -512,7 +512,7 @@ async def test_wording_help_used_while_the_pictures_are_read_is_not_signed_over(
     forget_the_wording_checks(ready)
     monkeypatch.setattr(report_jobs, "tone_warnings", could_not_run)
     await ready.another_draft()  # says nothing of wording help, and none is listed
-    printed_figures = routes_sign.printed_figures
+    printed_figures = signing.printed_figures
 
     async def meanwhile(conn: Any, version_id: uuid.UUID) -> Any:
         opinion_screen_used(ready)  # committed after signing first looked
