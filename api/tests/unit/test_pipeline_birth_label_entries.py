@@ -101,7 +101,7 @@ def test_a_year_first_birth_date_is_compared_as_the_recorded_one(pack: MergedPac
     assert fact(pack, ["DOB:", "1969-03-04", "TSH 4"], [dt.date(1969, 3, 4)]) == (None, None)
 
 
-@pytest.mark.parametrize("written", ["2019-06-01T10:00", "2019-06-01 10:00", "(2019-06-01)"])
+@pytest.mark.parametrize("written", ["2019-06-01T10:00", "2019-06-01 10:00", "(2019-06-01)", '"2019-06-01"'])
 def test_a_year_first_date_with_more_around_it_is_still_year_first(pack: MergedPack, written: str) -> None:
     assert dates.read_date(written, pack) == VISIT
 
@@ -114,6 +114,15 @@ ON_THE_LABEL = [
     [f"Born = {V}", "TSH 4"],
     [f"weeks born < {V}", "TSH 4"],
     [f"DOB [ ] {V}", "TSH 4"],
+    # the blank glued to the label, or behind its punctuation
+    [f"DOB:____ {V} TSH 4"],
+    [f"DOB____ {V} TSH 4"],
+    [f"DOB : ____ {V} TSH 4"],
+    [f"DOB ____: {V} TSH 4"],
+    [f"DOB - ____ {V} TSH 4"],
+    [f"Born= {V}", "TSH 4"],
+    [f"DOB:= {V}", "TSH 4"],
+    [f"born< {V}", "TSH 4"],
 ]
 
 
@@ -155,3 +164,30 @@ def test_no_page_words_stay_in_memory_after_a_page_is_dated(pack: MergedPack) ->
     date_repair.resolve_fact_event_date("result", {}, ["w2", "w3"], ordered, set(), pack, allow_century=True)
     dates.find(ordered, pack)
     assert dates.kept_page_reads() == 0
+
+
+# the entry is the last line, and prints again the doubtful date written above it
+REPEATED = [
+    ([f"DOB ____ {V}", f"{V} TSH 4"], [[], [BIRTH]]),
+    (["DOB ____", f"{V} Reported", f"{V} TSH 4"], [[]]),
+]
+
+
+@pytest.mark.parametrize(("rows", "born"), [(rows, b) for rows, recorded in REPEATED for b in recorded])
+def test_an_entry_that_repeats_a_doubtful_date_above_it_is_marked(
+    pack: MergedPack, rows: list[str], born: list[dt.date]
+) -> None:
+    ordered, lines = laid_out(rows)
+    piece = whole(ordered, len(ordered) - 2)
+    read = extract.entry_date(piece, ordered, set(), pack, born, lines, len(ordered), anchor=ANCHOR)
+    assert read == (None, dates.PLEASE_CHECK)
+
+
+def test_the_entry_repair_keeps_the_mark_when_it_fills_a_date_on_a_label_page(pack: MergedPack) -> None:
+    ordered, lines = laid_out(["02.07.19 DOB", "TSH 4"])
+    piece = whole(ordered)
+    got = extract.repair_entry_row(
+        piece, ordered, set(), lines, pack, stored=None, basis=dates.PLEASE_CHECK, dates_of_birth=[], anchor=ANCHOR,
+        page_size=len(ordered), page_entries=[piece],
+    )  # fmt: skip
+    assert got is None or got[0][2] == dates.PLEASE_CHECK

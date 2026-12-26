@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import random
+import re
 import time
 from typing import Any
 
@@ -31,6 +32,14 @@ LABELS = [
     "born 37 weeks",
     "Born =",
     "DOB ________",
+    "DOB:____",
+    "DOB____",
+    "DOB : ____",
+    "DOB ____:",
+    "DOB - ____",
+    "Born=",
+    "DOB:=",
+    "born<",
 ]
 PARTS = [B, V, W, "seen", "note", "review", "fasting"]
 
@@ -85,19 +94,28 @@ BLANKS = set("_=<>[](){}")
 
 def withheld_by_a_label(rows: list[str], born: list[dt.date], first: int, last: int) -> bool:
     """Whether, among the page's words from `first` to `last`, a date that is not the recorded one follows a label
-    with no date of its own on it: another line, or only a blank field, stands between the two."""
+    with no date of its own on it: another line, or only a blank field (alone, glued to the label or behind its
+    punctuation), stands between the two. A date printed again further down is as doubtful as the first."""
     words = [(token, line) for line, row in enumerate(rows) for token in row.split()]
-    for i in range(first, last + 1):
-        token, line = words[i]
+    doubtful: set[str] = set()
+    for i, (token, line) in enumerate(words[: last + 1]):
         if token not in (B, V, W) or (born and token == B):
             continue
-        at = i - 1
-        while at >= 0 and set(words[at][0]) <= BLANKS:
-            at -= 1
-        if at < 0 or words[at][0].rstrip(":").lower() not in ("dob", "born", "birth"):
-            continue
-        if at < i - 1 or words[at][1] != line:
+        if i >= first and token in doubtful:
             return True
+        at = i - 1
+        while at >= 0 and not any(c.isalpha() for c in words[at][0]):
+            at -= 1
+        label = re.fullmatch(r"(.*[^\W\d_])(.*)", words[at][0]) if at >= 0 else None
+        if not label or not label[1].lower().rstrip(":").endswith(("dob", "born", "birth")):
+            continue
+        gap = label[2] + "".join(t for t, _ in words[at + 1 : i])
+        behind = words[at][1] == line and bool(set(gap) & BLANKS) and not any(c.isalnum() for c in gap)
+        if behind or words[at][1] != line:
+            if i >= first:
+                return True
+            if behind or not born:
+                doubtful.add(token)
     return False
 
 
