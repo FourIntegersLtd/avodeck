@@ -469,10 +469,11 @@ async def assemble(
     style: str,
     storage: CaseFileStorage | None = None,
     *,
-    checks_wording: bool = False,
+    checks_wording: Callable[[Sequence[str]], Awaitable[bool]] | None = None,
 ) -> Assembly:
-    """`checks_wording`: the final check of this draft will run the software's wording check, so the
-    methodology says so from the start and the check itself changes nothing that is printed."""
+    """`checks_wording`: asked, with the expert's own paragraphs as this draft prints them, whether the software's
+    wording check has read them or is to, so the methodology says so from the start and the check itself changes
+    nothing that is printed."""
     language = pack.language
     page_nos = usable_pages(await page_states(conn, case_id))  # a citation to any other page is `[?]` (PV-14)
     citable = await citable_facts(conn, case_id, reads, crypto)
@@ -509,7 +510,8 @@ async def assemble(
             paragraphs = []
         blocks.append(Block(key, paragraphs))
     printed = [(b.key, p.text, p.question_id, p.figure is not None) for b in blocks for p in b.paragraphs]
-    due = checks_wording and bool(own_words(pack, printed))
+    own = [printed[n][1] for n in own_words(pack, printed)]
+    due = bool(own) and checks_wording is not None and await checks_wording(own)
     for block in blocks:
         if block.key == METHODOLOGY:
             found_help = replace(await methodology(conn, case_id, reads), wording_check_due=due)

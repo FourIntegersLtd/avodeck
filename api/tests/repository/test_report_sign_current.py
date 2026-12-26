@@ -437,6 +437,23 @@ async def test_a_report_is_not_signed_leaving_out_a_wording_check_that_ran(
     assert HELPED in await signed_body(ready, aconn)
 
 
+async def test_a_draft_saying_nothing_of_wording_help_the_panel_lists_cannot_be_signed_until_checked_again(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report's check could not run and logged nothing; then the opinion screen's wording check was used."""
+    forget_the_wording_checks(ready)
+    monkeypatch.setattr(report_jobs, "tone_warnings", could_not_run)
+    await ready.another_draft()  # rebuilt to say nothing, and its check passes
+    ready.admin.execute(
+        "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens, output_tokens,"
+        " outcome) values (%s, 'T-15a', 'zz.model', 'eu-west-2', 'zz', 1, 1, 'ok')",
+        (ready.world.case,),
+    )
+    assert await ready.refused() == "final_check_needed"
+    await ready.check()
+    assert any("sent to the software" in line for line in await signed_body(ready, aconn))
+
+
 def reworded(pack: MergedPack) -> MergedPack:
     """The case's pack after a release that names one of its checks in other words."""
     other = copy.deepcopy(pack)
