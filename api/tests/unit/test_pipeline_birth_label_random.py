@@ -82,7 +82,8 @@ def entry_rules(pack: MergedPack, page: Page, rows: list[str], born: list[dt.dat
             when is None
             and basis is None
             and any(
-                rows[i].rstrip(":").lower().endswith(("dob", "born", "birth")) and rows[i + 1].startswith((B, V, W))
+                rows[i].rstrip(":").lower().endswith(("dob", "born", "birth"))
+                and rows[i + 1].startswith((V, W) if born else (B, V, W))  # the recorded one alone is no label's doing
                 for i in range(first, last)
             )
         ):

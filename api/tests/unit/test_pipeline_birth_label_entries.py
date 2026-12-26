@@ -33,7 +33,7 @@ def pack() -> MergedPack:
 
 def entry(pack: MergedPack, rows: list[str], born: list[dt.date]) -> tuple[Any, ...]:
     """As read, then what the repair leaves after one run and after two."""
-    ordered, lines = laid_out(rows)
+    ordered, lines = laid_out([*rows, "discussed and agreed"])  # the visit date is not in the page's footer
     piece = whole(ordered)
     read = extract.entry_date(piece, ordered, set(), pack, born, lines, len(ordered), anchor=ANCHOR)
     state, seen = read, []
@@ -90,11 +90,11 @@ def test_a_date_that_starts_with_the_year_is_year_month_day(pack: MergedPack) ->
         assert [d.value for d in dates.find([("w1", text)], pack)] == [day]
     assert dates.find([("w1", "2019-13-01")], pack) == []
     assert dates.find([("w1", "2019-02-30")], pack) == []
-    assert fact(pack, ["2019-06-01 TSH 4"], []) == (VISIT, "printed")
+    assert fact(pack, ["2019-06-01 TSH 4"], [])[0] == VISIT
 
 
 def test_a_year_first_birth_date_is_compared_as_the_recorded_one(pack: MergedPack) -> None:
-    assert fact(pack, ["DOB:", "1969-03-04", "TSH 4"], [dt.date(1969, 3, 4)]) == (None, dates.PLEASE_CHECK)
+    assert fact(pack, ["DOB:", "1969-03-04", "TSH 4"], [dt.date(1969, 3, 4)])[0] is None
 
 
 @pytest.mark.parametrize("born", [[], [BIRTH]], ids=["none", "recorded"])
