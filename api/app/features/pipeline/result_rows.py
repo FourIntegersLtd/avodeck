@@ -471,8 +471,12 @@ def check_result(
         return said
 
     def joined(said: list[str]) -> bool:
-        low, high = (float(re.sub(r"[^\d.,]", "", words[w]).strip(".,").replace(",", ".")) for w in (said[0], said[2]))
-        return low < high and all(layout.touching(a, b) for a, b in zip(said, said[1:], strict=False))
+        """Whether two numbers that rise stand on either side of a dash, a word space apart."""
+        numbers = [re.search(r"\d+(?:[.,]\d+)?", words[w]) for w in (said[0], said[2])]
+        low, high = (float(n.group().replace(",", ".")) if n else None for n in numbers)
+        if low is None or high is None or low >= high:
+            return False
+        return all(layout.touching(a, b) for a, b in zip(said, said[1:], strict=False))
 
     two_ends = {w for n in range(len(row)) for w in range_at(n)}
     notes = {w for what in (unit, given["flag"]) for run in _run_of(row, words, what) for w in run}
