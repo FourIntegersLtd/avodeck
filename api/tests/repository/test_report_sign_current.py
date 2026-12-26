@@ -454,6 +454,74 @@ async def test_a_draft_saying_nothing_of_wording_help_the_panel_lists_cannot_be_
     assert any("sent to the software" in line for line in await signed_body(ready, aconn))
 
 
+SENT_OPINION = "My opinion was sent to the software to have its wording checked while I wrote it."
+SENT_EARLIER = "An earlier draft of this report was sent to the software to have its wording checked."
+
+
+class NobodyCouldUse(Answering):
+    async def invoke(self, request: ModelRequest) -> ModelResponse:
+        return ModelResponse(output={"issues": "none"}, input_tokens=100, output_tokens=10)
+
+
+def unusable_answers(case: Case) -> None:
+    configure(
+        ReportServices(
+            crypto=CRYPTO, storage=case.storage, reads=case.reads, kit=AiKit(cell(), NobodyCouldUse())
+        )
+    )
+
+
+def opinion_screen_used(case: Case) -> None:
+    case.admin.execute(
+        "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens, output_tokens,"
+        " outcome) values (%s, 'T-15a', 'zz.model', 'eu-west-2', 'zz', 1, 1, 'ok')",
+        (case.world.case,),
+    )
+
+
+async def test_both_kinds_of_words_sent_are_said_when_both_were(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    """The opinion screen's check covers the opinion only; the report's check sent the written sections too."""
+    forget_the_wording_checks(ready)
+    opinion_screen_used(ready)
+    unusable_answers(ready)
+    await ready.another_draft()
+    lines = await signed_body(ready, aconn)
+    assert SENT_OPINION in lines and SENT_EARLIER in lines and HELPED not in lines
+
+
+async def test_the_opinion_screen_used_after_a_draft_that_says_only_the_other_is_not_left_out(
+    ready: Case, aconn: psycopg.AsyncConnection
+) -> None:
+    forget_the_wording_checks(ready)
+    unusable_answers(ready)
+    await ready.another_draft()  # says an earlier draft was sent, and its check passes
+    opinion_screen_used(ready)  # no word changed
+    run = await ready.latest()
+    assert run.current is False and run.ready is False, "the screen asks for the check before it offers signing"
+    assert await ready.refused() == "final_check_needed"
+    await ready.check()
+    lines = await signed_body(ready, aconn)
+    assert SENT_OPINION in lines and SENT_EARLIER in lines
+
+
+async def test_wording_help_used_while_the_pictures_are_read_is_not_signed_over(
+    ready: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forget_the_wording_checks(ready)
+    monkeypatch.setattr(report_jobs, "tone_warnings", could_not_run)
+    await ready.another_draft()  # says nothing of wording help, and none is listed
+    printed_figures = routes_sign.printed_figures
+
+    async def meanwhile(conn: Any, version_id: uuid.UUID) -> Any:
+        opinion_screen_used(ready)  # committed after signing first looked
+        return await printed_figures(conn, version_id)
+
+    monkeypatch.setattr(routes_sign, "printed_figures", meanwhile)
+    assert await ready.refused() == "final_check_needed"
+
+
 def reworded(pack: MergedPack) -> MergedPack:
     """The case's pack after a release that names one of its checks in other words."""
     other = copy.deepcopy(pack)
