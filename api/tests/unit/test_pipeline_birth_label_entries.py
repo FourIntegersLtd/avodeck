@@ -47,7 +47,7 @@ def entry(pack: MergedPack, rows: list[str], born: list[dt.date]) -> tuple[Any, 
     return read, *seen
 
 
-@pytest.mark.parametrize("name", PAGES)
+@pytest.mark.parametrize("name", [n for n in PAGES if n != "blank same line"])  # written on the label: below
 def test_an_entry_after_an_empty_label_is_kept_and_marked_with_the_birth_date_recorded(
     pack: MergedPack, name: str
 ) -> None:
@@ -66,12 +66,16 @@ def test_an_entry_after_an_empty_label_is_undated_and_marked_with_none_recorded(
         "DOB: 14/03/1969/2 seen",
         "DOB 14/03/19691 x",
         "Date of birth 14 March 1969-57 yrs",
+        "DOB 14 March 1969/1/2",
+        "DOB 14 March 1969-01-02",
+        "DOB 14 March 1969.10.30",
+        "DOB 14 Mar 69-01/02/2020",
     ],
 )
 @pytest.mark.parametrize("born", [[], [BIRTH]], ids=["none", "recorded"])
 def test_a_birth_date_with_digits_after_it_is_stripped(pack: MergedPack, line: str, born: list[dt.date]) -> None:
     got = pii.strip(line, pack=pack, dates_of_birth=born).text
-    assert "14/03" not in got and "14 March" not in got
+    assert "14/03" not in got and "14 March" not in got and "14 Mar" not in got
 
 
 def fact(pack: MergedPack, rows: list[str], born: list[dt.date]) -> tuple[Any, Any]:
@@ -94,7 +98,40 @@ def test_a_date_that_starts_with_the_year_is_year_month_day(pack: MergedPack) ->
 
 
 def test_a_year_first_birth_date_is_compared_as_the_recorded_one(pack: MergedPack) -> None:
-    assert fact(pack, ["DOB:", "1969-03-04", "TSH 4"], [dt.date(1969, 3, 4)])[0] is None
+    assert fact(pack, ["DOB:", "1969-03-04", "TSH 4"], [dt.date(1969, 3, 4)]) == (None, None)
+
+
+@pytest.mark.parametrize("written", ["2019-06-01T10:00", "2019-06-01 10:00", "(2019-06-01)"])
+def test_a_year_first_date_with_more_around_it_is_still_year_first(pack: MergedPack, written: str) -> None:
+    assert dates.read_date(written, pack) == VISIT
+
+
+# the date follows the label on the same line through only a blank field: written on the label, and marked
+ON_THE_LABEL = [
+    [f"DOB ____ {V} TSH 4"],
+    [f"DOB ________ {V}", "TSH 4"],
+    [f"born < {V}", "TSH 4"],
+    [f"Born = {V}", "TSH 4"],
+    [f"weeks born < {V}", "TSH 4"],
+    [f"DOB [ ] {V}", "TSH 4"],
+]
+
+
+@pytest.mark.parametrize("rows", ON_THE_LABEL, ids=lambda rows: rows[0])
+@pytest.mark.parametrize("born", [[], [BIRTH]], ids=["none", "recorded"])
+def test_a_date_after_only_a_blank_field_is_withheld_and_marked_for_facts_and_entries(
+    pack: MergedPack, rows: list[str], born: list[dt.date]
+) -> None:
+    assert fact(pack, rows, born) == (None, dates.PLEASE_CHECK)
+    ordered, lines = laid_out(rows)
+    piece = whole(ordered)
+    read = extract.entry_date(piece, ordered, set(), pack, born, lines, len(ordered), anchor=ANCHOR)
+    assert read == (None, dates.PLEASE_CHECK)
+    got = extract.repair_entry_row(
+        piece, ordered, set(), lines, pack, stored=None, basis=read[1], dates_of_birth=born, anchor=ANCHOR,
+        page_size=len(ordered), page_entries=[piece],
+    )  # fmt: skip
+    assert got is None
 
 
 @pytest.mark.parametrize("born", [[], [BIRTH]], ids=["none", "recorded"])

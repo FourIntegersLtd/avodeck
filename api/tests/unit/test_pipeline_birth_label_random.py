@@ -18,7 +18,20 @@ ANCHOR = dt.date(2026, 1, 10)
 KIND = "result"
 B, V, W = "14/03/1969", "01/06/2019", "02/07/2019"
 BIRTH, VISIT, OTHER = dt.date(1969, 3, 14), dt.date(2019, 6, 1), dt.date(2019, 7, 2)
-LABELS = ["DOB", "DOB:", "Born", "born", "Date of birth", "DOB ____", "DOB [ ]", "Born ( )", "born <", "born 37 weeks"]
+LABELS = [
+    "DOB",
+    "DOB:",
+    "Born",
+    "born",
+    "Date of birth",
+    "DOB ____",
+    "DOB [ ]",
+    "Born ( )",
+    "born <",
+    "born 37 weeks",
+    "Born =",
+    "DOB ________",
+]
 PARTS = [B, V, W, "seen", "note", "review", "fasting"]
 
 
@@ -67,6 +80,27 @@ class Page:
         return now.when, now.basis, cited, bool(now.date_word_ids)
 
 
+BLANKS = set("_=<>[](){}")
+
+
+def withheld_by_a_label(rows: list[str], born: list[dt.date], first: int, last: int) -> bool:
+    """Whether, among the page's words from `first` to `last`, a date that is not the recorded one follows a label
+    with no date of its own on it: another line, or only a blank field, stands between the two."""
+    words = [(token, line) for line, row in enumerate(rows) for token in row.split()]
+    for i in range(first, last + 1):
+        token, line = words[i]
+        if token not in (B, V, W) or (born and token == B):
+            continue
+        at = i - 1
+        while at >= 0 and set(words[at][0]) <= BLANKS:
+            at -= 1
+        if at < 0 or words[at][0].rstrip(":").lower() not in ("dob", "born", "birth"):
+            continue
+        if at < i - 1 or words[at][1] != line:
+            return True
+    return False
+
+
 def entry_rules(pack: MergedPack, page: Page, rows: list[str], born: list[dt.date], broken: dict[str, str]) -> None:
     """The same rules for the page's entries: as read, as the repair leaves them, and after a second run."""
     ordered, lines = page.ordered, page.lines
@@ -76,18 +110,8 @@ def entry_rules(pack: MergedPack, page: Page, rows: list[str], born: list[dt.dat
         when, basis = extract.entry_date(piece, ordered, set(), pack, born, lines, len(ordered), anchor=ANCHOR)
         if born and when == BIRTH:
             broken.setdefault("an entry was given the recorded date of birth", where)
-        first = lines[piece.first_word_id] - 1
-        last = lines[piece.last_word_id] - 1
-        if (
-            when is None
-            and basis is None
-            and any(
-                rows[i].rstrip(":").lower().endswith(("dob", "born", "birth"))
-                and rows[i + 1].startswith((V, W) if born else (B, V, W))  # the recorded one alone is no label's doing
-                for i in range(first, last)
-            )
-        ):
-            broken.setdefault("an entry is undated and unmarked under a label that stands alone", where)
+        if when is None and basis is None and withheld_by_a_label(rows, born, piece.first_n - 1, piece.last_n - 1):
+            broken.setdefault("an entry is undated and unmarked because of a label", where)
         state = (when, basis)
         for _ in range(2):
             got = extract.repair_entry_row(
@@ -124,12 +148,8 @@ def test_the_rules_hold_on_any_page(pack: MergedPack) -> None:
             birth_dates = {BIRTH, *dates.labelled_births(page.ordered, pack, ANCHOR)[1]}
             if plain != rows and Page(pack, plain, born, pointed).ingest().when not in (None, *birth_dates):
                 broken.setdefault("a label withheld a date without a mark", where)
-            fact_row = page.lines[page.fact[0]] - 1
-            if not born and any(
-                rows[i].rstrip(":").lower().endswith(("dob", "born", "birth")) and rows[i + 1].startswith((B, V, W))
-                for i in range(fact_row)
-            ):
-                broken.setdefault("undated and unmarked under a label that stands alone", where)
+            if withheld_by_a_label(rows, born, 0, int(page.fact[-1][1:]) - 1):
+                broken.setdefault("undated and unmarked because of a label", where)
         stored = rng.choice([None, VISIT, OTHER, BIRTH])
         basis = None if stored is None else rng.choice(["printed", "line_above", "please_check", "printed_century"])
         if stored is None and pointed and rng.random() < 0.5:
