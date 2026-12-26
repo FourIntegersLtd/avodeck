@@ -33,6 +33,7 @@ from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.reading import PageReadLog, served_page_ids
 from app.core.contracts.record_entries import entries_for_case, entries_unread_pages
 from app.core.contracts.step_meters import answered_count
+from app.core.contracts.wording_lock import hold_for_a_check
 from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
@@ -1069,6 +1070,7 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
     task = ai_tasks.t17(i.pack, len(paragraphs))
     who = await identity_for(i.conn, i.crypto, i.case_id)
     try:
+        await hold_for_a_check(i.conn, i.case_id)  # signing waits for this answer (core/contracts/wording_lock)
         answer = await kit.run(
             i.conn,
             task,

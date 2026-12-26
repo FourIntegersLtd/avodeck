@@ -30,6 +30,7 @@ from app.core.contracts.clips import ClipUnavailable, clip_image
 from app.core.contracts.email_address import is_email
 from app.core.contracts.findings import undecided_finding_ids
 from app.core.contracts.instructing_parties import instructing_party_contacts
+from app.core.contracts.wording_lock import try_hold_for_signing
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.features.report.checks import (
@@ -188,6 +189,13 @@ async def sign_report(
         raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
     if stale == "builder":
         raise conflict("final_check_needed", "The report's standard wording has changed. Check my report again.")
+    # A check of the words that is with the model has stored no call yet, so the gate below cannot see it. Held to the
+    # seal: none can start in between.
+    if not await try_hold_for_signing(conn, case_id):
+        raise conflict(
+            "final_check_needed",
+            "A check of your wording is still running. Check my report again when it has finished.",
+        )
     await _wording_help_said(conn, case_id, pack, crypto, version_id)
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
