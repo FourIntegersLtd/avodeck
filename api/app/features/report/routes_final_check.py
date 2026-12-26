@@ -30,6 +30,7 @@ from app.features.report.checks import (
     draft_out_of_date,
     findings_moved_on,
     reading_moved_on,
+    wording_help_unsaid,
 )
 from app.features.report.common import Build, Crypto, Pack, Queued, Reads, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
@@ -193,6 +194,7 @@ async def latest_final_check(
         current = await draft_out_of_date(conn, case_id, pack, crypto, version_id, details=details) is None
         current = current and not checks_moved_on(pack, results, rules)
         current = current and not await findings_moved_on(conn, case_id, results)
+        current = current and not await wording_help_unsaid(conn, case_id, pack.language, crypto, version_id)
         if current:
             # with no read log to ask, only which checks apply can be compared; signing still re-runs them all
             own = access.case_role == "named_expert" and reads is not None

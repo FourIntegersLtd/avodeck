@@ -137,6 +137,11 @@ async def _signed_name(conn: Any, case_id: uuid.UUID, kind: str, language: str) 
     return word(language, "supplementary" if kind == "supplementary" else "report", n=n)
 
 
+async def _wording_help_said(conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, version_id: uuid.UUID) -> None:
+    if await wording_help_unsaid(conn, case_id, pack.language, crypto, version_id):
+        raise conflict("final_check_needed", "The report does not yet say what help you used. Check my report again.")
+
+
 async def _scope_unchanged(
     conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
 ) -> None:
@@ -183,10 +188,7 @@ async def sign_report(
         raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
     if stale == "builder":
         raise conflict("final_check_needed", "The report's standard wording has changed. Check my report again.")
-    if await wording_help_unsaid(conn, case_id, pack.language, crypto, version_id):
-        raise conflict(
-            "final_check_needed", "The report does not yet say what help you used. Check my report again."
-        )
+    await _wording_help_said(conn, case_id, pack, crypto, version_id)
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and
@@ -264,6 +266,7 @@ async def sign_report(
     name = await _signed_name(conn, case_id, kind, pack.language)
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
     await _findings_decided(conn, case_id)
+    await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
     cur = await conn.execute(
         "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
         " sha256 = %s where id = %s returning locked_at, sha256",

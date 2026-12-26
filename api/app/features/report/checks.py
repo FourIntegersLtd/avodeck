@@ -90,7 +90,6 @@ CORE = (
 FOCUSED = ("core_read_in_full", "review_scope_stated", "spot_check_done")  # in `all_pages_read`'s place
 WORDS = "words_confirmed"  # before them, only while words we unticked wait for the expert to confirm again
 MAX_FIXES = 50
-WORDING_SENTENCES = ("help_wording", "help_wording_opinion", "help_wording_earlier")  # the methodology's
 
 _NUMERIC = re.compile(r"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-](\d{4}|\d{2}))\b")
 
@@ -491,9 +490,10 @@ async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: 
 async def wording_help_unsaid(
     conn: AsyncConnection, case_id: uuid.UUID, language: str, crypto: CaseCrypto, version_id: uuid.UUID
 ) -> bool:
-    """Whether the panel lists help with the wording and the draft says nothing of any: a report never says less. The
+    """Whether the draft says less of the help with its wording than the panel lists (`method_help.says_less`). The
     help can be used after the draft was built, with no word changed."""
-    if not {t.task_id for t in await ai_tasks_used(conn, case_id)} & method_help.WORDING_TASKS:
+    listed = {t.task_id for t in await ai_tasks_used(conn, case_id)}
+    if not listed & method_help.WORDING_TASKS:  # nothing to open for
         return False
     cur = await conn.execute(
         "select text from app.report_paragraphs where report_version_id = %s and section = %s",
@@ -503,7 +503,7 @@ async def wording_help_unsaid(
     if not rows:  # a pack with no such section says nothing either way
         return False
     printed = [(await crypto.decrypt(conn, case_id, bytes(r[0]), purpose=PARAGRAPH_PURPOSE)).decode() for r in rows]
-    return not any(word(language, key) in printed for key in WORDING_SENTENCES)
+    return method_help.says_less(printed, listed, language)
 
 
 def draft_marker(pack: MergedPack) -> str:
@@ -1151,13 +1151,10 @@ async def wording_misstated(i: Inputs, status: str) -> bool | None:
         return None
     texts = [p.text for p in _expert_paragraphs(i)]
     ran = bool(texts) and (status == "done" or await read_by_a_check(i.conn, i.case_id, i.pack, i.crypto, texts))
-    said = {key: word(i.pack.language, key) in printed for key in WORDING_SENTENCES}
-    if said["help_wording"] is not ran:
+    if (word(i.pack.language, method_help.CHECKED) in printed) is not ran:
         return ran
-    if ran or any(said.values()):
-        return None
-    used = {t.task_id for t in await ai_calls.ai_call_summary(i.conn, i.case_id)}
-    return ran if used & method_help.WORDING_TASKS else None
+    listed = {t.task_id for t in await ai_calls.ai_call_summary(i.conn, i.case_id)}
+    return ran if method_help.says_less(printed, listed, i.pack.language) else None
 
 
 def moved_warnings(warnings: Sequence[dict[str, Any]], read: Inputs, rebuilt: Inputs) -> list[dict[str, Any]]:
