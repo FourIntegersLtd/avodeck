@@ -97,16 +97,17 @@ describe("foldChips", () => {
 });
 
 describe("placeChips", () => {
-  const chip = (x: number, n = 1) => ({ x, count: n, groups: [] });
-  const marked = (x: number) => (c: { x: number }) => c.x === x;
+  const TO_CHECK = {} as StoryGroup; // stands for a group holding a date to check
+  const chip = (x: number, n = 1, groups: StoryGroup[] = []) => ({ x, count: n, groups });
+  const marked = (c: { groups: StoryGroup[] }) => c.groups.includes(TO_CHECK);
 
   test("a wider, marked chip never covers its neighbour: the two are counted together", () => {
-    const got = placeChips([chip(800, 3), chip(990, 2)], 1000, marked(990));
+    const got = placeChips([chip(800, 3), chip(990, 2, [TO_CHECK])], 1000, marked);
     expect(got.map((c) => [c.left, c.count])).toEqual([[1000 - MARKED_CHIP, 5]]);
   });
 
   test("chips with room for both keep their places", () => {
-    const got = placeChips([chip(100), chip(400), chip(990)], 1000, marked(990));
+    const got = placeChips([chip(100), chip(400), chip(990, 1, [TO_CHECK])], 1000, marked);
     expect(got.map((c) => c.left)).toEqual([100, 400, 1000 - MARKED_CHIP]);
   });
 });
