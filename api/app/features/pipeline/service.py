@@ -1346,7 +1346,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 fields = dict(f.get("fields") or {})
                 doubt = None
                 if results is not None and f["kind"] == results.fact_kind:
-                    checked = result_rows.check_result(
+                    checked = result_rows.check_or_mark(
                         results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
                     )
                     doubt = checked.doubt

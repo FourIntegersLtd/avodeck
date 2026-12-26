@@ -17,6 +17,7 @@ and the unit right after or in them.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -26,8 +27,11 @@ from typing import Any
 from app.core.ai import provenance
 from app.core.focus_rules import ResultFields
 
+log = logging.getLogger(__name__)
+
 OTHER_ROW = "other_row"  # the name, the figure and the unit are not printed together
 NO_VALUE = "no_value"  # a name and nothing else
+NOT_CHECKED = "not_checked"  # the check itself failed
 _SAME_ROW = 0.5  # of the taller word's height: far less than the space between two lines, more than a raised letter
 _LINE_BELOW = 3.0  # word heights: a line right below, with generous spacing, but not a mark further down the page
 _NEARER = 0.8  # of the other distance: less than this is plainly nearer, anything else about as near
@@ -186,6 +190,7 @@ _UNIT_SHAPE = re.compile(r"^\W*(?:[^\d]*[/%][^\d]*|x?10\s*[\^*]\s*\d+\S*)$", re.
 _FIGURE = re.compile(r"^[<>≤≥+-]?=?(?!(?:19|20)\d\d$)\d{1,6}(?:[.,]\d+)?(?:%|[^\W\d]\S*)?$")
 _LIMITS = r"[<>≤≥]=?\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:-|\u2013|\u2014)\s*\d+(?:[.,]\d+)?"
 _RANGE = re.compile(_LIMITS)
+_THREE_JOINED = re.compile(r"\d+(?:[.,]\d+)*(?:\s*[-\u2013\u2014]\s*\d+(?:[.,]\d+)*){2}")
 _LIMIT = re.compile(r"[^\w<>≤≥]*[<>≤≥]")
 _SIGN = re.compile(r"^[^\w<>≤≥]*[<>≤≥]=?$")
 _LIMIT_AHEAD = re.compile(r"[<>≤≥][^\w<>≤≥]*\d+(?:[.,]\d+)?[^\w<>≤≥]*$")
@@ -209,6 +214,15 @@ def _two_ends(ids: list[str], words: Mapping[str, str]) -> list[str]:
         if said[:1].isdigit() and _RANGE.fullmatch(said):
             return ids[:size]
     return []
+
+
+def _number(word: str) -> float | None:
+    """The number a word prints, or None: with a mark between thousands ("1,000"), or a decimal point or comma."""
+    found = re.search(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?", word)
+    if found is None:
+        return None
+    said = found.group()
+    return float(said.replace(",", "") if re.match(r"\d{1,3}(?:,\d{3})+", said) else said.replace(",", "."))
 
 
 def _digits(atoms: Iterable[str]) -> list[str]:
@@ -253,6 +267,28 @@ def _notes_after(
         flagged = kind == "flag" or flagged and kind == "unit"
         at += size
     return at, at
+
+
+def check_or_mark(
+    result: ResultFields,
+    fields: Mapping[str, Any],
+    value: str,
+    word_ids: Sequence[str],
+    words: Mapping[str, str],
+    layout: Layout,
+    date_words: Collection[str],
+    units: Collection[str],
+    flags: Collection[str],
+) -> Checked:
+    """`check_result`, which may never cost a fact: when it fails, the result is kept for the expert to check, without
+    its unit, range and flag, and the page's other facts are not touched. The log says what kind of fact and error."""
+    try:
+        return check_result(result, fields, value, word_ids, words, layout, date_words, units, flags)
+    except Exception as error:
+        log.warning("a result could not be checked: kind=%s error=%s", result.fact_kind, type(error).__name__)
+        return Checked(
+            NOT_CHECKED, frozenset(f for f in (result.unit, result.reference_range, result.flag) if f and f in fields)
+        )
 
 
 def check_result(
@@ -460,20 +496,38 @@ def check_result(
 
     def range_at(n: int) -> list[str]:
         """The words of a range with two ends that starts at `n`. A dash on its own may be an empty cell: then the
-        ends do not rise ("170 - 128"), stand in two columns, or the second one opens a range that does
+        ends do not rise ("170 - 128"), stand in two columns, or one of them is an end of another range
         ("128 - 130 - 170", "128 - 130 to 170")."""
         said = _two_ends(row[n : n + 3], words)
+        if in_chain & set(said):  # "0 - 5 - 45"
+            return []
         if len(said) < 3:
             return said
-        after = _two_ends(row[n + 2 : n + 5], words)
-        if not joined(said) or in_words_between(row, n + 3) or (len(after) == 3 and joined(after)):
+        if in_words_between(row, n - 1):  # "0 to 5 - 45"
+            return []
+        if not joined(said) or in_words_between(row, n + 3):
             return []
         return said
 
     def joined(said: list[str]) -> bool:
-        low, high = (float(re.sub(r"[^\d.,]", "", words[w]).strip(".,").replace(",", ".")) for w in (said[0], said[2]))
-        return low < high and all(layout.touching(a, b) for a, b in zip(said, said[1:], strict=False))
+        """Whether two numbers that rise stand on either side of a dash, a word space apart."""
+        low, high = _number(words[said[0]]), _number(words[said[2]])
+        if low is None or high is None or low >= high:
+            return False
+        return all(layout.touching(a, b) for a, b in zip(said, said[1:], strict=False))
 
+    def chained(n: int) -> list[str]:
+        """The words of three numbers joined by dashes that start at `n` ("130 - 170 - 180", "130- 170 - 180"), or none:
+        a dash may be an empty cell, and nothing shows which two are the range. A range in one word does."""
+        for size in range(2, 6):
+            run = row[n : n + size]
+            if len(run) < size or not layout.touching(run[-2], run[-1]) or run[-1] in date_words:
+                return []
+            if _THREE_JOINED.fullmatch(" ".join(words[w] for w in run).strip(" ,;()[]")):
+                return [] if any(_RANGE.search(words[w]) for w in run) else run
+        return []
+
+    in_chain = {w for n in range(len(row)) for w in chained(n)}
     two_ends = {w for n in range(len(row)) for w in range_at(n)}
     notes = {w for what in (unit, given["flag"]) for run in _run_of(row, words, what) for w in run}
     notes |= {*its_range, *two_ends, *date_words}
@@ -688,6 +742,8 @@ def check_result(
     near = below if _only_notes(below, words, [*beside.values(), unit]) and not wants_a_range(after_it) else []
     held = {f: own if f == result.flag else shared for f in beside}
     strays = {f for f in beside if not beside_it(f, held[f]) and not (near and beside_it(f, near))}
+    if parted and given["range"] and in_chain:
+        strays |= {str(result.reference_range)}  # another result's range may be any two of the three
     apart = [(f, what) for f, what in ((result.test, name), (result.unit, unit)) if f and not printed(what, row)]
     if numbers and name and starts_at in row and printed(name, row) and not printed(name, row[: at + 1]):
         strays |= {str(result.test)}  # printed after the figure: it may be the next result's
