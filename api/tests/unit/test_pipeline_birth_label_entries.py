@@ -167,7 +167,7 @@ def test_no_page_words_stay_in_memory_after_a_page_is_dated(pack: MergedPack) ->
 
 
 # the entry is the last line, and prints again the doubtful date written above it
-REPEATED = [
+REPEATED: list[tuple[list[str], list[list[dt.date]]]] = [
     ([f"DOB ____ {V}", f"{V} TSH 4"], [[], [BIRTH]]),
     (["DOB ____", f"{V} Reported", f"{V} TSH 4"], [[]]),
 ]
@@ -191,3 +191,18 @@ def test_the_entry_repair_keeps_the_mark_when_it_fills_a_date_on_a_label_page(pa
         page_size=len(ordered), page_entries=[piece],
     )  # fmt: skip
     assert got is None or got[0][2] == dates.PLEASE_CHECK
+
+
+@pytest.mark.parametrize("born", [[], [BIRTH]], ids=["none", "recorded"])
+@pytest.mark.parametrize("first_line", ["DOB 14/03/1969", "Baby born well"])
+def test_a_clear_birth_label_does_not_keep_a_two_digit_entry_marked(
+    pack: MergedPack, first_line: str, born: list[dt.date]
+) -> None:
+    ordered, lines = laid_out([first_line, "12/06/18 Consultation", "discussed and agreed"])
+    piece = whole(ordered)
+    got = extract.repair_entry_row(
+        piece, ordered, set(), lines, pack, stored=None, basis=dates.PLEASE_CHECK, dates_of_birth=born, anchor=ANCHOR,
+        page_size=len(ordered), page_entries=[piece],
+    )  # fmt: skip
+    assert got is not None
+    assert got[0][1:] == (dt.date(2018, 6, 12), dates.PRINTED_CENTURY)
