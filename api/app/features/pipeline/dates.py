@@ -386,6 +386,8 @@ def _ends_a_birth_label(phrase: str, recognise: Callable[[str], Iterable[tuple[i
 def has_birth_label(words: Sequence[tuple[str, str]], pack: MergedPack) -> bool:
     """Whether a birth label stands anywhere on the page, with a date of its own or not. What a label is belongs to
     the pack's identifier recogniser, asked whether a date written after these words would be a date of birth."""
+    if labelled_births(words, pack)[0]:
+        return True  # a date stands after a label: no need to ask word by word
     texts = [t for _, t in words]
     recognise = pack.identifier_recognisers()
     return any(

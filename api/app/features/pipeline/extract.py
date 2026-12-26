@@ -706,6 +706,11 @@ def repair_entry_row(
     return [(piece, *got) for piece, got in zip(pieces, dated, strict=True)]
 
 
+@cache  # no page words: the registry is copied on every read, and every entry asks
+def _letter_kind(pack: MergedPack) -> str | None:
+    return pack.letter_entry_kind()
+
+
 @dates.reading_pages()
 def split_at_dated_lines(
     entry: Entry,
@@ -727,7 +732,7 @@ def split_at_dated_lines(
     guarded: a piece that would be only the page's first line (when the entry starts the page) or only its last
     line (when the entry reaches the page's end) is not split off, it stays with the lines next to it. Without
     line positions nothing is split."""
-    if lines is None or entry.kind == pack.letter_entry_kind():
+    if lines is None or entry.kind == _letter_kind(pack):
         return [entry]
     inside = [
         (w, t) for n, (w, t) in enumerate(ordered, start=1) if entry.first_n <= n <= entry.last_n and w not in struck
