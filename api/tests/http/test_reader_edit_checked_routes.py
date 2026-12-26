@@ -34,6 +34,7 @@ from app.features.pipeline import repo
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question, add_report_version
 from tests.support.db import scope_for
+from tests.support.fact_values import log_as_read
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -94,9 +95,7 @@ async def checked(w: dict[str, Any]) -> dict[str, Any]:
 
 
 def history(admin: psycopg.Connection, fact_id: str) -> list[tuple[Any, ...]]:
-    return admin.execute(
-        "select action, old_value, new_value from app.fact_verifications where fact_id = %s order by seq", (fact_id,)
-    ).fetchall()
+    return log_as_read(admin, CRYPTO, fact_id, "action, old_value, new_value")
 
 
 def cite_in_report(admin: psycopg.Connection, w: dict[str, Any], fact: dict[str, Any], *, served: bool) -> None:
@@ -203,13 +202,13 @@ async def test_a_change_to_a_fact_cited_in_an_opinion_flags_the_citation_as_chan
         (world["case"], question, b"sealed", Jsonb([ref])),
     )
     async with api_db.request(scope_for(world["expert"])) as conn:
-        assert await citations.citation_problems(conn, world["case"], PageReads()) == []
+        assert await citations.citation_problems(conn, world["case"], PageReads(), CRYPTO) == []
 
     changed = await verify(world, fact, action="edit", new_value=fact["value"].upper())
     assert changed.status_code == 200, changed.text
 
     async with api_db.request(scope_for(world["expert"])) as conn:
-        problems = await citations.citation_problems(conn, world["case"], PageReads())
+        problems = await citations.citation_problems(conn, world["case"], PageReads(), CRYPTO)
     assert [(p.fact_id, p.kind) for p in problems] == [(uuid.UUID(fact["id"]), "changed_since_cited")]
 
 

@@ -153,3 +153,14 @@ async def test_reassignment_needs_step_up(client_for: ClientFor, world: World) -
         url(case), json={"person_id": str(world["dr_m"])}
     )
     assert (resp.status_code, resp.json()["error"]["code"]) == (403, "step_up_required")
+
+
+@pytest.mark.parametrize("who", ["owner", "admin"])
+async def test_a_new_named_expert_queues_the_sealing_of_any_value_the_reset_put_back(
+    client_for: ClientFor, world: World, admin: psycopg.Connection, who: str
+) -> None:
+    case, _ = worked_case(world)
+    resp = await (await client_for(world[who])).post(url(case), json={"person_id": str(world["dr_m"])})
+    assert resp.status_code == 200, resp.text
+    jobs = "select status from app.jobs where case_id = %s and kind = 'seal_fact_values'"
+    assert admin.execute(jobs, (case,)).fetchall() == [("queued",)]

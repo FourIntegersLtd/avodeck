@@ -330,8 +330,8 @@ async def gather(
         paragraphs=paragraphs,
         scope_text=[p.text for p in paragraphs if p.section == REVIEW_SCOPE],
         citations=citations,
-        citable={f.id: f for f in await citable_facts(conn, case_id, reads)},
-        problems=await citation_problems(conn, case_id, reads),
+        citable={f.id: f for f in await citable_facts(conn, case_id, reads, crypto)},
+        problems=await citation_problems(conn, case_id, reads, crypto),
         opinions=await opinions.latest_opinions(conn, case_id, crypto),
         questions=await questions.confirmed_questions(conn, case_id),
         sections={k: body for k, (body, _) in texts.items()},
@@ -458,7 +458,7 @@ async def standing_problems(
     for o in await opinions.latest_opinions(conn, case_id, crypto):
         if any(unusable(c.page_id) for c in o.citations):
             return True
-    citable = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    citable = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     for _, refs in (await section_texts(conn, case_id, crypto)).values():
         for c in refs:
             fact = citable.get(c.fact_id)

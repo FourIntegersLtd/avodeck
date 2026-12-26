@@ -18,6 +18,7 @@ import pytest
 from app.core.db import Database
 from app.features.pipeline import repo
 from app.features.pipeline.repo import NewFact
+from tests.support.fact_values import cell_crypto, open_now
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -62,7 +63,10 @@ async def stored(admin: psycopg.Connection, db: Database, seed: Seed, facts: lis
             model_id="zz-model",
             prompt_version="zz",
         )
-    return admin.execute("select value, word_ids, fields from app.facts where page_id = %s", (page,)).fetchall()
+    rows = admin.execute(
+        "select id, value_sealed, word_ids, fields from app.facts where page_id = %s", (page,)
+    ).fetchall()
+    return [(open_now(admin, cell_crypto(), case, i, sealed), words, fields) for i, sealed, words, fields in rows]
 
 
 @pytest.mark.parametrize(

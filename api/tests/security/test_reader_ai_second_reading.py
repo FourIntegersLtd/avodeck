@@ -56,6 +56,7 @@ from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.ai import ScriptedBedrock, cell, response
 from tests.support.ai_audit import PACK, FakeConn
 from tests.support.ai_injection import CANARY, INJECTIONS
+from tests.support.fact_values import log_as_read
 from tests.support.files import build_app, local_storage
 from tests.support.identity import NAME, leaked, record_identity
 from tests.support.packs import LAUNCH
@@ -873,7 +874,9 @@ async def act(
     )
 
 
-def log_rows(admin: psycopg.Connection, fact_id: str) -> list[tuple[Any, ...]]:
+def log_rows(admin: psycopg.Connection, fact_id: str, crypto: CaseCrypto | None = None) -> list[tuple[Any, ...]]:
+    if crypto is not None:  # the values as the application reads them: a changed one is stored sealed
+        return log_as_read(admin, crypto, fact_id, "action, person_id, old_value, new_value")
     return admin.execute(
         "select action, person_id, old_value, new_value from app.fact_verifications where fact_id = %s order by seq",
         (fact_id,),
@@ -909,7 +912,7 @@ async def test_r_i_2_a_checked_fact_names_who_checked_it_and_when(fworld: dict[s
 
 
 async def test_r_i_3_an_edit_keeps_the_original_value_in_an_unbroken_hash_chain(
-    admin: psycopg.Connection, fworld: dict[str, Any]
+    admin: psycopg.Connection, fworld: dict[str, Any], crypto: CaseCrypto
 ) -> None:
     client = fworld["client"]
     await read_page(client, fworld)
@@ -919,7 +922,7 @@ async def test_r_i_3_an_edit_keeps_the_original_value_in_an_unbroken_hash_chain(
     assert first.status_code == 200
     second = await act(client, fworld, first.json(), action="edit", new_value=original + "  ")
     assert second.status_code == 200
-    rows = log_rows(admin, fact["id"])
+    rows = log_rows(admin, fact["id"], crypto)
     assert [r[0] for r in rows] == ["edit", "edit"]
     assert rows[0][2] == original and rows[0][3] == original + " ", "the machine's value is kept on the first edit"
     assert rows[1][2] == original + " ", "and each later value is kept in turn"

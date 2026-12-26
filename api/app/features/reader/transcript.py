@@ -278,10 +278,10 @@ def _results(values: Iterable[str], groups: list[dict[str, Any]]) -> list[dict[s
 
 
 async def _checked_values(
-    conn: AsyncConnection, case_id: uuid.UUID, chosen: list[RecordEntry]
+    conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID, chosen: list[RecordEntry]
 ) -> dict[uuid.UUID, list[str]]:
     """Entry id -> values of the checked (verified) facts the named expert may cite whose words lie in the entry."""
-    facts = await citable_facts(conn, case_id, PageReads())
+    facts = await citable_facts(conn, case_id, PageReads(), crypto)
     if not facts:
         return {}
     cur = await conn.execute(
@@ -479,7 +479,7 @@ async def entries(
     pictured = {*got.picture, *got.unread}
     bare = [p for p, n in numbers.items() if n in pictured] if full and last_call else []
     placed = await _page_words(conn, crypto, case_id, [*chosen_pages, *bare])
-    checked = await _checked_values(conn, case_id, chosen)
+    checked = await _checked_values(conn, crypto, case_id, chosen)
     around = {id_: sides for page in chosen_pages for id_, sides in _around(got.on_page[page], placed[page]).items()}
     out: list[TranscriptEntry] = []
     for e, (section_key, _) in zip(chosen, section_keys, strict=True):

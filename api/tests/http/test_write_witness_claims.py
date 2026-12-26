@@ -34,6 +34,7 @@ from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, buil
 from tests.support.ai import CELL_ENV, NAME, cell
 from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
+from tests.support.fact_values import seal_case
 from tests.support.packs import BOTH, Combo
 from tests.support.seed import Seed
 
@@ -386,3 +387,21 @@ async def test_the_subjects_date_of_birth_is_taken_out_before_the_model_sees_the
     [request] = answering.requests
     assert "15 May 2024" not in request.text
     assert CLAIM in request.text
+
+
+async def test_a_claim_shows_the_sealed_values_of_its_facts(
+    client_for: ClientFor,
+    world: World,
+    statement: tuple[uuid.UUID, list[str]],
+    app: FastAPI,
+    worker_dsn: str,
+    worker_db: Database,
+    model: Callable[..., Answering],
+) -> None:
+    model(contradiction)
+    await compare(client_for, worker_db, world, statement[0])
+    [before] = await claims(client_for, world)
+    await seal_case(worker_dsn, app.state.crypto, world.case)
+    [after] = await claims(client_for, world)
+    assert after["facts"] == before["facts"]
+    assert after["facts"] and all(f["value"] for f in after["facts"])

@@ -37,6 +37,7 @@ from app.features.reader.log import ReaderPageReadLog
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question
 from tests.support.db import scope_for
+from tests.support.fact_values import log_as_read
 from tests.support.facts_seed import insert_fact
 from tests.support.lock_waits import queued_behind_a_lock
 from tests.support.packs import BOTH, LAUNCH, Combo
@@ -101,11 +102,8 @@ async def act(
 
 
 def log(admin: psycopg.Connection, fact_id: str) -> list[tuple[Any, ...]]:
-    return admin.execute(
-        "select action, person_id, old_value, new_value, old_word_ids, new_word_ids, reason, old_page_id, new_page_id"
-        " from app.fact_verifications where fact_id = %s order by seq",
-        (fact_id,),
-    ).fetchall()
+    columns = "action, person_id, old_value, new_value, old_word_ids, new_word_ids, reason, old_page_id, new_page_id"
+    return log_as_read(admin, CRYPTO, fact_id, columns)
 
 
 async def test_a_suggestion_on_an_unread_page_cannot_be_checked(
@@ -314,10 +312,7 @@ async def test_a_change_updates_the_details_and_box_and_logs_old_and_new(
     assert body["bbox"] is not None and body["bbox"] != second["bbox"]
     for side in ("x0", "y0", "x1", "y1"):
         assert abs(body["bbox"][side] - first["bbox"][side]) < 0.01, side
-    row = admin.execute(
-        "select old_fields, new_fields, old_value, new_value from app.fact_verifications where fact_id = %s",
-        (second["id"],),
-    ).fetchone()
+    [row] = log_as_read(admin, CRYPTO, second["id"], "old_fields, new_fields, old_value, new_value")
     assert row == (second["fields"], new_fields, second["value"], first["value"])
 
 
@@ -693,7 +688,7 @@ async def test_a_suggestion_and_an_edited_fact_have_nothing_to_undo(world: dict[
 async def _citable(api_db: Database, world: dict[str, Any]) -> dict[str, Any]:
     """What a report may cite, without what every change moves (version, time)."""
     async with api_db.request(scope_for(world["expert"])) as conn:
-        found = await citable_facts(conn, world["case"], ReaderPageReadLog())
+        found = await citable_facts(conn, world["case"], ReaderPageReadLog(), CRYPTO)
     return {str(f.id): f.model_dump(exclude={"version", "updated_at"}) for f in found}
 
 

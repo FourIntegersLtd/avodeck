@@ -59,6 +59,7 @@ from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES, transcription_purpose
 from app.core.contracts.record_entries import RETRY_UNREAD
+from app.core.crypto import CaseCrypto
 from app.core.db import job_checkouts
 from app.core.errors import ProcessingPaused
 from app.core.jobs import RESUMABLE_PAUSES, JobContext, JobParked, checkout_cap
@@ -72,6 +73,7 @@ from app.features.pipeline import (
     dates,
     duplicates,
     extract,
+    fact_seal,  # noqa: F401  (registers seal_fact_values)
     focus_job,
     gaps,
     language,
@@ -779,6 +781,7 @@ async def _settle(
     page_id: uuid.UUID,
     before: list[tuple[str, str]],
     page: OcrPage,
+    crypto: CaseCrypto,
     placed: bool = True,
 ) -> None:
     """A page read again: each checked fact moves onto the same words (logged as `remapped`), or is
@@ -787,16 +790,16 @@ async def _settle(
     new = [(w.id, w.text) for w in page.words]
     polygons = {w.id: list(w.polygon) for w in page.words}
     moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None]] = {}
-    logged: list[tuple[uuid.UUID, str | None, list[str], list[str]]] = []
+    logged: list[tuple[uuid.UUID, list[str], list[str]]] = []
     lost: list[uuid.UUID] = []
-    for fact_id, word_ids, value in await repo.checked_facts(conn, page_id):
+    for fact_id, word_ids, value in await repo.checked_facts(conn, case_id, page_id, crypto):
         wanted = [old[w] for w in word_ids if w in old]
         found = _same_words(wanted, value, new) if len(wanted) == len(word_ids) else None
         if found is None:
             lost.append(fact_id)
         else:
             moved[fact_id] = (found, extract.box(found, polygons, page.width, page.height) if placed else None)
-            logged.append((fact_id, value, word_ids, found))
+            logged.append((fact_id, word_ids, found))
     await repo.settle_facts(conn, page_id, moved)
     if logged:
         await log_remaps(conn, case_id, logged)
@@ -955,7 +958,7 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             )
             await repo.set_language(conn, page_id, language.detect(" ".join(w.text for w in page.words), spoken))
             if before:
-                await _settle(conn, ctx.case_id, page_id, before, page, placed=source != "expert")
+                await _settle(conn, ctx.case_id, page_id, before, page, services.crypto, placed=source != "expert")
 
     try:
         await bounded(
@@ -1408,6 +1411,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     entries=entries,
                     entries_rejected=entries_rejected,
                     refusal_codes=refusal_codes,
+                    crypto=services.crypto,
                 )
             done += 1
 

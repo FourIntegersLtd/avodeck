@@ -11,16 +11,24 @@ import uuid
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.fact_values import sealing_ready
+
 REMAPPED = "remapped"
 
 
 async def log_remaps(
-    conn: AsyncConnection, case_id: uuid.UUID, moved: list[tuple[uuid.UUID, str | None, list[str], list[str]]]
+    conn: AsyncConnection, case_id: uuid.UUID, moved: list[tuple[uuid.UUID, list[str], list[str]]]
 ) -> None:
-    """One `remapped` row per fact (fact, value, old words, new words) a re-read moved onto new words."""
+    """One `remapped` row per fact (fact, old words, new words) a re-read moved onto new words. The value is the
+    fact's own, copied as it is stored (sealed or not)."""
+    sealed, copy = "", ""
+    if await sealing_ready(conn):
+        sealed, copy = ", old_value_sealed, new_value_sealed", ", f.value_sealed, f.value_sealed"
     async with conn.cursor() as cur:
         await cur.executemany(
             "insert into app.fact_verifications (case_id, fact_id, person_id, action, old_value, new_value,"
-            " old_word_ids, new_word_ids) values (%s, %s, null, %s, %s, %s, %s, %s)",
-            [(case_id, f, REMAPPED, value, value, old, new) for f, value, old, new in moved],
+            f" old_word_ids, new_word_ids{sealed})"
+            f" select f.case_id, f.id, null, %s, f.value, f.value, %s::text[], %s::text[]{copy}"
+            " from app.facts f where f.case_id = %s and f.id = %s",  # noqa: S608 (fixed fragments)
+            [(REMAPPED, old, new, case_id, f) for f, old, new in moved],
         )

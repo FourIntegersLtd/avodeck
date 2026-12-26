@@ -15,9 +15,11 @@ from psycopg.types.json import Jsonb
 from app.core.config import CostGuard
 from app.core.contracts import fact_dates, record_entries
 from app.core.contracts.fact_flags import flag_for_recheck
+from app.core.contracts.fact_values import open_value, seal_value, sealing_ready, value_columns
 from app.core.contracts.focus import READ_FOCUS, SCORE_FOCUS
 from app.core.contracts.pipeline import PROCESS_BUNDLE
 from app.core.contracts.served import cited_in_served_sql
+from app.core.crypto import CaseCrypto, key_provider_from_env
 from app.features.pipeline import gaps, verification_log
 from app.features.pipeline.batches import BatchScope, PlannedBatch
 
@@ -274,15 +276,19 @@ async def straightened_count(conn: AsyncConnection, case_id: uuid.UUID) -> int:
     return int(row[0])
 
 
-async def checked_facts(conn: AsyncConnection, page_id: uuid.UUID) -> list[tuple[uuid.UUID, list[str], str | None]]:
+async def checked_facts(
+    conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID, crypto: CaseCrypto
+) -> list[tuple[uuid.UUID, list[str], str | None]]:
     """(fact, cited words, value) for the page's facts that a new reading must carry: the checked ones, and any a
-    served report cites, whatever its status (it stays, so it must go on naming the words that show it, rule 2)."""
+    served report cites, whatever its status (it stays, so it must go on naming the words that show it, rule 2). The
+    value is opened."""
     cur = await conn.execute(
-        "select id, word_ids, value from app.facts where page_id = %s and (status in ('verified', 'edited')"
+        f"select facts.id, facts.word_ids, {await value_columns(conn, 'facts')} from app.facts"  # noqa: S608
+        " where page_id = %s and (status in ('verified', 'edited')"
         " or withdrawn_reason is null and " + cited_in_served_sql() + ") order by created_at",
         (page_id,),
     )
-    return [(r[0], list(r[1]), r[2]) for r in await cur.fetchall()]
+    return [(r[0], list(r[1]), await open_value(conn, crypto, case_id, r[0], r[2], r[3])) for r in await cur.fetchall()]
 
 
 async def settle_facts(
@@ -927,12 +933,21 @@ async def store_extraction(
     entries: list[NewEntry] | None = None,
     entries_rejected: int = 0,
     refusal_codes: list[str] | None = None,
+    crypto: CaseCrypto | None = None,
 ) -> None:
+    """The page's facts and reading. Each value is sealed with the case key (`crypto`; the cell's own if none is
+    given), after the provenance check the caller has run on the plain words."""
     new = [(uuid.uuid4(), f) for f in _each_once(facts)]
+    column = "value"
+    values: list[str | bytes] = [f.value for _, f in new]
+    if new and await sealing_ready(conn):
+        crypto = crypto or CaseCrypto(key_provider_from_env())
+        column = "value_sealed"
+        values = [await seal_value(conn, crypto, case_id, i, f.value) for i, f in new]
     async with conn.cursor() as cur:
         await cur.executemany(
-            "insert into app.facts (id, case_id, page_id, kind, fields, value, word_ids, bbox, event_date, date_basis,"
-            " date_word_ids, model_task, model_id, prompt_version)"
+            f"insert into app.facts (id, case_id, page_id, kind, fields, {column}, word_ids, bbox, event_date,"  # noqa: S608
+            " date_basis, date_word_ids, model_task, model_id, prompt_version)"
             " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
@@ -941,7 +956,7 @@ async def store_extraction(
                     page_id,
                     f.kind,
                     Jsonb(f.fields),
-                    f.value,
+                    value,
                     f.word_ids,
                     Jsonb(f.bbox),
                     f.event_date,
@@ -951,7 +966,7 @@ async def store_extraction(
                     model_id,
                     prompt_version,
                 )
-                for fact_id, f in new
+                for (fact_id, f), value in zip(new, values, strict=True)
             ],
         )
     doubtful = [fact_id for fact_id, f in new if f.doubtful]
