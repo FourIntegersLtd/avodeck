@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
+import { queryClient } from "../../foundation/lib/resourceCache";
 import { http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
@@ -160,6 +161,74 @@ describe("Use for this question", () => {
   });
 });
 
+describe("a linked fact is scrolled to only for the link that asked", () => {
+  const own = Array.from({ length: 9 }, (_, i) => chip({ fact_id: id(i + 201), value: `Own fact ${i + 1}`, page_no: 214 }));
+  const late = chip({ fact_id: id(400), value: "Late fact", page_no: 900 });
+  const after = (chips: typeof own) => json(workspace("launch", { chips, unlinked: [] }));
+
+  /** Links the late fact and holds the reload that follows; `answer` lets it go. */
+  async function linkAndHold(over: Parameters<typeof workspace>[1] = {}) {
+    const { user } = start({ chips: own, unlinked: [late], ...over });
+    await screen.findByRole("heading", { name: /Checked, not linked/ }); // the first read is in
+    let release!: (r: Response) => void;
+    const held = new Promise<Response>((resolve) => (release = resolve));
+    let reads = 0;
+    server.use(
+      http.get("/v1/cases/:caseId/questions/:q/workspace", () => (++reads, held.then((r) => r.clone()))),
+      http.post("/v1/cases/:caseId/fact-links", () => json({}, 201)),
+    );
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const loose = await section(/Checked, not linked/);
+    await user.click(within(loose).getByRole("button", { name: /^Checked, not linked/ }));
+    await user.click(within(loose).getByRole("button", { name: "Use for this question" }));
+    await waitFor(() => expect(reads).toBe(1));
+    return { user, scrolled, answer: release, reads: () => reads };
+  }
+
+  /** Reads the workspace again, now with the linked fact in it, and waits for it to be there. */
+  async function laterReload(user: ReturnType<typeof start>["user"], chips: typeof own) {
+    server.use(http.get("/v1/cases/:caseId/questions/:q/workspace", () => after(chips)));
+    await act(() => queryClient.refetchQueries());
+    const facts = await section(/The facts for question/);
+    const more = within(facts).queryByRole("button", { name: /^Show all \d+$/ });
+    if (more) await user.click(more);
+    await within(facts).findByRole("button", { name: /Late fact/ });
+    return facts;
+  }
+
+  const scrolledToLate = (scrolled: ReturnType<typeof vi.fn>) =>
+    scrolled.mock.contexts.filter((el) => (el as HTMLElement).textContent?.includes("Late fact"));
+
+  test("not after Show fewer is pressed before the reload answers", async () => {
+    const { user, scrolled, answer } = await linkAndHold();
+    const facts = await section(/The facts for question/);
+    await user.click(within(facts).getByRole("button", { name: "Show fewer" }));
+    await act(async () => answer(after([...own, late])));
+    await user.click(await within(facts).findByRole("button", { name: "Show all 10" })); // the expert looks again, later
+    await laterReload(user, [...own, late, chip({ fact_id: id(401), value: "Newer fact" })]);
+    expect(scrolledToLate(scrolled)).toEqual([]);
+  });
+
+  test("not after Add the page narrows the list before the reload answers", async () => {
+    const issue = lintIssue({ words: "page 214", sentence_start: 0, sentence_end: 17 });
+    const { user, scrolled, answer } = await linkAndHold({ opinion: opinionOut({ body: "Noted (page 214).", lint: [issue] }) });
+    await user.click(screen.getByRole("button", { name: M["write.opinion.add_page"]! }));
+    await act(async () => answer(after([...own, late])));
+    await laterReload(user, [...own, { ...late, page_no: 214 }]);
+    expect(scrolledToLate(scrolled)).toEqual([]);
+  });
+
+  test("not after the reload failed", async () => {
+    const { user, scrolled, answer, reads } = await linkAndHold();
+    await act(async () => answer(json({}, 500)));
+    await waitFor(() => expect(reads()).toBe(2), { timeout: 4000 }); // the one retry
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    await laterReload(user, [...own, late]);
+    expect(scrolledToLate(scrolled)).toEqual([]);
+  });
+});
+
 describe("the page filter and the lists", () => {
   const own = [chip({ fact_id: id(201), value: "Own fact 1", page_no: 118 }), chip({ fact_id: id(202), value: "Own fact 2", page_no: 214 }), chip({ fact_id: id(203), value: "Own fact 3", page_no: 214 })];
   const loose = (page: (n: number) => number) => unlinked(8).map((c, i) => ({ ...c, page_no: page(i + 1) }));
@@ -194,4 +263,6 @@ describe("the page filter and the lists", () => {
 test("a focus ring inside a scrolling list is not cut off", () => {
   const css = readFileSync("src/capabilities/write/write.css", "utf8");
   expect(css).toMatch(/\.av-write-scroll \{[^}]*padding: var\(--space-2\)/);
+  // ...and a row that focus scrolls into view stops short of the edge, so its ring is whole there too.
+  expect(css).toMatch(/\.av-write-scroll \{[^}]*scroll-padding: var\(--space-2\)/);
 });
