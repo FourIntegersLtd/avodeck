@@ -32,12 +32,14 @@ async def resolve_for_verify(
         return None, None
     pack = packs.for_case(codes)
     cur = await conn.execute(
-        "select word_id, text, struck from app.ocr_words where page_id = %s order by n",
+        "select word_id, text, struck, polygon from app.ocr_words where page_id = %s order by n",
         (page_id,),
     )
     ordered: list[tuple[str, str]] = []
     struck: set[str] = set()
-    for word_id, sealed, is_struck in await cur.fetchall():
+    boxes: list[tuple[str, Sequence[float]]] = []
+    for word_id, sealed, is_struck, polygon in await cur.fetchall():
+        boxes.append((word_id, polygon))
         text = (await crypto.decrypt(conn, case_id, bytes(sealed), purpose=word_purpose(page_id, word_id))).decode()
         ordered.append((word_id, text))
         if is_struck:
@@ -55,4 +57,5 @@ async def resolve_for_verify(
         allow_century=True,
         anchor=await case_anchor(conn, case_id),
         dates_of_birth=(await identity_for(conn, crypto, case_id)).dates_of_birth,
+        boxes=boxes,
     )

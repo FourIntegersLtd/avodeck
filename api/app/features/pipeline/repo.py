@@ -2450,7 +2450,7 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
     cur = await conn.execute(
         "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis"
         " from app.facts where case_id = %s and (event_date is null and status <> 'rejected'"
-        " or status = 'suggested' and date_basis in ('printed', 'printed_century', 'please_check'))"
+        " or status = 'suggested' and date_basis in ('printed', 'printed_century', 'line_above', 'please_check'))"
         " order by page_id, id",
         (case_id,),
     )

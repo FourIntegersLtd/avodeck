@@ -336,3 +336,28 @@ async def test_punctuation_after_an_empty_birth_label_is_not_the_label(
 
 async def test_one_cell_border_between_a_birth_label_and_its_date_is_no_doubt(case: Case, env: dict[str, Any]) -> None:
     assert await case.run(["DOB | 14/03/1969", "TSH 4"], "TSH 4", None, None, **env) == (None, None)
+
+
+@pytest.mark.parametrize("basis", ["printed", "line_above"])
+async def test_the_repair_marks_a_doubtful_date_whatever_words_are_kept_with_it(
+    case: Case, env: dict[str, Any], basis: str
+) -> None:
+    lines = ["Visit 01/06/2019 DOB:", "02/07/2019 TSH 4"]
+    got = await case.run(lines, "TSH 4", dt.date(2019, 6, 1), basis, **env)
+    assert got == (dt.date(2019, 6, 1), "please_check")
+
+
+async def test_the_pointer_still_corrects_a_stored_date_beside_a_doubtful_birth_reading(
+    case: Case, env: dict[str, Any]
+) -> None:
+    lines = ["DOB", "01/06/2019 TSH 4", "01/07/2019 Hb 98"]
+    got = await case.run(lines, "Hb 98", dt.date(2019, 6, 1), "printed", fields={"date": "01/07/2019"}, **env)
+    assert got == (dt.date(2019, 7, 1), "please_check")
+
+
+async def test_the_recorded_date_of_birth_under_its_label_costs_the_fact_nothing(
+    case: Case, env: dict[str, Any]
+) -> None:
+    lines = ["Date of birth", "14/03/1969", "01/06/2019 TSH 4"]
+    got = await case.run(lines, "01/06/2019 TSH 4", None, None, born=BORN, **env)
+    assert got == (dt.date(2019, 6, 1), "printed")
