@@ -88,7 +88,7 @@ describe.each([
     expect(await screen.findByLabelText("Entry on page 13")).toBeVisible();
     const links = (await tabs()).getAllByRole("link");
     expect(links[0]).toHaveTextContent("Must read in full");
-    expect(links[0]).toHaveTextContent("3 of 12 read");
+    expect(screen.getByRole("heading", { level: 2, name: "Must read in full" }).parentElement).toHaveTextContent("3 of 12 read");
     expect(links[0]).toHaveAttribute("aria-current", "page");
     expect(links[0]).toHaveAttribute("href", `${PATH}?group=core`);
     expect(links.filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
