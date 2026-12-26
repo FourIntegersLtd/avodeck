@@ -507,12 +507,12 @@ def _only_in_footer(
     return bool(sources) and all(lines.get(w) == last_line for d in sources for w in d.word_ids)
 
 
-@dates.reading_pages()
 def _prints_again(inside: Sequence[tuple[str, str]], pack: MergedPack, days: Collection[dt.date]) -> bool:
     """Whether the entry's words print one of `days` (the page's doubtful birth readings)."""
     return any(d.value in days for d in dates.find(inside, pack))
 
 
+@dates.reading_pages()
 def entry_date(
     entry: Entry,
     ordered: Sequence[tuple[str, str]],
@@ -672,12 +672,15 @@ def repair_entry_row(
         )  # fmt: skip
         for piece in pieces
     ]
-    keeps_mark = marked and dates.has_birth_label(live, pack)
+    reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
+    # A mark stays only where a label leaves a birth date in doubt: beside a clear one it was for something else.
+    keeps_mark = marked and (
+        bool(reading.unsure) or stored in dates_of_birth or dates.ends_a_line_with_a_birth_label(live, lines, pack)
+    )
     if len(pieces) == 1 and stored is None:  # only a date found, or the mark a birth label asks for, is written
         when, found_basis = dated[0]
         # A label that keeps a date (it may not own it), or has one behind a blank field, makes the repair follow
         # what reading the page gave: it fills in no date of its own.
-        reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
         blank_line = bool(reading.doubtful) and any("__" in text for _, text in live)  # a blank to write on
         follows_reading = bool(reading.soft or reading.blank) or blank_line
         clean = found_basis is not None and found_basis != dates.PLEASE_CHECK

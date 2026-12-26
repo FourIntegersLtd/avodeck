@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -394,3 +394,14 @@ def has_birth_label(words: Sequence[tuple[str, str]], pack: MergedPack) -> bool:
         if any(c.isalpha() for c in t)
         for back in (0, 1, 2)
     )
+
+
+def ends_a_line_with_a_birth_label(
+    words: Sequence[tuple[str, str]], lines: Mapping[str, int], pack: MergedPack
+) -> bool:
+    """Whether a birth label closes a line, so that it has no date of its own there ("Baby born well" does not)."""
+    rows: dict[int | None, list[str]] = {}
+    for word_id, text in words:
+        rows.setdefault(lines.get(word_id), []).append(text)
+    recognise = pack.identifier_recognisers()
+    return any(_ends_a_birth_label(" ".join(row[-n:]), recognise) for row in rows.values() for n in (1, 2, 3))
