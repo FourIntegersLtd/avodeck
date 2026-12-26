@@ -41,11 +41,13 @@ from app.features.report import ai_tasks, docx_out, method_help, pdf_out
 from app.features.report.assemble import (
     DECLARATIONS,
     METHODOLOGY,
+    OPINION,
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
     VALUE_PURPOSE,
     OpenedPages,
+    ai_tasks_used,
     builder_version,
     front_matter_sha,
     opened_page_ids,
@@ -484,6 +486,24 @@ async def findings_moved_on(conn: AsyncConnection, case_id: uuid.UUID, results: 
     now = Result("findings_decided", "core").failing(await _to_decide(conn, case_id)).out()
     stored = [r for r in results if r["source"] == "core" and r["key"] == "findings_decided"]
     return [_said(r) for r in stored] != [_said(now)]
+
+
+async def wording_help_unsaid(
+    conn: AsyncConnection, case_id: uuid.UUID, language: str, crypto: CaseCrypto, version_id: uuid.UUID
+) -> bool:
+    """Whether the panel lists help with the wording and the draft says nothing of any: a report never says less. The
+    help can be used after the draft was built, with no word changed."""
+    if not {t.task_id for t in await ai_tasks_used(conn, case_id)} & method_help.WORDING_TASKS:
+        return False
+    cur = await conn.execute(
+        "select text from app.report_paragraphs where report_version_id = %s and section = %s",
+        (version_id, METHODOLOGY),
+    )
+    rows = await cur.fetchall()
+    if not rows:  # a pack with no such section says nothing either way
+        return False
+    printed = [(await crypto.decrypt(conn, case_id, bytes(r[0]), purpose=PARAGRAPH_PURPOSE)).decode() for r in rows]
+    return not any(word(language, key) in printed for key in WORDING_SENTENCES)
 
 
 def draft_marker(pack: MergedPack) -> str:
@@ -1098,16 +1118,19 @@ async def read_by_a_check(
     if not texts:
         return False
     cur = await conn.execute(
-        "select b.report_version_id, b.clips from app.report_builds b where b.case_id = %s and exists (select 1"
-        " from app.final_check_runs r where r.report_version_id = b.report_version_id and r.warnings_status = 'done')",
+        "select b.report_version_id, b.clips from app.report_builds b"
+        " join app.report_versions v on v.id = b.report_version_id where b.case_id = %s and exists (select 1"
+        " from app.final_check_runs r where r.report_version_id = b.report_version_id and r.warnings_status = 'done')"
+        " order by v.version_no desc",
         (case_id,),
     )
+    own_sections = [OPINION, *writable_keys(pack)]  # nothing else holds the expert's words, so nothing else is opened
     for version_id, clips in await cur.fetchall():
         figures = {int(f["para_no"]) for f in (clips or {}).get("figures", []) if f.get("para_no") is not None}
         cur = await conn.execute(
             "select para_no, section, question_id, text from app.report_paragraphs where report_version_id = %s"
-            " order by para_no",
-            (version_id,),
+            " and section = any(%s) order by para_no",
+            (version_id, own_sections),
         )
         rows = [
             (str(section), (await crypto.decrypt(conn, case_id, bytes(sealed), purpose=PARAGRAPH_PURPOSE)).decode(),

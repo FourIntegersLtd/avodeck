@@ -39,6 +39,7 @@ from app.features.report.checks import (
     named_expert,
     scope_problems,
     standing_problems,
+    wording_help_unsaid,
 )
 from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, hold_versions, is_served, not_found
 from app.features.report.jobs import file_path, latest_draft
@@ -182,6 +183,10 @@ async def sign_report(
         raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
     if stale == "builder":
         raise conflict("final_check_needed", "The report's standard wording has changed. Check my report again.")
+    if await wording_help_unsaid(conn, case_id, pack.language, crypto, version_id):
+        raise conflict(
+            "final_check_needed", "The report does not yet say what help you used. Check my report again."
+        )
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and

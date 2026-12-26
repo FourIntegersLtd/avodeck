@@ -30,13 +30,11 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "help_links": "The software suggested which facts bear on which question.",
         "help_checks": "The software ran extra checks on the records.",
         "help_wording": "The software checked the wording of my report and pointed out phrases to look at again.",
+        # true of an answer nobody could use, too: the words were sent, and that is all these two say
         "help_wording_earlier": (
-            "The software checked the wording of an earlier draft of this report and pointed out phrases to look at"
-            " again."
+            "An earlier draft of this report was sent to the software to have its wording checked."
         ),
-        "help_wording_opinion": (
-            "The software checked the wording of my opinion while I wrote it and pointed out phrases to look at again."
-        ),
+        "help_wording_opinion": "My opinion was sent to the software to have its wording checked while I wrote it.",
         "help_court": "The software helped to prepare papers for the court stage.",
         "help_other": "The software also helped to sort and check the records.",
         "no_tasks": "No automated reading was used.",
