@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core import audit
 from app.core.ai import provenance
 from app.core.ai.kit import InvalidOutput
+from app.core.contracts.wording_lock import hold_for_a_check
 from app.core.http import DbConn
 from app.features.write import ai_tasks, services
 from app.features.write.common import (
@@ -97,6 +98,7 @@ async def lint_opinion(
     body = (await crypto.decrypt(conn, case_id, bytes(sealed), purpose=BODY)).decode()
     said = sentences(body)
     if said:
+        await hold_for_a_check(conn, case_id)  # signing waits for this answer: its call is stored only with it
         await _ask(request, conn, crypto, case_id, opinion_id, version, said, refs)
     return await _state(conn, crypto, case_id, opinion_id, body)
 
