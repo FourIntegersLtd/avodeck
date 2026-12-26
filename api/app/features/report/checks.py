@@ -41,7 +41,6 @@ from app.features.report import ai_tasks, docx_out, pdf_out
 from app.features.report.assemble import (
     DECLARATIONS,
     METHODOLOGY,
-    OPINION,
     PARAGRAPH_PURPOSE,
     QUOTE_PURPOSE,
     REVIEW_SCOPE,
@@ -50,6 +49,7 @@ from app.features.report.assemble import (
     builder_version,
     front_matter_sha,
     opened_page_ids,
+    own_words,
     pack_file,
     review_scope,
     review_scope_active,
@@ -1021,24 +1021,10 @@ async def run_checks(i: Inputs) -> list[Result]:
 
 
 def _expert_paragraphs(i: Inputs) -> list[Paragraph]:
-    """The expert's own paragraphs: opinions (without each question's heading line) and written sections."""
-    own = set(writable_keys(i.pack))
-    seen: set[uuid.UUID] = set()
-    figure_lines = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
-    # the line naming the view is written by the build in the pack's words, not by the expert
-    views = {word(i.pack.language, "opinion_view", view=str(v["label"])) for v in i.pack.opinion_views()}
-    out = []
-    for p in i.paragraphs:
-        if p.section == OPINION and p.text in views:
-            continue
-        if p.para_no in figure_lines:
-            continue  # a figure's caption is the expert's own words; no clip text goes to a model (0040)
-        if p.section == OPINION and p.question_id is not None and p.question_id not in seen:
-            seen.add(p.question_id)  # "Question n: ..." is the instructing party's wording
-            continue
-        if p.section == OPINION or p.section in own:
-            out.append(p)
-    return out
+    """The expert's own paragraphs, as `assemble.own_words` has them."""
+    figures = {int(f["para_no"]) for f in i.clips.get("figures", []) if f.get("para_no") is not None}
+    rows = [(p.section, p.text, p.question_id, p.para_no in figures) for p in i.paragraphs]
+    return [i.paragraphs[n] for n in own_words(i.pack, rows)]
 
 
 def _span(words: str, text: str) -> tuple[int, int] | None:
@@ -1099,17 +1085,29 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
     return out, "done"
 
 
+async def read_by_a_check(conn: AsyncConnection, case_id: uuid.UUID, writing: str) -> bool:
+    """Whether a final check has read these words of the expert's (`writing_sha`) on any draft that printed them."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.final_check_runs r join app.report_builds b"
+        " on b.report_version_id = r.report_version_id"
+        " where r.case_id = %s and r.warnings_status = 'done' and b.writing_sha = %s)",
+        (case_id, writing),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
+
+
 async def wording_misstated(i: Inputs, status: str) -> bool | None:
-    """A draft says the software checked its wording before the check has run. When the checks of this draft, the one
+    """A draft says the software checked its wording before the check has run. When the checks of these words, the one
     of `status` and any before it, did otherwise, what the draft should say instead: whether the software read the
     expert's words. None when the draft is right."""
     printed = [p.text for p in i.paragraphs if p.section == METHODOLOGY]
     cur = await i.conn.execute(
-        "select exists (select 1 from app.final_check_runs where report_version_id = %s and warnings_status = 'done')",
-        (i.version_id,),
+        "select writing_sha from app.report_builds where report_version_id = %s", (i.version_id,)
     )
     row = await cur.fetchone()
-    ran = (status == "done" or bool(row and row[0])) and bool(_expert_paragraphs(i))
+    read = row is not None and row[0] is not None and await read_by_a_check(i.conn, i.case_id, str(row[0]))
+    ran = (status == "done" or read) and bool(_expert_paragraphs(i))
     if not printed or (word(i.pack.language, "help_wording") in printed) is ran:
         return None  # right, or a pack with no such section, which says nothing either way
     return ran
