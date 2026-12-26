@@ -1230,3 +1230,27 @@ async def test_checking_keeps_the_mark_on_a_date_that_was_refused(
     assert (await act(client, world, fact, action="correct")).status_code == 200
     stored = admin.execute("select event_date, date_basis from app.facts where id = %s", (fact["id"],)).fetchone()
     assert stored == (None, "please_check")
+
+
+@pytest.mark.parametrize(
+    "steps", [("correct",), ("correct", "undo"), ("not_right",), ("not_right", "undo")], ids="-".join
+)
+async def test_the_mark_on_an_undated_fact_survives_checking_and_its_undo(
+    steps: tuple[str, ...], admin: psycopg.Connection, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check resolver reads no line positions, so it may find no doubt where ingest did: the mark stays."""
+
+    async def nothing(*_: Any) -> tuple[None, None]:
+        return None, None
+
+    monkeypatch.setattr(timeline_date, "resolve_for_verify", nothing)
+    client = world["client"]
+    await read(client, world)
+    fact = next(f for f in await facts(client, world) if f["kind"] == "examination")
+    admin.execute("update app.facts set event_date = null, date_basis = 'please_check' where id = %s", (fact["id"],))
+    for step in steps:
+        fact = next(f for f in await facts(client, world) if f["id"] == fact["id"])
+        response = await act(client, world, fact, step)
+        assert response.status_code == 200, response.text
+        stored = admin.execute("select event_date, date_basis from app.facts where id = %s", (fact["id"],)).fetchone()
+        assert stored == (None, "please_check"), step

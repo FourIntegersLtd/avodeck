@@ -296,3 +296,43 @@ async def test_brackets_between_a_birth_label_and_its_date_do_not_hide_it(
     case: Case, env: dict[str, Any], line: str
 ) -> None:
     assert await case.run([line], line, None, None, **env) == (None, None)
+
+
+BIRTH_NOTE = ["10/05/2019 Baby born.", "12/05/2019 Discharged, Hb 98"]
+
+
+@pytest.mark.parametrize("born", [[], BORN], ids=["none recorded", "recorded"])
+async def test_born_at_the_end_of_a_sentence_is_not_a_birth_label(
+    case: Case, env: dict[str, Any], born: list[dt.date]
+) -> None:
+    got = await case.run(BIRTH_NOTE, BIRTH_NOTE[1], None, None, born=born, **env)
+    assert got == (dt.date(2019, 5, 12), "printed")
+
+
+async def test_two_dates_around_born_stay_two_dates(case: Case, env: dict[str, Any]) -> None:
+    line = " ".join(BIRTH_NOTE)
+    assert await case.run([line], line, None, None, **env) == (None, None)
+
+
+@pytest.mark.parametrize("cited", ["TSH 4", "02/07/2019 TSH 4"])
+async def test_a_doubtful_birth_reading_never_lets_another_date_through_unmarked(
+    case: Case, env: dict[str, Any], cited: str
+) -> None:
+    lines = ["Visit 01/06/2019 DOB:", "02/07/2019 TSH 4"]
+    assert await case.run(lines, cited, None, None, **env) == (None, "please_check")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [["DOB:", "- 02/05/2019 TSH 4"], ["DOB:", "| 02/05/2019 TSH 4"], ["DOB: ( ) 02/05/2019 TSH 4"],
+     ["DOB: || 02/05/2019 TSH 4"]],
+    ids=["dash opens the line", "bar opens the line", "empty brackets", "empty cell"],
+)  # fmt: skip
+async def test_punctuation_after_an_empty_birth_label_is_not_the_label(
+    case: Case, env: dict[str, Any], lines: list[str]
+) -> None:
+    assert await case.run(lines, "TSH 4", None, None, **env) == (None, "please_check")
+
+
+async def test_one_cell_border_between_a_birth_label_and_its_date_is_no_doubt(case: Case, env: dict[str, Any]) -> None:
+    assert await case.run(["DOB | 14/03/1969", "TSH 4"], "TSH 4", None, None, **env) == (None, None)
