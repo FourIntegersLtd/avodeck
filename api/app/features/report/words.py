@@ -30,6 +30,9 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "help_links": "The software suggested which facts bear on which question.",
         "help_checks": "The software ran extra checks on the records.",
         "help_wording": "The software checked the wording of my report and pointed out phrases to look at again.",
+        "help_wording_opinion": (
+            "The software checked the wording of my opinion while I wrote it and pointed out phrases to look at again."
+        ),
         "help_court": "The software helped to prepare papers for the court stage.",
         "help_other": "The software also helped to sort and check the records.",
         "no_tasks": "No automated reading was used.",

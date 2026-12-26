@@ -175,6 +175,26 @@ def writable_keys(pack: MergedPack) -> list[str]:
     return [k for k in section_keys(pack) if k not in GENERATED]
 
 
+def own_words(pack: MergedPack, rows: Sequence[tuple[str, str, uuid.UUID | None, bool]]) -> list[int]:
+    """Which of a report's paragraphs, as (section, text, question, is a figure), hold the expert's own words: the
+    opinions and written sections, without each question's heading line, the line naming the view, a picture's
+    caption, or a line with no word in it (a picture that could not be opened prints `[?]`). One rule for the build,
+    which says the words will be read, and for the check that reads them."""
+    own = set(writable_keys(pack))
+    views = {word(pack.language, "opinion_view", view=str(v["label"])) for v in pack.opinion_views()}
+    headed: set[uuid.UUID] = set()
+    found = []
+    for n, (section, text, question, figure) in enumerate(rows):
+        if figure or (section == OPINION and text in views):
+            continue
+        if section == OPINION and question is not None and question not in headed:
+            headed.add(question)  # "Question n: ..." is the instructing party's wording
+            continue
+        if (section == OPINION or section in own) and any(c.isalnum() for c in text):
+            found.append(n)
+    return found
+
+
 def template_order(keys: Sequence[str], template: profile.ReportTemplate | None) -> list[str]:
     """Mapped sections in the template's heading order, then the rest in pack order."""
     mapped = template_mapping(keys, template)
@@ -478,11 +498,7 @@ async def assemble(
             blocks.append(Block(key, _declarations(pack, front), locked=True))
             continue
         elif key == METHODOLOGY:
-            found_help = await methodology(conn, case_id, reads)
-            own = [texts[k][0] for k in writable_keys(pack) if k in texts] + [o.body for o in found]
-            own = [_CLIP_LINE.sub("", t) for t in own]  # a picture's marker is not words the check would read
-            due = checks_wording and any(t.strip() for t in own)
-            paragraphs = _methodology(replace(found_help, wording_check_due=due), language)
+            paragraphs = []  # written once every other block is: it speaks of the words they print
         elif key == CHRONOLOGY:
             paragraphs = _chronology(citable, page_nos, pack, language, style)
         elif key == DOCUMENTS_LIST:
@@ -492,6 +508,12 @@ async def assemble(
         else:
             paragraphs = []
         blocks.append(Block(key, paragraphs))
+    printed = [(b.key, p.text, p.question_id, p.figure is not None) for b in blocks for p in b.paragraphs]
+    due = checks_wording and bool(own_words(pack, printed))
+    for block in blocks:
+        if block.key == METHODOLOGY:
+            found_help = replace(await methodology(conn, case_id, reads), wording_check_due=due)
+            block.paragraphs = _methodology(found_help, language)
     scope = await review_scope(conn, case_id, reads, pack)
     if scope is not None:
         blocks.append(Block(REVIEW_SCOPE, scope))

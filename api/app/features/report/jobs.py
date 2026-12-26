@@ -42,6 +42,7 @@ from app.features.report.assemble import (
     Assembly,
     assemble,
     template_mapping,
+    writing_sha,
 )
 from app.features.report.checks import (
     LAYOUT,
@@ -49,6 +50,7 @@ from app.features.report.checks import (
     draft_out_of_date,
     gather,
     moved_warnings,
+    read_by_a_check,
     rules_sha,
     run_checks,
     tone_warnings,
@@ -241,9 +243,13 @@ async def _unchanged_draft(
     return version_id if await draft_out_of_date(conn, case_id, pack, crypto, version_id) is None else None
 
 
-async def _checks_wording(conn: AsyncConnection, case_id: uuid.UUID, kit: AiKit | None) -> bool:
-    """Whether the wording check can be expected to run: the cell has a model, and the last final check of this
-    case did not fail to run it."""
+async def _checks_wording(
+    conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto, kit: AiKit | None
+) -> bool:
+    """Whether the report may say the wording check reads these words: a check already has, whatever later runs could
+    not do; else the cell has a model and the last final check of this case did not fail to run it."""
+    if await read_by_a_check(conn, case_id, await writing_sha(conn, case_id, crypto)):
+        return True
     if kit is None:
         return False
     cur = await conn.execute(
@@ -283,7 +289,7 @@ async def build(
         style,
         storage,
         checks_wording=(
-            await _checks_wording(conn, case_id, services.kit) if checks_wording is None else checks_wording
+            await _checks_wording(conn, case_id, crypto, services.kit) if checks_wording is None else checks_wording
         ),
     )
     docx_bytes, fallback = render_docx(assembly, data, template)
