@@ -15,7 +15,6 @@ import itertools
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from typing import Any
 
 from app.core.packs import MergedPack
@@ -156,24 +155,28 @@ class _Births:
     soft_dates: frozenset[dt.date] = frozenset()  # also marked where another printing of them dates a fact
 
 
-def _birth_reading(
+def birth_reading(
     live: Sequence[tuple[str, str]],
     lines: Mapping[str, int] | None,
     pack: MergedPack,
     anchor: dt.date | None,
     births: Collection[dt.date],
+    *,
+    blank_fields: bool = False,
 ) -> _Births:
+    """`blank_fields`: a blank to write on ("DOB ____ 01/06/2019") is an empty field too, as it is for an entry."""
     placed = None if lines is None else tuple(lines.items())
-    return _reading(tuple(live), placed, pack, anchor, tuple(births))
+    return _reading(tuple(live), placed, pack, anchor, tuple(births), blank_fields)
 
 
-@lru_cache(maxsize=64)  # small: it holds page words. Every step of dating one fact asks for the same reading
+@dates.page_scoped  # every step of dating one fact asks for the same reading
 def _reading(
     live: tuple[tuple[str, str], ...],
     placed: tuple[tuple[str, int], ...] | None,
     pack: MergedPack,
     anchor: dt.date | None,
     births: tuple[dt.date, ...],
+    blank_fields: bool,
 ) -> _Births:
     """The recorded date of birth is the birth date wherever it stands, and never in doubt. Another date printed by
     a birth label is written on the label (same line, nothing empty between), or merely follows it (it opens the next
@@ -196,7 +199,8 @@ def _reading(
         while at >= 0 and not any(c.isalpha() for c in live[at][1]):
             at -= 1
         between = "".join(t for _, t in live[at + 1 : place[first]])
-        empty = any(mark in between for mark in ("()", "[]", "{}", "<>", "||"))
+        fields = ("()", "[]", "{}", "<>", "||", *(("__",) if blank_fields else ()))
+        empty = any(mark in between for mark in fields)
         own_line = lines is None or (at >= 0 and lines.get(live[at][0]) == lines.get(first))
         follows = empty or not own_line
         if births and follows:
@@ -218,6 +222,25 @@ def _between(
     place = {w: i for i, (w, _) in enumerate(live)}
     span = [place[w] for w in (*one, *other) if w in place]
     return bool(span) and any(min(span) <= place[w] <= max(span) for w in marked if w in place)
+
+
+def guard_entry(
+    when: dt.date | None,
+    basis: str | None,
+    date_word_ids: Collection[str],
+    span: Sequence[str],
+    live: Sequence[tuple[str, str]],
+    reading: _Births,
+) -> tuple[dt.date | None, str | None]:
+    """`_guarded` for an entry, whose words (`span`, from the date's when it is above the entry) hold its date."""
+    words = set(span)
+    if reading.doubtful & words:
+        return None, dates.PLEASE_CHECK
+    if when is None:
+        return None, dates.PLEASE_CHECK if basis or reading.soft & words else None
+    if when in reading.soft_dates or _between(reading.soft, date_word_ids, span[:1], live):
+        return when, dates.PLEASE_CHECK
+    return when, basis
 
 
 def _guarded(
@@ -248,6 +271,7 @@ def _guarded(
     return got
 
 
+@dates.reading_pages()
 def resolve_fact_event_date(
     kind: str,
     fields: Mapping[str, Any],
@@ -273,7 +297,7 @@ def resolve_fact_event_date(
     born = min(dates_of_birth, default=None)
     if got.when is not None and born is not None and got.when < born:
         got = Dated(basis=dates.PLEASE_CHECK)
-    got = _guarded(got, word_ids, live, lines, _birth_reading(live, lines, pack, anchor, dates_of_birth))
+    got = _guarded(got, word_ids, live, lines, birth_reading(live, lines, pack, anchor, dates_of_birth))
     return got.when, got.basis
 
 
@@ -292,7 +316,7 @@ def _resolve(
 ) -> Dated:
     ids = set(word_ids)
     live = [(w, t) for w, t in ordered if w not in struck]
-    left_out = _birth_reading(live, lines, pack, anchor, births).left_out  # a birth date dates nothing
+    left_out = birth_reading(live, lines, pack, anchor, births).left_out  # a birth date dates nothing
     live = [(w, t) for w, t in live if w not in left_out]
     cited = [(w, t) for w, t in live if w in ids]
     if not cited:
@@ -312,6 +336,7 @@ def _resolve(
     return Dated(printed.value, basis, (), printed.word_ids)
 
 
+@dates.reading_pages()
 def line_above_date(
     kind: str,
     fields: Mapping[str, Any],
@@ -334,6 +359,7 @@ def line_above_date(
     return line_above_of(word_ids, ordered, struck, lines, pack, anchor=anchor, skip=skip)
 
 
+@dates.reading_pages()
 def line_above_of(
     word_ids: Sequence[str],
     ordered: Sequence[tuple[str, str]],
@@ -357,7 +383,7 @@ def line_above_of(
         return None, None, []
     here = lines[live[first][0]]
     anchor = anchor or dt.date.today()
-    left_out = _birth_reading(live, lines, pack, anchor, skip).left_out
+    left_out = birth_reading(live, lines, pack, anchor, skip).left_out
     nearest: tuple[int, dates.Printed] | None = None
     for printed in dates.find(live, pack):
         if set(printed.word_ids) & left_out:
@@ -438,6 +464,7 @@ def resolve_dated(
     return got.when, got.basis, list(got.cite)
 
 
+@dates.reading_pages()
 def date_a_fact(
     kind: str,
     fields: Mapping[str, Any],
@@ -460,7 +487,7 @@ def date_a_fact(
         kind, fields, word_ids, ordered, struck, lines, pack,
         anchor=anchor, line_above=line_above, dates_of_birth=dates_of_birth,
     )  # fmt: skip
-    return _guarded(got, word_ids, live, lines, _birth_reading(live, lines, pack, anchor, dates_of_birth))
+    return _guarded(got, word_ids, live, lines, birth_reading(live, lines, pack, anchor, dates_of_birth))
 
 
 def _chosen(
@@ -496,6 +523,7 @@ def _chosen(
     return Dated()
 
 
+@dates.reading_pages()
 def still_printed(
     kind: str,
     fields: Mapping[str, Any],
@@ -526,6 +554,7 @@ def still_printed(
     return None
 
 
+@dates.reading_pages()
 def repaired(
     kind: str,
     fields: Mapping[str, Any],
@@ -553,7 +582,7 @@ def repaired(
     field = dates.date_field(pack, kind)
     pointed = str((fields.get(field) if field else None) or "").strip()
     live = [(w, t) for w, t in ordered if w not in struck]
-    reading = _birth_reading(live, lines, pack, anchor, dates_of_birth)
+    reading = birth_reading(live, lines, pack, anchor, dates_of_birth)
 
     def pointers_date() -> Dated | None:
         """The date the kept pointer gives beside a birth reading, unless it is a birth date itself."""
@@ -647,8 +676,11 @@ def repaired(
     if stored is not None and not marked and got.when == stored and has_words and got.basis != dates.PLEASE_CHECK:
         return None  # the date it has holds
     _, checked_basis = dates.checked(got.when, got.basis, dates_of_birth, anchor)
-    if marked and checked_basis != dates.PLEASE_CHECK and dates.has_birth_label(live, pack):
-        return None  # a page with a birth label keeps its marks: the repair cannot tell why one was put there
+    if basis == dates.PLEASE_CHECK and checked_basis != dates.PLEASE_CHECK and dates.has_birth_label(live, pack):
+        # A page with a birth label keeps its marks: the repair cannot tell why one was put there.
+        if stored is not None or got.when is None:
+            return None
+        checked_basis = dates.PLEASE_CHECK
     if checked and stored is None and checked_basis != dates.PRINTED:
         return None  # the expert has checked the fact and no screen marks it: only a date printed in full is added
     return replace(got, basis=checked_basis)
@@ -664,7 +696,7 @@ def _dates_but_births(
 ) -> list[dates.Printed]:
     """The page's printed dates, without those a birth label leaves out."""
     live = [(w, t) for w, t in ordered if w not in struck]
-    left_out = _birth_reading(live, lines, pack, anchor, dates_of_birth).left_out
+    left_out = birth_reading(live, lines, pack, anchor, dates_of_birth).left_out
     return [d for d in printed_on(live, lines, pack) if not set(d.word_ids) & left_out]
 
 
@@ -691,7 +723,7 @@ def _printed_at_all(
     if read:
         return read
     live = [(w, t) for w, t in ordered if w not in struck]
-    left_out = _birth_reading(live, lines, pack, anchor, dates_of_birth).left_out
+    left_out = birth_reading(live, lines, pack, anchor, dates_of_birth).left_out
     return _written_loosely(day, ordered, struck | left_out, lines, pack)
 
 

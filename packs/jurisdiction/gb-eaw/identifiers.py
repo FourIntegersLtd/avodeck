@@ -77,7 +77,8 @@ POSTCODED_ADDRESS = re.compile(
 # A date written after a date-of-birth label ("DOB: 12/03/1961", "Date of birth 12 March 1961").
 _DATE = (
     r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|"
-    r"\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+[A-Za-z]{3,9}[\s.\-/,]+\d{2,4}"
+    # Not the front of a numeric date: in "born 37 weeks 01/06/2019" the "37 weeks 01" is no date.
+    r"\d{1,2}(?:st|nd|rd|th)?[\s.\-/,]+[A-Za-z]{3,9}[\s.\-/,]+(?!\d{0,4}[/.\-]\d{1,2}[/.\-]\d)\d{2,4}"
 )
 DOB_LABELLED = re.compile(
     # Brackets, blanks and punctuation may stand between the label and its date ("DOB (14/03/1969)", "DOB ____ ...").
@@ -86,7 +87,7 @@ DOB_LABELLED = re.compile(
     r"\b(?:(?:D\.?\s?O\.?\s?B\.?|Date\s+of\s+birth)[\s:\-.,;=()\[\]{}<>\u2013\u2014\"'*|_]{0,40}"
     # "<" after "born" is "under" ("born <37 weeks"): taken only as an empty "< >" or right before a whole date.
     r"|Born(?:\s+on)?(?:[\s:\-\u2013\u2014|(\[{=_]|\(\s?\)|\[\s?\]|\{\s?\}|<\s?>|<(?=\s?\d{1,2}[/.\-]\d{1,2}[/.\-]))"
-    r"{0,40})(" + _DATE + r")(?![/.\-]?\d)",  # not the front of another date: "born 37 weeks 01/06/2019"
+    r"{0,40})(" + _DATE + r")",
     re.I,
 )
 # UK phone numbers: +44 / 0044 / leading 0, then 9-10 digits in groups. (?<!\w) not \b so a leading "+" works.

@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, wraps
+from typing import Any
 
 import dateparser
 
@@ -30,6 +33,7 @@ PLEASE_CHECK = "please_check"
 _SWAPPED = {"DMY": "MDY", "MDY": "DMY"}  # the other reading of a day-and-month date
 _NUMERIC = re.compile(r"^\W*\d{1,2}[/.\-]\d{1,2}[/.\-](\d{2}|\d{4})\W*$")
 _YEAR_FIRST = re.compile(r"^\W*\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}\W*$")
+_YEAR_FIRST_PARTS = re.compile(r"(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})")
 _MONTH_WORD = re.compile(r"^\W*\d{1,2}[/.\-][^\W\d_]{3,}\.?[/.\-]\d{4}\W*$")
 _DAY = re.compile(r"^\W*\d{1,2}\W*$")
 _WORD = re.compile(r"^\W*[^\W\d_]{3,}\W*$")
@@ -49,8 +53,52 @@ class Printed:
     century: bool = False  # a two-digit year whose century was chosen (`resolve_century`); no longer ambiguous
 
 
+_HELD: ContextVar[dict[tuple[object, ...], Any] | None] = ContextVar("page_reads", default=None)
+
+
+def page_scoped[**P, R](read: Callable[P, R]) -> Callable[P, R]:
+    """Remembers what `read` gave for as long as the outermost `reading_pages` lasts, and no longer: the arguments
+    are page words, which must not stay in memory after the call that dated them."""
+
+    @wraps(read)
+    def remembered(*args: P.args, **kwargs: P.kwargs) -> R:
+        held = _HELD.get()
+        if held is None:
+            return read(*args, **kwargs)
+        key = (read, *args, *sorted(kwargs.items()))
+        if key not in held:
+            held[key] = read(*args, **kwargs)
+        value: R = held[key]
+        return value
+
+    return remembered
+
+
+@contextmanager
+def reading_pages() -> Iterator[None]:
+    """Around one call that dates a page's facts or entries (also used as a decorator)."""
+    if _HELD.get() is not None:
+        yield
+        return
+    token = _HELD.set({})
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
+def kept_page_reads() -> int:
+    """How many page reads are held in memory now: none outside `reading_pages`."""
+    return len(_HELD.get() or {})
+
+
 @lru_cache(maxsize=4096)
 def _read(text: str, order: str, language: str) -> dt.date | None:
+    if year_first := _YEAR_FIRST_PARTS.fullmatch(text):  # year, month, day, whatever the pack's order
+        try:
+            return dt.date(*(int(part) for part in year_first.groups()))
+        except ValueError:
+            return None
     got = dateparser.parse(
         text,
         languages=[language],
@@ -89,7 +137,7 @@ def _numeric(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     return Printed((word_id,), value, other if other != value else None, ambiguous=len(match.group(1)) == 2)
 
 
-@lru_cache(maxsize=8192)  # the same words are read again and again while a page's facts are dated
+@page_scoped  # the same words are read again and again while a page's facts are dated
 def _single(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     if _YEAR_FIRST.match(text) or _MONTH_WORD.match(text):
         value = _read(_EDGES.sub("", text), pack.date_order, pack.language)
@@ -102,7 +150,7 @@ def find(words: Sequence[tuple[str, str]], pack: MergedPack) -> list[Printed]:
     return list(_found(tuple(words), pack))
 
 
-@lru_cache(maxsize=64)  # small: it holds page words. One page is searched many times while its facts are dated
+@page_scoped
 def _found(words: tuple[tuple[str, str], ...], pack: MergedPack) -> tuple[Printed, ...]:
     found: list[Printed] = []
     i = 0
@@ -299,7 +347,7 @@ def labelled_births(
     return set(ids), list(births)
 
 
-@lru_cache(maxsize=64)
+@page_scoped
 def _births_by_label(
     words: tuple[tuple[str, str], ...], pack: MergedPack, anchor: dt.date | None
 ) -> tuple[frozenset[str], tuple[dt.date, ...]]:
@@ -327,7 +375,7 @@ def _births_by_label(
     return frozenset(ids), tuple(births)
 
 
-@lru_cache(maxsize=4096)
+@page_scoped
 def _ends_a_birth_label(phrase: str, recognise: Callable[[str], Iterable[tuple[int, int, str]]]) -> bool:
     probe = f"{phrase} 01/01/2000"
     return any(kind == DATE_OF_BIRTH and start == len(phrase) + 1 for start, _, kind in recognise(probe))

@@ -2508,7 +2508,7 @@ async def entry_ranges(conn: AsyncConnection, page_id: uuid.UUID) -> list[tuple[
     return [(int(r[0]), int(r[1])) for r in await cur.fetchall()]
 
 
-async def set_entry_event_date(conn: AsyncConnection, entry_id: uuid.UUID, when: dt.date, basis: str) -> bool:
+async def set_entry_event_date(conn: AsyncConnection, entry_id: uuid.UUID, when: dt.date | None, basis: str) -> bool:
     """Dates an entry that has none; an entry that already has a date is never changed."""
     cur = await conn.execute(
         "update app.record_entries set event_date = %s, date_basis = %s where id = %s and event_date is null"
