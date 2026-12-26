@@ -24,7 +24,7 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from app.core.ai.kit import AiKit, InvalidOutput
-from app.core.contracts import focus, opinions, profile, questions
+from app.core.contracts import ai_calls, focus, opinions, profile, questions
 from app.core.contracts.case_identity import identity_for
 from app.core.contracts.citations import Citation, CitationProblem, citation_problems, differs, markers, quote_within
 from app.core.contracts.clips import ClipUnavailable, clip_image
@@ -37,7 +37,7 @@ from app.core.crypto import CaseCrypto
 from app.core.errors import ProcessingPaused
 from app.core.packs import MergedPack
 from app.core.storage import CaseFileStorage
-from app.features.report import ai_tasks, docx_out, pdf_out
+from app.features.report import ai_tasks, docx_out, method_help, pdf_out
 from app.features.report.assemble import (
     DECLARATIONS,
     METHODOLOGY,
@@ -88,6 +88,7 @@ CORE = (
 FOCUSED = ("core_read_in_full", "review_scope_stated", "spot_check_done")  # in `all_pages_read`'s place
 WORDS = "words_confirmed"  # before them, only while words we unticked wait for the expert to confirm again
 MAX_FIXES = 50
+WORDING_SENTENCES = ("help_wording", "help_wording_opinion", "help_wording_earlier")  # the methodology's
 
 _NUMERIC = re.compile(r"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-](\d{4}|\d{2}))\b")
 
@@ -1085,32 +1086,55 @@ async def tone_warnings(i: Inputs, kit: AiKit | None) -> tuple[list[dict[str, An
     return out, "done"
 
 
-async def read_by_a_check(conn: AsyncConnection, case_id: uuid.UUID, writing: str) -> bool:
-    """Whether a final check has read these words of the expert's (`writing_sha`) on any draft that printed them."""
+async def read_by_a_check(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    texts: Sequence[str],
+) -> bool:
+    """Whether one final check's wording check read every one of these paragraphs: its run was `done` and the
+    paragraphs were the expert's own on the draft it ran on. A run of a draft with none read nothing."""
+    if not texts:
+        return False
     cur = await conn.execute(
-        "select exists (select 1 from app.final_check_runs r join app.report_builds b"
-        " on b.report_version_id = r.report_version_id"
-        " where r.case_id = %s and r.warnings_status = 'done' and b.writing_sha = %s)",
-        (case_id, writing),
+        "select b.report_version_id, b.clips from app.report_builds b where b.case_id = %s and exists (select 1"
+        " from app.final_check_runs r where r.report_version_id = b.report_version_id and r.warnings_status = 'done')",
+        (case_id,),
     )
-    row = await cur.fetchone()
-    return bool(row and row[0])
+    for version_id, clips in await cur.fetchall():
+        figures = {int(f["para_no"]) for f in (clips or {}).get("figures", []) if f.get("para_no") is not None}
+        cur = await conn.execute(
+            "select para_no, section, question_id, text from app.report_paragraphs where report_version_id = %s"
+            " order by para_no",
+            (version_id,),
+        )
+        rows = [
+            (str(section), (await crypto.decrypt(conn, case_id, bytes(sealed), purpose=PARAGRAPH_PURPOSE)).decode(),
+             question, int(para_no) in figures)
+            for para_no, section, question, sealed in await cur.fetchall()
+        ]  # fmt: skip
+        if set(texts) <= {rows[n][1] for n in own_words(pack, rows)}:
+            return True
+    return False
 
 
 async def wording_misstated(i: Inputs, status: str) -> bool | None:
-    """A draft says the software checked its wording before the check has run. When the checks of these words, the one
-    of `status` and any before it, did otherwise, what the draft should say instead: whether the software read the
-    expert's words. None when the draft is right."""
+    """A draft says what the software did with its wording before the check has run. When the check of `status`, or
+    one before it, left that untrue or saying less than the panel, what the draft should be built with: whether the
+    software read the expert's words. None when the draft is right."""
     printed = [p.text for p in i.paragraphs if p.section == METHODOLOGY]
-    cur = await i.conn.execute(
-        "select writing_sha from app.report_builds where report_version_id = %s", (i.version_id,)
-    )
-    row = await cur.fetchone()
-    read = row is not None and row[0] is not None and await read_by_a_check(i.conn, i.case_id, str(row[0]))
-    ran = (status == "done" or read) and bool(_expert_paragraphs(i))
-    if not printed or (word(i.pack.language, "help_wording") in printed) is ran:
-        return None  # right, or a pack with no such section, which says nothing either way
-    return ran
+    if not printed:  # a pack with no such section says nothing either way
+        return None
+    texts = [p.text for p in _expert_paragraphs(i)]
+    ran = bool(texts) and (status == "done" or await read_by_a_check(i.conn, i.case_id, i.pack, i.crypto, texts))
+    said = {key: word(i.pack.language, key) in printed for key in WORDING_SENTENCES}
+    if said["help_wording"] is not ran:
+        return ran
+    if ran or any(said.values()):
+        return None
+    used = {t.task_id for t in await ai_calls.ai_call_summary(i.conn, i.case_id)}
+    return ran if used & method_help.WORDING_TASKS else None
 
 
 def moved_warnings(warnings: Sequence[dict[str, Any]], read: Inputs, rebuilt: Inputs) -> list[dict[str, Any]]:

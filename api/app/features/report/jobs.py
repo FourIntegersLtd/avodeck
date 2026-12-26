@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -42,7 +43,6 @@ from app.features.report.assemble import (
     Assembly,
     assemble,
     template_mapping,
-    writing_sha,
 )
 from app.features.report.checks import (
     LAYOUT,
@@ -244,11 +244,16 @@ async def _unchanged_draft(
 
 
 async def _checks_wording(
-    conn: AsyncConnection, case_id: uuid.UUID, crypto: CaseCrypto, kit: AiKit | None
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    pack: MergedPack,
+    crypto: CaseCrypto,
+    kit: AiKit | None,
+    texts: Sequence[str],
 ) -> bool:
-    """Whether the report may say the wording check reads these words: a check already has, whatever later runs could
-    not do; else the cell has a model and the last final check of this case did not fail to run it."""
-    if await read_by_a_check(conn, case_id, await writing_sha(conn, case_id, crypto)):
+    """Whether the report may say the wording check reads these paragraphs: a check already has, whatever later runs
+    could not do; else the cell has a model and the last final check of this case did not fail to run it."""
+    if await read_by_a_check(conn, case_id, pack, crypto, texts):
         return True
     if kit is None:
         return False
@@ -279,18 +284,14 @@ async def build(
     style = str(row[0]) if row else "page"
     template = await profile.report_template(conn, case_id)
     data = await _template_file(storage, crypto, template) if template is not None else None
+
+    async def wording(texts: Sequence[str]) -> bool:
+        if checks_wording is not None:
+            return checks_wording
+        return await _checks_wording(conn, case_id, pack, crypto, services.kit, texts)
+
     assembly = await assemble(
-        conn,
-        case_id,
-        pack,
-        services.reads,
-        crypto,
-        template,
-        style,
-        storage,
-        checks_wording=(
-            await _checks_wording(conn, case_id, crypto, services.kit) if checks_wording is None else checks_wording
-        ),
+        conn, case_id, pack, services.reads, crypto, template, style, storage, checks_wording=wording
     )
     docx_bytes, fallback = render_docx(assembly, data, template)
     headings: dict[str, str] = {}

@@ -31,12 +31,20 @@ def sentences(found: Methodology, language: str) -> list[str]:
     """One plain sentence per kind of help used: no task, model, region, prompt version or date (N-003). A task not
     listed above is still declared, by the general sentence."""
     used = {t.task_id for t in found.tasks}
+    on_panel = frozenset(used)
     if found.wording_check_due is not None:
         # T-17 counts only for the words this draft prints; the opinion screen's check was used whatever came after,
         # and the report never says less than the panel
         used = used - {"T-17"} | ({"T-17"} if found.wording_check_due else set())
     said = []
     for key, tasks in _HELP:
+        if key == "help_wording" and found.wording_check_due is False:
+            # this draft's words were not read: the opinion screen's check, else a check of an earlier draft
+            if "T-15a" in on_panel:
+                said.append(word(language, "help_wording_opinion"))
+            elif "T-17" in on_panel:
+                said.append(word(language, "help_wording_earlier"))
+            continue
         if not used & tasks:
             continue
         if key == "help_read":
@@ -44,8 +52,6 @@ def sentences(found: Methodology, language: str) -> list[str]:
             calls = sum(t.calls for t in found.tasks if t.task_id in tasks)
             n = max(1, min(calls, found.pages_scanned or found.pages_total))
             said.append(word(language, "help_read_one" if n == 1 else "help_read_other", n=n))
-        elif key == "help_wording" and found.wording_check_due is False:
-            said.append(word(language, "help_wording_opinion"))  # only the opinion screen's check, not of the report
         else:
             said.append(word(language, key))
     if used - frozenset().union(*(tasks for _, tasks in _HELP)):
