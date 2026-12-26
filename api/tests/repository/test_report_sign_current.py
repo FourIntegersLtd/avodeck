@@ -522,6 +522,47 @@ async def test_wording_help_used_while_the_pictures_are_read_is_not_signed_over(
     assert await ready.refused() == "final_check_needed"
 
 
+async def test_signing_is_refused_while_an_opinion_check_is_with_the_model(
+    ready: Case, aconn: psycopg.AsyncConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check's call is stored only when it answers: signing may not slip in between."""
+    from app.core.contracts.wording_lock import hold_for_a_check
+
+    forget_the_wording_checks(ready)
+    monkeypatch.setattr(report_jobs, "tone_warnings", could_not_run)
+    await ready.another_draft()  # says nothing of wording help, and none is listed
+    async with ready.api_db.request(scope_for(ready.world.expert)) as checking:
+        await hold_for_a_check(checking, ready.world.case)
+        assert await ready.refused() == "final_check_needed"
+        opinion_screen_used(ready)  # the answer arrives
+    assert await ready.refused() == "final_check_needed", "the draft says less than the panel now"
+    await ready.check()
+    assert SENT_OPINION in await signed_body(ready, aconn)
+
+
+async def test_signing_is_refused_while_a_final_check_is_with_the_model(ready: Case) -> None:
+    said: list[str] = []
+
+    class SigningMeanwhile(Answering):
+        async def invoke(self, request: ModelRequest) -> ModelResponse:
+            try:
+                await ready.sign()
+                said.append("signed")
+            except ApiError as refused:
+                said.append(refused.code)
+            return await super().invoke(request)
+
+    configure(
+        ReportServices(
+            crypto=CRYPTO, storage=ready.storage, reads=ready.reads, kit=AiKit(cell(), SigningMeanwhile())
+        )
+    )
+    with anyio.fail_after(60):
+        await ready.check()  # nothing changed: the run before it passed, and this one is with the model
+    assert said == ["final_check_needed"]
+    assert (await ready.sign()).version
+
+
 def reworded(pack: MergedPack) -> MergedPack:
     """The case's pack after a release that names one of its checks in other words."""
     other = copy.deepcopy(pack)
