@@ -213,7 +213,7 @@ describe.each([
     const { container } = renderAt(PATH);
     expect(await screen.findByRole("link", { name: link })).toHaveAttribute("href", `/cases/${CASE_ID}/issues`);
     if (how) expect(screen.getByText(how)).toBeVisible();
-    expect(screen.queryByText(/every entry is in one of these groups/)).toBeNull(); // there are no groups to see
+    expect(screen.queryByText(/Nothing is hidden/)).toBeNull(); // there are no groups to see
     expect(await axeViolations(container)).toEqual([]);
   });
 

@@ -93,7 +93,7 @@ describe.each([
     expect(links[0]).toHaveAttribute("href", `${PATH}?group=core`);
     expect(links.filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Must read in full" })).getAllByRole("article")).toHaveLength(2);
-    expect(screen.getByText(/The entries you must read in full are in the first group/)).toBeVisible(); // one name for them
+    expect(screen.getByText(/The entries to read in full are in the first group/)).toBeVisible(); // one name for them
     expect(await axeViolations(container)).toEqual([]);
   });
 });
