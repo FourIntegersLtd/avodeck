@@ -1176,7 +1176,7 @@ def test_a_check_that_fails_marks_the_result_and_leaves_its_notes_out(
     page, r = Page([("K", "4.1", "mmol/L")]), fields_of()
     fields = {str(r.test): "K", str(r.unit): "mmol/L", str(r.flag): "High", str(r.reference_range): "3.5-5.3"}
     got = result_rows.check_or_mark(r, fields, "4.1", page.ids("4.1"), page.words, page.layout, (), (), ())
-    assert got == result_rows.Checked(result_rows.NOT_CHECKED, frozenset({r.unit, r.flag, r.reference_range}))
+    assert got == result_rows.Checked(result_rows.NOT_CHECKED, frozenset(list(fields)[1:]))
     assert "ValueError" in caplog.text and r.fact_kind in caplog.text
     assert "4.1" not in caplog.text and "mmol" not in caplog.text
 
@@ -1213,7 +1213,8 @@ def test_random_rows_never_raise_and_never_keep_another_results_note() -> None:
     keys = {"unit": str(r.unit), "range": str(r.reference_range), "flag": str(r.flag)}
     ranges = [
         ("0-5", "60-90", "130-170"), ("0 - 5", "60 - 90", "130 - 170"), ("<5", ">60", "<170"), ("< 5", "> 60", "< 170"),
-        ("0 to 5", "60 to 90", "130 to 170"), ("( 0- 5 )", "( 60- 90 )", "( 130- 170 )"), ("[0 -5]", "[60 -90]", "[130 -170]"),
+        ("0 to 5", "60 to 90", "130 to 170"), ("( 0- 5 )", "( 60- 90 )", "( 130- 170 )"),
+        ("[0 -5]", "[60 -90]", "[130 -170]"),
     ]  # fmt: skip
     results = [("CRP", "45", "mg/L", "High"), ("eGFR", "50", "mL/min", "Low"), ("Hb", "128", "g/L", "Abnormal")]
     orders = [o for o in itertools.permutations(("name", "figure", *keys)) if o.index("name") < o.index("figure")]
