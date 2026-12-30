@@ -38,7 +38,7 @@ If a test looks wrong, stop and explain why. Never change a test to make code pa
 
 - Work happens in vertical slices (foundation, A–I, O). Each slice owns its screens, endpoints, tables, AI tasks and tests end to end. See `docs/architecture.md` section 8.4.
 - A slice writes only its own tables and code (`api/app/features/<feature>/`, `web/src/capabilities/<feature>/`, its migration range). It reads other slices' data through their endpoints or the shared contracts in `api/app/core/contracts/`.
-- **Foundation-owned (change only with approval):** `api/app/core/`, `web/src/foundation/ui/`, `web/src/foundation/platform-client/`, this file, area AGENTS.md files, `.claude/`, `.github/`.
+- **Foundation-owned (change only with approval):** `api/app/core/`, `web/src/foundation/ui/`, `web/src/foundation/platform-client/`, this file, area AGENTS.md files, `.claude/`, `.agents/`, `.github/`.
 - Contracts only grow. Endpoints may gain fields; never remove or rename one that another slice uses.
 
 ### Who does what
@@ -85,6 +85,13 @@ make eval           # nightly live AI evaluation (real models, synthetic bundles
 make lint           # ruff, mypy, eslint, tsc
 make check-spec     # documents agree with each other (tables, endpoints, states, behaviour)
 ```
+
+## Environment facts
+
+- Python deps via Poetry on 3.12, never uv. Apply migrations with `supabase migration up --db-url "postgresql://postgres:postgres@127.0.0.1:<port>/postgres?sslmode=disable" --include-all`, never `--local`. Tests read `TEST_DATABASE_ADMIN_URL`, `TEST_DATABASE_URL` (`app_api:app_api_local`) and `TEST_DATABASE_URL_DIRECT` (`app_worker:app_worker_local`).
+- Never commit `supabase/config.toml`; never force push; never read `.env` files or secrets.
+- On the founder's Mac, DB ports 55322 and 56322 are the app and founder databases: never run tests against them.
+- Test against recorded answers. Ask the founder before any paid live model run.
 
 ## Where things are
 

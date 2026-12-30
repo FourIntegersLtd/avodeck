@@ -1,6 +1,6 @@
 ---
 name: add-ai-task
-description: Add or change an AI task (Claude, Azure OCR or Speech) in Avodeck safely: identifier stripping, schema-constrained output, provenance check, logging, fixtures and evaluation.
+description: "Add or change an AI task (Claude, Azure OCR or Speech) in Avodeck safely: identifier stripping, schema-constrained output, provenance check, logging, fixtures and evaluation."
 ---
 
 # Add an AI task

@@ -12,7 +12,7 @@ You own one Avodeck slice for this task: the one your prompt names. If it names 
 - Your brief is the matching file in `docs/slices/`.
 
 ## Not yours
-- `api/app/core/`, `web/src/foundation/`, `packs/`, `evals/`, `scripts/`, `.claude/`, `.github/`, and `AGENTS.md`/`CLAUDE.md` files are foundation-owned, unless your slice is the foundation. Stop and ask for a change there.
+- `api/app/core/`, `web/src/foundation/`, `packs/`, `evals/`, `scripts/`, `.claude/`, `.agents/`, `.github/`, and `AGENTS.md`/`CLAUDE.md` files are foundation-owned, unless your slice is the foundation. Stop and ask for a change there.
 - Other slices' folders, tables and migration ranges. Read their data through their endpoints or `api/app/core/contracts/`; never write their tables.
 - Never weaken the rule tests in `api/tests/guards/` or `web/src/foundation/guards/`.
 
