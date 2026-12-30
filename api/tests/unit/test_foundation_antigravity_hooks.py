@@ -185,7 +185,8 @@ def test_a_missing_check_does_not_keep_the_agent_going_for_ever(checkout: Checko
 def test_the_configured_commands_answer_from_the_agents_folder(checkout: Checkout) -> None:
     (group,) = json.loads((REPO / ".agents" / "hooks.json").read_text()).values()
     pre, post = group["PreToolUse"][0], group["PostToolUse"][0]
-    assert pre["matcher"] == post["matcher"] == "write_file|edit_file|run_command"
+    assert pre["matcher"] == "write_file|edit_file"  # an answer here approves the tool, so never for commands
+    assert post["matcher"] == "write_file|edit_file|run_command"
     assert group["Stop"][0]["timeout"] == 600
 
     for handler in (*pre["hooks"], *post["hooks"], *group["Stop"]):
@@ -195,3 +196,27 @@ def test_the_configured_commands_answer_from_the_agents_folder(checkout: Checkou
         )
         assert proc.returncode == 0, proc.stderr
         json.loads(proc.stdout)
+
+
+@pytest.mark.parametrize(
+    "ending", [{"terminationReason": "USER_CANCELED"}, {"terminationReason": "ERROR"}, {"fullyIdle": False}]
+)
+def test_an_agent_that_was_stopped_or_is_still_busy_is_left_alone(checkout: Checkout, ending: dict) -> None:
+    phase(checkout, "implement")
+    checkout.write(WEB_FILE, "two\n")
+    checkout.fail.touch()
+
+    assert hook(checkout, "stop", continuationActive=False, **ending) == {}
+    assert checkout.ran() == []
+    assert hook(checkout, "stop", terminationReason="NO_TOOL_CALL", fullyIdle=True)["decision"] == "continue"
+
+
+def test_an_edit_outside_the_workspace_is_left_to_the_user(checkout: Checkout) -> None:
+    outside = checkout.root.parent / "elsewhere.txt"
+    call = {"name": "write_file", "args": {"Path": str(outside)}}
+
+    assert hook(checkout, "pre", toolCall=call, workspacePaths=[str(checkout.root)]) == {"decision": "ask"}
+
+
+def test_an_unreadable_tool_call_is_still_answered(checkout: Checkout) -> None:
+    assert hook(checkout, "pre", '{"toolCall": "x"}')["decision"] == "deny"
