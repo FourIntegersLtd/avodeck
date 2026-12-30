@@ -11,7 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-from checkout import is_rule_test, checkout_of, is_frozen, worked_in
+from checkout import checkout_of, is_frozen, is_rule_test, worked_in
 
 
 def why(rel: str, phase: str) -> str:

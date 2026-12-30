@@ -202,12 +202,13 @@ def run_tests(sha: str, files: list[str]) -> bool:
             if py:
                 env = test_env(root, dict(os.environ))
                 ok &= subprocess.run(pytest_argv(root, [f.removeprefix("api/") for f in py]),
-                                     cwd=f"{tmp}/api", env=env).returncode == 0
+                                     cwd=f"{tmp}/api", env=env, check=False).returncode == 0
             if ts:
                 unit = [f.removeprefix("web/") for f in ts if not f.startswith("web/e2e/")]
                 if unit:
                     subprocess.run(["pnpm", "install", "--frozen-lockfile"], cwd=f"{tmp}/web", check=True)
-                    ok &= subprocess.run(["pnpm", "vitest", "run", *unit], cwd=f"{tmp}/web").returncode == 0
+                    ok &= subprocess.run(["pnpm", "vitest", "run", *unit], cwd=f"{tmp}/web",
+                                         check=False).returncode == 0
             return ok
         finally:
             git("worktree", "remove", "--force", tmp)
