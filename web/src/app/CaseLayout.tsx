@@ -10,7 +10,7 @@ import { useTimeHeartbeat } from "../foundation/lib/timeHeartbeat";
 import { useResource } from "../foundation/lib/useResource";
 import { useFocusOn } from "../foundation/lib/focus";
 import { api, ApiError, unwrap } from "../foundation/platform-client";
-import { CaseHeader, LinkButton, LoadError, Loading, Notice } from "../foundation/ui";
+import { CaseHeader, LinkButton, LoadError, Loading, Notice, usePlainShell } from "../foundation/ui";
 import { WhereYouAre } from "./WhereYouAre";
 
 /** A case's frame: its name and the pack's steps. Slices' case routes render inside it (the outlet),
@@ -27,6 +27,7 @@ export function caseHome(frame: Pick<CaseFrame, "item" | "pack">): string | null
 const noSuchCase = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 422);
 
 function NoSuchCase() {
+  usePlainShell();
   return (
     <Notice tone="error">
       <p>{t("app.case.not_found")}</p>
@@ -75,7 +76,7 @@ export function CaseLayout() {
   if (found.error || !found.data) {
     return (
       <>
-        <CaseHeader bar steps={[]} person={person} />
+        {!noSuchCase(found.error) && <CaseHeader bar steps={[]} person={person} />}
         <div className="av-page">{!found.error ? <Loading /> : noSuchCase(found.error) ? <NoSuchCase /> : <LoadError onRetry={found.reload} />}</div>
       </>
     );

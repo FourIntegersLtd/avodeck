@@ -54,7 +54,8 @@ function RadioGroup({ label, hideLabel, labelledBy, name, value, onChange, optio
                 aria-describedby={option.hint ? `${about}-hint` : undefined}
                 onChange={() => onChange(option.value)}
               />
-              {selected && TICK}
+              {/* The tick's room is always there, so picking a pill does not push the others along. */}
+              {optionClass === "av-pill" ? <span className="av-pill__tick">{selected && TICK}</span> : selected && TICK}
               <span>
                 <span id={`${about}-label`}>{option.label}</span>
                 {option.hint && (

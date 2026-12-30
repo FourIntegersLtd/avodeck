@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useMatch } from "react-router-dom";
 import { prefetchRoute } from "../lib/routePrefetch";
 import { t } from "../i18n";
@@ -93,6 +93,17 @@ function ShellNavLinks({
   );
 }
 
+const PlainShell = createContext<(plain: boolean) => void>(() => undefined);
+
+/** A case address that leads to no case has no case bar of its own: show the normal menu there. */
+export function usePlainShell(): void {
+  const set = useContext(PlainShell);
+  useEffect(() => {
+    set(true);
+    return () => set(false);
+  }, [set]);
+}
+
 /** The signed-in frame (S03 header): skip link, logo, main places, the bell, the person, and the
  * page. The main places show as the header's own nav on a wide screen; below the breakpoint they
  * hide and a hamburger opens the same places in a drawer instead (U2: no cramped wrapping nav). */
@@ -114,7 +125,8 @@ export function AppShell({ children, name, support }: AppShellProps) {
   const { pathname } = location;
   const current = currentPlace(nav, location);
   // A case screen has its own single bar (logo, case, steps, avatar) from the case frame.
-  const inCase = useMatch("/cases/:caseId/*") !== null;
+  const [plain, setPlain] = useState(false);
+  const inCase = useMatch("/cases/:caseId/*") !== null && !plain;
   // Always on for support staff, case screens too, so nobody mistakes this for an expert's account.
   const band = support ? (
     <div className="av-shell__support-band" role="note">
@@ -242,7 +254,7 @@ export function AppShell({ children, name, support }: AppShellProps) {
             </Notice>
           </div>
         )}
-        {children}
+        <PlainShell.Provider value={setPlain}>{children}</PlainShell.Provider>
       </main>
     </>
   );

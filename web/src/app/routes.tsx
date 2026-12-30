@@ -37,7 +37,8 @@ export const routes: RouteObject[] = [
           },
         ],
       },
-      { path: "*", element: <NotFound /> },
+      // Its own signed-in frame, so a made-up address keeps the menu and Help.
+      { element: <RequireSession />, children: [{ path: "*", element: <NotFound /> }] },
     ],
   },
 ];

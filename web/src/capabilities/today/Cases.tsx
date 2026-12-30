@@ -162,7 +162,10 @@ function Row({ card, pack, locale, started }: { card: CaseCard; pack: CasePack |
         {index >= 0 && card.stage && (
           <>
             <StepRing step={stepLabel(card.stage)} number={index + 1} total={steps.length} />
-            <span className="av-muted">{t("cases.step_of", { number: index + 1, total: steps.length })}</span>
+            <span>
+              <span className="av-cases-row__word">{stepLabel(card.stage)}</span>
+              <span className="av-muted">{t("cases.step_of", { number: index + 1, total: steps.length })}</span>
+            </span>
           </>
         )}
       </span>

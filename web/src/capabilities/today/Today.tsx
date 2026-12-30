@@ -49,7 +49,7 @@ function intro() {
   return (
     <>
       {before}
-      {to ? <Link to={to}>{t("today.calm.cases_link")}</Link> : t("today.calm.cases_link")}
+      {to ? <Link to={to} className="av-text-link">{t("today.calm.cases_link")}</Link> : t("today.calm.cases_link")}
       {after}
     </>
   );
@@ -98,7 +98,7 @@ function Calm({ data, timezone, locale }: { data: Schemas["Today"]; timezone: st
             <span>{t("today.glance.due_month")}</span>
             <strong>{data.due_this_month}</strong>
           </p>
-          <Link to={cases}>{t("today.glance.all")}</Link>
+          <Link to={cases} className="av-text-link">{t("today.glance.all")}</Link>
         </section>
         {hasScreen("new_case") && (
           <LinkButton to={screenPath("new_case")!} variant={hasNeeds ? "secondary" : "primary"} className="av-today__new">

@@ -54,12 +54,11 @@ export function BalanceFooter({ packs }: { packs: Map<string, CasePack> | undefi
   );
 }
 
-/** How far along a case is: the design system's ring filled to the pack step, with the step's name inside. */
+/** How far along a case is: the design system's ring filled to the pack step. The step's name goes beside it,
+ * not inside, where a longer word spills over the ring. */
 export function StepRing({ step, number, total }: { step: string; number: number; total: number }) {
   return (
-    <ProgressRing value={number} max={total} label={t("case.step_ring", { step, number, total })}>
-      {step}
-    </ProgressRing>
+    <ProgressRing value={number} max={total} label={t("case.step_ring", { step, number, total })} />
   );
 }
 
