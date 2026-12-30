@@ -23,6 +23,7 @@ Open a Claude Code session in each worktree and give it its brief from `docs/sli
 | `.claude/skills/` | `tdd-feature`, `add-endpoint`, `add-ai-task`, `add-screen`, `add-migration`, `slice-brief`, `verify-slice` |
 | `.claude/agents/`, `.claude/OWNERS.md` | One owner agent per slice, and the paths each may change |
 | `.claude/settings.json`, `.claude/hooks/` | Freeze tests during implementation; run the changed slices' tests once when Claude finishes |
+| `.agents/` | The same rules, skills, agents and hooks for Google Antigravity. A thin layer: change `.claude/`, not a copy here |
 | `.github/workflows/` | CI (tests, red-then-green check, Schemathesis, host check, Playwright + axe) and nightly AI evaluation |
 | `scripts/` | Red-then-green checker, frontend host check, `check_spec.py` (documents agree with each other) |
 | `docs/decisions/` | Decision records 0001–0013 and `deferred.md` |

@@ -38,7 +38,7 @@ If a test looks wrong, stop and explain why. Never change a test to make code pa
 
 - Work happens in vertical slices (foundation, A–I, O). Each slice owns its screens, endpoints, tables, AI tasks and tests end to end. See `docs/architecture.md` section 8.4.
 - A slice writes only its own tables and code (`api/app/features/<feature>/`, `web/src/capabilities/<feature>/`, its migration range). It reads other slices' data through their endpoints or the shared contracts in `api/app/core/contracts/`.
-- **Foundation-owned (change only with approval):** `api/app/core/`, `web/src/foundation/ui/`, `web/src/foundation/platform-client/`, this file, area AGENTS.md files, `.claude/`, `.github/`.
+- **Foundation-owned (change only with approval):** `api/app/core/`, `web/src/foundation/ui/`, `web/src/foundation/platform-client/`, this file, area AGENTS.md files, `.claude/`, `.agents/`, `.github/`.
 - Contracts only grow. Endpoints may gain fields; never remove or rename one that another slice uses.
 
 ### Who does what
