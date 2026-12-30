@@ -86,6 +86,13 @@ make lint           # ruff, mypy, eslint, tsc
 make check-spec     # documents agree with each other (tables, endpoints, states, behaviour)
 ```
 
+## Environment facts
+
+- Python deps via Poetry on 3.12, never uv. Apply migrations with `supabase migration up --db-url "postgresql://postgres:postgres@127.0.0.1:<port>/postgres?sslmode=disable" --include-all`, never `--local`. Tests read `TEST_DATABASE_ADMIN_URL`, `TEST_DATABASE_URL` (`app_api:app_api_local`) and `TEST_DATABASE_URL_DIRECT` (`app_worker:app_worker_local`).
+- Never commit `supabase/config.toml`; never force push; never read `.env` files or secrets.
+- On the founder's Mac, DB ports 55322 and 56322 are the app and founder databases: never run tests against them.
+- Test against recorded answers. Ask the founder before any paid live model run.
+
 ## Where things are
 
 - `docs/architecture.md`: the build specification. Rules (1), system shape (2), packs (3), data model (4), API (5), AI (6), pipeline (7), build plan (8), security (9), **behaviour rules (10)**
