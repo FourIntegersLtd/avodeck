@@ -4,6 +4,8 @@
 What Antigravity sends is rewritten for the Claude scripts, and what they say becomes the JSON answer Antigravity
 reads. Antigravity ignores a hook that fails, so this one always answers, and an edit it cannot check is refused.
 It can only be told something when it stops, so anything seen earlier is kept until then.
+
+An empty PreToolUse answer APPROVES the tool without asking the user, so that event is never used for commands.
 """
 from __future__ import annotations
 
@@ -33,12 +35,17 @@ def run(script: str, event: dict, limit: int) -> tuple[str, str]:
     return "", json.loads(proc.stdout).get("systemMessage", "") if proc.stdout.strip() else ""
 
 
+def git_folder(folder: Path) -> Path | None:
+    """The git folder that a folder and all of its worktrees share."""
+    proc = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-common-dir"], capture_output=True,
+                          text=True, check=False)
+    return (folder / proc.stdout.strip()).resolve() if proc.returncode == 0 else None
+
+
 def kept(data: dict) -> tuple[Path, dict]:
     """What this conversation has still to be told, and what it has been told, in the repository's git folder."""
-    common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True,
-                            text=True, check=True).stdout.strip()
     name = re.sub(r"[^A-Za-z0-9-]", "", str(data.get("conversationId") or "none"))
-    path = ROOT / common / "antigravity-hooks" / name
+    path = git_folder(ROOT) / "antigravity-hooks" / name
     try:
         return path, json.loads(path.read_text())
     except (OSError, ValueError):
@@ -69,7 +76,17 @@ def event_for_claude(data: dict) -> dict:
 
 
 def is_command(data: dict) -> bool:
-    return (data.get("toolCall") or {}).get("name") == "run_command"
+    call = data.get("toolCall")
+    return isinstance(call, dict) and call.get("name") == "run_command"
+
+
+def outside(data: dict, path: str) -> bool:
+    folder = Path(data.get("cwd") or ROOT)
+    target = (folder / path).resolve()
+    if any(target.is_relative_to(Path(w).resolve()) for w in data.get("workspacePaths") or [ROOT, folder]):
+        return False
+    nearest = next(p for p in target.parents if p.is_dir())
+    return git_folder(nearest) != git_folder(ROOT)  # a worktree of this repository is still the project
 
 
 def pre(data: dict) -> dict:
@@ -82,6 +99,8 @@ def pre(data: dict) -> dict:
         if reason:
             return {"decision": "deny", "reason": reason}
     look(data)
+    if not is_command(data) and outside(data, event["tool_input"]["file_path"]):
+        return {"decision": "ask"}
     return {}
 
 
@@ -91,12 +110,15 @@ def post(data: dict) -> dict:
 
 
 def stop(data: dict) -> dict:
+    if data.get("terminationReason", "NO_TOOL_CALL") != "NO_TOOL_CALL" or data.get("fullyIdle") is False:
+        return {}  # the user stopped it, it failed, or work is still running
     again = bool(data.get("continuationActive"))
     reason, note = run("finish_check.py", {**event_for_claude(data), "hook_event_name": "Stop",
                                            "stop_hook_active": again}, 580)
     path, value = kept(data)
     say = [*value["waiting"], reason]
-    if note and note not in value["said"] and not note.startswith("Tests were still failing"):  # it was told why
+    note = re.sub(r"Tests were still failing in .*? when Claude stopped\.\s*", "", note)  # it was told why
+    if note and note not in value["said"]:
         value["said"].append(note)
         say.append(f"Tell the user: {note}")
     value["waiting"] = []
