@@ -135,3 +135,86 @@ def test_a_commit_s_tests_cannot_import_the_invoking_checkouts_files(tmp_path: P
         [*argv, "-p", "no:cacheprovider"], cwd=commit / "api", env=env, capture_output=True, check=False
     )
     assert done.returncode != 0
+
+
+# --- Which test commit a feat answers
+
+
+def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    monkeypatch.chdir(repo)
+    return repo, _commit(repo, "chore: start", 1)
+
+
+def test_a_feat_right_after_a_test_answers_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load()
+    repo, base = _repo(tmp_path, monkeypatch)
+    _commit(repo, "test(a): earlier", 2)
+    other = _commit(repo, "test(b): just before", 3)
+    feat = _commit(repo, "feat(a): x", 4)
+    assert mod.test_commit_for(feat, base) == other
+
+
+def test_a_feat_may_follow_its_test_at_a_distance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Slices worked side by side: the nearest earlier test commit of the same scope is the one it answers."""
+    mod = _load()
+    repo, base = _repo(tmp_path, monkeypatch)
+    _commit(repo, "test(a): old", 2)
+    own = _commit(repo, "test(a): x", 3)
+    _commit(repo, "test(b): y", 4)
+    _commit(repo, "docs(a): words", 5)
+    feat = _commit(repo, "feat(a): x", 6)
+    assert mod.test_commit_for(feat, base) == own
+
+
+def test_a_feat_can_name_its_test_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load()
+    repo, base = _repo(tmp_path, monkeypatch)
+    own = _commit(repo, "test(core): x", 2)
+    _commit(repo, "test(a): y", 3)
+    feat = _commit(repo, f"feat(a): x\n\nTests: {own[:10]}", 4)
+    assert mod.test_commit_for(feat, base) == own
+
+
+def test_a_feat_without_a_test_commit_on_the_branch_has_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load()
+    repo, start = _repo(tmp_path, monkeypatch)
+    before = _commit(repo, "test(a): already on main", 2)
+    _commit(repo, "test(b): another slice", 3)
+    _commit(repo, "docs: words", 4)
+    feat = _commit(repo, "feat(a): x", 5)
+    assert mod.test_commit_for(feat, before) is None
+    named = _commit(repo, f"feat(a): y\n\nTests: {start}", 6)
+    assert mod.test_commit_for(named, before) is None
+
+
+def test_the_tests_must_fail_just_before_the_feat_and_pass_at_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """At a distance the proof is the same: red at the feat's own parent, not only at the test commit."""
+    mod = _load()
+    repo, base = _repo(tmp_path, monkeypatch)
+    (repo / "api" / "tests").mkdir(parents=True)
+    (repo / "api" / "tests" / "test_a.py").write_text("x")
+    _commit(repo, "test(a): x", 2)
+    parent = _commit(repo, "docs(a): words", 3)
+    feat = _commit(repo, "feat(a): x", 4)
+    again = _commit(repo, "feat(a): no test of its own", 5)
+    asked: list[str] = []
+
+    def run_tests(sha: str, files: list[str]) -> bool:
+        assert files == ["api/tests/test_a.py"]
+        asked.append(sha)
+        return sha in (feat, again)
+
+    monkeypatch.setattr(mod, "run_tests", run_tests)
+    monkeypatch.setattr(mod.sys, "argv", ["check", base])
+    assert mod.main() == 1
+    assert asked == [parent, feat, feat, again]
+    out = capsys.readouterr().out
+    assert again[:8] in out and "already passed" in out
+    assert feat[:8] + " " not in out

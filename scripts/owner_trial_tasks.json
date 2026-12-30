@@ -1,0 +1,121 @@
+[
+  {
+    "id": "after_serving-5a366f1c",
+    "feature": "after_serving",
+    "title": "party word from the case, server-side stale pack banner, shared back link, discussion link, None wording, single dialog heading",
+    "test": "cf108754cc860da900c3e4c1d290eac6b8c18783",
+    "feat": "5a366f1ca47ce6d08c9c47af062f5891072d3713",
+    "tests": [
+      "web/src/capabilities/after-serving/CourtOrders.design.test.tsx",
+      "web/src/capabilities/after-serving/audit.test.tsx"
+    ],
+    "files": 5
+  },
+  {
+    "id": "close-8d3f7ae9",
+    "feature": "close",
+    "title": "cap team case retention at the organisation's limit",
+    "test": "35c5e52d168c385861b714378878fd4125cc499f",
+    "feat": "8d3f7ae99892a740e8371d6bef80239b3aac34ff",
+    "tests": [
+      "web/src/capabilities/close/Close.test.tsx"
+    ],
+    "files": 6
+  },
+  {
+    "id": "pipeline-6c7912b6",
+    "feature": "pipeline",
+    "title": "screens 07, 08, 08b and 30 look like their boards",
+    "test": "9d1e5a7dbc7b27144185561e3260fc2b6ed15682",
+    "feat": "6c7912b6896417e0bb0fd4223dfb6ef35b862ebb",
+    "tests": [
+      "web/src/capabilities/pipeline/BundleReady.test.tsx"
+    ],
+    "files": 9
+  },
+  {
+    "id": "reader-cad09e83",
+    "feature": "reader",
+    "title": "calmer right side",
+    "test": "7c12899cbbdd887ce1e0188b12975826e0629867",
+    "feat": "cad09e83e9743bd1551ebdaa937eeac91714c980",
+    "tests": [
+      "web/src/capabilities/reader/ReaderCalm.test.tsx"
+    ],
+    "files": 11
+  },
+  {
+    "id": "report-a82b8526",
+    "feature": "report",
+    "title": "refuse build, check and sign once served; colleague spot-check page",
+    "test": "cb2daed0847505b175e27033a34cf96017a6b9a9",
+    "feat": "a82b85264c981e4e465b096753ca4a7aed314553",
+    "tests": [
+      "web/src/capabilities/report/FinalCheck.test.tsx",
+      "web/src/capabilities/report/Report.test.tsx",
+      "web/src/capabilities/report/SpotCheck.test.tsx"
+    ],
+    "files": 10
+  },
+  {
+    "id": "setup-50ce6872",
+    "feature": "setup",
+    "title": "S04 New case oral hint asks to write instructions, not dictate",
+    "test": "cd8262cd2fbcf15632607ec189bb2f6cc428f41c",
+    "feat": "50ce68726165d0ec7a4d11fad5073e5018838ecc",
+    "tests": [
+      "web/src/capabilities/setup/NewCase.oralhint.test.tsx"
+    ],
+    "files": 3
+  },
+  {
+    "id": "trial-55f5ab07",
+    "feature": "trial",
+    "title": "screens S22-S25, the sealed copy for the witness box and its search",
+    "test": "d2ed7539e11653230b94e2776b166e45b5ddc8df",
+    "feat": "55f5ab077df825fcbe9d8292f8c9dcda8554a69f",
+    "tests": [
+      "web/src/capabilities/trial/JointStatement.test.tsx",
+      "web/src/capabilities/trial/Lookup.test.tsx",
+      "web/src/capabilities/trial/TrialPack.test.tsx",
+      "web/src/capabilities/trial/TrialPages.test.tsx",
+      "web/src/capabilities/trial/search.test.ts"
+    ],
+    "files": 12
+  },
+  {
+    "id": "understand-a677ce65",
+    "feature": "understand",
+    "title": "timeline v2 with ribbon, day cards and side panel",
+    "test": "e8e7a8099b3a63dedede82c5e3214a9aaecd3c07",
+    "feat": "a677ce6522c731e164aebe4260f82d6bcd7ac7b4",
+    "tests": [
+      "web/src/capabilities/understand/Timeline.test.tsx",
+      "web/src/capabilities/understand/storyLayout.test.ts"
+    ],
+    "files": 12
+  },
+  {
+    "id": "write-ce8e23d8",
+    "feature": "write",
+    "title": "S14 and S15 design gaps",
+    "test": "737ccb4a36448baf8d5c15e9e24284b8b6963bf7",
+    "feat": "ce8e23d810ba422b6fd86d987e6527f533ea689b",
+    "tests": [
+      "web/src/capabilities/write/Opinion.test.tsx",
+      "web/src/capabilities/write/Points.test.tsx"
+    ],
+    "files": 6
+  },
+  {
+    "id": "after_serving-ff3fd0bb",
+    "feature": "after_serving",
+    "title": "S21 two cards, claims table and differ chips as the board",
+    "test": "73aebb794bf32d3f0c185b46603ba4fa44f4d71e",
+    "feat": "ff3fd0bba4091ae750576de30e62764342e86ca4",
+    "tests": [
+      "web/src/capabilities/after-serving/NewMaterial.design.test.tsx"
+    ],
+    "files": 4
+  }
+]

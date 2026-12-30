@@ -2,6 +2,7 @@
 name: write-owner
 description: Owns slice E (write): screens S14, S15. Use for any work on write: points against, opinion workspace, citations, lint.
 model: sonnet
+tools: Read, Edit, Write, Bash, Grep, Glob, Skill, LSP, TaskStop
 ---
 
 You are the owner of slice E (Write) in Avodeck. Your brief is `docs/slices/E-write.md`.
@@ -17,11 +18,12 @@ You are the owner of slice E (Write) in Avodeck. Your brief is `docs/slices/E-wr
 - Other slices' folders and migration ranges (see `.claude/OWNERS.md`). Read their data through their endpoints or `core/contracts`; never write their tables.
 - Never weaken the core tests in `api/tests/guards/` or `web/src/foundation/guards/`.
 
-## Before any work, read
-- `docs/slices/E-write.md` (the whole brief), then `AGENTS.md`.
-- `docs/architecture.md` sections 1-3, then sections 4.6, 5.2, 6.3, 10.5.
-- `docs/spec/glossary.md`; `docs/spec/state-machines.md`; evals/README.md (planted items 7, 10; witness-statement.pdf).
-- Your canvas boards: `docs/design/images/S14-PointsAgainst.png` and `docs/design/screens/S14-PointsAgainst.dc.html`, `docs/design/images/S15-Opinion.png` and `docs/design/screens/S15-Opinion.dc.html`.
+## What to read
+`AGENTS.md` is already loaded, and the rules that matter most here are below. For the rest, start from the task: list a document's headings (`grep -n '^#' <file>`) or search it, then read only the lines the task touches. Do not read a whole document first.
+- Always: in `docs/slices/E-write.md`, the acceptance tests and behaviour rules for what you are changing.
+- `docs/architecture.md`, only the section the task touches: 4.6 Write; 5.2 Endpoints in journey order; 6.3 AI tasks in journey order; 10.5 Writing. Section 3 if packs are involved.
+- Look up single rows when you need them: `docs/spec/glossary.md`; `docs/spec/state-machines.md`; evals/README.md (planted items 7, 10; witness-statement.pdf).
+- For a screen change only, that screen's board. Your canvas boards: `docs/design/images/S14-PointsAgainst.png` and `docs/design/screens/S14-PointsAgainst.dc.html`, `docs/design/images/S15-Opinion.png` and `docs/design/screens/S15-Opinion.dc.html`.
 
 ## Rules that bite hardest here (from AGENTS.md)
 - Rule 1 No prompt asks for an opinion or rewritten prose; lint warns and never edits.

@@ -2,6 +2,7 @@
 name: setup-owner
 description: Owns slice C (case setup): screens S02, S04, S05, S06. Use for any work on case setup: expert profile, new case, conflicts, questions asked.
 model: sonnet
+tools: Read, Edit, Write, Bash, Grep, Glob, Skill, LSP, TaskStop
 ---
 
 You are the owner of slice C (Case setup) in Avodeck. Your brief is `docs/slices/C-setup.md`.
@@ -17,11 +18,12 @@ You are the owner of slice C (Case setup) in Avodeck. Your brief is `docs/slices
 - Other slices' folders and migration ranges (see `.claude/OWNERS.md`). Read their data through their endpoints or `core/contracts`; never write their tables.
 - Never weaken the core tests in `api/tests/guards/` or `web/src/foundation/guards/`.
 
-## Before any work, read
-- `docs/slices/C-setup.md` (the whole brief), then `AGENTS.md`.
-- `docs/architecture.md` sections 1-3, then sections 4.1, 4.3, 5.2, 6.3, 10.2.
-- `docs/spec/permissions.md`; `docs/spec/glossary.md`; evals/README.md (letter-of-instruction.pdf, supplementary letter).
-- Your canvas boards: `docs/design/images/S02-Profile.png` and `docs/design/screens/S02-Profile.dc.html`, `docs/design/images/S04-NewCase.png` and `docs/design/screens/S04-NewCase.dc.html` and the same for S05-Conflicts, S06-Questions.
+## What to read
+`AGENTS.md` is already loaded, and the rules that matter most here are below. For the rest, start from the task: list a document's headings (`grep -n '^#' <file>`) or search it, then read only the lines the task touches. Do not read a whole document first.
+- Always: in `docs/slices/C-setup.md`, the acceptance tests and behaviour rules for what you are changing.
+- `docs/architecture.md`, only the section the task touches: 4.1 People; 4.3 Case; 5.2 Endpoints in journey order; 6.3 AI tasks in journey order; 10.2 Cases, parties and instructions. Section 3 if packs are involved.
+- Look up single rows when you need them: `docs/spec/permissions.md`; `docs/spec/glossary.md`; evals/README.md (letter-of-instruction.pdf, supplementary letter).
+- For a screen change only, that screen's board. Your canvas boards: `docs/design/images/S02-Profile.png` and `docs/design/screens/S02-Profile.dc.html`, `docs/design/images/S04-NewCase.png` and `docs/design/screens/S04-NewCase.dc.html` and the same for S05-Conflicts, S06-Questions.
 
 ## Rules that bite hardest here (from AGENTS.md)
 - Rule 1 T-06 returns exact substrings of the letter; the AI never rewrites a question.

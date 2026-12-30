@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""CI check: every feat commit must follow a test commit whose new tests failed before.
+"""CI check: every feat commit must answer a test commit whose tests failed until it.
 
-For each commit in BASE..HEAD (oldest first):
-  - a 'feat(...)' commit must be immediately preceded by a 'test(...)' commit;
-  - the test files changed in that test commit must FAIL at the test commit
+For each 'feat(...)' commit in BASE..HEAD (oldest first):
+  - it answers the test commit named in a `Tests: <sha>` line of its message; without one, its parent when that is
+    a 'test(...)' commit; else the nearest earlier 'test(...)' commit of the same scope on the branch (slices worked side by side
+    put other commits in between);
+  - the test files changed in that test commit must FAIL at the feat's own parent
     and PASS at the feat commit.
 API test files run with pytest under the interpreter running this script (CI runs it
 via `poetry -P api run`, so the api dependencies are present); web test files with vitest.
@@ -200,12 +202,13 @@ def run_tests(sha: str, files: list[str]) -> bool:
             if py:
                 env = test_env(root, dict(os.environ))
                 ok &= subprocess.run(pytest_argv(root, [f.removeprefix("api/") for f in py]),
-                                     cwd=f"{tmp}/api", env=env).returncode == 0
+                                     cwd=f"{tmp}/api", env=env, check=False).returncode == 0
             if ts:
                 unit = [f.removeprefix("web/") for f in ts if not f.startswith("web/e2e/")]
                 if unit:
                     subprocess.run(["pnpm", "install", "--frozen-lockfile"], cwd=f"{tmp}/web", check=True)
-                    ok &= subprocess.run(["pnpm", "vitest", "run", *unit], cwd=f"{tmp}/web").returncode == 0
+                    ok &= subprocess.run(["pnpm", "vitest", "run", *unit], cwd=f"{tmp}/web",
+                                         check=False).returncode == 0
             return ok
         finally:
             git("worktree", "remove", "--force", tmp)
@@ -221,6 +224,29 @@ def feat_pairs(base: str) -> list[tuple[str, str | None]]:
     return pairs
 
 
+def test_commit_for(feat: str, base: str) -> str | None:
+    """The test commit a feat answers (see the top of this file), or None."""
+    parents = git("log", "-1", "--format=%P", feat).split()
+    if len(parents) != 1:
+        return None
+    parent = parents[0]
+    earlier = [line.split(" ", 1) for line in
+               git("log", "--topo-order", "--no-merges", "--format=%H %s", f"{base}..{parent}").splitlines()]
+    tests = [(sha, subject) for sha, subject in earlier if subject.startswith("test")]
+    named = re.search(r"^Tests:\s*([0-9a-f]{7,40})\s*$", git("log", "-1", "--format=%b", feat), re.MULTILINE)
+    if named:
+        return next((sha for sha, _ in tests if sha.startswith(named.group(1))), None)
+    if git("log", "-1", "--format=%s", parent).startswith("test"):
+        return parent
+    scope = re.match(r"feat\(([^)]+)\)", git("log", "-1", "--format=%s", feat))
+    if not scope:
+        return None
+    return next((sha for sha, subject in tests if subject.startswith(f"test({scope.group(1)})")), None)
+
+
+test_commit_for.__test__ = False  # type: ignore[attr-defined]  # not a pytest test when imported
+
+
 def main() -> int:
     base = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
     pairs = feat_pairs(base)
@@ -230,17 +256,19 @@ def main() -> int:
             print(f"{sha[:8]} skipped: {EXCUSED[sha]}")
             continue
         msg = git("log", "-1", "--format=%s", sha)
-        if not prev or not git("log", "-1", "--format=%s", prev).startswith("test"):
-            failures.append(f"{sha[:8]} '{msg}' is not preceded by a test commit")
+        answered = test_commit_for(sha, base)
+        if not prev or not answered:
+            failures.append(f"{sha[:8]} '{msg}' is not preceded by a test commit of its own "
+                            "(name it with a 'Tests: <sha>' line)")
             continue
-        tests = changed_tests(prev)
+        tests = changed_tests(answered)
         if not tests:
-            failures.append(f"{prev[:8]} adds no test files")
+            failures.append(f"{answered[:8]} adds no test files")
             continue
         if run_tests(prev, tests):
-            failures.append(f"{prev[:8]} tests already passed before the feature (not red)")
+            failures.append(f"{sha[:8]}: the tests from {answered[:8]} already passed before it (not red)")
         if not run_tests(sha, tests):
-            failures.append(f"{sha[:8]} tests from {prev[:8]} do not pass (not green)")
+            failures.append(f"{sha[:8]}: the tests from {answered[:8]} do not pass at it (not green)")
     if _loaded_db:
         root = git("rev-parse", "--show-toplevel")
         if _loaded_db[-1] != git("rev-parse", "HEAD:supabase"):

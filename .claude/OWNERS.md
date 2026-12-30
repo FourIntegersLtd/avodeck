@@ -1,6 +1,6 @@
 # Owners
 
-Each slice has one owner agent in `.claude/agents/`. An owner changes only the paths listed for it here. Paths owned by `foundation-owner` change only with approval: other owners ask foundation-owner (or the founder) rather than editing them. Contracts only grow. Where a slice is granted a path inside a foundation-owned folder (for example its own recordings in `api/tests/fixtures/`), the more specific grant wins for that path. Keywords that route prompts to an owner are in `.claude/routes.json`.
+Each slice has one owner agent in `.claude/agents/`. An owner changes only the paths listed for it here. Paths owned by `foundation-owner` change only with approval: other owners ask foundation-owner (or the founder) rather than editing them. Contracts only grow. Where a slice is granted a path inside a foundation-owned folder (for example its own recordings in `api/tests/fixtures/`), the more specific grant wins for that path. `slice-owner` (on trial) may change the paths of the one slice it is given.
 
 | Paths | Owner |
 |---|---|

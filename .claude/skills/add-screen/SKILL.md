@@ -9,7 +9,7 @@ description: Build an Avodeck screen from its design canvas board using the desi
 2. **Acceptance test first:** a Playwright test in `web/e2e/<feature>/<screen>.spec.ts` describing what the expert can see and do, plus an axe check. Mock the API with MSW fixtures from OpenAPI.
 3. **Build** in `web/src/capabilities/<feature>/`:
    - Use design-system components only (`Button`, `CaseHeader`, `Card`, `Paper`, `PageRef`, `StatusBadge`, `DictationBox`, …). Need a new shared component? Request it from the foundation owner.
-   - Data only via the generated client in `src/api/`.
+   - Data only via the generated client in `web/src/foundation/platform-client/`.
    - One primary action, bottom right. Body text 17px. Buttons at least 52px.
    - Copy from `docs/spec/glossary.md`, always through i18n keys. Pack words (party roles, instructing party, clinician title, court bundle name) come from the merged pack vocabulary. Check the screen under the fixture packs too. Plain words; no jargon.
    - Page references in IBM Plex Mono via `PageRef`.
