@@ -160,6 +160,7 @@ def test_a_worktree_is_checked_at_the_end_even_if_nothing_is_heard_after_the_edi
     other = checkout.root.parent / "other"
     checkout.git("worktree", "add", "-q", str(other), "-b", "side")
     (other / ".claude" / "phase").write_text("implement\n")
+    (other / "web" / "node_modules").mkdir()  # not in git, so a new worktree has none
     assert hook(checkout, "pre", toolCall={"name": "edit_file", "args": {"Path": str(other / WEB_FILE)}}) == {}
     (other / WEB_FILE).write_text("two\n")
 
