@@ -128,14 +128,69 @@ def test_a_broken_check_at_the_end_is_said_once(checkout: Checkout, again: bool,
     assert stop(checkout, again).get("decision") == expected
 
 
-def test_the_config_runs_the_adapter_on_edits_commands_and_the_end() -> None:
-    config = json.loads((REPO / ".agents" / "hooks.json").read_text())
-    (group,) = config.values()
+@pytest.mark.parametrize(("name", "rel", "later"), [("idle", GUARD_FILE, "idle"), ("implement", TEST_FILE, "idle")])
+def test_a_change_seen_after_a_command_is_said_at_the_end_whatever_the_phase(
+    checkout: Checkout, name: str, rel: str, later: str
+) -> None:
+    phase(checkout, name)
+    checkout.write(rel, "two\n")
+    shell(checkout)
+    phase(checkout, later)
 
+    answer = stop(checkout)
+
+    assert answer["decision"] == "continue"
+    assert rel in answer["reason"]
+    assert stop(checkout, again=True) == {}
+
+
+def test_tests_that_were_not_run_are_said_once(checkout: Checkout) -> None:
+    shutil.rmtree(checkout.root / "web" / "node_modules")
+    phase(checkout, "implement")
+    checkout.write(WEB_FILE, "two\n")
+
+    answer = stop(checkout)
+
+    assert answer["decision"] == "continue"
+    assert "not run" in answer["reason"]
+    assert stop(checkout, again=True) == {}
+
+
+def test_a_worktree_is_checked_at_the_end_even_if_nothing_is_heard_after_the_edit(checkout: Checkout) -> None:
+    other = checkout.root.parent / "other"
+    checkout.git("worktree", "add", "-q", str(other), "-b", "side")
+    (other / ".claude" / "phase").write_text("implement\n")
+    assert hook(checkout, "pre", toolCall={"name": "edit_file", "args": {"Path": str(other / WEB_FILE)}}) == {}
+    (other / WEB_FILE).write_text("two\n")
+
+    stop(checkout)
+
+    assert checkout.ran() == ["pnpm vitest run src/capabilities/reader --passWithNoTests"]
+
+
+def test_a_command_is_never_refused(checkout: Checkout) -> None:
+    (checkout.root / ".claude" / "hooks" / "guard_tests.py").write_text("raise SystemExit(1)\n")
+
+    assert hook(checkout, "pre", toolCall={"name": "run_command", "args": {"CommandLine": "ls"}}) == {}
+
+
+def test_a_missing_check_does_not_keep_the_agent_going_for_ever(checkout: Checkout) -> None:
+    (checkout.root / ".claude" / "hooks" / "finish_check.py").unlink()
+
+    assert stop(checkout)["decision"] == "continue"
+    assert stop(checkout, again=True) == {}
+
+
+def test_the_configured_commands_answer_from_the_agents_folder(checkout: Checkout) -> None:
+    (group,) = json.loads((REPO / ".agents" / "hooks.json").read_text()).values()
     pre, post = group["PreToolUse"][0], group["PostToolUse"][0]
-    assert pre["matcher"] == "write_file|edit_file"
-    assert post["matcher"] == "write_file|edit_file|run_command"
-    assert [h["command"] for h in pre["hooks"] + post["hooks"] + group["Stop"]] == [
-        f"python3 hooks/antigravity.py {event}" for event in ("pre", "post", "stop")
-    ]
+    assert pre["matcher"] == post["matcher"] == "write_file|edit_file|run_command"
     assert group["Stop"][0]["timeout"] == 600
+
+    for handler in (*pre["hooks"], *post["hooks"], *group["Stop"]):
+        proc = subprocess.run(
+            handler["command"], shell=True, cwd=checkout.root / ".agents", input="{}",
+            capture_output=True, text=True, check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        json.loads(proc.stdout)
