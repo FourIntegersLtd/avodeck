@@ -1,5 +1,5 @@
 # Avodeck developer commands. The API and worker live in api/ (Poetry, Python 3.12); the web app in web/.
-# make test-slice S=pipeline  (SLICE=pipeline also works; names are in .claude/routes.json)
+# make test-slice S=pipeline  (SLICE=pipeline also works; names are the folders in api/app/features)
 SLICE ?=
 S ?= $(SLICE)
 

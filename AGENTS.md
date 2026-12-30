@@ -2,7 +2,7 @@
 
 Avodeck is a records-review engine for expert witnesses. Its launch configuration (packs) is England and Wales, clinical negligence breach of duty, general practice. An expert uploads an unsorted bundle of medical records (1,000–4,000 pages). Avodeck numbers every page, reads it, finds dates, results, consultations and prescriptions, and links every fact back to the exact words on the page. The expert reads the records that matter to the issues in the case (they are sorted into piles; nothing is hidden), checks each fact when they cite it, and writes a court-compliant report in their own words; the report states what was and was not reviewed (decision 0039, behind flags until switched on). Avodeck then supports the court stage: written questions, expert meetings, re-paginated court bundles, and the witness box. Everything specific to a country, case type or specialty comes from packs.
 
-Read `docs/architecture.md` sections 1–3 before starting any work, then the sections your slice brief points to. Your slice brief is in `docs/slices/`.
+Before starting, read the parts of your slice brief (`docs/slices/`) and of `docs/architecture.md` that your task touches: find them by heading, and don't read either from start to end. The rules below always apply.
 
 ## Non-negotiable rules
 
@@ -55,8 +55,8 @@ If a test looks wrong, stop and explain why. Never change a test to make code pa
 ### Who does what
 
 - Each slice has one owner agent in `.claude/agents/`; the paths each owner may change are in `.claude/OWNERS.md`.
-- A prompt hook (`.claude/hooks/route_hint.py`, keywords in `.claude/routes.json`) suggests the owner for your prompt. It is a hint only; set `ROUTE_HINT_OFF=1` to turn it off.
-- Hand slice work to that owner, or follow its brief.
+- Hand slice work to that owner, or follow its brief. `slice-owner` is a general owner on trial (`docs/spikes/slice-owner-trial.md`); use it only when asked.
+- Hooks freeze the tests while you write code, including changes made through Bash, and run the changed slices' tests once when you finish (`.claude/hooks/`).
 - Owners change only their own paths. For anything in `api/app/core/`, contracts, the design system, the api client, packs or `.claude/`, ask `foundation-owner`.
 - Run the `verify-slice` skill before calling work done.
 - Owners: foundation-owner (0), pipeline-owner (A), reader-owner (B), setup-owner (C), understand-owner (D), write-owner (E), report-owner (F), after-serving-owner (G), close-owner (H), trial-owner (I), organisations-owner (O).
@@ -69,7 +69,7 @@ Foundation 0000–0099 (and 9000–9099, run last: 9000 rewrites SELECT policies
 
 - One slice per git worktree and branch: `slice/<letter>-<short-name>`.
 - Small pull requests, merged to `main` often, behind a feature flag if unfinished.
-- Commit prefixes: `test`, `feat`, `refactor`, `fix`, `chore`, `docs`. CI checks every `feat` follows a failing `test`.
+- Commit prefixes: `test`, `feat`, `refactor`, `fix`, `chore`, `docs`. CI checks that every `feat` makes a failing `test` pass: the test commit just before it, else the nearest earlier one of the same scope, or the one named in a `Tests: <sha>` line of the message.
 
 ### Definition of done
 

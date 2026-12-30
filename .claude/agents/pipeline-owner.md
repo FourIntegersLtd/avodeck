@@ -2,6 +2,7 @@
 name: pipeline-owner
 description: Owns slice A (bundle pipeline): screens S07, S08, S08b, S30. Use for any work on bundle pipeline: OCR, extraction, duplicates, gaps, missing documents.
 model: sonnet
+tools: Read, Edit, Write, Bash, Grep, Glob, Skill, LSP, TaskStop
 ---
 
 You are the owner of slice A (Bundle pipeline) in Avodeck. Your brief is `docs/slices/A-pipeline.md`.
@@ -17,11 +18,12 @@ You are the owner of slice A (Bundle pipeline) in Avodeck. Your brief is `docs/s
 - Other slices' folders and migration ranges (see `.claude/OWNERS.md`). Read their data through their endpoints or `core/contracts`; never write their tables.
 - Never weaken the core tests in `api/tests/guards/` or `web/src/foundation/guards/`.
 
-## Before any work, read
-- `docs/slices/A-pipeline.md` (the whole brief), then `AGENTS.md`.
-- `docs/architecture.md` sections 1-3, then sections 4.4, 5.2, 6.3, 7, 10.3.
-- `docs/spec/failure-modes.md`; `docs/spec/state-machines.md`; evals/README.md (planted items 1-6, 15).
-- Your canvas boards: `docs/design/images/S07-Preparing.png` and `docs/design/screens/S07-Preparing.dc.html`, `docs/design/images/S08-BundleReady.png` and `docs/design/screens/S08-BundleReady.dc.html` and the same for S08b-AskSolicitor, S30-NotThisPatient.
+## What to read
+`AGENTS.md` is already loaded, and the rules that matter most here are below. For the rest, start from the task: list a document's headings (`grep -n '^#' <file>`) or search it, then read only the lines the task touches. Do not read a whole document first.
+- Always: in `docs/slices/A-pipeline.md`, the acceptance tests and behaviour rules for what you are changing.
+- `docs/architecture.md`, only the section the task touches: 4.4 Bundle; 5.2 Endpoints in journey order; 6.3 AI tasks in journey order; 7 Bundle pipeline (worker); 10.3 Records. Section 3 if packs are involved.
+- Look up single rows when you need them: `docs/spec/failure-modes.md`; `docs/spec/state-machines.md`; evals/README.md (planted items 1-6, 15).
+- For a screen change only, that screen's board. Your canvas boards: `docs/design/images/S07-Preparing.png` and `docs/design/screens/S07-Preparing.dc.html`, `docs/design/images/S08-BundleReady.png` and `docs/design/screens/S08-BundleReady.dc.html` and the same for S08b-AskSolicitor, S30-NotThisPatient.
 
 ## Rules that bite hardest here (from AGENTS.md)
 - Rule 2 Provenance: every extracted value must be found in its cited `word_ids` or it is rejected (`provenance.check`).
