@@ -24,12 +24,13 @@ from app.core.packs import default_library
 from app.core.pdf import embedded_words, split_pages
 from app.core.storage import CaseFileStorage
 from app.features import pipeline
-from app.features.pipeline import extract, service
+from app.features.pipeline import extract, repo, service
 from app.features.pipeline.wiring import current
 from tests.repository.test_pipeline_extract import _open, _wordy_lines, storage  # noqa: F401
-from tests.repository.test_pipeline_support import Harness, facts_of, text_pdf
+from tests.repository.test_pipeline_support import Harness, facts_of, harness, text_pdf
 from tests.support.ai import ScriptedBedrock, cell
 from tests.support.checkouts import CheckoutSpy
+from tests.support.jobs import FINISHED, open_worker, statuses
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -292,3 +293,96 @@ async def test_a_tiny_worker_pool_keeps_the_providers_calls_and_one_database_che
     assert kit.peak == 6, "12 pages at two to a call: all six calls in flight together"
     assert spies[0].peak == 1
     assert spies[0].nested == 0
+
+
+async def test_two_cases_sorting_at_once_share_the_calls_and_the_database_checkouts(
+    opened_args: tuple[Any, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both sorts start together in one worker: the two jobs' calls in flight stay within the provider's limit, and
+    their database work within the pool less its reserve, not once each."""
+    tmp_path, admin, api_db, worker_dsn, auth_env, seed, case_storage = opened_args
+    at_once, pool = 8, 6
+    spies = database_work_around_calls(monkeypatch)
+    document = text_pdf([_wordy_lines(8) for _ in range(PAGES)])
+    words = {n: embedded_words(p).words for n, p in enumerate(split_pages(document), start=1)}
+    expert = seed.person()
+    org = seed.org(members={expert: "owner"})
+    cases = [seed.case(org, expert, packs=LAUNCH.case_row()) for _ in range(2)]
+    sorting: list[Any] = []
+    both = asyncio.Event()
+    extract_step = service._extract
+
+    async def together(ctx: Any, *args: Any) -> int:
+        sorting.append(ctx.case_id)
+        if len(sorting) == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), timeout=30)
+        return await extract_step(ctx, *args)
+
+    monkeypatch.setattr(service, "_extract", together)
+    async with harness(
+        admin=admin,
+        api_db=api_db,
+        worker_dsn=worker_dsn,
+        auth_env=auth_env,
+        client_for=None,
+        storage=case_storage,
+        expert=expert,
+        case_id=cases[0],
+        ocr_store=FixtureStore(tmp_path / "nothing-recorded"),
+        bedrock=ScriptedBedrock([RuntimeError("the stand-in kit answers; Bedrock is not asked")]),
+    ) as h:
+        sized = Database(worker_dsn, max_size=pool)
+        await sized.open()
+        h.worker_db = sized
+        pool_opened(sized)
+        kit = LimitedKit(AiKit(cell(), ScriptedBedrock([])), Limits(1000, 1, 8000, at_once), words, hold_until=at_once)
+        runs = [h, dataclasses.replace(h, case_id=cases[1])]
+        try:
+            with pipeline.wiring.use(dataclasses.replace(current(), kit=kit)):  # type: ignore[arg-type]
+                for one in runs:
+                    await one.upload(document)
+                async with open_worker(h.registry, sized, worker_dsn) as worker:
+                    task = asyncio.create_task(worker.run(concurrency=2))
+                    try:
+                        async with asyncio.timeout(120):
+                            while not all(
+                                s in FINISHED for one in runs for s in statuses(admin, one.job_ids()).values()
+                            ):
+                                await asyncio.sleep(0.05)
+                    finally:
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
+        finally:
+            await sized.close()
+        assert set(sorting) == set(cases)
+        assert [len(facts_of(one)) for one in runs] == [PAGES, PAGES]
+    assert len(kit.calls) == 2 * PAGES
+    assert kit.peak == at_once, f"{kit.peak} calls in flight for a provider that allows {at_once}"
+    assert 0 < spies[0].peak <= pool - RESERVE, f"{spies[0].peak} connections wanted at once from a pool of {pool}"
+    assert spies[0].nested == 0
+
+
+async def test_one_page_that_cannot_be_stored_costs_only_itself(
+    opened_args: tuple[Any, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first page written fails once. The other nine pages of that paid answer are stored all the same, so the
+    job's next attempt asks only about the failed page and the two pages never asked about."""
+    store = repo.store_extraction
+    failed: list[Any] = []
+
+    async def failing_once(conn: Any, case_id: Any, page_id: Any, **kwargs: Any) -> Any:
+        if not failed:
+            failed.append(page_id)
+            raise RuntimeError("the write was refused")
+        return await store(conn, case_id, page_id, **kwargs)
+
+    monkeypatch.setattr(repo, "store_extraction", failing_once)
+    kit, h, finished = await run(opened_args, Limits(1000, 10, 8000, 1))
+    assert set(finished.values()) == {"done"}
+    asked = [pages for _, pages, _ in kit.calls]
+    assert asked[0] == list(range(1, 11))
+    assert len(asked) == 2, asked
+    assert len(asked[1]) == 3 and asked[1][1:] == [11, 12], asked
+    assert len(facts_of(h)) == PAGES
