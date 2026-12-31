@@ -19,7 +19,7 @@ const SCAN = "scan_document";
 // The steps that handle every page, so a finished one shows the bundle's page count.
 const COUNTED = new Set(["split", "ocr"]);
 const STUCK_MINUTES = 10; // no change for this long: say so plainly and offer to try again
-const TICK_MS = 30_000;
+const TICK_MS = 5_000;
 
 type Job = Schemas["ProcessingJob"];
 type Update = Partial<Pick<Job, "status" | "step" | "pct" | "eta_seconds" | "error_code" | "step_done" | "step_total">>;
@@ -43,6 +43,8 @@ export function Preparing() {
   const [nothingRestarted, setNothingRestarted] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const uploads = can(item, "case.upload");
+  // When the server's current estimate arrived, so that it can count down between updates.
+  const estimate = useRef({ seconds: null as number | null, at: 0 });
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), TICK_MS); // clock, not data
@@ -137,7 +139,10 @@ export function Preparing() {
   if (loadFailed) return <div className="av-page"><LoadError onRetry={load} /></div>;
   if (job === undefined) return <div className="av-page"><Loading /></div>;
 
-  const files = info.data?.documents.length ?? 0;
+  if (job && job.eta_seconds !== estimate.current.seconds) estimate.current = { seconds: job.eta_seconds, at: Date.now() };
+
+  const files = info.data?.documents.filter((d) => d.kind === "records").length ?? 0;
+  const others = (info.data?.documents.length ?? 0) - files;
   const kept = info.data?.exhibits ?? [];
   const exhibits = kept.length;
   const audioOnly = exhibits > 0 && kept.every((e) => e.media_type.startsWith("audio/"));
@@ -147,11 +152,14 @@ export function Preparing() {
   const num = (n: number) => new Intl.NumberFormat(pack.locale).format(n);
   const running = job && !finished(job.status);
   const size = !files ? "" : pages > 0 ? wn("preparing.size", files, pack.locale, { pages: num(pages) }) : wn("preparing.files", files, pack.locale);
-  const left = running && job.eta_seconds != null ? wn("preparing.left", Math.max(1, Math.ceil(job.eta_seconds / 60)), pack.locale) : "";
+  const apart = size && others > 0 ? wn("preparing.others", others, pack.locale) : "";
+  const working = job?.status === "running";
+  const left = working && job.eta_seconds != null ? timeLeft(job.eta_seconds, Math.max(0, now - estimate.current.at) / 1000, pack.locale) : "";
   const current = job ? (job.status === "done" ? STEPS.length : STEPS.indexOf(job.step as (typeof STEPS)[number])) : -1;
   const queued = job?.status === "queued";
   const changedAt = job?.updated_at ? Date.parse(job.updated_at) : NaN;
-  const idleMinutes = running && !Number.isNaN(changedAt) ? Math.max(0, Math.floor((now - changedAt) / 60_000)) : null;
+  const idleSeconds = running && !Number.isNaN(changedAt) ? Math.max(0, Math.floor((now - changedAt) / 1000)) : null;
+  const idleMinutes = idleSeconds == null ? null : Math.floor(idleSeconds / 60);
   const stuck = idleMinutes != null && idleMinutes >= STUCK_MINUTES;
   const questions = screenPath("questions", { caseId });
 
@@ -165,7 +173,8 @@ export function Preparing() {
       <header className="pl-preparing__head">
         <PagesPicture label={w("preparing.picture")} />
         <h1>{w("preparing.title")}</h1>
-        {(size || left) && <p className="pl-lead">{[size, left].filter(Boolean).join(" ")}</p>}
+        {(size || left) && <p className="pl-lead">{[size, apart, left].filter(Boolean).join(" ")}</p>}
+        {working && job.eta_seconds == null && <p className="pl-note">{w("preparing.left_unknown")}</p>}
       </header>
       {actionError && <Notice tone="error"><p>{actionError}</p></Notice>}
       {nothingRestarted && <Notice><p>{w("preparing.nothing_to_restart")}</p></Notice>}
@@ -197,7 +206,13 @@ export function Preparing() {
       )}
       {running && idleMinutes != null && (
         <p className="pl-lead">
-          {stuck ? wn("preparing.stuck", idleMinutes, pack.locale) : idleMinutes < 1 ? w("preparing.changed_now") : wn("preparing.changed", idleMinutes, pack.locale)}
+          {stuck
+            ? wn("preparing.stuck", idleMinutes, pack.locale)
+            : idleMinutes >= 1
+              ? wn("preparing.changed", idleMinutes, pack.locale)
+              : idleSeconds! < 10
+                ? w("preparing.changed_now")
+                : w("preparing.changed_seconds", { n: Math.floor(idleSeconds! / 10) * 10 })}
         </p>
       )}
       {stuck && uploads && (
@@ -246,6 +261,14 @@ export function Preparing() {
       </div>
     </div>
   );
+}
+
+/** The estimate counted down by its age, in words that never sit on one number once it has run out. */
+function timeLeft(estimate: number, age: number, locale: string) {
+  const left = estimate - age;
+  if (left > 60) return wn("preparing.left", Math.ceil(left / 60), locale);
+  if (left > 20) return w("preparing.left_minute");
+  return left > -60 ? w("preparing.left_nearly") : w("preparing.left_longer");
 }
 
 /** The bar draws the same figure as the count beside it; a step with no count shows the job's percentage. */

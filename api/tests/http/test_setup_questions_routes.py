@@ -136,12 +136,12 @@ def world(seed: Seed) -> dict[str, uuid.UUID]:
     expert, assistant, viewer, outsider = (seed.person() for _ in range(4))
     org = seed.org(kind="team", members={expert: "expert", assistant: "assistant", viewer: "expert"})
     seed.org(kind="personal", members={outsider: "owner"})
+    # The expert's account default for focused review is on when the case is made (decision 0039, amended), so the tests
+    # that switch the staff flag on see focused review on; a test of the choice itself sets the case's choice.
+    seed.admin.execute("update app.people set focus_review_default = true where id = %s", (expert,))
     case = seed.case(
         org, expert, status="active", members={assistant: "assistant", viewer: "viewer"}, packs=LAUNCH.case_row()
     )
-    # The expert's account default for focused review is on (decision 0039, amended), so the tests that switch the staff
-    # flag on see focused review on; a test of the choice itself sets the default or the case's choice as it needs.
-    seed.admin.execute("update app.people set focus_review_default = true where id = %s", (expert,))
     return {"expert": expert, "assistant": assistant, "viewer": viewer, "outsider": outsider, "case": case}
 
 
@@ -149,7 +149,16 @@ def url(world: dict[str, uuid.UUID], tail: str) -> str:
     return f"/v1/cases/{world['case']}/{tail}"
 
 
+async def name_the_subject(client: Any, case: uuid.UUID) -> None:
+    """R4-11: a letter is read only once the person it is about is named. Only the named expert can name them;
+    a name a test already recorded is left alone."""
+    got = await client.get(f"/v1/cases/{case}/subject")
+    if got.status_code == 200 and not got.json()["identity_recorded"]:
+        await client.put(f"/v1/cases/{case}/subject/identity", json={"name": "Quentin Marlowe"})
+
+
 async def upload(client: Any, case: uuid.UUID, data: bytes, filename: str, *, scanned: bool = True) -> str:
+    await name_the_subject(client, case)
     body = {"kind": "instructions", "filename": filename, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     started = await client.post(f"/v1/cases/{case}/uploads", json=body)
     assert started.status_code == 201, started.status_code
@@ -464,7 +473,6 @@ async def test_confirming_the_set_asks_for_suggested_links_once(
     assert queued() == 1
 
 
-
 async def test_a_supplementary_letter_reopens_the_set_and_keeps_the_questions(
     client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
 ) -> None:
@@ -557,7 +565,8 @@ async def test_a_question_outside_expertise_keeps_only_the_packs_answer_parts(
     assert "setup.questions.warning.outside_expertise" in warnings
     assert marked.json()["answer_parts"] == flagged[0]["answer_parts"]
     cleared = await client.patch(path, json={"outside_expertise": False}, headers={"if-match": marked.headers["etag"]})
-    assert cleared.json()["outside_expertise_source"] is None and cleared.json()["answer_parts"] is None
+    # their "no" is recorded as theirs, so a change of kind leaves it alone (R2-05)
+    assert cleared.json()["outside_expertise_source"] == "expert" and cleared.json()["answer_parts"] is None
 
 
 # --- design match: short titles and file page counts (screens 04 and 06) ----------------------------------
@@ -687,3 +696,111 @@ async def test_added_question_invalid_kind_is_rejected(
     await read_letter(client, world, worker_db)
     added = await client.post(url(world, "questions"), json={"text": "Why?", "kind": "not_a_real_kind"})
     assert added.status_code == 422
+
+
+# --- N-004, N-008, N-017: questions the expert added -------------------------------------------------------
+
+
+async def test_a_letter_question_the_expert_had_typed_is_pointed_out_and_theirs_can_be_deleted(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    letter = got["questions"][0]
+    body = {"text": letter["text_verbatim"], "kind": letter["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    listed = (await client.get(url(world, "questions"))).json()["questions"]
+    assert next(q for q in listed if q["id"] == letter["id"])["same_as"] == mine["id"]
+    assert next(q for q in listed if q["id"] == mine["id"])["removable"] is True
+    path = url(world, f"questions/{mine['id']}")
+    gone = await client.delete(path, headers={"if-match": f'"{mine["version"]}"'})
+    assert gone.status_code == 204, gone.status_code
+    listed = (await client.get(url(world, "questions"))).json()["questions"]
+    assert mine["id"] not in {q["id"] for q in listed}
+    assert all(q["same_as"] is None for q in listed)
+    refused = await client.delete(url(world, f"questions/{letter['id']}"), headers={"if-match": '"1"'})
+    assert refused.status_code == 409, refused.status_code
+
+
+async def test_the_expert_corrects_their_own_questions_words_and_paragraph(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    letter = got["questions"][0]
+    body = {"text": "Two questions run together", "para_ref": "5", "kind": letter["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    path = url(world, f"questions/{mine['id']}")
+    changed = await client.patch(
+        path,
+        json={"text": "Was the referral made in time?", "para_ref": ""},
+        headers={"if-match": f'"{mine["version"]}"'},
+    )
+    assert changed.status_code == 200, changed.status_code
+    out = changed.json()
+    assert out["text_verbatim"] == "Was the referral made in time?" and out["confirmed_text"] is None
+    assert out["para_ref"] is None and out["status"] == "suggested"
+    refused = await client.patch(
+        url(world, f"questions/{letter['id']}"), json={"para_ref": "9"}, headers={"if-match": f'"{letter["version"]}"'}
+    )
+    assert refused.status_code == 422, refused.status_code
+
+
+async def test_the_packs_view_of_a_kind_is_never_recorded_as_the_experts_mark(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    outside = next(q["kind"] for q in got["questions"] if q["outside_expertise"])
+    plain = next(q for q in got["questions"] if not q["outside_expertise"])
+    added = (await client.post(url(world, "questions"), json={"text": "Did delay cause harm?", "kind": outside})).json()
+    assert added["outside_expertise"] is True and added["outside_expertise_source"] == "pack"
+    path = url(world, f"questions/{plain['id']}")
+    changed = await client.patch(path, json={"kind": outside}, headers={"if-match": f'"{plain["version"]}"'})
+    assert changed.json()["outside_expertise"] is True and changed.json()["outside_expertise_source"] == "pack"
+    warnings = (await client.get(url(world, "questions"))).json()["warnings"]
+    assert "setup.questions.warning.outside_expertise" not in warnings
+    back = await client.patch(path, json={"kind": plain["kind"]}, headers={"if-match": changed.headers["etag"]})
+    assert back.json()["outside_expertise"] is False and back.json()["outside_expertise_source"] is None
+
+
+async def test_a_question_with_the_experts_opinion_on_it_is_not_deleted(
+    client_for: ClientFor,
+    world: dict[str, uuid.UUID],
+    worker_db: Database,
+    model: RecordedBedrock,
+    admin: psycopg.Connection,
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    body = {"text": "Was the referral made in time?", "kind": got["questions"][0]["kind"]}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    admin.execute(
+        "insert into app.opinions (case_id, question_id, body) values (%s, %s, '\\x00')", (world["case"], mine["id"])
+    )
+    path = url(world, f"questions/{mine['id']}")
+    refused = await client.delete(path, headers={"if-match": f'"{mine["version"]}"'})
+    assert refused.status_code == 409, refused.status_code
+    assert refused.json()["error"]["code"] == "question_has_writing"
+    listed = (await client.get(url(world, "questions"))).json()["questions"]
+    assert mine["id"] in {q["id"] for q in listed}
+
+
+async def test_the_experts_no_to_outside_expertise_stays_when_the_kind_changes(
+    client_for: ClientFor, world: dict[str, uuid.UUID], worker_db: Database, model: RecordedBedrock
+) -> None:
+    client = await client_for(world["expert"])
+    got = await read_letter(client, world, worker_db)
+    pack = default_library().combine(*LAUNCH.codes)
+    outside = pack.outside_expertise_question_types()[0]
+    plain = next(k for k in (q["key"] for q in pack.question_types()) if k != outside)
+    body = {"text": "Was the referral made in time?", "kind": outside}
+    mine = (await client.post(url(world, "questions"), json=body)).json()
+    assert got["questions"] and mine["outside_expertise"] is True
+    path = url(world, f"questions/{mine['id']}")
+    for change in ({"outside_expertise": False}, {"kind": plain}, {"kind": outside}):
+        done = await client.patch(path, json=change, headers={"if-match": f'"{mine["version"]}"'})
+        assert done.status_code == 200, done.status_code
+        mine = done.json()
+        assert mine["outside_expertise"] is False
+        assert mine["answer_parts"] is None

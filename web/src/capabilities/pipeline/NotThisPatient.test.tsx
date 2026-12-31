@@ -1,7 +1,8 @@
 // Screen 30, not this patient's record: pages the pipeline thinks belong to someone else. The named
 // expert decides each one; set-aside pages can be undone until they are deleted. Both pack sets.
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { act } from "react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, HttpResponse, json, server, signedIn } from "../../test/api";
 import { fixturePack, launchPack } from "../../test/fixtures";
@@ -249,5 +250,61 @@ describe("Not this patient, a page that cannot be opened", () => {
     server.use(http.get(FIND, () => apiError(500, "server_error")));
     renderAt(`${PATH}?page=412`);
     expect(await screen.findByText("Something went wrong. Please try again.")).toBeVisible();
+  });
+});
+
+// The server records a page as opened when it sends its full picture, and the report says which pages were opened.
+describe("The full picture is asked for only when its page is in view", () => {
+  type Hit = Partial<IntersectionObserverEntry>;
+  const watched = new Map<string, (hit: Hit) => void>();
+
+  class FakeObserver {
+    constructor(private cb: IntersectionObserverCallback) {}
+    observe(el: Element) {
+      const name = el.getAttribute("alt") ?? el.getAttribute("aria-label") ?? "";
+      watched.set(name, (hit) => act(() => this.cb([{ target: el, ...hit } as IntersectionObserverEntry], this as unknown as IntersectionObserver)));
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+
+  afterEach(() => {
+    watched.clear();
+    vi.unstubAllGlobals();
+  });
+
+  async function open() {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const pages = Array.from({ length: 12 }, (_, i) => 401 + i);
+    mock(launchPack, { suggestions: pages.map(suggested) });
+    const full: string[] = [];
+    server.use(
+      http.get(`/v1/cases/${CASE_ID}/pages/:pageNo/image`, ({ params }) => (full.push(String(params.pageNo)), new HttpResponse("full", { headers: { "Content-Type": "image/jpeg" } }))),
+    );
+    renderAt(PATH);
+    await screen.findByRole("heading", { level: 1, name: "These pages may belong to someone else" });
+    // every page shows its small picture meanwhile
+    await waitFor(() => expect(pages.map((n) => screen.getByRole("img", { name: `Page ${n}` }).tagName)).toEqual(pages.map(() => "IMG")));
+    return full;
+  }
+  const src = (n: number) => screen.getByRole("img", { name: `Page ${n}` }).getAttribute("src");
+
+  test("twelve pages waiting: none is asked for until it is seen, then only that one, once", async () => {
+    const full = await open();
+    expect(full).toEqual([]);
+    const small = src(403);
+    watched.get("Page 403")!({ isIntersecting: true, intersectionRatio: 0.7 });
+    await waitFor(() => expect(src(403)).not.toBe(small));
+    watched.get("Page 403")!({ isIntersecting: true, intersectionRatio: 1 });
+    expect(full).toEqual(["403"]);
+    expect(src(404)).toBe(small);
+  });
+
+  test("the edge of a page at the bottom of the screen is not the page seen; one that fills most of the screen is", async () => {
+    const full = await open();
+    watched.get("Page 402")!({ isIntersecting: false, intersectionRatio: 0 });
+    watched.get("Page 402")!({ isIntersecting: true, intersectionRatio: 0.1, intersectionRect: { height: 80 } as DOMRectReadOnly, rootBounds: { height: 800 } as DOMRectReadOnly });
+    watched.get("Page 405")!({ isIntersecting: true, intersectionRatio: 0.4, intersectionRect: { height: 600 } as DOMRectReadOnly, rootBounds: { height: 800 } as DOMRectReadOnly });
+    await waitFor(() => expect(full).toEqual(["405"]));
   });
 });

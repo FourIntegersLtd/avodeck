@@ -124,3 +124,17 @@ export function formatList(items: Array<string | number>, locale: string | null 
     return words.join(", ");
   }
 }
+
+/** Today's calendar day on this device as yyyy-mm-dd (not the UTC day, which differs around midnight). */
+export function todayIso(now: Date = new Date()): string {
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+}
+
+/** A currency's name in the reader's language ("British Pound"); a code nobody knows is left as it is. */
+export function currencyName(code: string, locale: string | null | undefined): string {
+  try {
+    return new Intl.DisplayNames(safeLocale(locale), { type: "currency" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}

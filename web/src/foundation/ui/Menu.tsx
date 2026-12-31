@@ -1,5 +1,5 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 const TICK = (
@@ -34,7 +34,7 @@ export interface MenuProps {
 /**
  * A quiet trigger and a menu of sections and rows, on the Radix dropdown primitive: `role="menu"`,
  * arrow keys, Home/End, type-ahead, Tab or Escape closes it, and focus goes back to the trigger.
- * Full width at the bottom on narrow screens (CSS).
+ * Full width at the bottom on a phone (CSS).
  */
 // Focus the first row, whether it was opened by pointer or key. (The prop reaches the menu content at runtime but is not in the package types.)
 const openFocus = {
@@ -47,7 +47,11 @@ const openFocus = {
 export function Menu({ label, trigger, children, noChevron, open, onOpenChange, triggerId, triggerClassName, onCloseFocus }: MenuProps) {
   const [inner, setInner] = useState(false);
   const isOpen = open ?? inner;
+  // The menu opens on press, so the release of that same click can land on a row: only a press that
+  // started inside the menu may choose one.
+  const pressedInside = useRef(false);
   const change = (next: boolean) => {
+    pressedInside.current = false;
     setInner(next);
     onOpenChange?.(next);
   };
@@ -67,6 +71,13 @@ export function Menu({ label, trigger, children, noChevron, open, onOpenChange, 
           collisionPadding={8}
           onCloseAutoFocus={onCloseFocus}
           {...openFocus}
+          onPointerDownCapture={() => {
+            pressedInside.current = true;
+          }}
+          onPointerUpCapture={(e) => {
+            if (!pressedInside.current) e.stopPropagation();
+            pressedInside.current = false;
+          }}
           onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
             // Tab leaves the menu rather than being trapped in it.
             if (e.key === "Tab") change(false);

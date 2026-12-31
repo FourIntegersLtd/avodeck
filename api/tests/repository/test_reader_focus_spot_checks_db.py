@@ -1,7 +1,7 @@
 """Slice B: `focus_spot_checks` (migration 0231) and the action `focus.spot_check` (0232), decision 0039.
 
 - One draw per (case, focus version): the seed, the entries drawn from the `none` pile and, for each, the expert's
-  answer (relevant or not). Ids and answers only; no page text (rule 6).
+  answer (relevant or not), and the expert's own words added during it (0239). No page text (rule 6).
 - An answer is set once and never changed; only drawn entries can be answered.
 - Case viewers read it; only the named expert (`focus.spot_check`) writes, as themselves.
 - Deleting a case leaves no draw.
@@ -55,7 +55,9 @@ def add_draw(admin: psycopg.Connection, w: dict[str, Any], entries: list[uuid.UU
     return uuid.UUID(str(row[0]))
 
 
-def test_the_table_holds_ids_numbers_and_answers_and_no_text(admin: psycopg.Connection) -> None:
+def test_the_table_holds_ids_numbers_answers_and_the_experts_own_words_and_no_page_text(
+    admin: psycopg.Connection,
+) -> None:
     cols = {
         r[0]: r[1]
         for r in admin.execute(
@@ -73,6 +75,9 @@ def test_the_table_holds_ids_numbers_and_answers_and_no_text(admin: psycopg.Conn
         "created_by": "uuid",
         "created_at": "timestamp with time zone",
         "answered_at": "timestamp with time zone",
+        "sample_size": "integer",  # 0239
+        "words": "ARRAY",  # 0239: words the expert typed, waiting to be applied together
+        "words_applied_at": "timestamp with time zone",
     }
 
 

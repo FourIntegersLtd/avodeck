@@ -4,7 +4,7 @@ It returns the verified facts linked to the question as chips, each carrying the
 (the browser never builds them), the guidance in force on the consultation date (slice D's guideline
 table, behind a port), the points summary by side with the pack's labels, the pack's views and legal test
 text, and the expert's saved opinion with its open warnings. The guidance date is `?on=` when given,
-otherwise the latest event date among the chips. Anyone who can see the case content reads it; it runs
+otherwise that of the consultation the opinion is about. Anyone who can see the case content reads it; it runs
 unchanged under the fixture packs.
 """
 
@@ -23,10 +23,10 @@ from app.core.db import Database
 from app.core.packs import default_library
 from app.features.write.ports import Guidance
 from app.features.write.services import WriteServices, configure
-from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, build
+from tests.fixtures.write.world import PLAN, RESULT, Reads, World, app_for, build, of_the_packs_kind
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
-from tests.support.packs import BOTH, Combo
+from tests.support.packs import BOTH, FIXTURE, Combo
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
@@ -44,10 +44,10 @@ GUIDE = Guidance(
 
 class Guidebook:
     def __init__(self) -> None:
-        self.asked: list[tuple[uuid.UUID, date]] = []
+        self.asked: list[tuple[uuid.UUID, date, date]] = []
 
-    async def in_force(self, conn: Any, case_id: uuid.UUID, pack: Any, on: date) -> list[Guidance]:
-        self.asked.append((case_id, on))
+    async def in_force(self, conn: Any, case_id: uuid.UUID, pack: Any, start: date, end: date) -> list[Guidance]:
+        self.asked.append((case_id, start, end))
         return [GUIDE]
 
 
@@ -77,7 +77,7 @@ def app(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads) 
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    return build(seed, admin, combo, reads)
+    return of_the_packs_kind(admin, build(seed, admin, combo, reads), combo)
 
 
 @pytest.fixture
@@ -132,7 +132,7 @@ async def test_only_facts_the_links_port_returns_become_chips(
     assert [c["fact_id"] for c in got["chips"]] == [str(world.verified)]
 
 
-async def test_guidance_is_asked_for_the_latest_event_date_or_the_date_given(
+async def test_guidance_is_asked_for_the_consultations_date_or_the_date_given(
     client_for: ClientFor, world: World, admin: psycopg.Connection, guidebook: Guidebook
 ) -> None:
     expert = await client_for(world.expert)
@@ -142,13 +142,13 @@ async def test_guidance_is_asked_for_the_latest_event_date_or_the_date_given(
     admin.execute("update app.facts set event_date = %s where id = %s", (date(2024, 5, 15), world.verified))
     admin.execute("update app.facts set event_date = %s where id = %s", (date(2024, 2, 10), world.result))
     got = (await workspace(expert, world)).json()
-    assert got["guidance_on"] == "2024-05-15"
-    assert got["guidance"] == [GUIDE.model_dump(mode="json")]
-    assert guidebook.asked == [(world.case, date(2024, 5, 15))]
+    assert got["guidance_on"] == "2024-02-10"  # the first linked entry, not the latest (N-036)
+    assert (got["guidance"], got["other_guidance"]) == ([GUIDE.model_dump(mode="json")], [])
+    assert guidebook.asked == [(world.case, date(2024, 2, 10), date(2024, 2, 10))]
 
     got = (await workspace(expert, world, "?on=2024-03-01")).json()
     assert got["guidance_on"] == "2024-03-01"
-    assert guidebook.asked[-1] == (world.case, date(2024, 3, 1))
+    assert guidebook.asked[-1] == (world.case, date(2024, 3, 1), date(2024, 3, 1))
     assert (await workspace(expert, world, "?on=soon")).status_code == 422
 
 
@@ -174,8 +174,13 @@ async def test_points_summary_counts_each_side_with_the_pack_labels_leaving_out_
         {"code": s["code"], "label": s["label"], "count": 1 if i == 0 else 0} for i, s in enumerate(sides)
     ]
     assert got["points"]["differ"] == 0
-    assert got["views"] == pack.opinion_views()
-    assert got["legal_test"] == pack.legal_tests()
+    first = pack.question_types()[0]  # the question's kind: its entry names what is offered (N-016)
+    assert got["views"] == [v for v in pack.opinion_views() if v["code"] in first["opinion_views"]]
+    if combo == FIXTURE:  # its jurisdiction has no legal tests to show
+        assert got["legal_test"] == ""
+    else:
+        assert got["legal_test"].startswith("## Breach of duty\nWould a responsible body of ")
+        assert got["legal_test"].endswith("(Bolam, as qualified by Bolitho.)")
 
 
 async def test_the_saved_opinion_comes_back_with_its_open_warnings(

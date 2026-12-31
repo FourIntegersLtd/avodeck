@@ -7,8 +7,8 @@ Everything that varies by country, case type or specialty lives here, never in s
 | 1. Jurisdiction | `jurisdiction/` | `gb-eaw` | Court rules, declarations, deadlines (with calendar rule), timezone, holidays, date order, currency, identifiers, retention, registration bodies by profession, party and instructing-party labels |
 | 2. Case type | `case-type/` | `clin-neg-breach` | Workflow, expert roles, party roles, instructing-party types, question types, report sections, final checks |
 | 3. Specialty | `specialty/` | `general-practice` | Profession, fact kinds and fields, source types, lanes, checks, neutral vocabulary. **No country words** |
-| 4. Overlay | `overlay/<jurisdiction>/<specialty>/` | `gb-eaw/general-practice` | Things that depend on both: record systems, guideline bodies, local clinician title, drug monitoring, speech phrases |
-| Tests only | `_fixtures/` | `zz-test`, `zz-case`, `zz-specialty` | Deliberately strange packs that prove the engine is pack-driven |
+| 4. Overlay | `overlay/<jurisdiction>/<specialty>/` | `gb-eaw/general-practice` | Things that depend on both: record systems, guideline bodies, local clinician title, drug monitoring, speech phrases, codes and dated guidance for the focused review |
+| Tests only | `_fixtures/` | `zz-test`, `zz-case`, `zz-specialty`, `zz-coded` | Deliberately strange packs that prove the engine is pack-driven |
 
 Merge order 1 → 4; later layers add or override. Registries merge by `key`; text files are replaced whole; `extends:` lets a pack inherit from another in its layer. Use `{clinician}`, `{clinicians}`, `{instructing_party}`, `{subject}` placeholders instead of words from another layer.
 

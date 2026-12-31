@@ -12,28 +12,33 @@ Once the main report is served (or withdrawn) build, final check and sign return
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import Query, Response
+from fastapi import Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts import opinions, profile, questions
+from app.core.contracts import profile
+from app.core.contracts.reports import AFTER_SERVING_TYPES
+from app.core.contracts.step_meters import answered_count
 from app.core.errors import ApiError
-from app.core.http import DbConn, IfMatch, etag, stale
+from app.core.http import DbConn, IfMatch, etag, release_connection, stale
 from app.core.jobs import registry
 from app.features.report.assemble import (
     GENERATED,
     OPINION,
     PARAGRAPH_PURPOSE,
     REVIEW_SCOPE,
+    ai_tasks_used,
     methodology,
+    pack_file,
     review_scope_active,
     section_keys,
     template_order,
 )
-from app.features.report.checks import pack_file
+from app.features.report.checks import built_sections, draft_marker, found_in
 from app.features.report.common import (
     Build,
     Crypto,
@@ -79,6 +84,8 @@ class ChecklistItem(BaseModel):
     text: str | None = None
     text_key: str | None = None
     done: bool
+    automatic: bool = False  # worked out from what the built report contains, so there is nothing to tick
+    section: str | None = None  # where an automatic part is found
 
 
 class Checklist(BaseModel):
@@ -95,6 +102,7 @@ class ReportOut(BaseModel):
     checklist: Checklist
     court_track_label: str | None = None
     locked: bool = False
+    older_wording: bool = False  # the draft was built with wording or a layout Avodeck has since changed (FR-08)
 
 
 class SettingsOut(BaseModel):
@@ -131,7 +139,7 @@ class MethodologyOut(BaseModel):
 
 _VERSIONS = (
     "select v.id, v.version_no, v.type, v.display_name, v.status, v.created_at, b.citation_style,"
-    " b.template_fallback, b.page_count from app.report_versions v"
+    " b.template_fallback, b.page_count, b.builder_version from app.report_versions v"
     " left join app.report_builds b on b.report_version_id = v.id where v.case_id = %s order by v.version_no desc"
 )
 
@@ -152,6 +160,20 @@ async def _settings(conn: DbConn, case_id: uuid.UUID, *, lock: bool = False) -> 
 async def build_report(case_id: uuid.UUID, access: Build, conn: DbConn) -> Queued:
     await refuse_if_served(conn, case_id)
     return Queued(job_id=await registry.enqueue(conn, case_id, "build_report"))
+
+
+async def _scope_built(conn: DbConn, case_id: uuid.UUID) -> bool:
+    """Whether the latest built report holds the "What I reviewed" appendix. A draft built before the issues were
+    confirmed does not, so its section is still to do (FR-10)."""
+    cur = await conn.execute(
+        "select exists (select 1 from app.report_paragraphs p where p.section = %s and p.report_version_id ="
+        " (select v.id from app.report_versions v where v.case_id = %s and exists"
+        " (select 1 from app.report_paragraphs q where q.report_version_id = v.id)"
+        " order by v.version_no desc limit 1))",
+        (REVIEW_SCOPE, case_id),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def _scope_shown(conn: DbConn, case_id: uuid.UUID) -> bool:
@@ -175,6 +197,7 @@ async def _scope_shown(conn: DbConn, case_id: uuid.UUID) -> bool:
 @router.get("/cases/{case_id}/report", response_model=ReportOut)
 async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, crypto: Crypto) -> ReportOut:
     cur = await conn.execute(_VERSIONS, (case_id,))
+    rows = await cur.fetchall()
     versions = [
         VersionOut(
             id=r[0],
@@ -187,8 +210,11 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
             template_fallback=r[7],
             page_count=r[8],
         )
-        for r in await cur.fetchall()
+        for r in rows
     ]
+    newest = versions[0] if versions else None
+    # only a draft of this slice's own report can be built again: a locked version stays as it was signed
+    draft = newest is not None and newest.status == "draft" and newest.type not in AFTER_SERVING_TYPES
     cur = await conn.execute("select section from app.report_section_texts where case_id = %s", (case_id,))
     written = {r[0] for r in await cur.fetchall()}
     template = await profile.report_template(conn, case_id)
@@ -197,9 +223,9 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
     if await _scope_shown(conn, case_id):
         # generated from the read log; the expert cannot write in it
         order.append(REVIEW_SCOPE)
+    scope_built = REVIEW_SCOPE in order and await _scope_built(conn, case_id)
     _, addressed, _, _ = await _settings(conn, case_id)
-    asked = {q.id for q in await questions.confirmed_questions(conn, case_id)}
-    answered = len(asked & {o.question_id for o in await opinions.latest_opinions(conn, case_id, crypto)})
+    answered, total = await answered_count.get()(conn, crypto, case_id, pack)
     checklist = pack.compliance_checklist()
     cur = await conn.execute("select label, court_track from app.cases where id = %s", (case_id,))
     label, track = await cur.fetchone() or ("", None)
@@ -208,22 +234,41 @@ async def report(case_id: uuid.UUID, access: View, conn: DbConn, pack: Pack, cry
         version.title = f"{report_name}: {label}" if report_name and label else version.display_name
     tracks = pack.vocabulary.get("court_tracks")
     track_label = (tracks.get(track) if isinstance(tracks, dict) else None) or track
+    found = found_in(pack)
+    cur = await conn.execute(
+        "select section, text from app.report_paragraphs where report_version_id = %s and section = any(%s)",
+        (versions[0].id if versions else None, list(set(found.values()))),
+    )
+    built = built_sections(
+        [
+            (s, (await crypto.decrypt(conn, case_id, bytes(t), purpose=PARAGRAPH_PURPOSE)).decode())
+            for s, t in await cur.fetchall()
+        ]
+    )
     items = [
-        ChecklistItem(key=i["key"], text=i.get("text"), text_key=i.get("text_key"), done=i["key"] in addressed)
+        ChecklistItem(
+            key=i["key"],
+            text=i.get("text"),
+            text_key=i.get("text_key"),
+            done=found[i["key"]] in built if i["key"] in found else i["key"] in addressed,
+            automatic=i["key"] in found,
+            section=found.get(i["key"]),
+        )
         for i in checklist["items"]
     ]
     return ReportOut(
         court_track_label=track_label,
         locked=served,
+        older_wording=draft and not served and rows[0][9] != draft_marker(pack),
         version=versions[0] if versions else None,
         versions=versions,
         sections=[
             SectionOut(
                 key=k,
-                generated=k in GENERATED,
+                generated=scope_built if k == REVIEW_SCOPE else k in GENERATED,
                 written=k in written,
                 done=answered if k == OPINION else None,
-                total=len(asked) if k == OPINION else None,
+                total=total if k == OPINION else None,
             )
             for k in order
         ],
@@ -293,7 +338,7 @@ async def change_settings(
     responses={200: {"content": {"image/png": {}}}},
 )
 async def preview(
-    case_id: uuid.UUID, page: int, access: View, conn: DbConn, crypto: Crypto, storage: Storage
+    case_id: uuid.UUID, page: int, access: View, request: Request, conn: DbConn, crypto: Crypto, storage: Storage
 ) -> Response:
     cur = await conn.execute(
         "select pdf_path from app.report_versions where case_id = %s and pdf_path is not null"
@@ -303,8 +348,11 @@ async def preview(
     row = await cur.fetchone()
     if row is None:
         raise not_found()
-    pdf = await crypto.decrypt(conn, case_id, await storage.get(row[0]), purpose=row[0])
-    image = page_png(pdf, page)
+    path = row[0]
+    key = await crypto.key(conn, case_id)
+    await release_connection(request)  # fetching and drawing take a while: no connection meanwhile
+    pdf = await crypto.open_with(key, case_id, await storage.get(path), purpose=path)
+    image = await asyncio.to_thread(page_png, pdf, page)  # off the event loop, so no other request waits for it
     if image is None:
         raise not_found()
     return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
@@ -361,7 +409,7 @@ async def paragraphs(
 
 @router.get("/cases/{case_id}/report/methodology", response_model=MethodologyOut)
 async def methodology_appendix(case_id: uuid.UUID, access: View, conn: DbConn, reads: Reads) -> MethodologyOut:
-    found = await methodology(conn, case_id, reads)
+    found = await methodology(conn, case_id, reads, ai_tasks_used)
     return MethodologyOut(
         pages_read=found.pages_read,
         pages_total=found.pages_total,

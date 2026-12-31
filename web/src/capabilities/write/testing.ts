@@ -87,6 +87,8 @@ export function workspace(run: PackRun, over: Partial<Schemas["Workspace"]> = {}
   return {
     question_id: Q1,
     unlinked: [],
+    other_guidance: [],
+    guidance_dates: [],
     chips: [chip(), chip({ fact_id: FACT_2, page_id: PAGE_2, page_no: 214, value: "Iron deficiency on file", quote_verbatim: "iron deficiency anaemia" })],
     guidance_on: "2024-05-15",
     guidance: [{ code: "g1", title: "Guidance one", source: "Source one", url: null, in_force_from: "2023-08-01", in_force_to: null }] as Schemas["WorkspaceGuidance"][],
@@ -112,8 +114,8 @@ export function progress(over: Partial<Schemas["WriteProgress"]> = {}): Schemas[
     answered: 1,
     total: 2,
     questions: [
-      { question_id: Q1, number: 1, short_title: "February bloods", points_done: true, has_opinion: true },
-      { question_id: Q2, number: 2, short_title: "15 May visit", points_done: false, has_opinion: false },
+      { question_id: Q1, number: 1, short_title: "February bloods", points_done: true, has_opinion: true, answered: true },
+      { question_id: Q2, number: 2, short_title: "15 May visit", points_done: false, has_opinion: false, answered: false },
     ],
     ...over,
   };
@@ -149,3 +151,6 @@ export function serve(run: PackRun, opts: { points?: Schemas["Points"]; workspac
 export function ok(body: unknown, version: number, status = 200) {
   return HttpResponse.json(body as never, { status, headers: { etag: `"${version}"` } });
 }
+
+/** What the expert can see of the words in a box: a shown citation also carries characters that cannot be seen. */
+export const seen = (text: string) => text.replace(/[\u2060-\u2064]/g, "");

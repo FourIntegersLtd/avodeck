@@ -128,7 +128,8 @@ def _outline_section(got: transcript.Outline, key: str, label: str, count: int, 
         return OutlineSection(key=key, label=label, count=count, offset=offset)
     return OutlineSection(
         key=key, label=label, count=count, offset=offset, first_date=detail.first_date, last_date=detail.last_date,
-        pages=detail.pages, years=[OutlineYear(year=y, offset=o, count=c) for y, o, c in detail.years],
+        pages=detail.pages,
+        years=[OutlineYear(year=y, offset=o, count=c, date_to_check=u) for y, o, c, u in detail.years],
     )  # fmt: skip
 
 

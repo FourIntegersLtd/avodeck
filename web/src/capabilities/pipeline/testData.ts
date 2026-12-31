@@ -14,6 +14,7 @@ export const EXPERT_ACTIONS = [
   "page.quarantine",
   "page.read",
   "page.review_duplicate",
+  "page.confirm_duplicate",
   "request.draft",
 ];
 export const VIEWER_ACTIONS = ["case.view_metadata", "case.view_content"];
@@ -141,6 +142,7 @@ export function draft(over: Partial<Schemas["RequestDraft"]> = {}): Schemas["Req
     translation_page_nos: [],
     unreadable_document_ids: [],
     unreadable_document_names: [],
+    nothing_to_ask: false,
     ...over,
   };
 }

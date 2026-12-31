@@ -106,3 +106,31 @@ async def test_later_notes_list_later_entries_of_the_same_kind_without_their_wor
     assert (
         await (await client_for(case.stranger)).get(f"/v1/cases/{case.id}/consultations/{visit}/later-notes")
     ).status_code == 404
+
+
+async def test_links_and_the_consultation_view_say_when_a_date_needs_checking(
+    client_for: ClientFor, seed: Seed
+) -> None:
+    case = Case(seed)
+    kind = _plain_lanes(case.pack)[0]["kinds"][0]
+    visit = case.fact(kind, date(2024, 5, 15), available=date(2024, 5, 15), status="suggested")
+    later = case.fact(kind, date(2024, 8, 8), available=date(2024, 8, 9), page=2, status="suggested")
+    case.link(visit, case.question())
+    case.admin.execute("update app.facts set date_basis = 'please_check' where case_id = %s", (case.id,))
+    for n in (1, 2):  # a suggestion is only shown once its page is read (rule 3)
+        case.admin.execute(
+            "insert into app.page_reads (case_id, page_id, person_id, dwell_seconds) values (%s, %s, %s, 20)",
+            (case.id, case.page(n), case.expert),
+        )
+    expert = await client_for(case.expert)
+    [link] = (await expert.get(f"/v1/cases/{case.id}/fact-links")).json()["links"]
+    assert link["date_to_check"] is True
+    reply = await expert.get(f"/v1/cases/{case.id}/consultations/{visit}")
+    assert reply.status_code == 200, reply.text
+    seen = reply.json()
+    assert seen["entry"]["date_to_check"] is True
+    [note] = (await expert.get(f"/v1/cases/{case.id}/consultations/{visit}/later-notes")).json()["notes"]
+    assert note["fact_id"] == str(later) and note["date_to_check"] is True
+    case.admin.execute("update app.facts set status = 'verified' where case_id = %s", (case.id,))
+    [link] = (await expert.get(f"/v1/cases/{case.id}/fact-links")).json()["links"]
+    assert link["date_to_check"] is False

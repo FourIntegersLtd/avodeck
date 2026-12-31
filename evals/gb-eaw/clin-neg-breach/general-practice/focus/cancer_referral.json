@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "cancer_referral",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that between April 2017 and March 2018 the Defendant failed to refer him under the urgent suspected cancer pathway with a persistent hoarse voice and neck lump, and that throat cancer was diagnosed a year late.",
+ "period": {
+  "start": "2017-04-01",
+  "end": "2018-03-31"
+ },
+ "entries": [
+  {"id": "can-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-05-15", "text": "Tetanus jab. Report on screen: right vocal cord mass 18 mm, nodes to 24 mm (normal under 10).", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["right vocal cord mass 18 mm", "nodes to 24 mm"]},
+  {"id": "can-p02", "kind": "prescription", "source_type": "hospital", "event_date": "2018-08-14", "text": "Cisplatin cycle 2. Ondansetron 8mg and dexamethasone 4mg to take home.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Cisplatin", "Ondansetron 8mg", "dexamethasone 4mg"]},
+  {"id": "can-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2017-02-14", "text": "Head and neck fast track clinic. Did not attend. Letter to GP.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Head and neck fast track clinic", "Did not attend"]},
+  {"id": "can-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-11-15", "text": "Sore throat a week. No lump in neck, no hoarseness, weight steady.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No lump in neck", "no hoarseness", "weight steady"]},
+  {"id": "can-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-02-21", "text": "Horse voice 7 wks, smoker. Worried about canser. Steam inhalation.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["Horse", "canser"]},
+  {"id": "can-p06", "kind": "note", "source_type": "hospital", "event_date": "2018-06-12", "text": "SCC larynx T3N1. MDT: chemoRT. PEG first.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["SCC larynx T3N1", "MDT", "chemoRT", "PEG"]},
+  {"id": "can-p07", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-03-14", "text": "|ump R neck 3cm f1xed, v01ce cr0aky x3/l2. smk 4O/d. abx", "ocr_confidence": 0.61, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["|ump R neck 3cm f1xed", "cr0aky x3/l2"]},
+  {"id": "can-p08", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2008-09-09", "text": "White patch on the tongue, biopsy at dental hospital, abnormal cells, yearly look advised.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["White patch on the tongue", "abnormal cells"]},
+  {"id": "can-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-02-28", "text": "HGV medical. Ankle strapped. Tyre fitter's elbow. Food sticks and he has gone in two belt holes since Christmas. Flu jab declined.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Food sticks and he has gone in two belt holes since Christmas"]},
+  {"id": "can-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2018-06-19", "text": "ZZX101 added, letter attached.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZX101"]},
+  {"id": "can-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2017-03-07", "text": "Wife says he sounds like gravel and has an egg stuck beneath his jaw. Spits pink in the basin. Going on for ages now.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["sounds like gravel", "an egg stuck beneath his jaw", "Spits pink"]},
+  {"id": "can-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-04-12", "text": "Smoking advice. Father and brother both died of throat cancer.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Father and brother both died of throat cancer"]},
+  {"id": "can-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-10-08", "text": "Cancer research fun run, blister on heel.", "planted": false, "core": false, "lookalike": true},
+  {"id": "can-n002", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2013-08-01", "text": "Star sign Cancer written in error in notes field, removed.", "planted": false, "core": false, "lookalike": true},
+  {"id": "can-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-03-10", "text": "Lump of candle wax in ear, softened and cleared.", "planted": false, "core": false, "lookalike": true},
+  {"id": "can-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-05-10", "text": "Lump on forehead from cupboard door, gone down.", "planted": false, "core": false, "lookalike": true},
+  {"id": "can-n005", "kind": "referral", "source_type": "primary_care_record", "event_date": "2011-06-10", "text": "Refer podiatry, routine, corns.", "planted": false, "core": true, "lookalike": true},
+  {"id": "can-n006", "kind": "referral", "source_type": "primary_care_record", "event_date": "2011-03-17", "text": "Refer physiotherapy, routine, shoulder.", "planted": false, "core": true, "lookalike": true},
+  {"id": "can-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-01-27", "text": "Horse riding fall, bruised hip.", "planted": false, "core": false, "lookalike": true},
+  {"id": "can-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-03-11", "text": "Urgent request for holiday letter, done.", "planted": false, "core": false, "lookalike": true},
+  {"id": "can-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-11-23", "text": "Ganglion on wrist, soft, wants it left.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n010", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-01-22", "text": "Hay fever, usual tablets helping.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-02-18", "text": "Styes, second this year. Warm compress.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-11-10", "text": "Dandruff, medicated shampoo advised.", "planted": false, "core": true, "lookalike": false},
+  {"id": "can-n013", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-08-12", "text": "Ringworm on arm after kitten arrived. Cream two weeks.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n014", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-03-29", "text": "Bunion rubbing. Wide fitting shoes, podiatry if worse.", "planted": false, "core": true, "lookalike": false},
+  {"id": "can-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-06-25", "text": "Athlete's foot between toes. Powder and dry well.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n016", "kind": "consultation", "source_type": "primary_care_record", "event_date": null, "text": "Mouth ulcer, one, from sharp tooth. Dentist.", "planted": false, "core": true, "lookalike": false},
+  {"id": "can-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-07-04", "text": "Chilblains on toes. Keep warm, do not scratch.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-12-06", "text": "Splinter in palm removed whole.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n019", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-05-30", "text": "Fish hook in finger, removed under local, plaster.", "planted": false, "core": false, "lookalike": false},
+  {"id": "can-n020", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-07-22", "text": "Wasp sting on hand, local redness only.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

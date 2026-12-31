@@ -48,6 +48,7 @@ from tests.fixtures.test_after_serving_world import (  # noqa: F401
     worker_db,
     world,
 )
+from tests.http.test_report_invoices import add_recipient
 from tests.support.contracts import add_fact
 from tests.support.db import ClientFor
 
@@ -463,6 +464,7 @@ async def test_serving_the_answers_serves_the_round(
             served.url("written-questions/answers/sign"), json={"round_id": made["id"], "declaration_confirmed": True}
         )
     ).json()["version"]
+    add_recipient(admin, served.case)  # an email serving needs someone to send to
     resp = await client.post(
         served.url(f"report/versions/{version['id']}/serve"), json={"served_on": "2026-04-01", "sent_via": "email"}
     )

@@ -1,6 +1,7 @@
 """Lay the assembled report out in the expert's own Word template (python-docx).
 
-Paragraphs before the first mapped heading (letterhead, title) are kept. Each section follows in the
+Paragraphs before the first mapped heading (letterhead, title) are kept, and the case's title lines follow
+them on their own page. Each section follows in the
 order `assemble` decided: a mapped section keeps the template's own heading paragraph (its words and
 style, unchanged); any other section gets a copy of a template heading with the section's words. The
 section's paragraphs sit in one block-level content control tagged `section:<key>`, in the template's
@@ -23,7 +24,6 @@ from docx.oxml.ns import qn
 
 from app.core.contracts.profile import ReportTemplate
 from app.features.report.assemble import Assembly, Block, Para, template_mapping
-from app.features.report.words import section_label
 
 Element = Any
 
@@ -47,6 +47,16 @@ def _paragraph(text: str, style_id: str | None) -> Element:
         t.text = text
         r.append(t)
         p.append(r)
+    return p
+
+
+def _page_break(style_id: str | None = None) -> Element:
+    p = OxmlElement("w:p") if style_id is None else _paragraph("", style_id)
+    r = OxmlElement("w:r")
+    br = OxmlElement("w:br")
+    br.set(qn("w:type"), "page")
+    r.append(br)
+    p.append(r)
     return p
 
 
@@ -138,6 +148,16 @@ def _control(document: Any, assembly: Assembly, block: Block, style_id: str | No
     return sdt
 
 
+def _append(body: Element, elements: list[Element]) -> None:
+    """Add at the end of the document's body, before its section properties."""
+    sect = body.find(qn("w:sectPr"))
+    for el in elements:
+        if sect is not None:
+            sect.addprevious(el)
+        else:
+            body.append(el)
+
+
 def _write(
     document: Any,
     assembly: Assembly,
@@ -145,13 +165,9 @@ def _write(
     body_style_for: Callable[[str], str | None],
 ) -> bytes:
     body = document.element.body
-    sect = body.find(qn("w:sectPr"))
     for n, block in enumerate(assembly.blocks, start=1):
-        for el in (heading_for(block.key), _control(document, assembly, block, body_style_for(block.key), 1000 + n)):
-            if sect is not None:
-                sect.addprevious(el)
-            else:
-                body.append(el)
+        control = _control(document, assembly, block, body_style_for(block.key), 1000 + n)
+        _append(body, [heading_for(block.key), control])
     out = io.BytesIO()
     document.save(out)
     return out.getvalue()
@@ -187,10 +203,12 @@ def _in_template(assembly: Assembly, data: bytes, template: ReportTemplate) -> b
     for child in children[children.index(first) :]:
         if child.tag != qn("w:sectPr"):
             body.remove(child)
+    if assembly.title:  # their own front pages stay first; then who and what this report is about
+        _append(body, [*(_paragraph(t, default_body) for t in assembly.title), _page_break(default_body)])
     return _write(
         document,
         assembly,
-        lambda key: kept[key] if key in kept else _relabel(sample, section_label(key, assembly.language)),
+        lambda key: kept[key] if key in kept else _relabel(sample, assembly.heading(key)),
         lambda key: styles.get(key, default_body),
     )
 
@@ -203,9 +221,12 @@ def _standard(assembly: Assembly) -> bytes:
             body.remove(child)
     heading = document.styles["Heading 1"].style_id
     normal = document.styles["Normal"].style_id
-    return _write(
-        document, assembly, lambda key: _paragraph(section_label(key, assembly.language), heading), lambda key: normal
-    )
+    if assembly.title:
+        first, *rest = assembly.title
+        lines = [_paragraph(first, document.styles["Title"].style_id), *(_paragraph(t, normal) for t in rest)]
+        lines.append(_page_break())
+        _append(body, lines)
+    return _write(document, assembly, lambda key: _paragraph(assembly.heading(key), heading), lambda key: normal)
 
 
 def render_docx(assembly: Assembly, data: bytes | None, template: ReportTemplate | None) -> tuple[bytes, bool]:

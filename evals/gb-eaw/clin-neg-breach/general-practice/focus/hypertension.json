@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "hypertension",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that from January 2015 to June 2016 the Defendant failed to diagnose, monitor and treat his high blood pressure, resulting in kidney failure.",
+ "period": {
+  "start": "2015-01-01",
+  "end": "2016-06-30"
+ },
+ "entries": [
+  {"id": "hyp-p01", "kind": "note", "source_type": "primary_care_record", "event_date": "2014-06-10", "text": "Hearing test for work, pass. Nurse's sheet: 178/112, repeat 182/110 (under 140/90).", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["178/112", "182/110"]},
+  {"id": "hyp-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2016-08-16", "text": "Amlodipine 10mg, ramipril 10mg, doxazosin 4mg, 28 of each.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Amlodipine 10mg", "ramipril 10mg", "doxazosin 4mg"]},
+  {"id": "hyp-p03", "kind": "appointment_booking", "source_type": "primary_care_record", "event_date": "2014-09-16", "text": "24 hour blood pressure monitor fitting. Did not attend.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["24 hour blood pressure monitor", "Did not attend"]},
+  {"id": "hyp-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-05-14", "text": "Medical for work. BP normal 124/78. No headaches, no visual disturbance.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["BP normal 124/78", "No headaches", "no visual disturbance"]},
+  {"id": "hyp-p05", "kind": "note", "source_type": "primary_care_record", "event_date": "2014-10-14", "text": "Gym flagged hypertenshun, blood presure sky high on their machine. Told book Dr.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["hypertenshun", "blood presure"]},
+  {"id": "hyp-p06", "kind": "note", "source_type": "hospital", "event_date": "2016-10-18", "text": "HTN uncontrolled, LVH on ECG, CKD4. ABPM never done.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["HTN", "LVH", "CKD4", "ABPM"]},
+  {"id": "hyp-p07", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-07-15", "text": "BP l9O/ll8 ?rpt ... |arge cuff ... f0r ta6s ... n0t c0|l", "ocr_confidence": 0.6, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["BP l9O/ll8 ?rpt", "f0r ta6s"]},
+  {"id": "hyp-p08", "kind": "note", "source_type": "hospital", "event_date": "1999-08-24", "text": "Fracture clinic. Pressure 160/100 noted, GP to follow up. Plaster off.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Pressure 160/100 noted, GP to follow up"]},
+  {"id": "hyp-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-11-18", "text": "Ear wax. Driving licence photo. Knee clicking. Optician saw bleeding at the back of both eyes and said see doctor about pressure. Moisturiser.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Optician saw bleeding at the back of both eyes and said see doctor about pressure"]},
+  {"id": "hyp-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-08-23", "text": "ZZR101 added.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZR101"]},
+  {"id": "hyp-p11", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-12-09", "text": "Cuff reading was through the roof at the chemist. Morning head pounding. Urine frothy like beer.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Cuff reading was through the roof", "Urine frothy like beer"]},
+  {"id": "hyp-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-02-21", "text": "Both parents on blood pressure tablets, father on dialysis.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Both parents on blood pressure tablets", "on dialysis"]},
+  {"id": "hyp-n001", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2011-05-05", "text": "Blood pressure leaflets restocked in waiting room.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hyp-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-06-15", "text": "Pressure washer injury to toe, skin only.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hyp-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-08-27", "text": "High instep, sore forefoot.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hyp-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-06-10", "text": "Tyre pressure light on, late for appointment.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hyp-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-11-29", "text": "Under pressure at work, coping well, wants no help.", "planted": false, "core": true, "lookalike": true},
+  {"id": "hyp-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-05-23", "text": "Pressure mark from glasses on nose.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hyp-n007", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2009-02-09", "text": "Blood pressure cuff recalibrated, sticker added.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hyp-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-07-15", "text": "Salt lamp query, harmless.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hyp-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-02-28", "text": "Frozen shoulder improving, reach now behind back.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n010", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-04-04", "text": "Ingrowing toenail, soaking and cotton wool.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-01-15", "text": "Tinnitus, long standing, managing well. Leaflet.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-10-10", "text": "Sunburn on shoulders, cool showers.", "planted": false, "core": true, "lookalike": false},
+  {"id": "hyp-n013", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-09-11", "text": "Impetigo at corner of nose, cream five days.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n014", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-04-14", "text": "Insect bites on ankles from garden. Steroid cream.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-01-03", "text": "Snoring, partner sleeps next door. Mouth guard suggested.", "planted": false, "core": true, "lookalike": false},
+  {"id": "hyp-n016", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2008-11-04", "text": "Cradle cap question about grandchild. Oil and soft brush.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-03-09", "text": "Nail split after gardening. File short.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-11-11", "text": "Rosacea stable on gel.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n019", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2008-06-16", "text": "Rang for date of last tetanus. Given.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hyp-n020", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2011-08-08", "text": "Wants to know whether surgery is open on bank holiday. Told.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

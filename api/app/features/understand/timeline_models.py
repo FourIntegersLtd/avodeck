@@ -67,6 +67,8 @@ class Lane(BaseModel):
     icon: str | None = None
     subtitle: str | None = None
     series: list[Series] | None = None
+    grouped_by_day: bool = False
+    """The list shows this lane's entries of one day as one row."""
 
 
 class TimelineSource(BaseModel):
@@ -141,6 +143,9 @@ class Overview(BaseModel):
     """The ribbon: the whole record, counted per lane per month (`months` are "YYYY-MM")."""
 
     range: Range | None = None
+    # Every entry in the first (last) month of `range` is a date to check: that end is not certain.
+    first_to_check: bool | None = None
+    last_to_check: bool | None = None
     months: list[str] = []
     lanes: list[OverviewLane] = []
     pins: list[Pin] = []

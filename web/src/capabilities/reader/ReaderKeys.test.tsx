@@ -39,7 +39,8 @@ test("switching them on is in Keyboard shortcuts", async () => {
   await screen.findByRole("button", { name: "I've read this page" });
   const menu = await moreTools(user);
   await user.click(within(menu).getByRole("menuitem", { name: "Keyboard shortcuts" }));
-  await user.click(within(menu).getByRole("menuitemcheckbox", { name: "Use single keys to mark and turn pages" }));
+  const shortcuts = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+  await user.click(within(shortcuts).getByRole("checkbox", { name: "Use single keys to mark and turn pages" }));
   await user.keyboard("{Escape}");
   await user.keyboard("r");
   await waitFor(() => expect(api.reads).toHaveLength(1));

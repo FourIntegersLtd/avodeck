@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "heart_failure",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "It is alleged that between November 2018 and April 2019 the Defendant failed to investigate the Deceased's breathlessness and ankle swelling, did not request a BNP or echocardiogram, and missed heart failure.",
+ "period": {
+  "start": "2018-11-01",
+  "end": "2019-04-30"
+ },
+ "entries": [
+  {"id": "hea-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-08-14", "text": "Skin tag tied off. Lab screen: NT-proBNP 6840 ng/L (under 400). Review skin 2/52.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["NT-proBNP 6840 ng/L"]},
+  {"id": "hea-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2019-06-11", "text": "Furosemide 80mg mornings, spironolactone 25mg, sacubitril with valsartan 24/26.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Furosemide 80mg", "spironolactone 25mg", "sacubitril with valsartan"]},
+  {"id": "hea-p03", "kind": "appointment_booking", "source_type": "hospital", "event_date": "2018-09-11", "text": "Echocardiogram. DNA. Referral returned.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Echocardiogram", "DNA"]},
+  {"id": "hea-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-03-20", "text": "Cough. No ankle swelling, no orthopnoea, lung bases clear.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No ankle swelling", "no orthopnoea", "lung bases clear"]},
+  {"id": "hea-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-09-25", "text": "Swolen ankels, breathles lying flat. ? salt. Support socks.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["Swolen ankels", "breathles"]},
+  {"id": "hea-p06", "kind": "note", "source_type": "hospital", "event_date": "2019-06-04", "text": "HFrEF, LVEF 24%, NYHA III. CRT-D referral.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["HFrEF", "LVEF 24%", "NYHA III", "CRT-D"]},
+  {"id": "hea-p07", "kind": "home_visit", "source_type": "primary_care_record", "event_date": "2018-10-09", "text": "0edema t0 knces, JVP ^, creps b0th ba5es. frus. 4Omg?", "ocr_confidence": 0.6, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["0edema t0 knces", "JVP ^"]},
+  {"id": "hea-p08", "kind": "note", "source_type": "hospital", "event_date": "2007-01-16", "text": "Heart muscle weakened after chemotherapy, yearly scan suggested.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Heart muscle weakened after chemotherapy"]},
+  {"id": "hea-p09", "kind": "home_visit", "source_type": "primary_care_record", "event_date": "2018-10-16", "text": "Pendant alarm tested. Carer change. Cat flap draught. Sleeping in the armchair because he drowns if he lies down. Toenails cut.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Sleeping in the armchair because he drowns if he lies down"]},
+  {"id": "hea-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2019-05-21", "text": "ZZH201 entered.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZH201"]},
+  {"id": "hea-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2018-10-23", "text": "Socks leave trenches in his legs, slippers no longer go on, put on ten pounds in a week and up gasping at 3am.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Socks leave trenches in his legs", "slippers no longer go on", "put on ten pounds in a week"]},
+  {"id": "hea-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-07-05", "text": "Brother had heart transplant for cardiomyopathy. ECG offered.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Brother had heart transplant for cardiomyopathy"]},
+  {"id": "hea-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-02-01", "text": "Failure of hearing aid battery, replaced.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-07-22", "text": "Water retention before period in wife, asks on her behalf.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-05-05", "text": "Fluid balance bike for son, fell off, graze.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-12-31", "text": "Ankle tattoo inflamed, settling.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-10-11", "text": "Heart shaped birthmark, normal.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-10-20", "text": "Congested nose, saline rinse.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-12-11", "text": "Swollen finger, ring cut off, fine.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-10-22", "text": "Breathless with laughter, in good form.", "planted": false, "core": false, "lookalike": true},
+  {"id": "hea-n009", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2018-09-09", "text": "Asks for number of local chiropodist.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n010", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2013-01-13", "text": "Lost sick certificate for gym refund. Copy printed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n011", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2015-12-24", "text": "Cream for athlete's foot, which shelf. Pharmacy to advise.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n012", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2019-02-12", "text": "Chasing passport countersignature. Not a service offered.", "planted": false, "core": true, "lookalike": false},
+  {"id": "hea-n013", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2012-10-29", "text": "Would like appointment moved from Tuesday to Thursday. Done.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n014", "kind": "home_visit", "source_type": "primary_care_record", "event_date": "2011-06-04", "text": "Visit to neighbour, wrong door knocked, no contact with patient.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n015", "kind": "note", "source_type": "primary_care_record", "event_date": "2012-07-30", "text": "Hepatitis A vaccine, left arm. Batch noted.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n016", "kind": "note", "source_type": "primary_care_record", "event_date": "2018-07-19", "text": "Typhoid vaccine given for travel.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n017", "kind": "note", "source_type": "primary_care_record", "event_date": "2014-09-06", "text": "Tetanus, diphtheria and polio booster given.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n018", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-07-08", "text": "Shingles vaccine given right arm.", "planted": false, "core": false, "lookalike": false},
+  {"id": "hea-n019", "kind": "note", "source_type": "primary_care_record", "event_date": "2018-11-16", "text": "Height and weight taken for private medical.", "planted": false, "core": true, "lookalike": false},
+  {"id": "hea-n020", "kind": "note", "source_type": "primary_care_record", "event_date": "2013-02-07", "text": "Suture removal from eyebrow, healed.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

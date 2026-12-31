@@ -29,8 +29,10 @@ from app.core.ai import ocr as ocr_calls
 from app.core.ai.kit import InvalidOutput
 from app.core.config import ConfigError
 from app.core.contracts.case_identity import Identity, identity_for
+from app.core.contracts.fact_values import open_rows, value_columns
 from app.core.contracts.facts import CITABLE_STATUSES
 from app.core.contracts.questions import confirmed_questions
+from app.core.contracts.served import take_report_turn
 from app.core.jobs import JobContext, registry
 from app.core.notifications import notify
 from app.core.packs import MergedPack
@@ -256,10 +258,12 @@ async def find_may_matter(ctx: JobContext) -> None:
             return
         facts = await fetch_all(
             conn,
-            "select f.id, f.page_id, f.value from app.facts f join app.pages p on p.id = f.page_id"
+            f"select f.id, f.page_id, {await value_columns(conn)}"  # noqa: S608
+            " from app.facts f join app.pages p on p.id = f.page_id"
             " where f.case_id = %s and p.created_at > %s and f.status = any(%s) order by p.bundle_page_no, f.id",
             (ctx.case_id, served_at, OFFERED_STATUSES),
         )
+        await open_rows(conn, crypto, ctx.case_id, facts)
         questions = await confirmed_questions(conn, ctx.case_id)
         if not facts or not questions:
             return
@@ -557,6 +561,7 @@ async def build_supplementary(ctx: JobContext) -> None:
     pack = await _pack(ctx)
     storage, crypto = current().files()
     async with ctx.transaction() as conn:
+        await take_report_turn(conn, ctx.case_id)
         served = await served_version(conn, ctx.case_id)
         if served is None:
             return

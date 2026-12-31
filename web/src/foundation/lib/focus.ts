@@ -4,7 +4,7 @@ import { useResource, type Resource } from "./useResource";
 export type FocusChoice = Schemas["FocusChoice"];
 
 /** What the server says about focused review for one case (`GET /v1/cases/{id}/focus-choice`): whether the staff flag
- * is on for the case's named expert (`available`), the case's own choice, the expert's account default and the
+ * is on for the case's named expert (`available`), the choice saved on the case, the expert's default for new cases and the
  * resolved `on`. Nothing is worked out in the browser. With no case there is nothing to ask and no data. A change to
  * the case (such as the setup screen's switch) empties this answer, so the next screen asks again. */
 export function useFocusChoice(caseId: string | undefined): Resource<FocusChoice | undefined> {

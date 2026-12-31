@@ -59,4 +59,3 @@ def test_a_page_in_the_request_is_written_as_a_page(library: packs.PackLibrary, 
 def test_the_loaded_word_list_covers_more_than_a_handful(library: packs.PackLibrary) -> None:
     words = library.combine(*LAUNCH.codes).loaded_language()
     assert {"clearly", "negligent", "shocking", "reckless"} <= set(words)
-

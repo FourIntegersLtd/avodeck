@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from app.core.ai.kit import AiTask
 from app.core.packs import MergedPack
@@ -27,7 +27,17 @@ T06B_MAX_ISSUES = 20  # the most issues taken from one letter
 T06C_MAX_TERMS = 12  # the most words taken for one issue
 PARA_REF = {"type": ["string", "null"], "maxLength": 80}
 OTHER_SECTION = "other"
-PREFILL_FIELDS = ("instructing_party_name", "instructing_party_type", "party_role", "due_date", "court_track")
+# What the model may suggest (T-04). Who the case is about is never asked for: the expert writes it (rule 7).
+PrefillField = Literal[
+    "instructing_party_name",
+    "instructing_party_type",
+    "party_role",
+    "due_date",
+    "court_track",
+    "instructing_party_firm",
+    "other_side_name",
+]
+PREFILL_FIELDS: tuple[str, ...] = get_args(PrefillField)
 
 
 @cache
@@ -56,7 +66,8 @@ def t06(pack: MergedPack) -> AiTask:
         "properties": {
             **copied,
             "kind": {"type": "string", "enum": kinds},
-            "short_title": {"type": "string", "minLength": 1, "maxLength": 80},
+            # nullable: strict tool use makes an optional property required and nullable (core/ai/strict.py)
+            "short_title": {"type": ["string", "null"], "minLength": 1, "maxLength": 80},
         },
     }
     assumption = {
@@ -74,7 +85,10 @@ def t06(pack: MergedPack) -> AiTask:
             "assumptions": {"type": "array", "maxItems": 60, "items": assumption},
         },
     }
-    return AiTask(task_id="T-06", prompt_version=version, model="sonnet", system=system, schema=schema)
+    # every copied word is cited by id, so a long letter needs far more than the default output
+    return AiTask(
+        task_id="T-06", prompt_version=version, model="sonnet", system=system, schema=schema, max_tokens=16_000
+    )
 
 
 def t06b(pack: MergedPack) -> AiTask:

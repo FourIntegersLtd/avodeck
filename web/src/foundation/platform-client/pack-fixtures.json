@@ -38,6 +38,7 @@
         "items": [
           {
             "key": "qualifications",
+            "section": "findings",
             "text_key": "zz.qualifications"
           }
         ],
@@ -230,6 +231,12 @@
           "colour": "red",
           "key": "capacity",
           "label_key": "zz.question_type.capacity",
+          "legal_test": "Zz capacity test",
+          "opinion_views": [
+            "zz_view_ok",
+            "zz_view_edge",
+            "zz_view_poor"
+          ],
           "parts": [
             {
               "key": "zz_a",
@@ -245,6 +252,10 @@
           "colour": "green",
           "key": "liability",
           "label_key": "zz.question_type.liability",
+          "opinion_views": [
+            "zz_view_ok",
+            "zz_view_poor"
+          ],
           "parts": [
             {
               "key": "zz_b",
@@ -263,24 +274,29 @@
       ],
       "report_appendices": [
         {
+          "hint": "Zz say how.",
           "key": "methodology",
           "label": "Zz method"
         }
       ],
       "report_sections": [
         {
+          "hint": "Zz say who you are.",
           "key": "introduction",
           "label": "Zz opening"
         },
         {
+          "hint": "Zz say what was found.",
           "key": "findings",
           "label": "Zz findings"
         },
         {
+          "hint": "Zz give the view.",
           "key": "opinion",
           "label": "Zz view"
         },
         {
+          "hint": "Zz sign off.",
           "key": "declarations",
           "label": "Zz closing words"
         }
@@ -321,9 +337,9 @@
       ],
       "timezone": "America/Halifax",
       "versions": {
-        "case_type": "zz-case@0.0.4",
-        "jurisdiction": "zz-test@0.0.6",
-        "specialty": "zz-specialty@0.0.2"
+        "case_type": "zz-case@0.0.5",
+        "jurisdiction": "zz-test@0.0.7",
+        "specialty": "zz-specialty@0.0.3"
       },
       "vocabulary": {
         "as_seen_title": "What the therapist had in hand",
@@ -332,6 +348,7 @@
         "company_registered_office": "1 Fixture Way, Zed City, ZZ1 1ZZ, Zedland",
         "company_registration_place": "Zedland",
         "court_bundle": "hearing binder",
+        "court_number": "Zz docket number",
         "coverage_question": "zz coverage question?",
         "coverage_roles": {
           "practitioner": "zz practitioner",
@@ -343,6 +360,13 @@
         "finding_titles": {
           "zz_measurement_unanswered": "zz measurement unanswered",
           "zz_session_length_recorded": "zz no session length"
+        },
+        "focus_reasons": {
+          "zz_alpha_family": "zz alpha family",
+          "zz_alpha_signs": "zz alpha signs",
+          "zz_low_measure": "zz low measure",
+          "zz_remedy": "zz remedy given",
+          "zz_visit": "zz visit made"
         },
         "instructing_party_request": {
           "body": "To the {greeting},\n\nFor file {case_reference} please supply:\n{missing_items}\n\nLegible copies needed:\n{clearer_copies}\n\n{expert_name}",
@@ -386,6 +410,13 @@
           "instructing_side": "petitioners",
           "other_side": "respondents"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "practice": "clinic",
         "report_rules_name": "Rule Z",
         "request_extension": {
@@ -460,6 +491,7 @@
         "items": [
           {
             "key": "qualifications",
+            "section": "findings",
             "text_key": "zz.qualifications"
           }
         ],
@@ -511,11 +543,12 @@
       "locale": "en-ZZ",
       "name": "Testland",
       "timezone": "America/Halifax",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "vocabulary": {
         "company_registered_office": "1 Fixture Way, Zed City, ZZ1 1ZZ, Zedland",
         "company_registration_place": "Zedland",
         "court_bundle": "hearing binder",
+        "court_number": "Zz docket number",
         "declaration_name": "affirmation",
         "expert_meeting": "expert conference",
         "expert_meeting_document": "conference minute",
@@ -545,6 +578,13 @@
           "instructing_side": "petitioners",
           "other_side": "respondents"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "report_rules_name": "Rule Z",
         "request_extension": {
           "days": "9",
@@ -696,6 +736,7 @@
         "items": [
           {
             "key": "qualifications",
+            "section": "cv",
             "text": "Details of the expert's qualifications"
           },
           {
@@ -704,6 +745,7 @@
           },
           {
             "key": "instructions",
+            "section": "instructions",
             "text": "A statement of the substance of all material instructions (written or oral)"
           },
           {
@@ -716,10 +758,12 @@
           },
           {
             "key": "range_of_opinion",
+            "section": "range_of_opinion",
             "text": "Where there is a range of opinion, a summary of the range and reasons for the expert's own opinion"
           },
           {
             "key": "summary",
+            "section": "summary",
             "text": "A summary of the conclusions reached"
           },
           {
@@ -728,6 +772,7 @@
           },
           {
             "key": "duty_and_truth",
+            "section": "declarations",
             "text": "A statement that the expert understands and has complied with their duty to the court, is aware of PD35 and the Guidance, and a statement of truth"
           }
         ],
@@ -1186,6 +1231,12 @@
           "colour": "blue",
           "key": "breach",
           "label_key": "question_type.breach",
+          "legal_test": "Breach of duty",
+          "opinion_views": [
+            "within_range",
+            "at_limit",
+            "below_standard"
+          ],
           "parts": [
             {
               "key": "standard",
@@ -1201,6 +1252,7 @@
           "colour": "amber",
           "key": "causation",
           "label_key": "question_type.causation",
+          "opinion_views": [],
           "parts": [
             {
               "key": "effect",
@@ -1216,6 +1268,7 @@
           "colour": "green",
           "key": "other",
           "label_key": "question_type.other",
+          "opinion_views": [],
           "parts": [
             {
               "key": "whole",
@@ -1230,60 +1283,74 @@
       ],
       "report_appendices": [
         {
+          "hint": "Your qualifications and experience.",
           "key": "cv",
           "label": "My CV"
         },
         {
+          "hint": "Plain meanings of the medical words you use.",
           "key": "glossary",
           "label": "Glossary"
         },
         {
+          "hint": "Each document you relied on.",
           "key": "documents_list",
           "label": "List of documents"
         },
         {
+          "hint": "How you went through the records, and what you did not read.",
           "key": "methodology",
           "label": "How I carried out this review"
         },
         {
+          "hint": "Dated events with their page numbers.",
           "key": "chronology",
           "label": "Chronology"
         }
       ],
       "report_sections": [
         {
+          "hint": "Who you are, what you were asked to do, and who the report is about.",
           "key": "introduction",
           "label": "Introduction"
         },
         {
+          "hint": "The substance of every instruction you were given, written or spoken.",
           "key": "instructions",
           "label": "My instructions"
         },
         {
+          "hint": "The records and other papers you were given.",
           "key": "documents",
           "label": "Documents I have seen"
         },
         {
+          "hint": "The history before the events in question.",
           "key": "background",
           "label": "Background"
         },
         {
+          "hint": "The events in date order, as the records show them.",
           "key": "what_happened",
           "label": "What happened"
         },
         {
+          "hint": "Your answer to each question, with your reasons.",
           "key": "opinion",
           "label": "My opinion"
         },
         {
+          "hint": "The other views a responsible body could hold, and why you prefer yours.",
           "key": "range_of_opinion",
           "label": "Range of opinion"
         },
         {
+          "hint": "Your conclusions in a few short paragraphs.",
           "key": "summary",
           "label": "Summary of my conclusions"
         },
         {
+          "hint": "The statements the court requires, in their set words.",
           "key": "declarations",
           "label": "Declarations"
         }
@@ -1336,10 +1403,10 @@
       ],
       "timezone": "Europe/London",
       "versions": {
-        "case_type": "clin-neg-breach@2026.10.3",
-        "jurisdiction": "gb-eaw@2026.10.6",
-        "overlay": "gb-eaw/general-practice@2026.10.1",
-        "specialty": "general-practice@2026.10.2"
+        "case_type": "clin-neg-breach@2026.10.5",
+        "jurisdiction": "gb-eaw@2026.10.8",
+        "overlay": "gb-eaw/general-practice@2026.12.1",
+        "specialty": "general-practice@2026.12.1"
       },
       "vocabulary": {
         "as_seen_title": "As the GP saw it",
@@ -1348,6 +1415,7 @@
         "company_registered_office": "82a James Carter Road, Mildenhall, IP28 7DE, England, UK",
         "company_registration_place": "England and Wales",
         "court_bundle": "trial bundle",
+        "court_number": "Court or claim number",
         "court_tracks": {
           "fast": "fast track",
           "intermediate": "intermediate track",
@@ -1372,6 +1440,25 @@
           "referral_acknowledged": "A referral was not acknowledged in time",
           "repeat_medicine_monitoring": "A repeat medicine was issued without its monitoring test",
           "safety_netting_recorded": "No safety-netting advice recorded"
+        },
+        "focus_reasons": {
+          "advice": "Advice given",
+          "anaemia": "Tiredness or a low blood count",
+          "appointment": "Appointment",
+          "bleeding": "Bleeding",
+          "bowel_habit": "A change in bowel habit",
+          "bowel_tests": "Bowel tests",
+          "condition": "Condition",
+          "examination_finding": "Examination finding",
+          "family_history": "Family history",
+          "medicine": "Medicine",
+          "past_history": "Past history",
+          "piles": "Haemorrhoids (piles)",
+          "referral": "Referral",
+          "symptom": "Symptom",
+          "test_request": "Test asked for",
+          "test_result": "Test result",
+          "weight_or_mass": "Weight loss or a lump"
         },
         "instructing_party_request": {
           "body": "Dear {greeting},\n\nThank you for the records in this case ({case_reference}). Having gone through the bundle, I need the following before I can finish my report.\n\nRecords that appear to be missing:\n{missing_items}\n\nPages I need a clearer copy of:\n{clearer_copies}\n\nKind regards,\n{expert_name}",
@@ -1441,11 +1528,18 @@
           "joint": "jointly instructed parties",
           "other_side": "defendants"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "practice": "GP surgery",
         "report_rules_name": "Part 35",
         "request_extension": {
           "days": "14",
-          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether the {instructing_party} can agree to this."
+          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether you can agree to this."
         },
         "request_notes": {
           "page_reference": "p. {page}",
@@ -1558,6 +1652,7 @@
         "items": [
           {
             "key": "qualifications",
+            "section": "cv",
             "text": "Details of the expert's qualifications"
           },
           {
@@ -1566,6 +1661,7 @@
           },
           {
             "key": "instructions",
+            "section": "instructions",
             "text": "A statement of the substance of all material instructions (written or oral)"
           },
           {
@@ -1578,10 +1674,12 @@
           },
           {
             "key": "range_of_opinion",
+            "section": "range_of_opinion",
             "text": "Where there is a range of opinion, a summary of the range and reasons for the expert's own opinion"
           },
           {
             "key": "summary",
+            "section": "summary",
             "text": "A summary of the conclusions reached"
           },
           {
@@ -1590,6 +1688,7 @@
           },
           {
             "key": "duty_and_truth",
+            "section": "declarations",
             "text": "A statement that the expert understands and has complied with their duty to the court, is aware of PD35 and the Guidance, and a statement of truth"
           }
         ],
@@ -1654,11 +1753,12 @@
       "locale": "en-GB",
       "name": "England and Wales",
       "timezone": "Europe/London",
-      "version": "2026.10.6",
+      "version": "2026.10.8",
       "vocabulary": {
         "company_registered_office": "82a James Carter Road, Mildenhall, IP28 7DE, England, UK",
         "company_registration_place": "England and Wales",
         "court_bundle": "trial bundle",
+        "court_number": "Court or claim number",
         "court_tracks": {
           "fast": "fast track",
           "intermediate": "intermediate track",
@@ -1711,10 +1811,17 @@
           "joint": "jointly instructed parties",
           "other_side": "defendants"
         },
+        "period_joining_words": [
+          "to",
+          "and",
+          "until",
+          "till",
+          "through"
+        ],
         "report_rules_name": "Part 35",
         "request_extension": {
           "days": "14",
-          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether the {instructing_party} can agree to this."
+          "text": "If these records arrive late I may need up to {days} more days to finish my report. Please let me know whether you can agree to this."
         },
         "request_notes": {
           "page_reference": "p. {page}",

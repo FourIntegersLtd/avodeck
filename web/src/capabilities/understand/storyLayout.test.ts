@@ -1,7 +1,8 @@
 // S11 story board layout: entries are grouped by lane and day, ranked by what matters most, packed into a few
 // rows without overlapping, and whatever does not fit is folded into counted marks. Pure functions, no browser.
 import { describe, expect, test } from "vitest";
-import { axisMarks, AXIS_CHAR_PX, foldChips, groupByDay, layoutLane, levelFor, nextEntryAfter, type StoryGroup } from "./storyLayout";
+import { MARKED_CHIP } from "./boardGeometry";
+import { axisMarks, AXIS_CHAR_PX, foldChips, groupByDay, layoutLane, levelFor, nextEntryAfter, placeChips, type StoryGroup } from "./storyLayout";
 import { event, Q_1 } from "./testing";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -95,6 +96,22 @@ describe("foldChips", () => {
   });
 });
 
+describe("placeChips", () => {
+  const TO_CHECK = {} as StoryGroup; // stands for a group holding a date to check
+  const chip = (x: number, n = 1, groups: StoryGroup[] = []) => ({ x, count: n, groups });
+  const marked = (c: { groups: StoryGroup[] }) => c.groups.includes(TO_CHECK);
+
+  test("a wider, marked chip never covers its neighbour: the two are counted together", () => {
+    const got = placeChips([chip(800, 3), chip(990, 2, [TO_CHECK])], 1000, marked);
+    expect(got.map((c) => [c.left, c.count])).toEqual([[1000 - MARKED_CHIP, 5]]);
+  });
+
+  test("chips with room for both keep their places", () => {
+    const got = placeChips([chip(100), chip(400), chip(990, 1, [TO_CHECK])], 1000, marked);
+    expect(got.map((c) => c.left)).toEqual([100, 400, 1000 - MARKED_CHIP]);
+  });
+});
+
 describe("levelFor", () => {
   test("a long window shows years, a middling one months, a short one days", () => {
     expect(levelFor("2004-01-01", "2024-12-31")).toBe("years");
@@ -151,4 +168,14 @@ describe("axisMarks", () => {
     expect(marks[0]!.label).toBe("1990");
     for (let i = 1; i < marks.length; i++) expect(((marks[i]!.at - marks[i - 1]!.at) / (e - s)) * 400).toBeGreaterThanOrEqual(need(marks[i - 1]!.label));
   });
+});
+
+// A-11: a label that starts just before the right edge is sliced off by the chart's frame.
+test("no axis label runs past the end of the chart", () => {
+  const track = 1000;
+  const marks = axisMarks(Date.UTC(2015, 0, 1), Date.UTC(2024, 6, 1), "years", track);
+  const span = Date.UTC(2024, 6, 1) - Date.UTC(2015, 0, 1);
+  const rights = marks.map((m) => ((m.at - Date.UTC(2015, 0, 1)) / span) * track + m.label.length * AXIS_CHAR_PX + 16);
+  expect(marks.length).toBeGreaterThan(3);
+  expect(Math.max(...rights)).toBeLessThanOrEqual(track);
 });

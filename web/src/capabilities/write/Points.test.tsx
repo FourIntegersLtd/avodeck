@@ -185,12 +185,12 @@ test("a question tab says when its points are done", async () => {
 test("the done line shows only once this question's points are settled", async () => {
   serve("launch");
   const first = renderAt(`${url}?q=${Q1}`);
-  expect(await screen.findByText("Done for question 1. You can now write your opinion.")).toBeInTheDocument();
+  expect(await screen.findByText("Your points for question 1 are sorted. You can write your opinion when you are ready.")).toBeInTheDocument();
   first.unmount();
   serve("launch");
   renderAt(`${url}?q=${Q2}`);
   await screen.findByRole("region", { name: sides("launch")[0]!.label });
-  expect(screen.queryByText(/^Done for question/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Your points for question/)).not.toBeInTheDocument();
 });
 
 test("a relevant fact the draft has not used links to the page as the clinician saw it", async () => {
@@ -251,4 +251,22 @@ describe("when nothing is linked to the question yet (U-049)", () => {
     await screen.findByText("Bleeding for 3 weeks");
     expect(screen.queryByRole("region", { name: M["write.points.unlinked"]! })).not.toBeInTheDocument();
   });
+});
+
+test("no done line until there is something on a side, and it appears once a point is kept", async () => {
+  const { sent, record } = serve("launch", { points: pointsBody("launch", { points: [pointOut({ status: "suggested" })] }) });
+  let kept = false;
+  server.use(
+    http.get("/v1/cases/:caseId/write-progress", () => ok(progress({ questions: [{ question_id: Q1, number: 1, short_title: "February bloods", points_done: kept, has_opinion: false, answered: false }] }), 1)),
+    http.patch("/v1/cases/:caseId/points/:id", async ({ request }) => {
+      await record(request);
+      kept = true;
+      return ok(pointOut({ status: "accepted", version: 2 }), 2);
+    }),
+  );
+  const { user } = renderAt(`/cases/${CASE_A}/points?q=${Q1}`);
+  const done = "Your points for question 1 are sorted. You can write your opinion when you are ready.";
+  await user.click(await screen.findByRole("button", { name: M["write.points.keep"]! }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(await screen.findByText(done)).toBeInTheDocument();
 });

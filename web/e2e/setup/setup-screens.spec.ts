@@ -57,3 +57,78 @@ test("S06 What you've been asked", async ({ page }) => {
   await expect(page.getByText("1 of 3 questions and assumptions confirmed")).toBeVisible();
   await expectAccessible(page);
 });
+
+test("S06b Issues and the dates you will read in full: confirming without the dates to read in full asks for them", async ({ page }) => {
+  await page.goto(`/cases/${CASE_A}/issues`);
+  await expect(page.getByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeVisible();
+  const dates = page.getByRole("form", { name: "Must read in full" });
+  await expect(dates.getByText("Every entry with no date")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm issues" }).click();
+  await expect(dates.getByRole("alert")).toBeVisible();
+  await expect(dates.getByLabel("First day")).toBeFocused();
+  await expectAccessible(page);
+});
+
+// ROUGH-020: the bar of buttons stays at the bottom of a tall window, and never covers the box just opened.
+for (const height of [560, 760]) {
+  test(`S06b the box for an issue of your own is clear of the button bar in a window ${height}px tall`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    await page.goto(`/cases/${CASE_A}/issues`);
+    await page.getByRole("button", { name: "Add an issue of your own" }).click();
+    const box = page.getByLabel("The issue, in your words");
+    await expect(box).toBeFocused();
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Add this issue" })).toBeInViewport({ ratio: 1 });
+    const form = (await page.getByRole("form", { name: "Add an issue of your own" }).boundingBox())!;
+    const bar = (await page.locator(".av-setup-footer").boundingBox())!;
+    expect(form.y + form.height).toBeLessThanOrEqual(bar.y + 1);
+    await page.keyboard.type("Whether the follow-up was arranged"); // the button is off until there is something to add
+    await page.getByRole("button", { name: "Add this issue" }).click({ trial: true }); // and nothing lies over it
+  });
+}
+
+// The bar of buttons sticks to the bottom of a small screen too, with its buttons still 52px tall, and still never
+// covers the box just opened.
+for (const [width, height] of [[390, 740], [768, 900], [1280, 560]] as const) {
+  test(`S06b the button bar stays at the bottom of a ${width} by ${height}px screen`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/cases/${CASE_A}/issues`);
+    await expect(page.getByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeVisible();
+    const bar = page.locator(".av-setup-footer");
+    const add = page.getByRole("button", { name: "Add an issue of your own" });
+    await expect(add).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const stuck = (await bar.boundingBox())!;
+    expect(Math.round(stuck.y + stuck.height)).toBeLessThanOrEqual(height);
+    for (const button of await bar.getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(52);
+    await add.click();
+    const box = page.getByLabel("The issue, in your words");
+    await expect(box).toBeFocused();
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Add this issue" })).toBeInViewport({ ratio: 1 });
+    const form = (await page.getByRole("form", { name: "Add an issue of your own" }).boundingBox())!;
+    expect(form.y + form.height).toBeLessThanOrEqual((await bar.boundingBox())!.y + 1);
+  });
+}
+
+// WCAG 2.4.11: whatever takes the cursor when tabbing is not left wholly under the bar of buttons.
+for (const [width, height] of [[1280, 560], [390, 740]] as const) {
+  test(`S06b nothing focused by tabbing hides under the button bar at ${width} by ${height}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/cases/${CASE_A}/issues`);
+    await expect(page.getByRole("button", { name: "Add an issue of your own" })).toBeVisible();
+    const hidden: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      const under = await page.evaluate(() => {
+        const bar = document.querySelector(".av-setup-footer")!;
+        const el = document.activeElement as HTMLElement | null;
+        if (!el || el === document.body || bar.contains(el)) return null;
+        const box = el.getBoundingClientRect();
+        return box.top >= bar.getBoundingClientRect().top - 1 ? (el.getAttribute("aria-label") ?? el.textContent ?? el.tagName) : null;
+      });
+      if (under !== null) hidden.push(under);
+    }
+    expect(hidden).toEqual([]);
+  });
+}

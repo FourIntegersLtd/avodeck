@@ -78,13 +78,13 @@ test("adding who instructed you sends their type in the pack's key, and a second
   );
   const { user } = renderAt(`/cases/${CASE_A}/details`);
   const who = await screen.findByRole("region", { name: "Who instructed you?" });
-  await user.type(within(who).getByLabelText("Their name"), "Ms Rees");
+  await user.type(within(who).getByLabelText("Name of the person who instructed you"), "Ms Rees");
   await user.type(within(who).getByLabelText("Firm or organisation"), "Rees & Co");
   await user.click(screen.getByRole("button", { name: "Save case details" }));
   await waitFor(() => expect(sent).toEqual([{ type_key: "lawyer", name: "Ms Rees", firm: "Rees & Co" }]));
   expect(await within(who).findByText("Ms Rees, Rees & Co")).toBeInTheDocument();
   await user.click(within(who).getByRole("button", { name: "Add another (if you're instructed jointly)" }));
-  await user.type(within(who).getByLabelText("Their name"), "Mr Hale");
+  await user.type(within(who).getByLabelText("Name of the person who instructed you"), "Mr Hale");
   await user.type(within(who).getByLabelText("Firm or organisation"), "Hale LLP");
   await user.click(screen.getByRole("button", { name: "Save case details" }));
   expect(await within(who).findByText("You're instructed jointly. Notes go to everyone who instructed you.")).toBeInTheDocument();

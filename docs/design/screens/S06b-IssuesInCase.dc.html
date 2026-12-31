@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Issues in this case</title>
-<!-- Mock-up for decision 0039 (planned, flag focus_filter). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
+<title>Issues and the dates you will read in full</title>
+<!-- Mock-up for decisions 0039 and 0048 (flag focus_filter). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
 <style>
 body{margin:0;background:#F6F7F5;font-family:'Atkinson Hyperlegible',system-ui,sans-serif;color:#16201B;font-size:17px;line-height:1.5}
@@ -22,14 +22,32 @@ body{margin:0;background:#F6F7F5;font-family:'Atkinson Hyperlegible',system-ui,s
   <span style="font-size:19px;font-weight:700;color:#0F3D2C">Avodeck</span>
   <span style="width:1px;height:32px;background:#DDE3DF"></span>
   <div style="display:flex;flex-direction:column;line-height:1.3"><span style="font-size:19px;font-weight:700">Mrs A</span><span style="font-size:17px;color:#4F5953">Delayed colorectal referral · due 30 Nov</span></div>
-  <span style="margin-left:auto;font-size:17px;color:#4F5953">Step 2 of 3 · What you've been asked, then <b style="color:#16201B">Issues in this case</b></span>
+  <span style="margin-left:auto;font-size:17px;color:#4F5953">Steps menu: Prepare, then <b style="color:#16201B">Issues and the dates you will read in full</b></span>
 </header>
 
 <main style="padding:36px 40px 40px;display:flex;flex-direction:column;gap:28px;max-width:1100px;margin:0 auto">
   <div style="display:flex;flex-direction:column;gap:6px">
-    <h1 style="margin:0;font-size:34px">Issues in this case</h1>
+    <h1 style="margin:0;font-size:34px">Issues and the dates you will read in full</h1>
     <p style="margin:0;color:#4F5953;font-size:19px">These are the issues in the letter, in its own words. We use them to put the records in order, so the ones that matter come first. <b>Nothing is hidden.</b> You can always read every page in page order.</p>
   </div>
+
+  <!-- Shown only when words were unticked for the expert, until they confirm. -->
+  <section style="background:#FDF1E3;border:2px solid #E8C9A6;border-radius:18px;padding:16px 20px" aria-label="Words we unticked">
+    <p style="margin:0">We unticked 2 suggested words that had been ticked for you. Tick the ones you want, then confirm.</p>
+  </section>
+
+  <section class="card" aria-label="Must read in full">
+    <h2 style="margin:0;font-size:22px">Must read in full</h2>
+    <p style="margin:0">Please give the first and last day you will read in full. You must read all of these:</p>
+    <ul style="margin:0;padding-left:24px"><li>Every entry dated from the first day to the last day</li><li>Every entry with no date</li><li>The kinds of record that are always read in full</li></ul>
+    <p style="margin:0">Our searches put everything else in a suggested reading order. Nothing is hidden.</p>
+    <div style="display:flex;gap:20px;flex-wrap:wrap">
+      <label style="font-weight:700">First day<br><input type="date" value="2024-01-01" style="font:inherit;min-height:52px;padding:0 14px;border:1.5px solid #C9D1CC;border-radius:12px;margin-top:6px"></label>
+      <label style="font-weight:700">Last day<br><input type="date" value="2024-06-30" style="font:inherit;min-height:52px;padding:0 14px;border:1.5px solid #C9D1CC;border-radius:12px;margin-top:6px"></label>
+    </div>
+    <p style="margin:0">That is 6 months. You must read every entry dated in that time.</p>
+    <p style="margin:0;font-weight:700">With these dates you must read 57 entries in full: 38 dated in that time, 11 with no date and 8 of a kind that is always read in full.</p>
+  </section>
 
   <section class="card" aria-label="Issue 1">
     <div style="display:flex;align-items:center;gap:10px"><span style="padding:3px 10px;border-radius:8px;background:#16201B;color:#fff;font-weight:700;font-size:17px">Issue 1</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:#1E6B4E;font-weight:700">Confirmed</span></div>

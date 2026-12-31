@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core import audit
 from app.core.ai.kit import InvalidOutput
 from app.core.contracts.case_identity import identity_for
-from app.core.contracts.served import ServedReport, latest_served
+from app.core.contracts.served import ServedReport, latest_served, require_served
 from app.core.errors import ProcessingPaused
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -303,13 +303,12 @@ def _report_changes(
 
 @router.post("/cases/{case_id}/expert-meetings", status_code=201, response_model=MeetingSummary)
 async def create_meeting(
-    case_id: uuid.UUID, body: MeetingIn, conn: DbConn, access: Setup, pack: Pack, crypto: Crypto, response: Response
+    case_id: uuid.UUID, body: MeetingIn, conn: DbConn, access: Setup, pack: Pack, response: Response
 ) -> MeetingSummary:
     kind = meeting_type(pack, body.type)
     if kind is None:
         raise invalid("type")
-    if await latest_served(conn, crypto, case_id) is None:
-        raise conflict("not_served", "Serve the report before setting this up.")
+    await require_served(conn, case_id, any_type=True, message="Serve the report before setting this up.")
     if not await current().hearings.belongs(conn, case_id, body.hearing_id):
         raise invalid("hearing_id")
     sign = pack.deadline(str(kind.get("sign_deadline", "expert_meeting_signed")), body.discussion_on)

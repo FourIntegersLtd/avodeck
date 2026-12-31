@@ -94,6 +94,8 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 - S20 and S21 take the document id from the URL until there is a documents list for these screens; there is no list of opposing reports yet.
 - Job kinds `find_dependents` and `build_supplementary` need `opinion.write` (`job_kind_actions` rows in migration 0701).
 
+- Before the report is served (N-046): written questions, new records, the other expert's report and changes answer 409 `not_served`, and their screens say so and offer no action. Court orders, hearings, holding and withdrawing stay open, because directions come before serving. Report versions made here take the report build lock (R-14).
+
 ## Out of scope
 Expert meetings and joint statements (I), trial bundles (I), Gmail/Outlook sending (separate Phase 2 item in slice A).
 

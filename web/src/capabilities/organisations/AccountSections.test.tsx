@@ -49,14 +49,39 @@ test("a name without an email is not sent", async () => {
   expect(sent).toHaveLength(0);
 });
 
+function custodian(name: string | null) {
+  server.use(http.get("/v1/me/custodian", () => json({ set: name !== null, name })));
+}
+
+test("offers no removal when no custodian is set", async () => {
+  signedIn();
+  custodian(null);
+  renderAt("/account/custodian");
+  await screen.findByLabelText("Their name");
+  await expect(screen.findByRole("button", { name: "Remove my custodian" }, { timeout: 500 })).rejects.toThrow();
+});
+
+test("offers removal once a custodian has been saved", async () => {
+  signedIn();
+  custodian(null);
+  server.use(http.put("/v1/me/custodian", () => json({ name: "Dr Amira Bello", email: "a.bello@example.test" })));
+  const { user } = renderAt("/account/custodian");
+  await user.type(await screen.findByLabelText("Their name"), "Dr Amira Bello");
+  await user.type(screen.getByLabelText("Their email"), "a.bello@example.test");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("button", { name: "Remove my custodian" })).toBeInTheDocument();
+});
+
 test("removes the custodian", async () => {
   signedIn();
+  custodian("Dr Amira Bello");
   const { sent, record } = recorder();
   server.use(http.put("/v1/me/custodian", async ({ request }) => (await record(request), json({ name: null, email: null }))));
   const { user } = renderAt("/account/custodian");
   await user.click(await screen.findByRole("button", { name: "Remove my custodian" }));
   expect(await screen.findByText("Removed. You have no records custodian.")).toBeInTheDocument();
   expect(sent[0]!.body).toEqual({ name: null, email: null });
+  expect(screen.queryByRole("button", { name: "Remove my custodian" })).not.toBeInTheDocument();
 });
 
 test("close account lists the cases the server says would be deleted, each with an Export link", async () => {

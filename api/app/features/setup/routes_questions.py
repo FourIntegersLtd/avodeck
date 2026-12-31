@@ -15,8 +15,10 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
+import psycopg
 from fastapi import Depends, Query, Request, Response
 from psycopg.errors import RaiseException
 from psycopg.rows import dict_row
@@ -31,8 +33,9 @@ from app.core.jobs import registry
 from app.core.pdf import render_page, split_pages
 from app.features.setup import focus
 from app.features.setup.common import CODE, invalid, not_found
+from app.features.setup.identity import name_recorded
 from app.features.setup.jobs import read_document, scan_verdict
-from app.features.setup.letter import short_title
+from app.features.setup.letter import same_question, short_title
 from app.features.setup.notes import NoteDraft, NoteItem, NoteTopic, draft
 from app.features.setup.router import router
 from app.features.setup.routes_case import Crypto, ViewContent, _pack, conflict
@@ -68,6 +71,10 @@ class QuestionOut(BaseModel):
     )
     status: str
     version: int
+    same_as: uuid.UUID | None = Field(
+        default=None, description="On a letter question not yet confirmed: the expert's added question it repeats."
+    )
+    removable: bool = Field(default=False, description="The expert added it and can still delete it.")
 
 
 class AssumptionOut(BaseModel):
@@ -97,6 +104,7 @@ class Questions(BaseModel):
     version_no: int | None
     locked: bool
     reading: bool = Field(description="A letter is still being read.")
+    unread: bool = Field(default=False, description="A letter is not read yet, so the set cannot be confirmed.")
     read_failed: bool = Field(default=False, description="Reading a letter failed; it can be read again.")
     reopened: bool = Field(description="A new letter added a question to a confirmed set; confirm again.")
     rejected: int = Field(description="Suggestions refused because their words were not in the letter.")
@@ -122,7 +130,7 @@ _Q = (
     "select id, instruction_version_id, source_instruction_version_id, source,"
     " number, text_verbatim, confirmed_text, short_title, source_word_ids, para_ref,"
     " kind,"
-    " outside_expertise, outside_expertise_source, answer_parts, status, version from app.questions"
+    " outside_expertise, outside_expertise_source, answer_parts, status, version, created_at from app.questions"
 )
 _A = (
     "select id, instruction_version_id, source_instruction_version_id,"
@@ -209,7 +217,11 @@ async def list_questions(
     latest = await _latest(conn, case_id)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"{_Q} where case_id = %s order by number, id", (case_id,))  # noqa: S608
-        questions = [_question(r) for r in await cur.fetchall()]
+        rows = await cur.fetchall()
+        questions = [_question(r) for r in rows]
+        await cur.execute("select max(locked_at) as at from app.instruction_versions where case_id = %s", (case_id,))
+        last_lock = (await cur.fetchone() or {}).get("at")
+        _mark_own(questions, rows, last_lock, bool(latest and latest["locked"]))
         await cur.execute(f"{_A} where case_id = %s order by number, id", (case_id,))  # noqa: S608
         assumptions = [AssumptionOut(**r) for r in await cur.fetchall()]
     cited = [(q.para_ref, q.id, "question", q.text_verbatim, q.outside_expertise) for q in questions if q.para_ref] + [
@@ -228,7 +240,8 @@ async def list_questions(
     read_failed = (unread and not blocked and bool(latest and latest["failed"])) or await _issues_failed(
         conn, case_id, latest
     )
-    reading = unread and not read_failed and not blocked
+    needs_name = unread and not blocked and not await name_recorded(conn, case_id)
+    reading = unread and not read_failed and not blocked and not needs_name
     reopened = bool(latest and latest["reopened"] and not locked)
     warnings = []
     if blocked:
@@ -240,6 +253,8 @@ async def list_questions(
             if await _letter_was_read(conn, case_id)
             else "setup.questions.warning.read_failed"
         )
+    if needs_name:
+        warnings.append("setup.questions.warning.needs_name")
     if reopened:
         warnings.append("setup.questions.warning.reopened")
     if latest and latest["document_id"] is None and not locked:
@@ -256,6 +271,7 @@ async def list_questions(
         version_no=latest["version_no"] if latest else None,
         locked=locked,
         reading=reading,
+        unread=unread,
         read_failed=read_failed,
         reopened=reopened,
         rejected=int(latest["rejected"]) if latest else 0,
@@ -268,6 +284,21 @@ async def list_questions(
     )
 
 
+def _mark_own(
+    questions: list[QuestionOut], rows: list[dict[str, Any]], last_lock: datetime | None, locked: bool
+) -> None:
+    """Which questions the expert may delete (those added since any confirmed set, as `app.question_remove`
+    allows), and which letter questions not yet confirmed repeat one of them."""
+    for q, row in zip(questions, rows, strict=True):
+        q.removable = not locked and q.source == "expert" and (last_lock is None or row["created_at"] > last_lock)
+    mine = [q for q in questions if q.removable]
+    for q in questions:
+        if q.source != "expert" and q.status == "suggested":
+            q.same_as = next(
+                (m.id for m in mine if same_question(m.text_verbatim, m.para_ref, q.text_verbatim, q.para_ref)), None
+            )
+
+
 class QuestionUpdate(BaseModel):
     """`text` is the expert's own wording (the exact words stay); `confirm` accepts the exact words."""
 
@@ -277,6 +308,12 @@ class QuestionUpdate(BaseModel):
     confirm: bool | None = None
     kind: str | None = Field(default=None, pattern=CODE)
     outside_expertise: bool | None = None
+    para_ref: str | None = Field(
+        default=None,
+        max_length=20,
+        pattern=r"^$|^\d{1,3}(\([a-z]{1,4}\)|\(\d{1,2}\))?$",
+        description="Only for a question the expert added; an empty string takes it off.",
+    )
 
     @model_validator(mode="after")
     def _something(self) -> QuestionUpdate:
@@ -357,19 +394,37 @@ async def update_question(
     if row["version"] != if_match:
         raise stale()
     await _refuse_if_locked(conn, case_id)
-    changes = _changes(row["status"], body.text, body.confirm)
+    own = row["source"] == "expert"
+    if body.para_ref is not None and not own:
+        raise invalid("para_ref")
+    if own and body.text is not None:  # their own words: corrected in place, there is no letter wording to keep
+        changes: dict[str, Any] = {
+            "text_verbatim": body.text,
+            "confirmed_text": None,
+            "short_title": short_title(body.text),
+        }
+    else:
+        changes = _changes(row["status"], body.text, body.confirm)
+    if body.para_ref is not None:
+        changes["para_ref"] = body.para_ref or None
     if body.kind is not None:
         pack = await _pack(request, conn, case_id)
         if body.kind not in {q["key"] for q in pack.question_types()}:
             raise invalid("kind")
         changes["kind"] = body.kind
+        # the pack's view of the new kind is a suggestion; what the expert said themselves stays
+        if row["status"] == "suggested" and row["outside_expertise_source"] != "expert":
+            suggested = body.kind in set(pack.outside_expertise_question_types())
+            changes["outside_expertise"] = suggested
+            changes["answer_parts"] = (pack.outside_expertise_parts() or None) if suggested else None
+            changes["outside_expertise_source"] = "pack" if suggested else None
     if body.outside_expertise is not None:
         changes["outside_expertise"] = body.outside_expertise
         if row["status"] == "suggested":  # a confirmed question keeps its parts and source (database guard)
             parts = (await _pack(request, conn, case_id)).outside_expertise_parts()
             on = body.outside_expertise
             changes["answer_parts"] = (parts or None) if on else None
-            changes["outside_expertise_source"] = "expert" if on else None
+            changes["outside_expertise_source"] = "expert"  # their yes or their no
     await _update(conn, "questions", question_id, if_match, changes)
     if changes.get("status") in ("confirmed", "edited"):  # a confirmed question is also offered as an issue
         await focus.seed_issues_from_questions(conn, case_id, await _pack(request, conn, case_id))
@@ -443,7 +498,7 @@ async def add_question(
             body.kind,
             outside,
             parts if outside else None,
-            "expert" if outside else None,
+            "pack" if outside else None,
             short_title(body.text),
         ),
     )
@@ -454,6 +509,33 @@ async def add_question(
     out = _question(await _row(conn, _Q, new_id, case_id))
     response.headers["etag"] = etag(out.version)
     return out
+
+
+@router.delete("/cases/{case_id}/questions/{question_id}", status_code=204)
+async def delete_question(
+    case_id: uuid.UUID, question_id: uuid.UUID, access: Confirm, if_match: IfMatch, conn: DbConn
+) -> Response:
+    """Take out a question the expert added (kept, hidden: migration 0382)."""
+    row = await _row(conn, _Q, question_id, case_id)
+    if row["version"] != if_match:
+        raise stale()
+    await _refuse_if_locked(conn, case_id)
+    seeded = await focus.seeded_issue(conn, question_id)
+    try:
+        cur = await conn.execute("select app.question_remove(%s)", (question_id,))
+    except psycopg.Error as refused:  # `app.refuse` raises its own SQLSTATE, not a plain RAISE
+        if refused.diag.message_primary != "question_has_writing":
+            raise
+        raise ApiError(
+            "question_has_writing", "You've already written on this question, so it can't be deleted.", 409
+        ) from None
+    removed = await cur.fetchone()
+    if not (removed and removed[0]):
+        raise conflict("Only a question you added, before you confirmed the questions, can be deleted.")
+    if seeded:
+        await focus.withdraw_issue_of_removed_question(conn, case_id, *seeded)
+    await audit.record(conn, action="question.removed", target=f"question:{question_id}", case_id=case_id)
+    return Response(status_code=204)
 
 
 class Confirmed(BaseModel):

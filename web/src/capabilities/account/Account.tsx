@@ -1,6 +1,7 @@
 // S28 Account and security (foundation part): email, password, the code, backup codes and devices.
 // "How we tell you things" is the foundation's too; organisations and closing the account belong to slice O.
-import { useState, type FormEvent } from "react";
+import { formatMoment } from "../../foundation/i18n/dates";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatRelative, humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -113,6 +114,13 @@ function SigningIn({ email, passwordChangedAt, locale, act }: { email: string; p
   const [sent, setSent] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
+  // The form that was just closed by Escape gets the focus back on the button that opened it.
+  const [closed, setClosed] = useState<"email" | "password" | null>(null);
+  const closeOnEscape = (which: "email" | "password") => (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    setClosed(which);
+    (which === "email" ? setChanging : setResetting)(false);
+  };
   const { busy, run } = useBusy();
   const send = (e: FormEvent) => {
     e.preventDefault();
@@ -137,18 +145,20 @@ function SigningIn({ email, passwordChangedAt, locale, act }: { email: string; p
             <p className="av-muted">{email}</p>
           </div>
           {!changing && (
-            <Button variant="quiet" aria-label={t("account.email.change")} onClick={() => setChanging(true)}>
+            <Button variant="quiet" autoFocus={closed === "email"} aria-label={t("account.email.change")} onClick={() => setChanging(true)}>
               {t("account.change")}
             </Button>
           )}
         </div>
         {changing && (
-          <form className="av-stack" onSubmit={(e) => void send(e)} noValidate>
-            <TextField error={problem ? t(problem) : undefined} label={t("account.email.new")} name="new_email" type="email" autoComplete="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
-            <Button type="submit" busy={busy}>{t("account.email.send")}</Button>
-            <Button variant="quiet" onClick={() => setChanging(false)}>
-              {t("account.email.cancel")}
-            </Button>
+          <form className="av-stack" onSubmit={(e) => void send(e)} onKeyDown={closeOnEscape("email")} noValidate>
+            <TextField autoFocus error={problem ? t(problem) : undefined} label={t("account.email.new")} name="new_email" type="email" autoComplete="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+            <div className="av-row">
+              <Button type="submit" busy={busy}>{t("account.email.send")}</Button>
+              <Button variant="quiet" onClick={() => setChanging(false)}>
+                {t("account.email.cancel")}
+              </Button>
+            </div>
           </form>
         )}
         {sent && (
@@ -162,25 +172,28 @@ function SigningIn({ email, passwordChangedAt, locale, act }: { email: string; p
             {passwordChangedAt && <p className="av-muted">{t("account.password.changed", { when: formatRelative(new Date(passwordChangedAt), locale) })}</p>}
           </div>
           {!resetting && (
-            <Button variant="quiet" aria-label={t("account.password.change")} onClick={() => setResetting(true)}>
+            <Button variant="quiet" autoFocus={closed === "password"} aria-label={t("account.password.change")} onClick={() => setResetting(true)}>
               {t("account.change")}
             </Button>
           )}
         </div>
         {resetting && (
-          <div className="av-stack">
+          <div className="av-stack" onKeyDown={closeOnEscape("password")}>
             <p>{t("account.password.confirm", { email })}</p>
-            <Button
-              onClick={async () => {
-                await act(() => unwrap(api.POST("/v1/auth/password/forgot", { body: { email } })), "account.password.sent");
-                setResetting(false);
-              }}
-            >
-              {t("account.password.send")}
-            </Button>
-            <Button variant="quiet" onClick={() => setResetting(false)}>
-              {t("account.email.cancel")}
-            </Button>
+            <div className="av-row">
+              <Button
+                autoFocus
+                onClick={async () => {
+                  await act(() => unwrap(api.POST("/v1/auth/password/forgot", { body: { email } })), "account.password.sent");
+                  setResetting(false);
+                }}
+              >
+                {t("account.password.send")}
+              </Button>
+              <Button variant="quiet" onClick={() => setResetting(false)}>
+                {t("account.email.cancel")}
+              </Button>
+            </div>
           </div>
         )}
         <div className="av-row-item">
@@ -281,7 +294,10 @@ function Devices({ act, locale, signOut }: { act: Act; locale: string | null | u
             <li key={d.id} className="av-row-item">
               <div className="av-row-item__text">
                 <p className="av-field__label">{d.device_label || t("account.devices.unknown")}</p>
-                <p className="av-muted">{d.current ? t("account.devices.this_device") : formatRelative(new Date(d.last_seen_at), locale)}</p>
+                <p className="av-muted">
+                  {d.current ? t("account.devices.this_device") : t("account.devices.last_used", { when: formatRelative(new Date(d.last_seen_at), locale) })}
+                </p>
+                <p className="av-muted">{t("account.devices.signed_in", { when: formatMoment(d.created_at, locale) })}</p>
               </div>
               {d.current ? (
                 signOutHere

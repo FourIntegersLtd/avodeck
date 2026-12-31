@@ -198,6 +198,40 @@ def outcomes(run: dict[str, Any]) -> dict[str, str]:
     return {r["key"]: r["outcome"] for r in run["results"]}
 
 
+# --- no replacement wording (rule 1, FR-23) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("extra", [{}, {"suggestion": "Say ZZBETTER instead."}], ids=["plain", "model_offers_wording"])
+async def test_a_one_sided_phrase_is_pointed_at_and_no_other_wording_is_ever_offered(
+    extra: dict[str, str],
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    storage: CaseFileStorage,
+    steps: dict[str, Callable[[], Any]],
+) -> None:
+    body = f"{CLEAN}\n\nThe delay was obviously negligent."
+    await prepared(seed, admin, aconn, world, reads, storage, steps, body=body)
+
+    def answer(request: ModelRequest) -> dict[str, Any]:
+        found = flag("obviously negligent")(request)
+        return {"issues": [{**issue, **extra} for issue in found["issues"]]}
+
+    use(Steer(answer), reads, storage)
+    before = snapshot(admin, world)
+    run = await steps["check"]()
+
+    if not extra:
+        assert [w["words"] for w in run["warnings"]] == ["obviously negligent"], "control: the phrase was pointed at"
+    for warning in run["warnings"]:
+        assert set(warning) == {"paragraph_id", "para_no", "section", "question_id", "type", "words"}
+        assert warning["words"] == "obviously negligent", "only the expert's own words are shown"
+    assert "ZZBETTER" not in str(run) and "ZZBETTER" not in str(run_rows(admin, world))
+    assert snapshot(admin, world)["opinions"] == before["opinions"], "the expert's words are never changed"
+
+
 # --- request side ---------------------------------------------------------------------------------------
 
 

@@ -139,6 +139,28 @@ function table(): Table {
         outcome: null,
       },
     },
+    [`${c}/focus-choice`]: { body: { available: true, case_choice: true, account_default: false, on: true, set_by: null, set_at: null } },
+    [`${c}/focus`]: {
+      body: {
+        issues: [
+          {
+            id: "f1111111-1111-4111-8111-111111111111", number: 1, text_verbatim: "Whether the blood results of 19 February 2024 were acted on appropriately.", confirmed_text: null, origin: "letter", status: "suggested", version: 1, page: 2, topic_covered: true,
+            terms: [{ id: "e1111111-1111-4111-8111-111111111112", term: "anaemia", origin: "pack", status: "suggested", topic_key: "t1", ticked: false, version: 1 }],
+          },
+        ],
+        version: null,
+        reading: false,
+        ai_terms_available: false,
+        pending_changes: true,
+        packs_updated: false,
+        fingerprint: "a".repeat(64),
+        unticked_for_you: 0,
+        index_date: null,
+        period: null,
+      },
+    },
+    [`${c}/focus/core-count`]: { body: { total: 3, period: 2, undated: 1, kind: 0, source: 0, pages_not_listed: 0, all_found: true } },
+    [`${c}/focus/confirm`]: { status: 422, body: { error: { code: "invalid", message: "" } } },
     [`${c}/questions`]: {
       body: {
         questions: [

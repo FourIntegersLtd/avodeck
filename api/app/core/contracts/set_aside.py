@@ -2,8 +2,14 @@
 
 A page is set aside when it is quarantined, when a later page replaced it (`superseded_by_page_id`), or when it is
 a copy the expert confirmed (`duplicate_of_page_id` set and `page_analysis.duplicate_status = 'confirmed'`). A copy
-the pipeline only suggested is NOT set aside: it is still read and still counted until the expert confirms it.
+only suggested is NOT set aside: it is still read, retried and may be cited until the expert confirms it.
 Set-aside pages are kept, never deleted; they are only left out of what is read, counted and cited.
+
+What is shown differs for a copy the software suggested (WRONG-008). The bundle and copies screens count it as set
+aside, so it is not also listed as a page not read or with nothing listed (`pipeline/repo.SHOWN_AS_COPY`). The report
+counts it among the case's pages like any other until it is confirmed, and states how many copies are only suggested
+(`report/provenance.py`); only its count of pages with nothing listed leaves them out, and says how many
+(`report/scope_unread.py`).
 
 The SQL fragments take the alias of `app.pages` in the query and need no join of their own.
 """

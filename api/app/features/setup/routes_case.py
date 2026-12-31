@@ -13,13 +13,16 @@ from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, Query, Request, Response
+from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
 from app.core.case_hold import release_case_hold
+from app.core.contracts.case_identity import identity_for
+from app.core.contracts.email_address import EMAIL_MAX, is_email
 from app.core.contracts.instructing_parties import ORAL_INSTRUCTION_PURPOSE
 from app.core.contracts.members import case_member_names
 from app.core.crypto import CaseCrypto, subject_key_hash
@@ -28,7 +31,8 @@ from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.core.packs import MergedPack
 from app.features.setup.common import cell, invalid, library, not_found
-from app.features.setup.identity import read_date_of_birth, save_identity
+from app.features.setup.identity import name_recorded, read_date_of_birth, save_identity
+from app.features.setup.jobs import latest_letter
 from app.features.setup.router import router
 
 CaseRole = Literal["co_expert", "supervisor", "assistant", "viewer"]
@@ -302,6 +306,7 @@ class InstructingParty(BaseModel):
     effective_from: date
     effective_to: date | None
     replaces_id: uuid.UUID | None
+    version: int = Field(description="Send as If-Match to change this person.")
 
 
 class InstructingParties(BaseModel):
@@ -310,13 +315,24 @@ class InstructingParties(BaseModel):
     history: list[InstructingParty]
 
 
+def _email(value: str | None) -> str | None:
+    """An empty box is no address; anything else must be one, or the report would be sent nowhere."""
+    value = (value or "").strip()
+    if value and not is_email(value):
+        raise ValueError("not an email address")
+    return value or None
+
+
+Email = Annotated[str | None, Field(max_length=EMAIL_MAX), AfterValidator(_email)]
+
+
 class InstructingPartyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type_key: str = Field(pattern=KEY)
     name: str = Field(min_length=1, max_length=200)
     firm: str = Field(min_length=1, max_length=200)
-    email: str | None = Field(default=None, max_length=320)
+    email: Email = None
     reference: str | None = Field(default=None, max_length=100)
     effective_from: date | None = None
 
@@ -329,7 +345,7 @@ class InstructingPartyUpdate(BaseModel):
     type_key: str | None = Field(default=None, pattern=KEY)
     name: str | None = Field(default=None, min_length=1, max_length=200)
     firm: str | None = Field(default=None, min_length=1, max_length=200)
-    email: str | None = Field(default=None, max_length=320)
+    email: Email = None
     reference: str | None = Field(default=None, max_length=100)
     effective_from: date | None = None
 
@@ -359,7 +375,7 @@ async def _insert_ip(conn: DbConn, case_id: uuid.UUID, values: dict[str, Any]) -
 
 
 def _ip(row: dict[str, Any], response: Response) -> InstructingParty:
-    response.headers["etag"] = etag(int(row.pop("version")))
+    response.headers["etag"] = etag(int(row["version"]))
     return InstructingParty(**row)
 
 
@@ -372,8 +388,6 @@ async def list_instructing_parties(case_id: uuid.UUID, access: ViewContent, conn
             (case_id,),
         )
         rows = await cur.fetchall()
-    for r in rows:
-        r.pop("version")
     current = [InstructingParty(**r) for r in rows if r["effective_to"] is None]
     history = [InstructingParty(**r) for r in rows if r["effective_to"] is not None]
     return InstructingParties(joint=len(current) >= 2, current=current, history=history)
@@ -426,7 +440,9 @@ async def update_instructing_party(
             raise invalid(field)
     if changes.get("type_key") is not None:
         await _check_type(request, conn, case_id, changes["type_key"])
-    if "firm" in changes and changes["firm"] != old["firm"]:
+    moved = "firm" in changes and changes["firm"] != old["firm"]
+    # With no date given, a firm changed on the day the person started is a typing mistake, not a move.
+    if moved and ("effective_from" in changes or old["effective_from"] < date.today()):
         starts = changes.get("effective_from") or date.today()
         if starts <= old["effective_from"]:
             raise invalid("effective_from")
@@ -452,6 +468,29 @@ async def update_instructing_party(
         action = "case.instructing_party_changed"
     await audit.record(conn, action=action, target=f"instructing_party:{row['id']}", case_id=case_id)
     return _ip(row, response)
+
+
+@router.delete("/cases/{case_id}/instructing-parties/{ip_id}", status_code=204)
+async def remove_instructing_party(case_id: uuid.UUID, ip_id: uuid.UUID, access: EditSetup, conn: DbConn) -> Response:
+    """Ends the row: the person stays in the history and is no longer sent anything."""
+    cur = await conn.execute(
+        "select effective_from, effective_to from app.case_instructing_parties where id = %s and case_id = %s",
+        (ip_id, case_id),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        raise not_found()
+    effective_from, effective_to = row
+    if effective_to is not None:
+        raise conflict("This instruction has already ended.")
+    await conn.execute(
+        "update app.case_instructing_parties set effective_to = %s where id = %s",
+        (max(date.today(), effective_from) - timedelta(days=1), ip_id),
+    )
+    await audit.record(
+        conn, action="case.instructing_party_removed", target=f"instructing_party:{ip_id}", case_id=case_id
+    )
+    return Response(status_code=204)
 
 
 # --- instructions --------------------------------------------------------------------------------------
@@ -790,9 +829,26 @@ async def save_subject_identity(
         born = read_date_of_birth(body.date_of_birth, await _pack(request, conn, case_id))
         if born is None:
             raise invalid("date_of_birth")
+    waiting = not await name_recorded(conn, case_id)
+    before = list((await identity_for(conn, crypto, case_id)).dates_of_birth)
     await save_identity(conn, crypto, case_id, name=name, other_names=others, date_of_birth=born)
     await audit.record(conn, action="subject.identity_set", target=f"case:{case_id}", case_id=case_id)
+    if waiting and await latest_letter(conn, case_id):  # a letter added before the name was held back (rule 7)
+        await registry.enqueue(conn, case_id, "extract_questions")
+        await registry.enqueue(conn, case_id, "prefill_case")
+    if before != ([born] if born else []):
+        await _queue_date_repair(conn, case_id)
     return Response(status_code=204)
+
+
+async def _queue_date_repair(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """The marks on the pages' dates depend on the date of birth (slice A's job reads them again). One waiting is
+    enough."""
+    waiting = await conn.execute(
+        "select 1 from app.jobs where case_id = %s and kind = 'repair_fact_dates' and status = 'queued'", (case_id,)
+    )
+    if await waiting.fetchone() is None:
+        await registry.enqueue(conn, case_id, "repair_fact_dates")
 
 
 @router.post("/cases/duplicate-check", response_model=DuplicateCheck)

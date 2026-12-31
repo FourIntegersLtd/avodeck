@@ -4,9 +4,28 @@ import { setSaveKeys } from "./viewer";
 import { screen } from "@testing-library/react";
 import { vi } from "vitest";
 import type { UserEvent } from "@testing-library/user-event";
+import { forgetPages } from "../../foundation/lib/pageImageCache";
 import type { Schemas } from "../../foundation/platform-client";
 import { apiError, http, HttpResponse, json, server, signedIn } from "../../test/api";
 import { CASE_ID, fact, JPEG, pageDetail, pageId, pageWords, queuePage, theCase, type PageWord } from "./testData";
+
+/** What a page's picture needs and jsdom lacks. Called before each test that opens a page. */
+export function stubPagePictures() {
+  forgetPages(); // a picture kept by an earlier test would hide the request this one asserts on
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:page"), revokeObjectURL: vi.fn() }));
+  Element.prototype.scrollIntoView = vi.fn();
+}
 
 export interface ReaderApi {
   sets: { page: number; facts: { id: string; version: number }[] }[];
@@ -66,6 +85,10 @@ export interface ReaderOpts {
   /** What the server says about the page's progress, when a test needs it to differ from the facts. */
   counts?: { done: number; total: number };
   queue?: Schemas["UnreadablePage"][];
+  /** Pages that were read but hard to read (default none). */
+  hardPages?: number[];
+  /** What the bundle summary says gave no facts (default none). */
+  noFacts?: { failed?: number[]; empty?: number[] };
   /** The page's words (default: `pageWords()`). */
   words?: PageWord[];
   /** The case's last page number (the page list answers no page after it). */
@@ -88,6 +111,8 @@ export interface ReaderOpts {
   notes?: Array<{ page_no: number; bookmarked: boolean; note: string }>;
   /** The page's source type (default: the test page's own; null = never sorted). */
   sourceType?: string | null;
+  /** The day the papers were received, as the page detail gives it (R2-09). */
+  receivedDay?: string;
   /** Whether the server thinks a person must check this page by hand (default false). */
   needsCheck?: boolean;
   /** What another reading answers once asked for (default: queued). */
@@ -115,6 +140,11 @@ export interface ReaderOpts {
 
 export const QUESTION_1 = "00000000-0000-0000-0000-0000000000b1";
 export const QUESTION_2 = "00000000-0000-0000-0000-0000000000b2";
+
+/** The issues as `GET /focus` answers, with nothing waiting to be confirmed. */
+export const focusNow = (over: Partial<Schemas["FocusOut"]> = {}): Schemas["FocusOut"] => ({
+  fingerprint: "a".repeat(64), pending_changes: false, packs_updated: false, unticked_for_you: 0, index_date: null, period: null, issues: [], version: 1, reading: false, issues_to_find: false, letter_failed: false, ai_terms_available: false, ...over,
+});
 
 /** Mounts every reader endpoint for a case; returns what it saw. */
 export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): ReaderApi {
@@ -151,6 +181,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
     clipRemoves: [],
   };
   let clips = [...(opts.clips ?? [])];
+  const beforeRejection = new Map<string, Schemas["FactOut"]["status"]>();
   let turn = opts.turn ?? 0;
   let asked = false;
   const listed = (n: number) => ({ page_no: n, page_id: pageId(n), source_type: null, read: (opts.readPages ?? []).includes(n), in_period: null, unreadable: false, duplicate_of_page_no: null, turn: 0 });
@@ -172,7 +203,13 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json({ job_id: "00000000-0000-4000-8000-000000000009" }, 202);
     }),
     http.get(`${c}/pages/:n/second-reading`, () => json(asked ? (opts.secondReading ?? { status: "queued", reason: null, lines: [] }) : { status: "none", reason: null, lines: [] })),
-    http.get(`${c}/pages/unreadable`, () => json({ pages: queue, done: queue.filter((p) => p.done).length, total: queue.length })),
+    http.get(`${c}/pages/unreadable`, () => json({ pages: queue, done: queue.filter((p) => p.done).length, total: queue.length, hard_pages: opts.hardPages ?? [] })),
+    http.get(`${c}/bundle/summary`, () => {
+      const failed_pages = opts.noFacts?.failed ?? [];
+      const empty_pages = opts.noFacts?.empty ?? [];
+      const pages = [...failed_pages, ...empty_pages].sort((a, b) => a - b);
+      return json({ no_facts: { count: pages.length, pages, failed_pages, empty_pages } });
+    }),
     http.get(`${c}/pages`, ({ request }) => {
       const query = new URL(request.url).searchParams;
       api.listRequests.push(query.toString());
@@ -259,6 +296,8 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       const counts = { match: 0, possible: 0, always: 0, unreadable: 0, none: 0, unsorted: 0 };
       return json({ status: "ready", focus_version: 1, counts, terms: opts.terms ?? [], entries: [], next_cursor: null });
     }),
+    http.get(`${c}/focus`, () => json(focusNow())),
+    http.get(`${c}/focus/searches`, () => json({ focus_version: null, searches: [] })),
     http.post(`${c}/entries/:id/read`, async ({ params, request }) => {
       api.entryReads.push({ id: String(params.id), body: (await request.json()) as { dwell_seconds: number } });
       await opts.holdEntryRead;
@@ -272,10 +311,12 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
       const current = api.facts.find((f) => f.id === params.id)!;
       const status = body.action === "correct" ? "verified" : body.action === "not_right" ? "rejected" : "edited";
+      if (status === "rejected") beforeRejection.set(current.id, current.status);
       const next = {
         ...current,
         status: body.action === "correct" && current.needs_recheck ? current.status : status,
         needs_recheck: false,
+        can_undo_not_right: status === "rejected",
         version: current.version + 1,
         value: body.action === "edit" && body.new_value != null ? String(body.new_value) : current.value,
         fields: body.action === "edit" && body.fields != null ? { ...current.fields, ...(body.fields as Record<string, unknown>) } : current.fields,
@@ -287,7 +328,9 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       api.undos.push({ id: String(params.id), ifMatch: request.headers.get("If-Match") });
       if (api.verifyStatus) return apiError(api.verifyStatus, api.verifyCode ?? "stale");
       const current = api.facts.find((f) => f.id === params.id)!;
-      const next = { ...current, status: "suggested" as const, version: current.version + 1 };
+      // As the server does it: back to what it was before "Not right", else to a suggestion.
+      const status = current.status === "rejected" ? (beforeRejection.get(current.id) ?? "suggested") : ("suggested" as const);
+      const next = { ...current, status, version: current.version + 1 };
       api.facts = api.facts.map((f) => (f.id === next.id ? next : f));
       return json(next, 200);
     }),
@@ -319,7 +362,7 @@ export function mockReader(pack: Schemas["CasePack"], opts: ReaderOpts = {}): Re
       return json({ fact_id: params.id, flagged: false });
     }),
     http.get(`${c}/pages/:n`, ({ params }) =>
-      json(pageDetail(Number(params.n), { ...(opts.sourceType !== undefined ? { source_type: opts.sourceType } : {}), read: api.read || Boolean(opts.pageSaysRead), in_period: opts.inPeriod ?? true, period_start: opts.period?.start ?? null, period_end: opts.period?.end ?? null, first_read_at: api.read ? "2026-10-18T10:00:00Z" : null, superseded_by_page_no: opts.clearer && Number(params.n) === pageNo ? opts.clearer.page : null, turn: Number(params.n) === pageNo ? turn : 0 })),
+      json(pageDetail(Number(params.n), { ...(opts.sourceType !== undefined ? { source_type: opts.sourceType } : {}), read: api.read || Boolean(opts.pageSaysRead), in_period: opts.inPeriod ?? true, period_start: opts.period?.start ?? null, period_end: opts.period?.end ?? null, first_read_at: api.read ? "2026-10-18T10:00:00Z" : null, superseded_by_page_no: opts.clearer && Number(params.n) === pageNo ? opts.clearer.page : null, turn: Number(params.n) === pageNo ? turn : 0, ...(opts.receivedDay ? { received_day: opts.receivedDay } : {}) })),
     ),
     http.put(`${c}/pages/:n/transcription`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;

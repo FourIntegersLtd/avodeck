@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reading: your records in piles</title>
-<!-- Mock-up for decision 0039 (planned, flag focus_filter). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
+<title>Your reading order</title>
+<!-- Mock-up for decisions 0039 and 0048 (flag focus_filter). Words are the launch packs' labels; in code they come from the packs and i18n keys. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
 <style>
 body{margin:0;background:#F6F7F5;font-family:'Atkinson Hyperlegible',system-ui,sans-serif;color:#16201B;font-size:17px;line-height:1.5}
@@ -28,35 +28,46 @@ mark{background:#FFF3B0;padding:0 3px;border-radius:3px}
 </header>
 
 <main style="padding:32px 40px 40px;display:flex;gap:32px;flex-wrap:wrap;align-items:flex-start;max-width:1280px;margin:0 auto">
+  <!-- Shown only when words were unticked for the expert, until they confirm the issues again. -->
+  <section style="flex:1 1 100%;background:#FDF1E3;border:2px solid #E8C9A6;border-radius:18px;padding:16px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap" aria-label="Words we unticked">
+    <p style="margin:0;flex:1 1 480px">We unticked 2 words that Avodeck had ticked for you. Check your issues and confirm them again, then this list will be sorted again.</p>
+    <a href="S06b-IssuesInCase.dc.html" style="color:#1E6B4E;font-weight:700;display:inline-flex;align-items:center;min-height:52px">Check your issues</a>
+  </section>
   <nav aria-label="Piles" style="flex:0 1 320px;display:flex;flex-direction:column;gap:10px">
-    <h1 style="margin:0 0 6px;font-size:30px">Your records</h1>
-    <a class="pile on" href="#"><span>Matches your issues</span><span class="count">48</span></a>
-    <a class="pile" href="#"><span>Might be about your issues</span><span class="count">131</span></a>
-    <a class="pile" href="#"><span>Always worth a look</span><span class="count">36</span></a>
-    <a class="pile" href="#"><span>Couldn't be read reliably</span><span class="count">22</span></a>
-    <a class="pile" href="#"><span>Doesn't match your issues</span><span class="count">1,903</span></a>
+    <h1 style="margin:0 0 6px;font-size:30px">Your reading order</h1>
+    <a class="pile on" href="#"><span>Must read in full</span><span class="count">12 of 57 read</span></a>
+    <a class="pile" href="#"><span>Read first</span><span class="count">48</span></a>
+    <a class="pile" href="#"><span>Read next</span><span class="count">131</span></a>
+    <a class="pile" href="#"><span>Listed whatever the searches found</span><span class="count">36</span></a>
+    <a class="pile" href="#"><span>Could not be read reliably</span><span class="count">22</span></a>
+    <a class="pile" href="#"><span>No link found by the computer</span><span class="count">1,903</span></a>
     <a class="pile" href="#" style="margin-top:10px;border-style:dashed"><span>Show all in page order</span></a>
-    <p style="margin:6px 0 0;color:#4F5953;font-size:17px">Nothing is hidden. These piles only decide what to read first.</p>
+    <p style="margin:6px 0 0;color:#4F5953;font-size:17px">Nothing is hidden. The entries to read in full are in the first group, and at the top of each other group.</p>
   </nav>
 
   <section style="flex:1 1 560px;min-width:0;display:flex;flex-direction:column;gap:16px">
+    <div><h2 style="margin:0 0 8px;font-size:20px">How the searches went</h2>
+      <span>Search for your words: This search ran<br>Search for codes in the records: This search ran<br>Search by meaning: This search ran on part of the records<br>Search by set rules: This search ran<br>Suggested for reading: Still running</span></div>
     <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap">
-      <div><h2 style="margin:0;font-size:26px">Matches your issues</h2><span style="color:#4F5953">48 entries, newest first</span></div>
-      <button class="btn2" type="button">Have a quick look at a few we didn't match</button>
+      <div><h2 style="margin:0;font-size:26px">Must read in full</h2><span style="color:#4F5953">Please read every one of these, whatever the searches found.</span></div>
+      <button class="btn" type="button">Open the first unread entry</button>
     </div>
 
     <article class="row">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Consultation · 19 Feb 2024</b><span class="mono">pages 412 to 413</span><span class="why" title="Why this is here">Why this is here: <mark>anaemia</mark>, issue 1</span></div>
-      <span style="font-family:Georgia,serif;font-size:18px">… bloods back, <mark>Hb</mark> 98, <mark>ferritin</mark> low, query <mark>iron deficiency</mark>, advised to repeat in 6 weeks …</span>
-      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" type="button">Read this entry</button><button class="btn2" type="button">Open page 412</button></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Consultation · 19 Feb 2024</b><span class="mono">pages 412 to 413</span><b>In the dates you will read in full</b></div>
+      <span>Also found by<br>Search for your words: "anaemia" (recorded as absent)<br>Suggested for reading: Symptom</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn2" type="button">Read page 412</button><b>You've read this</b></div>
     </article>
 
+    <!-- The next two parts show on the other groups, below "Must read in full". -->
+    <h2 style="margin:16px 0 0;font-size:26px">Found by a search</h2>
     <article class="row">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Letter from the hospital · 2 Apr 2024</b><span class="mono">page 455</span><span class="why">Why this is here: <mark>colonoscopy</mark>, issue 2</span></div>
-      <span style="color:#4F5953">You haven't read this page yet. When you've read it, you'll see what we found on it.</span>
-      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" type="button">Read this entry</button><button class="btn2" type="button">Open page 455</button></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Letter from the hospital · 2 Apr 2024</b><span class="mono">page 455</span><span class="why">colonoscopy</span></div>
+      <span style="color:#4F5953">Moved up by Search for your words and Suggested for reading<br>Read the page to see more about why it is here.</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn2" type="button">Read page 455</button><b>Not read yet</b></div>
     </article>
 
+    <h2 style="margin:16px 0 0;font-size:26px">Other entries in this group</h2>
     <article class="row" style="border:2px solid #B45309">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:19px">Handwritten note · date unclear</b><span class="mono">page 1,207</span><span class="why" style="background:#FDF1E3">Couldn't be read reliably</span></div>
       <span>The computer couldn't read this page well. Please look at the picture.</span>

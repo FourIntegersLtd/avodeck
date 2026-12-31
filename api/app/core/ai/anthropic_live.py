@@ -42,7 +42,7 @@ from app.core.ai.bedrock import (
 from app.core.ai.bedrock_live import TOOL_NAME
 from app.core.ai.cell import check_endpoint, check_model
 from app.core.ai.prompt import context_block, document_block, system_text
-from app.core.ai.strict import strict_schema
+from app.core.ai.strict import from_flat, strict_limits, strict_schema
 from app.core.config import AiSettings
 from app.core.http_retry import parse_retry_after
 
@@ -127,8 +127,16 @@ class LiveAnthropic:
         started = time.monotonic()
         key = _schema_key(request)
         strict = key not in self._not_strict
-        params = _params(request, strict=strict)
+        # Only where it is needed: a schema already within the limits keeps the API's own nulls.
+        flat = (
+            strict
+            and self.settings.strict_flat_nulls
+            and not strict_limits(strict_schema(request.schema)).within_limits
+        )
+        params = _params(request, strict=strict, flat_nulls=flat)
         failure: ModelCallFailure | None = None
+        if not strict:
+            _log_fallback(request, "refused_earlier")
         try:
             try:
                 # Always streamed: a large answer (max_tokens ~64k) would otherwise be refused by the SDK as
@@ -142,11 +150,8 @@ class LiveAnthropic:
                 # a busy resend must not repeat the strict 400), send it once without strict (the kit's own check
                 # stays the guard); a second 400 is raised as it is.
                 self._not_strict.add(key)
-                logger.warning(
-                    "strict tool schema refused: task=%s request_id=%s; sending without strict",
-                    request.task_id or "-",
-                    _safe_id(getattr(exc, "request_id", None)) or "-",
-                )
+                strict = False
+                _log_fallback(request, "schema_refused", _safe_id(exc.request_id))
                 async with self.client.messages.stream(**_params(request, strict=False)) as stream:
                     reply = await stream.get_final_message()
         except anthropic.APIStatusError as exc:
@@ -193,6 +198,8 @@ class LiveAnthropic:
             None,
         )
         self._log_call(request, started, "ok" if output is not None else "no_output", request_id=request_id, **counts)
+        if output is not None and strict and flat:  # before the kit's check against the task's own schema
+            output = from_flat(output, request.schema)
         return ModelResponse(
             output=dict(output) if output is not None else {},
             input_tokens=input_tokens,
@@ -238,6 +245,17 @@ class LiveAnthropic:
             show(stop),
             who,
         )
+
+
+def _log_fallback(request: ModelRequest, reason: str, request_id: str | None = None) -> None:
+    """This call goes without the strict schema. The task, a reason code and the refused call's ID, nothing else
+    (rule 6); `ai_calls` has no column for it, so the log is where it is counted. A refusal warns; the calls that
+    then go plain (every one of them, for a schema over the limits) do not flood the warnings."""
+    task = request.task_id or "-"
+    if reason == "refused_earlier":
+        logger.info("strict schema fallback: task=%s reason=%s", task, reason)
+    else:
+        logger.warning("strict schema fallback: task=%s reason=%s request_id=%s", task, reason, request_id or "-")
 
 
 _OUTCOMES: dict[type[ModelCallFailure], str] = {
@@ -289,7 +307,7 @@ def _error_fields(body: object) -> tuple[str | None, str | None]:
     return found[0], found[1]
 
 
-def _params(request: ModelRequest, *, strict: bool = True) -> dict[str, Any]:
+def _params(request: ModelRequest, *, strict: bool = True, flat_nulls: bool = False) -> dict[str, Any]:
     content: list[dict[str, Any]] = [
         {"type": "text", "text": context_block(request.context)},
         {"type": "text", "text": document_block(request.text)},
@@ -320,7 +338,9 @@ def _params(request: ModelRequest, *, strict: bool = True) -> dict[str, Any]:
                 # Strict tool use: the API only lets the model answer inside the schema (an `enum` is a closed
                 # list). The kit still validates the answer against the task's own schema afterwards.
                 **({"strict": True} if strict else {}),
-                "input_schema": strict_schema(request.schema) if strict else dict(request.schema),
+                "input_schema": (
+                    strict_schema(request.schema, flat_nulls=flat_nulls) if strict else dict(request.schema)
+                ),
                 "cache_control": {"type": "ephemeral"},
             }
         ],

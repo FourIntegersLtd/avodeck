@@ -90,3 +90,15 @@ test("a caller can control it and give the trigger its own id and look", async (
   await user.click(screen.getByRole("menuitem", { name: "One" }));
   expect(screen.getByRole("status")).toHaveTextContent("shut");
 });
+
+test("letting go of the click that opened the menu chooses nothing (N-006)", async () => {
+  const onPick = vi.fn();
+  const { user } = renderUi(<Sample onPick={onPick} />);
+  await user.pointer({ keys: "[MouseLeft>]", target: screen.getByRole("button", { name: "View" }) });
+  const row = await screen.findByRole("menuitemcheckbox", { name: "Fit to width" });
+  await user.pointer({ keys: "[/MouseLeft]", target: row });
+  expect(onPick).not.toHaveBeenCalled();
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  await user.click(row);
+  expect(onPick).toHaveBeenCalledTimes(1);
+});

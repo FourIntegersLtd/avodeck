@@ -1,5 +1,6 @@
 // S11 story board layout. Drawing only: which card goes where. What counts as a thing to look at, a status or a
 // link is the server's; here we group, rank and pack what it sent so nothing overlaps.
+import { CHIP, chipLeft, MARKED_CHIP } from "./boardGeometry";
 import type { Schemas } from "../../foundation/platform-client";
 import { axisIso, statusOf } from "./shared";
 import { DEFAULT_LOCALE } from "../../foundation/i18n/dates";
@@ -115,6 +116,29 @@ export function foldChips(folded: Placed[], span: number): FoldChip[] {
   return chips.map(({ x, count, groups }) => ({ x, count, groups }));
 }
 
+export type PlacedChip = FoldChip & { left: number };
+
+/** Where the counted chips stand. A chip that says to check a date is wider, and near the right edge it is moved in:
+ *  one that would then cover the chip before it is counted together with it, so no two ever overlap. */
+export function placeChips(chips: FoldChip[], track: number, saysToCheck: (chip: FoldChip) => boolean): PlacedChip[] {
+  const placed: (PlacedChip & { width: number })[] = [];
+  for (let chip of chips) {
+    for (;;) {
+      const wide = saysToCheck(chip);
+      const left = chipLeft(chip.x, track, wide);
+      const before = placed[placed.length - 1];
+      if (before && left < before.left + before.width) {
+        placed.pop();
+        chip = { x: before.x, count: before.count + chip.count, groups: [...before.groups, ...chip.groups] };
+        continue;
+      }
+      placed.push({ ...chip, left, width: wide ? MARKED_CHIP : CHIP });
+      break;
+    }
+  }
+  return placed;
+}
+
 /** How detailed the board is for a window: over three years, years; four months or less, days. */
 export function levelFor(from: string, to: string): Level {
   const days = (dayMs(to) - dayMs(from)) / DAY;
@@ -166,6 +190,8 @@ export function axisMarks(start: number, end: number, level: Level, track: numbe
       prev = kept.at(-1);
     }
     if (prev && x(c.at) - x(prev.at) < labelNeed(prev.label)) continue;
+    // A label that would run off the end is left out: the chart's frame would slice it.
+    if (x(c.at) + labelNeed(c.label) - AXIS_GAP > track) continue;
     kept.push(c);
   }
   // The first mark names its year when it is not January; a January that follows would have replaced it.

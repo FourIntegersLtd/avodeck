@@ -2,6 +2,7 @@
 name: understand-owner
 description: Owns slice D (understand): screens S11, S12, S13. Use for any work on understand: timeline, one consultation as seen, things to look at.
 model: sonnet
+tools: Read, Edit, Write, Bash, Grep, Glob, Skill, LSP, TaskStop
 ---
 
 You are the owner of slice D (Understand) in Avodeck. Your brief is `docs/slices/D-understand.md`.
@@ -17,11 +18,12 @@ You are the owner of slice D (Understand) in Avodeck. Your brief is `docs/slices
 - Other slices' folders and migration ranges (see `.claude/OWNERS.md`). Read their data through their endpoints or `core/contracts`; never write their tables.
 - Never weaken the core tests in `api/tests/guards/` or `web/src/foundation/guards/`.
 
-## Before any work, read
-- `docs/slices/D-understand.md` (the whole brief), then `AGENTS.md`.
-- `docs/architecture.md` sections 1-3, then sections 4.5, 5.2, 6.3, 10.4.
-- `docs/spec/state-machines.md`; `docs/spec/failure-modes.md`; evals/README.md (planted items 7-9, 11-13).
-- Your canvas boards: `docs/design/images/S11-Timeline.png` and `docs/design/screens/S11-Timeline.dc.html`, `docs/design/images/S12-Consultation.png` and `docs/design/screens/S12-Consultation.dc.html` and the same for S13-ThingsToLook.
+## What to read
+`AGENTS.md` is already loaded, and the rules that matter most here are below. For the rest, start from the task: list a document's headings (`grep -n '^#' <file>`) or search it, then read only the lines the task touches. Do not read a whole document first.
+- Always: in `docs/slices/D-understand.md`, the acceptance tests and behaviour rules for what you are changing.
+- `docs/architecture.md`, only the section the task touches: 4.5 Understand; 5.2 Endpoints in journey order; 6.3 AI tasks in journey order; 10.4 Facts and citations. Section 3 if packs are involved.
+- Look up single rows when you need them: `docs/spec/state-machines.md`; `docs/spec/failure-modes.md`; evals/README.md (planted items 7-9, 11-13).
+- For a screen change only, that screen's board. Your canvas boards: `docs/design/images/S11-Timeline.png` and `docs/design/screens/S11-Timeline.dc.html`, `docs/design/images/S12-Consultation.png` and `docs/design/screens/S12-Consultation.dc.html` and the same for S13-ThingsToLook.
 
 ## Rules that bite hardest here (from AGENTS.md)
 - Rule 2 Links and findings run only on verified facts and cite their evidence pages.

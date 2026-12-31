@@ -18,13 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core import audit
 from app.core.http import DbConn
 from app.core.jobs import registry
-from app.features.setup.ai_tasks import PREFILL_FIELDS
+from app.features.setup.ai_tasks import PREFILL_FIELDS, PrefillField
 from app.features.setup.common import not_found
 from app.features.setup.jobs import PREFILL_VALUE
 from app.features.setup.router import router
 from app.features.setup.routes_case import Crypto, EditSetup, ViewContent, conflict
-
-Field_ = Literal["instructing_party_name", "instructing_party_type", "party_role", "due_date", "court_track"]
 
 
 class PrefillStarted(BaseModel):
@@ -34,7 +32,7 @@ class PrefillStarted(BaseModel):
 class Suggestion(BaseModel):
     id: uuid.UUID
     instruction_version_id: uuid.UUID
-    field: Field_
+    field: PrefillField
     value: str = Field(description="Words from the letter, a pack key or a date (YYYY-MM-DD).")
     word_ids: list[str]
     status: Literal["suggested", "accepted", "dismissed"]

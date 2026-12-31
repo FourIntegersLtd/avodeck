@@ -21,6 +21,7 @@ const body = () =>
       {
         key: "lane_one",
         label: "Lane one words",
+        grouped_by_day: false,
         events: [
           event({ checked: true }),
           event({ fact_id: FACT_2, kind: "result", page_no: 214, event_date: "2024-02-19", status: "suggested", checked: false }),

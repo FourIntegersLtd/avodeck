@@ -155,3 +155,29 @@ async def test_the_subject_says_whether_the_date_of_birth_is_recorded_never_the_
         got = await (await client_for(world[who])).get(url(world, "subject"))
         assert got.json()["date_of_birth_recorded"] is True, who
         assert "1960" not in got.text and "03/04" not in got.text
+
+
+def repairs(admin: psycopg.Connection, case_id: uuid.UUID) -> int:
+    row = admin.execute(
+        "select count(*) from app.jobs where case_id = %s and kind = 'repair_fact_dates'", (case_id,)
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_a_changed_date_of_birth_queues_the_date_repair_once(
+    client_for: ClientFor, world: dict[str, uuid.UUID], admin: psycopg.Connection
+) -> None:
+    """Marks on dates depend on the date of birth, and nothing else runs the repair."""
+    expert = await client_for(world["expert"])
+    await expert.put(url(world, "subject/identity"), json={"name": NAME, "date_of_birth": None})
+    assert repairs(admin, world["case"]) == 0, "no date of birth, nothing changed"
+    await expert.put(url(world, "subject/identity"), json=BODY)
+    assert repairs(admin, world["case"]) == 1
+    await expert.put(url(world, "subject/identity"), json=BODY)
+    assert repairs(admin, world["case"]) == 1, "the same date again"
+    await expert.put(url(world, "subject/identity"), json={**BODY, "date_of_birth": "03/04/1961"})
+    assert repairs(admin, world["case"]) == 1, "one already waits to run"
+    admin.execute("update app.jobs set status = 'running' where case_id = %s", (world["case"],))
+    await expert.put(url(world, "subject/identity"), json=BODY)
+    assert repairs(admin, world["case"]) == 2, "the running one may have read the old date"

@@ -27,7 +27,7 @@ export const TICK = (
 );
 
 /** One group of real radio buttons, so the keyboard and screen readers work without extra code. */
-function RadioGroup({ label, hideLabel, labelledBy, name, value, onChange, options, groupClass, optionClass, selectedClass, tick }: ChoiceProps & { groupClass: string; optionClass: string; selectedClass: string; tick: boolean }) {
+function RadioGroup({ label, hideLabel, labelledBy, name, value, onChange, options, groupClass, optionClass, selectedClass }: ChoiceProps & { groupClass: string; optionClass: string; selectedClass: string }) {
   const id = useId();
   const labelId = `${id}-label`;
   return (
@@ -54,7 +54,8 @@ function RadioGroup({ label, hideLabel, labelledBy, name, value, onChange, optio
                 aria-describedby={option.hint ? `${about}-hint` : undefined}
                 onChange={() => onChange(option.value)}
               />
-              {tick && selected && TICK}
+              {/* The tick's room is always there, so picking a pill does not push the others along. */}
+              {optionClass === "av-pill" ? <span className="av-pill__tick">{selected && TICK}</span> : selected && TICK}
               <span>
                 <span id={`${about}-label`}>{option.label}</span>
                 {option.hint && (
@@ -73,15 +74,15 @@ function RadioGroup({ label, hideLabel, labelledBy, name, value, onChange, optio
 
 /** Large pill choices (one answer): a tick marks the chosen pill. The amber variant is for things to look at. */
 export function ChoicePills({ tone, ...props }: ChoiceProps & { tone?: "amber" }) {
-  return <RadioGroup {...props} groupClass={`av-pill-group${tone === "amber" ? " av-pill-group--amber" : ""}`} optionClass="av-pill" selectedClass="av-pill--selected" tick />;
+  return <RadioGroup {...props} groupClass={`av-pill-group${tone === "amber" ? " av-pill-group--amber" : ""}`} optionClass="av-pill" selectedClass="av-pill--selected" />;
 }
 
 /** One answer from a short list where each may need a line of explanation: a stack of large cards. */
 export function ChoiceCards(props: ChoiceProps) {
-  return <RadioGroup {...props} groupClass="av-choice-cards" optionClass="av-choice-card" selectedClass="av-choice-card--selected" tick />;
+  return <RadioGroup {...props} groupClass="av-choice-cards" optionClass="av-choice-card" selectedClass="av-choice-card--selected" />;
 }
 
 /** A small switch between views of the same thing (list or lanes). */
 export function Segmented(props: ChoiceProps) {
-  return <RadioGroup {...props} groupClass="av-segmented" optionClass="av-segmented__option" selectedClass="av-segmented__option--selected" tick={false} />;
+  return <RadioGroup {...props} groupClass="av-segmented" optionClass="av-segmented__option" selectedClass="av-segmented__option--selected" />;
 }

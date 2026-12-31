@@ -67,7 +67,7 @@ test("profession and the registration body are chosen from the pack's lists", as
 });
 
 test("a refused box is named beside it, with one line by the button, and nothing reads as all saved", async () => {
-  open();
+  open({ registration_body: "ZZ Body" }); // a number is only saved once its body is chosen (decided 23 Dec, N-040)
   server.use(
     http.post("/v1/me/training", () => json({ id: "n", title: "Course", year: null }, 201)),
     http.patch("/v1/me/profile", () => HttpResponse.json({ error: { code: "invalid", fields: ["body.registration_number"] } }, { status: 422 })),

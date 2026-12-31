@@ -71,7 +71,7 @@ request_extension:
   days: "14"
   text: >-
     If these records arrive late I may need up to {days} more days to finish my report. Please let me know
-    whether the {instructing_party} can agree to this.
+    whether you can agree to this.
 other_side_prompt: Who is the defendant?
 other_side_example: For example, the practice or the doctor the claim is against
 other_side_add_another: Add another (e.g. a hospital trust)
@@ -81,3 +81,6 @@ party_roles_plural:
   joint: jointly instructed parties
 subject_status_hint: Say whether the claimant is living, has died or is under 18, so we ask about the right person.
 party_name_ignore_words: [the, and, ltd, limited, plc, llp, nhs, trust, practice, surgery, medical, centre, health, dr, mr, mrs, ms, miss]
+court_number: Court or claim number
+# The words that join two dates into a period, read in a question's own wording (slice E). A dash always does.
+period_joining_words: [to, and, until, till, through]

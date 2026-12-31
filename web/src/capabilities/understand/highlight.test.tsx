@@ -9,8 +9,8 @@ import { event, FACT_2, inCase, Q_1, Q_2, timeline } from "./testing";
 
 function serve() {
   const lanes = [
-    { key: "lane_one", label: "Lane one words", events: [event({ question_ids: [Q_1] })], colour: "#2a6f97" },
-    { key: "lane_two", label: "Lane two words", events: [event({ fact_id: FACT_2, kind: "result", page_no: 214, event_date: "2024-02-19", status: "suggested", question_ids: [Q_1, Q_2] })] },
+    { key: "lane_one", label: "Lane one words", grouped_by_day: false, events: [event({ question_ids: [Q_1] })], colour: "#2a6f97" },
+    { key: "lane_two", label: "Lane two words", grouped_by_day: false, events: [event({ fact_id: FACT_2, kind: "result", page_no: 214, event_date: "2024-02-19", status: "suggested", question_ids: [Q_1, Q_2] })] },
   ];
   server.use(http.get("/v1/cases/:caseId/timeline", () => json(timeline({ lanes }))));
 }

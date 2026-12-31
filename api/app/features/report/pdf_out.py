@@ -12,10 +12,10 @@ from xml.sax.saxutils import escape
 import pypdfium2
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
+from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
+from app.core.pdf import PDFIUM_LOCK
 from app.features.report.assemble import Assembly, Para
-from app.features.report.words import section_label
 
 DPI = 300  # natural size of a picture; never printed larger, never wider than the text or over 60% of the page body
 MAX_HEIGHT_SHARE = 0.6
@@ -40,10 +40,13 @@ def render_pdf(assembly: Assembly, headings: dict[str, str]) -> tuple[bytes, int
     """The PDF and its page count. `headings` gives the template's heading words for mapped sections."""
     styles = getSampleStyleSheet()
     story: list[object] = []
+    if assembly.title:
+        first, *rest = assembly.title
+        story.append(Paragraph(escape(first), styles["Title"]))
+        story.extend(Paragraph(escape(line), styles["BodyText"]) for line in rest)
+        story.append(PageBreak())
     for block in assembly.blocks:
-        story.append(
-            Paragraph(escape(headings.get(block.key, section_label(block.key, assembly.language))), styles["Heading2"])
-        )
+        story.append(Paragraph(escape(headings.get(block.key) or assembly.heading(block.key)), styles["Heading2"]))
         for para in block.paragraphs:
             if para.figure is not None:
                 story.extend(_figure(assembly, para, styles))
@@ -51,7 +54,7 @@ def render_pdf(assembly: Assembly, headings: dict[str, str]) -> tuple[bytes, int
                 story.append(Paragraph(escape(para.text), styles["BodyText"]))
         story.append(Spacer(1, 8))
     out = io.BytesIO()
-    SimpleDocTemplate(out, pagesize=A4).build(story)
+    SimpleDocTemplate(out, pagesize=A4, title=assembly.title[0] if assembly.title else "Report").build(story)
     data = out.getvalue()
     return data, page_count(data)
 
@@ -65,14 +68,16 @@ def page_count(pdf: bytes) -> int:
 
 
 def page_png(pdf: bytes, page_no: int, *, scale: float = 1.5) -> bytes | None:
-    """One page as a PNG, numbered from 1; None if there is no such page."""
-    document = pypdfium2.PdfDocument(pdf)
-    try:
-        if page_no < 1 or page_no > len(document):
-            return None
-        image = document[page_no - 1].render(scale=scale).to_pil()
-        out = io.BytesIO()
-        image.save(out, format="PNG")
-        return out.getvalue()
-    finally:
-        document.close()
+    """One page as a PNG, numbered from 1; None if there is no such page. The API runs this on a worker thread,
+    so it takes the lock every use of PDFium there takes."""
+    with PDFIUM_LOCK:
+        document = pypdfium2.PdfDocument(pdf)
+        try:
+            if page_no < 1 or page_no > len(document):
+                return None
+            image = document[page_no - 1].render(scale=scale).to_pil()
+            out = io.BytesIO()
+            image.save(out, format="PNG")
+            return out.getvalue()
+        finally:
+            document.close()

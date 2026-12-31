@@ -92,6 +92,18 @@ test("names the guidance in force with its version and a link, and nothing else 
   expect(within(guidance).getByText("2023 edition")).toBeInTheDocument();
 });
 
+test("guidance not matched to the questions is folded away, not shown as if it applied", async () => {
+  inCase("launch");
+  serve(consultation({ ...({ other_guidance: [{ code: "G2", title: "Another subject", version_label: "2019 edition", url: null }] } as object) }));
+  const { user } = open();
+  const guidance = await screen.findByRole("region", { name: "Guidance in force that day" });
+  const folded = within(guidance).getByText("Other guidance in force that day, not matched to the questions (1)");
+  expect(folded.closest("details")).not.toHaveAttribute("open");
+  expect(folded.closest("details")).toHaveClass("av-understand-later");
+  await user.click(folded);
+  expect(within(guidance).getByText("Another subject (G2)")).toBeVisible();
+});
+
 test("saves your note", async () => {
   inCase("launch");
   const calls = serve(consultation({ note: "Earlier note" }));
@@ -158,6 +170,36 @@ describe("as the design shows it", () => {
     expect(within(bears).getByText("Q3")).toBeInTheDocument();
     const seen = screen.getByRole("region", { name: "What was in the record that day" });
     expect(within(seen).getAllByText("Hb 98, ferritin 9").length).toBeGreaterThan(0);
+  });
+
+  // The words fold to two lines; where that hides some, a button shows them all.
+  test("folded words can be opened and folded again", async () => {
+    inCase("launch");
+    const tall = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: () => 80 });
+    try {
+      serve();
+      const { user } = open();
+      const seen = await screen.findByRole("region", { name: "What was in the record that day" });
+      const show = within(seen).getAllByRole("button", { name: "Show all the words" })[0]!;
+      expect(show).toHaveAttribute("aria-expanded", "false");
+      await user.click(show);
+      expect(show).toHaveAccessibleName("Show fewer words");
+      expect(show).toHaveAttribute("aria-expanded", "true");
+      expect(document.getElementById(show.getAttribute("aria-controls")!)).toHaveClass("av-understand-entry__summary--open");
+      await user.click(show);
+      expect(show).toHaveAccessibleName("Show all the words");
+    } finally {
+      Object.defineProperty(Element.prototype, "scrollHeight", tall);
+    }
+  });
+
+  test("words that fit in two lines have no button", async () => {
+    inCase("launch");
+    serve();
+    open();
+    await screen.findByRole("region", { name: "What was in the record that day" });
+    expect(screen.queryByRole("button", { name: "Show all the words" })).not.toBeInTheDocument();
   });
 
   test("an entry with a thing to look at says so", async () => {

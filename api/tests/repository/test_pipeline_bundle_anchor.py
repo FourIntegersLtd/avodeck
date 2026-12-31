@@ -1,6 +1,5 @@
-"""A two-digit year is read back from the latest date printed in full anywhere in the bundle. That date is fixed
-from the pages' own words before the sort asks anything, so what has finished by the time a page is read (or
-which page finished first) never changes a stored date."""
+"""A two-digit year is read back from the day the bundle was received, so what has finished by the time a page is
+read (or which page finished first) never changes a stored date, however many calls run at once."""
 
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import pytest
 
 from app.core.ai.kit import AiKit
 from app.core.ai.recordings import FixtureStore
-from app.core.config import PipelineBatchSettings
 from app.core.config import ProviderLimits as Limits
 from app.core.db import Database
 from app.core.pdf import embedded_words, split_pages
@@ -28,7 +26,7 @@ pytestmark = pytest.mark.anyio
 
 FILLER = 4
 PAGES = FILLER + 2
-READ_AS = (dt.date(2015, 3, 12), "printed_century")  # "12.3.15" in a bundle that runs to 2019
+READ_AS = (dt.date(2015, 3, 12), "printed_century")  # "12.3.15"
 
 
 async def process(
@@ -36,11 +34,10 @@ async def process(
     *,
     calls_at_once: int,
     latest_first: bool = False,
-    batches: PipelineBatchSettings | None = None,
-) -> tuple[LimitedKit, list[tuple[dt.date | None, str | None]], list[dt.date | None]]:
+) -> tuple[LimitedKit, list[tuple[dt.date | None, str | None]]]:
     """A bundle with one page that prints "12.3.15" (beside an older date in full), one page that prints the
-    bundle's latest date, and filler with a date still to come. Returns the kit, what was stored for the
-    two-digit page's facts, and the latest date any page-batch run was planned with."""
+    bundle's latest date, and filler with a date still to come. Returns the kit and what was stored for the
+    two-digit page's facts."""
     tmp_path, admin, api_db, worker_dsn, auth_env, seed, case_storage = opened_args
     two_digit = [*_wordy_lines(8), "Seen 02/03/2005 about the visit of 12.3.15"]
     latest = [*_wordy_lines(8), "Reviewed 14/06/2019 in clinic"]
@@ -66,7 +63,6 @@ async def process(
         names=[],
         dates_of_birth=[],
         batch_size="10",
-        batches=batches,
     ) as h:
         sized = Database(worker_dsn, max_size=20)
         await sized.open()
@@ -85,8 +81,7 @@ async def process(
             await sized.close()
         assert set(finished.values()) == {"done"}
         stored = [(f["event_date"], f["date_basis"]) for f in facts_of(h) if f["bundle_page_no"] == wanted_page]
-        planned = h.admin.execute("select date_anchor from app.pipeline_runs where case_id = %s", (case_id,))
-        return kit, stored, [row[0] for row in planned.fetchall()]
+        return kit, stored
 
 
 @pytest.mark.parametrize("latest_first", [False, True])
@@ -96,15 +91,6 @@ async def test_a_two_digit_year_is_read_the_same_whatever_has_finished_first(
     calls_at_once: int,
     latest_first: bool,
 ) -> None:
-    kit, stored, _ = await process(opened_args, calls_at_once=calls_at_once, latest_first=latest_first)
+    kit, stored = await process(opened_args, calls_at_once=calls_at_once, latest_first=latest_first)
     assert kit.peak == calls_at_once  # with PAGES at once, every page was loaded before any had finished
-    assert stored == [READ_AS]
-
-
-async def test_a_page_batch_run_is_planned_with_the_latest_date_on_the_pages_words(
-    opened_args: tuple[Any, ...],  # noqa: F811
-) -> None:
-    settings = PipelineBatchSettings(pages=2, window=3, min_pages=1)
-    _, stored, planned = await process(opened_args, calls_at_once=1, batches=settings)
-    assert planned == [dt.date(2019, 6, 14)]
     assert stored == [READ_AS]

@@ -1,16 +1,17 @@
 // S11 The timeline. Lanes, their order and their words come from the API (the case's pack); this screen only
 // draws them. Filters (window, status, question, day) are sent to the server, which does the filtering.
 // The ribbon shows the whole record; the board or the list shows the window; the side panel shows one entry.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
 import { screenPath } from "../../foundation/lib/screens";
+import { useRecordsAdded } from "../../foundation/lib/useRecordsAdded";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
+import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, NoRecordsYet, SegmentedControl, SplitDivider, Updating } from "../../foundation/ui";
 import { chronologyEntries } from "./chronologyEntries";
 import { DoubtfulDates } from "./DoubtfulDates";
-import { casePath, GuidanceChanged } from "./shared";
+import { casePath, DateToCheck, GuidanceChanged } from "./shared";
 import { splitForTrack, TimelineBoard } from "./TimelineBoard";
 import { TimelineChronology } from "./TimelineChronology";
 import { TimelineFooter } from "./TimelineFooter";
@@ -20,7 +21,7 @@ import { useRibbonData } from "./ribbonData";
 import { TimelineRibbon } from "./TimelineRibbon";
 import { lastTwoYearsWindow, periodDefaultDates } from "./timelineTimeWindow";
 import { w } from "./words";
-import { formatDay } from "../../foundation/i18n/dates";
+import { formatDay, formatNumber } from "../../foundation/i18n/dates";
 
 export { axisIso } from "./shared";
 export { splitForTrack } from "./TimelineBoard";
@@ -29,6 +30,13 @@ const SPLIT_DEFAULT = 72;
 const SPLIT_MIN = 40;
 const SPLIT_MAX = 85;
 
+
+/** Nothing on the timeline at all: says to add the records when none are there (N-047), else draws it as usual. */
+function EmptyRecord({ caseId, actions, children }: { caseId: string; actions?: string[] | null; children: ReactNode }) {
+  const records = useRecordsAdded(caseId);
+  if (records.loading && records.added === undefined) return <Loading />;
+  return records.added === false ? <NoRecordsYet caseId={caseId} actions={actions} level={3} /> : children;
+}
 
 type Event = Schemas["Event"];
 type ViewMode = "board" | "list";
@@ -41,7 +49,7 @@ export function Timeline() {
   const [questionId, setQuestionId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [windowPreset, setWindowPreset] = useState<WindowPreset>("period");
+  const [windowPreset, setWindowPreset] = useState<WindowPreset>("whole");
   const [periodSeeded, setPeriodSeeded] = useState(false);
   const [seenOn, setSeenOn] = useState("");
   const [dayOn, setDayOn] = useState(false);
@@ -57,13 +65,13 @@ export function Timeline() {
   const lastOptions = useRef<string[]>([]);
   const day = /^\d{4}-\d{2}-\d{2}$/.test(seenOn) ? seenOn : "";
 
-  const asked = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/questions", casePath(caseId))), [caseId], { cache: "understand/Timeline#Timeline:asked" });
+  const asked = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/questions", { params: { path: { case_id: caseId }, query: { answerable: true } } })), [caseId], { cache: "understand/Timeline#Timeline:asked" });
   const caseRow = useResource(() => unwrap(api.GET("/v1/cases/{case_id}", casePath(caseId))), [caseId], { cache: "understand/Timeline#Timeline:caseRow" });
   // The ribbon always shows the whole record (as it stood on the chosen day), whatever the window and filters.
   const whole = useRibbonData(caseId, day);
   const recordRange = whole.data?.range ?? null;
-  // Until the instruction period (or, without one, the last two years) is applied, the board neither asks for
-  // nor draws anything: it would show the record's own span and then jump.
+  // The first view is the whole record. Choosing the instruction period (or, without one, the last two years)
+  // asks for and draws nothing until it is applied: it would show the record's own span and then jump.
   const windowReady =
     windowPreset !== "period" ||
     periodSeeded ||
@@ -169,9 +177,49 @@ export function Timeline() {
   const questionWord = questionId && numbers[questionId] !== undefined ? t("ui.qchip", { n: numbers[questionId] }) : w("timeline.filter.question.all");
   const spanFrom = from || recordRange?.first || "";
   const spanTo = to || recordRange?.last || "";
+  // The record's own first or last month may rest on a date that needs checking; dates the reader chose do not.
+  // Said by the server of the whole record, which is what the span shows (the filters do not change it).
+  const spanUnsure = (!from && !!whole.data?.first_to_check) || (!to && !!whole.data?.last_to_check);
   const spanText = spanFrom && spanTo ? `${formatDay(`${spanFrom.slice(0, 7)}-01`, undefined, "monthYearShort")} – ${formatDay(`${spanTo.slice(0, 7)}-01`, undefined, "monthYearShort")}` : "";
   const undated = data?.counts?.undated ?? 0;
   const showUndatedBanner = !!split && undated > 0 && !split.lanes.some((l) => l.events.length > 0) && split.unplaced.length > 0;
+
+  const stage = data && split ? (
+        <div className="av-story-stage">
+        {updating && <div className="av-story-updating"><Updating label={w("timeline.updating")} /></div>}
+        <div
+          className="av-story-layout av-story-layout--open av-story-layout--split av-busy-dim"
+          aria-busy={updating}
+          ref={surfaceRef}
+          style={{ "--tl-split": `${splitPct}%` } as CSSProperties}
+        >
+          <div className="av-stack av-story-layout__main">
+            <GuidanceChanged codes={data.guidance_changed} />
+            {showUndatedBanner && (
+              <div className="av-card av-understand-undated-banner" data-testid="timeline-undated-banner">
+                <p>{w("timeline.undated_banner", { count: undated })}</p>
+                <LinkButton to={screenPath("reader", { caseId }) ?? `/cases/${caseId}`} arrow>
+                  {w("timeline.undated_banner_link")}
+                </LinkButton>
+              </div>
+            )}
+            {view === "board" ? (
+              <TimelineBoard caseId={caseId} data={data} from={from} to={to} numbers={numbers} selectedId={current?.fact_id} windowed={from || to ? windowed.data : whole.data} onOpen={open} />
+            ) : (
+              <>
+                <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} groupedLanes={data.lanes.filter((l) => l.grouped_by_day).map((l) => l.key)} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
+                <TimelineFooter listed caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
+              </>
+            )}
+            <DoubtfulDates entries={doubtful} onOpen={open} />
+          </div>
+          <SplitDivider areaRef={surfaceRef} value={splitPct} min={SPLIT_MIN} max={SPLIT_MAX} label={w("timeline.resize_split")} onChange={setSplitPct} />
+          {current ? <TimelineInspector caseId={caseId} current={current} here={panelHere} order={order} numbers={numbers} onSelect={select} onClose={close} /> : <TimelineInspectorEmpty />}
+        </div>
+        </div>
+  ) : (
+    <Loading />
+  );
 
   return (
     <HighlightProvider>
@@ -191,7 +239,8 @@ export function Timeline() {
       <div className="av-calm-card av-story-window" aria-label={w("timeline.window")} role="group">
         <div className="av-story-window__row">
           {spanText && <span className="av-story-window__span">{spanText}</span>}
-          {data && <span className="av-muted">{w("timeline.span_entries", { count: order.length })}</span>}
+          {spanUnsure && <DateToCheck />}
+          {data && <span className="av-muted">{w("timeline.span_entries", { count: order.length, number: formatNumber(order.length, undefined) })}</span>}
           <span className="av-story-window__menus">
             {c && (
               <Menu key={`s-${status}`} label={w("timeline.filter.status")} trigger={w("timeline.show_menu") + " " + statusWord}>
@@ -260,6 +309,11 @@ export function Timeline() {
           <div className="av-field">
             <label className="av-field__label" htmlFor="tl-seen">{w("timeline.as_seen_on", { title: seenTitle })}</label>
             <input id="tl-seen" className="av-input" type="date" value={seenOn} onChange={(e) => setSeenOn(e.target.value)} />
+            {seenOn && (
+              <Button variant="quiet" onClick={() => setSeenOn("")}>
+                {w("timeline.as_seen_clear")}
+              </Button>
+            )}
           </div>
         )}
           </>
@@ -288,41 +342,10 @@ export function Timeline() {
 
       {found.error ? (
         <LoadError onRetry={found.reload} />
-      ) : data && split ? (
-        <div className="av-story-stage">
-        {updating && <div className="av-story-updating"><Updating label={w("timeline.updating")} /></div>}
-        <div
-          className="av-story-layout av-story-layout--open av-story-layout--split av-busy-dim"
-          aria-busy={updating}
-          ref={surfaceRef}
-          style={{ "--tl-split": `${splitPct}%` } as CSSProperties}
-        >
-          <div className="av-stack av-story-layout__main">
-            <GuidanceChanged codes={data.guidance_changed} />
-            {showUndatedBanner && (
-              <div className="av-card av-understand-undated-banner" data-testid="timeline-undated-banner">
-                <p>{w("timeline.undated_banner", { count: undated })}</p>
-                <LinkButton to={screenPath("reader", { caseId }) ?? `/cases/${caseId}`} arrow>
-                  {w("timeline.undated_banner_link")}
-                </LinkButton>
-              </div>
-            )}
-            {view === "board" ? (
-              <TimelineBoard caseId={caseId} data={data} from={from} to={to} numbers={numbers} selectedId={current?.fact_id} windowed={from || to ? windowed.data : whole.data} onOpen={open} />
-            ) : (
-              <>
-                <TimelineChronology entries={order} bars={data.lanes.flatMap((l) => l.series ?? [])} numbers={numbers} selectedId={current?.fact_id} onOpen={open} />
-                <TimelineFooter caseId={caseId} shown={order.length} total={order.length} sources={data.sources} found={data.counts?.things_to_look ?? 0} />
-              </>
-            )}
-            <DoubtfulDates entries={doubtful} onOpen={open} />
-          </div>
-          <SplitDivider areaRef={surfaceRef} value={splitPct} min={SPLIT_MIN} max={SPLIT_MAX} label={w("timeline.resize_split")} onChange={setSplitPct} />
-          {current ? <TimelineInspector caseId={caseId} current={current} here={panelHere} order={order} numbers={numbers} onSelect={select} onClose={close} /> : <TimelineInspectorEmpty />}
-        </div>
-        </div>
+      ) : data?.counts?.total === 0 ? (
+        <EmptyRecord caseId={caseId} actions={caseRow.data?.allowed_actions}>{stage}</EmptyRecord>
       ) : (
-        <Loading />
+        stage
       )}
     </div>
     </HighlightProvider>

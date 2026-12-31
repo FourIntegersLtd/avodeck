@@ -10,7 +10,7 @@ import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-cl
 import { screenPath } from "../../foundation/lib/screens";
 import { Button, IconTile, Spinner, useBusy, LinkButton, LoadError, Loading, Notice, TextField } from "../../foundation/ui";
 import { joined, longDate, mediumDate, num, partyWord, pdfBody, printBlob, saveBlob, sourceLabel, tag, trialRef, vocab } from "./data";
-import { PdfPicker, TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
+import { PdfPicker, ServeFirst, TrialFrame, TrialPage, TrialTitle, type Frame } from "./frame";
 import { w, wn } from "./words";
 
 type Row = Schemas["RowOut"];
@@ -48,6 +48,9 @@ function Pages({ frame }: { frame: Frame }) {
   );
   if (data.error) return <TrialPage width="s23">{header}<LoadError onRetry={data.reload} /></TrialPage>;
   if (!data.data) return <TrialPage width="s23">{header}<Loading /></TrialPage>;
+  if (data.data.served === false) {
+    return <TrialPage width="s23">{header}<ServeFirst frame={frame} text={w("pages.error.not_served")} /></TrialPage>;
+  }
 
   const { bundle, rows, counts } = data.data;
   const fail = (error: unknown) => setMessage({ tone: "error", text: errorMessage(error, ERRORS) });

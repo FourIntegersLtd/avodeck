@@ -9,7 +9,7 @@ import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { Button, Checkbox } from "../../foundation/ui";
 import { casePath } from "./data";
 import { PencilIcon } from "./icons";
-import { w } from "./words";
+import { w, type WordKey } from "./words";
 
 type Note = Schemas["MyNote"];
 
@@ -51,7 +51,7 @@ export function MyNotes({
 
   async function keep(
     next: { bookmarked: boolean; note: string },
-    savedNote: boolean,
+    done: WordKey | null,
   ) {
     if (busy) return;
     setBusy(true);
@@ -69,7 +69,7 @@ export function MyNotes({
           ? [...rest, out].sort((a, b) => a.page_no - b.page_no)
           : rest;
       });
-      if (savedNote) setSaid({ tone: "ok", text: w("read.notes.saved") });
+      if (done) setSaid({ tone: "ok", text: w(done) });
     } catch (error) {
       setSaid({ tone: "error", text: errorMessage(error) });
     } finally {
@@ -87,7 +87,7 @@ export function MyNotes({
           label={w("read.notes.bookmark")}
           checked={bookmarked}
           disabled={busy}
-          onChange={(e) => void keep({ bookmarked: e.target.checked, note: mine?.note ?? "" }, false)}
+          onChange={(e) => void keep({ bookmarked: e.target.checked, note: mine?.note ?? "" }, null)}
         />
         {tab === "page" ? (
           trailing
@@ -118,10 +118,16 @@ export function MyNotes({
           <Button
             variant="secondary"
             disabled={busy}
-            onClick={() => void keep({ bookmarked, note: draft }, true)}
+            onClick={() => void keep({ bookmarked, note: draft }, "read.notes.saved")}
           >
             {w("read.notes.save")}
           </Button>
+          {mine?.note && (
+            // The words stay in the box, so a slip is put right with Save note.
+            <Button variant="quiet" disabled={busy} onClick={() => void keep({ bookmarked, note: "" }, "read.notes.deleted")}>
+              {w("read.notes.delete")}
+            </Button>
+          )}
           {said && (
             <p
               className={

@@ -42,9 +42,13 @@ from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
+from app.features.report import jobs
+from app.features.report.assemble import pack_file
 from app.features.report.checks import declaration_version
 from app.features.report.jobs import build_report, final_check
+from app.features.report.pdf_out import render_pdf
 from app.features.report.services import ReportServices, configure
+from app.features.report.words import word
 from tests.fixtures.report.world import (
     CRYPTO,
     Reads,
@@ -307,10 +311,15 @@ async def test_signing_locks_the_draft_stores_both_hashes_and_writes_the_audit_l
 
 
 async def test_the_signed_word_file_carries_the_signature_name_and_date(
-    client_for: ClientFor, admin: psycopg.Connection, ready: World
+    client_for: ClientFor, admin: psycopg.Connection, ready: World, steps: dict[str, Callable[[], Any]]
 ) -> None:
+    # decided 23 Dec, R4-01: the printed name is part of what is checked, so a change of name asks for the check again
     admin.execute("update app.people set full_name = 'Zed Quill' where id = %s", (ready.expert,))
     client = await client_for(ready.expert)
+    refused = await client.post(ready.url("report/sign"), json=SIGN)
+    assert refused.status_code == 409 and code(refused) == "final_check_needed"
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
     assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
     row = newest(admin, ready.case)
     download = await client.get(ready.url(f"report/versions/{row['id']}/download?format=docx"))
@@ -318,6 +327,11 @@ async def test_the_signed_word_file_carries_the_signature_name_and_date(
     assert len(document.inline_shapes) >= 1, "the signature image is in the signed file"
     text = "\n".join(p.text for p in document.paragraphs)
     assert "Zed Quill" in text
+    lines = [p.text for p in document.paragraphs]
+    pack = default_library().combine(*ready.combo.codes)
+    assert word(pack.language, "title_expert", name="Zed Quill") in lines, "the title page"
+    assert "Zed Quill" in lines, "the signature block"
+    assert "Test Person" not in text
 
 
 async def test_signing_freezes_what_the_report_was_signed_with(
@@ -635,3 +649,162 @@ async def test_a_serve_that_does_not_commit_takes_the_subscribers_writes_with_it
     assert heard == (0,)
     status = admin.execute("select status from app.report_versions where id = %s", (version,)).fetchone()
     assert status == ("locked",)
+
+
+def instruct(admin: psycopg.Connection, case: uuid.UUID, name: str, email: str | None) -> uuid.UUID:
+    row = admin.execute(
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%s, 'zz_type', %s, 'abc', %s) returning id",
+        (case, name, email),
+    ).fetchone()
+    assert row is not None
+    return row[0]  # type: ignore[no-any-return]
+
+
+def remove_instructing_parties(admin: psycopg.Connection, case: uuid.UUID) -> None:
+    admin.execute("update app.case_instructing_parties set effective_to = current_date where case_id = %s", (case,))
+
+
+@pytest.mark.parametrize("email", ["no party", None, "abc", "r.tennant@abc", "r tennant@abc.example"])
+async def test_signing_needs_no_address_but_sending_by_email_does(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World, email: str | None
+) -> None:
+    client = await client_for(ready.expert)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
+    if email == "no party":
+        remove_instructing_parties(admin, ready.case)
+    else:
+        instruct(admin, ready.case, "R. Tennant", email)
+    url = ready.url(f"report/versions/{newest(admin, ready.case)['id']}/serve")
+    resp = await client.post(url, json=served_body())
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+    assert newest(admin, ready.case)["status"] == "locked"
+
+
+@pytest.mark.parametrize("email", [None, "abc"])
+async def test_a_report_that_will_not_go_by_email_is_signed_without_an_address(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: dict[str, Callable[[], Any]],
+    email: str | None,
+) -> None:
+    instruct(admin, ready.case, "R. Tennant", email)
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    resp = await (await client_for(ready.expert)).post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_the_address_of_the_newest_instructing_party_is_the_one_checked(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World
+) -> None:
+    client = await client_for(ready.expert)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
+    instruct(admin, ready.case, "R. Tennant", "abc")
+    instruct(admin, ready.case, "S. Okafor", "s.okafor@abc.example")
+    url = ready.url(f"report/versions/{newest(admin, ready.case)['id']}/serve")
+    resp = await client.post(url, json=served_body())
+    assert resp.status_code == 200, resp.text
+
+
+async def test_sending_by_email_is_refused_without_a_real_address_but_post_is_recorded(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World
+) -> None:
+    client = await client_for(ready.expert)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
+    instruct(admin, ready.case, "R. Tennant", "abc")
+    url = ready.url(f"report/versions/{newest(admin, ready.case)['id']}/serve")
+    resp = await client.post(url, json=served_body())
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+    assert newest(admin, ready.case)["status"] == "locked"
+    by_post = await client.post(url, json=served_body(sent_via="post"))
+    assert by_post.status_code == 200, by_post.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "update app.experts set registration_number = 'N-CHANGED' where person_id = %(expert)s",
+        "update app.cases set label = 'ZZ another label' where id = %(case)s",
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%(case)s, 'zz_type', 'S. Okafor', 'abc', 's.okafor@abc.example')",
+        "update app.questions set number = number + 10 where case_id = %(case)s",
+    ],
+)
+async def test_details_printed_in_the_report_that_changed_after_the_build_block_signing(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: dict[str, Callable[[], Any]],
+    change: str,
+) -> None:
+    """The title page is printed at build time; signing must not lock a draft that names the old details."""
+    named = pack_file(default_library().combine(*ready.combo.codes), "report_sections.yaml").get("report_name")
+    if "app.cases" in change and not named:
+        pytest.skip("this pack prints no report title, so the case's label is not in the report")
+    admin.execute(change, {"case": ready.case, "expert": ready.expert})
+    client = await client_for(ready.expert)
+    resp = await client.post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 409 and code(resp) == "final_check_needed", resp.text
+    assert newest(admin, ready.case)["locked_at"] is None
+
+    await steps["build"]()
+    assert (await steps["check"]())["passed"] is True
+    resp = await client.post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_an_email_serving_is_refused_without_a_real_address_on_every_route(
+    client_for: ClientFor, admin: psycopg.Connection, ready: World
+) -> None:
+    client = await client_for(ready.expert)
+    assert (await client.post(ready.url("report/sign"), json=SIGN)).status_code == 200
+    party = admin.execute(
+        "insert into app.case_parties (case_id, role_key, name) values (%s, 'zz_role', %s) returning id",
+        (ready.case, b"sealed"),
+    ).fetchone()
+    assert party is not None
+    version = newest(admin, ready.case)["id"]
+    instruct(admin, ready.case, "R. Tennant", "abc")
+
+    serve = ready.url(f"report/versions/{version}/serve")
+    resp = await client.post(serve, json=served_body(recipient_party_id=str(party[0])))
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+    assert newest(admin, ready.case)["status"] == "locked"
+
+    assert (await client.post(serve, json=served_body(sent_via="post"))).status_code == 200
+    resp = await client.post(ready.url(f"report/versions/{version}/servings"), json=served_body())
+    assert resp.status_code == 409 and code(resp) == "recipient_email_invalid"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "update app.experts set registration_number = 'N-CHANGED' where person_id = %(expert)s",
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%(case)s, 'zz_type', 'S. Okafor', 'abc', 's.okafor@abc.example')",
+    ],
+)
+async def test_details_saved_while_the_report_is_being_built_block_signing(
+    client_for: ClientFor,
+    admin: psycopg.Connection,
+    ready: World,
+    steps: dict[str, Callable[[], Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The stored fingerprint is of what was printed, not of what the database says when the build ends."""
+    render = render_pdf
+
+    def save_then_render(*args: Any, **kwargs: Any) -> Any:
+        admin.execute(change, {"case": ready.case, "expert": ready.expert})
+        return render(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "render_pdf", save_then_render)
+    await steps["build"]()
+    monkeypatch.setattr(jobs, "render_pdf", render)
+    await steps["check"]()
+    resp = await (await client_for(ready.expert)).post(ready.url("report/sign"), json=SIGN)
+    assert resp.status_code == 409, resp.text
+    assert newest(admin, ready.case)["locked_at"] is None

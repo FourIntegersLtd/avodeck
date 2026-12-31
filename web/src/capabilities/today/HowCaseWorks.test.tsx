@@ -1,7 +1,7 @@
 // S03: the "How a case works" walkthrough: one step per click, from the pack's step keys.
 import { screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { signedIn } from "../../test/api";
+import { http, json, server, signedIn } from "../../test/api";
 import { launchPack, PERSONAL_ORG, today } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 
@@ -115,4 +115,17 @@ test("a person with cases gets the trigger beside Start a new case, steps from t
   const { user } = renderAt("/cases");
   await user.click(await screen.findByRole("button", { name: "How a case works" }));
   expect(screen.getByText("Step 1 of 5")).toBeInTheDocument();
+});
+
+// ROUGH-017: with focused review available, "You read every page" is not the only way.
+test.each([
+  [true, /^You can read every page, or focus on the issues in a case and read the records that matter to them first\. Nothing is hidden\. .* you check each one before you use it\.$/],
+  [false, /^You read every page\./],
+])("the Read step says how reading works for this person (focused review available: %s)", async (available, words) => {
+  const { trigger, user } = await emptyCases();
+  server.use(http.get("/v1/me/focus-default", () => json({ available, enabled: false })));
+  await user.click(trigger);
+  const dialog = screen.getByRole("dialog");
+  await user.click(within(dialog).getByRole("button", { name: "Next" }));
+  expect(await within(dialog).findByText(words)).toBeInTheDocument();
 });

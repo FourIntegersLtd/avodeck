@@ -7,7 +7,7 @@ import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { launchWords } from "../setup/testing";
-import { checksFor, chip, FACT_1, FACT_2, lintIssue, ok, opinionOut, PAGE_1, progress, Q1, serve, views, workspace, type PackRun } from "./testing";
+import { checksFor, chip, FACT_1, FACT_2, lintIssue, ok, opinionOut, PAGE_1, progress, Q1, serve, views, workspace, type PackRun, seen } from "./testing";
 import { WRITE_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
@@ -55,7 +55,7 @@ test("clicking a fact puts its marker in the text at the cursor and sends the se
   await user.type(box, "Before  after");
   (box as HTMLTextAreaElement).setSelectionRange(7, 7);
   await user.click(screen.getByRole("button", { name: /Bleeding for 3 weeks/ }));
-  expect((box as HTMLTextAreaElement).value).toBe("Before [[cite:1]] after");
+  expect(seen((box as HTMLTextAreaElement).value)).toBe("Before (page 118) after");
   await user.tab();
   await waitFor(() => expect(sent.at(-1)).toMatchObject({
     method: "PUT",
@@ -199,7 +199,7 @@ test("deleting a marker removes its citation and renumbers the rest before savin
   fireEvent.change(box, { target: { value: "A  B [[cite:2]]." } });
   await user.tab();
   await waitFor(() => expect(sent.at(-1)?.body).toMatchObject({ body: "A  B [[cite:1]].", citation_refs: [REF_2] }));
-  expect((box as HTMLTextAreaElement).value).toBe("A  B [[cite:1]].");
+  expect(seen((box as HTMLTextAreaElement).value)).toMatch(/^A {2}B \([^()]+\)\.$/);
 });
 
 test("a refused citation stops the autosave, says which in plain words, and saves again after the next change", async () => {
@@ -216,7 +216,7 @@ test("a refused citation stops the autosave, says which in plain words, and save
   fireEvent.change(box, { target: { value: "Start more [[cite:1]]" } });
   await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
   await waitFor(() => expect(sent).toHaveLength(1));
-  expect(await screen.findByText("Citation [1] doesn't match a fact you have checked. Remove it, or click the fact again to cite it as it is now.")).toBeInTheDocument();
+  expect(await screen.findByText("The citation (page 118) doesn't match a fact you have checked. Remove it, or click the fact again to cite it as it is now.")).toBeInTheDocument();
   expect(screen.getByText(M["write.opinion.save_stopped"]!)).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(16000); });
   expect(sent).toHaveLength(1);
@@ -262,8 +262,8 @@ test("a citation whose fact changed since you cited it says so, and one click ci
   const { sent, record } = serve("launch", { workspace: workspace("launch", { opinion }) });
   save(sent, record, 3);
   const { user } = renderAt(url);
-  expect(await screen.findByText("Citation [1] has changed since you cited it (for example, it moved to a clearer copy of the page).")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Cite [1] as it is now" }));
+  expect(await screen.findByText("The citation (page 118) has changed since you cited it (for example, it moved to a clearer copy of the page).")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Cite (page 118) as it is now" }));
   await waitFor(() => expect(sent.at(-1)?.body).toMatchObject({ body: "See [[cite:1]].", citation_refs: [{ ...REF_1, fact_version: 2 }] }));
   await waitFor(() => expect(screen.queryByText(/has changed since you cited it/)).not.toBeInTheDocument());
 });
@@ -309,6 +309,7 @@ test("checked facts not linked to the question are listed, and one click uses on
   const { user } = renderAt(url);
   const list = await screen.findByRole("region", { name: M["write.opinion.unlinked"] });
   expect(screen.getByText(/checked it and linked it to this question/)).toBeInTheDocument();
+  await user.click(within(list).getByRole("button", { name: `${M["write.opinion.unlinked"]} 1` })); // starts closed
   await user.click(within(list).getByRole("button", { name: M["write.opinion.use_fact"]! }));
   await waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "POST", body: { fact_id: FACT_2, question_id: Q1 } }));
   expect(await screen.findByRole("button", { name: /Weight loss of a stone.*p\.214/ })).toBeInTheDocument();

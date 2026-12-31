@@ -11,6 +11,7 @@ import { Button, CodeField, Dialog, Loading, Notice } from "../ui";
 import { BackupCodeList, SetupSteps } from "./authenticator";
 import { DevSkipCode } from "./DevSkipCode";
 import { errorMessage } from "./errors";
+import { stepUpBody } from "./stepUpAction";
 
 /** How long "Nothing was changed" stays before it goes by itself. */
 const NOTICE_MS = 8_000;
@@ -18,10 +19,15 @@ const NOTICE_MS = 8_000;
 type Run = <T>(action: () => Promise<T>) => Promise<T | undefined>;
 
 const StepUpContext = createContext<Run | null>(null);
+const AskingContext = createContext(false);
+
+/** Both boxes check this before asking the server: an empty or short code gets its own words. */
+const WHOLE_CODE = /^\d{6}$/;
 
 export function StepUpProvider({ children }: { children: ReactNode }) {
   const [asking, setAsking] = useState<"code" | "setup" | null>(null);
   const [cancelled, setCancelled] = useState(false);
+  const [askedFor, setAskedFor] = useState<{ path?: string; body?: string }>({});
   const answer = useRef<((ok: boolean) => void) | null>(null);
 
   useEffect(() => {
@@ -30,9 +36,10 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(gone);
   }, [cancelled]);
 
-  const ask = (setup: boolean) =>
+  const ask = (setup: boolean, path?: string, body?: string) =>
     new Promise<boolean>((resolve) => {
       answer.current = resolve;
+      setAskedFor({ path, body });
       setAsking(setup ? "setup" : "code");
     });
 
@@ -46,9 +53,9 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onStepUpRequired({
-        ask: async (setup) => {
+        ask: async (setup, path, body) => {
           setCancelled(false);
-          const ok = await ask(setup);
+          const ok = await ask(setup, path, body);
           if (!ok) setCancelled(true);
           return ok;
         },
@@ -64,7 +71,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       if (!needsCode(error)) throw error;
       if (error instanceof ApiError && error.stepUpAsked) return nothingChanged(); // already asked once
-      if (!(await ask(needsSetup(error)))) return nothingChanged();
+      if (!(await ask(needsSetup(error), error.path))) return nothingChanged();
       try {
         return await action();
       } catch (again) {
@@ -81,7 +88,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
 
   return (
     <StepUpContext.Provider value={run}>
-      {children}
+      <AskingContext.Provider value={asking !== null}>{children}</AskingContext.Provider>
       {cancelled && (
         <div className="av-stepup-notice">
           <Notice tone="warning">
@@ -92,7 +99,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
           </Notice>
         </div>
       )}
-      {asking === "code" && <StepUpDialog onDone={done} />}
+      {asking === "code" && <StepUpDialog {...askedFor} onDone={done} />}
       {asking === "setup" && <SetupDialog onDone={done} />}
     </StepUpContext.Provider>
   );
@@ -124,6 +131,7 @@ function SetupDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!WHOLE_CODE.test(code)) return setError(t("step_up.code_needed"));
     setBusy(true);
     setError(null);
     try {
@@ -135,7 +143,7 @@ function SetupDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   };
   if (codes) {
     return (
-      <Dialog title={t("sign_in.codes.title")} onClose={() => onDone(true)}>
+      <Dialog title={t("sign_in.codes.title")} stayOpen onClose={() => onDone(true)}>
         <div className="av-stack">
           <BackupCodeList codes={codes} />
           <div className="av-row">
@@ -177,12 +185,13 @@ function SetupDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   );
 }
 
-function StepUpDialog({ onDone }: { onDone: (ok: boolean) => void }) {
+function StepUpDialog({ path, body, onDone }: { path?: string; body?: string; onDone: (ok: boolean) => void }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!WHOLE_CODE.test(code)) return setError(t("step_up.code_needed"));
     setBusy(true);
     setError(null);
     try {
@@ -196,7 +205,7 @@ function StepUpDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   return (
     <Dialog title={t("step_up.title")} onClose={() => onDone(false)}>
       <form className="av-stack" onSubmit={(e) => void submit(e)} noValidate>
-        <p>{t("step_up.body")}</p>
+        <p>{stepUpBody(path, body)}</p>
         {error && (
           <Notice tone="error">
             <p>{error}</p>
@@ -222,4 +231,9 @@ export function useStepUp(): Run {
   const run = useContext(StepUpContext);
   if (!run) throw new Error("useStepUp outside StepUpProvider");
   return run;
+}
+
+/** True while the code box is up: a button behind it must not say its work is under way (N-044). */
+export function useAskingForCode(): boolean {
+  return useContext(AskingContext);
 }

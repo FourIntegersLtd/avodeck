@@ -119,7 +119,7 @@ async def test_the_cell_services_flag_link_and_guide_from_the_other_slices(
         assert await built.flags.flagged_for_points(conn, world.case) == {world.result}
         assert await built.party_names().case_names(conn, world.case) == []
         on = date(2024, 5, 15)
-        guidance: list[Any] = await built.guidance.in_force(conn, world.case, pack, on)
+        guidance: list[Any] = await built.guidance.in_force(conn, world.case, pack, on, on)
     expected = [
         str(g["code"])
         for g in pack.guidelines()

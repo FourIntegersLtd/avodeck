@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { humanise, t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { useFocusChoice } from "../../foundation/lib/focus";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
@@ -56,7 +57,9 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
   // The Issues step follows only while focused review is on for the case: the staff flag and the expert's choice, as the server says.
   const choice = useFocusChoice(caseId);
   const issuesNext = choice.data?.on === true;
-  const empty = total === 0 && !asked.reading && !asked.read_failed;
+  const noLetter = asked.version_no == null;
+  // A letter not read yet (it waits for a name, was blocked or has no file) holds no "none": the warnings above say why.
+  const empty = total === 0 && !asked.reading && !asked.read_failed && !asked.unread && !asked.warnings.includes("setup.questions.warning.letter_without_file");
 
   const confirmAll = async () => {
     setError(null);
@@ -90,6 +93,28 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
     } catch (err) {
       setError(errorMessage(err));
     }
+  };
+
+  const confirm = useConfirm();
+  const askRemove = async (target: QuestionItem) => {
+    const yes = await confirm({
+      title: sw("questions.delete_title", { number: target.number }),
+      message: sw("questions.delete_message"),
+      confirmLabel: sw("questions.delete_yes"),
+      cancelLabel: sw("questions.delete_keep"),
+      danger: true,
+    });
+    if (yes) await remove(target);
+  };
+  const remove = async (target: QuestionItem) => {
+    setError(null);
+    try {
+      await unwrap(api.DELETE("/v1/cases/{case_id}/questions/{question_id}", { params: { path: { case_id: caseId, question_id: target.id } }, headers: ifMatch(versionTag(target.version)) }));
+      setNote(null);
+    } catch (err) {
+      setError(errorMessage(err, { stale: "setup.questions.changed", question_has_writing: "setup.questions.delete_has_writing" }));
+    }
+    reload();
   };
 
   return (
@@ -141,7 +166,8 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
       <div className="av-stack">
       {empty && (
         <Notice>
-          <p>{t("setup.questions.no_questions")}</p>
+          <p>{t(noLetter ? "setup.questions.no_letter" : "setup.questions.no_questions")}</p>
+          {noLetter && <LinkButton variant="secondary" to={`/cases/${caseId}/details`} state={{ at: "setup-letter" }}>{t("setup.questions.no_letter_add")}</LinkButton>}
         </Notice>
       )}
       {questions.length > 0 && <h3>{t("setup.questions.questions")}</h3>}
@@ -153,6 +179,9 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           item={q}
           locked={asked.locked}
           onSeen={() => goToPage(q.page)}
+          onRemove={q.removable ? () => askRemove(q) : undefined}
+          twin={questions.find((x) => x.id === q.same_as && x.removable)}
+          onRemoveTwin={remove}
           onChange={(next) => {
             setQuestions(questions.map((x, j) => (j === i ? (next as QuestionItem) : x)));
             reload();
@@ -188,8 +217,8 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           }}
         />
       ))}
-      {note && <NoteView note={note} />}
-      {!asked.locked && (
+      {note && <NoteView note={note} onClose={() => setNote(null)} />}
+      {!asked.locked && !noLetter && (
         <AddQuestion
           open={adding}
           onOpen={() => setAdding(true)}
@@ -214,9 +243,9 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
           ) : (
             <>
               <span className="av-setup-footer__hint">
-                {toConfirm(done, total)} · <TextLink to={`/cases/${caseId}/details`}>{t("setup.questions.further")}</TextLink>
+                {waitingFor(asked) ?? toConfirm(done, total)} · <TextLink to={`/cases/${caseId}/details`} state={{ at: "setup-letter" }}>{t("setup.questions.further")}</TextLink>
               </span>
-              <Button arrow disabled={done < total} onClick={() => confirmAll()}>
+              <Button arrow disabled={done < total || waitingFor(asked) !== null} onClick={() => confirmAll()}>
                 {t("setup.questions.confirm_all")}
               </Button>
             </>
@@ -227,6 +256,17 @@ function QuestionsView({ caseId, asked, pack, reload }: { caseId: string; asked:
   );
 }
 
+/** The server holds a letter back until the person it is about is named (rule 7). */
+const NEEDS_NAME = "setup.questions.warning.needs_name";
+
+/** A letter not read yet holds the whole set back, whatever is confirmed so far. */
+function waitingFor(asked: Schemas["Questions"]): string | null {
+  if (!asked.unread) return null;
+  if (asked.reading) return sw("questions.wait_reading");
+  if (asked.warnings.includes(NEEDS_NAME)) return sw("questions.warning.needs_name");
+  return asked.read_failed ? sw("questions.wait_failed") : sw("questions.wait_blocked");
+}
+
 /** What is left before the set can be confirmed, under the button. */
 function toConfirm(done: number, total: number): string {
   if (done >= total) return t("setup.questions.ready");
@@ -234,7 +274,7 @@ function toConfirm(done: number, total: number): string {
   return t("setup.questions.last", { count: total - done });
 }
 
-type Change = { text?: string; confirm?: boolean; kind?: string; outside_expertise?: boolean };
+type Change = { text?: string; confirm?: boolean; kind?: string; outside_expertise?: boolean; para_ref?: string };
 
 function ItemCard({
   kind,
@@ -247,8 +287,14 @@ function ItemCard({
   party,
   onDraft,
   onSeen,
+  onRemove,
+  twin,
+  onRemoveTwin,
 }: {
   onSeen?: () => void;
+  onRemove?: () => void | Promise<void>;
+  twin?: QuestionItem;
+  onRemoveTwin?: (target: QuestionItem) => void | Promise<void>;
   pack?: Schemas["CasePack"];
   party?: string;
   onDraft?: () => void | Promise<void>;
@@ -262,6 +308,11 @@ function ItemCard({
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState(item.confirmed_text ?? item.text_verbatim);
   const [error, setError] = useState<string | null>(null);
+  const [paraRef, setParaRef] = useState(item.para_ref ?? "");
+  const [saved, setSaved] = useState<string | null>(null);
+  const confirmed = item.status === "confirmed" || item.status === "edited";
+  // the letter's words, once confirmed as they are, cannot be reworded (state-machines.md); the rest still can change
+  const rewordable = (kind === "question" && (item as QuestionItem).source === "expert") || item.status !== "confirmed";
   const headingId = `setup-${kind}-${item.id}`;
 
   const [pending, setPending] = useState<Change>({});
@@ -284,6 +335,7 @@ function ItemCard({
               }),
             );
       onChange(next);
+      setSaved(change.text === undefined ? null : sw(next.status === "suggested" ? "questions.saved" : "questions.saved_confirmed"));
       setEditing(false);
       setStale(null);
     } catch (err) {
@@ -304,7 +356,9 @@ function ItemCard({
       setError(errorMessage(err, { locked: "setup.questions.locked" }));
     }
   };
-  const reworded = item.confirmed_text && item.confirmed_text !== item.text_verbatim;
+  // A question the expert added has no letter wording behind it: only the words as they stand now are theirs.
+  const own = kind === "question" && (item as QuestionItem).source === "expert";
+  const reworded = !own && item.confirmed_text && item.confirmed_text !== item.text_verbatim;
   const outside = kind === "question" && (item as QuestionItem).outside_expertise;
 
   return (
@@ -325,7 +379,7 @@ function ItemCard({
             <strong>{t("setup.questions.assumption_label")}</strong>
           )}
         </div>
-        {item.status === "confirmed" && (
+        {confirmed && (
           <strong className="av-setup-confirmed">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
               <path d="M5 12l5 5 9-10" />
@@ -341,27 +395,38 @@ function ItemCard({
           <p className="av-setup-quote av-muted">{item.text_verbatim}</p>
         </>
       ) : (
-        <p className="av-setup-text">{item.text_verbatim}</p>
+        <p className="av-setup-text">{own ? wordsOf(item) : item.text_verbatim}</p>
       )}
-      {kind === "question" && (item as QuestionItem).source === "expert" && <p className="av-small av-muted">{t("setup.questions.you_added")}</p>}
+      {own && <p className="av-small av-muted">{t("setup.questions.you_added")}</p>}
       {item.para_ref && <p className="av-mono av-muted av-setup-ref">{t("setup.questions.from_paragraph", { ref: item.para_ref })}</p>}
-      {outside && <OutsideExpertise question={item as QuestionItem} pack={pack} locked={locked} party={party} onAnswer={() => save({ confirm: true })} onDraft={onDraft} />}
+      {twin && !locked && (
+        <Notice tone="warning">
+          <p>{sw("questions.same_as", { number: twin.number })}</p>
+          <Button variant="secondary" onClick={() => void onRemoveTwin?.(twin)}>
+            {sw("questions.keep_letters")}
+          </Button>
+        </Notice>
+      )}
+      {outside && <OutsideExpertise question={item as QuestionItem} pack={pack} locked={locked} party={party} onAnswer={() => save({ confirm: true })} onSay={(yes) => save({ outside_expertise: yes })} onDraft={onDraft} />}
       {editing && (
         <form
           className="av-stack"
           onSubmit={(e) => {
             e.preventDefault();
-            void save({ text: wording.trim() });
+            void save({ text: wording.trim(), ...(own ? { para_ref: paraRef.trim() } : {}) });
           }}
         >
-          <TextArea label={sw("questions.box_label")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />
+          {rewordable && <TextArea label={sw("questions.box_label")} rows={3} value={wording} onChange={(e) => setWording(e.target.value)} />}
+          {own && <TextField name="edit_para_ref" label={t("setup.questions.add_question_para")} placeholder="4(a)" value={paraRef} onChange={(e) => setParaRef(e.target.value)} />}
           {extra?.(save, saving.busy)}
           <div className="av-row">
-            <Button type="submit" variant="secondary" busy={saving.busy} disabled={!wording.trim()}>
-              {t("setup.questions.save_wording")}
-            </Button>
+            {rewordable && (
+              <Button type="submit" variant="secondary" busy={saving.busy} disabled={!wording.trim()}>
+                {t("setup.questions.save_wording")}
+              </Button>
+            )}
             <Button variant="quiet" onClick={() => setEditing(false)}>
-              {t("setup.cancel")}
+              {rewordable ? t("setup.cancel") : sw("questions.done")}
             </Button>
           </div>
         </form>
@@ -371,12 +436,24 @@ function ItemCard({
           <p>{error}</p>
         </Notice>
       )}
+      {saved && !editing && (
+        <Notice tone="success">
+          <p>{saved}</p>
+        </Notice>
+      )}
       {!locked && !editing && (
         <div className="av-row">
-          {item.status !== "confirmed" && <Button variant="secondary" onClick={() => save({ confirm: true })}>{t("setup.questions.confirm")}</Button>}
-          <Button variant="quiet" onClick={() => setEditing(true)}>
-            {t("setup.questions.change_wording")}
-          </Button>
+          {!confirmed && <Button variant="secondary" onClick={() => save({ confirm: true })}>{t("setup.questions.confirm")}</Button>}
+          {(rewordable || extra) && (
+            <Button variant="quiet" onClick={() => setEditing(true)}>
+              {rewordable ? t("setup.questions.change_wording") : sw("questions.change_kind")}
+            </Button>
+          )}
+          {onRemove && (
+            <Button variant="quiet" onClick={() => void onRemove()}>
+              {sw("questions.delete")}
+            </Button>
+          )}
         </div>
       )}
       {stale && (
@@ -415,8 +492,10 @@ function OutsideExpertise({
   locked,
   party,
   onAnswer,
+  onSay,
   onDraft,
 }: {
+  onSay: (yes: boolean) => void | Promise<unknown>;
   question: QuestionItem;
   pack?: Schemas["CasePack"];
   locked: boolean;
@@ -443,9 +522,21 @@ function OutsideExpertise({
           {parts && <> {t("setup.questions.expertise_parts", { parts })}</>}
         </p>
       </div>
+      {!locked && question.outside_expertise_source === "pack" && question.status === "suggested" && (
+        <div className="av-row">
+          <p>{sw("questions.expertise_ask", { profession: pack?.profession ?? "" })}</p>
+          <Button variant="secondary" onClick={() => void onSay(true)}>
+            {sw("questions.yes")}
+          </Button>
+          <Button variant="secondary" onClick={() => void onSay(false)}>
+            {sw("questions.no")}
+          </Button>
+        </div>
+      )}
+      {parts && question.outside_expertise && question.status === "confirmed" && <p className="av-setup-answer">{sw("questions.parts_only", { parts })}</p>}
       {!locked && (
         <div className="av-row">
-          {parts && question.status !== "confirmed" && (
+          {parts && question.status === "suggested" && (
             <Button variant="secondary" onClick={onAnswer}>
               {t("setup.questions.answer_only", { parts })}
             </Button>
@@ -482,6 +573,8 @@ function AddQuestion({ open, onOpen, onClose, caseId, kinds, onAdded }: { open: 
       setError(null);
       try {
         await unwrap(api.POST("/v1/cases/{case_id}/questions", { params: { path: { case_id: caseId } }, body: { text: text.trim(), para_ref: para.trim() || null, kind } }));
+        setText("");
+        setPara("");
         onAdded();
       } catch (err) {
         setError(errorMessage(err));

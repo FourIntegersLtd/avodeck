@@ -1,6 +1,16 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpHandler, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { launchJurisdiction } from "./fixtures";
+import { canMatch } from "./canMatch";
+
+// MSW asks every handler about every request, and each answer parses the address and reads the cookie store before
+// it looks at the method. A screen makes a dozen requests past dozens of handlers, so that was a sixth of the whole
+// run. A handler that cannot match now says so at once; one that might still goes through MSW's own matching.
+const run = HttpHandler.prototype.run;
+HttpHandler.prototype.run = function (args) {
+  const { method, path } = this.info;
+  return canMatch(method, path, args.request) ? run.call(this, args) : Promise.resolve(null);
+};
 
 // The API is mocked per test with MSW (web/AGENTS.md); unhandled requests fail the test.
 // `/v1/jurisdictions*` is kept as a baseline default (not reset between tests, like the rest of the

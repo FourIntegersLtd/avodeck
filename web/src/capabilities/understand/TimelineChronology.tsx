@@ -4,8 +4,8 @@ import type { Schemas } from "../../foundation/platform-client";
 import { ListRow, StatusMark } from "../../foundation/ui";
 import { useHighlightAttrs } from "./highlight";
 import type { ChronologyEntry } from "./chronologyEntries";
-import { axisIso, longDate, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
-import { entryLabel } from "./TimelineBoard";
+import { axisIso, DateToCheck, longDate, NotCheckedTag, statusOf, useKindWord, useNotChecked } from "./shared";
+import { dateToCheck, entryLabel } from "./TimelineBoard";
 import { w } from "./words";
 import { formatDay } from "../../foundation/i18n/dates";
 
@@ -13,12 +13,13 @@ type Event = Schemas["Event"];
 type Bar = Schemas["Series"];
 type Item = { one: ChronologyEntry; same: ChronologyEntry[]; bar?: Bar };
 
-/** Entries of one series on one day (the server says which series: the lane's pack rule) share a row. */
-function byDay(rows: ChronologyEntry[], bars: Bar[]): Item[] {
+/** Entries of one day share a row: a whole lane's where the server says so (its pack rule), else one series'. */
+function byDay(rows: ChronologyEntry[], bars: Bar[], lanes: string[]): Item[] {
   const out = new Map<string, Item>();
   for (const e of rows) {
     const bar = bars.find((b) => b.key === e.series_key);
-    const id = bar ? `${bar.key}|${axisIso(e)}` : e.fact_id;
+    const day = axisIso(e);
+    const id = day && lanes.includes(e.laneKey) ? `${e.laneKey}|${day}` : bar ? `${bar.key}|${day}` : e.fact_id;
     const item = out.get(id);
     if (item) item.same.push(e);
     else out.set(id, { one: e, same: [e], bar });
@@ -56,6 +57,7 @@ function Row({ event, selected, onOpen }: { event: ChronologyEntry; selected: bo
             <>
               {w("timeline.list.title", { label: entryLabel(event, word), where, page: event.page_no })}
               {notChecked && <> <NotCheckedTag /></>}
+              {dateToCheck(event) && <> <DateToCheck /></>}
             </>
           }
           quote={event.summary || undefined}
@@ -68,7 +70,9 @@ function Row({ event, selected, onOpen }: { event: ChronologyEntry; selected: bo
 }
 
 function DayRow({ item, selected, onOpen }: { item: Item; selected: boolean; onOpen: (events: Event[], at?: string) => void }) {
-  const { one, same, bar } = item;
+  const { one, same } = item;
+  // a row of several series is named after its lane, never after one of them
+  const bar = same.every((e) => e.series_key === one.series_key) ? item.bar : undefined;
   const unchecked = useNotChecked();
   const attrs = useHighlightAttrs([...new Set(same.flatMap((e) => e.question_ids))]);
   const worst = same.find((e) => e.has_finding) ? "look" : statusOf((same.find((e) => !e.checked) ?? one).status);
@@ -79,8 +83,9 @@ function DayRow({ item, selected, onOpen }: { item: Item; selected: boolean; onO
           mark={<StatusMark status={worst} />}
           title={
             <>
-              {w("timeline.list.series", { label: bar!.label, count: same.length, date: longDate(axisIso(one)) })}
+              {w("timeline.list.series", { label: bar?.label ?? one.laneLabel, count: same.length, date: longDate(axisIso(one)) })}
               {same.some((e) => unchecked(e)) && <> <NotCheckedTag /></>}
+              {same.some(dateToCheck) && <> <DateToCheck /></>}
             </>
           }
           quote={same.map((e) => e.summary).filter(Boolean).join(" · ") || undefined}
@@ -95,11 +100,14 @@ function DayRow({ item, selected, onOpen }: { item: Item; selected: boolean; onO
 export function TimelineChronology({
   entries,
   bars = [],
+  groupedLanes = [],
   selectedId,
   onOpen,
 }: {
   entries: ChronologyEntry[];
   bars?: Bar[];
+  /** Lanes shown as one row a day. */
+  groupedLanes?: string[];
   numbers?: Record<string, number>;
   selectedId?: string | null;
   onOpen: (events: Event[], at?: string) => void;
@@ -112,7 +120,7 @@ export function TimelineChronology({
           <h4 id={`month-${month.key}`} className="av-story-month__head">
             {month.title}
           </h4>
-          {byDay(month.rows, bars).map((item) =>
+          {byDay(month.rows, bars, groupedLanes).map((item) =>
             item.same.length > 1 ? (
               <DayRow key={item.one.fact_id} item={item} selected={item.same.some((e) => e.fact_id === selectedId)} onOpen={onOpen} />
             ) : (

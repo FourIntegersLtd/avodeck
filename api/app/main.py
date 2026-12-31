@@ -58,12 +58,16 @@ from app.core.scan import scanner_from_env
 from app.core.speech import SpeechClient
 from app.core.storage import CaseFileStorage, storage_settings
 from app.features.pipeline import pipeline_router
+from app.features.reader.focus_words import register_add_focus_word
 from app.features.reader.log import ReaderPageReadLog
 from app.features.report.routes_colleague import colleague_router
+from app.features.setup.routes_focus import add_focus_words
 from app.features.trial.routes_webhook import webhook_router as esign_webhook_router
 
 # Slice B's read log is the app's own; a test passing `page_reads=None` gets a gate that stays shut.
 READER_LOG = ReaderPageReadLog()
+# Slice B's spot check asks for words to be added and slice C owns them; only this root may join the two.
+register_add_focus_word(add_focus_words)
 
 
 def _origins(app: FastAPI, settings: object | None) -> None:

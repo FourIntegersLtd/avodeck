@@ -1,8 +1,9 @@
 """Screen 23, trial page numbers (architecture 5.2, `match_trial_bundle`).
 
 - `POST /cases/{c}/court-bundles` (`case.upload`): the court's re-paginated bundle as a PDF; 202 and the
-  matching job. One current bundle per case and hearing (409 `bundle_exists`): a re-issue goes through
-  `POST .../court-bundles/{id}/supersede`, which also marks trial packs built on it stale.
+  matching job. 409 `not_served` here and on a re-issue while no report is served. One current bundle per case
+  and hearing (409 `bundle_exists`): a re-issue goes through `POST .../court-bundles/{id}/supersede`, which also
+  marks trial packs built on it stale.
 - `GET /cases/{c}/concordance` (`case.view_content`): every page the expert read with its trial number,
   matched, to confirm or missing, and the served paragraphs citing it.
 - `PATCH /cases/{c}/concordance/{id}` (`fact.verify`, If-Match): the expert's own match (or none). A trial page
@@ -24,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
 from app.core.auth.step_up import require_step_up
-from app.core.contracts.served import latest_served
+from app.core.contracts.served import latest_served, require_served
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
@@ -101,6 +102,7 @@ class ConcordanceOut(BaseModel):
     missing_rows: list[RowOut] = []
     display_rows: list[RowOut] = []
     hidden: int = 0
+    served: bool = True  # false: the screen says the report must be served first
 
 
 class RowChange(BaseModel):
@@ -184,6 +186,7 @@ async def upload_court_bundle(
     received_on: date | None = None,
     hearing_id: uuid.UUID | None = None,
 ) -> BundleQueued:
+    await require_served(conn, case_id, any_type=True)
     if not await current().hearings.belongs(conn, case_id, hearing_id):
         raise invalid("hearing_id")
     data = await pdf_body(request)
@@ -218,6 +221,7 @@ async def supersede_court_bundle(
         raise not_found()
     if old["status"] == "superseded":
         raise conflict("superseded", "This court bundle has already been replaced.")
+    await require_served(conn, case_id, any_type=True)
     data = await pdf_body(request)
     await conn.execute("update app.court_bundles set status = 'superseded' where id = %s", (bundle_id,))
     queued = await _queue(
@@ -287,6 +291,11 @@ async def get_concordance(
     status: Status | None = None,
     limit: Literal["all"] | None = None,
 ) -> ConcordanceOut:
+    try:
+        await require_served(conn, case_id, any_type=True)
+        served = True
+    except ApiError:  # `not_served`: the screen says so rather than refusing to open
+        served = False
     bundle, rows = await _current(conn, crypto, case_id)
     out = _bundle(bundle) if bundle else None
     if out is not None:
@@ -308,6 +317,7 @@ async def get_concordance(
         missing_rows=[r for r in rows if r.status == "missing"],
         display_rows=display,
         hidden=len(chosen) - len(display),
+        served=served,
     )
 
 

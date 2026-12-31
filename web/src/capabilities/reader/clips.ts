@@ -1,8 +1,9 @@
 // Clips (decision 0040): a picture of part of a page, cut on the server and kept for the report. This file holds the
 // geometry of the box the expert draws (all in fractions 0 to 1 of the page as shown, whatever the zoom or turn), the
 // calls to the server, and the picture of a clip for other screens. The server cuts; the browser only says where.
-import { useEffect } from "react";
-import { api, onSignedOut, unwrap, type Schemas } from "../../foundation/platform-client";
+import { useCallback, useEffect, useRef } from "react";
+import { onForgetPages } from "../../foundation/lib/pageImageCache";
+import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { useResource } from "../../foundation/lib/useResource";
 
 export type Clip = Schemas["ClipOut"];
@@ -104,11 +105,8 @@ export async function removeClip(caseId: string, clipId: string): Promise<void> 
   await unwrap(api.DELETE("/v1/cases/{case_id}/clips/{clip_id}", { params: { path: { case_id: caseId, clip_id: clipId } } }));
 }
 
-/** The case's clips, newest first. */
-export function useClips(caseId: string) {
-  const found = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId))).then((r) => r.clips), [caseId]);
-  // Another tab or a colleague may have changed the list: ask again when this window is looked at again (events, no timer).
-  const { reload } = found;
+/** Asks again when this window is looked at again: another tab or a colleague may have changed the answer (events, no timer). */
+export function useOnReturn(reload: () => void) {
   useEffect(() => {
     const again = () => {
       if (document.visibilityState !== "hidden") reload();
@@ -120,7 +118,25 @@ export function useClips(caseId: string) {
       document.removeEventListener("visibilitychange", again);
     };
   }, [reload]);
-  return { clips: found.data ?? [], reload, loading: found.loading, error: found.error };
+}
+
+/** Remembers whether the last request passed to `note` failed: a resource that still shows an older answer reports no error. */
+export function useLastAsked() {
+  const failed = useRef(false);
+  const note = useCallback(<T,>(asked: Promise<T>): Promise<T> => {
+    asked.then(() => (failed.current = false), () => (failed.current = true));
+    return asked;
+  }, []);
+  return { failed, note };
+}
+
+/** The case's clips, newest first. */
+export function useClips(caseId: string) {
+  const { failed, note } = useLastAsked();
+  const found = useResource(() => note(unwrap(api.GET("/v1/cases/{case_id}/clips", pathOf(caseId)))).then((r) => r.clips), [caseId]);
+  const { reload } = found;
+  useOnReturn(reload);
+  return { clips: found.data ?? [], reload, loading: found.loading, error: found.error, failed };
 }
 
 // A clip's picture for any screen (the tray, a figure in the report): the bytes FastAPI streams become an object URL,
@@ -146,5 +162,6 @@ export function forgetClipImages() {
   pictures.clear();
 }
 
-// A session that ends leaves no patient's picture in memory behind it.
-onSignedOut(forgetClipImages);
+// Kept no longer than the page pictures: a session that ends, signing out, or a different person on the tab leaves no
+// patient's picture in memory behind it.
+onForgetPages(forgetClipImages);

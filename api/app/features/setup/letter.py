@@ -21,6 +21,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from difflib import SequenceMatcher
 from typing import Any
 
 from app.core.ai import pii, provenance
@@ -193,6 +194,18 @@ def _spans(original: str, stripped: str) -> list[tuple[int, int, str]]:
     if match is None:
         raise MaskingFailed
     return [(match.start(i + 1), match.end(i + 1), p) for i, p in enumerate(placeholders)]
+
+
+def same_question(typed: str, typed_ref: str | None, letters: str, letters_ref: str | None) -> bool:
+    """A question the expert typed is, as far as code can tell, this one from the letter: the same paragraph
+    reference, the same run of words, or nearly the same words."""
+    if typed_ref and typed_ref == letters_ref:
+        return True
+    a, b = (re.findall(r"[a-z0-9]+", text.lower()) for text in (typed, letters))
+    short, long = sorted((a, b), key=len)
+    if len(short) >= 6 and f" {' '.join(short)} " in f" {' '.join(long)} ":
+        return True
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7
 
 
 def checked_items(

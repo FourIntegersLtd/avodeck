@@ -5,6 +5,7 @@ import { DEFAULT_LOCALE, formatDay } from "../../foundation/i18n/dates";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useSession } from "../../foundation/lib/session";
+import { api } from "../../foundation/platform-client";
 import { w } from "./words";
 
 export const REVIEW_SCOPE = "review_scope";
@@ -45,12 +46,16 @@ export function money(amount: string | number, currency: string, locale: string)
   }
 }
 
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 export function downloadPath(caseId: string, versionId: string, format: "docx" | "pdf"): string {
   return `/v1/cases/${caseId}/report/versions/${versionId}/download?format=${format}`;
+}
+
+export function reportFile(caseId: string, versionId: string, format: "docx" | "pdf") {
+  return {
+    path: downloadPath(caseId, versionId, format),
+    name: `report-${caseId.slice(0, 8)}.${format}`,
+    load: () => api.GET("/v1/cases/{case_id}/report/versions/{version_id}/download", { params: { path: { case_id: caseId, version_id: versionId }, query: { format } }, parseAs: "blob" }),
+  };
 }
 
 /** Names a report section or appendix by the heading the case's pack gives it; a key the pack does not list

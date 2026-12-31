@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "depression_anxiety",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant says that throughout 2020 the Defendant failed to diagnose and treat her depression and anxiety, attributed her symptoms to the menopause, and did not offer medication or talking therapy.",
+ "period": {
+  "start": "2020-01-01",
+  "end": "2020-12-31"
+ },
+ "entries": [
+  {"id": "dep-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-10-15", "text": "Tick removed from leg. Questionnaire scanned earlier: GAD-7 19 (0 - 4), PHQ-9 21 (0 - 4).", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["GAD-7 19", "PHQ-9 21"]},
+  {"id": "dep-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2021-02-16", "text": "Sertraline 50mg daily, 28. Propranolol 10mg as needed, 28.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Sertraline 50mg", "Propranolol 10mg"]},
+  {"id": "dep-p03", "kind": "administrative_task", "source_type": "hospital", "event_date": "2019-11-12", "text": "Talking therapies: did not opt in within 14 days, closed.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Talking therapies", "did not opt in"]},
+  {"id": "dep-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-06-11", "text": "Hot flushes. Mood good, not anxious. Enjoying work.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["Mood good", "not anxious"]},
+  {"id": "dep-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-10-29", "text": "Feels depresed and having panick atacks in shops. Try HRT.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["depresed", "panick atacks"]},
+  {"id": "dep-p06", "kind": "note", "source_type": "hospital", "event_date": "2021-05-18", "text": "GAD + MDD mod. CBT x12, SSRI cont.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["GAD", "MDD", "CBT", "SSRI"]},
+  {"id": "dep-p07", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-11-26", "text": "tearfu| ++, can1 face pe0p|e. s|eep 2h. adv excrc1se", "ocr_confidence": 0.69, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["tearfu| ++", "can1 face pe0p|e"]},
+  {"id": "dep-p08", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2001-02-20", "text": "Baby blues that have not lifted, four months. Health visitor calling weekly.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Baby blues that have not lifted"]},
+  {"id": "dep-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-12-10", "text": "Mammogram normal. Dry eyes, drops. New kitchen dust, sneezing. Has not opened her post or washed her hair for weeks. Bunion pads.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Has not opened her post or washed her hair for weeks"]},
+  {"id": "dep-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2021-02-23", "text": "ZZY101 added, current.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZY101"]},
+  {"id": "dep-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2019-12-03", "text": "Lies in bed all day staring at the wall, heart races before she can pick up the phone. Nothing gives her pleasure, not even the grandchildren.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Lies in bed all day staring at the wall", "heart races before she can pick up the phone"]},
+  {"id": "dep-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-09-04", "text": "Nervous breakdown in 1998, in hospital six weeks. Fine since.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "historical", "relevant_words": ["Nervous breakdown in 1998", "in hospital six weeks"]},
+  {"id": "dep-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2020-05-30", "text": "Depressed skull? No, dent in car door. Finger trapped, bruise.", "planted": false, "core": true, "lookalike": true},
+  {"id": "dep-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-03-06", "text": "Tongue depressor made her gag, throat normal.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dep-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-01-14", "text": "Low arches, insoles.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dep-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-03-09", "text": "Blue nail after trapping in door.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dep-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-02-11", "text": "Nervous of needles, vaccine given lying down.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dep-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-01-03", "text": "Panic button battery at sheltered flat replaced.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dep-n007", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2019-09-09", "text": "Mood board for waiting room refurbishment.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dep-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-08-01", "text": "Worry about mole, benign, happy.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dep-n009", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2013-11-17", "text": "Patient participation group invitation sent.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n010", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2018-03-18", "text": "Email address checked at desk.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n011", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2018-08-18", "text": "Library form signed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n012", "kind": "registration", "source_type": "primary_care_record", "event_date": "2014-06-26", "text": "Registered with practice. Previous surgery Samplewick Practice. Records requested.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n013", "kind": "registration", "source_type": "primary_care_record", "event_date": "2019-10-29", "text": "Registration details checked. Next of kin updated.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n014", "kind": "registration", "source_type": "primary_care_record", "event_date": "2018-04-16", "text": "Online access set up, booking only.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-02-03", "text": "Ear wax left side. Olive oil drops for a week then irrigation.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n016", "kind": "note", "source_type": "primary_care_record", "event_date": "2013-11-17", "text": "Ear irrigation both sides, clear, drums normal.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2020-06-23", "text": "Verruca on heel, freezing discussed, prefers to wait.", "planted": false, "core": true, "lookalike": false},
+  {"id": "dep-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-06-07", "text": "Contact dermatitis from new washing powder. Changed back.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n019", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-11-10", "text": "Tennis elbow right side. Strap and rest.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dep-n020", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-01-30", "text": "Trigger thumb. Splint, consider injection.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

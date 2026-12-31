@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
+from app.core.contracts.guidance import split_by_questions
 from app.core.contracts.questions import confirmed_questions
 from app.core.http import DbConn
 from app.features.understand import guidelines, named, repo
@@ -28,6 +29,7 @@ from app.features.understand.as_seen import as_seen as seen_on
 from app.features.understand.availability import AvailabilityBasis, basis_of
 from app.features.understand.common import case_pack, not_found, undated_entry
 from app.features.understand.guidelines import in_force
+from app.features.understand.lanes import is_own_record
 from app.features.understand.router import router
 
 View = Annotated[CaseAccess, Depends(require_case_access("case.view_content"))]
@@ -41,6 +43,7 @@ class Entry(BaseModel):
     event_date: date | None
     available_at: date | None
     status: str
+    date_to_check: bool = False  # a suggestion whose date needs checking on the page
     checked: bool
     """The server's word on whether the expert has checked this (`verified` or `edited`)."""
     summary: str | None = None
@@ -81,6 +84,8 @@ class Consultation(BaseModel):
     later: list[Entry]
     unknown: list[Entry]
     guidance: list[Guidance]
+    other_guidance: list[Guidance] = []
+    """In force that day, but on a subject none of the questions is on (shown apart, never dropped)."""
     guidance_changed: list[str] = []
     on: date
     note: str | None
@@ -90,6 +95,8 @@ class Consultation(BaseModel):
     seen_title: str | None = None
     unseen_title: str | None = None
     page_marks: list[PageMark] = []
+    own_record: bool = True
+    """False for an entry from someone else's records: the pack's "as the clinician saw it" words do not fit."""
 
 
 def _author_line(pack: Any, fact: repo.SeenFact) -> str | None:
@@ -118,6 +125,7 @@ def _entry(fact: repo.SeenFact, flagged: set[uuid.UUID] = frozenset(), pack: Any
         event_date=fact.event_date,
         available_at=fact.available_at,
         status=fact.status,
+        date_to_check=repo.date_to_check(fact),
         checked=repo.is_checked(fact),
         summary=repo.summary_of(fact),
         source=fact.source,
@@ -172,10 +180,17 @@ async def consultation(
 
     table = pack.guidelines()
     shown = [r for r in table if in_force([r], str(r["code"]), on)]
-    guidance = [
-        Guidance(code=str(r["code"]), title=r.get("title"), version_label=str(r["version_label"]), url=r.get("url"))
-        for r in shown
-    ]
+    asked = await confirmed_questions(conn, case_id)
+    naming = named.naming(visit.event_date, asked, pack.date_order) if visit.kind in named.visit_kinds(pack) else []
+    # the questions this entry is for (linked, or naming its day); failing any, all of the case's questions
+    about = [q for q in asked if q.number in numbers or q in naming] or asked
+    guidance, other = (
+        [
+            Guidance(code=str(r["code"]), title=r.get("title"), version_label=str(r["version_label"]), url=r.get("url"))
+            for r in rows
+        ]
+        for rows in split_by_questions(shown, pack, [q.wording for q in about])
+    )
     await guidelines.record_shown(conn, case_id, shown)
     cur = await conn.execute(
         "select body from app.consultation_notes where case_id = %s and fact_id = %s"
@@ -183,7 +198,9 @@ async def consultation(
         (case_id, fact_id),
     )
     note = await cur.fetchone()
+    own = is_own_record(pack, visit.source)
     return Consultation(
+        own_record=own,
         title=pack.term("as_seen_title"),
         entry=_entry(visit, flagged, pack),
         visible=pick(view.visible),
@@ -191,20 +208,14 @@ async def consultation(
         later=pick(view.later),
         unknown=pick(view.unknown),
         guidance=guidance,
+        other_guidance=other,
         guidance_changed=await guidelines.changed(conn, case_id, table),
         on=on,
         note=note[0] if note else None,
         question_numbers=numbers,
-        named_by_numbers=[
-            q.number
-            for q in named.naming(
-                visit.event_date,
-                await confirmed_questions(conn, case_id) if visit.kind in named.visit_kinds(pack) else [],
-                pack.date_order,
-            )
-        ],
-        seen_title=_word(pack, "seen_title"),
-        unseen_title=_word(pack, "unseen_title"),
+        named_by_numbers=[q.number for q in naming],
+        seen_title=_word(pack, "seen_title") if own else None,
+        unseen_title=_word(pack, "unseen_title") if own else None,
         page_marks=[
             m
             for m in [
@@ -223,6 +234,7 @@ class LaterNote(BaseModel):
     event_date: date | None
     available_at: date | None
     has_note: bool
+    date_to_check: bool = False
 
 
 class LaterNotes(BaseModel):
@@ -270,6 +282,7 @@ async def later_notes(
                 event_date=f.event_date,
                 available_at=f.available_at,
                 has_note=f.fact_id in mine,
+                date_to_check=repo.date_to_check(f),
             )
             for f in later
         ]

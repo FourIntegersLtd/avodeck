@@ -95,6 +95,7 @@ export function inCase(run: PackRun, over: Partial<Schemas["Case"]> = {}) {
     http.get("/v1/cases/:caseId/process", () => json({ job: null })),
     http.get("/v1/me/stats/balance", () => json({ counts: { other_side: 14, instructing_side: 9 }, months: 12 })),
     http.get("/v1/cases/:caseId/focus-choice", () => json(focusChoice())),
+    http.get("/v1/cases/:caseId/focus/core-count", () => json(coreCount())),
   );
   // Everything off unless the test already said otherwise (a flags handler set before `inCase` stays).
   if (!server.listHandlers().some((h) => (h as { info?: { path?: unknown } }).info?.path === "/v1/feature-flags")) {
@@ -147,12 +148,20 @@ export function focusIssue(over: Partial<Schemas["FocusIssueOut"]> = {}): Schema
   };
 }
 
+/** What `GET /focus` says of what it shows, and of words we unticked. */
+type Focus = Schemas["FocusOut"];
+
 /** The issues step as the server works it out: the two cards, the confirmed version and whether suggesting words is on. */
-export function focus(over: Partial<Schemas["FocusOut"]> = {}): Schemas["FocusOut"] {
-  return { issues: [focusIssue()], version: null, reading: false, ai_terms_available: false, pending_changes: false, index_date: null, ...over };
+export function focus(over: Partial<Focus> = {}): Focus {
+  return { fingerprint: "a".repeat(64), unticked_for_you: 0, packs_updated: false, issues: [focusIssue()], version: null, reading: false, issues_to_find: false, letter_failed: false, ai_terms_available: false, pending_changes: false, index_date: null, period: { start: "2024-01-01", end: "2024-06-30" }, ...over };
 }
 
-export function nowFocus(over: Partial<Schemas["FocusOut"]>): void {
+/** How many entries the dates asked about mean must be read in full, and whether every entry has been found. */
+export function coreCount(over: Partial<Schemas["CoreCountOut"]> = {}): Schemas["CoreCountOut"] {
+  return { total: 3, period: 2, undated: 1, kind: 0, source: 0, pages_not_listed: 0, all_found: true, ...over };
+}
+
+export function nowFocus(over: Partial<Focus>): void {
   server.use(http.get("/v1/cases/:caseId/focus", () => json(focus(over))));
 }
 
@@ -171,6 +180,8 @@ export function question(over: Partial<Schemas["QuestionOut"]> = {}): Schemas["Q
     status: "suggested",
     version: 1,
     source_word_ids: ["p2-w10"],
+    same_as: null,
+    removable: false,
     instruction_version_id: "b1111111-1111-4111-8111-111111111111",
     source: "letter",
     page: 2,
@@ -209,6 +220,7 @@ export function questions(over: Partial<Schemas["Questions"]> = {}): Schemas["Qu
     total: qs.length + as.length,
     letter: cited,
     locked: false,
+    unread: false,
     reading: false,
     read_failed: false,
     reopened: false,

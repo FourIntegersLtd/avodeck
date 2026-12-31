@@ -21,6 +21,7 @@ import pytest
 
 from app.core.ai.bedrock import RecordedBedrock
 from app.core.db import Database
+from tests.http.test_setup_focus_confirm import confirm, give_period
 from tests.http.test_setup_focus_issues import ISSUES, issue_rows
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     PARTY,
@@ -57,8 +58,11 @@ def jobs(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> list[tuple[A
     ).fetchall()
 
 
-def choices(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> tuple[Any, ...] | None:
-    return admin.execute("select count(*) from app.focus_case_choices where case_id = %s", (world["case"],)).fetchone()
+def chosen(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> list[tuple[Any, ...]]:
+    """The case's row, and whether anyone has changed it since the case was made."""
+    return admin.execute(
+        "select enabled, set_at <> created_at from app.focus_case_choices where case_id = %s", (world["case"],)
+    ).fetchall()
 
 
 def finish_jobs(admin: psycopg.Connection, world: dict[str, uuid.UUID]) -> None:
@@ -73,7 +77,7 @@ async def read_with_choice_off(
     client: Any, world: dict[str, uuid.UUID], worker_db: Database, admin: psycopg.Connection
 ) -> None:
     """The letter is read while focused review is off for the case: the questions only."""
-    admin.execute("update app.people set focus_review_default = false where id = %s", (world["expert"],))
+    admin.execute("update app.focus_case_choices set enabled = false where case_id = %s", (world["case"],))
     await client.post(url(world, "parties"), json={"role_key": PARTY_ROLE, "name": PARTY})
     added = await add_letter(client, world)
     await run_job(worker_db, world, added["job_id"])
@@ -95,7 +99,7 @@ async def test_only_the_named_expert_sets_the_choice_and_everyone_else_off_the_c
         refused = await (await client_for(world[person])).put(choice(world), json={"enabled": True})
         assert refused.status_code == 403, person
     assert (await (await client_for(world["outsider"])).put(choice(world), json={"enabled": True})).status_code == 404
-    assert choices(admin, world) == (0,)
+    assert chosen(admin, world) == [(True, False)]  # as the case was made
 
 
 async def test_the_choice_cannot_be_made_while_the_staff_flag_is_off(
@@ -103,7 +107,7 @@ async def test_the_choice_cannot_be_made_while_the_staff_flag_is_off(
 ) -> None:
     client = await client_for(world["expert"])
     assert (await client.put(choice(world), json={"enabled": True})).status_code == 404
-    assert choices(admin, world) == (0,)
+    assert chosen(admin, world) == [(True, False)]  # as the case was made
 
 
 async def test_the_expert_records_the_choice_without_step_up_and_it_needs_csrf(
@@ -129,16 +133,15 @@ async def test_the_expert_records_the_choice_without_step_up_and_it_needs_csrf(
     assert audit == (2,)
 
 
-async def test_the_case_choice_beats_the_account_default_both_ways(
+async def test_the_account_default_changes_nothing_in_a_case_already_made(
     client_for: ClientFor, world: dict[str, uuid.UUID], flag_on: None, admin: psycopg.Connection
 ) -> None:
     client = await client_for(world["expert"])
-    admin.execute("update app.people set focus_review_default = false where id = %s", (world["expert"],))
-    assert (await client.get(url(world, "focus"))).status_code == 404  # off by default
-    assert (await client.put(choice(world), json={"enabled": True})).json()["on"] is True
+    assert (await client.get(url(world, "focus"))).status_code == 200  # the default was on when the case was made
+    assert (await client.put("/v1/me/focus-default", json={"enabled": False})).status_code == 200
     assert (await client.get(url(world, "focus"))).status_code == 200
-    admin.execute("update app.people set focus_review_default = true where id = %s", (world["expert"],))
     assert (await client.put(choice(world), json={"enabled": False})).json()["on"] is False
+    assert (await client.put("/v1/me/focus-default", json={"enabled": True})).status_code == 200
     assert (await client.get(url(world, "focus"))).status_code == 404
 
 
@@ -268,7 +271,8 @@ async def test_switching_off_deletes_nothing_and_switching_on_again_shows_it_aga
     finish_jobs(admin, world)
     first = (await client.get(url(world, "focus"))).json()
     assert [i["text_verbatim"] for i in first["issues"]] == ISSUES
-    await client.post(url(world, "focus/confirm"))
+    give_period(admin, world)
+    await confirm(client, world)
     kept = {
         t: admin.execute(f"select count(*) from app.{t} where case_id = %s", (world["case"],)).fetchone()  # noqa: S608
         for t in ("focus_issues", "focus_terms", "focus_versions")

@@ -13,18 +13,28 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
+from psycopg import AsyncConnection
 from pydantic import BaseModel, model_serializer
 
+from app.core.contracts.focus import SPOT_CHECK_SAMPLE_SIZE
 from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.core.jobs import registry
 from app.features.report.assemble import PARAGRAPH_PURPOSE
-from app.features.report.checks import declaration_version
-from app.features.report.common import Build, Crypto, Pack, Queued, View, Write, not_found, refuse_if_served
+from app.features.report.checks import (
+    checks_moved_on,
+    declaration_version,
+    draft_out_of_date,
+    findings_moved_on,
+    reading_moved_on,
+    wording_help_unsaid,
+)
+from app.features.report.common import Build, Crypto, Pack, Queued, Reads, View, Write, not_found, refuse_if_served
 from app.features.report.jobs import latest_draft
+from app.features.report.read_once import ReadOnce
 from app.features.report.router import router
 
 
@@ -83,6 +93,9 @@ class FinalCheckOut(BaseModel):
     warned: list[CheckResult] = []
     warned_count: int = 0
     ready: bool = False
+    new_draft_no: int | None = None  # a draft made by a check and not yet reported when this one was asked for
+    # How many entries `spot_check_done` asks the expert to look at; the screen says this number.
+    spot_check_sample_size: int = SPOT_CHECK_SAMPLE_SIZE
 
 
 class Acknowledged(BaseModel):
@@ -91,7 +104,8 @@ class Acknowledged(BaseModel):
 
 @router.post("/cases/{case_id}/report/final-check", status_code=202, response_model=Queued)
 async def run_final_check(case_id: uuid.UUID, access: Build, conn: DbConn, build: bool = False) -> Queued:
-    """`?build=true` ("Check my report"): the same job builds the report first, then checks it."""
+    """`?build=true` ("Check my report"): the same job first builds a new draft if the report would now print
+    something else, then checks it (ROUGH-016)."""
     if build:
         await refuse_if_served(conn, case_id)
     elif await latest_draft(conn, case_id) is None:
@@ -117,6 +131,18 @@ async def run_final_check(case_id: uuid.UUID, access: Build, conn: DbConn, build
     return Queued(job_id=job_id)
 
 
+# The number of the draft a run is of, if a final check made it and no other check of it had finished when this one was
+# asked for: a reload during the check, or a check that failed after its build, must not lose the news (ROUGH-016).
+_NEW_DRAFT = (
+    " (select v.version_no from app.report_builds b join app.report_versions v on v.id = b.report_version_id"
+    " join app.jobs built on built.id = b.job_id and built.kind = 'final_check'"
+    " join app.jobs asked on asked.id = r.job_id"
+    " where v.id = r.report_version_id and not exists (select 1 from app.final_check_runs earlier"
+    " join app.jobs told on told.id = earlier.job_id where earlier.report_version_id = r.report_version_id"
+    " and earlier.job_id <> r.job_id and told.finished_at <= asked.created_at))"
+)
+
+
 async def _acknowledged(conn: Any, case_id: uuid.UUID) -> str | None:
     cur = await conn.execute(
         "select acknowledged_declaration_version from app.report_settings where case_id = %s", (case_id,)
@@ -127,43 +153,56 @@ async def _acknowledged(conn: Any, case_id: uuid.UUID) -> str | None:
 
 @router.get("/cases/{case_id}/report/final-check/latest", response_model=FinalCheckOut)
 async def latest_final_check(
-    case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack
+    case_id: uuid.UUID, access: View, conn: DbConn, crypto: Crypto, pack: Pack, reads: Reads = None
 ) -> FinalCheckOut:
+    conn = cast(AsyncConnection, ReadOnce(conn))  # several of the comparisons below need the same lists
     cur = await conn.execute(
-        "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions"
-        " from app.final_check_runs where case_id = %s order by at desc, created_at desc limit 1",
+        "select id, report_version_id, at, passed, results, warnings, warnings_status, pack_versions, rules_sha,"
+        + _NEW_DRAFT
+        + " from app.final_check_runs r where case_id = %s order by at desc, created_at desc limit 1",
         (case_id,),
     )
     row = await cur.fetchone()
     if row is None:
         raise not_found()
-    run_id, version_id, at, passed, results, warnings, status, versions = row
+    run_id, version_id, at, passed, results, warnings, status, versions, rules, made = row
     cur = await conn.execute(
-        "select id from app.report_versions where case_id = %s and type <> all(%s) order by version_no desc limit 1",
+        "select id, status from app.report_versions where case_id = %s and type <> all(%s)"
+        " order by version_no desc limit 1",
         (case_id, list(AFTER_SERVING_TYPES)),
     )
     newest = await cur.fetchone()
     shown: list[Warning] = []
-    texts: dict[uuid.UUID, str] = {}
+    flagged = list({uuid.UUID(w["paragraph_id"]) for w in warnings})
+    cur = await conn.execute("select id, text from app.report_paragraphs where id = any(%s)", (flagged,))
+    texts: dict[uuid.UUID, str] = {
+        pid: (await crypto.decrypt(conn, case_id, bytes(sealed), purpose=PARAGRAPH_PURPOSE)).decode()
+        for pid, sealed in await cur.fetchall()
+    }
     for w in warnings:
-        pid = uuid.UUID(w["paragraph_id"])
-        if pid not in texts:
-            cur = await conn.execute("select text from app.report_paragraphs where id = %s", (pid,))
-            sealed = await cur.fetchone()
-            texts[pid] = (
-                (await crypto.decrypt(conn, case_id, bytes(sealed[0]), purpose=PARAGRAPH_PURPOSE)).decode()
-                if sealed
-                else ""
-            )
-        words = texts[pid][int(w["start"]) : int(w["end"])]
+        words = texts.get(uuid.UUID(w["paragraph_id"]), "")[int(w["start"]) : int(w["end"])]
         if words:
             shown.append(Warning(**{k: v for k, v in w.items() if k not in ("start", "end")}, words=words))
     acknowledged = await _acknowledged(conn, case_id)
     checks = [CheckResult.model_validate(r) for r in results]
     current = newest is not None and newest[0] == version_id
+    # a signed version keeps what it was signed with; only a draft can fall behind the case
+    if current and newest is not None and newest[1] == "draft":
+        # the added declaration wording is readable only with `report.build`: without it the details cannot be
+        # compared (and such a person cannot sign)
+        details = "report.build" in access.allowed_actions
+        current = await draft_out_of_date(conn, case_id, pack, crypto, version_id, details=details) is None
+        current = current and not checks_moved_on(pack, results, rules)
+        current = current and not await findings_moved_on(conn, case_id, results)
+        current = current and not await wording_help_unsaid(conn, case_id, pack.language, crypto, version_id)
+        if current:
+            # with no read log to ask, only which checks apply can be compared; signing still re-runs them all
+            own = access.case_role == "named_expert" and reads is not None
+            current = not await reading_moved_on(conn, case_id, pack, crypto, reads, version_id, results, own_reads=own)
     return FinalCheckOut(
         id=run_id,
         report_version_id=version_id,
+        new_draft_no=made,
         at=at,
         passed=passed,
         current=current,

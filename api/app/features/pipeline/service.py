@@ -54,11 +54,12 @@ from app.core.ai.cell import model_for
 from app.core.ai.kit import InvalidOutput, OutputTruncated, TooLargeForFallback
 from app.core.ai.ocr import OcrFailed, OcrPage, OcrResult, record_call
 from app.core.config import ConfigError, document_limits, sandbox_settings
-from app.core.contracts.fact_dates import case_anchor, latest_printed_date
+from app.core.contracts.fact_dates import latest_printed_date
 from app.core.contracts.fact_flags import flag_for_recheck
 from app.core.contracts.fact_verifications import log_remaps
 from app.core.contracts.pipeline import PROCESS_BUNDLE, PROCESS_PAGES, transcription_purpose
 from app.core.contracts.record_entries import RETRY_UNREAD
+from app.core.crypto import CaseCrypto
 from app.core.db import job_checkouts
 from app.core.errors import ProcessingPaused
 from app.core.jobs import RESUMABLE_PAUSES, JobContext, JobParked, checkout_cap
@@ -72,15 +73,18 @@ from app.features.pipeline import (
     dates,
     duplicates,
     extract,
+    fact_seal,  # noqa: F401  (registers seal_fact_values)
     focus_job,
     gaps,
     language,
+    masked,
     missing,
     parser_calls,
     parsing,
     paths,
     quarantine,
     repo,
+    result_rows,
     steplog,
 )
 from app.features.pipeline.asking import answer_group
@@ -95,6 +99,7 @@ SCAN_DOCUMENT = "scan_document"
 REPROCESS_CASE = "reprocess_case"  # the expert's opt-in to extract every page again
 RETRY_UNREAD_PAGES = RETRY_UNREAD  # extract again only the pages the model could not read
 EXTRACT_ENTRIES = "extract_entries"  # read entries only, for a case extracted before entries existed (ADR 0028)
+COMPARE_COPIES = "compare_copies"  # compare the pages a lost picture hash left out
 REPAIR_FACT_DATES = "repair_fact_dates"  # fill event_date from printed words when extraction left it null
 READ_PAGE_BATCH = "read_page_batch"  # a page-batch child of a bundle job (ADR 0038); no case lock
 PURGE_QUARANTINED = "purge_quarantined_pages"  # the daily deletion of quarantined pages' images and text
@@ -478,8 +483,10 @@ async def _split_documents(ctx: JobContext, services: PipelineServices) -> None:
                             await repo.mark_unopened(conn, ctx.case_id, doc.id, "too_many_pages")  # DP-04: bundle cap
                             continue
                         await repo.add_pages(conn, ctx.case_id, doc.id, count)
-                        await repo.link_replacements(conn, ctx.case_id)
+                        replaced = await repo.link_replacements(conn, ctx.case_id)
                         await repo.link_splits(conn, ctx.case_id)
+                        if replaced:  # queued here too: this job may fail before it ends and queues its own
+                            await focus_job.queue_scoring_with(conn, ctx.case_id)
             except Altered:
                 log.warning("document bytes differ from the upload; the document is not opened")  # no ids, no text
                 async with ctx.transaction() as conn:
@@ -812,6 +819,7 @@ async def _settle(
     page_id: uuid.UUID,
     before: list[tuple[str, str]],
     page: OcrPage,
+    crypto: CaseCrypto,
     placed: bool = True,
 ) -> None:
     """A page read again: each checked fact moves onto the same words (logged as `remapped`), or is
@@ -820,16 +828,16 @@ async def _settle(
     new = [(w.id, w.text) for w in page.words]
     polygons = {w.id: list(w.polygon) for w in page.words}
     moved: dict[uuid.UUID, tuple[list[str], dict[str, float] | None]] = {}
-    logged: list[tuple[uuid.UUID, str | None, list[str], list[str]]] = []
+    logged: list[tuple[uuid.UUID, list[str], list[str]]] = []
     lost: list[uuid.UUID] = []
-    for fact_id, word_ids, value in await repo.checked_facts(conn, page_id):
+    for fact_id, word_ids, value in await repo.checked_facts(conn, case_id, page_id, crypto):
         wanted = [old[w] for w in word_ids if w in old]
         found = _same_words(wanted, value, new) if len(wanted) == len(word_ids) else None
         if found is None:
             lost.append(fact_id)
         else:
             moved[fact_id] = (found, extract.box(found, polygons, page.width, page.height) if placed else None)
-            logged.append((fact_id, value, word_ids, found))
+            logged.append((fact_id, word_ids, found))
     await repo.settle_facts(conn, page_id, moved)
     if logged:
         await log_remaps(conn, case_id, logged)
@@ -988,7 +996,7 @@ async def _read_words(ctx: JobContext, services: PipelineServices, scope: BatchS
             )
             await repo.set_language(conn, page_id, language.detect(" ".join(w.text for w in page.words), spoken))
             if before:
-                await _settle(conn, ctx.case_id, page_id, before, page, placed=source != "expert")
+                await _settle(conn, ctx.case_id, page_id, before, page, services.crypto, placed=source != "expert")
 
     try:
         await bounded(
@@ -1073,16 +1081,13 @@ async def _ask(
 class _LoadedPage:
     stored: list[Any]
     size: tuple[float, float] | None
-    latest: Any
     texts: dict[str, str]
     ordered: list[tuple[str, str]]
     struck: set[str]
     text: str
     subject: str
+    masked: masked.Masked  # what was hidden from the model, to read its answer back
     read_failure: str | None = None  # why the page has no words: `ocr_failed`, or `altered` (PV-07, PV-10)
-
-
-_ASK_THE_BUNDLE: Any = object()  # `_load_page`'s default: ask the bundle for its latest printed date
 
 
 async def _load_page(
@@ -1091,18 +1096,12 @@ async def _load_page(
     pack: Any,
     who: Any,
     page_id: uuid.UUID,
-    *,
-    anchor: date | None = _ASK_THE_BUNDLE,
 ) -> _LoadedPage:
-    """A page's words opened, and the identifier-stripped one-word-per-line text T-07b is asked about.
-
-    Extraction passes `anchor`, the bundle's latest printed date fixed before the sort (`None` when the bundle
-    prints none): the page is read against that, never against what other pages have finished."""
+    """A page's words opened, and the identifier-stripped one-word-per-line text T-07b is asked about."""
     async with ctx.transaction() as conn:
         stored = await repo.words_of(conn, page_id)
         size = await repo.page_size(conn, page_id)
         failure = await repo.read_failure(conn, page_id)
-        latest = await latest_printed_date(conn, ctx.case_id) if anchor is _ASK_THE_BUNDLE else anchor
         texts = {
             w.word_id: (
                 await services.crypto.decrypt(
@@ -1127,54 +1126,20 @@ async def _load_page(
             )
     ordered = [(w.word_id, texts[w.word_id]) for w in stored]
     struck = {w.word_id for w in stored if w.struck}
-    stripped = pii.strip(extract.plain_text(ordered), pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
+    plain = extract.plain_text(ordered)
+    stripped = pii.strip(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
     text = extract.page_text(ordered, stripped.text) if ordered else ""
+    found = pii.spans(plain, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
+    hidden = masked.Masked(ordered, text, found)
     if header:
         cap = pii.strip(header, pack=pack, names=who.names, dates_of_birth=who.dates_of_birth)
         text = extract.with_header(text, cap.text)
-    return _LoadedPage(stored, size, latest, texts, ordered, struck, text, page_subject(ordered), failure)
+    return _LoadedPage(stored, size, texts, ordered, struck, text, page_subject(ordered), hidden, failure)
 
 
-async def _page_words(
-    conn: AsyncConnection, services: PipelineServices, case_id: uuid.UUID, page_id: uuid.UUID
-) -> list[tuple[str, str]]:
-    """A page's words that are not struck through, opened, in reading order."""
-    return [
-        (
-            w.word_id,
-            (
-                await services.crypto.decrypt(conn, case_id, w.sealed, purpose=paths.word_purpose(page_id, w.word_id))
-            ).decode(),
-        )
-        for w in await repo.words_of(conn, page_id)
-        if not w.struck
-    ]
-
-
-async def _latest_date_once_read(
-    ctx: JobContext, services: PipelineServices, pack: Any, who: Any, page_ids: Sequence[uuid.UUID]
-) -> date | None:
-    """The bundle's latest printed date as it will be once `page_ids` are extracted: the later of what is stored
-    and what those pages' words print (`dates.printed_dates`, as extraction stores them). It is fixed before the
-    sort asks anything, so the order pages finish in never changes how a two-digit year is read."""
-    async with ctx.transaction() as conn:
-        stored = await latest_printed_date(conn, ctx.case_id)
-    found = [stored] if stored is not None else []
-    today = date.today()
-
-    async def one(page_id: uuid.UUID) -> None:
-        async with ctx.transaction() as conn:
-            ordered = await _page_words(conn, services, ctx.case_id, page_id)
-        printed = dates.printed_dates(dates.find(ordered, pack), who.dates_of_birth)
-        found.extend(d for d in printed if d <= today)
-
-    await bounded(page_ids, one, _width(DB_CONCURRENCY), _stop(ctx))
-    return max(found, default=None)
-
-
-def _page_anchor(found: Sequence[dates.Printed], latest: date | None) -> date:
-    """The date a two-digit year is read back from: the latest date printed in full in the bundle."""
-    return dates.bundle_anchor([*found, *([dates.Printed((), latest, None, False)] if latest is not None else [])])
+def _different_facts(kept: Sequence[Mapping[str, Any]]) -> int:
+    """How many facts an answer gives, one it lists again counted once, as they are stored."""
+    return len({repo.fact_key(str(f["kind"]), str(f["value"]), f["word_ids"], f.get("fields") or {}) for f in kept})
 
 
 def _entries_of(
@@ -1184,17 +1149,21 @@ def _entries_of(
     pack: Any,
     dates_of_birth: Sequence[date] = (),
     lines: Mapping[str, int] | None = None,
+    received: date | None = None,
 ) -> tuple[list[repo.NewEntry], int]:
     """The page's entries that pass provenance (overlaps trimmed), an entry that holds two or more lines that
     start with different printed dates split into one entry per dated line, each dated from the dates printed
     inside it (never a birth date, recorded or printed after a birth label), and the count dropped. A two-digit
-    year is never read in a century here: the entry stays `please_check` and the repair job reads it."""
+    year is not read in a century here: the entry stays `please_check`, and the repair job, which runs after
+    the pages, reads it back from the day the bundle was received."""
     positions = {word_id: n for n, (word_id, _) in enumerate(ordered, start=1)}
     sorted_entries = extract.sort_entries(output, positions, pack)
     entries = []
     for whole in sorted_entries.kept:
         for e in extract.split_at_dated_lines(whole, ordered, struck, lines, pack, dates_of_birth):
-            when, basis = extract.entry_date(e, ordered, struck, pack, dates_of_birth, lines, len(ordered))
+            when, basis = extract.entry_date(
+                e, ordered, struck, pack, dates_of_birth, lines, len(ordered), received=received
+            )
             entries.append(
                 repo.NewEntry(
                     kind=e.kind,
@@ -1222,12 +1191,9 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     `low_coverage`) is asked once more, on its own; the second answer replaces the first only when
     it keeps strictly more facts and is not itself refused.
 
-    The latest printed date a two-digit year is read back from is fixed before any page is asked about
-    (`_latest_date_once_read`), so it does not depend on which batches have finished.
-
-    A page-batch child passes its `scope`: only its page range is extracted, the bundle's latest date is the one
-    fixed at planning (`scope.date_anchor`), pages brought back from quarantine were reset by the parent, every
-    page write goes through the write guard, and no progress is reported on the child's own row.
+    A page-batch child passes its `scope`: only its page range is extracted, pages brought back from quarantine
+    were reset by the parent, every page write goes through the write guard, and no progress is reported on the
+    child's own row.
     """
     first, last = (None, None) if scope is None else (scope.first_page_no, scope.last_page_no)
     async with ctx.transaction() as conn:
@@ -1238,6 +1204,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             return 0
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
+        received = await repo.received_day(conn, ctx.case_id)  # a two-digit year is read back from it
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     steplog.tap_usage(services.kit)
@@ -1290,7 +1257,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         loaded: dict[uuid.UUID, _LoadedPage] = {}
 
         async def load(item: tuple[uuid.UUID, int]) -> None:
-            loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0], anchor=anchor)
+            loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
 
         await bounded(list(batch), heard(load), _width(CONCURRENCY), _stop(ctx, scope))
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
@@ -1298,7 +1265,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         asked = False
 
         def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
-            return bool(extract.sort_facts(answer, loaded[page[0]].texts, loaded[page[0]].struck).refused)
+            here = loaded[page[0]]
+            return bool(extract.sort_facts(here.masked.restore(answer), here.texts, here.struck).refused)
 
         async def ask_pages(
             group: Sequence[tuple[uuid.UUID, int]], answered: dict[int, Mapping[str, Any]]
@@ -1383,15 +1351,10 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             nonlocal done
             page_id, page_no = item
             loaded_page = loaded[page_id]
-            stored, size_, latest, texts = (
-                loaded_page.stored,
-                loaded_page.size,
-                loaded_page.latest,
-                loaded_page.texts,
-            )
+            stored, size_, texts = loaded_page.stored, loaded_page.size, loaded_page.texts
             ordered, struck = loaded_page.ordered, loaded_page.struck
             raw_output = answers.get(page_no) if stored else None
-            output = dict(raw_output) if raw_output is not None else None
+            output = loaded_page.masked.restore(raw_output) if raw_output is not None else None
             kept: list[Any] = []
             reason: str | None = None
             refusal_codes: list[str] = []
@@ -1414,8 +1377,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             evidence = extract.sort_evidence(output, ordered, struck, pack)
             lines = dates.line_numbers([(w.word_id, w.polygon) for w in stored])
             entries: list[Any] | None
-            anchor = _page_anchor(found, latest)
-            entries, entries_rejected = _entries_of(output, ordered, struck, pack, who.dates_of_birth, lines)
+            entries, entries_rejected = _entries_of(output, ordered, struck, pack, who.dates_of_birth, lines, received)
             if stored and output is None:
                 entries = None  # no usable answer: not "no entries"; the page is left for a person
             if reason is None and stored and output is not None:
@@ -1443,10 +1405,14 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     return  # the second ask is still owed: the page is left to be read again
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
+                    again = loaded_page.masked.restore(again)
                     again_result = extract.sort_facts(again, texts, struck)
-                    again_entries, again_rejected = _entries_of(again, ordered, struck, pack, who.dates_of_birth, lines)
-                    more_facts = len(again_result.kept) > len(kept)
-                    wider = len(again_result.kept) >= len(kept) and coverage.entry_coverage(
+                    again_entries, again_rejected = _entries_of(
+                        again, ordered, struck, pack, who.dates_of_birth, lines, received
+                    )
+                    first_count, again_count = _different_facts(kept), _different_facts(again_result.kept)
+                    more_facts = again_count > first_count
+                    wider = again_count >= first_count and coverage.entry_coverage(
                         ordered=ordered, struck=struck, entries=again_entries
                     ) > coverage.entry_coverage(ordered=ordered, struck=struck, entries=entries or [])
                     if not again_result.refused and (more_facts or (thin_entries and wider)):
@@ -1455,12 +1421,38 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         entries, entries_rejected = again_entries, again_rejected
                         reason = coverage.reason_for(ordered=ordered, struck=struck, kept=kept, entries=entries)
             facts = []
+            results = pack.focus_rule_facts().results
+            live = {w: t for w, t in ordered if w not in struck}
+            printed = date_repair.printed_on([(w, t) for w, t in ordered if w not in struck], lines, pack)
+            date_words = {w for d in printed for w in d.word_ids}  # a date split over words is no figure either
+            layout = result_rows.Layout([(w.word_id, w.polygon) for w in stored])
+            read = [f.get("fields") or {} for f in kept if results is not None and f["kind"] == results.fact_kind]
+            units, flags = (
+                {str(fields[key]) for fields in read if key and fields.get(key)}
+                for key in ((results.unit, results.flag) if results is not None else (None, None))
+            )
             for f in kept:
                 fields = dict(f.get("fields") or {})
-                when, basis, extra = date_repair.resolve_dated(
-                    str(f["kind"]), fields, f["word_ids"], ordered, struck, lines, pack, anchor=anchor
+                doubt = None
+                if results is not None and f["kind"] == results.fact_kind:
+                    checked = result_rows.check_or_mark(
+                        results, fields, str(f["value"]), f["word_ids"], live, layout, date_words, units, flags
+                    )
+                    doubt = checked.doubt
+                    fields = {k: v for k, v in fields.items() if k not in checked.leave_out}
+                dated = date_repair.date_a_fact(
+                    str(f["kind"]),
+                    fields,
+                    f["word_ids"],
+                    ordered,
+                    struck,
+                    lines,
+                    pack,
+                    anchor=received,
+                    dates_of_birth=who.dates_of_birth,
                 )
-                when, basis = dates.checked(when, basis, who.dates_of_birth)
+                when, basis = dates.checked(dated.when, dated.basis, who.dates_of_birth, received)
+                extra = dated.cite
                 facts.append(
                     repo.NewFact(
                         kind=str(f["kind"]),
@@ -1474,6 +1466,8 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                         bbox=extract.box(f["word_ids"], polygons, width, height),
                         event_date=when,
                         date_basis=basis,
+                        date_word_ids=dated.date_word_ids,
+                        doubtful=doubt is not None,
                     )
                 )
             async with writes, ctx.transaction() as conn:
@@ -1503,6 +1497,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                     entries=entries,
                     entries_rejected=entries_rejected,
                     refusal_codes=refusal_codes,
+                    crypto=services.crypto,
                 )
             done += 1
 
@@ -1520,10 +1515,6 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         _start_sort_clock(ctx)
     try:
         with _database_gate(ctx):
-            if scope is None:
-                anchor = await _latest_date_once_read(ctx, services, pack, who, [page_id for page_id, _ in waiting])
-            else:
-                anchor = scope.date_anchor
             await bounded(batches, heard(one_batch), _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
@@ -1543,7 +1534,19 @@ async def _suggest_quarantine(ctx: JobContext, services: PipelineServices) -> No
 
     async def one(page_id: uuid.UUID) -> None:
         async with ctx.transaction() as conn:
-            ordered = await _page_words(conn, services, ctx.case_id, page_id)
+            stored = await repo.words_of(conn, page_id)
+            ordered = [
+                (
+                    w.word_id,
+                    (
+                        await services.crypto.decrypt(
+                            conn, ctx.case_id, w.sealed, purpose=paths.word_purpose(page_id, w.word_id)
+                        )
+                    ).decode(),
+                )
+                for w in stored
+                if not w.struck
+            ]
         found[page_id] = quarantine.identifiers(extract.plain_text(ordered), pack)
 
     await bounded(candidates, one, _width(DB_CONCURRENCY), _stop(ctx))
@@ -1574,7 +1577,8 @@ async def _compared_words(
 
 async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
     async with ctx.transaction() as conn:
-        unhashed = await repo.pages_to_hash(conn, ctx.case_id)
+        failed = await repo.unhashable_pages(conn, ctx.job_id)  # a resume or retry does not ask again
+        unhashed = [p for p in await repo.pages_to_hash(conn, ctx.case_id) if p not in failed]
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         numbers = await repo.page_numbers_by_id(conn, ctx.case_id)
 
@@ -1585,11 +1589,12 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
             words = await _compared_words(conn, services, ctx.case_id, page_id)
             thumbnail = await services.crypto.decrypt(conn, ctx.case_id, blob, purpose=path)
         try:
-            picture = await sandbox.run(parsing.picture_hash, thumbnail)
-        except sandbox.SandboxError as error:  # DP-09: no hash, so never compared as a copy; tried again next run
+            picture = await parser_calls.run(parsing.picture_hash, thumbnail)  # a crash gets one more go
+        except sandbox.SandboxError as error:  # DP-09: no hash, so never compared as a copy; a later job tries
             if not parser_calls.is_input_fault(error):
                 raise
             log.warning("picture could not be hashed: %s", error.code)  # a code only
+            await ctx.step(f"{repo.NO_HASH_STEP}{page_id.hex}", _noop)
             return
         typed = sum(1 for w in words if not w.handwritten)
         async with ctx.transaction() as conn:
@@ -1600,14 +1605,17 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
     )
     async with ctx.transaction() as conn:
         states = await repo.copy_states(conn, ctx.case_id)
-    new: set[object] = {s.page_id for s in states if not s.checked}
-    if not new:
-        return
+        own = await repo.pages_stored_by(conn, ctx.case_id)  # the only ones whose words this case can open
     signatures = [
         duplicates.Signature(s.page_id, s.page_no, s.picture, s.words, s.typed_words)
         for s in states
-        if s.picture is not None and s.words is not None
+        if s.picture is not None and s.words is not None and s.page_id in own
     ]
+    # Only a page with its hashes can be compared, so only it is marked compared: the rest wait for a later job.
+    hashed = {s.page_id for s in signatures}
+    new: set[object] = {s.page_id for s in states if not s.checked and s.page_id in hashed}
+    if not new:
+        return
     pairs = duplicates.likely_pairs(signatures, new=new)
     words: dict[object, list[duplicates.Word]] = {}
 
@@ -1630,7 +1638,7 @@ async def _duplicates(ctx: JobContext, services: PipelineServices) -> None:
         same,
         {s.page_id: s.page_no for s in states},
         copy_of={s.page_id: s.copy_of for s in states},
-        new=new,
+        new=new | {later.page_id for _, later in pairs},  # an earlier page hashed late has later copies
         kept={s.page_id for s in states if s.status == "kept"},
     )
     async with ctx.transaction() as conn:
@@ -1684,6 +1692,10 @@ async def _missing(ctx: JobContext, services: PipelineServices) -> None:
                 output = json.loads(
                     await services.crypto.decrypt(conn, ctx.case_id, sealed, purpose=paths.extraction_purpose(page_id))
                 )
+            references = output.get("references_out") or []
+            if not references:  # nothing to ask, so its words are not read: only marked as checked
+                await repo.add_missing(conn, ctx.case_id, page_id, [])
+                return
             stored = await repo.words_of(conn, page_id)
             texts = {
                 w.word_id: (
@@ -1698,7 +1710,7 @@ async def _missing(ctx: JobContext, services: PipelineServices) -> None:
         found = dates.find([(w, t) for w, t in ordered if w not in struck], pack)
         subject_page = page_subject(ordered)
         items: list[repo.NewMissing] = []
-        for k, ref in enumerate(output.get("references_out") or [], start=1):
+        for k, ref in enumerate(references, start=1):
             word_ids = [str(w) for w in ref.get("word_ids") or []]
             cited = [texts[w] for w in word_ids if w in texts]
             if not word_ids or len(cited) != len(word_ids):
@@ -1798,6 +1810,8 @@ async def _ready(ctx: JobContext, services: PipelineServices) -> None:
         opened = await repo.activate_case(conn, ctx.case_id)
         if not opened and not await repo.split_in_job(conn, ctx.case_id, ctx.job_id):
             return
+        if not await repo.claim_ready_notice(conn, ctx.case_id):
+            return  # another job already told them about these pages
         expert, organisation = await repo.case_people(conn, ctx.case_id)
         await notifications.notify(
             conn, services.mailer, person_id=expert, organisation_id=organisation, kind=READY, case_id=ctx.case_id
@@ -1954,18 +1968,12 @@ async def _plan_sort(ctx: JobContext, services: PipelineServices) -> bool:
     settings = services.batches
     await _name_language(ctx, services)
     async with ctx.transaction() as conn:
-        pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
-        who = await services.identity(conn, ctx.case_id)
-        waiting = [page_id for page_id, _ in await repo.pages_to_extract(conn, ctx.case_id)]
-    # Outside the locked transaction: it opens every waiting page's words. Pages brought back from quarantine
-    # are not in `waiting` yet, but their dates are still stored.
-    anchor = await _latest_date_once_read(ctx, services, pack, who, waiting)
-    async with ctx.transaction() as conn:
         # Lock order (F62): every run row of the case first, oldest first, before anything else is changed. The run is
         # `ocr_ready` here, so the top-up inside does nothing; the second call below queues the first sort children.
         await repo.start_phase(conn, ctx.job_id)
         await repo.reset_undone(conn, ctx.case_id)
         numbers = [n for _, n in await repo.pages_to_extract(conn, ctx.case_id)]
+        anchor = await latest_printed_date(conn, ctx.case_id)
         planned = page_batches.plan(
             numbers, size=settings.pages, open_ranges=await repo.open_ranges(conn, ctx.case_id, ctx.job_id)
         )
@@ -2056,6 +2064,7 @@ async def retry_unread_pages(ctx: JobContext) -> None:
     await ctx.progress(40, step="sort")
     await _sort(ctx, services)
     await ctx.progress(100, step="sort")
+    await focus_job.queue_scoring(ctx)  # the entries it added have no pile yet
 
 
 async def extract_entries(ctx: JobContext) -> None:
@@ -2071,6 +2080,7 @@ async def extract_entries(ctx: JobContext) -> None:
             return
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
         who = await services.identity(conn, ctx.case_id)
+        received = await repo.received_day(conn, ctx.case_id)
     if services.kit is None:
         raise ProcessingPaused("model_unavailable")
     task = extract.task_for(pack)
@@ -2086,9 +2096,11 @@ async def extract_entries(ctx: JobContext) -> None:
             else None
         )
         answer = extract.pages_of(raw).get(1) if raw is not None else None
-        output = dict(answer) if answer is not None else None
+        output = loaded.masked.restore(answer) if answer is not None else None
         lines = dates.line_numbers([(w.word_id, w.polygon) for w in loaded.stored])
-        entries, rejected = _entries_of(output, loaded.ordered, loaded.struck, pack, who.dates_of_birth, lines)
+        entries, rejected = _entries_of(
+            output, loaded.ordered, loaded.struck, pack, who.dates_of_birth, lines, received
+        )
         async with ctx.transaction() as conn:
             if loaded.stored and output is None:
                 await repo.leave_entries_for_person(conn, page_id)
@@ -2107,20 +2119,35 @@ async def extract_entries(ctx: JobContext) -> None:
     await focus_job.queue_scoring(ctx)
 
 
+async def compare_copies(ctx: JobContext) -> None:
+    """Compares the pages that were marked compared though they had no picture hash (PR 395; queued by
+    `app.pipeline_queue_copy_compare`, migration 0167). Code only: stored pictures and words, no model or reading
+    service."""
+    await _hold_for_run(ctx)
+    await _duplicates(ctx, current())
+    await ctx.progress(100, step="duplicates")
+
+
 async def repair_fact_dates(ctx: JobContext) -> None:
-    """Sets `event_date` on facts and entries that have none, using the same printed-word rules as extraction.
+    """Sets `event_date` on facts and entries that have none, using the same printed-word rules as extraction, and
+    takes back or corrects the date of a suggestion nobody has checked when those rules do not give it (BLOCKS-004).
 
     An entry that has a date of its own is left alone; one dated with a birth date (recorded, or printed after a
     birth label) is dated again, and a card that holds two or more lines starting with different dates is split
-    into one entry per dated line. A birth date is never used as an entry's date."""
+    into one entry per dated line. A birth date is never used as an entry's date. The date of birth is often recorded
+    after the pages were read, so an entry or an unchecked fact dated before it (or after today) is read again
+    with it known: a two-digit year may fit the other century, and what still cannot be right is `please_check`, never
+    shown as a plain date. A printed date is never dropped, only marked, and a mark comes off only when the same date
+    is read again (facts: `date_repair.repaired`). A second run changes nothing."""
     await _hold_for_run(ctx)
     services = current()
     async with ctx.transaction() as conn:
         pack = services.packs.for_case(await repo.case_codes(conn, ctx.case_id))
+        who = await services.identity(conn, ctx.case_id)
+        anchor = await repo.received_day(conn, ctx.case_id)
+        await repo.mark_impossible_facts(conn, ctx.case_id, min(who.dates_of_birth, default=None), anchor)
         rows = await repo.undated_facts(conn, ctx.case_id)
         entry_rows = await repo.undated_entries(conn, ctx.case_id)
-        anchor = await case_anchor(conn, ctx.case_id)
-        who = await services.identity(conn, ctx.case_id)
     if not rows and not entry_rows:
         await ctx.progress(100, step="repair")
         return
@@ -2131,11 +2158,10 @@ async def repair_fact_dates(ctx: JobContext) -> None:
         by_page.setdefault(entry_row.page_id, ([], []))[1].append(entry_row)
     done = 0
     repaired = 0
-    split = 0
     total = len(rows) + len(entry_rows)
 
     async def one_page(item: tuple[uuid.UUID, tuple[list[repo.UndatedFact], list[repo.UndatedEntry]]]) -> None:
-        nonlocal done, repaired, split
+        nonlocal done, repaired
         page_id, (facts, undated) = item
         async with ctx.transaction() as conn:
             stored = await repo.words_of(conn, page_id)
@@ -2161,9 +2187,10 @@ async def repair_fact_dates(ctx: JobContext) -> None:
             for a, b in ranges
             if a <= len(ordered)
         ]
+        sort_again = False  # an entry was split, or its date is another one now
         async with ctx.transaction() as conn:
             for fact in facts:
-                when, basis, extra = date_repair.resolve_dated(
+                got = date_repair.repaired(
                     fact.kind,
                     fact.fields,
                     fact.word_ids,
@@ -2171,54 +2198,52 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                     struck,
                     lines,
                     pack,
+                    stored=fact.event_date,
+                    basis=fact.date_basis,
+                    has_words=fact.date_has_words,
+                    checked=fact.status in ("verified", "edited"),
                     anchor=anchor,
-                    line_above=fact.status not in ("verified", "edited"),  # their cited words are the expert's
+                    dates_of_birth=who.dates_of_birth,
                 )
-                if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
-                    cited = date_repair.cited_with(fact.word_ids, extra, ordered) if extra else None
-                    if dates.doubtful(when, who.dates_of_birth):
-                        basis = dates.PLEASE_CHECK
-                    if await repo.set_fact_event_date(conn, ctx.case_id, fact.fact_id, when, basis, cited):
-                        repaired += 1
-            every, _ = extract.page_births(ordered, struck, pack, who.dates_of_birth, anchor)
+                if got is None:
+                    continue
+                cited = date_repair.cited_with(fact.word_ids, got.cite, ordered) if got.cite else None
+                if await repo.set_fact_event_date(
+                    conn,
+                    ctx.case_id,
+                    fact.fact_id,
+                    got.when,
+                    got.basis or dates.PLEASE_CHECK,
+                    cited,
+                    date_word_ids=got.date_word_ids,
+                    was=fact.event_date,
+                ):
+                    repaired += 1
             for row in undated:
                 if row.first_n > len(ordered):
                     continue
                 first, last = ordered[row.first_n - 1][0], ordered[min(row.last_n, len(ordered)) - 1][0]
                 whole = extract.Entry(row.kind, first, last, row.first_n, row.last_n, None, None)
-                birth_dated = row.event_date is not None and dates.is_birth(
-                    dates.Printed((), row.event_date, None, False), every
+                written = extract.repair_entry_row(
+                    whole,
+                    ordered,
+                    struck,
+                    lines,
+                    pack,
+                    stored=row.event_date,
+                    basis=row.date_basis,
+                    dates_of_birth=who.dates_of_birth,
+                    anchor=anchor,
+                    page_size=len(ordered),
+                    page_entries=page_entries,
                 )
-                if row.event_date is not None and not birth_dated:
-                    # a dated entry is changed only when its date is a birth date, or it is a card to split
-                    pieces = extract.split_at_dated_lines(
-                        whole, ordered, struck, lines, pack, who.dates_of_birth, anchor
-                    )
-                    if len(pieces) == 1:
-                        continue
-                else:
-                    pieces = extract.split_at_dated_lines(
-                        whole, ordered, struck, lines, pack, who.dates_of_birth, anchor
-                    )
-                dated = [
-                    extract.repair_entry_date(
-                        piece,
-                        ordered,
-                        struck,
-                        lines,
-                        pack,
-                        dates_of_birth=who.dates_of_birth,
-                        anchor=anchor,
-                        page_size=len(ordered),
-                        page_entries=page_entries,
-                    )
-                    for piece in pieces
-                ]
-                if len(pieces) == 1 and row.event_date is None:  # as before: only a date found is written
-                    when, basis = dated[0]
-                    if when is not None and basis is not None and basis != dates.PLEASE_CHECK:
-                        if await repo.set_entry_event_date(conn, row.entry_id, when, basis):
-                            repaired += 1
+                if written is None:
+                    continue
+                if len(written) == 1 and row.event_date is None:
+                    _, when, basis = written[0]
+                    if await repo.set_entry_event_date(conn, row.entry_id, when, basis or dates.PLEASE_CHECK):
+                        repaired += 1
+                        sort_again = sort_again or when is not None
                     continue
                 await repo.replace_entry(
                     conn,
@@ -2227,18 +2252,20 @@ async def repair_fact_dates(ctx: JobContext) -> None:
                         repo.NewEntry(
                             kind=row.kind, first_n=p.first_n, last_n=p.last_n, event_date=when, date_basis=basis
                         )
-                        for p, (when, basis) in zip(pieces, dated, strict=True)
+                        for p, when, basis in written
                     ],
                 )
                 repaired += 1
-                split += len(pieces) > 1
+                sort_again = sort_again or len(written) > 1 or written[0][1] != row.event_date
+            # New pieces have no pile yet, and what was found in words that moved is gone from the kept one. An entry
+            # with another date, or none now, may have to be read in full.
+            if sort_again:
+                await focus_job.queue_scoring_with(conn, ctx.case_id)
         done += len(facts) + len(undated)
         if done == total or done % 50 == 0:
             await ctx.progress(min(99, 100 * done // total), step="repair")
 
     await bounded(list(by_page.items()), one_page, DB_CONCURRENCY, _stop(ctx))
-    if split:  # the pieces of a split card have no pile yet, and the kept piece holds word ids that moved
-        await focus_job.queue_scoring(ctx)
     await ctx.progress(100, step="repair")
 
 

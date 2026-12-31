@@ -4,6 +4,9 @@ A slice adds items with a provider: `@needs_you.provider("<slice>_<what>")` on a
 taking the request's connection (row-level security as the person) and the cards being shown,
 returning `NeedsYouItem`s. Items carry i18n keys, short codes and numbers only, never sentences or
 patient text; the web app builds the words from the keys and the case's pack vocabulary.
+
+Providers must not write, lock rows or change settings: they only read. All of them run in one savepoint,
+which rolls back when any of them fails, so a write by one could be undone by another's failure.
 """
 
 from __future__ import annotations
@@ -65,6 +68,7 @@ class CaseCard(BaseModel):
     on_hold: bool
     carry_on: CarryOn | None = None
     late: bool = False  # the report's date has gone and no report has been sent
+    created_at: datetime | None = None  # tells apart two cases with one name
 
 
 Provider = Callable[[AsyncConnection, list[CaseCard]], Awaitable[list[NeedsYouItem]]]

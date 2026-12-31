@@ -43,7 +43,7 @@ export async function stubReport(page: Page, pack: Pack, stub: Stub = {}) {
     if (stub.check === "failed") results.push({ key: "questions_answered", source: "core", outcome: "failed", count: 1, fix, fixes: [fix], text: "Question 4 hasn't been answered yet.", explain: "Add a sentence saying the rest is for a specialist." });
     return {
       id: "f1111111-1111-4111-8111-111111111111", report_version_id: VERSION, at: "2026-10-18T10:00:00Z", passed: stub.check !== "failed", current: true,
-      declaration_changed: false, pack_versions: {}, warnings: [], warnings_status: "done", results,
+      declaration_changed: false, pack_versions: {}, warnings: [], warnings_status: "done", spot_check_sample_size: 100, results,
       failed: results.filter((r) => r.outcome === "failed"), not_run: [], passed_checks: results.filter((r) => r.outcome === "passed"),
       failed_count: results.filter((r) => r.outcome === "failed").length, warned: [], warned_count: 0, ready: stub.check !== "failed",
     };

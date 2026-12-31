@@ -34,6 +34,26 @@ test("someone who is not staff sees the not found page", async () => {
   expect(await screen.findByRole("heading", { level: 1 })).not.toHaveTextContent(/account/i);
 });
 
+test("never draws Create an account before the list call answers", async () => {
+  signedIn();
+  let asked = false;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  server.use(
+    http.get("/v1/support/accounts", async () => {
+      asked = true;
+      await held;
+      return apiError(404, "not_found");
+    }),
+  );
+  renderAt(AT);
+  await vi.waitFor(() => expect(asked).toBe(true));
+  expect(screen.queryByText("Create an account")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Create the account" })).toBeNull();
+  answer();
+  expect(await screen.findByRole("heading", { level: 1 })).not.toHaveTextContent(/account/i);
+});
+
 test("the form asks for a name and email, never a password, with one main button", async () => {
   signedIn();
   server.use(list([]));

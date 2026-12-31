@@ -86,7 +86,7 @@ test("changing the account default empties every cached case choice, so the next
   let on = false;
   let asked = 0;
   server.use(
-    http.get("/v1/cases/:caseId/focus-choice", () => ((asked += 1), json(answer({ account_default: on, on })))),
+    http.get("/v1/cases/:caseId/focus-choice", () => ((asked += 1), json(answer({ case_choice: on, on })))),
     http.put("/v1/me/focus-default", () => ((on = true), json({ available: true, enabled: true }))),
   );
   const first = renderUi(<Probe caseId={CASE} />);

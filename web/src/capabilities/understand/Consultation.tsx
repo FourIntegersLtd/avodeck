@@ -2,7 +2,7 @@
 // come from the API (both from the case's packs); later entries are counted and folded away; entries with no
 // known arrival are shown as not known. Any day can be chosen. Each person keeps a private note, and the named
 // expert may change when something arrived, with a reason. Buttons follow what the person may do on the case.
-import { useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { t } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -10,7 +10,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
 import { BackLink, Button, DictationBox, Dialog, LinkButton, LoadError, Loading, Notice, PageRef, PageViewer, QChip, SectionIcon, SegmentedControl, StatusBadge, Updating, useBusy } from "../../foundation/ui";
 import { Comments } from "./Comments";
-import { GuidanceChanged, longDate, NotCheckedTag, statusOf, TextArea, useArrivalUnknownWords, useCan, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
+import { DateToCheck, GuidanceChanged, longDate, NotCheckedTag, statusOf, TextArea, useArrivalUnknownWords, useCan, useKindWord, useNotChecked, usePageGuessWords } from "./shared";
 import { w } from "./words";
 import { groupByPage, splitByVisitPage } from "./consultationEntries";
 import { pageImage } from "../../foundation/lib/pageImageCache";
@@ -29,6 +29,36 @@ function StateDot({ entry }: { entry: Entry }) {
   return <span className="av-understand-key" data-state={state} aria-hidden="true" />;
 }
 
+/** An entry's words, folded to two lines, with a button to open them only where the fold hides some. */
+function FoldedWords({ words }: { words?: string | null }) {
+  const id = useId();
+  const ref = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const read = () => setHidden(el.scrollHeight > el.clientHeight + 1);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(read);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [words, open]);
+  return (
+    <>
+      <span ref={ref} id={id} className={`av-understand-entry__summary${open ? " av-understand-entry__summary--open" : ""}`}>
+        {words}
+      </span>
+      {(hidden || open) && (
+        <button type="button" className="av-understand-entry__set-arrival" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          {w(open ? "consultation.fewer_words" : "consultation.all_words")}
+        </button>
+      )}
+    </>
+  );
+}
+
 function EntryRow({ entry, variant, onChange }: { entry: Entry; variant: EntryVariant; onChange?: (e: Entry) => void }) {
   const word = useKindWord();
   const pageGuess = usePageGuessWords();
@@ -41,8 +71,9 @@ function EntryRow({ entry, variant, onChange }: { entry: Entry; variant: EntryVa
           <strong>
             {word(entry.kind)}, {longDate(entry.event_date)}.
           </strong>{" "}
-          <span className="av-understand-entry__summary">{entry.summary}</span>
+          {entry.date_to_check && <DateToCheck />}{" "}
         </span>
+        <FoldedWords words={entry.summary} />
         <div className="av-understand-entry__meta">
           {variant === "known" && entry.available_at && <span className="av-muted">{w("consultation.arrived", { date: longDate(entry.available_at) })}</span>}
           {entry.availability_basis === "software_label" && <span className="av-muted">{pageGuess(entry.kind)}</span>}
@@ -274,6 +305,7 @@ function LaterNotes({ caseId, factId }: { caseId: string; factId: string }) {
                 <span>
                   {longDate(n.event_date)} · {word(n.kind)}
                 </span>
+                {n.date_to_check && <DateToCheck />}
                 {n.has_note && <span className="av-muted">{w("consultation.later_notes_mine")}</span>}
               </span>
               <PageRef page={n.page_no} />
@@ -282,6 +314,22 @@ function LaterNotes({ caseId, factId }: { caseId: string; factId: string }) {
         </ul>
       )}
     </section>
+  );
+}
+
+function GuidanceList({ items }: { items: Schemas["Consultation"]["guidance"] }) {
+  return (
+    <ul className="av-understand-list">
+      {items.map((g) => {
+        const name = `${g.title ?? g.code} (${g.code})`;
+        return (
+          <li key={`${g.code}-${g.version_label}`} className="av-understand-guidance">
+            {g.url ? <a href={g.url} target="_blank" rel="noopener noreferrer">{name}</a> : <strong>{name}</strong>}
+            <span className="av-muted">{g.version_label}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -322,6 +370,7 @@ export function Consultation() {
   }
   if (!found.data) return <div className="av-page"><Loading /></div>;
   const c = found.data;
+  const other = c.other_guidance ?? [];
   const updating = found.loading;
   const day = c.entry.event_date ?? c.entry.available_at;
   const change = can("availability.override") ? setChanging : undefined;
@@ -337,6 +386,7 @@ export function Consultation() {
         <div>
           <BackLink to={`/cases/${caseId}/timeline`}>{w("common.back_to_timeline")}</BackLink>
           <h2>{w("consultation.heading", { kind: word(c.entry.kind), date: longDate(day) })}</h2>
+          {c.entry.date_to_check && <p><DateToCheck /></p>}
           {c.entry.author_line && <p className="av-understand-author">{c.entry.author_line}</p>}
           {c.question_numbers.length > 0 ? (
             <div role="group" aria-label={w("consultation.linked_to")} className="av-understand-chips av-understand-linked">
@@ -357,7 +407,7 @@ export function Consultation() {
             value={asSeen ? "seen" : "later"}
             onChange={(v) => setAsSeen(v === "seen")}
             options={[
-              { value: "seen", label: w("consultation.on", { title: c.title, date: longDate(c.on) }) },
+              { value: "seen", label: c.own_record === false ? w("consultation.on_neutral", { date: longDate(c.on) }) : w("consultation.on", { title: c.title, date: longDate(c.on) }) },
               { value: "later", label: w("consultation.with_later") },
             ]}
           />
@@ -404,23 +454,19 @@ export function Consultation() {
           )}
           <section aria-labelledby="consult-guidance" className="av-card av-stack av-understand-card">
             <h2 id="consult-guidance">{w("consultation.guidance")}</h2>
-            {c.guidance.length === 0 && <p className="av-muted">{w("consultation.guidance_none")}</p>}
-            <ul className="av-understand-list">
-              {c.guidance.map((g) => {
-                const name = `${g.title ?? g.code} (${g.code})`;
-                return (
-                  <li key={`${g.code}-${g.version_label}`} className="av-understand-guidance">
-                    {g.url ? <a href={g.url} target="_blank" rel="noopener noreferrer">{name}</a> : <strong>{name}</strong>}
-                    <span className="av-muted">{g.version_label}</span>
-                  </li>
-                );
-              })}
-            </ul>
-            {c.guidance.length > 0 && (
+            {c.guidance.length === 0 && other.length === 0 && <p className="av-muted">{w("consultation.guidance_none")}</p>}
+            <GuidanceList items={c.guidance} />
+            {(c.guidance.length > 0 || other.length > 0) && (
               <>
                 <span className="av-understand-count av-understand-inforce">{w("consultation.in_force", { date: longDate(c.on) })}</span>
                 <p className="av-muted">{w("consultation.guidance_hint")}</p>
               </>
+            )}
+            {other.length > 0 && (
+              <details className="av-understand-later">
+                <summary>{w("consultation.other_guidance", { count: other.length })}</summary>
+                <GuidanceList items={other} />
+              </details>
             )}
           </section>
           <LaterNotes caseId={caseId} factId={factId} />

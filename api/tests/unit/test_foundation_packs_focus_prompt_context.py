@@ -53,3 +53,10 @@ def test_a_pack_that_gives_no_search_words_still_loads(tmp_path: Path) -> None:
     path.write_text(re.sub(r"(?ms)^search_words:.*?(?=^\S|\Z)", "", path.read_text()))
     pack = packs.load_library(launch, fixture).combine(*FIXTURE.codes)
     assert pack.prompt_context("T-06c")["search_words"] == {"records": "the records", "kinds": ""}
+
+
+@pytest.mark.parametrize("combo", BOTH, ids=lambda c: c.jurisdiction)
+def test_the_screen_word_for_the_court_number_is_not_sent_to_a_model(library: packs.PackLibrary, combo: Combo) -> None:
+    pack = library.combine(*combo.codes)
+    for task in ("T-02", "T-04", "T-06", "T-06b"):
+        assert "court_number" not in pack.prompt_context(task)["vocabulary"]

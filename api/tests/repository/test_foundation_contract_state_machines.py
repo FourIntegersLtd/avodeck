@@ -27,7 +27,9 @@ FACT_EDGES = {
     ("suggested", "rejected"),
     ("verified", "rejected"),
     ("edited", "rejected"),
+    ("rejected", "suggested"),  # 0240: undoing "Not right" gives back the status before it
     ("rejected", "verified"),
+    ("rejected", "edited"),
     ("verified", "suggested"),  # undo a check (decision 0042)
     ("verified", "edited"),  # change a checked fact (state-machines.md, Fact; 0210)
     ("edited", "edited"),

@@ -36,6 +36,14 @@ def _with_parts(full: str) -> list[str]:
     return [full] + [part for part in full.split() if len(part) >= MIN_PART]
 
 
+async def court_number(conn: AsyncConnection, case_id: uuid.UUID) -> str | None:
+    """The court or claim number the expert typed for the case, or None. The jurisdiction pack names it
+    (`pack.term("court_number")`)."""
+    cur = await conn.execute("select court_number from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
 async def identity_for(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid.UUID) -> Identity:
     """The case's names (parties, then the subject and any other names, each followed by its parts) and
     the subject's date of birth. A case with no recorded identity gets the parties only."""

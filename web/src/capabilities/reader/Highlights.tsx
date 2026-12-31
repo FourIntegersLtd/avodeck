@@ -24,3 +24,16 @@ export function Highlights({ highlights, focus }: { highlights: Schemas["Highlig
     </>
   );
 }
+
+/** A box round each word the computer was not sure of, so it can be checked against the picture (N-032). */
+export function UnsureMarks({ words }: { words: Array<{ word_id: string; box?: { [key: string]: number } | null }> }) {
+  return (
+    <>
+      {words.map(({ word_id, box }) =>
+        box ? (
+          <span key={word_id} data-testid={`unsure-${word_id}`} className="rd-mark-unsure" style={{ left: pct(box.x0!), top: pct(box.y0!), width: pct(box.x1! - box.x0!), height: pct(box.y1! - box.y0!) }} aria-hidden="true" />
+        ) : null,
+      )}
+    </>
+  );
+}

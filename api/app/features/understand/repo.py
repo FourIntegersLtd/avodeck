@@ -17,7 +17,10 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
 from app.core.contracts.fact_flags import RECHECK
+from app.core.contracts.fact_values import open_rows, value_columns
 from app.core.contracts.reading import PageReadLog
+from app.features.understand import arrival, services
+from app.features.understand.common import case_pack
 
 CHECKED = ("verified", "edited")
 
@@ -44,6 +47,11 @@ class SeenFact:
     """The reader's "Please check" flag: a checked fact whose page was read again is not checked until it is again."""
 
 
+def date_to_check(fact: SeenFact) -> bool:
+    """A suggestion whose date the software was not sure of. Once the expert has checked the entry the note goes."""
+    return fact.status == "suggested" and fact.date_basis == "please_check"
+
+
 def is_checked(fact: SeenFact) -> bool:
     """Checked as the reader shows it: `verified` or `edited`, and not flagged "Please check"."""
     return fact.status in CHECKED and not fact.needs_recheck
@@ -55,6 +63,25 @@ async def person_id(conn: AsyncConnection) -> uuid.UUID:
     return uuid.UUID(str(row[0]))
 
 
+Arrivals = tuple[list[uuid.UUID], list[date | None], list[str | None]]
+"""Fact ids with the day and basis worked out for each, in step, to pass to `_BASE`."""
+
+
+async def arrivals(request: Request, conn: AsyncConnection, case_id: uuid.UUID) -> Arrivals:
+    """Worked out once per request, for the facts nothing has stored an arrival for yet."""
+    cached: dict[uuid.UUID, Arrivals] = getattr(request.state, "arrivals", {})
+    if case_id not in cached:
+        pack = await case_pack(request, conn, case_id)
+        worked = (await arrival.work_out(conn, case_id, pack)).worked
+        cached[case_id] = (
+            list(worked),
+            [a.available_at for a in worked.values()],
+            [a.basis for a in worked.values()],
+        )
+        request.state.arrivals = cached
+    return cached[case_id]
+
+
 async def read_pages(request: Request, conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:
     log: PageReadLog | None = getattr(request.app.state, "page_reads", None)
     if log is None:
@@ -62,28 +89,48 @@ async def read_pages(request: Request, conn: AsyncConnection, case_id: uuid.UUID
     return await log.read_page_ids(conn, case_id, await person_id(conn))
 
 
-_BASE = (
-    "select f.id as fact_id, f.page_id, p.bundle_page_no as page_no, f.kind, f.fields, f.value, f.event_date,"
-    " case when o.unknown then null else coalesce(o.at, (f.available_at at time zone 'UTC')::date) end"
-    " as available_at, f.status, f.version,"
-    " p.source_type as source, f.bbox, f.date_basis, w.n as first_word_n,"
-    " f.availability_basis as stored_basis,"
-    " case when o.unknown is null then null when o.unknown then 'unknown' else 'set' end as override,"
-    f" exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = '{RECHECK}') as needs_recheck"
-    " from app.facts f join app.pages p on p.id = f.page_id"
-    " left join app.ocr_words w on w.page_id = f.page_id and w.word_id = f.word_ids[1]"
-    " left join lateral (select ao.available_at::date as at, ao.unknown from app.availability_overrides ao"
-    "   where ao.fact_id = f.id order by ao.created_at desc, ao.id desc limit 1) o on true"
+_VISIBLE = (
     " where f.case_id = %s and f.status <> 'rejected'"
     " and (f.status in ('verified', 'edited') or f.page_id = any(%s::uuid[]))"
 )
-_LINKED = "exists (select 1 from app.fact_question_links l where l.fact_id = s.fact_id and l.status = 'confirmed'"
-_FLAGGED = (
-    "exists (select 1 from app.findings x where x.case_id = %s and x.status = 'open'"
-    " and s.fact_id = any(x.evidence_fact_ids))"
+"""The entries a person may see (rule 3); its parameters: the case and the pages the person has read."""
+_BASE = (
+    "select f.id as fact_id, f.page_id, p.bundle_page_no as page_no, f.kind, f.fields, {value}, f.event_date,"
+    " case when o.unknown then null else coalesce(o.at, (f.available_at at time zone 'UTC')::date,"
+    " case when f.availability_basis is null then n.day end) end as available_at, f.status, f.version,"
+    " p.source_type as source, f.bbox, f.date_basis, w.n as first_word_n,"
+    " coalesce(f.availability_basis, n.basis) as stored_basis,"
+    " case when o.unknown is null then null when o.unknown then 'unknown' else 'set' end as override,"
+    f" exists (select 1 from app.fact_flags g where g.fact_id = f.id and g.flagged_for = '{RECHECK}') as needs_recheck"
+    " from app.facts f join app.pages p on p.id = f.page_id"
+    " left join unnest(%s::uuid[], %s::date[], %s::text[]) n(fact_id, day, basis) on n.fact_id = f.id"
+    " left join app.ocr_words w on w.page_id = f.page_id and w.word_id = f.word_ids[1]"
+    " left join lateral (select ao.available_at::date as at, ao.unknown from app.availability_overrides ao"
+    "   where ao.case_id = f.case_id and ao.fact_id = f.id order by ao.created_at desc, ao.id desc limit 1) o on true"
+    f"{_VISIBLE}"
 )
-_NOT_LINKED = f"not {_LINKED}) and not (s.kind = any(%s::text[]) and coalesce(s.event_date = any(%s::date[]), false))"
-"""No confirmed link, and no question names the visit (the two parameters: visit kinds, named days; U-075)."""
+_COUNTED = (
+    "select f.id as fact_id, f.kind, f.event_date, f.status from app.facts f join app.pages p on p.id = f.page_id"
+    f"{_VISIBLE}"
+)
+"""The same entries with only what the totals count, without working out each one's first word and arrival."""
+# A list of the case is read once and looked up for every entry. `is true` keeps the planner from turning the lookup
+# into a join: where it takes a new case for a small one (its statistics are from before), that join reads the list
+# again for each entry, and a long case then runs past the API's limit on one statement (ROUGH-019).
+_LINKED = (
+    "(s.fact_id in (select l.fact_id from app.fact_question_links l"
+    " where l.case_id = %s and l.status = 'confirmed')) is true"
+)
+_LINKED_TO = (
+    "(s.fact_id in (select l.fact_id from app.fact_question_links l"
+    " where l.case_id = %s and l.status = 'confirmed' and l.question_id = %s)) is true"
+)
+_FLAGGED = (
+    "(s.fact_id in (select unnest(x.evidence_fact_ids) from app.findings x"
+    " where x.case_id = %s and x.status = 'open')) is true"
+)
+_NOT_LINKED = f"not ({_LINKED}) and not (s.kind = any(%s::text[]) and coalesce(s.event_date = any(%s::date[]), false))"
+"""No confirmed link, and no question names the visit (the parameters: the case, visit kinds, named days; U-075)."""
 _FAR = date.max
 """Stands in for "no day" when ordering: entries with no day come last."""
 
@@ -150,13 +197,13 @@ def _where(case_id: uuid.UUID, f: Filters, after: After | None) -> tuple[list[st
         args.append(f.as_seen_on)
     if f.only == "not_linked":
         where.append(_NOT_LINKED)
-        args += [list(f.named[0]), list(f.named[1])]
+        args += [case_id, list(f.named[0]), list(f.named[1])]
     elif f.only == "things_to_look":
         where.append(_FLAGGED)
         args.append(case_id)
     if f.question_id is not None:
-        where.append(f"{_LINKED} and l.question_id = %s)")
-        args.append(f.question_id)
+        where.append(_LINKED_TO)
+        args += [case_id, f.question_id]
     if after is not None:
         where.append(
             "(coalesce(s.event_date, s.available_at, %s::date), s.page_no, coalesce(s.event_date, %s::date), s.fact_id)"
@@ -187,8 +234,9 @@ async def visible_facts(
         if paged
         else "s.event_date nulls last, s.page_no, s.fact_id"
     )
-    sql = f"select * from ({_BASE}) s{' where ' + ' and '.join(where) if where else ''} order by {order}"
-    params: list[Any] = [case_id, list(read)]
+    base = _BASE.replace("{value}", await value_columns(conn))
+    sql = f"select * from ({base}) s{' where ' + ' and '.join(where) if where else ''} order by {order}"
+    params: list[Any] = [*await arrivals(request, conn, case_id), case_id, list(read)]
     # the placeholders run in text order: base, then the filters, then the order by
     params += args + ([_FAR, _FAR] if paged else [])
     if limit is not None:
@@ -196,7 +244,9 @@ async def visible_facts(
         params.append(limit)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(sql, params)
-        return [SeenFact(**row) for row in await cur.fetchall()]
+        rows = await cur.fetchall()
+    await open_rows(conn, lambda: services.current().words(), case_id, rows, id_key="fact_id")
+    return [SeenFact(**row) for row in rows]
 
 
 @dataclass(frozen=True)
@@ -232,10 +282,10 @@ async def totals(
         " min(s.event_date) filter (where s.event_date between %s and %s),"
         " max(s.event_date) filter (where s.event_date between %s and %s),"
         " count(*) filter (where s.event_date < %s or s.event_date > %s)"
-        f" from ({_BASE}) s"
+        f" from ({_COUNTED}) s"
     )
     earliest, latest = bounds or (date.min, date.max)
-    params: list[Any] = [case_id, list(named[0]), list(named[1])]
+    params: list[Any] = [case_id, case_id, list(named[0]), list(named[1])]
     cur = await conn.execute(sql, params + [earliest, latest] * 3 + [case_id, list(read)])
     row = await cur.fetchone()
     assert row is not None
@@ -266,15 +316,9 @@ async def linked_questions(
     return out
 
 
-SUMMARY_LENGTH = 80
-
-
 def summary_of(fact: SeenFact) -> str | None:
-    """A short label for an entry: the words copied from the page, cut to one line."""
-    text = " ".join((fact.value or "").split())
-    if not text:
-        return None
-    return text if len(text) <= SUMMARY_LENGTH else text[: SUMMARY_LENGTH - 1].rstrip() + "…"
+    """An entry's words as one line: the words copied from the page, whole (the screen wraps or folds them)."""
+    return " ".join((fact.value or "").split()) or None
 
 
 async def flagged_facts(conn: AsyncConnection, case_id: uuid.UUID) -> set[uuid.UUID]:

@@ -7,7 +7,7 @@ import { errorMessage } from "../../foundation/lib/errors";
 import { useOnCaseChange } from "../../foundation/lib/sse";
 import { useStepUp } from "../../foundation/lib/stepUp";
 import { useResource } from "../../foundation/lib/useResource";
-import { api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
+import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { screenPath } from "../../foundation/lib/screens";
 import { BackLink, Button, ChoicePills, Checkbox, LoadError, Loading, Notice, PageRef, SectionIcon, TextField } from "../../foundation/ui";
 import { longDate, pdfBody, saveBlob, shortDate, tag, vocab, } from "./data";
@@ -26,7 +26,26 @@ const ERRORS = {
   not_served: "trial.meeting.error.not_served",
   locked: "trial.meeting.error.locked",
 };
+/** With nothing served now (the report was withdrawn), a changed position differs from the one served before. */
+const ERRORS_NOT_SERVED = { ...ERRORS, change_note_needed: "trial.meeting.error.change_note_needed_not_served" };
 const LOCKED = new Set(["signed", "signed_external"]);
+
+/** The words under the heading: the discussion's date and, where it is true now, where your positions come
+ * from or that some are still blank. The server keeps a comparison (`deviation`) only for a position it can
+ * match to a report, and drops it when the position is edited after that report was replaced or withdrawn:
+ * a missing comparison says nothing about the past, so the words claim nothing about it. */
+function leadKey({ items }: Meeting, served: boolean, canEdit: boolean) {
+  const blanks = items.filter((i) => !i.own_position?.trim()).length;
+  if (blanks > 0 && canEdit) return !served && blanks === items.length ? "meeting.lead_not_served" : "meeting.lead_blank";
+  const fromReport = blanks === 0 && items.every((i) => i.deviation !== null || i.served_paragraphs.length > 0);
+  return served && fromReport ? "meeting.lead" : "meeting.lead_date";
+}
+
+/** Before the agenda: only someone who can add it is told to, and what their positions will be if they do. */
+function noAgendaKey(served: boolean, canAdd: boolean) {
+  if (!canAdd) return "meeting.agenda.none_yet";
+  return served ? "meeting.agenda.none" : "meeting.agenda.none_not_served";
+}
 
 export function JointStatement() {
   return <TrialFrame>{(frame) => <Meetings frame={frame} />}</TrialFrame>;
@@ -47,7 +66,7 @@ function Meetings({ frame }: { frame: Frame }) {
     );
   }
   if (!meeting) return <SetUp frame={frame} onDone={list.reload} />;
-  return <MeetingScreen frame={frame} meetingId={meeting.id} />;
+  return <MeetingScreen frame={frame} meetingId={meeting.id} served={list.data.served} />;
 }
 
 function SetUp({ frame, onDone }: { frame: Frame; onDone: () => void }) {
@@ -75,6 +94,7 @@ function SetUp({ frame, onDone }: { frame: Frame; onDone: () => void }) {
       onDone();
     } catch (error) {
       setMessage({ tone: "error", text: errorMessage(error, ERRORS) });
+      if (error instanceof ApiError && error.code === "not_served") onDone(); // look again: the screen then asks for the report first
     } finally {
       setBusy(false);
     }
@@ -103,7 +123,7 @@ function SetUp({ frame, onDone }: { frame: Frame; onDone: () => void }) {
   );
 }
 
-function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }) {
+function MeetingScreen({ frame, meetingId, served }: { frame: Frame; meetingId: string; served: boolean }) {
   const path = { case_id: frame.caseId, meeting_id: meetingId };
   const stepUp = useStepUp();
   const detail = useResource(() => unwrap(api.GET("/v1/cases/{case_id}/expert-meetings/{meeting_id}", { params: { path } })), [meetingId]);
@@ -130,7 +150,7 @@ function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }
   const locked = LOCKED.has(meeting.status);
   const names = (people.data?.participants ?? []).map((p) => p.name).join(", ");
   const pages = prepared ?? meeting.prepared_pages;
-  const fail = (error: unknown) => setMessage({ tone: "error", text: errorMessage(error, ERRORS) });
+  const fail = (error: unknown) => setMessage({ tone: "error", text: errorMessage(error, served ? ERRORS : ERRORS_NOT_SERVED) });
 
   const addAgenda = async (file: File) => {
     setMessage(null);
@@ -183,6 +203,7 @@ function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }
   const replace = (next: Item) => setMeeting((m) => (m ? { ...m, items: m.items.map((i) => (i.id === next.id ? next : i)) } : m));
   const agenda = meeting.agenda_versions.at(-1);
   const canEdit = !locked && frame.can("opinion.write");
+  const canAddAgenda = !locked && frame.can("case.upload");
 
   return (
     <TrialPage width="s22">
@@ -190,7 +211,7 @@ function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }
         <div className="av-trial-head__text">
           <BackLink to={screenPath("after_serving", { caseId: frame.caseId }) ?? `/cases/${frame.caseId}`}>{w("meeting.back")}</BackLink>
           <TrialTitle title={w("meeting.heading", { label: meeting.label, names })}>
-            <p className="av-trial-lead">{w("meeting.lead", { date: longDate(meeting.discussion_on, locale) })}</p>
+            <p className="av-trial-lead">{w(leadKey(meeting, served, canEdit), { date: longDate(meeting.discussion_on, locale) })}</p>
             <p className="av-trial-muted av-trial-line" data-testid="meeting-line">
               {[
                 names && w("meeting.with", { names }),
@@ -204,7 +225,7 @@ function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }
                   </button>
                 </>
               )}
-              {!locked && meeting.items.length > 0 && frame.can("case.upload") && (
+              {canAddAgenda && meeting.items.length > 0 && (
                 <>
                   {" · "}
                   <PdfPicker link label={w("meeting.agenda.new")} onFile={addAgenda} />
@@ -231,11 +252,11 @@ function MeetingScreen({ frame, meetingId }: { frame: Frame; meetingId: string }
 
       {meeting.items.length === 0 ? (
         <div className="av-stack">
-          <p>{reading ? w("meeting.agenda.reading") : w("meeting.agenda.none")}</p>
-          {!locked && frame.can("case.upload") && <PdfPicker label={w("meeting.agenda.add")} onFile={addAgenda} disabled={reading} />}
+          <p>{reading ? w("meeting.agenda.reading") : w(noAgendaKey(served, canAddAgenda))}</p>
+          {canAddAgenda && <PdfPicker label={w("meeting.agenda.add")} onFile={addAgenda} disabled={reading} />}
         </div>
       ) : (
-        <Questions caseId={frame.caseId} items={meeting.items} names={names} canEdit={canEdit} onSaved={replace} />
+        <Questions caseId={frame.caseId} items={meeting.items} names={names} served={served} canEdit={canEdit} onSaved={replace} />
       )}
 
       <Declarations
@@ -309,7 +330,7 @@ function Declarations({ lines, footer }: { lines: string[]; footer: ReactNode })
 }
 
 /** The agenda as the board draws it: one row per question, your position beside the other expert's. */
-function Questions({ caseId, items, names, canEdit, onSaved }: { caseId: string; items: Item[]; names: string; canEdit: boolean; onSaved: (item: Item) => void }) {
+function Questions({ caseId, items, names, served, canEdit, onSaved }: { caseId: string; items: Item[]; names: string; served: boolean; canEdit: boolean; onSaved: (item: Item) => void }) {
   const [open, setOpen] = useState<{ id: string; focus: "note" | null } | null>(null);
   return (
     <section className="av-card av-trial-grid-card">
@@ -326,7 +347,7 @@ function Questions({ caseId, items, names, canEdit, onSaved }: { caseId: string;
         <tbody>
           {items.flatMap((item) => {
             const editing = open?.id === item.id;
-            const rows = [<Row key={item.id} item={item} canEdit={canEdit} onChange={(focus) => setOpen({ id: item.id, focus })} />];
+            const rows = [<Row key={item.id} item={item} served={served} canEdit={canEdit} onChange={(focus) => setOpen({ id: item.id, focus })} />];
             if (editing && canEdit) {
               rows.push(
                 <tr key={`${item.id}-edit`} className="av-trial-editrow">
@@ -344,7 +365,7 @@ function Questions({ caseId, items, names, canEdit, onSaved }: { caseId: string;
   );
 }
 
-function Row({ item, canEdit, onChange }: { item: Item; canEdit: boolean; onChange: (focus: "note" | null) => void }) {
+function Row({ item, served, canEdit, onChange }: { item: Item; served: boolean; canEdit: boolean; onChange: (focus: "note" | null) => void }) {
   const paras = item.served_paragraphs.join(", ");
   const changed = item.deviation === "changed";
   const rowId = useId();
@@ -359,7 +380,7 @@ function Row({ item, canEdit, onChange }: { item: Item; canEdit: boolean; onChan
           </p>
           {changed && (
             <p className="av-trial-differs">
-              <strong>{w("meeting.item.changed_lead")}</strong>{" "}
+              <strong>{w(served ? "meeting.item.changed_lead" : "meeting.item.changed_lead_not_served")}</strong>{" "}
               {item.served_text && <>{w("meeting.item.changed_was", { text: item.served_text, paras })} </>}
               {w("meeting.item.changed_rest")}
             </p>

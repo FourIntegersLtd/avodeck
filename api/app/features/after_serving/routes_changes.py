@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from app.core import audit
 from app.core.contracts.citations import Citation
 from app.core.contracts.profile import named_expert
+from app.core.contracts.served import require_served
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.features.after_serving import docs, signing, supplementary
@@ -183,9 +184,7 @@ async def change_out(conn: Any, crypto: Any, case_id: uuid.UUID, row: dict[str, 
 
 
 async def _served_or_conflict(conn: Any, case_id: uuid.UUID) -> uuid.UUID:
-    served = await served_version(conn, case_id)
-    if served is None:
-        raise conflict("not_served", "The report has not been served yet.")
+    served = await require_served(conn, case_id)
     return served
 
 
@@ -198,7 +197,7 @@ async def add_change(
     changed = found.get(body.paragraph_id)
     if changed is None:
         raise invalid("paragraph_id")
-    await check_citations(conn, case_id, reads, body.citation_refs)
+    await check_citations(conn, case_id, reads, body.citation_refs, crypto)
     shared = set(changed.fact_ids)
     dependents = [p.id for p in found.values() if p.id != changed.id and shared & set(p.fact_ids)]
     row = await fetch_one(
@@ -278,7 +277,7 @@ async def edit_change(
         sets.append("reason = %s")
         params.append(await seal(conn, crypto, case_id, body.reason, CHANGE_REASON))
     if body.citation_refs is not None:
-        await check_citations(conn, case_id, reads, body.citation_refs)
+        await check_citations(conn, case_id, reads, body.citation_refs, crypto)
         sets.append("citation_refs = %s::jsonb")
         params.append(json.dumps(citations_json(body.citation_refs)))
     if sets:
@@ -382,7 +381,7 @@ async def sign_supplementary(
     blocks = await supplementary.blocks(conn, crypto, case_id, pack, version_id)
     if not await signing.draft_matches(conn, storage, crypto, case_id, row["docx_path"], blocks):
         raise conflict("draft_changed", "Build the supplementary report again and read it before you sign.")
-    if not await signing.citations_stand(conn, case_id, reads, [c["citation_refs"] for c in changes]):
+    if not await signing.citations_stand(conn, case_id, reads, [c["citation_refs"] for c in changes], crypto):
         raise conflict("citation_problems", "A cited fact has changed since you wrote the change.")
     blocks.append(("body", word(lang, "dated", date=long_date(lang, pack.date_order, court_today(pack.timezone)))))
     path = report_file(case_id, version_id, "supplementary-signed.docx")

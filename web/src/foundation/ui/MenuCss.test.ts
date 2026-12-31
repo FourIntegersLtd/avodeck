@@ -17,8 +17,17 @@ test("every menu row is at least 52px tall on a desktop too", () => {
   expect(Number(/min-height:\s*(\d+)px/.exec(rule(".av-menu__item"))?.[1])).toBeGreaterThanOrEqual(52);
 });
 
+// The one media block after the menu's own rules: where the menu turns into a bottom sheet (N-006, N-027).
+const sheet = () => /@media \(max-width: (\d+)px\) \{([\s\S]*?)\n\}/.exec(css.slice(css.indexOf(".av-menu__shortcut")));
+
+test("only a phone gets the bottom sheet: at 890px wide the menu opens below its button", () => {
+  const width = Number(sheet()?.[1]);
+  expect(width).toBeLessThanOrEqual(600);
+  expect(width).toBeGreaterThanOrEqual(480);
+});
+
 test("on a phone the popper wrapper becomes a full-width bottom sheet", () => {
-  const phone = /@media \(max-width: 900px\) \{([\s\S]*?)\n\}/.exec(css.slice(css.indexOf(".av-menu__shortcut")))?.[1] ?? "";
+  const phone = sheet()?.[2] ?? "";
   const wrapper = /\[data-radix-popper-content-wrapper\]:has\(> \.av-menu\) \{([^}]*)\}/.exec(phone)?.[1] ?? "";
   expect(wrapper).toMatch(/inset:\s*auto 0 0 0\s*!important/);
   expect(wrapper).toMatch(/transform:\s*none\s*!important/);

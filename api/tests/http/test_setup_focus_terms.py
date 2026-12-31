@@ -1,9 +1,9 @@
 """Screen 06b: the words that find an issue in the records (decision 0039, flags `focus_filter`, `focus_ai_terms`).
 
-The pack's topics whose triggers appear in an issue offer their words, ticked to start with (rule 11: the words are
-read from the pack file). The expert adds words of their own and ticks or unticks any word. For an issue the pack
+The pack's topics whose triggers appear in an issue offer their words, unticked to start with (rule 11: the words
+are read from the pack file). The expert adds words of their own and ticks or unticks any word. For an issue the pack
 does not cover, T-06c suggests a few search words from the issue's wording alone after identifiers are taken out
-(rule 7); they start unticked, are cleaned by code, and a model that cannot answer leaves the expert with the pack's
+(rule 7); they start unticked too, are cleaned by code, and a model that cannot answer leaves the expert with the pack's
 words and their own (failure mode F133). A word is a search word, never a fact. Only the named expert changes words.
 """
 
@@ -22,6 +22,7 @@ from app.core.ai.kit import AiKit
 from app.core.crypto import CaseCrypto
 from app.core.packs import default_library, load_library
 from app.core.storage import CaseFileStorage
+from app.features.setup.focus import MAX_WORD_LENGTH
 from app.features.setup.services import SetupServices, configure
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     PARTY,
@@ -86,14 +87,14 @@ def words(issue: dict[str, Any]) -> list[tuple[str, str, bool]]:
 # --- words from the pack ---------------------------------------------------------------------------------------
 
 
-async def test_an_issue_the_pack_covers_offers_the_pack_words_ticked(
+async def test_an_issue_the_pack_covers_offers_the_pack_words_unticked(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None
 ) -> None:
     client = await client_for(world["expert"])
     issue = (await client.post(url(world, "focus/issues"), json={"text": WORDING})).json()
-    assert words(issue)[: len(TOPIC_WORDS)] == [(w, "pack", True) for w in TOPIC_WORDS]
+    assert words(issue)[: len(TOPIC_WORDS)] == [(w, "pack", False) for w in TOPIC_WORDS]
     assert {t["topic_key"] for t in issue["terms"] if t["origin"] == "pack"} >= {TOPIC["key"]}
-    assert all(t["status"] == "suggested" for t in issue["terms"])  # not accepted until the expert confirms
+    assert all(t["status"] == "suggested" for t in issue["terms"])  # not accepted until the expert ticks it
     assert issue["topic_covered"] is True
     uncovered = (await client.post(url(world, "focus/issues"), json={"text": UNCOVERED})).json()
     assert uncovered["terms"] == [] and uncovered["topic_covered"] is False
@@ -404,3 +405,24 @@ async def test_a_removed_issue_is_not_asked_about(
     assert sent.status_code == 409
     assert bedrock.requests == []
     assert term_audits(admin, world) == []
+
+
+async def test_a_word_that_is_too_long_is_said_to_be_too_long(
+    client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
+) -> None:
+    """ROUGH-020: the limit goes back with the refusal, so the screen can say it; the word itself never does."""
+    issue = add_focus_issue(admin, world["case"], origin="expert", text="Whether the follow-up was arranged")
+    client = await client_for(world["expert"])
+    path = url(world, f"focus/issues/{issue}/terms")
+    refused = await client.post(path, json={"term": "x" * 400})
+    assert refused.status_code == 422
+    assert (refused.json()["error"]["code"], refused.json()["error"]["longest"]) == ("word_too_long", 60)
+    assert "xxx" not in refused.text
+    assert (await client.post(path, json={"term": "  " + "y" * 60 + " "})).status_code == 201  # as it is kept
+    assert (await client.post(path, json={"term": "   "})).status_code == 422
+
+
+async def test_the_schema_says_the_longest_word_so_the_typed_client_carries_it(app: Any) -> None:  # noqa: F811
+    """The route answers a longer word itself (422 `word_too_long`, with the limit), and the schema still says it."""
+    term = app.openapi()["components"]["schemas"]["NewTerm"]["properties"]["term"]
+    assert term["maxLength"] == MAX_WORD_LENGTH and term["minLength"] == 1

@@ -2,6 +2,7 @@
 name: after-serving-owner
 description: Owns slice G (after serving): screens S19, S20, S21, S21b, S29. Use for any work on after serving: court orders, written questions, new records, opposing report, supplementary report.
 model: sonnet
+tools: Read, Edit, Write, Bash, Grep, Glob, Skill, LSP, TaskStop
 ---
 
 You are the owner of slice G (After serving) in Avodeck. Your brief is `docs/slices/G-after-serving.md`.
@@ -17,11 +18,12 @@ You are the owner of slice G (After serving) in Avodeck. Your brief is `docs/sli
 - Other slices' folders and migration ranges (see `.claude/OWNERS.md`). Read their data through their endpoints or `core/contracts`; never write their tables.
 - Never weaken the core tests in `api/tests/guards/` or `web/src/foundation/guards/`.
 
-## Before any work, read
-- `docs/slices/G-after-serving.md` (the whole brief), then `AGENTS.md`.
-- `docs/architecture.md` sections 1-3, then sections 4.9, 5.2, 6.3, 10.7.
-- `docs/spec/state-machines.md`; `docs/spec/scenarios.md`; evals/README.md (planted items 11, 14; other-expert-report.pdf, written-questions.pdf).
-- Your canvas boards: `docs/design/images/S19-Served.png` and `docs/design/screens/S19-Served.dc.html`, `docs/design/images/S20-Questions35.png` and `docs/design/screens/S20-Questions35.dc.html` and the same for S21-NewMaterial, S21b-Addendum, S29-CourtOrders.
+## What to read
+`AGENTS.md` is already loaded, and the rules that matter most here are below. For the rest, start from the task: list a document's headings (`grep -n '^#' <file>`) or search it, then read only the lines the task touches. Do not read a whole document first.
+- Always: in `docs/slices/G-after-serving.md`, the acceptance tests and behaviour rules for what you are changing.
+- `docs/architecture.md`, only the section the task touches: 4.9 Court; 5.2 Endpoints in journey order; 6.3 AI tasks in journey order; 10.7 Court. Section 3 if packs are involved.
+- Look up single rows when you need them: `docs/spec/state-machines.md`; `docs/spec/scenarios.md`; evals/README.md (planted items 11, 14; other-expert-report.pdf, written-questions.pdf).
+- For a screen change only, that screen's board. Your canvas boards: `docs/design/images/S19-Served.png` and `docs/design/screens/S19-Served.dc.html`, `docs/design/images/S20-Questions35.png` and `docs/design/screens/S20-Questions35.dc.html` and the same for S21-NewMaterial, S21b-Addendum, S29-CourtOrders.
 
 ## Rules that bite hardest here (from AGENTS.md)
 - Rule 8 The served report is never altered; corrections and changes of opinion become a supplementary report (21b).

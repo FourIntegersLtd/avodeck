@@ -19,11 +19,13 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
+from psycopg import AsyncConnection
 
 from app.core.db import Database
 from app.core.http import etag
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
+from app.features.pipeline import repo, router
 from tests.repository.test_pipeline_support import Harness, empty_answer, harness, text_pdf
 from tests.support.ai import ScriptedBedrock
 from tests.support.auth import CSRF_HEADER, cookie_header
@@ -240,3 +242,51 @@ async def test_setting_aside_needs_pages_in_the_case_and_the_right_role(bundle: 
     assert (await put_aside(bundle, pages[3]["id"], 99)).status_code == 404
     assert (await put_aside(bundle, pages[3]["id"], 1, headers=stranger(bundle))).status_code == 404
     assert (await put_aside(bundle, pages[3]["id"], 1, headers=member(bundle, "viewer"))).status_code == 403
+
+
+async def test_an_assistant_cannot_confirm_a_copy_but_the_named_expert_can(bundle: Harness) -> None:
+    """Confirming takes the page out of what is read and cited, so it is the named expert's (permissions.md). An
+    assistant still suggests a copy, or brings one back."""
+    assistant = member(bundle, "assistant")
+    copy = pages_of(bundle)[2]
+    refused = await review(bundle, copy["id"], "confirm", 0, headers=assistant)
+    assert refused.status_code == 403, refused.status_code
+    assert (await listed(bundle)).json()["duplicates"][0]["status"] == "suggested"
+    assert "page.duplicate_confirmed" not in audited(bundle)
+    done = await review(bundle, copy["id"], "confirm", 0)
+    assert done.status_code == 200, done.status_code
+    assert done.json()["status"] == "confirmed"
+
+
+async def test_an_assistant_may_still_bring_a_copy_back(bundle: Harness) -> None:
+    got = await review(bundle, pages_of(bundle)[2]["id"], "undo", 0, headers=member(bundle, "assistant"))
+    assert got.status_code == 200, got.status_code
+    assert got.json()["status"] == "kept"
+
+
+async def test_a_refusal_by_the_database_is_the_answer_the_route_gives(
+    bundle: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Should the database refuse what the route let through, it is still "you cannot do that", not a fault."""
+    monkeypatch.setattr(router, "_confirms_copies", lambda access: True)
+    got = await review(bundle, pages_of(bundle)[2]["id"], "confirm", 0, headers=member(bundle, "assistant"))
+    assert got.status_code == 403, got.status_code
+    assert got.json()["error"]["code"] == "forbidden"
+
+
+async def test_any_other_refusal_by_the_database_stays_an_error_and_says_its_code(
+    bundle: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A missing grant or a broken policy is our fault, not "you cannot do that"."""
+
+    async def refused(conn: AsyncConnection, *args: object) -> None:
+        await conn.execute("do $$ begin raise exception using errcode = '42501', message = 'no grant'; end $$")
+
+    monkeypatch.setattr(repo, "review_copy", refused)
+    try:
+        got = await review(bundle, pages_of(bundle)[2]["id"], "undo", 0)
+    except psycopg.errors.InsufficientPrivilege:
+        pass
+    else:
+        assert got.status_code == 500, got.status_code
+    assert any("42501" in r.getMessage() for r in caplog.records if r.name == router.log.name)

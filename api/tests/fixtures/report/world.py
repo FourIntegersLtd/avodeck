@@ -50,6 +50,11 @@ class Reads:
     async def read_page_ids(self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
         return {r[1] for r in self.rows if r[0] == case_id and r[3] == person_id}
 
+    async def own_read_page_ids(
+        self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
+    ) -> set[uuid.UUID]:
+        return await self.read_page_ids(conn, case_id, person_id)
+
 
 @dataclass
 class World:
@@ -271,6 +276,11 @@ async def make_ready(
         "insert into app.experts (person_id, registration_body, registration_number) values (%s, 'zz_body', 'ZZ123')"
         " on conflict (person_id) do update set registration_body = 'zz_body', registration_number = 'ZZ123'",
         (w.expert,),
+    )
+    admin.execute(
+        "insert into app.case_instructing_parties (case_id, type_key, name, firm, email)"
+        " values (%s, 'zz_type', 'A. Brook', 'abc', 'a.brook@abc.example')",
+        (w.case,),
     )
     admin.execute(
         "insert into app.conflict_declarations (case_id, outcome, declared_by) values (%s, 'none', %s)",

@@ -1,16 +1,16 @@
 """Per-person limits on the API (scalability PR 12): requests per endpoint per minute, and open event streams.
 
 Requests. Every signed-in request is counted once against its person and endpoint (the method and the route's
-path template, never an id) with one upsert, `app.rate_limit_hit()` (migration 0065), and the count is the
-same whatever the answer was: probing ids that are not yours is limited like anything else. At the start of
-a request `check()` reads the count (`app.rate_limit_peek()`, no lock) and, once it has reached
+path template, never an id) with one upsert, `app.rate_limit_hit()` (migration 0065), and the count is the same
+whatever the answer was: probing ids that are not yours is limited like anything else. The count so far
+(`peek()`, `app.rate_limit_peek()`, no lock) is read in the same trip as the session and, once it has reached
 `API_RATE_PER_MINUTE`, answers 429 `slow_down` with `Retry-After` (the seconds left in the minute); a refused
 request is not counted again. The request is counted when it has ended, in a short transaction of its own
-(`count()`, via `Database.session_request`'s `after`), never inside its own transaction: the row lock would
-make two requests of one person to one endpoint wait for each other, as the parts of an upload do, and a
-rollback would take the count with it. Postgres holds the count, so it is shared by every process and
-replica. Several requests in flight at once may each pass the check, so the limit is soft by the number
-in flight.
+(`counting()`, `Database.session_request`'s `closing`, sent with the request's COMMIT), never inside its own
+transaction: the row lock would make two requests of one person to one endpoint wait for each other, as the
+parts of an upload do, and a rollback would take the count with it. Postgres holds the count, so it is shared by
+every process and replica. Several requests in flight at once may each pass the check, so the limit is soft by
+the number in flight.
 
 Streams. A person may hold `API_MAX_STREAMS_PER_PERSON` live event streams open at once, counted in this
 process (with two processes that is up to twice the number, which is acceptable). A lease is taken when a
@@ -26,10 +26,11 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import suppress
+from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.core.db import OpeningRead, Statement
 from app.core.errors import ApiError
 
 _SWEEP_ABOVE = 1000
@@ -48,29 +49,36 @@ def too_many_streams() -> ApiError:
     return error
 
 
-async def check(conn: AsyncConnection, endpoint: str, limit: int) -> None:
-    """Turn the request away (429 `slow_down`) when this person has already made `limit` requests to this
-    endpoint in this minute (0 = no limit). A plain read: it takes no lock."""
-    cur = await conn.execute("select hits, retry_after from app.rate_limit_peek(%s)", (endpoint,))
-    row = await cur.fetchone()
+_PEEK = "select hits, retry_after from app.rate_limit_peek(%s)"
+
+
+def peek(endpoint: str) -> OpeningRead:
+    """The count so far, read together with the request's setup; `refuse_over` then decides."""
+    return OpeningRead(_PEEK, (endpoint,))
+
+
+def refuse_over(row: tuple[Any, ...] | None, limit: int) -> None:
+    """429 `slow_down` when the count that was read has reached `limit`."""
     if row is not None and row[0] >= limit:
         raise slow_down(row[1])
 
 
-async def count(conn: AsyncConnection, person_id: uuid.UUID, endpoint: str) -> None:
-    """Count one request, in a short transaction of its own on a connection nobody is using: the request's
-    own transaction has ended (or its connection was given back), so the count's row lock is held for this
-    statement only. Best effort: it never raises, and the answer the person was about to get does not change."""
-    try:
-        async with conn.pipeline():
-            await conn.execute("BEGIN")
-            await conn.execute("select set_config('app.person_id', %s, true)", (str(person_id),))
-            await conn.execute("select hits from app.rate_limit_hit(%s)", (endpoint,))
-            await conn.execute("COMMIT")
-    except Exception:  # noqa: BLE001
-        with suppress(Exception):
-            if not conn.closed:
-                await conn.execute("ROLLBACK")
+async def check(conn: AsyncConnection, endpoint: str, limit: int) -> None:
+    """Turn the request away (429 `slow_down`) when this person has already made `limit` requests to this
+    endpoint in this minute (0 = no limit). A plain read: it takes no lock."""
+    cur = await conn.execute(_PEEK, (endpoint,))
+    refuse_over(await cur.fetchone(), limit)
+
+
+def counting(person_id: uuid.UUID, endpoint: str) -> list[Statement]:
+    """What counts one request: a short transaction of its own, so the count's row lock is held for this
+    statement only and never by the request (`Database.session_request` sends it with the request's COMMIT)."""
+    return [
+        ("BEGIN", ()),
+        ("select set_config('app.person_id', %s, true)", (str(person_id),)),
+        ("select hits from app.rate_limit_hit(%s)", (endpoint,)),
+        ("COMMIT", ()),
+    ]
 
 
 class StreamLease:

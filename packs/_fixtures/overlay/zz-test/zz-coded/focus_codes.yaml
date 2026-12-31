@@ -1,0 +1,20 @@
+# Made-up codes and guidance only. No real code system or guideline is copied here.
+systems:
+  - key: zz_codes
+    name: Test codes
+    source: Invented for tests
+    licence: {confirmed: true, note: "Invented for tests; nothing to license"}
+    patterns: ['(?<![\w-])ZQ-\d{4}(?![\w-])']
+  - key: zz_short_codes  # the shape of the codes in the fixture twin bundle (api/tests/fixtures/focus/)
+    name: Short test codes
+    source: Invented for tests
+    licence: {confirmed: true, note: "Invented for tests; nothing to license"}
+    patterns: ['(?<![\w-])ZZ[A-Z]\d{3}(?![\w-])']
+codes:
+  - {system: zz_codes, code: "ZQ-1001", topic: zz_alpha_topic, valid_from: "2010-01-01", valid_to: "2015-06-30", source: Invented for tests}
+  - {system: zz_codes, code: "ZQ-1002", topic: zz_alpha_topic, valid_from: "2015-07-01", valid_to: null, source: Invented for tests}
+  - {system: zz_codes, code: "ZQ-2001", topic: zz_beta_topic, valid_from: "2012-03-01", valid_to: null, source: Invented for tests}
+  - {system: zz_short_codes, code: ZZZ101, topic: zz_alpha_topic, valid_from: "2010-01-01", valid_to: null, source: Invented for tests}
+guidance:
+  - {key: zz_first_rule, topic: zz_alpha_topic, title: "First zz rule", terms: ["zz old wording"], valid_from: "2010-01-01", valid_to: "2015-06-30", source: Invented for tests}
+  - {key: zz_second_rule, topic: zz_alpha_topic, title: "Second zz rule", terms: ["zz new wording"], valid_from: "2015-07-01", valid_to: null, source: Invented for tests}

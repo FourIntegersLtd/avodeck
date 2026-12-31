@@ -1,25 +1,30 @@
 """The expert's own choice of focused review (decision 0039, amended): beneath the staff flag `focus_filter`.
 
 Focused review is on for a case only when the flag is on for the case's named expert AND the choice resolves to on:
-the case's own choice if one was made, else the named expert's account default, else off. One read contract
+the case's own row, which is written when the case is created from the named expert's account default (migration 0092,
+finding BLOCKS-002 of 25 December 2026) and changed only by the case's own switch. One read contract
 (`app.core.contracts.focus`) answers it for routes and jobs alike. The named expert records the case's choice (the
 action `question.confirm`) and anyone who can see the case's content reads it; the account default is the person's
-own. Switching off keeps everything: nothing here deletes a row.
+own and changes no case already made. Switching off keeps everything: nothing here deletes a row.
 """
 
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
 
 from app.core.contracts import focus
+from app.core.contracts.replacement import create_replacement_case
 from app.core.db import Database
 from tests.support.db import scope_for
 from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
+
+MIGRATIONS = Path(__file__).resolve().parents[3] / "supabase" / "migrations"
 
 
 @pytest.fixture
@@ -68,31 +73,96 @@ async def test_it_is_off_when_the_staff_flag_is_off_whatever_the_choices_say(
         assert await focus.on_for_case(conn, world["case"]) is False
 
 
-async def test_it_resolves_the_case_choice_then_the_account_default_then_off(
+def row(admin: psycopg.Connection, case: uuid.UUID) -> tuple[bool, uuid.UUID] | None:
+    return admin.execute("select enabled, set_by from app.focus_case_choices where case_id = %s", (case,)).fetchone()
+
+
+@pytest.mark.parametrize("default", [True, False])
+async def test_a_new_case_keeps_the_account_default_it_was_created_with(
+    default: bool, api_db: Database, seed: Seed, admin: psycopg.Connection, world: dict[str, uuid.UUID]
+) -> None:
+    """BLOCKS-002: flipping the account switch afterwards changes no case that exists already."""
+    seed.flag("focus_filter", "person", world["expert"])
+    set_default(admin, world["expert"], default)
+    set_default(admin, world["viewer"], not default)  # only the named expert's counts
+    case = seed.case(world["org"], world["expert"], status="active")
+    assert row(admin, case) == (default, world["expert"])
+    set_default(admin, world["expert"], not default)
+    async with api_db.request(scope_for(world["expert"])) as conn:
+        state = await focus.case_focus(conn, case)
+        assert (state.flag_on, state.case_choice, state.account_default, state.on) == (
+            True,
+            default,
+            not default,
+            default,
+        )
+        await focus.set_case_choice(conn, case, not default)  # the case's own switch still changes it
+        assert await focus.on_for_case(conn, case) is not default
+
+
+async def test_a_replacement_case_starts_with_its_own_experts_default(
+    api_db: Database, seed: Seed, admin: psycopg.Connection
+) -> None:
+    owner, leaving, taking_over = (seed.person() for _ in range(3))
+    org = seed.org(kind="team", members={owner: "owner", leaving: "expert", taking_over: "expert"})
+    served = seed.case(org, leaving, status="served")
+    set_default(admin, taking_over, True)
+    async with api_db.request(scope_for(owner)) as conn:
+        made = await create_replacement_case(
+            conn, served, named_expert_id=taking_over, instructing_party_consented=True
+        )
+    assert row(admin, made.case_id) == (True, taking_over)
+    assert row(admin, served) == (False, leaving)
+
+
+async def test_a_case_the_migration_has_not_reached_yet_stays_as_it_was(
     api_db: Database, seed: Seed, admin: psycopg.Connection, world: dict[str, uuid.UUID]
 ) -> None:
+    """The code can go live a moment before migration 0092: a case then with no row must not be switched off."""
     seed.flag("focus_filter", "person", world["expert"])
-    async with api_db.request(scope_for(world["expert"])) as conn:
-        assert await focus.on_for_case(conn, world["case"]) is False  # nothing chosen, default off
+    admin.execute("delete from app.focus_case_choices where case_id = %s", (world["case"],))
     set_default(admin, world["expert"], True)
     async with api_db.request(scope_for(world["expert"])) as conn:
         state = await focus.case_focus(conn, world["case"])
-        assert (state.flag_on, state.case_choice, state.account_default, state.on) == (True, None, True, True)
-        await focus.set_case_choice(conn, world["case"], False)  # the case's own choice beats the default
-        assert await focus.on_for_case(conn, world["case"]) is False
-    set_default(admin, world["expert"], False)
-    async with api_db.request(scope_for(world["expert"])) as conn:
-        assert await focus.on_for_case(conn, world["case"]) is False
-        await focus.set_case_choice(conn, world["case"], True)  # and the other way round
-        assert await focus.on_for_case(conn, world["case"]) is True
+    assert (state.case_choice, state.account_default, state.on) == (None, True, True)
+
+
+def test_the_migration_keeps_every_existing_case_as_it_was(admin: psycopg.Connection, seed: Seed) -> None:
+    """A case with no row of its own takes what it resolved to: its named expert's account default on that day. A case
+    whose own switch was pressed keeps it, and a deleted case gets no row back."""
+    on, off = seed.person(), seed.person()
+    org = seed.org(members={on: "expert", off: "expert"})
+    follows_on, follows_off, pressed_off, gone = (
+        seed.case(org, on),
+        seed.case(org, off, status="served"),
+        seed.case(org, on),
+        seed.case(org, on, status="deleted"),
+    )
+    for case in (follows_on, follows_off, pressed_off, gone):
+        admin.execute("delete from app.focus_case_choices where case_id = %s", (case,))
+    set_default(admin, on, True)
+    admin.execute(
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, false, %s)", (pressed_off, on)
+    )
+    (script,) = MIGRATIONS.glob("0092_foundation_*.sql")
+    for _ in range(2):  # safe to run again
+        admin.execute(script.read_text())
+        set_default(admin, on, False)
+    assert [row(admin, c) for c in (follows_on, follows_off, pressed_off, gone)] == [
+        (True, on),
+        (False, off),
+        (False, on),
+        None,
+    ]
 
 
 async def test_the_flag_counts_for_the_named_expert_whoever_asks(
     api_db: Database, seed: Seed, admin: psycopg.Connection, world: dict[str, uuid.UUID]
 ) -> None:
-    """A case member sees the case as it is for the expert: the organisation's flag and the expert's default."""
+    """A case member sees the case as it is for the expert: the organisation's flag, the case's row, the default."""
     seed.flag("focus_filter", "organisation", world["org"])
     set_default(admin, world["expert"], True)
+    admin.execute("update app.focus_case_choices set enabled = true where case_id = %s", (world["case"],))
     for who in ("expert", "assistant", "viewer"):
         async with api_db.request(scope_for(world[who])) as conn:
             state = await focus.case_focus(conn, world["case"])
@@ -116,9 +186,7 @@ async def test_only_the_named_expert_records_the_case_choice(
     for who in ("assistant", "viewer", "outsider"):
         async with api_db.request(scope_for(world[who])) as conn:
             assert await focus.set_case_choice(conn, world["case"], True) is None, who
-    assert admin.execute(
-        "select count(*) from app.focus_case_choices where case_id = %s", (world["case"],)
-    ).fetchone() == (0,)
+    assert row(admin, world["case"]) == (False, world["expert"])  # as the case was made
     async with api_db.request(scope_for(world["expert"])) as conn:
         done = await focus.set_case_choice(conn, world["case"], True)
     assert done is not None and done.case_choice is True and done.set_by == world["expert"]
@@ -143,6 +211,7 @@ async def test_a_second_choice_changes_the_one_row_and_keeps_who_and_when(
 async def test_a_choice_cannot_be_recorded_in_someone_elses_name_or_deleted(
     api_db: Database, admin: psycopg.Connection, world: dict[str, uuid.UUID]
 ) -> None:
+    admin.execute("delete from app.focus_case_choices where case_id = %s", (world["case"],))
     async with api_db.request(scope_for(world["expert"])) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             async with conn.transaction():
@@ -176,9 +245,10 @@ async def test_a_job_resolves_the_same_answer_for_its_case_and_nothing_for_anoth
     seed.flag("focus_filter", "person", world["expert"])
     set_default(admin, world["expert"], True)
     other_expert = seed.person()
+    set_default(admin, other_expert, True)
     other = seed.case(seed.org(kind="team", members={other_expert: "owner"}), other_expert)
     seed.flag("focus_filter", "person", other_expert)
-    set_default(admin, other_expert, True)
+    admin.execute("update app.focus_case_choices set enabled = true where case_id = %s", (world["case"],))
     worker = Database(worker_dsn, max_size=1)
     await worker.open()
     try:
@@ -186,11 +256,8 @@ async def test_a_job_resolves_the_same_answer_for_its_case_and_nothing_for_anoth
             state = await focus.case_focus(conn, world["case"])
             assert (state.flag_on, state.account_default, state.on) == (True, True, True)
             elsewhere = await focus.case_focus(conn, other)  # not the job's case: nothing is seen
-            assert (elsewhere.flag_on, elsewhere.account_default, elsewhere.on) == (False, False, False)
-        admin.execute(
-            "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, false, %s)",
-            (world["case"], world["expert"]),
-        )
+            assert (elsewhere.flag_on, elsewhere.case_choice, elsewhere.on) == (False, None, False)
+        admin.execute("update app.focus_case_choices set enabled = false where case_id = %s", (world["case"],))
         async with worker.job(world["case"]) as conn:
             assert await focus.on_for_case(conn, world["case"]) is False  # the case's own choice, read by the job
             with pytest.raises(psycopg.errors.InsufficientPrivilege):

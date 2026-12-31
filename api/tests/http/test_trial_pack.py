@@ -36,8 +36,9 @@ from tests.fixtures.trial.fixtures import (  # noqa: F401
     worker_db,
     world,
 )
-from tests.fixtures.trial.world import PLAN, Reads, World, build, trial_bundle
+from tests.fixtures.trial.world import CRYPTO, PLAN, Reads, World, build, trial_bundle
 from tests.support.db import ClientFor
+from tests.support.fact_values import seal_case
 from tests.support.packs import BOTH, Combo
 from tests.support.seed import Seed
 
@@ -248,3 +249,12 @@ async def test_each_readiness_sheet_knows_its_page_in_the_printed_pack_for_the_f
     numbers = [s["pack_page_no"] for s in preview["sheets"]]
     assert numbers[0] == start and numbers == sorted(numbers) and len(set(numbers)) == len(numbers)
     assert all(n <= preview["total_pages"] for n in numbers)
+
+
+async def test_the_pack_prints_a_sealed_value(
+    client_for: ClientFor, world: World, worker_db: Database, worker_dsn: str
+) -> None:
+    await seal_case(worker_dsn, CRYPTO, world.case)
+    assert (await settings(client_for, world, sections=ALL)).status_code == 200
+    await built(client_for, worker_db, world)
+    assert PLAN in pdf_text(await download(client_for, world))

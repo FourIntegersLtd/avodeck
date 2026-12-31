@@ -9,7 +9,7 @@ few in `transcript_words`; labels come from the pack (rule 11). Nothing is logge
 from __future__ import annotations
 
 import io
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -48,6 +48,7 @@ from app.features.reader.transcript_document import (
     ensure_complete,
     numbered,
     summary,
+    year_heading,
 )
 from app.features.reader.transcript_docx import entry_heading
 from app.features.reader.transcript_layout import Layout
@@ -196,11 +197,18 @@ def prepare_picture(data: bytes | None) -> bytes | None:
         return None
 
 
+class BuildStopped(Exception):
+    """The build's job was cancelled: the file is nobody's any more."""
+
+
 class _Doc(BaseDocTemplate):  # type: ignore[misc]
     section_text = ""  # what the running header shows; set as each heading is placed
     total_pages = 0  # the page count of the pass before; the footer prints it
+    stopped: Callable[[], bool] = staticmethod(lambda: False)
 
     def afterFlowable(self, flowable: Any) -> None:  # noqa: N802
+        if self.stopped():
+            raise BuildStopped
         if not isinstance(flowable, _Heading):
             return
         if flowable.running is not None:
@@ -445,8 +453,10 @@ def build_pdf(
     received: dict[int, date],
     prepared_on: date | None = None,
     case_label: str | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> bytes:
-    """`pictures` are (page number, image bytes) in page order; a page with no picture shows a "not available" line.
+    """`stopped` is asked as each part is laid out and ends the build with `BuildStopped`.
+    `pictures` are (page number, image bytes) in page order; a page with no picture shows a "not available" line.
     `case_label` is the name the case already shows to its members; the cover prints it when there is one."""
     ensure_complete(layout)
     width = A4[0] - 2 * _MARGIN_X
@@ -492,7 +502,7 @@ def build_pdf(
             Paragraph(escape(stats), _META),
         ]
         for y, year in enumerate(by_year(section.entries)):
-            year_text = str(year.year) if year.year is not None else word(language, "undated")
+            year_text = year_heading(year, language)
             story += [
                 CondPageBreak(45 * mm),
                 _Heading(escape(year_text), _H2, key=f"sec-{number}-y{y}", title=year_text, level=1, rule=True),
@@ -545,6 +555,9 @@ def build_pdf(
         bottomMargin=_MARGIN_Y,
         title=title,
     )
+
+    if stopped is not None:
+        doc.stopped = stopped
 
     def band(canvas: Canvas, _doc: Any) -> None:
         canvas.saveState()

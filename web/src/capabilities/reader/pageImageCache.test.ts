@@ -2,7 +2,8 @@
 // flipping back does not fetch and decrypt the page again, and a URL is released as soon as it leaves the cache.
 // Nothing is written to disk: the server's no-store stays honoured.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { http, HttpResponse, server } from "../../test/api";
+import { api, unwrap } from "../../foundation/platform-client";
+import { apiError, http, HttpResponse, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { KEEP_PAGES, forgetPage, forgetPages, pageImage } from "../../foundation/lib/pageImageCache";
 
@@ -75,6 +76,31 @@ test("forgetting the pages releases every URL", async () => {
   expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
   await pageImage(CASE_A, 1);
   expect(fetched).toEqual([1, 2, 1]);
+});
+
+// The next person to sign in on this tab must not be shown a picture the server never sent them (nothing would say they
+// opened the page), and no patient's picture stays in memory.
+test.each([
+  { how: "signing out", end: () => unwrap(api.POST("/v1/auth/sign-out")) },
+  { how: "a session that has ended", end: () => unwrap(api.GET("/v1/today")).catch(() => undefined) },
+])("$how lets every kept page go, so the next look asks the server", async ({ end }) => {
+  server.use(
+    http.post("/v1/auth/sign-out", () => new HttpResponse(null, { status: 204 })),
+    http.get("/v1/today", () => apiError(401, "session_expired")),
+  );
+  await pageImage(CASE_A, 7);
+  await end();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:page-1");
+  await pageImage(CASE_A, 7);
+  expect(fetched).toEqual([7, 7]);
+});
+
+test("another change does not let the kept pages go", async () => {
+  server.use(http.post("/v1/cases/:caseId/pages/:pageNo/read", () => HttpResponse.json({})));
+  await pageImage(CASE_A, 7);
+  await unwrap(api.POST("/v1/cases/{case_id}/pages/{page_no}/read", { params: { path: { case_id: CASE_A, page_no: 7 } }, body: { dwell_seconds: 1 } }));
+  await pageImage(CASE_A, 7);
+  expect(fetched).toEqual([7]);
 });
 
 test("forgetting one page releases its URL and the next look fetches it again", async () => {

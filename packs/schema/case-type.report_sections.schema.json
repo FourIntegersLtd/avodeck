@@ -26,6 +26,12 @@
                 "minLength": 1,
                 "maxLength": 120,
                 "description": "The heading the expert sees for this entry, in the pack's language."
+              },
+              "hint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240,
+                "description": "One line telling the expert what belongs here, in the pack's language."
               }
             },
             "additionalProperties": false,
@@ -59,6 +65,12 @@
                 "minLength": 1,
                 "maxLength": 120,
                 "description": "The heading the expert sees for this entry, in the pack's language."
+              },
+              "hint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240,
+                "description": "One line telling the expert what belongs here, in the pack's language."
               }
             },
             "additionalProperties": false,

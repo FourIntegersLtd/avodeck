@@ -1,6 +1,6 @@
 // Slice O's words (docs/spec/glossary.md; boards S27-OrgMembers and S28-Account). Registered under
 // "organisations."; `w()` only accepts keys defined here, so a missing key fails the type check.
-// No pack word appears here: party and instructing-party words never reach these screens.
+// No pack word is written here: an instructing-party word only fills a {{party}} slot, from the case's pack.
 import { registerMessages, t } from "../../foundation/i18n";
 
 const WORDS = {
@@ -197,6 +197,10 @@ const WORDS = {
   "case_team.served": "A report has been served on this case, so its expert can't change.",
   "case_team.replacement": "Create a replacement case",
   "case_team.replacement_hint": "A new case linked to this one, with a new named expert, starts from the same records.",
+  "case_team.replacement_choose": "Choose the new named expert first.",
+  "case_team.replacement_tick": "Tick the box to say they have agreed.",
+  "case_team.consent": "The {{party}} has agreed to this change.",
+  "case_team.consent_general": "The people who gave the instructions have agreed to this change.",
   "case_team.people_error": "We couldn't load the people in this team.",
   "support.card.title": "Avodeck support",
   "support.card.intro": "If something isn't working and you've asked us for help, you can let one Avodeck support person look at this case. They can see its pages and your work, but can't change anything. It ends by itself after 24 hours, or when you stop it. Every time they look is written in the case's record.",
@@ -373,7 +377,7 @@ const WORDS = {
   "console.case.facts.title": "Suggestions",
   "console.case.facts.suggested": "Suggestions still to check: {{count}}",
   "console.case.facts.verified": "Facts the expert has checked: {{count}}",
-  "console.case.facts.recheck": "Facts to check again after a change: {{count}}.",
+  "console.case.facts.recheck": "Facts marked to check: {{count}}.",
   "console.case.questions.title": "Questions asked",
   "console.case.questions.state.none": "No questions yet.",
   "console.case.questions.state.to_check": "Some questions are still to check.",

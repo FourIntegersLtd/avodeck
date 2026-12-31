@@ -34,6 +34,7 @@ from app.core.auth.access import CaseAccess, require_case_access
 from app.core.auth.session import current_session
 from app.core.auth.step_up import check_step_up
 from app.core.contracts import profile
+from app.core.contracts.email_address import EMAIL_MAX, EMAIL_PATTERN
 from app.core.contracts.instructing_parties import instructing_party_contacts
 from app.core.email import invoice_sent_mail
 from app.core.errors import ApiError
@@ -53,7 +54,6 @@ RecordPayment = Annotated[CaseAccess, Depends(require_case_access("invoice.recor
 IssueCredit = Annotated[CaseAccess, Depends(require_case_access("credit_note.issue"))]
 
 CENT = Decimal("0.01")
-EMAIL = r"^[^@\s]+@[^@\s]+$"
 KEY = r"^[a-z][a-z0-9_]{0,39}$"
 Money = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
 
@@ -159,7 +159,7 @@ class InvoiceIn(BaseModel):
 class SendIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    to: str | None = Field(default=None, pattern=EMAIL, max_length=254)
+    to: str | None = Field(default=None, pattern=EMAIL_PATTERN, max_length=EMAIL_MAX)
 
 
 class PaymentIn(BaseModel):

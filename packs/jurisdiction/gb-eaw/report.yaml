@@ -9,23 +9,38 @@ figure_wording:
   figure: "Figure <n>"
   figure_caption: "Figure <n>: <caption>"
   figure_page: "<label> (p.<page>)"
+# The report's own section on conflicts of interest (the expert's declared words follow `declared`).
+conflicts_wording:
+  heading: Conflicts of interest
+  none: I have no conflict of interest to declare in this case.
+  declared: I declare the following.
+# How a record states someone's age in years (regular expressions, any case; the number is the group `age`).
+age_phrases:
+  - '\b(?:aged|age\s*:)\s*(?P<age>\d{1,3})\b(?![\s-]*(?:months?|weeks?|days?|hours?|/))'
+  - '\b(?P<age>\d{1,3})[\s-]*(?:years?|yrs?)[\s-]*(?:old|of\s+age)\b'
+  - '\b(?P<age>\d{1,3})[\s-]*(?:yo|y/o)\b'
 required_contents:
   - key: qualifications
     text: Details of the expert's qualifications
+    section: cv
   - key: literature
     text: Details of any literature or other material relied on
   - key: instructions
     text: A statement of the substance of all material instructions (written or oral)
+    section: instructions
   - key: own_knowledge
     text: Which facts and matters are within the expert's own knowledge
   - key: tests
     text: Who carried out any examination, measurement or test, their qualifications, and whether supervised
   - key: range_of_opinion
     text: Where there is a range of opinion, a summary of the range and reasons for the expert's own opinion
+    section: range_of_opinion
   - key: summary
     text: A summary of the conclusions reached
+    section: summary
   - key: qualified_opinion
     text: If an opinion is qualified, a statement of the qualification
   - key: duty_and_truth
     text: A statement that the expert understands and has complied with their duty to the court, is aware of PD35 and the Guidance, and a statement of truth
+    section: declarations
 # Verify against the current PD35 before launch.

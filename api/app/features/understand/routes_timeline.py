@@ -23,7 +23,7 @@ from app.core.http import DbConn
 from app.core.packs import MergedPack
 from app.features.understand import availability, gaps, guidelines, named, overview, repo, series, services
 from app.features.understand.common import case_pack
-from app.features.understand.lanes import arrange, subtitle
+from app.features.understand.lanes import arrange_for, subtitle
 from app.features.understand.router import router
 from app.features.understand.timeline_models import (
     ChronologyRef,
@@ -75,11 +75,15 @@ async def _gaps(
     shown: list[repo.SeenFact],
     as_seen_on: date | None,
     bounds: tuple[date, date],
+    whole: list[repo.SeenFact] | None,
 ) -> list[Gap]:
-    """Gaps for the open things to look at; the whole dated record is read only when there is one."""
+    """Gaps for the open things to look at; the whole dated record is read only when there is one, and only when the
+    entries already read are not it (`whole`)."""
     found = await gaps.open_findings(conn, case_id)
     if not found:
         return []
+    if whole is not None:
+        return await gaps.assemble(conn, case_id, pack, found, shown, whole)
     within = repo.Filters(as_seen_on=as_seen_on, bounds=bounds)
     arrived = await repo.visible_facts(request, conn, case_id, within, dated_only=True)
     return await gaps.assemble(conn, case_id, pack, found, shown, arrived)
@@ -123,6 +127,7 @@ async def timeline(
     facts = await repo.visible_facts(
         request, conn, case_id, filters, limit=None if limit is None else limit + 1, after=after
     )
+    narrowed = any(x is not None for x in (since, until, status, question_id, only, limit))
     next_cursor = None
     if limit is not None and len(facts) > limit:
         facts = facts[:limit]
@@ -144,6 +149,10 @@ async def timeline(
 
     def event(fact: repo.SeenFact, series_key: str | None = None) -> Event:
         rank = _rank(fact, flagged, links)
+        words = repo.summary_of(fact)
+        # an entry with no date is not named by a date the reader could not make sense of
+        if fact.event_date is None and fact.available_at is None and named.misread_date(words, date_order):
+            words = None
         return Event(
             fact_id=fact.fact_id,
             kind=fact.kind,
@@ -157,7 +166,7 @@ async def timeline(
             named_by_question_ids=[
                 q.id for q in named.naming(fact.event_date, asked if fact.kind in visits else [], date_order)
             ],
-            summary=repo.summary_of(fact),
+            summary=words,
             source=fact.source,
             date_basis=fact.date_basis,
             availability_basis=availability.basis_of(fact.kind, fact.stored_basis, fact.override, arriving),
@@ -168,7 +177,7 @@ async def timeline(
         )
 
     lanes = pack.lanes()
-    placed, unplaced = arrange(facts, lanes, kind=lambda f: f.kind, fields=lambda f: f.fields)
+    placed, unplaced = arrange_for(pack, facts)
     labels = pack.vocabulary.get("lanes", {})
     source_words = pack.vocabulary.get("source_types", {})
     counts = TimelineCounts(
@@ -228,10 +237,11 @@ async def timeline(
                 icon=icon_of.get(key),
                 subtitle=subtitle(pack.vocabulary, key, len(got)),
                 series=lane_series[key].bars,
+                grouped_by_day=series.by_day(pack, key),
             )
             for key, got in placed
         ],
-        gaps=await _gaps(request, conn, case_id, pack, kept, as_seen_on, bounds),
+        gaps=await _gaps(request, conn, case_id, pack, kept, as_seen_on, bounds, None if narrowed else facts),
         unplaced=[event(f) for f in unplaced],
         doubtful=[event(f) for f in doubtful],
         guidance_changed=await guidelines.changed(conn, case_id, pack.guidelines()),

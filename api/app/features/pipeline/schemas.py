@@ -8,6 +8,8 @@ from typing import Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.core.contracts.email_address import EMAIL_MAX, EMAIL_PATTERN
+
 
 class DuplicatePage(BaseModel):
     page_id: uuid.UUID
@@ -69,6 +71,7 @@ class MissingItemChange(BaseModel):
 class SourceCount(BaseModel):
     source_type: str | None
     pages: int
+    first_page_no: int | None = None  # where this source's stack opens the reader
 
 
 class Document(TypedDict):
@@ -166,6 +169,15 @@ class RetryProgress(BaseModel):
     allowance_used_up: bool = False  # paused by the cost guard and the case is still over its allowance: no button
 
 
+class NoFacts(BaseModel):
+    """Pages that were read, or could not be, and gave no facts, for the expert to read themselves."""
+
+    count: int = 0
+    pages: list[int] = []  # all of them: `failed_pages` and `empty_pages` together
+    failed_pages: list[int] = []  # the read failed: it says nothing about what the page holds
+    empty_pages: list[int] = []  # read, and nothing found to list
+
+
 class BundleSummary(BaseModel):
     pages: int
     by_source: list[SourceCount]
@@ -192,7 +204,9 @@ class BundleSummary(BaseModel):
     retrying: bool = False  # a retry of those pages is queued or running
     retry: RetryProgress | None = None  # the latest retry run's progress, while it runs and for a while after
     unread_pages: list[int] = []  # page numbers the processing has not finished; `/process` reads them
+    unread_copies: int = 0  # suggested copies not read yet: offered for reading, never listed as missed (WRONG-008)
     processing: bool = False  # a bundle or scan job is waiting, running or paused to carry on by itself
+    no_facts: NoFacts = NoFacts()
 
 
 class ProvenanceChange(BaseModel):
@@ -224,6 +238,18 @@ class RequestExtension(BaseModel):
     after_date: dt.date
 
 
+class OpenedRequest(BaseModel):
+    """The email the expert opened and has not yet said they sent, as they had it."""
+
+    to: str | None = None
+    subject: str
+    body: str
+    missing_item_ids: list[uuid.UUID] = []
+    clearer_copy_page_ids: list[uuid.UUID] = []
+    quarantined_page_ids: list[uuid.UUID] = []
+    extension: bool = False  # the line asking for more time was ticked
+
+
 class RequestDraft(BaseModel):
     label: str
     subject: str
@@ -236,23 +262,24 @@ class RequestDraft(BaseModel):
     unreadable_document_ids: list[uuid.UUID] = []  # files that could not be opened; a readable copy is asked (F2)
     unreadable_document_names: list[str] = []
     extension: RequestExtension | None = None  # None when the pack sets no day count or the case has no due date
-
-
-_ADDRESS = r"^[^@\s,;?&]+@[^@\s,;?&]+\.[^@\s,;?&]+$"
+    nothing_to_ask: bool = False  # no missing records, unreadable pages or files, or pages to tell them about
+    opened: OpenedRequest | None = None
 
 
 class RequestSent(BaseModel):
-    to: str | None = Field(default=None, max_length=320, pattern=_ADDRESS)
+    to: str | None = Field(default=None, max_length=EMAIL_MAX, pattern=EMAIL_PATTERN)
     subject: str = Field(min_length=1, max_length=500)
     body: str = Field(min_length=1, max_length=20000)
     missing_item_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     clearer_copy_page_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
     quarantined_page_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)  # pages it tells them about
     follow_up_on: dt.date | None = None
+    extension: bool = False  # kept with an opened email, so the box comes back ticked
+    sent: bool = True  # False: the expert's email is being opened and nothing has been sent yet
 
 
 class RequestLogged(BaseModel):
-    id: uuid.UUID
+    id: uuid.UUID | None  # None when nothing was recorded as sent
     mailto: str
 
 
@@ -275,8 +302,16 @@ class ProcessingJob(BaseModel):
     updated_at: dt.datetime | None = None
 
 
+class SortUnderWay(BaseModel):
+    """Since when the records are being sorted for the focused review: times, never an estimate."""
+
+    queued_at: dt.datetime  # when the sort was asked for
+    started_at: dt.datetime | None  # when it began; none while it waits behind other work
+
+
 class Processing(BaseModel):
     job: ProcessingJob | None  # the case's latest processing job; none before the first upload
+    sort: SortUnderWay | None = None  # none when no sort is under way
 
 
 class ProcessingCancelled(BaseModel):

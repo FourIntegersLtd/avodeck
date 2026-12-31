@@ -327,3 +327,22 @@ test("one figure for the estimate; splitting by step is behind its own link", as
   await user.click(screen.getByRole("button", { name: M["report.invoice.estimate_save"]! }));
   await waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "POST", body: { estimates: [{ stage: "whole_case", hours: "20" }] } }));
 });
+
+test("the currency list is short, with the rest behind Another currency (N-034)", async () => {
+  serve("launch", { profile: null });
+  const { user } = renderAt(url);
+  const select = (await screen.findByLabelText(M["report.invoice.billing_currency"]!)) as HTMLSelectElement;
+  await waitFor(() => expect(select).toHaveValue(casePack("launch").currency));
+  expect(select.options.length).toBeLessThanOrEqual(4);
+  await user.selectOptions(select, "Another currency");
+  expect(select.options.length).toBeGreaterThan(100);
+  await user.selectOptions(select, "EUR");
+  expect(select).toHaveValue("EUR");
+});
+
+test("a total under an hour is said in minutes, never as nought hours (A-15)", async () => {
+  serve("launch", { time: { adjusted: false, total_seconds: 1500, stages: [{ stage: stepKeys("launch")[0]!, seconds: 1500 }] } });
+  renderAt(url);
+  // The rows keep "0 h 25 m": the table test above fixes that form.
+  expect(await screen.findByText("25 minutes")).toBeInTheDocument();
+});

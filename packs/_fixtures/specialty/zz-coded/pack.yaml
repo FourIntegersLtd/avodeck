@@ -1,0 +1,6 @@
+# The fixture specialty with an overlay, so core tests can read made-up codes and dated guidance.
+extends: zz-specialty
+code: zz-coded
+name: Test specialty with codes
+version: 0.0.1
+profession: therapist

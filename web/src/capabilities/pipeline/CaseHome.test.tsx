@@ -203,4 +203,42 @@ describe.each([
     await within(card).findByText("Report due");
     expect(within(card).queryByRole("link", { name: "Delete this case" })).toBeNull();
   });
+
+  test("a group whose files have no numbered pages says only how many files", async () => {
+    mock(pack);
+    server.use(http.get(`/v1/cases/${CASE_ID}/bundle/summary`, () => json(summary(pack, { documents: [doc(1, "letter", "letter.pdf", null, null, null, null)] as unknown as Schemas["BundleSummary"]["documents"] }))));
+    renderAt(PATH);
+    const letter = await screen.findByRole("region", { name: "Letter of instruction" });
+    expect(letter).toHaveTextContent("1 file");
+    expect(letter).not.toHaveTextContent("0 pages");
+  });
+
+  test("with every page read it no longer offers to carry on reading from a page", async () => {
+    mock(pack, { read: 31, total: 31 });
+    renderAt(PATH);
+    const card = await screen.findByRole("region", { name: "Where you are" });
+    await waitFor(() => expect(card).toHaveTextContent("You've read 31 of 31 pages."));
+    expect(within(card).queryByRole("link", { name: /Carry on reading from page/ })).toBeNull();
+  });
+
+  test("the current step says You're here in words, and the steps are numbered, not round choices", async () => {
+    mock(pack, { stage: steps[2]!.key });
+    renderAt(PATH);
+    const card = await screen.findByRole("region", { name: "Where you are" });
+    const items = within(card).getAllByRole("listitem");
+    expect(items[2]).toHaveTextContent("You're here");
+    expect(items[0]!.querySelector(".pl-home__dot")).toHaveTextContent("1");
+    expect(items[2]!.querySelector(".pl-home__dot")).toHaveTextContent("3");
+  });
+
+  test("Remove and Delete this case share one quiet look", async () => {
+    registerScreen("close", ({ caseId }) => `/cases/${caseId}/close`);
+    mock(pack);
+    server.use(http.get(`/v1/cases/${CASE_ID}`, () => json({ ...theCase({ allowed_actions: [...theCase().allowed_actions, "case.delete_now"] }), stage: (pack.workflow_steps as Array<{ key: string }>)[1]!.key })));
+    renderAt(PATH);
+    const remove = await screen.findByRole("button", { name: "Remove practice.pdf" });
+    expect(remove).toHaveClass("pl-danger-link");
+    expect(remove).not.toHaveClass("av-button--danger");
+    expect(await screen.findByRole("link", { name: "Delete this case" })).toHaveClass("pl-danger-link");
+  });
 });

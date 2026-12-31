@@ -6,7 +6,8 @@
   but what changed; a new version scores again beside the old one.
 - A page embedding raises `none` to `possible` only when the embedder works and the stored vector is from the same
   model; any other case leaves the words' answer alone.
-- `entry_bands` counts the piles for a version. `enqueue_focus_scoring` queues the job (the setup slice calls it when
+- `entry_bands` (`core/contracts/focus.py`) counts the piles for a version.
+- `enqueue_focus_scoring` queues the job (the setup slice calls it when
   the expert confirms). Finishing a bundle queues it too, and a failure to queue never fails the bundle.
 Pages and words are made up and carry no topic of the launch packs.
 """
@@ -23,11 +24,12 @@ import psycopg
 import pytest
 
 from app.core.ai.pii import Stripped
+from app.core.contracts import focus as contract
 from app.core.db import Database
 from app.core.packs import default_library
 from app.core.pdf import embedded_words, split_pages
 from app.core.storage import CaseFileStorage
-from app.features.pipeline import focus_job, focus_repo
+from app.features.pipeline import focus_job
 from app.features.pipeline.paths import word_purpose
 from tests.repository.test_pipeline_record_entries import add_entry, answer_with, opened, two_entries
 from tests.repository.test_pipeline_support import harness, text_pdf
@@ -316,8 +318,8 @@ async def test_a_new_version_is_scored_beside_the_old_one(
         assert stored(admin, h.case_id, one)[entry][0] == "none"
         assert stored(admin, h.case_id, two)[entry][0] == "match"
         async with api_db.request(scope_for(h.expert)) as conn:
-            old = await focus_repo.entry_bands(conn, h.case_id, one)
-            new = await focus_repo.entry_bands(conn, h.case_id, two)
+            old = await contract.entry_bands(conn, h.case_id, 1)
+            new = await contract.entry_bands(conn, h.case_id, 2)
         assert old.counts == {**dict.fromkeys(BANDS, 0), "none": 1}
         assert new.counts == {**dict.fromkeys(BANDS, 0), "match": 1}
         assert [(r.entry_id, r.band) for r in new.rows] == [(entry, "match")]
@@ -336,12 +338,12 @@ async def test_the_piles_are_counted_for_people_who_may_see_the_case_only(
         rows = Rows(admin, seed, h)
         await rows.entry("chest pain")
         await rows.entry("nothing")
-        version = add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
+        add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
         await run(h)
         async with api_db.request(scope_for(h.expert)) as conn:
-            mine = await focus_repo.entry_bands(conn, h.case_id, version)
+            mine = await contract.entry_bands(conn, h.case_id)
         async with api_db.request(scope_for(seed.person())) as conn:
-            theirs = await focus_repo.entry_bands(conn, h.case_id, version)
+            theirs = await contract.entry_bands(conn, h.case_id)
         assert mine.counts == {**dict.fromkeys(BANDS, 0), "match": 1, "none": 1}
         assert theirs.counts == dict.fromkeys(BANDS, 0) and theirs.rows == []
 
@@ -451,7 +453,7 @@ async def test_a_queued_job_does_nothing_and_finishes_cleanly_when_the_choice_is
 
 
 @pytest.mark.usefixtures("focus_on")
-async def test_the_account_default_decides_when_the_case_has_no_choice_of_its_own(
+async def test_the_account_default_moves_no_case_already_made(
     admin: psycopg.Connection,
     api_db: Database,
     worker_dsn: str,
@@ -460,14 +462,16 @@ async def test_the_account_default_decides_when_the_case_has_no_choice_of_its_ow
     storage: CaseFileStorage,
 ) -> None:
     async with open_harness(admin, api_db, worker_dsn, auth_env, seed, storage) as h:
-        choose(admin, h.case_id, None)
+        choose(admin, h.case_id, False)
+        admin.execute("update app.people set focus_review_default = true where id = %s", (h.expert,))
         await Rows(admin, seed, h).entry("chest pain")
         add_focus_version(admin, h.case_id, 1, h.expert, snapshot("chest pain"))
         await run(h)
-        assert stored(admin, h.case_id) == {}  # the default is off
-        admin.execute("update app.people set focus_review_default = true where id = %s", (h.expert,))
+        assert stored(admin, h.case_id) == {}  # the case is off, whatever the account says
+        choose(admin, h.case_id, True)
+        admin.execute("update app.people set focus_review_default = false where id = %s", (h.expert,))
         await run(h)
-        assert len(stored(admin, h.case_id)) == 1  # the worker reads the expert's default too
+        assert len(stored(admin, h.case_id)) == 1  # and on when the case is on
 
 
 @pytest.mark.usefixtures("focus_on")

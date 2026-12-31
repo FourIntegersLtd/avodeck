@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from app.core.db import Database
 from app.core.packs import default_library
-from tests.fixtures.write.world import Reads, World, app_for, build
+from tests.fixtures.write.world import Reads, World, app_for, build, of_the_packs_kind
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
 from tests.support.packs import BOTH, Combo
@@ -43,7 +43,7 @@ def app(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads) 
 
 @pytest.fixture
 def world(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> World:
-    return build(seed, admin, combo, reads)
+    return of_the_packs_kind(admin, build(seed, admin, combo, reads), combo)
 
 
 def place(admin: psycopg.Connection, w: World, fact: uuid.UUID, side: str, status: str) -> None:
@@ -83,7 +83,8 @@ async def test_progress_follows_points_and_opinions(
     place(admin, world, world.result, side, "suggested")
     assert (await progress(expert, world))["questions"][0]["points_done"] is False
 
-    payload: dict[str, object] = {"body": "My view.", "citation_refs": [], "view": None, "provisional": False}
+    view = default_library().combine(*combo.codes).opinion_views()[0]["code"]
+    payload: dict[str, object] = {"body": "My view.", "citation_refs": [], "view": view, "provisional": False}
     saved = await expert.put(
         world.url(f"questions/{world.question}/opinion"), json=payload, headers={"If-Match": '"0"'}
     )
@@ -91,6 +92,7 @@ async def test_progress_follows_points_and_opinions(
     done = await progress(expert, world)
     assert done["answered"] == 1 and done["total"] == 2
     assert done["questions"][0]["has_opinion"] is True and done["questions"][1]["has_opinion"] is False
+    assert [q["answered"] for q in done["questions"]] == [True, False]
 
 
 async def test_progress_is_visible_to_members_and_hidden_from_outsiders(client_for: ClientFor, world: World) -> None:

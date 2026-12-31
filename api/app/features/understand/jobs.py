@@ -32,12 +32,12 @@ from psycopg.types.json import Jsonb
 
 from app.core.ai import pii
 from app.core.ai.embed import embed_batches
-from app.core.contracts import availability as evidence
 from app.core.contracts import document_words, questions
 from app.core.contracts.case_identity import Identity, identity_for
+from app.core.contracts.fact_values import open_value, value_columns
 from app.core.jobs import JobContext, registry
 from app.core.packs import MergedPack
-from app.features.understand import ai_tasks, availability, guidelines, links
+from app.features.understand import ai_tasks, arrival, guidelines, links
 from app.features.understand.checks.engine import configured_checks
 from app.features.understand.checks.rules import ACTION_TAKEN, CheckFact, Hit, evaluate, to_label
 from app.features.understand.repo import CHECKED
@@ -59,29 +59,9 @@ def _stamp(day: date | None) -> datetime | None:
 
 async def write_availability(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack) -> None:
     """Work out and store `available_at` and its basis for every fact that is not rejected."""
-    positions = await evidence.fact_positions(conn, case_id)
-    own = sorted(pack.own_record_sources())
-    cur = await conn.execute(
-        "select f.id, f.page_id, f.kind, f.event_date, coalesce(p.source_type = any (%s), false),"
-        " f.available_at, f.availability_basis from app.facts f join app.pages p on p.id = f.page_id"
-        " where f.case_id = %s and f.status <> 'rejected'",
-        (own, case_id),
-    )
-    rows = await cur.fetchall()
-    placed = [availability.Placed(r[0], r[1], positions.get(r[0], 0), r[2], r[3], bool(r[4])) for r in rows]
-    marks = [
-        availability.Mark(e.page_id, e.kind, e.date, e.position)
-        for e in await evidence.evidence_for_case(conn, case_id)
-    ]
-    cur = await conn.execute(
-        "select fact_id, (available_at at time zone 'UTC')::date, unknown, created_at"
-        " from app.availability_overrides where case_id = %s",
-        (case_id,),
-    )
-    overrides = [availability.Override(r[0], r[1], bool(r[2]), r[3]) for r in await cur.fetchall()]
-    worked = availability.compute(placed, marks, pack.arriving_kinds(), overrides)
-    for fact_id, _, _, _, _, stored_at, stored_basis in rows:
-        got = worked[fact_id]
+    got_all = await arrival.work_out(conn, case_id, pack)
+    for fact_id, (stored_at, stored_basis) in got_all.stored.items():
+        got = got_all.worked[fact_id]
         if (_stamp(got.available_at), got.basis) == (stored_at, stored_basis):
             continue
         await conn.execute(
@@ -108,12 +88,26 @@ async def cited_words(
 
 async def _checked_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[CheckFact]:
     cur = await conn.execute(
-        "select f.id, f.page_id, f.kind, f.fields, f.value, f.event_date, (f.available_at at time zone 'UTC')::date,"
+        f"select f.id, f.page_id, f.kind, f.fields, {await value_columns(conn)}, f.event_date,"  # noqa: S608
+        " (f.available_at at time zone 'UTC')::date,"
         " f.status, exists (select 1 from app.fact_question_links l where l.fact_id = f.id and l.status = 'confirmed')"
         " from app.facts f where f.case_id = %s and f.status = any (%s) order by f.event_date nulls last, f.id",
         (case_id, list(CHECKED)),
     )
-    return [CheckFact(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[8]), r[7]) for r in await cur.fetchall()]
+    return [
+        CheckFact(
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            await open_value(conn, lambda: current().words(), case_id, r[0], r[4], r[5]),
+            r[6],
+            r[7],
+            bool(r[9]),
+            r[8],
+        )
+        for r in await cur.fetchall()
+    ]
 
 
 async def _expert_settings(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, dict[str, Any]]:

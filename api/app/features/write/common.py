@@ -6,7 +6,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from datetime import date
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import psycopg
 from fastapi import Depends, Request
@@ -73,19 +73,53 @@ def short_title(text: str) -> str:
     return first[: SHORT_TITLE_MAX - 1].rsplit(" ", 1)[0].rstrip() + "\u2026"
 
 
-async def question_header(conn: DbConn, pack: MergedPack, case_id: uuid.UUID, question_id: uuid.UUID) -> QuestionHeader:
+def short_titles(texts: list[str]) -> list[str]:
+    """`short_title` of each. Where two come out alike, those are named from where their words part (A-12);
+    "" where they do not part, so the screen says the question's number."""
+    titles = [short_title(t) for t in texts]
+    for shared in {t for t in titles if titles.count(t) > 1}:
+        group = [i for i, t in enumerate(titles) if t == shared]
+        words = [texts[i].split() for i in group]
+        same = 0
+        while all(len(w) > same for w in words) and len({w[same].casefold() for w in words}) == 1:
+            same += 1
+        for i, w in zip(group, words, strict=True):
+            rest = short_title(" ".join(w[same:]))
+            titles[i] = rest[:1].upper() + rest[1:]
+    return titles
+
+
+class AskedQuestion(NamedTuple):
+    """The columns of a question the writing screens use, read together."""
+
+    number: int
+    kind: str
+    text: str
+    para_ref: str | None
+    outside_expertise: bool
+
+    def header(self, pack: MergedPack) -> QuestionHeader:
+        labels = {str(q["key"]): q.get("label_key") for q in pack.question_types()}
+        return QuestionHeader(
+            number=self.number,
+            short_title=short_title(self.text),
+            kind=self.kind,
+            kind_label_key=labels.get(self.kind),
+            para_ref=self.para_ref,
+        )
+
+
+async def asked_question(conn: DbConn, case_id: uuid.UUID, question_id: uuid.UUID) -> AskedQuestion:
+    """The question; 404 unless it is the case's and confirmed (an unconfirmed question has no opinion yet)."""
     cur = await conn.execute(
-        "select number, kind, coalesce(confirmed_text, text_verbatim), para_ref from app.questions"
-        " where id = %s and case_id = %s",
-        (question_id, case_id),
+        "select number, kind, coalesce(confirmed_text, text_verbatim), para_ref, outside_expertise"
+        " from app.questions where id = %s and case_id = %s and status = any(%s)",
+        (question_id, case_id, list(ANSWERABLE)),
     )
     row = await cur.fetchone()
     if row is None:
         raise not_found()
-    labels = {str(q["key"]): q.get("label_key") for q in pack.question_types()}
-    return QuestionHeader(
-        number=row[0], short_title=short_title(row[2]), kind=row[1], kind_label_key=labels.get(row[1]), para_ref=row[3]
-    )
+    return AskedQuestion(*row)
 
 
 class Queued(BaseModel):
@@ -123,7 +157,8 @@ async def require_question(conn: DbConn, case_id: uuid.UUID, question_id: uuid.U
 
 async def citable(request: Request, conn: DbConn, case_id: uuid.UUID) -> list[Fact]:
     """The facts an opinion may cite: slice B's read log decides which pages count (fail closed)."""
-    return await citable_facts(conn, case_id, getattr(request.app.state, "page_reads", None))
+    reads = getattr(request.app.state, "page_reads", None)
+    return await citable_facts(conn, case_id, reads, lambda: _crypto(request))
 
 
 async def hold_facts(conn: DbConn, case_id: uuid.UUID, fact_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:

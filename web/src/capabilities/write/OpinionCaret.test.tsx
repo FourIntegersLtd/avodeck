@@ -4,7 +4,7 @@ import { screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { CASE_A } from "../../test/fixtures";
 import { renderAt } from "../../test/render";
-import { FACT_1, FACT_2, opinionOut, PAGE_1, PAGE_2, Q1, serve, workspace } from "./testing";
+import { FACT_1, FACT_2, opinionOut, PAGE_1, PAGE_2, Q1, seen, serve, workspace } from "./testing";
 import { WRITE_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
@@ -21,18 +21,19 @@ async function open(body: string) {
   return { user, box };
 }
 
-test("deleting a citation marker renumbers the later ones and the caret stays where the words were deleted", async () => {
+test("deleting a citation renumbers the later ones and the caret stays where the words were deleted", async () => {
   const { user, box } = await open("A [[cite:1]] B [[cite:2]].");
-  box.setSelectionRange(2, "A [[cite:1]]".length);
+  box.setSelectionRange(2, box.value.indexOf(")") + 1);
   await user.keyboard("{Delete}");
-  await waitFor(() => expect(box.value).toBe("A  B [[cite:1]]."));
+  await waitFor(() => expect(seen(box.value)).toMatch(/^A {2}B \([^()]+\)\.$/));
   expect([box.selectionStart, box.selectionEnd]).toEqual([2, 2]);
 });
 
-test("breaking a marker by typing renumbers the later ones and the caret stays at the edit", async () => {
+test("breaking a citation by typing takes it out whole and the caret stays at the edit", async () => {
   const { user, box } = await open("A [[cite:1]] B [[cite:2]].");
-  box.setSelectionRange("A [[cite:1]]".length, "A [[cite:1]]".length);
-  await user.keyboard("{Backspace}{Backspace}"); // takes the end of the first marker: "A [[cite:1"
-  await waitFor(() => expect(box.value).toBe("A [[cite:1 B [[cite:1]]."));
-  expect(box.selectionStart).toBe("A [[cite:1".length);
+  const end = box.value.indexOf(")") + 1;
+  box.setSelectionRange(end, end);
+  await user.keyboard("{Backspace}");
+  await waitFor(() => expect(seen(box.value)).toMatch(/^A {2}B \([^()]+\)\.$/));
+  expect(box.selectionStart).toBe(2);
 });

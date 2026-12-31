@@ -72,6 +72,11 @@ export function useNotChecked(): (entry: { checked?: boolean }) => boolean {
   return (entry) => on && entry.checked === false;
 }
 
+/** The note beside a date the software was not sure of. */
+export function DateToCheck() {
+  return <span className="av-understand-unchecked">{w("common.date_please_check")}</span>;
+}
+
 /** The visible mark for an entry the expert has not checked yet. */
 export function NotCheckedTag() {
   return <span className="av-understand-unchecked">{w("common.not_checked_yet")}</span>;

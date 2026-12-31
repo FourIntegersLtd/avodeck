@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Protocol
 
 from psycopg import AsyncConnection
@@ -28,6 +28,8 @@ class ResolveFactEventDate(Protocol):
         *,
         allow_century: bool = False,
         anchor: dt.date | None = None,
+        dates_of_birth: Collection[dt.date] = (),
+        boxes: Sequence[tuple[str, Sequence[float]]] | None = None,
     ) -> tuple[dt.date | None, str | None]: ...
 
 
@@ -49,9 +51,21 @@ async def latest_printed_date(conn: AsyncConnection, case_id: uuid.UUID) -> dt.d
     return row[0] if row and row[0] else None
 
 
+async def received_day(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date:
+    """The day the bundle was received: the latest day given on a document, or else the day it was uploaded;
+    never after today."""
+    cur = await conn.execute(
+        "select least(current_date, max(coalesce(received_on, created_at::date))) from app.documents"
+        " where bundle_id = (select bundle_id from app.cases where id = %s)",
+        (case_id,),
+    )
+    row = await cur.fetchone()
+    return row[0] if row and row[0] else dt.date.today()
+
+
 async def case_anchor(conn: AsyncConnection, case_id: uuid.UUID) -> dt.date:
-    """The date a two-digit year is read back from: the latest printed date in the bundle, else today."""
-    return await latest_printed_date(conn, case_id) or dt.date.today()
+    """The date a two-digit year is read back from: the day the papers were received (N-005)."""
+    return await received_day(conn, case_id)
 
 
 def resolve_fact_event_date(
@@ -64,6 +78,8 @@ def resolve_fact_event_date(
     *,
     allow_century: bool = False,
     anchor: dt.date | None = None,
+    dates_of_birth: Collection[dt.date] = (),
+    boxes: Sequence[tuple[str, Sequence[float]]] | None = None,
 ) -> tuple[dt.date | None, str | None]:
     return _resolve_entry.get()(
         kind,
@@ -74,4 +90,6 @@ def resolve_fact_event_date(
         pack,
         allow_century=allow_century,
         anchor=anchor,
+        dates_of_birth=dates_of_birth,
+        boxes=boxes,
     )

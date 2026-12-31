@@ -64,6 +64,7 @@ BUNDLE_SCOPED_TABLES = frozenset(
         "ocr_words",
         "page_analysis",
         "page_embeddings",
+        "entry_embeddings",
         "record_entries",
         "document_parts",
         "document_scans",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { setSessionLocale, addDays, addMonths, addYears, daysBetween, formatDay, formatList, formatNumber, parseDay } from "./dates";
+import { setSessionLocale, addDays, addMonths, addYears, daysBetween, formatDay, formatList, formatNumber, parseDay, currencyName, todayIso } from "./dates";
 
 describe("parseDay", () => {
   test("a calendar day is a fixed UTC moment, a moment is itself", () => {
@@ -86,5 +86,16 @@ describe("the signed-in person's locale", () => {
     expect(formatDay("2024-03-05", "en-GB", "long")).toBe("5 March 2024");
     setSessionLocale(null);
     expect(formatDay("2024-03-05", undefined, "long")).toBe("5 March 2024");
+  });
+});
+
+describe("shared helpers", () => {
+  test("today is the calendar day on this device, not the UTC one", () => {
+    expect(todayIso(new Date(2027, 2, 9, 0, 30))).toBe("2027-03-09");
+    expect(todayIso(new Date(2027, 2, 9, 23, 30))).toBe("2027-03-09");
+  });
+  test("a currency is named in the reader's language, and an unknown code is left as it is", () => {
+    expect(currencyName("GBP", "en-GB")).toBe("British Pound");
+    expect(currencyName("not a code", "en-GB")).toBe("not a code");
   });
 });

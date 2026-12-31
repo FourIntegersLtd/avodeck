@@ -48,3 +48,8 @@ def request_subject_purpose(request_id: object) -> str:
 def request_body_purpose(request_id: object) -> str:
     """Key-derivation label for a logged request's sealed text."""
     return f"instructing_party_requests/{request_id}/body"
+
+
+def opened_request_purpose(case_id: object) -> str:
+    """Key-derivation label for the sealed email that was opened and not yet confirmed as sent."""
+    return f"case_processing/{case_id}/request_draft"

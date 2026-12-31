@@ -19,6 +19,7 @@ import pytest
 
 from app.core.packs import default_library
 from tests.support.db import ClientFor
+from tests.support.fact_values import cell_crypto, seal_case
 from tests.support.packs import FIXTURE
 from tests.support.seed import Seed
 
@@ -182,3 +183,36 @@ async def test_any_reader_comments_only_the_author_edits_and_any_reader_resolves
 async def test_strangers_see_no_comments(client_for: ClientFor, case: Case) -> None:
     resp = await (await client_for(case.stranger)).get(f"/v1/cases/{case.id}/comments")
     assert resp.status_code == 404
+
+
+async def test_evidence_says_when_a_suggestions_date_needs_checking(client_for: ClientFor, case: Case) -> None:
+    """Only while it is a suggestion: once the expert has checked the entry the note goes."""
+    unsure = case.admin.execute(
+        "insert into app.facts (case_id, page_id, kind, value, word_ids, event_date, date_basis)"
+        " values (%s, %s, 'zz', '9', '{w1}', '2024-02-14', 'please_check') returning id",
+        (case.id, case.page),
+    ).fetchone()
+    assert unsure is not None
+    check = case.pack.checks()[0]
+    row = case.admin.execute(
+        "insert into app.findings (case_id, check_key, rule, gentle, evidence_fact_ids, evidence_page_ids,"
+        " pack_version) values (%s, %s, %s, false, %s, %s, 'zz@1') returning id",
+        (case.id, check["key"], check["rule"], [case.fact(), unsure[0]], [case.page]),
+    ).fetchone()
+    assert row is not None
+    finding = row[0]
+    client = await client_for(case.expert)
+    got = (await client.get(f"/v1/cases/{case.id}/findings")).json()
+    evidence = next(f for f in got["findings"] if f["id"] == str(finding))["evidence"]
+    assert [e["date_to_check"] for e in evidence] == [False, True]
+    case.admin.execute("update app.facts set status = 'verified' where id = %s", (unsure[0],))
+    got = (await client.get(f"/v1/cases/{case.id}/findings")).json()
+    evidence = next(f for f in got["findings"] if f["id"] == str(finding))["evidence"]
+    assert [e["date_to_check"] for e in evidence] == [False, False]
+
+
+async def test_a_findings_evidence_shows_a_sealed_value(client_for: ClientFor, case: Case, worker_dsn: str) -> None:
+    case.finding()
+    await seal_case(worker_dsn, cell_crypto(), case.id)
+    body = (await (await client_for(case.assistant)).get(f"/v1/cases/{case.id}/findings")).json()
+    assert [e["summary"] for e in body["findings"][0]["evidence"]] == ["9"]

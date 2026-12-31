@@ -16,7 +16,7 @@ import pytest
 from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
-from tests.repository.test_pipeline_support import harness
+from tests.repository.test_pipeline_support import harness, repair_twice
 from tests.support.db import scope_for
 from tests.support.files import local_storage
 from tests.support.packs import BOTH, Combo
@@ -112,9 +112,7 @@ async def test_repair_redates_a_birth_dated_entry_and_splits_a_card_with_no_reco
                         " values (%s, (select bundle_id from app.cases where id = %s), %s, %s, %s, %s, 0.9, 'ocr')",
                         (page, case_id, n, f"w{n}", sealed, [0, top, 1, top, 1, top + 5, 0, top + 5]),
                     )
-        resp = await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")
-        assert resp.status_code == 202
-        await h.drain()
+        await repair_twice(h, admin, case_id)
 
         def row(entry_id: uuid.UUID) -> tuple[Any, ...]:
             got = admin.execute(

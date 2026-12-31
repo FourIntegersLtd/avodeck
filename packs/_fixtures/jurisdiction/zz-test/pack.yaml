@@ -1,6 +1,6 @@
 code: zz-test
 name: Testland
-version: 0.0.6
+version: 0.0.7
 cell: test
 locale: en-ZZ
 language: en
@@ -11,6 +11,7 @@ tax: none
 working_week: [7, 1, 2, 3, 4]     # Sunday to Thursday
 holidays: {source: fixture}
 registration_bodies: {therapist: [ZZ-REG]}
+registration_number_formats: {ZZ-REG: 'ZZ\d{4}'}
 professional_titles: {therapist: Zed}
 default_retention_years: 2
 quarantine_purge_days: 9

@@ -2,10 +2,13 @@
 // footer linked to the Preparing screen, and one "Confirm and continue" that saves, declares and moves on.
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import { http, json, server } from "../../test/api";
+import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { inCase, launchWords, note, type PackRun } from "./testing";
+import { casePack, inCase, launchWords, note, type PackRun } from "./testing";
+
+/** The pack's own word for who the case is about: never written in a test (rule 11). */
+const subject = (run: PackRun) => String(casePack(run).vocabulary.subject);
 
 const questionsList = [
   { key: "knows_people", text: "Do you know any of the people in this case?", detail_required: true, answer: "no", detail: null },
@@ -125,16 +128,50 @@ test("a bundle still being prepared shows how far it has got", async () => {
 test("the conflict check says how many other cases were compared and that none matched", async () => {
   open("launch");
   renderAt(`/cases/${CASE_A}/conflicts`);
-  expect(await screen.findByText("We've also checked 3 of your other cases, in Northgate and Your practice, for the same patient: no matches.")).toBeInTheDocument();
+  expect(await screen.findByText(`We've also checked 3 of your other cases, in Northgate and Your practice, for the same ${subject("launch")}: no matches.`)).toBeInTheDocument();
+});
+
+// Rule 11, decided 23 Dec: the word for who the case is about comes from the pack.
+test("the other-cases line uses the fixture pack's word for who the case is about", async () => {
+  open("fixture");
+  renderAt(`/cases/${CASE_A}/conflicts`);
+  expect(await screen.findByText(new RegExp(`for the same ${subject("fixture")}: no matches\\.`))).toBeInTheDocument();
 });
 
 test("a match asks the expert to look, and nothing is said when no case could be compared", async () => {
   open("launch", { other_cases: { checked: 2, matches: 1, organisations: ["Northgate"] } });
   const { unmount } = renderAt(`/cases/${CASE_A}/conflicts`);
-  expect(await screen.findByText("1 of your other cases is about the same patient. Please look at it before you go on.")).toBeInTheDocument();
+  expect(await screen.findByText(`1 of your other cases is about the same ${subject("launch")}. Please look at it before you go on.`)).toBeInTheDocument();
   unmount();
   open("launch", { other_cases: { checked: 0, matches: 0, organisations: [] } });
   renderAt(`/cases/${CASE_A}/conflicts`);
   await screen.findByText("Confirm and continue");
   expect(screen.queryByText(/other cases/)).toBeNull();
+});
+
+// R6-05: the warning never depends on the pack; without the pack's word it names no party.
+const WITHOUT_WORD = {
+  "still loading": () => new Promise<never>(() => {}),
+  "failed to load": () => apiError(500, "server_error"),
+  "with no word for them": () => json({ ...casePack("launch"), vocabulary: {} }),
+};
+
+/** The case frame asks for the pack first and needs it; only the screen's own request goes without. */
+function screenPack(answer: () => Response | Promise<never>) {
+  let asked = 0;
+  server.use(http.get("/v1/cases/:caseId/pack", () => (asked++ === 0 ? json(casePack("launch")) : answer())));
+}
+
+test.each(Object.entries(WITHOUT_WORD))("a match is still shown when the pack is %s", async (_state, answer) => {
+  open("launch", { other_cases: { checked: 2, matches: 1, organisations: ["Northgate"] } });
+  screenPack(answer);
+  renderAt(`/cases/${CASE_A}/conflicts`);
+  expect(await screen.findByText("1 of your other cases is about the same person. Please look at it before you go on.")).toBeInTheDocument();
+});
+
+test.each(Object.entries(WITHOUT_WORD))("no match is still reported when the pack is %s", async (_state, answer) => {
+  open("launch");
+  screenPack(answer);
+  renderAt(`/cases/${CASE_A}/conflicts`);
+  expect(await screen.findByText("We've also checked 3 of your other cases, in Northgate and Your practice, for the same person: no matches.")).toBeInTheDocument();
 });

@@ -250,7 +250,9 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
           if (kind === "records") setMissing((m) => ({ ...m, records: false }));
         },
         upload.options(),
-        (file) => setSending({ kind, name: file.name }),
+        (file) => {
+          setSending({ kind, name: file.name });
+        },
       );
       setSending(null);
       const summary = uploadSummary(out);
@@ -277,6 +279,7 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
   const prepare = () => {
     const gaps = { label: !label.trim(), records: added.records.length === 0 };
     setMissing(gaps);
+    if (gaps.label) document.querySelector<HTMLInputElement>('input[name="label"]')?.focus();
     if (gaps.label || gaps.records) return;
     void guard(async () => {
       const id = await saveName();
@@ -284,11 +287,17 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
       navigate(`/cases/${id}/details`);
     });
   };
-  const later = () =>
+  const later = () => {
+    // Nothing to keep yet: say so rather than make an empty case.
+    if (!label.trim() && !Object.values(added).some((files) => files.length)) {
+      setError(sw("new_case.need_name_or_file"));
+      return;
+    }
     void guard(async () => {
       await saveName();
       navigate("/");
     });
+  };
 
   /** What one box shows under its words: the file being sent, what is in, and what is missing. */
   const inside = (kind: Kind) => (
@@ -300,10 +309,11 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
       {sending?.kind === kind && upload.running && (
         <>
           <p>{sending.name}</p>
+          {upload.percent > 0 && upload.percent < 100 && <p>{sw("new_case.percent", { percent: upload.percent })}</p>}
           <UploadStatus upload={upload} stopLabel={sw("new_case.stop_file", { name: sending.name })} />
         </>
       )}
-      {kind === "letter" && added.letter.length > 0 && <p role="status">{t("setup.letter.reading")}</p>}
+      {kind === "letter" && added.letter.length > 0 && <p role="status">{sw("questions.warning.needs_name")}</p>}
       {kind === "records" && missing.records && (
         <p className="av-field__error" role="alert">
           {sw("new_case.need_records")}
@@ -358,6 +368,7 @@ function NewCaseForm({ packs, jurisdictions }: { packs: Schemas["PackCombination
             label={t("setup.case.label")}
             hint={t("setup.case.label_hint")}
             name="label"
+            maxLength={200}
             {...(missing.label ? { error: sw("new_case.need_name") } : {})}
             value={label}
             onChange={(e) => {

@@ -176,13 +176,11 @@ async def match_trial_bundle(ctx: JobContext) -> None:
         for match in sorted(matches, key=lambda m: (not m.confirmed, -m.score)):
             if match.trial_page_no is not None:
                 winner.setdefault(match.trial_page_no, match.key)
+        rows: list[tuple[object, ...]] = []
         for match in matches:
             page = by_key[match.key]
             taken = match.trial_page_no is not None and winner[match.trial_page_no] != match.key
-            await conn.execute(
-                "insert into app.concordance (case_id, court_bundle_id, page_id, page_no, trial_page_no, score,"
-                " method, confirmed) values (%s, %s, %s, %s, %s, %s, %s, %s)"
-                " on conflict (court_bundle_id, page_id) do nothing",
+            rows.append(
                 (
                     ctx.case_id,
                     bundle["id"],
@@ -192,8 +190,16 @@ async def match_trial_bundle(ctx: JobContext) -> None:
                     0 if taken else match.score,
                     "none" if taken else match.method,
                     False if taken else match.confirmed,
-                ),
+                )
             )
+        if rows:  # one statement a page, all sent together: one network turn, not one a page
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "insert into app.concordance (case_id, court_bundle_id, page_id, page_no, trial_page_no, score,"
+                    " method, confirmed) values (%s, %s, %s, %s, %s, %s, %s, %s)"
+                    " on conflict (court_bundle_id, page_id) do nothing",
+                    rows,
+                )
         await conn.execute(
             "update app.court_bundles set status = 'matched', page_count = %s where id = %s",
             (len(theirs), bundle["id"]),

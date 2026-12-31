@@ -44,6 +44,7 @@ from app.core.scan import RecordedScanner
 from app.core.storage import CaseFileStorage
 from tests.support.ai import FIXTURES, ScriptedBedrock, cell, response
 from tests.support.db import ClientFor
+from tests.support.fact_values import open_now
 from tests.support.files import CHUNK, build_app
 from tests.support.jobs import FINISHED, isolated_registry, open_worker, statuses
 from tests.support.packs import REPO
@@ -501,13 +502,17 @@ def t07b_requests(h: Harness) -> list[ModelRequest]:
 
 
 def facts_of(h: Harness) -> list[dict[str, Any]]:
-    """The case's facts with their page numbers."""
+    """The case's facts with their page numbers, each value as the application reads it (opened if sealed)."""
     cur = h.admin.cursor(row_factory=psycopg.rows.dict_row)
-    return cur.execute(
+    rows = cur.execute(
         "select f.*, p.bundle_page_no from app.facts f join app.pages p on p.id = f.page_id"
         " where f.case_id = %s order by p.bundle_page_no, f.created_at",
         (h.case_id,),
     ).fetchall()
+    for row in rows:
+        if row["value_sealed"] is not None:
+            row["value"] = open_now(h.admin, h.crypto, h.case_id, row["id"], row["value_sealed"])
+    return rows
 
 
 async def page_words(h: Harness, page_id: uuid.UUID) -> dict[str, tuple[str, bool]]:
@@ -606,3 +611,30 @@ def date_score(found: Iterable[tuple[int, str, Any, str | None]]) -> DateScore:
             printed += 1
             right += event_date is not None and event_date.isoformat() == want[key]
     return DateScore(printed=printed, right=right, flagged=flagged, wanted=wanted)
+
+
+async def repair_twice(h: Harness, admin: psycopg.Connection, case_id: uuid.UUID) -> None:
+    """Runs the date repair job, then again, and requires the second run to change nothing."""
+
+    def stored() -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+        facts = admin.execute(
+            "select id, event_date, date_basis, word_ids, date_word_ids, available_at, availability_basis"
+            " from app.facts where case_id = %s order by id",
+            (case_id,),
+        ).fetchall()
+        entries = admin.execute(
+            "select e.page_id, e.first_n, e.last_n, e.event_date, e.date_basis from app.record_entries e"
+            " join app.pages p on p.id = e.page_id join app.cases c on c.bundle_id = p.bundle_id"
+            " where c.id = %s order by e.page_id, e.first_n",
+            (case_id,),
+        ).fetchall()
+        return facts, entries
+
+    async def run() -> None:
+        assert (await h.client.post(f"/v1/cases/{case_id}/repair-fact-dates")).status_code == 202
+        assert set((await h.drain()).values()) == {"done"}
+
+    await run()
+    first = stored()
+    await run()
+    assert stored() == first, "a second run gives the same answer"

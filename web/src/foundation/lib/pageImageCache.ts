@@ -1,7 +1,7 @@
 // A page's picture for the reader and the consultation page: the bytes FastAPI streams become an object URL (no base64 copy of the page in
 // memory), and the last few pages are kept so flipping back does not fetch and decrypt the page again.
 // Nothing is written to disk and nothing outlives the tab: the server's no-store stays honoured.
-import { api, unwrap } from "../platform-client";
+import { api, onMutation, onSignedOut, unwrap } from "../platform-client";
 // Other caches that belong to the same case (the bundle page list) register here to be released together.
 const forgetters = new Set<() => void>();
 export function onForgetPages(fn: () => void): void {
@@ -68,13 +68,20 @@ export function forgetPages() {
   for (const fn of forgetters) fn();
 }
 
+// Signing out, or a session that ends, leaves no patient's page in memory. The next person on this tab is then sent the
+// pictures by the server, which records what each person opened.
+onSignedOut(forgetPages);
+onMutation(({ path }) => path === "/v1/auth/sign-out" && forgetPages());
+
 /** Releases one kept page, so the next look fetches it again (after it was turned or replaced). */
 export function forgetPage(caseId: string, pageNo: number) {
   const key = `${caseId}/${pageNo}`;
   const page = kept.get(key);
-  if (!page) return;
   kept.delete(key);
-  release(page);
+  if (page) release(page);
+  const strip = small.get(key); // the strip's picture of the same page is as old
+  small.delete(key);
+  strip?.then((made) => URL.revokeObjectURL(made)).catch(() => undefined);
 }
 
 /** How many small pictures the page strip keeps (a few KB each). */

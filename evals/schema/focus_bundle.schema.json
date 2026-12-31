@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Focused review: a bundle of invented entries with planted hard cases",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "about",
+    "topic",
+    "pack",
+    "issue_text",
+    "period",
+    "entries"
+  ],
+  "properties": {
+    "about": {
+      "type": "string",
+      "minLength": 1
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A topic key of the pack; also the file name"
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jurisdiction",
+        "case_type",
+        "specialty"
+      ],
+      "properties": {
+        "jurisdiction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "case_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "issue_text": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The issue as an instruction letter would put it"
+    },
+    "period": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "format": "date"
+        },
+        "end": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/planted"
+          },
+          {
+            "$ref": "#/$defs/irrelevant"
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "planted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "source_type",
+        "event_date",
+        "text",
+        "planted",
+        "core",
+        "hard_case",
+        "must_raise",
+        "mention",
+        "relevant_words"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z]{3}-[pn][0-9]{2,3}$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An entry kind of the pack (entries.yaml)"
+        },
+        "source_type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A source type of the pack (sources.yaml)"
+        },
+        "event_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Null when the entry has no date"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "core": {
+          "type": "boolean",
+          "description": "True when the expert must read it anyway: dated inside the period, undated, or a kind or source the pack always shows"
+        },
+        "planted": {
+          "const": true
+        },
+        "hard_case": {
+          "enum": [
+            "abnormal_result_no_comment",
+            "drug_implies_issue",
+            "missed_appointment",
+            "relevant_negative",
+            "misspelling",
+            "abbreviation",
+            "poor_scan",
+            "old_outside_period",
+            "mixed_page",
+            "code_only",
+            "different_wording",
+            "family_or_past_history"
+          ]
+        },
+        "must_raise": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "words",
+              "codes",
+              "meaning",
+              "rules",
+              "ai_read"
+            ]
+          },
+          "description": "Every route that must raise this row. Empty only when the row is core or unreadable"
+        },
+        "mention": {
+          "enum": [
+            "none",
+            "negated",
+            "historical",
+            "family"
+          ]
+        },
+        "relevant_words": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The exact words in text that carry the relevance"
+        },
+        "handwriting": {
+          "type": "boolean"
+        },
+        "ocr_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "irrelevant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "source_type",
+        "event_date",
+        "text",
+        "planted",
+        "core",
+        "lookalike"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z]{3}-[pn][0-9]{2,3}$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An entry kind of the pack (entries.yaml)"
+        },
+        "source_type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A source type of the pack (sources.yaml)"
+        },
+        "event_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Null when the entry has no date"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "core": {
+          "type": "boolean",
+          "description": "True when the expert must read it anyway: dated inside the period, undated, or a kind or source the pack always shows"
+        },
+        "planted": {
+          "const": false
+        },
+        "lookalike": {
+          "type": "boolean",
+          "description": "True when it shares words or sounds with the topic but does not bear on the issue"
+        }
+      }
+    }
+  }
+}

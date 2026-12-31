@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import psycopg
@@ -156,40 +157,83 @@ def as_person(conn: psycopg.Connection, person: uuid.UUID | None) -> None:
     conn.execute("select set_config('app.person_id', %s, true)", (str(person) if person else "",))
 
 
+# One row for every action and case: a `cross join`, so the per-row function is called for each pair on its own.
+PER_CASE = (
+    "select action, case_id, app.can_access_case(case_id, action)"
+    " from unnest(%s::text[]) action cross join unnest(%s::uuid[]) case_id"
+)
+PER_BUNDLE = (
+    "select action, bundle_id, app.can_access_bundle(bundle_id, action)"
+    " from unnest(%s::text[]) action cross join unnest(%s::uuid[]) bundle_id"
+)
+CASE_SETS = "select action, id from unnest(%s::text[]) action, app.accessible_case_ids(action) id"
+BUNDLE_SETS = "select action, id from unnest(%s::text[]) action, app.accessible_bundle_ids(action) id"
+CONNECTIONS = 4
+
+Sets = dict[str, set[uuid.UUID]]
+
+
+def per_row(conn: psycopg.Connection, sql: str, ids: list[uuid.UUID]) -> Sets:
+    """The ids the per-row function allows, for each action. Every action and id must have been answered once."""
+    rows = conn.execute(sql, (ACTIONS, ids)).fetchall()
+    assert sorted((a, i) for a, i, _ in rows) == sorted((a, i) for a in ACTIONS for i in ids)
+    out: Sets = {action: set() for action in ACTIONS}
+    for action, id_, allowed in rows:
+        if allowed:
+            out[action].add(id_)
+    return out
+
+
+def as_sets(conn: psycopg.Connection, sql: str, among: list[uuid.UUID]) -> Sets:
+    """The ids the set function answers, for each action, of the seeded ones (other tests may leave rows)."""
+    out: Sets = {action: set() for action in ACTIONS}
+    for action, id_ in conn.execute(sql, (ACTIONS,)):
+        out[action].add(id_)
+    return {action: ids & set(among) for action, ids in out.items()}
+
+
 def test_the_sets_answer_exactly_as_the_per_row_functions_do(
-    world: World, admin: psycopg.Connection, api_dsn: str
+    world: World, admin: psycopg.Connection, admin_dsn: str, api_dsn: str
 ) -> None:
-    seeded = list(world.cases.values())
-    bundles = {c: admin.execute("select bundle_id from app.cases where id = %s", (c,)).fetchone()[0] for c in seeded}  # type: ignore[index]
-    wrong: list[str] = []
-    allowed_somewhere = 0
-    with psycopg.connect(api_dsn) as api:
-        for name, person in world.people.items():
-            for action in ACTIONS:
-                with admin.transaction():
-                    as_person(admin, person)
-                    expected = {
-                        c
-                        for c in seeded
-                        if admin.execute("select app.can_access_case(%s, %s)", (c, action)).fetchone()[0]  # type: ignore[index]
-                    }
-                    expected_bundles = {
-                        bundles[c]
-                        for c in seeded
-                        if admin.execute("select app.can_access_bundle(%s, %s)", (bundles[c], action)).fetchone()[0]  # type: ignore[index]
-                    }
-                    got = {r[0] for r in admin.execute("select app.accessible_case_ids(%s)", (action,))} & set(seeded)
-                    got_bundles = {
-                        r[0] for r in admin.execute("select app.accessible_bundle_ids(%s)", (action,))
-                    } & set(bundles.values())
+    """Nearly all the time goes on Postgres planning `app.case_access` again for every per-row call, so each person
+    asks for all their answers in one query, and the people are shared out over a few connections."""
+    cases = list(world.cases.values())
+    bundles = [admin.execute("select bundle_id from app.cases where id = %s", (c,)).fetchone()[0] for c in cases]  # type: ignore[index]
+
+    def compare(people: list[tuple[str, uuid.UUID | None]]) -> tuple[list[str], list[str], int]:
+        wrong: list[str] = []
+        compared: list[str] = []
+        allowed = 0
+        with psycopg.connect(admin_dsn) as own, psycopg.connect(api_dsn) as api:
+            for name, person in people:
+                with own.transaction():
+                    as_person(own, person)
+                    expected = per_row(own, PER_CASE, cases)
+                    expected_bundles = per_row(own, PER_BUNDLE, bundles)
+                    got = as_sets(own, CASE_SETS, cases)
+                    got_bundles = as_sets(own, BUNDLE_SETS, bundles)
                 with api.transaction():
                     as_person(api, person)
-                    api_got = {r[0] for r in api.execute("select app.accessible_case_ids(%s)", (action,))} & set(seeded)
-                allowed_somewhere += len(expected)
-                if got != expected or api_got != expected or got_bundles != expected_bundles:
-                    wrong.append(f"{name}/{action}")
+                    api_got = as_sets(api, CASE_SETS, cases)
+                for action in ACTIONS:
+                    compared.append(f"{name}/{action}")
+                    allowed += len(expected[action])
+                    if (
+                        got[action] != expected[action]
+                        or api_got[action] != expected[action]
+                        or got_bundles[action] != expected_bundles[action]
+                    ):
+                        wrong.append(f"{name}/{action}")
+        return wrong, compared, allowed
+
+    people = list(world.people.items())
+    with ThreadPoolExecutor(CONNECTIONS) as pool:
+        parts = list(pool.map(compare, [people[n::CONNECTIONS] for n in range(CONNECTIONS)]))
+    wrong = [w for part in parts for w in part[0]]
     assert not wrong, wrong
-    assert allowed_somewhere > 200  # the matrix really exercises the allowed side
+    compared = [c for part in parts for c in part[1]]
+    assert sorted(compared) == sorted(f"{name}/{action}" for name in world.people for action in ACTIONS)
+    assert sum(part[2] for part in parts) > 200  # the matrix really exercises the allowed side
 
 
 def test_an_unknown_action_gives_an_empty_set(world: World, admin: psycopg.Connection) -> None:

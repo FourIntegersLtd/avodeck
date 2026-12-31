@@ -16,7 +16,7 @@ Changes canvas board `S09-Reader`, which has no undo.
 
 ## The decision
 
-1. `verified` can go back to `suggested`. An `edited` or `rejected` fact is changed with the existing actions.
+1. `verified` can go back to `suggested`. An `edited` fact is changed with the existing actions. (Changed 2026-12-25, BLOCKS-001: so was a `rejected` one, but its only action was "correct", which checked a fact nobody had checked. Undo now also takes back "not right", to the status before it; migration 0240. Points 2 and 4 hold for it too; point 3 does not, because it restores what the writing rested on.)
 2. Named expert only (action `undo_check`; still named expert only if a pack widens checking duties).
 3. Refused once the fact is cited in an opinion or report, or is a point.
 4. The history is kept: a `fact_verifications` row and an audit row record the undo.

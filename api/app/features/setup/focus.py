@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 
 from psycopg import AsyncConnection
 
@@ -78,24 +79,30 @@ async def lock_numbering(conn: AsyncConnection, case_id: uuid.UUID) -> None:
     )
 
 
+def pack_term_id(issue_id: uuid.UUID, word: str) -> uuid.UUID:
+    """The id of a pack word on an issue. It is the same before the word is stored, so the expert can tick a word
+    the screen offers for an issue nobody has touched yet."""
+    return uuid.uuid5(issue_id, word.lower())
+
+
 async def add_pack_terms(
     conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, pack: MergedPack, wording: str
 ) -> int:
-    """Insert the pack's words for the issue's wording as suggested words (the expert can untick any). A word is
-    never added twice to an issue (any case), so this can be repeated after the wording changes. A word an earlier
-    reword took away (`retired`) comes back, ticked, when the wording brings it in again; one the expert unticked
-    stays unticked."""
-    added = 0
-    for topic, word in pack_terms(pack, wording):
-        cur = await conn.execute(
-            "insert into app.focus_terms (case_id, issue_id, term, origin, pack_topic_key, created_at)"
-            " values (%s, %s, %s, 'pack', %s, clock_timestamp())"
-            " on conflict (issue_id, lower(term)) do update set status = 'accepted', retired = false"
-            " where app.focus_terms.retired and app.focus_terms.status = 'removed' returning id",
-            (case_id, issue_id, word, topic),
+    """Insert the pack's words for the issue's wording as suggested words: unticked, for the expert to tick. A word
+    is never added twice to an issue (any case), so this can be repeated after the wording changes. A word already
+    there keeps the state it is in; one an earlier reword took away is offered again, unticked."""
+    rows = [(pack_term_id(issue_id, word), case_id, issue_id, word, topic) for topic, word in pack_terms(pack, wording)]
+    if not rows:
+        return 0  # sending no rows would still cost a turn
+    # One network turn, and still one statement a word: the screen lists words by the time each was stored
+    async with conn.cursor() as cur:
+        await cur.executemany(
+            "insert into app.focus_terms (id, case_id, issue_id, term, origin, pack_topic_key, created_at)"
+            " values (%s, %s, %s, %s, 'pack', %s, clock_timestamp())"
+            " on conflict (issue_id, lower(term)) do nothing",
+            rows,
         )
-        added += 1 if await cur.fetchone() else 0
-    return added
+        return cur.rowcount
 
 
 async def retire_pack_terms(conn: AsyncConnection, issue_id: uuid.UUID, pack: MergedPack, wording: str) -> int:
@@ -143,6 +150,31 @@ async def issue_standing_for(
         if stands_for(wordings, word_ids, (text, confirmed), ids or []):
             return uuid.UUID(str(issue_id))
     return None
+
+
+async def seeded_issue(conn: AsyncConnection, question_id: uuid.UUID) -> tuple[uuid.UUID, datetime] | None:
+    """The issue a question gave or was tied to, with when the question was added (read before it is removed)."""
+    cur = await conn.execute(
+        "select seeded_issue_id, created_at from app.questions where id = %s and seeded_issue_id is not null",
+        (question_id,),
+    )
+    row = await cur.fetchone()
+    return (row[0], row[1]) if row else None
+
+
+async def withdraw_issue_of_removed_question(
+    conn: AsyncConnection, case_id: uuid.UUID, issue_id: uuid.UUID, asked_at: datetime
+) -> None:
+    """Take out the expert-worded issue a removed question gave. An issue from the letter, one that was there before
+    the question, or one another question stands on is kept; a removed issue can still be brought back."""
+    cur = await conn.execute(
+        "update app.focus_issues set status = 'removed' where id = %s and case_id = %s and origin = 'expert'"
+        " and status <> 'removed' and created_at >= %s"
+        " and not exists (select 1 from app.questions q where q.seeded_issue_id = app.focus_issues.id) returning id",
+        (issue_id, case_id, asked_at),
+    )
+    if await cur.fetchone():
+        await audit.record(conn, action="focus.issue_changed", target=f"focus_issue:{issue_id}", case_id=case_id)
 
 
 async def seed_issues_from_questions(conn: AsyncConnection, case_id: uuid.UUID, pack: MergedPack) -> int:

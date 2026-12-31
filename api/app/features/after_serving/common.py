@@ -204,14 +204,36 @@ async def page_words(conn: Any, crypto: CaseCrypto, case_id: uuid.UUID, page_id:
     return list(apply_corrections(dict(words), corrections).items()) if corrections else words
 
 
+async def pages_words(
+    conn: Any, crypto: CaseCrypto, case_id: uuid.UUID, page_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[str, str]]]:
+    """`page_words` of several pages, in one query for the words and one for the corrections."""
+    out: dict[uuid.UUID, list[tuple[str, str]]] = {page_id: [] for page_id in page_ids}
+    if not out:
+        return out
+    cur = await conn.execute(
+        "select page_id, word_id, text from app.ocr_words where page_id = any(%s)"
+        " and bundle_id = (select bundle_id from app.cases where id = %s) order by page_id, n",
+        (list(out), case_id),
+    )
+    for page_id, wid, sealed in await cur.fetchall():
+        text = await crypto.decrypt(conn, case_id, bytes(sealed), purpose=word_purpose(page_id, str(wid)))
+        out[page_id].append((str(wid), text.decode()))
+    for page_id, corrections in (await current_corrections(conn, crypto, case_id, out)).items():
+        out[page_id] = list(apply_corrections(dict(out[page_id]), corrections).items())
+    return out
+
+
 # --- citations ------------------------------------------------------------------------------------------
 
 
-async def check_citations(conn: Any, case_id: uuid.UUID, reads: PageReadLog | None, refs: Sequence[Citation]) -> None:
+async def check_citations(
+    conn: Any, case_id: uuid.UUID, reads: PageReadLog | None, refs: Sequence[Citation], crypto: CaseCrypto
+) -> None:
     """Every citation names a citable fact on its own page, quoting words of its value (rule 2)."""
     if not refs:
         return
-    facts = {f.id: f for f in await citable_facts(conn, case_id, reads)}
+    facts = {f.id: f for f in await citable_facts(conn, case_id, reads, crypto)}
     for ref in refs:
         fact = facts.get(ref.fact_id)
         if fact is None or fact.page_id != ref.page_id or not quote_within(ref.quote_verbatim, fact.value):

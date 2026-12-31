@@ -1,7 +1,7 @@
 // Screen 9b, Reading by transcript (ADR 0028): every entry in date order, in chapters (the contents, a section, a list
 // of pages). The browser only reports how long each entry was on screen; the server decides when a page counts as read,
 // and suggestions never show here. Where you are lives in the address (`?section=`), so Back works.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -13,6 +13,7 @@ import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-c
 import { Button, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, ProgressBar, Spinner } from "../../foundation/ui";
 import { count } from "./data";
 import { pageImage } from "../../foundation/lib/pageImageCache";
+import { PAGE_ORDER } from "./entryLinks";
 import { w } from "./words";
 import { saveBlob } from "../../foundation/lib/files";
 import { appendices as appendixLists, NO_ENTRIES, TranscriptContents, UNREAD } from "./TranscriptContents";
@@ -159,6 +160,28 @@ function PagePicture({ caseId, pageNo, onSeen }: { caseId: string; pageNo: numbe
   );
 }
 
+/** One printed line, with the words the computer was not sure of marked where they stand. The server counts places in
+ * whole characters (code points), so the line is cut the same way. A mark is said as well as shown. */
+function MarkedLine({ text, marks }: { text: string; marks: Schemas["TranscriptUnsure"][] }) {
+  if (marks.length === 0) return text;
+  const characters = Array.from(text);
+  const cut = (from: number, to?: number) => characters.slice(from, to).join("");
+  return (
+    <>
+      {marks.map((m, i) => (
+        <Fragment key={m.start}>
+          {cut(marks[i - 1]?.end ?? 0, m.start)}
+          <mark className="rd-entry__unsure">
+            {cut(m.start, m.end)}
+            <span className="av-visually-hidden"> {w("transcript.unsure_word")}</span>
+          </mark>
+        </Fragment>
+      ))}
+      {cut(marks[marks.length - 1]!.end)}
+    </>
+  );
+}
+
 /** `level` is the heading level of the entry's own line: 5 under a month, 4 under "No date" (which has no month). */
 function EntryCard({ entry, caseId, onSeen, level }: { entry: Entry; caseId: string; onSeen: SeenFn; level: 2 | 4 | 5 }) {
   const ref = useRef<HTMLElement>(null);
@@ -188,14 +211,17 @@ function EntryCard({ entry, caseId, onSeen, level }: { entry: Entry; caseId: str
       observer.disconnect();
     };
   }, [entry.id, onSeen, open]);
-  const day = entry.event_date ? formatDay(entry.event_date, undefined, "short") : w("transcript.undated");
+  const day = entry.event_date ? formatDay(entry.event_date, undefined, "medium") : w("transcript.undated");
   const Head = `h${level}` as const;
+  const unsure = entry.unsure ?? []; // an API older than this screen sends none
+  const marksOf = (part: Schemas["TranscriptUnsure"]["part"], line: number) => unsure.filter((m) => m.part === part && m.line === line);
   const author = entry.author_label ? t(entry.author_label, {}, humanise(entry.author_role ?? "")) : null;
   return (
     <article ref={ref} id={`entry-${entry.id}`} tabIndex={-1} className={`rd-entry rd-entry--row${entry.folded ? " rd-entry--folded" : ""}`} aria-label={w("transcript.entry_label", { page: entry.page_no })}>
       <div className="rd-entry__gutter">
         <Link className="rd-entry__page" to={`/cases/${caseId}/read/${entry.page_no}`}>{w("read.page_ref", { page: entry.page_no })}</Link>
         <span className="rd-entry__date">{day}</span>
+        {entry.date_basis === "please_check" && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
       </div>
       <div className="rd-entry__body">
         <Head className="rd-entry__head">
@@ -205,16 +231,17 @@ function EntryCard({ entry, caseId, onSeen, level }: { entry: Entry; caseId: str
             <span key={key} className="rd-entry__chip">{t(entry.result_labels[i] ?? key, {}, humanise(key))}</span>
           ))}
         </Head>
+        {unsure.length > 0 && <p className="rd-unsure">{w("transcript.unsure")}</p>}
         {entry.before.length > 0 && <p className="rd-entry__also">{w("transcript.also_on_page")}</p>}
         {entry.before.map((line, i) => (
-          <p key={`b${i}`} className="rd-entry__line rd-entry__line--around">{line}</p>
+          <p key={`b${i}`} className="rd-entry__line rd-entry__line--around"><MarkedLine text={line} marks={marksOf("before", i)} /></p>
         ))}
         {entry.lines.map((line, i) => (
-          <p key={i} className="rd-entry__line">{line}</p>
+          <p key={i} className="rd-entry__line"><MarkedLine text={line} marks={marksOf("lines", i)} /></p>
         ))}
         {entry.after.length > 0 && <p className="rd-entry__also">{w("transcript.also_on_page")}</p>}
         {entry.after.map((line, i) => (
-          <p key={`a${i}`} className="rd-entry__line rd-entry__line--around">{line}</p>
+          <p key={`a${i}`} className="rd-entry__line rd-entry__line--around"><MarkedLine text={line} marks={marksOf("after", i)} /></p>
         ))}
         {entry.folded && !open && <Button variant="secondary" onClick={() => setOpen(true)}>{w("transcript.unfold")}</Button>}
         <Link to={`/cases/${caseId}/read/${entry.page_no}`}>{w("transcript.see_page")}</Link>
@@ -642,7 +669,7 @@ export function TranscriptRead() {
       <header className="rd-transcript__bar">
         <h1>{w("transcript.heading")}</h1>
         <div className="rd-transcript__actions">
-          <LinkButton variant="secondary" to={`/cases/${caseId}/read`}>{w("transcript.page_by_page")}</LinkButton>
+          <LinkButton variant="secondary" to={`/cases/${caseId}/read`} state={PAGE_ORDER}>{w("transcript.page_by_page")}</LinkButton>
           <Menu label={w("transcript.download_menu")} trigger={w("transcript.download_menu")}>
             <MenuSection>
               <MenuItem onClick={() => void download("docx")} disabled={preparingFile || status !== "ready"}>

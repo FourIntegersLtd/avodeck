@@ -31,8 +31,8 @@ class Case:
         self.admin, self.api_db = admin, api_db
         self.expert = seed.person()
         org = seed.org(kind="personal", members={self.expert: "owner"})
-        self.case = seed.case(org, self.expert, status="active")
         admin.execute("update app.people set focus_review_default = true where id = %s", (self.expert,))
+        self.case = seed.case(org, self.expert, status="active")
         seed.flag("focus_filter", "person", self.expert)
         self.pack = load_library(LAUNCH_ROOT, FIXTURE_ROOT).combine(*FIXTURE.codes)
         self.numbers = 0

@@ -13,20 +13,24 @@ from fastapi import Depends, Request, Response
 from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, check_case_access, require_case_access
 from app.core.contracts.today import CarryOn
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, router, stale
-from app.core.stage import stage_and_carry_on
+from app.core.stage import furthest_steps, stage_and_carry_on
+
+# A label is trimmed first, so one made only of spaces is refused.
+CaseLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 cases_router = router(prefix="/v1/cases", tags=["cases"])
 
 _COLUMNS = (
     "id, organisation_id, named_expert_id, jurisdiction, case_type, specialty, expert_role, label,"
-    " party_role, instructing_party_type, court_track, due_date, subject_status, period_start, period_end, status,"
+    " party_role, instructing_party_type, court_track, court_number, due_date, subject_status, period_start,"
+    " period_end, status,"
     " on_hold, stage, version, created_at, updated_at,"
     " app.case_ever_served(id) as ever_served"
 )
@@ -44,6 +48,7 @@ class Case(BaseModel):
     party_role: str | None
     instructing_party_type: str | None
     court_track: str | None
+    court_number: str | None = None  # named by the pack's `court_number` word
     due_date: date | None
     subject_status: str | None = None
     period_start: date | None = None
@@ -63,14 +68,20 @@ class CaseUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    label: str = Field(default="", min_length=1, max_length=200, validate_default=False)
+    label: CaseLabel = Field(default="", validate_default=False)
     due_date: date | None = None
     party_role: str | None = Field(default=None, max_length=100)
     instructing_party_type: str | None = Field(default=None, max_length=100)
     court_track: str | None = Field(default=None, max_length=100)
+    court_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
     subject_status: str | None = Field(default=None, max_length=100)
     period_start: date | None = None
     period_end: date | None = None
+
+    @field_validator("court_number")
+    @classmethod
+    def _blank_is_none(cls, value: str | None) -> str | None:
+        return value or None
 
 
 class CaseCreate(BaseModel):
@@ -83,7 +94,7 @@ class CaseCreate(BaseModel):
     case_type: str = Field(max_length=100)
     specialty: str = Field(max_length=100)
     expert_role: str | None = Field(default=None, max_length=100)
-    label: str = Field(min_length=1, max_length=200)
+    label: CaseLabel
     party_role: str | None = Field(default=None, max_length=100)
     instructing_party_type: str | None = Field(default=None, max_length=100)
     court_track: str | None = Field(default=None, max_length=100)
@@ -184,7 +195,7 @@ async def create_case(body: CaseCreate, request: Request, conn: DbConn, response
         await cur2.execute(sql.SQL("select {} from app.cases where id = %s").format(sql.SQL(_COLUMNS)), (case_id,))
         created = await cur2.fetchone()
     assert created is not None
-    return _case(request, created, access, response)
+    return await _case(request, created, access, conn, response)
 
 
 async def _today(conn: DbConn) -> date:
@@ -205,9 +216,12 @@ async def _is_nameable(conn: DbConn, organisation_id: uuid.UUID, person_id: uuid
     return bool(found and found[0])
 
 
-def _case(request: Request, row: dict[str, object], access: CaseAccess, response: Response) -> Case:
+async def _case(request: Request, row: dict[str, object], access: CaseAccess, conn: DbConn, response: Response) -> Case:
+    reached = await furthest_steps(conn, request.app.state.packs, [row], crypto=request.app.state.crypto)
     response.headers["etag"] = etag(int(row.pop("version")))  # type: ignore[call-overload]
-    row["stage"], row["carry_on"] = stage_and_carry_on(request.app.state.packs, row)
+    row["stage"], row["carry_on"] = stage_and_carry_on(
+        request.app.state.packs, row, reached.get(cast(uuid.UUID, row["id"]))
+    )
     return Case(**row, allowed_actions=list(access.allowed_actions))  # type: ignore[arg-type]
 
 
@@ -223,7 +237,7 @@ async def get_case(
         await cur.execute(sql.SQL("select {} from app.cases where id = %s").format(sql.SQL(_COLUMNS)), (case_id,))
         row = await cur.fetchone()
     assert row is not None  # require_case_access has already answered 404
-    return _case(request, row, access, response)
+    return await _case(request, row, access, conn, response)
 
 
 @cases_router.patch("/{case_id}", response_model=Case)
@@ -265,4 +279,4 @@ async def update_case(
     await audit.record(
         conn, action="case.updated", target=f"case:{case_id}", case_id=case_id, organisation_id=row["organisation_id"]
     )
-    return _case(request, row, access, response)
+    return await _case(request, row, access, conn, response)

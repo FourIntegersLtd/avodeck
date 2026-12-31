@@ -1,7 +1,8 @@
 """Screen 18: mark a signed version served, add servings and corrections, and withdraw a served version.
 
 `POST .../versions/{v}/serve` (named expert, step-up) needs a locked version (409 `not_locked`,
-`already_served`): it records the first serving (`served_on`, no later than today in the pack's timezone,
+`already_served`), and no other main report of the case served and not withdrawn (409 `served_use_supplementary`,
+rule 8): it records the first serving (`served_on`, no later than today in the pack's timezone,
 and `sent_via`), moves the version to served and the case to served, writes to the audit log and emits
 `report_served`. `GET/POST .../servings` list servings and add another one or a correction (with a
 reason) to a served version (409 `not_served`). `POST .../withdraw` (step-up) withdraws a served version
@@ -20,10 +21,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core import audit
 from app.core.contracts import events
+from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.errors import ApiError
 from app.core.http import DbConn
-from app.features.report.common import Pack, Serve, View, Withdraw, invalid, not_found
+from app.features.report.common import Pack, Serve, View, Withdraw, hold_versions, invalid, not_found, served_already
 from app.features.report.router import router
+from app.features.report.routes_sign import require_recipient_address
 
 SentVia = Literal["email", "post", "portal", "hand", "other"]
 
@@ -85,6 +88,19 @@ async def _status(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> str:
     return str(row[0])
 
 
+async def _refuse_a_second_report(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
+    """Rule 8: one main report is served at a time; a correction goes through the supplementary report, which this
+    leaves alone. Two serves at once take turns, and one that waited for a signature sees what was signed."""
+    await hold_versions(conn, case_id)
+    cur = await conn.execute(
+        "select id, status from app.report_versions where case_id = %s and type <> all(%s) and status <> 'draft'",
+        (case_id, list(AFTER_SERVING_TYPES)),
+    )
+    statuses = dict(await cur.fetchall())
+    if version_id in statuses and any(s == "served" for v, s in statuses.items() if v != version_id):
+        raise served_already()
+
+
 def _not_future(served_on: date, timezone: str) -> None:
     if served_on > datetime.now(ZoneInfo(timezone)).date():
         raise invalid("served_on")
@@ -124,12 +140,15 @@ async def serve_version(
     conn: DbConn,
     pack: Pack,
 ) -> VersionStatus:
+    await _refuse_a_second_report(conn, case_id, version_id)
     status = await _status(conn, case_id, version_id)
     if status == "draft":
         raise ApiError("not_locked", "Sign this version first.", 409)
     if status != "locked":
         raise ApiError("already_served", "This version has already been served.", 409)
     _not_future(body.served_on, pack.timezone)
+    if body.sent_via == "email":  # by hand or post needs no address
+        await require_recipient_address(conn, case_id)
     await conn.execute("update app.report_versions set status = 'served' where id = %s", (version_id,))
     await _add_serving(conn, case_id, version_id, body)
     await conn.execute("update app.cases set status = 'served' where id = %s and status <> 'served'", (case_id,))
@@ -160,6 +179,8 @@ async def add_serving(
     if await _status(conn, case_id, version_id) != "served":
         raise ApiError("not_served", "Only a served version has servings.", 409)
     _not_future(body.served_on, pack.timezone)
+    if body.sent_via == "email" and body.correction_of is None:  # a correction records what already happened
+        await require_recipient_address(conn, case_id)
     out = await _add_serving(conn, case_id, version_id, body)
     await audit.record(conn, action="report.serving_added", target=f"report_version:{version_id}", case_id=case_id)
     return out

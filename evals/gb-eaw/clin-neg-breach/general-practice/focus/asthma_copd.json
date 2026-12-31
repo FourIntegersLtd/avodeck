@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "asthma_copd",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "It is alleged that between October 2016 and January 2017 the Defendant failed to review the Deceased's poorly controlled asthma despite excessive reliever inhaler use, and that she died of an acute attack on 28 January 2017.",
+ "period": {
+  "start": "2016-10-01",
+  "end": "2017-01-28"
+ },
+ "entries": [
+  {"id": "ast-p01", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-06-14", "text": "Flu clinic list check. Peak flow 190 (best 460). Flu jab given.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Peak flow 190", "best 460"]},
+  {"id": "ast-p02", "kind": "repeat_prescription_request", "source_type": "primary_care_record", "event_date": "2016-08-09", "text": "Salbutamol inhaler x 3 please, last had three on 22 July.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Salbutamol inhaler x 3", "last had three on 22 July"]},
+  {"id": "ast-p03", "kind": "appointment_booking", "source_type": "primary_care_record", "event_date": "2016-07-12", "text": "Asthma review, nurse. DNA x3. Exception reported.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Asthma review", "DNA"]},
+  {"id": "ast-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-03-08", "text": "Annual review. No night waking, no wheeze, no admissions. Continue.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No night waking", "no wheeze", "no admissions"]},
+  {"id": "ast-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-09-06", "text": "Weezy since cold, ashma pump not touching it. Pred 5 days?", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["Weezy", "ashma"]},
+  {"id": "ast-p06", "kind": "note", "source_type": "hospital", "event_date": "2016-05-17", "text": "PEFR 38%, nebs x3, ICS not taken. ITU review.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["PEFR 38%", "nebs x3", "ICS", "ITU"]},
+  {"id": "ast-p07", "kind": "consultation", "source_type": "out_of_hours", "event_date": "2016-09-13", "text": "t1ght + wheczy, ta|k1ng 1n w0rds. sots 9l. ncb g1ven h0me", "ocr_confidence": 0.63, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["t1ght + wheczy", "ta|k1ng 1n w0rds"]},
+  {"id": "ast-p08", "kind": "note", "source_type": "hospital", "event_date": "2003-11-25", "text": "Children's ward. Ventilated for two days after severe bronchospasm.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Ventilated for two days", "severe bronchospasm"]},
+  {"id": "ast-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-08-30", "text": "Eczema cream. School trip form. Swimming badge. Sleeps propped up on four pillows, whistling all night. Glasses broken.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Sleeps propped up on four pillows, whistling all night"]},
+  {"id": "ast-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2016-01-19", "text": "ZZA101 severe, no free text.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZA101"]},
+  {"id": "ast-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2016-09-20", "text": "Mother: lips went blue at netball, gets through a blue puffer in a week, cannot blow out her birthday candles.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["lips went blue at netball", "gets through a blue puffer in a week", "cannot blow out her birthday candles"]},
+  {"id": "ast-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-04-14", "text": "New patient. Aunt died in an asthma attack. Cat at home.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Aunt died in an asthma attack"]},
+  {"id": "ast-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-07-22", "text": "Whistling teacher, sore lips. Balm.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ast-n002", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2011-07-14", "text": "Chronic pain group leaflet, wrong patient, removed.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ast-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-05-22", "text": "Pump trainers rub heel.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ast-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-10-31", "text": "Blue nail varnish masks finger probe, removed, reading 99.", "planted": false, "core": true, "lookalike": true},
+  {"id": "ast-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-07-23", "text": "Inhaled a fly while cycling, coughed up, fine.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ast-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-09-13", "text": "Attack of hiccups, stopped.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ast-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-05-07", "text": "Cat scratch, clean.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ast-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-11-30", "text": "Peak of Kilimanjaro trek, altitude leaflet.", "planted": false, "core": false, "lookalike": true},
+  {"id": "ast-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-04-10", "text": "Seborrhoeic wart on back, reassured.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n010", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-12-29", "text": "Skin tag under arm, catches on bra. Private removal explained.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-05-05", "text": "Dry skin on shins. Thick moisturiser.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-02-25", "text": "Plantar fasciitis. Heel pads and stretches.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n013", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-10-08", "text": "Cataract query, optician letter awaited.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n014", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-01-06", "text": "Hoarse after choir festival, rest voice.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n015", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-11-27", "text": "Wrist ache from typing. Workstation advice.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n016", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-01-09", "text": "Corn on little toe. Pads from chemist.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n017", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-07-19", "text": "Mallet finger, splint for six weeks.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n018", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-06-22", "text": "Eyelid cyst, small, warm bathing.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n019", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-07-09", "text": "Dupuytren's little finger, table top test normal. Watch.", "planted": false, "core": false, "lookalike": false},
+  {"id": "ast-n020", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-07-24", "text": "Lipoma on forearm, no change in ten years.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

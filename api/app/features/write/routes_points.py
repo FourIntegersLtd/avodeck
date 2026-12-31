@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
 from app.core.auth.access import CaseAccess, require_case_access
+from app.core.contracts.fact_values import open_rows, value_columns
 from app.core.contracts.facts import Fact
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag, stale
@@ -35,13 +36,14 @@ from app.features.write.common import (
     Queued,
     View,
     Write,
+    _crypto,
+    asked_question,
     case_pack,
     citable,
     hold_facts,
     invalid,
     limit_model_calls,
     not_found,
-    question_header,
     refused,
     require_question,
 )
@@ -50,7 +52,7 @@ from app.features.write.routes_range_note import RangeNote, range_note
 from app.features.write.routes_witness import ClaimOut, ComparisonOut, comparison_states, open_claims
 
 _POINT = (
-    "select p.*, f.page_id, f.kind, f.value, f.event_date, pg.bundle_page_no as page_no from app.points p"
+    "select p.*, f.page_id, f.kind, {value}, f.event_date, pg.bundle_page_no as page_no from app.points p"
     " join app.facts f on f.id = p.fact_id join app.pages pg on pg.id = f.page_id"
 )
 
@@ -130,6 +132,15 @@ async def _rows(conn: DbConn, sql: str, args: tuple[Any, ...]) -> list[dict[str,
         return await cur.fetchall()
 
 
+async def _point_rows(
+    request: Request, conn: DbConn, case_id: uuid.UUID, sql: str, args: tuple[Any, ...]
+) -> list[dict[str, Any]]:
+    """Rows of a select naming `{value}` for the fact's value, with that value opened."""
+    rows = await _rows(conn, sql.format(value=await value_columns(conn)), args)
+    await open_rows(conn, lambda: _crypto(request), case_id, rows, id_key="fact_id")
+    return rows
+
+
 async def _page_numbers(conn: DbConn, page_ids: set[uuid.UUID]) -> dict[uuid.UUID, int]:
     cur = await conn.execute("select id, bundle_page_no from app.pages where id = any(%s)", (list(page_ids),))
     return {r[0]: r[1] for r in await cur.fetchall()}
@@ -153,13 +164,15 @@ async def list_points(
     case_id: uuid.UUID, question_id: uuid.UUID, request: Request, access: View, conn: DbConn, crypto: Crypto
 ) -> Points:
     """The points on one question, flagged facts first, then by side; and the citable facts not yet used."""
-    await require_question(conn, case_id, question_id)
+    asked = await asked_question(conn, case_id, question_id)
     pack = await case_pack(request, conn, case_id)
     sides = pack.point_sides()
     order = {s["code"]: i for i, s in enumerate(sides)}
     flagged = await services.current().flags.flagged_for_points(conn, case_id)
-    rows = await _rows(
+    rows = await _point_rows(
+        request,
         conn,
+        case_id,
         _POINT + " where p.case_id = %s and p.question_id = %s order by p.created_at, p.id",
         (case_id, question_id),
     )
@@ -185,7 +198,7 @@ async def list_points(
         claims=claims,
         comparisons=await comparison_states(conn, case_id, pack),
         range_note=note,
-        question=await question_header(conn, pack, case_id, question_id),
+        question=asked.header(pack),
     )
 
 
@@ -236,11 +249,17 @@ async def add_point(
     fact = next((f for f in await _linked(request, conn, case_id, question_id) if f.id == adding.fact_id), None)
     if fact is None:
         raise invalid("fact_id")
-    return await _place(conn, response, case_id, question_id, fact, adding.side)
+    return await _place(request, conn, response, case_id, question_id, fact, adding.side)
 
 
 async def _place(
-    conn: DbConn, response: Response, case_id: uuid.UUID, question_id: uuid.UUID, fact: Fact, side: str
+    request: Request,
+    conn: DbConn,
+    response: Response,
+    case_id: uuid.UUID,
+    question_id: uuid.UUID,
+    fact: Fact,
+    side: str,
 ) -> PointOut:
     """Put the fact on a side as the expert's own point (409 when it already is one on this question)."""
     try:
@@ -255,19 +274,23 @@ async def _place(
     row = await cur.fetchone()
     assert row is not None
     await audit.record(conn, action="point.added", target=f"point:{row[0]}", case_id=case_id)
-    return await _answer(conn, response, case_id, row[0])
+    return await _answer(request, conn, response, case_id, row[0])
 
 
-async def _take_up(conn: DbConn, response: Response, case_id: uuid.UUID, point: dict[str, Any], side: str) -> PointOut:
+async def _take_up(
+    request: Request, conn: DbConn, response: Response, case_id: uuid.UUID, point: dict[str, Any], side: str
+) -> PointOut:
     """A point already on the question but not accepted (suggested, dismissed or stale): accept it on this side."""
     await conn.execute("update app.points set status = 'accepted', side = %s where id = %s", (side, point["id"]))
     for action in ["point.moved"] * (side != point["side"]) + ["point.accepted"]:
         await audit.record(conn, action=action, target=f"point:{point['id']}", case_id=case_id)
-    return await _answer(conn, response, case_id, point["id"])
+    return await _answer(request, conn, response, case_id, point["id"])
 
 
-async def _answer(conn: DbConn, response: Response, case_id: uuid.UUID, point_id: uuid.UUID) -> PointOut:
-    out = (await _rows(conn, _POINT + " where p.id = %s", (point_id,)))[0]
+async def _answer(
+    request: Request, conn: DbConn, response: Response, case_id: uuid.UUID, point_id: uuid.UUID
+) -> PointOut:
+    out = (await _point_rows(request, conn, case_id, _POINT + " where p.id = %s", (point_id,)))[0]
     response.headers["ETag"] = etag(out["version"])
     return _point(out, await services.current().flags.flagged_for_points(conn, case_id))
 
@@ -308,8 +331,8 @@ async def point_from_fact(
             (case_id, adding.question_id, fact.id),
         )
         if had and had[0]["status"] != "accepted":
-            return await _take_up(conn, response, case_id, had[0], adding.side)
-        return await _place(conn, response, case_id, adding.question_id, fact, adding.side)
+            return await _take_up(request, conn, response, case_id, had[0], adding.side)
+        return await _place(request, conn, response, case_id, adding.question_id, fact, adding.side)
 
 
 @router.post("/cases/{case_id}/questions/{question_id}/points/suggest", response_model=Queued, status_code=202)
@@ -365,7 +388,7 @@ async def change_point(
         raise refused(exc) from None
     for action in actions:
         await audit.record(conn, action=action, target=f"point:{point_id}", case_id=case_id)
-    return await _answer(conn, response, case_id, point_id)
+    return await _answer(request, conn, response, case_id, point_id)
 
 
 @router.patch("/cases/{case_id}/relevant-facts/{relevant_id}", response_model=RelevantOut)
@@ -394,9 +417,11 @@ async def dismiss_relevant(
         raise refused(exc) from None
     await audit.record(conn, action="relevant_fact.dismissed", target=f"relevant_fact:{relevant_id}", case_id=case_id)
     row = (
-        await _rows(
+        await _point_rows(
+            request,
             conn,
-            "select r.*, f.page_id, f.kind, f.value, f.event_date, pg.bundle_page_no as page_no"
+            case_id,
+            "select r.*, f.page_id, f.kind, {value}, f.event_date, pg.bundle_page_no as page_no"
             " from app.relevant_facts r join app.facts f on f.id = r.fact_id join app.pages pg on pg.id = f.page_id"
             " where r.id = %s",
             (relevant_id,),

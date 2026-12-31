@@ -29,6 +29,7 @@ from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.setup.services import SetupServices, configure
+from tests.http.test_setup_focus_confirm import confirm, give_period
 from tests.http.test_setup_questions_routes import (  # noqa: F401  (fixtures and helpers)
     FIXTURES,
     IDENTIFIERS,
@@ -96,7 +97,9 @@ async def test_the_letter_gives_its_issues_in_its_own_words(
     assert [i["text_verbatim"] for i in got["issues"]] == ISSUES
     assert [i["number"] for i in got["issues"]] == [1, 2]
     assert {(i["origin"], i["status"]) for i in got["issues"]} == {("letter", "suggested")}
-    assert all(i["page"] == 1 and i["confirmed_text"] is None and i["terms"] == [] for i in got["issues"])
+    assert all(i["page"] == 1 and i["confirmed_text"] is None for i in got["issues"])
+    # the pack's words for them are shown from the start, and none is ticked until the expert ticks it (FR-02)
+    assert not [t for i in got["issues"] for t in i["terms"] if t["ticked"]]
     assert got["version"] is None and got["reading"] is False
     assert len(model.requests) == 2  # the questions, then the issues
     # the identifiers are out before the model sees the letter (rule 7)
@@ -341,11 +344,21 @@ def _words(topic: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(t) for t in topic["terms"]))
 
 
+async def tick(client: Any, world: dict[str, uuid.UUID], issue: str, *words: str) -> None:
+    """The expert ticks each word by hand: nothing else ticks one."""
+    for word in words:
+        term_id, version = await _term_version(client, world, issue, word)
+        done = await client.patch(
+            url(world, f"focus/terms/{term_id}"), json={"ticked": True}, headers={"if-match": f'"{version}"'}
+        )
+        assert done.status_code == 200 and done.json()["ticked"] is True
+
+
 async def test_rewording_an_issue_swaps_the_pack_words_for_the_new_wording(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
     """The pack's words for the old wording go back to unticked, so confirming does not search for them; the
-    new wording's words come in; the expert's own and the model's ticked words stay as they were."""
+    new wording's words come in unticked; the expert's own and the model's ticked words stay as they were."""
     client = await client_for(world["expert"])
     first = (
         await client.post(url(world, "focus/issues"), json={"text": f"Whether {TOPIC_A['triggers'][0]} was seen"})
@@ -356,6 +369,7 @@ async def test_rewording_an_issue_swaps_the_pack_words_for_the_new_wording(
     kept_by_b = {w.lower() for w in _words(TOPIC_B)}
     only_a = [w for w in _words(TOPIC_A) if w.lower() not in kept_by_b]
     assert only_a, "the two topics share every word; the test needs two different topics"
+    await tick(client, world, first["id"], *only_a)
     got = await client.get(url(world, "focus"))
     version = next(i for i in got.json()["issues"] if i["id"] == first["id"])["version"]
     wording = f"Whether {TOPIC_B['triggers'][0]} was seen"
@@ -365,15 +379,17 @@ async def test_rewording_an_issue_swaps_the_pack_words_for_the_new_wording(
     assert patched.status_code == 200
     by_word = {t["term"].lower(): t for t in patched.json()["terms"]}
     assert all(by_word[w.lower()]["ticked"] is False and by_word[w.lower()]["status"] == "removed" for w in only_a)
-    assert all(by_word[w.lower()]["ticked"] is True for w in _words(TOPIC_B))
+    assert all(by_word[w.lower()]["ticked"] is False for w in _words(TOPIC_B))
     assert by_word["my own word"]["ticked"] is True and by_word["model word"]["ticked"] is True
-    done = await client.post(url(world, "focus/confirm"))
+    chosen = _words(TOPIC_B)[0]
+    await tick(client, world, first["id"], chosen)
+    give_period(admin, world)
+    done = await confirm(client, world)
     assert done.status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snapshot is not None
     confirmed = {t["term"].lower() for t in snapshot[0]["terms"]}
-    assert not confirmed & {w.lower() for w in only_a}
-    assert confirmed >= {w.lower() for w in _words(TOPIC_B)} | {"my own word", "model word"}
+    assert confirmed == {chosen.lower(), "my own word", "model word"}
 
 
 async def _term_version(client: Any, world: dict[str, uuid.UUID], issue: str, word: str) -> tuple[str, int]:
@@ -384,10 +400,11 @@ async def _term_version(client: Any, world: dict[str, uuid.UUID], issue: str, wo
     return term["id"], term["version"]
 
 
-async def test_rewording_back_to_an_earlier_wording_brings_its_pack_words_back(
+async def test_rewording_back_to_an_earlier_wording_offers_its_pack_words_again_unticked(
     client_for: ClientFor, world: dict[str, uuid.UUID], focus_on: None, admin: psycopg.Connection
 ) -> None:
-    """A word the new wording took away comes back with the old wording; a word the expert unticked stays unticked."""
+    """A word the new wording took away is offered again with the old wording, for the expert to tick; a word the
+    expert unticked stays unticked too."""
     client = await client_for(world["expert"])
     wording_a = f"Whether {TOPIC_A['triggers'][0]} was seen"
     wording_b = f"Whether {TOPIC_B['triggers'][0]} was seen"
@@ -397,6 +414,7 @@ async def test_rewording_back_to_an_earlier_wording_brings_its_pack_words_back(
     only_a = [w for w in _words(TOPIC_A) if w.lower() not in kept_by_b]
     assert len(only_a) >= 2
     unticked, *retired = only_a
+    await tick(client, world, issue, *only_a)
     term_id, term_version = await _term_version(client, world, issue, unticked)
     ticked_off = await client.patch(
         url(world, f"focus/terms/{term_id}"), json={"ticked": False}, headers={"if-match": f'"{term_version}"'}
@@ -414,14 +432,16 @@ async def test_rewording_back_to_an_earlier_wording_brings_its_pack_words_back(
     back = await reword(wording_a)
     assert back.status_code == 200
     by_word = {t["term"].lower(): t for t in back.json()["terms"]}
-    assert all(by_word[w.lower()]["ticked"] is True for w in retired)  # taken away and given back
+    assert all(by_word[w.lower()]["ticked"] is False for w in retired)  # taken away, and never ticked again for them
     assert by_word[unticked.lower()]["ticked"] is False  # the expert's own choice is kept
-    done = await client.post(url(world, "focus/confirm"))
+    await tick(client, world, issue, retired[0])
+    give_period(admin, world)
+    done = await confirm(client, world)
     assert done.status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snapshot is not None
     confirmed = {t["term"].lower() for t in snapshot[0]["terms"]}
-    assert {w.lower() for w in retired} <= confirmed and unticked.lower() not in confirmed
+    assert confirmed == {retired[0].lower()}
 
 
 async def test_confirming_an_edited_issue_changes_nothing(
@@ -467,7 +487,9 @@ async def test_a_word_two_topics_share_is_filed_under_the_topic_of_the_current_w
         url(world, f"focus/issues/{made['id']}"), json={"text": only_second}, headers={"if-match": f'"{version}"'}
     )
     assert patched.status_code == 200
-    assert (await client.post(url(world, "focus/confirm"))).status_code == 200
+    await tick(client, world, made["id"], word)
+    give_period(admin, world)
+    assert (await confirm(client, world)).status_code == 200
     snapshot = admin.execute("select snapshot from app.focus_versions where case_id = %s", (world["case"],)).fetchone()
     assert snapshot is not None
     keys = {t["term"].lower(): t["pack_topic_key"] for t in snapshot[0]["terms"]}

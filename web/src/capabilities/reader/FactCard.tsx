@@ -15,6 +15,8 @@ export interface FactCardProps {
   allFacts?: Schemas["FactOut"][];
   focused: boolean;
   busy: boolean;
+  /** The words of this suggestion the computer was not sure of, as it read them. */
+  unsureWords?: string[];
   editing: string | null;
   editingFields: Record<string, string> | null;
   /** While changing: whether Save may go (a "Please check" fact needs words chosen first). */
@@ -68,11 +70,11 @@ export interface FactCardProps {
 
 /** What the server's state machine lets the expert do with this fact (docs/spec/state-machines.md "Fact").
  * A checked fact may still be changed (the server refuses one in a served report); one flagged "Please
- * check" may also be confirmed again. */
+ * check" may also be confirmed again. One marked not right is never checked from there: Undo takes that back first. */
 export function allowed(fact: Schemas["FactOut"]): { correct: boolean; notRight: boolean; edit: boolean; timelineDate: boolean } {
   const checked = fact.status === "verified" || fact.status === "edited";
   return {
-    correct: fact.status === "suggested" || fact.status === "rejected" || (checked && fact.needs_recheck === true),
+    correct: fact.status === "suggested" || (checked && fact.needs_recheck === true),
     notRight: fact.status === "suggested" || checked,
     edit: fact.status === "suggested" || checked,
     timelineDate: checked && !fact.event_date,
@@ -107,6 +109,7 @@ export function FactCard(p: FactCardProps) {
   const checked = fact.status === "verified" || fact.status === "edited";
   const rejected = fact.status === "rejected";
   const recheck = checked && fact.needs_recheck === true;
+  const doubted = fact.status === "suggested" && fact.needs_recheck === true;
   const cls = cx("rd-card", p.focused && "rd-card--focus", checked && "rd-card--checked", rejected && "rd-card--rejected");
   const formProblem = p.formError ? (
     <div className="rd-form-error">
@@ -142,6 +145,7 @@ export function FactCard(p: FactCardProps) {
           ))}
         </dl>
       )}
+      {fields.length > 0 && p.editing === null && <p className="rd-hint">{w("fact.headings_ours")}</p>}
       {(fact.related ?? []).map((r) => {
         const live = p.allFacts?.find((f) => f.id === r.fact_id)?.status ?? r.status;
         const done = live === "verified" || live === "edited";
@@ -152,22 +156,37 @@ export function FactCard(p: FactCardProps) {
               {w("read.related", { kind: kindLabel(p.pack, r.kind), date: longDate(r.event_date) })}
               <br />
               {w(done ? "read.related_checked" : "read.related_open", { value: r.value ?? "" })}
+              {!done && r.date_to_check && <br />}
+              {!done && r.date_to_check && <span className="rd-entry__check">{w("transcript.date_unclear")}</span>}
             </span>
           </p>
         );
       })}
       {fact.cites_correction && <p className="rd-read-by-you">{w("fact.read_by_you")}</p>}
       {recheck && <p className="rd-note">{w("fact.recheck")}</p>}
-      {fact.status === "suggested" && fact.unsure_words && <p className="rd-unsure">{w("fact.unsure")}</p>}
+      {doubted && <p className="rd-note">{w("fact.doubted")}</p>}
+      {!rejected && fact.unsure_words && (
+        <div className="rd-unsure">
+          <p>{w(checked && !recheck ? "fact.unsure_checked" : "fact.unsure")}</p>
+          {p.unsureWords && p.unsureWords.length > 0 && (
+            <p className="rd-unsure__words">
+              {p.unsureWords.map((text, i) => (
+                <mark key={i}>{text}</mark>
+              ))}
+            </p>
+          )}
+        </div>
+      )}
+      {fact.status === "suggested" && fact.date_basis === "please_check" && <p className="rd-note">{w("fact.date_unclear")}</p>}
       {fact.flagged && (
         <p className="rd-cuts">
           <strong>{w("fact.in_points_against")}</strong>
         </p>
       )}
 
-      {rejected ? (
+      {rejected ? fact.can_undo_not_right && (
         <div className="rd-actions">
-          <Button variant="secondary" disabled={p.busy} onClick={p.onCorrect}>
+          <Button variant="secondary" disabled={p.busy} onClick={p.onUndo}>
             {w("fact.undo")}
           </Button>
         </div>

@@ -101,9 +101,10 @@ def page_schema(pack: MergedPack) -> dict[str, Any]:
             "if": {"properties": {"kind": {"const": kind["key"]}}},
             "then": {
                 "properties": {
+                    # A narrowing only, not a second declaration: `fields` is declared and closed in the base
+                    # shape below, so another kind's field (a letter given a clinician's name) does not throw
+                    # the whole page away. `checked_fields` drops it.
                     "fields": {
-                        "type": "object",
-                        "additionalProperties": False,
                         "properties": {
                             name: {"type": _FIELD_TYPES.get(str(t), ["string", "null"]), "maxLength": _SPAN}
                             for name, t in kind.get("fields", {}).items()
@@ -259,6 +260,9 @@ def with_header(page: str, header: str) -> str:
 _PAGE_CODE = {"no_words": "no_cited_words"}
 
 
+CROSSED_OUT = "crossed_out"  # a fact was dropped because it cites a crossed-out word
+
+
 @dataclass(frozen=True)
 class Sorted:
     kept: list[Mapping[str, Any]]
@@ -272,6 +276,8 @@ def sort_facts(output: Mapping[str, Any], words: Mapping[str, str], struck: set[
     clean = [f for f in facts if not set(f.get("word_ids", [])) & struck]
     kept, refused = provenance.check_items(clean, words)
     codes = list(dict.fromkeys(_PAGE_CODE.get(r.reason, r.reason) for r in refused))
+    if len(clean) < len(facts):
+        codes.append(CROSSED_OUT)
     return Sorted(kept=list(kept), refused=len(refused), struck=len(facts) - len(clean), codes=codes)
 
 
@@ -284,7 +290,8 @@ def checked_fields(
     resolved: dt.date | None,
     pack: MergedPack,
 ) -> dict[str, Any]:
-    """The fact's fields the page supports; any other is dropped, never stored as the model gave it (rule 2).
+    """The fact's fields the page supports; any other is dropped, never stored as the model gave it (rule 2),
+    as is a field its kind does not have.
 
     A text field is kept only when its words are found in the words the fact cites, or in the page's own words (a
     clinician's name printed on another line); text found nowhere on the page is dropped (`provenance.supported`). A
@@ -296,7 +303,10 @@ def checked_fields(
     cited = [w for w in word_ids if w in words]
     date_name = dates.date_field(pack, kind)
     out: dict[str, Any] = {}
+    own: Collection[str] = next((k.get("fields", {}) for k in pack.fact_kinds() if k["key"] == kind), {})
     for name, value in fields.items():
+        if name not in own:
+            continue
         if value is None or isinstance(value, bool):
             out[name] = value
         elif not isinstance(value, str) or not value.strip():
@@ -428,11 +438,13 @@ def page_births(
     pack: MergedPack,
     births: Collection[dt.date],
     anchor: dt.date | None,
+    lines: Mapping[str, int] | None = None,
 ) -> tuple[set[dt.date], set[str]]:
-    """The page's birth dates (the recorded ones and every date printed after a birth label) and the words
-    of the labelled ones, which never date anything."""
-    ids, labelled = dates.labelled_births([(w, t) for w, t in ordered if w not in struck], pack, anchor)
-    return {*births, *labelled}, ids
+    """The page's birth dates and the words that never date anything, as facts read them (`date_repair`): with a
+    date of birth recorded, a date that only follows an empty or doubtful label is not one of either."""
+    live = [(w, t) for w, t in ordered if w not in struck]
+    reading = date_repair.birth_reading(live, lines, pack, anchor, births)
+    return set(reading.dates), set(reading.left_out)
 
 
 def _dated_inside(
@@ -442,10 +454,11 @@ def _dated_inside(
     pack: MergedPack,
     births: Collection[dt.date],
     anchor: dt.date | None,
+    lines: Mapping[str, int] | None,
 ) -> list[dates.Printed]:
     """The dates printed in `inside` that can date an entry: no birth date (recorded or found by its label), and
     with an `anchor` a two-digit year is read in its century (it stays ambiguous when no century fits)."""
-    every, labelled_words = page_births(ordered, struck, pack, births, anchor)
+    every, labelled_words = page_births(ordered, struck, pack, births, anchor, lines)
     found = [d for d in dates.find(inside, pack) if not labelled_words.intersection(d.word_ids)]
     found = _without_births(found, every)
     if anchor is None:
@@ -494,6 +507,12 @@ def _only_in_footer(
     return bool(sources) and all(lines.get(w) == last_line for d in sources for w in d.word_ids)
 
 
+def _prints_again(inside: Sequence[tuple[str, str]], pack: MergedPack, days: Collection[dt.date]) -> bool:
+    """Whether the entry's words print one of `days` (the page's doubtful birth readings)."""
+    return any(d.value in days for d in dates.find(inside, pack))
+
+
+@dates.reading_pages()
 def entry_date(
     entry: Entry,
     ordered: Sequence[tuple[str, str]],
@@ -503,10 +522,11 @@ def entry_date(
     lines: Mapping[str, int] | None = None,
     page_size: int | None = None,
     anchor: dt.date | None = None,
+    received: dt.date | None = None,
 ) -> tuple[Any, str | None]:
-    """`_read_entry_date`, with a date before birth or after today marked to check (U-052)."""
+    """`_read_entry_date`, with a date before birth or after the records were received marked to check (U-052)."""
     when, basis = _read_entry_date(entry, ordered, struck, pack, dates_of_birth, lines, page_size, anchor)
-    return dates.checked(when, basis, dates_of_birth)
+    return dates.checked(when, basis, dates_of_birth, received or anchor)
 
 
 def _read_entry_date(
@@ -540,7 +560,7 @@ def _read_entry_date(
     inside = [
         (w, t) for n, (w, t) in enumerate(ordered, start=1) if entry.first_n <= n <= entry.last_n and w not in struck
     ]
-    found = _dated_inside(inside, ordered, struck, pack, set(dates_of_birth), anchor)
+    found = _dated_inside(inside, ordered, struck, pack, set(dates_of_birth), anchor, lines)
     chosen = None
     if not any(d.ambiguous for d in found):
         chosen = _choose(found)
@@ -548,12 +568,22 @@ def _read_entry_date(
             chosen = _choose(_on_first_line(found, inside, lines))
         if chosen is not None and _only_in_footer(chosen, found, entry, ordered, lines, page_size):
             chosen = None
+    basis: str | None
     if chosen is not None:
         from_century = all(d.century for d in found if d.value == chosen)
-        return chosen, dates.PRINTED_CENTURY if from_century else dates.PRINTED
-    return (None, dates.PLEASE_CHECK) if found else (None, None)
+        basis = dates.PRINTED_CENTURY if from_century else dates.PRINTED
+    else:
+        basis = dates.PLEASE_CHECK if found else None
+    live = [(w, t) for w, t in ordered if w not in struck]
+    reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
+    cited = [w for d in found if d.value == chosen for w in d.word_ids]
+    when, basis = date_repair.guard_entry(chosen, basis, cited, [w for w, _ in inside], live, reading)
+    if when is None and _prints_again(inside, pack, reading.unsure):
+        return None, dates.PLEASE_CHECK
+    return when, basis
 
 
+@dates.reading_pages()
 def repair_entry_date(
     entry: Entry,
     ordered: Sequence[tuple[str, str]],
@@ -578,24 +608,110 @@ def repair_entry_date(
     inside = [
         (w, t) for n, (w, t) in enumerate(ordered, start=1) if entry.first_n <= n <= entry.last_n and w not in struck
     ]
-    found = _dated_inside(inside, ordered, struck, pack, births, anchor)
-    if found:  # dates were printed but none can be chosen: the reader checks; nothing above is borrowed
+    found = _dated_inside(inside, ordered, struck, pack, births, anchor, lines)
+    if found or basis == dates.PLEASE_CHECK:  # refused, or none can be chosen: nothing above is borrowed
         return when, basis
-    above, above_basis, _ = date_repair.line_above_of(
+    above, above_basis, above_words = date_repair.line_above_of(
         [entry.first_word_id],
         ordered,
         struck,
         lines,
         pack,
         anchor=anchor,
-        skip=page_births(ordered, struck, pack, births, anchor)[0],
+        skip=page_births(ordered, struck, pack, births, anchor, lines)[0],
         blocked=[(e.first_n, e.last_n) for e in page_entries],
     )
     if above is not None:
-        return above, above_basis
+        live = [(w, t) for w, t in ordered if w not in struck]
+        reading = date_repair.birth_reading(live, lines, pack, anchor, births)
+        place = {w: n for n, (w, _) in enumerate(ordered)}
+        span = [w for w, _ in ordered[min(place[w] for w in above_words) : entry.last_n] if w not in struck]
+        above, above_basis = date_repair.guard_entry(above, above_basis, above_words, span, live, reading)
+        return dates.checked(above, above_basis, births, anchor)
     return when, basis
 
 
+@dates.reading_pages()
+def repair_entry_row(
+    whole: Entry,
+    ordered: Sequence[tuple[str, str]],
+    struck: set[str],
+    lines: Mapping[str, int],
+    pack: MergedPack,
+    *,
+    stored: dt.date | None,
+    basis: str | None,
+    dates_of_birth: Collection[dt.date],
+    anchor: dt.date,
+    page_size: int | None = None,
+    page_entries: Sequence[Entry] = (),
+) -> list[tuple[Entry, Any, str | None]] | None:
+    """What the repair job writes for a stored entry, one row per piece, or None to leave it. A dated entry is
+    changed only when its date is a birth date or cannot be one in the records (before the birth, after they
+    were received), or it is a card to split."""
+    live = [(w, t) for w, t in ordered if w not in struck]
+    every, _ = page_births(ordered, struck, pack, dates_of_birth, anchor, lines)
+    birth_dated = stored is not None and dates.is_birth(dates.Printed((), stored, None, False), every)
+    marked = basis == dates.PLEASE_CHECK
+    # not marked and impossible, or marked and possible (the date of birth was put right since)
+    read_again = stored is not None and dates.doubtful(stored, dates_of_birth, anchor) != marked
+    pieces = split_at_dated_lines(whole, ordered, struck, lines, pack, dates_of_birth, anchor)
+    if stored is not None and not birth_dated and not read_again and len(pieces) == 1:
+        return None
+    dated = [
+        repair_entry_date(
+            piece,
+            ordered,
+            struck,
+            lines,
+            pack,
+            dates_of_birth=dates_of_birth,
+            anchor=anchor,
+            page_size=page_size,
+            page_entries=page_entries,
+        )  # fmt: skip
+        for piece in pieces
+    ]
+    reading = date_repair.birth_reading(live, lines, pack, anchor, set(dates_of_birth))
+    # A mark stays only where a label leaves a birth date in doubt: beside a clear one it was for something else.
+    keeps_mark = marked and (bool(reading.unsure) or dates.ends_a_line_with_a_birth_label(live, lines, pack))
+    if len(pieces) == 1 and stored is None:  # only a date found, or the mark a birth label asks for, is written
+        when, found_basis = dated[0]
+        # A label that keeps a date (it may not own it), or has one behind a blank field, makes the repair follow
+        # what reading the page gave: it fills in no date of its own.
+        blank_line = bool(reading.doubtful) and any("__" in text for _, text in live)  # a blank to write on
+        follows_reading = bool(reading.soft or reading.blank) or blank_line
+        clean = found_basis is not None and found_basis != dates.PLEASE_CHECK
+        if when is not None and found_basis is not None and clean and not follows_reading:
+            return [(pieces[0], when, dates.PLEASE_CHECK if keeps_mark else found_basis)]
+        own = [(w, t) for n, (w, t) in enumerate(ordered, start=1) if whole.first_n <= n <= whole.last_n]
+        inside = {w for w, _ in own}
+        labelled, _ = dates.labelled_births(live, pack, anchor)
+        label_asks = bool(inside & labelled) or _prints_again(own, pack, reading.unsure)
+        if basis is None and when is None and found_basis == dates.PLEASE_CHECK and label_asks:
+            return [(pieces[0], when, found_basis)]
+        return None
+    if read_again and not birth_dated and stored not in [when for when, _ in dated]:
+        if marked:
+            return None  # possible now, but not read again: the date stays, and so does its mark
+        if dated[0][0] is None or dated[0][1] == dates.PLEASE_CHECK:
+            dated[0] = (stored, dates.PLEASE_CHECK)  # no better date: kept, and marked to check
+    when, first_basis = dated[0]
+    if when is None and first_basis is None and stored is not None and dates.has_birth_label(live, pack):
+        dated[0] = (None, dates.PLEASE_CHECK)  # never taken away without a mark on a page with a birth label
+    elif when is not None and keeps_mark:
+        dated[0] = (when, dates.PLEASE_CHECK)
+    if len(pieces) == 1 and dated[0] == (stored, basis):
+        return None
+    return [(piece, *got) for piece, got in zip(pieces, dated, strict=True)]
+
+
+@cache  # no page words: the registry is copied on every read, and every entry asks
+def _letter_kind(pack: MergedPack) -> str | None:
+    return pack.letter_entry_kind()
+
+
+@dates.reading_pages()
 def split_at_dated_lines(
     entry: Entry,
     ordered: Sequence[tuple[str, str]],
@@ -616,7 +732,7 @@ def split_at_dated_lines(
     guarded: a piece that would be only the page's first line (when the entry starts the page) or only its last
     line (when the entry reaches the page's end) is not split off, it stays with the lines next to it. Without
     line positions nothing is split."""
-    if lines is None or entry.kind == pack.letter_entry_kind():
+    if lines is None or entry.kind == _letter_kind(pack):
         return [entry]
     inside = [
         (w, t) for n, (w, t) in enumerate(ordered, start=1) if entry.first_n <= n <= entry.last_n and w not in struck
@@ -628,7 +744,8 @@ def split_at_dated_lines(
     position = {w: n for n, (w, _) in enumerate(ordered, start=1)}
     starts: list[tuple[int, dt.date]] = []
     for d in sorted(
-        _dated_inside(inside, ordered, struck, pack, set(dates_of_birth), anchor), key=lambda x: position[x.word_ids[0]]
+        _dated_inside(inside, ordered, struck, pack, set(dates_of_birth), anchor, lines),
+        key=lambda x: position[x.word_ids[0]],
     ):
         word_id = d.word_ids[0]
         if word_id not in lines or first_of_line.get(lines[word_id]) != word_id:

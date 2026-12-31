@@ -1,6 +1,7 @@
 // Pieces the Today and Cases screens share: packs for the cases shown, the step ring, the balance footer.
 import { useMemo } from "react";
 import { humanise, t } from "../../foundation/i18n";
+import { formatDay } from "../../foundation/i18n/dates";
 import { GLYPHS, type Glyph } from "../../foundation/lib/needsYouIcons";
 import { firstScreenInCase } from "../../foundation/lib/screens";
 import { useResource } from "../../foundation/lib/useResource";
@@ -9,6 +10,12 @@ import { ProgressRing } from "../../foundation/ui";
 
 export type CasePack = Schemas["CasePack"];
 export type CaseCard = Schemas["CaseCard"];
+
+/** "Started 3 December 2026", only for a case whose name another shown case shares. */
+export function startedLine(card: CaseCard | undefined, cases: CaseCard[], locale: string | null | undefined): string | null {
+  if (!card?.created_at || !cases.some((c) => c.case_id !== card.case_id && c.label === card.label)) return null;
+  return t("today.case.started", { date: formatDay(card.created_at.slice(0, 10), locale) });
+}
 
 export const combination = (c: CaseCard) => `${c.jurisdiction}/${c.case_type}/${c.specialty}`;
 
@@ -47,12 +54,11 @@ export function BalanceFooter({ packs }: { packs: Map<string, CasePack> | undefi
   );
 }
 
-/** How far along a case is: the design system's ring filled to the pack step, with the step's name inside. */
+/** How far along a case is: the design system's ring filled to the pack step. The step's name goes beside it,
+ * not inside, where a longer word spills over the ring. */
 export function StepRing({ step, number, total }: { step: string; number: number; total: number }) {
   return (
-    <ProgressRing value={number} max={total} label={t("case.step_ring", { step, number, total })}>
-      {step}
-    </ProgressRing>
+    <ProgressRing value={number} max={total} label={t("case.step_ring", { step, number, total })} />
   );
 }
 

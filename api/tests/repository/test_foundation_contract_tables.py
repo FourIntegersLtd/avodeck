@@ -33,7 +33,9 @@ FACT_EDGES = {
     ("suggested", "rejected"),
     ("verified", "rejected"),
     ("edited", "rejected"),
+    ("rejected", "suggested"),  # 0240: undoing "Not right" gives back the status before it
     ("rejected", "verified"),
+    ("rejected", "edited"),
     ("verified", "edited"),  # 0210: change a checked fact (state-machines.md, Fact)
     ("verified", "suggested"),  # 0237: undo a check (decision 0042; state-machines.md, Fact)
 }
@@ -374,6 +376,9 @@ class StubReads:
 
     async def read_page_ids(self, conn: object, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
         return self.read.get(person_id, set())
+
+    async def own_read_page_ids(self, conn: object, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
+        raise AssertionError("citable_facts counts citing reads only")
 
 
 @pytest.mark.anyio

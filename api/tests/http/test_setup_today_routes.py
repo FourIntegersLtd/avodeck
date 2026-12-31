@@ -41,7 +41,7 @@ FULL_PROFILE = {
     "full_name": "Dr A Expert",
     "profession": "doctor",
     "specialties": [SPECIALTY],
-    "registration_body": "A register",
+    "registration_body": "GMC",
     "registration_number": "1234567",
 }
 
@@ -85,4 +85,6 @@ async def test_profile_incomplete_shows_once_until_the_profile_is_filled_in(
     tag = (await client.get("/v1/me/profile")).headers["etag"]
     saved = await client.patch("/v1/me/profile", json=FULL_PROFILE, headers={"if-match": tag})
     assert saved.status_code == 200, saved.status_code
-    assert await items(client, "setup_profile_incomplete") == []
+    # Decided 23 Dec: Today counts the same five parts as the profile screen; four are still to do.
+    [item] = await items(client, "setup_profile_incomplete")
+    assert item["count"] == 4

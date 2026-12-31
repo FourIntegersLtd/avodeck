@@ -74,6 +74,7 @@
 .av-understand-entry--compact > .av-understand-key { margin-top: 0; }
 .av-understand-entry__line { display: block; min-width: 0; }
 .av-understand-entry__summary { color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.av-understand-entry__summary--open { display: block; overflow: visible; }
 .av-understand-entry__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-top: var(--space-1); }
 .av-understand-entry__set-arrival { font-weight: 700; font-size: var(--text-body); min-height: var(--button-min-height); padding: 0; border: 0; background: none; color: var(--green); cursor: pointer; text-decoration: underline; }
 .av-understand-entry__set-arrival:hover { color: var(--green-dark); }
@@ -147,12 +148,13 @@
 .av-story-card__words { display: flex; flex-direction: column; min-width: 0; }
 .av-story-card__top { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; font-size: 16px; line-height: 22px; overflow: hidden; white-space: nowrap; }
 .av-understand-unchecked { display: inline-block; padding: 0 8px; border: 2px dashed var(--border-dashed, var(--ink-soft)); border-radius: 999px; color: var(--ink-soft); font-weight: 700; font-size: 15px; line-height: 1.3; white-space: nowrap; }
-.av-story-card__check { display: inline-flex; flex: none; color: var(--amber); }
+.av-story-card__check { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: 4px; color: var(--amber); }
 .av-understand-legend .av-story-datemark { color: var(--amber); }
 .av-story-card__top .av-qchip { font-size: 13px; padding: 0 6px; }
 .av-story-card small { display: block; font-size: 15px; line-height: 1.3; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av-story-more { position: absolute; min-height: var(--button-min-height); min-width: 64px; padding: 0 12px; border: 1.5px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
 .av-story-more:hover { border-color: var(--green); }
+.av-story-more--marked { width: 220px; white-space: nowrap; }
 .av-story-more:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
 .av-story-gap { position: absolute; height: 0; border-top: 2px dashed var(--amber-bright); pointer-events: none; }
 .av-story-gap span { position: absolute; left: 8px; top: 4px; white-space: nowrap; font-size: 15px; font-weight: 700; color: var(--amber); background: var(--surface); padding: 0 4px; }
@@ -172,6 +174,8 @@
 .av-story-panel__icon:focus-visible { outline: 3px solid var(--green); outline-offset: 1px; }
 .av-story-panel__body { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) 18px 18px; overflow-y: auto; }
 .av-story-panel__body h3 { margin: 0; }
+/* The body scrolls; nothing in it is squeezed to fit, or its controls spill onto the ones below (N-027). */
+.av-story-panel__body > * { flex-shrink: 0; }
 .av-story-panel__summary, .av-story-panel__linked, .av-story-panel__finding { margin: 0; }
 .av-story-panel__badges, .av-story-panel__linked { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .av-story-panel__finding { color: var(--amber); font-weight: 700; }
@@ -262,3 +266,6 @@
 /* S11 phone panel picture */
 /* The controls take the screen, and "Open page in Read" already shows the whole page, so the picture gets the space at full width and natural height. */
 @media (max-width: 720px) { .av-story-panel .av-pageview__bar { display: none; } .av-story-panel .av-pageview__paper { max-height: none; overflow: visible; } }
+
+/* U-038: the list shows an entry's words whole; they wrap and are never cut with an ellipsis. */
+.av-understand-chronology .av-list-row__quote { white-space: normal; overflow: visible; overflow-wrap: anywhere; }

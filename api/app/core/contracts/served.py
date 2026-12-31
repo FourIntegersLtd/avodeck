@@ -14,7 +14,9 @@ from datetime import date
 
 from psycopg import AsyncConnection
 
+from app.core.contracts.reports import AFTER_SERVING_TYPES
 from app.core.crypto import CaseCrypto
+from app.core.errors import ApiError
 
 PARAGRAPH_PURPOSE = "report_paragraph"
 
@@ -66,6 +68,42 @@ async def latest_served(conn: AsyncConnection, crypto: CaseCrypto, case_id: uuid
         text = await crypto.decrypt(conn, case_id, bytes(sealed), purpose=PARAGRAPH_PURPOSE)
         paragraphs.append(ServedParagraph(pid, int(para_no), str(section), text.decode(), tuple(cited.get(pid, []))))
     return ServedReport(version_id, int(version_no), served_on, tuple(paragraphs))
+
+
+async def require_served(
+    conn: AsyncConnection,
+    case_id: uuid.UUID,
+    *,
+    any_type: bool = False,
+    message: str = "The report has not been served yet.",
+) -> uuid.UUID:
+    """The latest served main report's version id (not answers or a supplementary report), or 409
+    `not_served`: what comes after serving is not open before it (N-046). `any_type` takes any served version,
+    the rule `latest_served` follows; `message` is the caller's own refusal."""
+    cur = await conn.execute(
+        "select id from app.report_versions where case_id = %s and status = 'served' and type <> all(%s)"
+        " order by version_no desc limit 1",
+        (case_id, [] if any_type else list(AFTER_SERVING_TYPES)),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        raise ApiError("not_served", message, 409)
+    return uuid.UUID(str(row[0]))
+
+
+async def take_report_turn(conn: AsyncConnection, case_id: uuid.UUID) -> None:
+    """Hold this case's report build turn to the end of the transaction, so that every writer of report version
+    rows (builds, answers, supplementary reports) gets its own version number."""
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"report_build:{case_id}",))
+
+
+def cited_in_served_sql(facts: str = "facts") -> str:
+    """A SQL condition that is true for a row of `app.facts` aliased `facts` that a served (or later withdrawn)
+    report version cites: `cited_in_served` for a whole statement."""
+    return (
+        "exists (select 1 from app.citations sc join app.report_versions sv on sv.id = sc.report_version_id"
+        f" where sc.fact_id = {facts}.id and sv.status in ('served', 'withdrawn'))"
+    )
 
 
 async def cited_in_served(conn: AsyncConnection, case_id: uuid.UUID, fact_id: uuid.UUID) -> bool:

@@ -53,6 +53,13 @@ describe.each([
     expect(sent).toEqual({ body: { action: "confirm" }, ifMatch: '"1"' });
   });
 
+  test("an assistant can keep a suggested copy but not confirm it", async () => {
+    mock(pack, [duplicate()], theCase({ allowed_actions: ["case.view_metadata", "case.view_content", "page.review_duplicate"] }));
+    renderAt(PATH);
+    expect(await screen.findByRole("button", { name: "Keep this page" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Yes, it's a copy" })).toBeNull();
+  });
+
   test("keeping a page puts it back in the bundle", async () => {
     mock(pack, [duplicate({ status: "confirmed", version: 3 })]);
     let sent: unknown = null;

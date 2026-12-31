@@ -230,7 +230,7 @@ describe("the preview", () => {
     const asked: string[] = [];
     server.use(http.get("/v1/cases/:caseId/report/preview/:page", ({ params }) => (asked.push(String(params.page)), new Response(new Blob(["x"], { type: "image/png" }), { headers: { "content-type": "image/png" } }))));
     const { user, unmount } = renderAt(url);
-    expect(await screen.findByText("1,231 of 1,231 pages read by you")).toBeInTheDocument();
+    expect(await screen.findByText("1,231 of 1,231 pages marked as read")).toBeInTheDocument();
     const img = await screen.findByRole("img", { name: "Page 1 of your report" });
     await waitFor(() => expect(img.getAttribute("src")).toMatch(/^blob:/));
     expect(asked).toEqual(["1"]);
@@ -280,7 +280,7 @@ test("keeps what the software did, page by page, behind a Read the wording discl
   const summary = await screen.findByText(M["report.report.wording"]!);
   const details = summary.closest("details");
   expect(details).not.toBeNull();
-  expect(await within(details as HTMLElement).findByText("1,231 of 1,231 pages read by you")).toBeInTheDocument();
+  expect(await within(details as HTMLElement).findByText("1,231 of 1,231 pages marked as read")).toBeInTheDocument();
 });
 
 test("shows how far through the opinion section you are, and only there", async () => {
@@ -330,6 +330,45 @@ describe("after the report is served (rule 8)", () => {
   });
 });
 
+describe("Read the wording (FR-10)", () => {
+  const open = async () => {
+    const { user } = renderAt(url);
+    await user.click(await screen.findByText(M["report.report.wording"]!));
+    return { user, card: within(screen.getByRole("region", { name: M["report.report.methodology"]! })) };
+  };
+
+  test("shows the words that go in the report", async () => {
+    const said = "The software picked out facts from the pages, each linked to the words on the page.";
+    serve("launch", { paragraphs: [{ para_no: 40, section: "methodology", text: said, question_id: null }] });
+    const { card } = await open();
+    expect(await card.findByText(said)).toBeVisible();
+    expect(card.getByText("1,231 of 1,231 pages marked as read")).toBeVisible();
+  });
+
+  test("the line above it does not say that every page was checked", () => {
+    expect(M["report.report.methodology_body"]).toBe("Added to your methodology appendix: how many pages you read, and what the software did.");
+  });
+
+  test("says when there is no wording yet", async () => {
+    serve("launch");
+    const { card } = await open();
+    expect(await card.findByText("The wording is written when your report is built.")).toBeVisible();
+  });
+
+  test("a wording that cannot be loaded says so and can be tried again", async () => {
+    serve("launch");
+    server.use(http.get("/v1/cases/:caseId/report/methodology", () => apiError(500, "server_error")));
+    const { card } = await open();
+    expect(await card.findByRole("button", { name: /try again/i })).toBeVisible();
+  });
+});
+
+/** Never a percentage, a score, a claim about how well the searches work, or the word the screens avoid (0048). */
+const CLAIMS = /%|per ?cent|\brecall|accura|sensitiv|reliab|probab|\bscor(e|ing)|relevant/i;
+
+/** The one sentence allowed to say "relevant": it reports the expert's own marks, and claims nothing about the searches. */
+const OWN_MARKS = /I marked \d+ as relevant and \d+ as not relevant\./g;
+
 describe("the review-scope appendix (decision 0039)", () => {
   const scope = { key: "review_scope", written: false, generated: true };
 
@@ -345,6 +384,61 @@ describe("the review-scope appendix (decision 0039)", () => {
     expect(await screen.findByText("I received 7 pages and read all of them in full.")).toBeInTheDocument();
     expect(screen.getByText(M["report.report.section.generated"]!)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: new RegExp(`^(${M["report.report.section.write"]}|${M["report.report.section.edit"]}) `) })).toBeNull();
+  });
+
+  test("a draft built without it is not done, and says to build again rather than that nothing was cited (FR-10)", async () => {
+    const base = reportOut("launch");
+    serve("launch", { report: reportOut("launch", { sections: [...base.sections, { ...scope, generated: false }] }) });
+    const { user } = renderAt(url);
+    const name = M["report.report.section.review_scope"]!;
+    const row = await screen.findByRole("listitem", { name });
+    expect(within(row).queryByText(M["report.report.section.done"]!)).toBeNull();
+    await user.click(within(row).getByRole("button", { name }));
+    expect(await screen.findByText("This part is not in your report yet. Choose “Build it again” to add it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Build it again" })).toBeInTheDocument();
+    expect(screen.queryByText("Nothing cited.")).toBeNull();
+  });
+
+  test("is named with the other appendices (FR-10)", async () => {
+    const base = reportOut("launch");
+    serve("launch", { report: reportOut("launch", { sections: [...base.sections, scope] }) });
+    renderAt(url);
+    expect((await screen.findByText(/^Appendices: /)).textContent).toMatch(/, What I reviewed$/);
+  });
+
+  test("each fact is a line of its own, word for word as the server wrote it, with no claim about how well it worked", async () => {
+    const marks = "I marked 3 as relevant and 97 as not relevant.";
+    const lines = [
+      `I looked at 100 entries chosen at random from the records the searches did not pick up. ${marks}`,
+      "Search for the words above: ran. It looked at 40 entries and put forward 12.",
+      "Search for codes in the records: did not run. It could not look at 40 entries.",
+      "Search for entries close in meaning to the issues above and to set questions: ran. It looked at 40 entries and put forward 5.",
+      "Search by set rules: switched off.",
+      "Search by an AI model reading each entry: ran in part. It looked at 20 entries and put forward 2. It could not look at 3 entries.",
+      "A computer sorted the records and set the order they were shown to me in.",
+      "The AI model only suggested the order in which to read the entries.",
+    ];
+    const base = reportOut("launch");
+    serve("launch", {
+      report: reportOut("launch", { sections: [...base.sections, scope] }),
+      paragraphs: lines.map((text, i) => ({ para_no: i + 1, section: "review_scope", text, question_id: null })),
+    });
+    const { user } = renderAt(url);
+    await user.click(await screen.findByRole("button", { name: M["report.report.section.review_scope"]! }));
+    for (const line of lines) expect(await screen.findByText(line)).toBeInTheDocument();
+    const shown = lines.map((line) => document.body.textContent!.indexOf(line));
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    // The paper only: the page viewer beside it shows its zoom as "100%".
+    const paper = screen.getByRole("region", { name: M["report.report.paper"]! }).textContent!;
+    expect(paper.match(CLAIMS)?.[0]).toBe("relevant"); // the ban does see the line; only that sentence is let through
+    expect(paper.match(OWN_MARKS)).toEqual([marks]);
+    expect(paper.replace(OWN_MARKS, "")).not.toMatch(CLAIMS);
+  });
+
+  test("none of this slice's words claims how well the sorting works", () => {
+    const money = ["report.invoice.over_estimate", "report.invoice.billing_tax_rate"]; // a percentage of a fee or a tax
+    const bad = Object.entries(M).filter(([key, text]) => !money.includes(key) && CLAIMS.test(text));
+    expect(bad).toEqual([]);
   });
 
   test("a report without it shows no such section", async () => {
@@ -370,4 +464,59 @@ test("the address can name the section to open (the final check's Fix it)", asyn
   serve("launch");
   renderAt(`${url}?item=${second}`);
   expect(await screen.findByRole("heading", { name: `2. ${sectionLabel("launch", second)}` })).toBeInTheDocument();
+});
+
+test("on a case with no records, every section says to add them first (N-047)", async () => {
+  serve("launch", { report: reportOut("launch", { version: null, versions: [] }) });
+  server.use(http.get("/v1/cases/:caseId/bundle/summary", () => json({ documents: [] } as never)));
+  renderAt(url);
+  const contents = await screen.findByRole("list", { name: M["report.report.contents"]! });
+  await waitFor(() => expect(within(contents).getAllByText("Add the records first")).toHaveLength(sectionKeys("launch").length));
+  expect(within(contents).queryByText(M["report.report.section.todo"]!)).toBeNull();
+});
+
+test("Open in Word saves the file, says so, and stays on this screen (N-045)", async () => {
+  serve("launch");
+  let fetched = 0;
+  server.use(http.get("/v1/cases/:caseId/report/versions/:v/download", () => ((fetched += 1), new Response("docx-bytes"))));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("link", { name: M["report.report.open_word"]! }));
+  expect(await screen.findByText("Saved to your downloads.")).toBeInTheDocument();
+  expect(fetched).toBe(1);
+});
+
+test("paragraph numbers start at 1 in each section (A-13)", async () => {
+  const second = sectionKeys("launch")[1]!;
+  serve("launch", { paragraphs: [{ para_no: 14, section: second, text: "Fourteenth.", question_id: null }, { para_no: 15, section: second, text: "Fifteenth.", question_id: null }] });
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: sectionLabel("launch", second) }));
+  const paper = await screen.findByRole("region", { name: M["report.report.paper"]! });
+  expect(await within(paper).findByText("2.1")).toBeInTheDocument();
+  expect(within(paper).getByText("2.2")).toBeInTheDocument();
+});
+
+test("a section shows the pack's hint for it, when the pack gives one (A-13)", async () => {
+  serve("launch");
+  const pack = casePack("launch");
+  const sections = pack.report_sections.map((s, i) => (i === 0 ? { ...s, hint: "Say who you are." } : s));
+  server.use(http.get("/v1/cases/:caseId/pack", () => json({ ...pack, report_sections: sections } as never)));
+  renderAt(url);
+  expect(await screen.findByText("Say who you are.")).toBeInTheDocument();
+});
+
+test.each<PackRun>(["launch", "fixture"])("a draft built with older wording says so and to build it again (FR-08, %s)", async (run) => {
+  serve(run, { report: { ...reportOut(run), older_wording: true } as ReturnType<typeof reportOut> });
+  const { container } = renderAt(url);
+  expect(await screen.findByText(M["report.report.older_wording"]!)).toBeInTheDocument();
+  expect(M["report.report.older_wording"]).toContain(M["report.report.rebuild"]!);
+  expect(screen.getByRole("button", { name: M["report.report.rebuild"]! })).toBeEnabled();
+  if (run === "fixture") expect(document.body.textContent).not.toMatch(launchWords());
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+test("a draft built with today's wording has no such note", async () => {
+  serve("launch");
+  renderAt(url);
+  await screen.findByRole("button", { name: M["report.report.rebuild"]! });
+  expect(screen.queryByText(M["report.report.older_wording"]!)).toBeNull();
 });

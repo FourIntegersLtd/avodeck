@@ -27,10 +27,22 @@ from app.core.auth.step_up import check_step_up
 from app.core.contracts import profile
 from app.core.contracts.citations import citation_problems
 from app.core.contracts.clips import ClipUnavailable, clip_image
+from app.core.contracts.email_address import is_email
+from app.core.contracts.findings import undecided_finding_ids
+from app.core.contracts.instructing_parties import instructing_party_contacts
+from app.core.contracts.wording_lock import try_hold_for_signing
 from app.core.errors import ApiError
 from app.core.http import DbConn
-from app.features.report.checks import declaration_version, named_expert, scope_problems, standing_problems
-from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, not_found
+from app.features.report.checks import (
+    checks_moved_on,
+    declaration_version,
+    draft_out_of_date,
+    named_expert,
+    scope_problems,
+    standing_problems,
+    wording_help_unsaid,
+)
+from app.features.report.common import Crypto, Pack, Reads, Sign, Storage, View, hold_versions, is_served, not_found
 from app.features.report.jobs import file_path, latest_draft
 from app.features.report.router import router
 from app.features.report.signing import (
@@ -90,9 +102,20 @@ def conflict(code: str, message: str) -> ApiError:
     return ApiError(code, message, 409)
 
 
-async def _final_check_gate(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID) -> None:
+async def require_recipient_address(conn: Any, case_id: uuid.UUID) -> None:
+    """Before an email serving: the report goes to the newest current instructing party, so refuse when there is
+    none or their email address is not one (N-038). Signing needs no address: the report may not go by email."""
+    current = await instructing_party_contacts(conn, case_id)
+    if not current or not is_email(current[-1].email):
+        raise conflict(
+            "recipient_email_invalid",
+            "There is no real email address for the person this report goes to. Add or correct it in case details.",
+        )
+
+
+async def _final_check_gate(conn: Any, case_id: uuid.UUID, pack: Any, version_id: uuid.UUID) -> None:
     cur = await conn.execute(
-        "select report_version_id, passed from app.final_check_runs where case_id = %s"
+        "select report_version_id, passed, results, rules_sha from app.final_check_runs where case_id = %s"
         " order by at desc, created_at desc limit 1",
         (case_id,),
     )
@@ -101,6 +124,8 @@ async def _final_check_gate(conn: Any, case_id: uuid.UUID, version_id: uuid.UUID
         raise conflict("final_check_needed", "Run the final check on the latest draft first.")
     if not run[1]:
         raise conflict("final_check_failed", "Fix what the final check found first.")
+    if checks_moved_on(pack, run[2], run[3]):
+        raise conflict("final_check_needed", "The final check has changed since you ran it. Check my report again.")
 
 
 async def _signed_name(conn: Any, case_id: uuid.UUID, kind: str, language: str) -> str:
@@ -113,12 +138,23 @@ async def _signed_name(conn: Any, case_id: uuid.UUID, kind: str, language: str) 
     return word(language, "supplementary" if kind == "supplementary" else "report", n=n)
 
 
+async def _wording_help_said(conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, version_id: uuid.UUID) -> None:
+    if await wording_help_unsaid(conn, case_id, pack.language, crypto, version_id):
+        raise conflict("final_check_needed", "The report does not yet say what help you used. Check my report again.")
+
+
 async def _scope_unchanged(
     conn: Any, case_id: uuid.UUID, pack: Any, crypto: Any, reads: Any, version_id: uuid.UUID
 ) -> None:
     """What the "What I reviewed" appendix claims must be true as it is sealed: the reading checks run again."""
     if await scope_problems(conn, case_id, pack, crypto, reads, version_id):
         raise conflict("final_check_needed", "What you reviewed has changed since the final check. Run it again.")
+
+
+async def _findings_decided(conn: Any, case_id: uuid.UUID) -> None:
+    """The extra checks can run again after the final check passed: nothing they found since is sealed over."""
+    if await undecided_finding_ids(conn, case_id):
+        raise conflict("final_check_needed", "There are new things to look at since the final check. Run it again.")
 
 
 @router.post("/cases/{case_id}/report/sign", response_model=SignedOut)
@@ -135,23 +171,40 @@ async def sign_report(
     version_id = await latest_draft(conn, case_id)
     if version_id is None:
         raise conflict("not_built", "Build the report first.")
-    # Lock the draft: a second sign waits here, then finds it no longer a draft.
+    # Hold the versions, then read again: a second sign finds this no longer a draft, and a serve that was under way is
+    # seen (rule 8: nothing is signed once the report is served). One that starts now waits for this signature.
+    await hold_versions(conn, case_id)
     cur = await conn.execute(
-        "select version_no, type, docx_path, pdf_path from app.report_versions"
-        " where id = %s and status = 'draft' for update",
+        "select version_no, type, docx_path, pdf_path from app.report_versions where id = %s and status = 'draft'",
         (version_id,),
     )
     row = await cur.fetchone()
-    if row is None:
+    if row is None or await is_served(conn, case_id):
         raise conflict("not_built", "Build the report first.")
-    await _final_check_gate(conn, case_id, version_id)
+    await _final_check_gate(conn, case_id, pack, version_id)
+    stale = await draft_out_of_date(conn, case_id, pack, crypto, version_id)
+    if stale == "writing":
+        raise conflict("final_check_needed", "Your writing has changed since the final check. Check my report again.")
+    if stale == "details":
+        raise conflict("final_check_needed", "Details printed in the report have changed. Check my report again.")
+    if stale == "builder":
+        raise conflict("final_check_needed", "The report's standard wording has changed. Check my report again.")
+    # A check of the words that is with the model has stored no call yet, so the gate below cannot see it. Held to the
+    # seal: none can start in between.
+    if not await try_hold_for_signing(conn, case_id):
+        raise conflict(
+            "final_check_needed",
+            "A check of your wording is still running. Check my report again when it has finished.",
+        )
+    await _wording_help_said(conn, case_id, pack, crypto, version_id)
     # Take turns with setup's focus confirm (it holds this lock to the end of its transaction and never touches the
     # draft row, so taking it after the draft lock cannot deadlock): a new focus version cannot commit between the
     # re-check below and the seal. The key must stay identical to the one in setup's `confirm_focus`. Spot-check and
     # page-read writes (reader) do not take it, so the reading checks run once more just before the seal.
     await conn.execute("select pg_advisory_xact_lock(hashtextextended('focus_confirm:' || %s::text, 0))", (case_id,))
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)
-    if await citation_problems(conn, case_id, reads) or await standing_problems(conn, case_id, crypto, reads):
+    await _findings_decided(conn, case_id)
+    if await citation_problems(conn, case_id, reads, crypto) or await standing_problems(conn, case_id, crypto, reads):
         raise conflict("citation_problems", "A cited fact has changed since the final check.")
     cur = await conn.execute(
         "select acknowledged_declaration_version from app.report_settings where case_id = %s", (case_id,)
@@ -220,6 +273,8 @@ async def sign_report(
         )
     name = await _signed_name(conn, case_id, kind, pack.language)
     await _scope_unchanged(conn, case_id, pack, crypto, reads, version_id)  # after the slow steps, next to the seal
+    await _findings_decided(conn, case_id)
+    await _wording_help_said(conn, case_id, pack, crypto, version_id)  # the opinion screen takes no lock of ours
     cur = await conn.execute(
         "update app.report_versions set status = 'locked', display_name = %s, docx_path = %s, pdf_path = %s,"
         " sha256 = %s where id = %s returning locked_at, sha256",

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.core import audit
 from app.core.contracts.citations import Citation
+from app.core.contracts.served import require_served, take_report_turn
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.features.after_serving import docs, signing
@@ -179,6 +180,7 @@ async def _round(conn: Any, case_id: uuid.UUID, round_id: uuid.UUID) -> dict[str
 async def open_round(
     case_id: uuid.UUID, body: NewRound, access: Upload, conn: DbConn, pack: Pack, response: Response
 ) -> RoundOut:
+    await require_served(conn, case_id)
     if (
         await fetch_one(
             conn,
@@ -344,7 +346,7 @@ async def change_question(
         if not set(body.paragraph_ids) <= known:
             raise invalid("paragraph_ids")
     if body.citation_refs is not None:
-        await check_citations(conn, case_id, reads, body.citation_refs)
+        await check_citations(conn, case_id, reads, body.citation_refs, crypto)
     sets: list[str] = []
     params: list[Any] = []
     if body.classification is not None:
@@ -416,6 +418,7 @@ def _with_references(text: str, refs: list[dict[str, Any]], pages: dict[uuid.UUI
 
 
 async def next_version_no(conn: Any, case_id: uuid.UUID) -> int:
+    await take_report_turn(conn, case_id)
     cur = await conn.execute(
         "select coalesce(max(version_no), 0) + 1 from app.report_versions where case_id = %s", (case_id,)
     )
@@ -502,10 +505,8 @@ async def sign_answers(
     )
     if not rows or any(r["answer_text"] is None for r in rows):
         raise conflict("answers_missing", "Answer every question before signing.")
-    served = await served_version(conn, case_id)
-    if served is None:
-        raise conflict("not_served", "The report has not been served yet.")
-    if not await signing.citations_stand(conn, case_id, reads, [r["citation_refs"] for r in rows]):
+    served = await require_served(conn, case_id)
+    if not await signing.citations_stand(conn, case_id, reads, [r["citation_refs"] for r in rows], crypto):
         raise conflict("citation_problems", "A cited fact has changed since you wrote the answer.")
     lang = pack.language
     name, served_on = await served_details(conn, case_id, served)

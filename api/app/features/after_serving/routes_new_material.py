@@ -10,6 +10,8 @@ confirms it.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -17,6 +19,7 @@ from fastapi import Response
 from pydantic import BaseModel, Field
 
 from app.core import audit
+from app.core.contracts.served import require_served
 from app.core.http import DbConn, IfMatch, etag, stale
 from app.core.jobs import registry
 from app.features.after_serving.common import (
@@ -34,6 +37,7 @@ from app.features.after_serving.common import (
     invalid,
     not_found,
     page_words,
+    pages_words,
     paragraphs,
     person_id,
     served_version,
@@ -72,6 +76,20 @@ class NewSinceServed(BaseModel):
     read_count: int = 0
 
 
+async def _read_by_viewer(
+    conn: Any, case_id: uuid.UUID, numbers: Mapping[uuid.UUID, int | None], reads: Any
+) -> set[uuid.UUID]:
+    """Which of these pages (page id -> its number) this viewer has read themselves, in one look at the read log
+    whoever is asking. A page with no number is never read."""
+    if not numbers or reads is None:
+        return set()
+    me = await person_id(conn)
+    if me is None:
+        return set()
+    mine = await reads.own_read_page_ids(conn, case_id, me)
+    return {page_id for page_id, page_no in numbers.items() if page_no is not None and page_id in mine}
+
+
 @router.get("/cases/{case_id}/new-since-served", response_model=NewSinceServed, response_model_exclude_unset=True)
 async def new_since_served(case_id: uuid.UUID, access: View, conn: DbConn, reads: Reads) -> NewSinceServed:
     cur = await conn.execute("select app.after_serving_served_at(%s)", (case_id,))
@@ -87,7 +105,7 @@ async def new_since_served(case_id: uuid.UUID, access: View, conn: DbConn, reads
         " order by bundle_page_no",
         (case_id, served_at),
     )
-    me = await person_id(conn)
+    read_pages = await _read_by_viewer(conn, case_id, {r["id"]: int(r["bundle_page_no"]) for r in rows}, reads)
     flagged: dict[uuid.UUID, list[MayMatter]] = {}
     for m in await fetch_all(
         conn,
@@ -98,7 +116,7 @@ async def new_since_served(case_id: uuid.UUID, access: View, conn: DbConn, reads
     pages = []
     for r in rows:
         page_no = int(r["bundle_page_no"])
-        read = bool(reads is not None and me is not None and await reads.has_read(conn, case_id, page_no, me))
+        read = r["id"] in read_pages
         pages.append(
             NewPage(page_id=r["id"], page_no=page_no, read=read, may_matter=flagged.get(r["id"], []) if read else [])
         )
@@ -114,6 +132,7 @@ async def new_since_served(case_id: uuid.UUID, access: View, conn: DbConn, reads
 
 @router.post("/cases/{case_id}/new-since-served/check", status_code=202, response_model=Queued)
 async def check_new_pages(case_id: uuid.UUID, access: Upload, conn: DbConn) -> Queued:
+    await require_served(conn, case_id)
     return Queued(job_id=await registry.enqueue(conn, case_id, "find_may_matter"))
 
 
@@ -195,6 +214,7 @@ class OpposingClaimChange(BaseModel):
 async def register_opposing_report(
     case_id: uuid.UUID, body: NewOpposingReport, access: Upload, conn: DbConn
 ) -> OpposingQueued:
+    await require_served(conn, case_id)
     if (
         await fetch_one(
             conn,
@@ -232,9 +252,39 @@ async def _evidence(conn: Any, case_id: uuid.UUID, row: dict[str, Any], reads: A
     return page_no, bool(await reads.has_read(conn, case_id, page_no, me))
 
 
-async def claim_out(conn: Any, crypto: Any, case_id: uuid.UUID, row: dict[str, Any], reads: Any) -> OpposingClaimOut:
+@dataclass(frozen=True)
+class _OurPages:
+    """Our pages behind a report's claims, fetched together. `words` holds only pages this viewer has read (rule 3)."""
+
+    numbers: dict[uuid.UUID, int | None]
+    read: set[uuid.UUID]
+    words: dict[uuid.UUID, list[tuple[str, str]]]
+
+    def evidence(self, page_id: uuid.UUID | None) -> tuple[int | None, bool]:
+        """As `_evidence`."""
+        return (None, True) if page_id is None else (self.numbers.get(page_id), page_id in self.read)
+
+
+async def _our_pages(conn: Any, crypto: Any, case_id: uuid.UUID, rows: list[dict[str, Any]], reads: Any) -> _OurPages:
+    cited = {r["evidence_page_id"] for r in rows if r["evidence_page_id"] is not None}
+    if not cited:
+        return _OurPages({}, set(), {})
+    found = await fetch_all(conn, "select id, bundle_page_no from app.pages where id = any(%s)", (list(cited),))
+    numbers = {p["id"]: p["bundle_page_no"] for p in found}
+    read = await _read_by_viewer(conn, case_id, numbers, reads)
+    quoted = {r["evidence_page_id"] for r in rows if r["evidence_word_ids"]}
+    return _OurPages(numbers, read, await pages_words(conn, crypto, case_id, list(quoted & read)))
+
+
+async def claim_out(
+    conn: Any, crypto: Any, case_id: uuid.UUID, row: dict[str, Any], reads: Any, ours: _OurPages | None = None
+) -> OpposingClaimOut:
+    """One claim as the screen shows it; `ours` holds its page when a whole report is shown."""
     our_quote: str | None = None
-    our_page_no, read = await _evidence(conn, case_id, row, reads)
+    if ours is None:
+        our_page_no, read = await _evidence(conn, case_id, row, reads)
+    else:
+        our_page_no, read = ours.evidence(row["evidence_page_id"])
     text = await unseal(conn, crypto, case_id, row["text_verbatim"], CLAIM) or ""
     their_quote = await unseal(conn, crypto, case_id, row["cited_value"], CLAIM_VALUE)
     if not read:
@@ -259,7 +309,8 @@ async def claim_out(conn: Any, crypto: Any, case_id: uuid.UUID, row: dict[str, A
     if row["evidence_page_id"] is not None:
         wanted = set(row["evidence_word_ids"] or [])
         if wanted:
-            words = await page_words(conn, crypto, case_id, row["evidence_page_id"])
+            page_id = row["evidence_page_id"]
+            words = ours.words[page_id] if ours is not None else await page_words(conn, crypto, case_id, page_id)
             our_quote = " ".join(text for wid, text in words if wid in wanted) or None
     return OpposingClaimOut(
         id=row["id"],
@@ -342,7 +393,8 @@ async def opposing_report(
         f"select {_CLAIM} from app.opposing_claims where case_id = %s and document_id = %s order by claim_no",
         (case_id, document_id),
     )
-    claims = [await claim_out(conn, crypto, case_id, r, reads) for r in rows]
+    ours = await _our_pages(conn, crypto, case_id, rows, reads)
+    claims = [await claim_out(conn, crypto, case_id, r, reads, ours) for r in rows]
     return OpposingReport(
         id=report["id"],
         document_id=report["document_id"],

@@ -1,7 +1,8 @@
 """Slice B, focused review (decision 0039, flag `focus_filter`): the spot check of the "not matched" pile.
 
 - `POST /v1/cases/{id}/focus/spot-check`: draws a seeded random sample of entries from the `none` pile of the current
-  focus version (5, or all of them when fewer) and keeps it, one draw per version; asking again returns the same draw.
+  focus version (100, or all of them when fewer; five here, see `world`) and keeps it, one draw per version; asking
+again returns the same draw.
   409 `not_ready` until the version has been scored. `GET` reads the draw (never creates it).
 - `PUT /v1/cases/{id}/focus/spot-check/answers/{entry_id}` `{answer: relevant | not_relevant}`: the named expert
   marks an entry; a "relevant" answer says `offer_add_word` (only while setup provides the add-a-word entry point).
@@ -9,9 +10,10 @@
   two requests race); an entry that was not drawn is 404. Once every drawn entry has an answer the draw is `answered`.
 - The draw waits (409 `not_ready`) while any entry has no score for the version, so it can include the entries
   sorted late.
-- `POST /v1/cases/{id}/focus/spot-check/add-word` `{term}`: adds a word through the setup slice's entry point
-  (`focus_words.add_focus_word_entry`), which makes the next focus version and queues scoring. 503 `not_available`
-  while nothing implements it. Tests here use a stub.
+- `POST /v1/cases/{id}/focus/spot-check/add-word` `{term}`: keeps a word until the check is finished (decision 0048);
+  `apply-words` then hands them all to the setup slice's entry point (`focus_words.add_focus_word_entry`) at once,
+  which makes the next focus version and queues scoring. 503 `not_available` while nothing implements it. Tests here
+  use a stub.
 - Only the named expert answers or adds a word (`focus.spot_check`): 403 for others who can see the case, 404 for
   anyone else. Flag off: 404.
 """
@@ -37,6 +39,8 @@ from tests.support.seed import Seed
 
 pytestmark = pytest.mark.anyio
 
+NOW = "a" * 64  # the fingerprint of the issues shown; what setup makes of it is in its own tests
+
 CRYPTO = CaseCrypto(LocalKeyProvider.generate())
 
 
@@ -46,20 +50,28 @@ def app(api_db: Database, auth_env: dict[str, str]) -> FastAPI:
 
 
 @pytest.fixture
-def added() -> Iterator[list[tuple[uuid.UUID, uuid.UUID, str]]]:
+def added() -> Iterator[list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]]]:
     """A stand-in for the setup slice's add-a-word entry point; it records what it was asked."""
-    seen: list[tuple[uuid.UUID, uuid.UUID, str]] = []
+    given: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...]]] = []
 
-    async def add(conn: psycopg.AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID, term: str) -> int:
-        seen.append((case_id, person_id, term))
+    async def add(
+        conn: psycopg.AsyncConnection,
+        case_id: uuid.UUID,
+        person: uuid.UUID,
+        terms: tuple[str, ...],
+        *,
+        seen: str,
+    ) -> int:
+        given.append((case_id, person, terms))
         return 2
 
     with focus_words.add_focus_word_entry.override(add):
-        yield seen
+        yield given
 
 
 @pytest.fixture
-def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
+def world(admin: psycopg.Connection, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setattr(focus_spot_check, "SAMPLE_SIZE", 5)  # the pile here holds 8; 100 is tested in `.._hundred.py`
     expert, assistant, viewer, stranger = seed.person(), seed.person(), seed.person(), seed.person()
     case = seed.case(seed.org(kind="team", members={expert: "owner"}), expert, status="active")
     seed.case_member(case, assistant, "assistant", added_by=expert)
@@ -83,7 +95,9 @@ def world(admin: psycopg.Connection, seed: Seed) -> dict[str, Any]:
     for person in (expert, assistant, viewer, stranger):
         seed.flag("focus_filter", "person", person)
     admin.execute(  # the expert's own choice for the case: on (the flag alone no longer turns focused review on)
-        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)", (case, expert)
+        "insert into app.focus_case_choices (case_id, enabled, set_by) values (%s, true, %s)"
+        " on conflict (case_id) do update set enabled = excluded.enabled",
+        (case, expert),
     )
     return {
         "case": case,
@@ -129,6 +143,7 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
         "answered": False,
         "focus_version": 1,
         "entries": [],
+        "sample_size": 5,  # how many a draw takes: the screen says this number, never its own
     }
     made = (await client.post(url(world))).json()
     assert made["drawn"] is True and made["answered"] is False and len(made["entries"]) == 5
@@ -136,7 +151,9 @@ async def test_a_draw_comes_only_from_the_none_pile_and_is_kept(
     assert drawn <= {str(e) for e in world["entries"]["none"]}
     assert str(world["entries"]["match"][0]) not in drawn
     assert all(e["answer"] is None for e in made["entries"])
-    assert set(made["entries"][0]) == {"id", "kind", "event_date", "first_page", "last_page", "answer", "read"}
+    assert set(made["entries"][0]) == {
+        *("id", "kind", "event_date", "date_basis", "first_page", "last_page", "answer", "read"),
+    }
     assert all(e["read"] is False for e in made["entries"])
     again = (await client.post(url(world))).json()
     assert {e["id"] for e in again["entries"]} == drawn
@@ -205,12 +222,19 @@ async def test_only_the_named_expert_answers_or_adds_a_word(
 
 
 async def test_adding_a_word_goes_through_the_setup_entry_point(
-    client_for: Any, added: list[Any], world: dict[str, Any]
+    client_for: Any, admin: psycopg.Connection, added: list[Any], world: dict[str, Any]
 ) -> None:
     client = await client_for(world["expert"])
-    done = await client.post(url(world, "/add-word"), json={"term": "ferritin"})
-    assert done.status_code == 200 and done.json() == {"focus_version": 2}
-    assert added == [(world["case"], world["expert"], "ferritin")]
+    drawn = [e["id"] for e in (await client.post(url(world))).json()["entries"]]
+    kept = await client.post(url(world, "/add-word"), json={"term": "ferritin"})
+    assert kept.status_code == 200 and kept.json() == {"focus_version": 1, "waiting_words": ["ferritin"]}
+    assert added == []  # applied together at the end of the check, not one sort for each word (decision 0048)
+    read_pages(admin, world, world["expert"], drawn)
+    for entry in drawn:
+        await client.put(url(world, f"/answers/{entry}"), json={"answer": "not_relevant"})
+    done = await client.post(url(world, "/apply-words"), json={"seen": NOW})
+    assert done.status_code == 200 and done.json() == {"focus_version": 2, "waiting_words": []}
+    assert added == [(world["case"], world["expert"], ("ferritin",))]
     assert (await client.post(url(world, "/add-word"), json={"term": " "})).status_code == 422
 
 
@@ -319,3 +343,13 @@ async def test_the_log_holds_ids_and_answers_only(
     await client.put(url(world, f"/answers/{drawn}"), json={"answer": "not_relevant"})
     row = admin.execute("select answers from app.focus_spot_checks where case_id = %s", (world["case"],)).fetchone()
     assert row is not None and row[0] == {drawn: "not_relevant"}
+
+
+async def test_a_drawn_entry_whose_date_needs_checking_says_so(
+    client_for: Any, admin: psycopg.Connection, world: dict[str, Any]
+) -> None:
+    for entry_id in world["entries"]["none"]:
+        admin.execute("update app.record_entries set date_basis = 'please_check' where id = %s", (entry_id,))
+    client = await client_for(world["expert"])
+    made = (await client.post(url(world))).json()
+    assert {e["date_basis"] for e in made["entries"]} == {"please_check"}

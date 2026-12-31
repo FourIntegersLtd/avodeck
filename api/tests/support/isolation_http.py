@@ -506,6 +506,12 @@ def _b_points(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
 
 @_own("POST", _CASE + "/report/versions/{version_id}/serve")
 def _b_serve(admin: psycopg.Connection, seed: Seed, t: Tenant) -> OwnContext:
+    # A case holds one served main report (rule 8), so the seeded one is withdrawn before another is served.
+    admin.execute(
+        "update app.report_versions set status = 'withdrawn', withdrawn_reason = 'zz_reason'"
+        " where case_id = %s and status = 'served'",
+        (t.case,),
+    )
     version = add_report_version(admin, t.case, version_no=_version_no(admin, t), status="locked")
     party = _one(admin, "select id from app.case_parties where case_id = %s limit 1", t.case)
     return OwnContext(body={"served_on": _PAST, "recipient_party_id": str(party)}, path={"version_id": str(version)})
@@ -656,7 +662,6 @@ def own_context(admin: psycopg.Connection, seed: Seed, tenant: Tenant, method: s
 # The owner is let in and then told the feature is not available: (status, error code). A stranger gets 404 on the same
 # route, so the control still proves what it should. A route that starts to work must leave the table.
 UNAVAILABLE_TO_OWNER: dict[tuple[str, str], tuple[int, str]] = {
-    ("POST", _CASE + "/focus/spot-check/add-word"): (503, "not_available"),
     ("POST", _CASE + "/questions/{question_id}/opinion/lint"): (503, "processing_paused"),  # no model in these tests
     ("POST", _CASE + "/report/word-import"): (501, "not_built_yet"),
 }
@@ -758,7 +763,10 @@ def iso_send(iso_app: FastAPI, iso_seed: Seed) -> Sender:
     """`await iso_send(person, "GET", "/v1/...", json=..., params=..., headers=..., aal=..., mfa_age=...)`.
 
     A fresh session for the person each time; 5xx responses come back as responses, not exceptions; a request
-    that has not answered after `timeout` seconds raises TimeoutError (a stream that opened and never closed)."""
+    that has not answered after `timeout` seconds raises TimeoutError (a stream that opened and never closed).
+
+    `opened_is_enough=True`: raise that TimeoutError as soon as an event stream has answered 200 and sent its first
+    event, for a test that treats an open stream as "this person got in". The status can no longer change by then."""
 
     async def send(
         person: uuid.UUID,
@@ -772,6 +780,7 @@ def iso_send(iso_app: FastAPI, iso_seed: Seed) -> Sender:
         aal: str = "aal2",
         mfa_age: timedelta = timedelta(0),
         timeout: float = 20.0,
+        opened_is_enough: bool = False,
     ) -> httpx.Response:
         session = iso_seed.session(person, aal=aal, mfa_age=mfa_age)
         sent = {
@@ -783,10 +792,28 @@ def iso_send(iso_app: FastAPI, iso_seed: Seed) -> Sender:
             "x-chunk-sha256": "0" * 64,
             **(headers or {}),
         }
-        transport = httpx.ASGITransport(app=iso_app, raise_app_exceptions=False)
+        waiting = anyio.CancelScope()
+
+        async def until_a_stream_opens(scope: Any, receive: Any, send_on: Any) -> None:
+            streaming = False
+
+            async def seen(message: Any) -> None:
+                nonlocal streaming
+                await send_on(message)
+                if message["type"] == "http.response.start":
+                    kind = dict(message["headers"]).get(b"content-type", b"")
+                    streaming = message["status"] == 200 and kind.startswith(b"text/event-stream")
+                elif streaming and message.get("body") and message.get("more_body"):
+                    waiting.cancel()
+
+            await iso_app(scope, receive, seen)
+
+        target: Any = until_a_stream_opens if opened_is_enough else iso_app
+        transport = httpx.ASGITransport(app=target, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="https://test", headers=sent) as client:
-            with anyio.fail_after(timeout):
+            with anyio.fail_after(timeout), waiting:
                 return await client.request(method, url, json=json, content=content, params=params)
+        raise TimeoutError("an event stream opened")
 
     return send
 

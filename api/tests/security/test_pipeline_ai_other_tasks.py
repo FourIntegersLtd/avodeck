@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from app.core.ai.ocr import OcrPage, OcrResult, OcrWord
-from app.features.pipeline import extract, missing
+from app.features.pipeline import extract, focus_read, missing
 from tests.repository.test_pipeline_fanout_support import scanned_document
 from tests.repository.test_pipeline_support import Harness, text_pdf
 from tests.security.test_pipeline_ai_injection import (  # noqa: F401  (fixtures)
@@ -53,12 +53,13 @@ SECOND = ["Seen today with cough and no fever"]
 # --- every pipeline AI task ----------------------------------------------------------------------------------------
 
 
-def test_T01_the_pipeline_has_exactly_two_model_tasks_and_every_other_step_is_code() -> None:
-    """The list the audit report gives: T-07b and T-07c are the only model tasks, both on one cell role, both with a
-    closed schema (no extra keys) and no free prose beyond the named fields. Modules that decide things by code
+def test_T01_the_pipeline_has_exactly_three_model_tasks_and_every_other_step_is_code() -> None:
+    """The list the audit report gives: T-07b, T-07c and T-07d (decision 0048; audited in
+    `test_pipeline_ai_focus_read.py`) are the only model tasks, all on one cell role, all with a closed schema (no
+    extra keys) and no free prose beyond the named fields. Modules that decide things by code
     (copies, quarantine, gaps, dates, language, straightening, splitting) never reach a model."""
-    tasks = {t.task_id: t for t in (extract.task_for(PACK), missing.task_for(PACK))}
-    assert set(tasks) == {"T-07b", "T-07c"}
+    tasks = {t.task_id: t for t in (extract.task_for(PACK), missing.task_for(PACK), focus_read.task_for(PACK))}
+    assert set(tasks) == {"T-07b", "T-07c", "T-07d"}
     assert {t.model for t in tasks.values()} == {"sonnet"}
     for t in tasks.values():
         assert dict(t.schema)["additionalProperties"] is False, f"{t.task_id}: the answer may carry no extra keys"
@@ -66,7 +67,7 @@ def test_T01_the_pipeline_has_exactly_two_model_tasks_and_every_other_step_is_co
     assert sorted(c) == ["confidence", "matched_page", "reference_id"], "T-07c answers a number, never prose"
     pattern = re.compile(r'(?:task_id|TASK_ID)\s*=\s*"(T-[0-9a-z-]+)"')
     named = {m.group(1) for source in PIPELINE.glob("*.py") for m in pattern.finditer(source.read_text())}
-    assert named == {"T-07b", "T-07c"}, "a model task was added: give it an audit test and add it to this list"
+    assert named == {"T-07b", "T-07c", "T-07d"}, "a model task was added: give it an audit test and add it to this list"
     code_only = ["duplicates", "quarantine", "gaps", "date_repair", "dates", "language", "straighten", "split"]
     for name in code_only:
         path = PIPELINE / f"{name}.py"

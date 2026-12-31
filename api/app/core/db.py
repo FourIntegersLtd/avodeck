@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -74,6 +74,20 @@ class RequestScope:
     request_id: str
 
 
+# One statement and its parameters.
+Statement = tuple[str, Sequence[Any]]
+
+
+@dataclass
+class OpeningRead:
+    """One read `session_request` sends together with its setup, so it costs no trip of its own; `row` is its first
+    row (or None). It runs as the person the session names, and as nobody when the session is not active."""
+
+    query: str
+    params: Sequence[Any] = ()
+    row: tuple[Any, ...] | None = None
+
+
 class _Hold:
     """One request's claim on its pooled connection; `released` once `Database.release` gave it back."""
 
@@ -98,7 +112,8 @@ class Database:
         wait at once (0 = any number); past either, the caller gets `PoolBusy` (503 `busy`). A positive
         `statement_timeout_ms` cancels any statement that runs longer, also as `PoolBusy`. The API sets all
         three; the worker keeps the defaults because bundle steps are long."""
-        # prepare_threshold=None: Supavisor transaction mode cannot keep prepared statements.
+        # prepare_threshold=None: the cell uses the session pooler (ADR 0021), but a transaction pooler cannot keep
+        # prepared statements, so none are made.
         self.max_size = max_size
         self.statement_timeout_ms = statement_timeout_ms
         self._holds: dict[AsyncConnection, _Hold] = {}  # request connections that may still be given back early
@@ -167,10 +182,11 @@ class Database:
         self,
         resolve_args: Sequence[Any],
         request_id: str,
-        after: Callable[[AsyncConnection], Awaitable[None]] | None = None,
+        opening: OpeningRead | None = None,
+        closing: Callable[[], Sequence[Statement]] | None = None,
     ) -> AsyncIterator[tuple[AsyncConnection, tuple[Any, ...] | None]]:
         with self._busy_guard():
-            async with self._session_request(resolve_args, request_id, after) as found:
+            async with self._session_request(resolve_args, request_id, opening, closing) as found:
                 yield found
 
     @asynccontextmanager
@@ -178,7 +194,8 @@ class Database:
         self,
         resolve_args: Sequence[Any],
         request_id: str,
-        after: Callable[[AsyncConnection], Awaitable[None]] | None = None,
+        opening: OpeningRead | None = None,
+        closing: Callable[[], Sequence[Statement]] | None = None,
     ) -> AsyncIterator[tuple[AsyncConnection, tuple[Any, ...] | None]]:
         """`request()` for a signed-in route whose person is not known yet: ONE connection, ONE transaction.
 
@@ -189,13 +206,16 @@ class Database:
         the function's own writes (it ends an idle or expired session, and counts activity): raising
         rolls them back.
         `app.org_ids`, `app.request_id` and `TimeZone` are the same as `request()` sets.
-        `after`, if given, is awaited on an idle connection once the transaction has ended (the same one, or a
-        borrowed one after `release`), for a count that must survive a rollback or must not hold a lock for the
-        request. It must not raise.
+        `opening`, if given, is a read sent with the setup.
+        `closing`, if given, is asked once the request is over for the statements of a transaction of their own
+        (BEGIN to COMMIT), for a count that must survive a rollback or must not hold a lock for the request. They
+        are sent together with the request's COMMIT, or by themselves after a rollback, a failed COMMIT or an
+        early `release` (then on a borrowed connection). Best effort: if they fail, nobody is told.
         """
         settings = self._with_limits({"app.org_ids": "", "app.request_id": request_id, "TimeZone": "UTC"})
         *lookup, touch = resolve_args
         row: tuple[Any, ...] | None = None
+        closed = False  # the closing statements have had their turn
         stack = AsyncExitStack()  # holds the pool's checkout, so `release` can end it before the request does
         conn = await stack.enter_async_context(self._pool.connection())
         hold = _Hold(stack)
@@ -214,24 +234,33 @@ class Database:
                             "from app.session_resolve(%s, %s, %s, false) r",
                             tuple(lookup),
                         )
+                        # A statement of its own, after the one that says who is asking.
+                        read = await conn.execute(opening.query, opening.params) if opening is not None else None
                     row = await cur.fetchone()
+                    if opening is not None and read is not None:
+                        opening.row = await read.fetchone()
                     yield conn, (row[:-1] if row is not None else None)
                     if not hold.released:
-                        await conn.execute("COMMIT")
+                        statements = closing() if closing is not None else ()
+                        if statements:
+                            closed = await _commit_with(conn, statements)
+                        else:
+                            await conn.execute("COMMIT")
                 except BaseException:
                     if not hold.released:
                         with anyio.CancelScope(shield=True):  # a dropped client must not leave the transaction open
                             await _rollback(conn)
                     raise
             finally:
-                if (after is not None or (touch and row is not None)) and hold.released:
+                statements = closing() if closing is not None and not closed else ()
+                if (statements or (touch and row is not None)) and hold.released:
                     # The connection went back to the pool early: borrow one again for what follows.
                     with anyio.CancelScope(shield=True), suppress(Exception):
                         async with self._pool.connection() as again:
-                            await self._finish(again, row, lookup, touch, after)
-                elif after is not None or (touch and row is not None):
+                            await self._finish(again, row, lookup, touch, statements)
+                elif statements or (touch and row is not None):
                     with anyio.CancelScope(shield=True):  # nor skip the counts
-                        await self._finish(conn, row, lookup, touch, after)
+                        await self._finish(conn, row, lookup, touch, statements)
         finally:
             if not hold.released:
                 self._holds.pop(conn, None)
@@ -244,12 +273,16 @@ class Database:
         row: tuple[Any, ...] | None,
         lookup: Sequence[Any],
         touch: bool,
-        after: Callable[[AsyncConnection], Awaitable[None]] | None,
+        statements: Sequence[Statement],
     ) -> None:
-        """On an idle connection, after the request's transaction: the caller's `after`, then session activity."""
-        if after is not None:
-            with suppress(Exception):
-                await after(conn)
+        """On an idle connection, after the request's transaction: the closing statements, then session activity."""
+        if statements:
+            try:
+                async with conn.pipeline():
+                    for query, params in statements:
+                        await conn.execute(query, params)
+            except Exception:  # noqa: BLE001 - best effort
+                await _rollback(conn)
         if touch and row is not None:
             await _count_activity(conn, row, idle=lookup[1], max_age=lookup[2])
 
@@ -330,6 +363,31 @@ class Database:
             except BaseException:
                 await _rollback(conn)
                 raise
+
+
+async def _commit_with(conn: AsyncConnection, statements: Sequence[Statement]) -> bool:
+    """COMMIT the open transaction and run `statements` (a transaction of their own) in one round trip.
+
+    A COMMIT that fails (a deferred constraint) raises its own error, exactly as when sent alone; nothing after it
+    has run. Once the server has said the COMMIT succeeded, an error in `statements`, or a connection lost during
+    them, changes nothing: they are rolled back and the request has still been saved. Shielded, so a client that
+    leaves cannot stop it between the two.
+    True: the statements have had their turn."""
+    commit: AsyncCursor[Any] | None = None
+    with anyio.CancelScope(shield=True):
+        try:
+            async with conn.pipeline():
+                commit = await conn.execute("COMMIT")
+                # The server answers the COMMIT now, not after `statements`: a connection lost during them must
+                # not leave it unknown whether the request was saved.
+                conn.pgconn.send_flush_request()
+                for query, params in statements:
+                    await conn.execute(query, params)
+        except Exception:
+            if commit is None or commit.statusmessage is None:
+                raise
+            await _rollback(conn)
+    return True
 
 
 async def _count_activity(conn: AsyncConnection, row: tuple[Any, ...], *, idle: timedelta, max_age: timedelta) -> None:

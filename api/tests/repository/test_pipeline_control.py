@@ -255,7 +255,7 @@ async def test_the_preparing_screen_finds_the_case_s_latest_processing_job(
     url = f"/v1/cases/{h.case_id}/process"
     nothing = await h.client.get(url)
     assert nothing.status_code == 200, nothing.status_code
-    assert nothing.json() == {"job": None}
+    assert nothing.json() == {"job": None, "sort": None}
 
     await h.upload(text_pdf(PAGES[:2]))
     queued = (await h.client.get(url)).json()["job"]

@@ -13,8 +13,10 @@ The expert sees the whole story on a timeline, opens any consultation exactly as
 
 UX audit (2026-12, U-007, U-038, U-052, U-075): the timeline opens as the list; "See it as a chart" shows the board (`?view=chart`). The window row keeps the count, Show and Question menus and "More" (presets, dates, ribbon, "as seen on" day). Entries dated before the subject's birth or after today are kept off the ruler and listed under "Dates we weren't sure of" (`Timeline.doubtful`). Same-day repeats of one series share a list row. A visit whose date a confirmed question names says "Q1 mentions this date" instead of "Not linked" (`Event.named_by_question_ids`, `Consultation.named_by_numbers`; a mention, never a link) and is left out of the "Not linked" count and filter. The results lane groups one test repeated on one day (pack `series` rule). S12 says when an entry's arrival day is not known.
 
+Re-audit (2026-12-23): arrival days not yet written to `facts` are worked out on read, the same way the check run writes them (N-007). A visit on a page that is not the specialty's own record goes to that source's lane, or the lane for things that arrive, and its as-seen wording is neutral (`Consultation.own_record`, N-009). The timeline offers only confirmed questions (N-022) and, with nothing found and no records added, says to add them (N-047).
+
 ## Endpoints (architecture 5.2)
-- `GET /v1/cases/{id}/timeline?from=&to=&status=&question_id=&only=&as_seen_on=` (`only` is `not_linked` or `things_to_look`; `as_seen_on` keeps what had arrived by that day; the reply carries the record's `range`, `as_seen_title` from the pack, and each lane's `colour` from its commonest source type, its pack `icon` word and its `subtitle`; the chip counts ignore the filters)
+- `GET /v1/cases/{id}/timeline?from=&to=&status=&question_id=&only=&as_seen_on=` (`only` is `not_linked` or `things_to_look`; `as_seen_on` keeps what had arrived by that day; the reply carries the record's `range`, `as_seen_title` from the pack, and each lane's `colour` from its commonest source type, its pack `icon` word and its `subtitle`; the chip counts ignore the filters). The number of statements is fixed, whatever the case holds: the quiet spells are read once for all the gaps, and the links and the things to look at are looked up in a list read once, never joined entry by entry (ROUGH-019; `api/tests/http/test_understand_timeline_speed.py` counts both)
 - `GET /v1/cases/{id}/consultations/{fact_id}/later-notes` (later entries of the same kind that arrived after the visit: date, page, whether the viewer has a note on them, never their words)
 - `GET /v1/cases/{id}/fact-links`; `POST /v1/cases/{id}/fact-links/suggest` → 202; `PATCH /v1/cases/{id}/fact-links/{link_id}` (If-Match; a `stale` link gives 409 `stale_link`); `POST /v1/cases/{id}/fact-links` (confirmed questions only, through `confirmed_questions`)
 - `GET /v1/cases/{id}/consultations/{fact_id}?as_seen=true&on=` (`on` shows the record as it stood on another day; the reply carries `guidance_changed`, `seen_title` / `unseen_title` from the pack, `entry.author_line`, and `page_marks`: `{fact_id, role: entry|later, box}` with the box a 0 to 1 share of the page, only for entries the person may see, on the visit's page, with a box)
@@ -89,3 +91,7 @@ Fact verification (B), the custom check builder T-13b (later), sorting points fo
 
 ## Definition of done
 Root checklist, plus: on staging the synthetic case shows the two planted findings (and not the out-of-hours one), the page 118 "as seen" view is correct, and the expert can decide each finding.
+
+## Dates to check
+
+The timeline, consultation view, links and things to look at say "Please check this date on the page" beside a suggestion whose date is `please_check` (`date_to_check` in their responses). Once the expert has checked the entry the note goes.

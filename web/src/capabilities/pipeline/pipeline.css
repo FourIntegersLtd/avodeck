@@ -44,6 +44,9 @@
 .av-notice + .av-notice { margin-top: var(--space-4); }
 .pl-sources { flex: 0 1 420px; padding: var(--space-6); border-radius: 20px; display: flex; align-items: center; }
 .pl-stack { width: 100%; }
+.pl-stack__hit { fill: transparent; }
+.pl-stack__link:hover .pl-stack__name, .pl-stack__link:focus-visible .pl-stack__name { text-decoration: underline; }
+.pl-stack__link:focus-visible .pl-stack__hit { stroke: var(--ink); stroke-width: 3; }
 .pl-stack__drawing { display: block; width: 100%; max-width: 420px; height: auto; }
 .pl-stack__shadow { fill: #E9ECEA; }
 .pl-stack__page { fill: var(--surface-subtle); stroke: var(--line); }
@@ -104,7 +107,6 @@
 /* 30 */
 .pl-grid { list-style: none; margin: 0 0 28px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
 .pl-pagecard { display: flex; flex-direction: column; gap: var(--space-3); padding: 18px; border-radius: 18px; }
-.pl-excerpt { background: var(--surface-faint); border: 1px solid var(--line); border-radius: 6px; min-height: 150px; overflow: hidden; }
 .pl-thumb--excerpt { display: block; width: 100%; height: 190px; object-fit: cover; object-position: top; border: 0; border-radius: 0; }
 /* Screen 30: one page per row, the whole page on the left large enough to read, the choice beside it. */
 .pl-quarantine-page .pl-grid { grid-template-columns: 1fr; }
@@ -117,10 +119,6 @@
 .pl-pagecard__meta { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
 .pl-pagecard__page { margin: 0; font-size: 18px; }
 .pl-chip { display: inline-flex; padding: 4px var(--space-3); border-radius: 999px; background: var(--amber-tint); color: var(--amber); font-size: var(--text-small); font-weight: 700; }
-.pl-choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.pl-choice { flex: 1 1 0; padding: 0 6px; font-size: 17px; border-radius: 10px; border-color: var(--line); color: var(--ink); background: var(--surface); }
-.pl-choice--not[aria-pressed="true"] { background: var(--amber-tint); border-color: var(--amber-bright); color: var(--amber); }
-.pl-choice--is[aria-pressed="true"] { background: var(--green-tint); border-color: var(--green); color: var(--green-dark); }
 .pl-explain-card { padding: 28px var(--space-6); border-radius: 18px; }
 .pl-explain-card h2 { font-size: 22px; margin: 0 0 var(--space-4); }
 .pl-explain { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 28px; }
@@ -160,12 +158,14 @@
 .pl-file__name strong { display: block; overflow-wrap: anywhere; }
 .pl-file__name span, .pl-file__meta { font-size: 17px; color: var(--ink-soft); }
 .pl-file__open { min-height: 52px; display: inline-flex; align-items: center; padding: 0 16px; font-weight: 700; }
-.pl-file__open--danger { color: var(--stop); }
+.pl-danger-link, .pl-danger-link:hover { color: var(--stop); font-weight: 400; text-decoration: underline; text-underline-offset: 4px; }
+.pl-file__remove { margin-left: var(--space-4); }
 .pl-home__steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .pl-home__step { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 10px; }
 .pl-home__step[aria-current="step"] { background: var(--green-tint); font-weight: 700; }
-.pl-home__dot { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line-strong); box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.pl-home__dot--current { border: 7px solid var(--green); }
+.pl-home__dot { width: 26px; height: 26px; border-radius: 7px; border: 2px solid var(--line-strong); box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 17px; }
+.pl-home__dot--current { border-color: var(--green); background: var(--green); color: white; }
+.pl-home__here { display: block; font-size: 17px; font-weight: 400; color: var(--ink-soft); }
 .pl-home__step > span:nth-child(2) { flex: 1; }
 .pl-home__facts { display: flex; flex-direction: column; gap: 16px; margin: 0; }
 .pl-home__facts div { display: flex; justify-content: space-between; gap: 12px; }
@@ -180,6 +180,6 @@
 .pl-add__bar { display: grid; gap: var(--space-3); }
 
 .pl-details { padding: var(--space-3) 0; }
-.pl-table td .av-btn { margin-left: var(--space-3); min-height: 52px; }
+.pl-files td .av-button { margin-left: var(--space-3); min-height: 52px; }
 .pl-waiting { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .pl-waiting p { margin: 0; flex: 1 1 220px; }

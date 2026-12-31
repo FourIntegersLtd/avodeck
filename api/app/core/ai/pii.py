@@ -68,7 +68,7 @@ _WORD_DAY_YEAR = re.compile(
 
 
 # A prompt that sends one word per line: "<id><tab or space><word>" (w36<tab>Jane, p1w5 Jane). The ids stay;
-# only the words are matched, with a line break counting as a space, so a name or date spread over lines is found.
+# only the words are matched, joined by spaces, so a name, date or address spread over rows is found.
 _DIGITS = re.compile(r"\d+")
 _WORD_LINE = re.compile(r"^([A-Za-z]+\d+(?:[A-Za-z]+\d+)*[\t ])")
 
@@ -260,7 +260,8 @@ def strip(
     prefixes = _id_prefixes(lines, pack.identifier_recognisers())
     layered = any(prefixes)
     if layered:
-        text = "\n".join(line[len(prefix) :] for line, prefix in zip(lines, prefixes, strict=True))
+        words = [line[len(prefix) :] for line, prefix in zip(lines, prefixes, strict=True)]
+        text = " ".join(words)
     chosen = _chosen(text, pack=pack, names=names, dates_of_birth=dates_of_birth)
 
     numbers: dict[tuple[str, str], int] = {}
@@ -276,7 +277,7 @@ def strip(
         counts[span.kind] += 1
 
     if layered:
-        return Stripped(text=_per_line(text, prefixes, chosen, marks), counts=dict(counts))
+        return Stripped(text=_per_line(words, prefixes, chosen, marks), counts=dict(counts))
     out: list[str] = []
     cursor = 0
     for span, mark in zip(chosen, marks, strict=True):
@@ -308,12 +309,13 @@ def _shape(prefix: str) -> str:
     return _DIGITS.sub("#", prefix.strip())
 
 
-def _per_line(flat: str, prefixes: list[str], chosen: list[_Span], marks: list[str]) -> str:
+def _per_line(words: list[str], prefixes: list[str], chosen: list[_Span], marks: list[str]) -> str:
     """Put the placeholders back line by line: a match over several lines marks each of its words."""
+    flat = " ".join(words)
     out: list[str] = []
     start = 0
     first = 0
-    for line, prefix in zip(flat.split("\n"), prefixes, strict=True):
+    for line, prefix in zip(words, prefixes, strict=True):
         end = start + len(line)
         while first < len(chosen) and chosen[first].end <= start:
             first += 1

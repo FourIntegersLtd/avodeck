@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "child_fever_illness",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "It is alleged that on 9 December 2019 the Defendant failed to assess the Claimant, a 7 month old baby with a high fever, using the traffic light system, did not record heart rate or capillary refill, and failed to send him to hospital.",
+ "period": {
+  "start": "2019-12-01",
+  "end": "2019-12-31"
+ },
+ "entries": [
+  {"id": "chi-p01", "kind": "note", "source_type": "hospital", "event_date": "2020-01-14", "text": "Ward summary sheet. Heart rate 196 (110 - 160), capillary refill 5 seconds (under 2), lactate 4.9.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Heart rate 196", "capillary refill 5 seconds", "lactate 4.9"]},
+  {"id": "chi-p02", "kind": "prescription", "source_type": "out_of_hours", "event_date": "2019-11-12", "text": "Paracetamol 120mg/5ml and ibuprofen 100mg/5ml alternating, amoxicillin 125mg/5ml, 100 ml.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Paracetamol 120mg/5ml", "ibuprofen 100mg/5ml", "amoxicillin 125mg/5ml"]},
+  {"id": "chi-p03", "kind": "phone_consultation", "source_type": "out_of_hours", "event_date": "2019-11-19", "text": "Call back for feverish baby, 02:15. No answer. Closed.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Call back for feverish baby", "No answer"]},
+  {"id": "chi-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-10-22", "text": "Snuffles. No fever, feeding well, wet nappies as normal. Alert, smiling.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["No fever", "feeding well", "wet nappies as normal"]},
+  {"id": "chi-p05", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2019-11-05", "text": "Tempreture 39.8, letargic, not taking botle. Calpol and ring back.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["Tempreture", "letargic", "botle"]},
+  {"id": "chi-p06", "kind": "consultation", "source_type": "out_of_hours", "event_date": "2019-11-26", "text": "T 39.7 HR 188 CRT 4. PEWS 6. AVPU: V. ?viral.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["T 39.7 HR 188 CRT 4", "PEWS 6", "AVPU: V"]},
+  {"id": "chi-p07", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-11-27", "text": "7/l2 0|d. h0t, f|0ppy, dry napp1es l2 h. f0nt sunk?n. rv SOS", "ocr_confidence": 0.62, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["h0t, f|0ppy", "dry napp1es l2 h"]},
+  {"id": "chi-p08", "kind": "note", "source_type": "hospital", "event_date": "2019-06-11", "text": "Aged 4 weeks. Admitted with temperature 38.4, blood and urine tests, two days of antibiotics.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Admitted with temperature 38.4"]},
+  {"id": "chi-p09", "kind": "note", "source_type": "primary_care_record", "event_date": "2019-11-06", "text": "Weaning advice. Car seat. Mum's coil. Bath thermometer. Has slept through three feeds and feels like a furnace. Weight plotted.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Has slept through three feeds and feels like a furnace"]},
+  {"id": "chi-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2020-01-21", "text": "ZZF101 on summary.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZF101"]},
+  {"id": "chi-p11", "kind": "phone_consultation", "source_type": "out_of_hours", "event_date": "2019-11-20", "text": "Burning up, just stares through me, grunting with every breath. No tears when he cries.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Burning up", "just stares through me", "grunting with every breath"]},
+  {"id": "chi-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-07-09", "text": "Eight week check. Sister had fits with high temperatures. Heart sounds normal.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Sister had fits with high temperatures"]},
+  {"id": "chi-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-12-23", "text": "Football fever, hoarse from shouting, father.", "planted": false, "core": true, "lookalike": true},
+  {"id": "chi-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-02-02", "text": "Baby bath too hot worry, thermometer advice only, baby well.", "planted": false, "core": false, "lookalike": true},
+  {"id": "chi-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-12-31", "text": "Traffic light broken outside, late arrival.", "planted": false, "core": false, "lookalike": true},
+  {"id": "chi-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2019-12-19", "text": "Nappy brand changed, rash gone.", "planted": false, "core": true, "lookalike": true},
+  {"id": "chi-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-06-01", "text": "Teething ring query, happy baby, eating.", "planted": false, "core": false, "lookalike": true},
+  {"id": "chi-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-03-03", "text": "Tongue tie check, feeding fine, normal.", "planted": false, "core": false, "lookalike": true},
+  {"id": "chi-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-04-21", "text": "Hospital corner bed sheets, back strain, adult.", "planted": false, "core": false, "lookalike": true},
+  {"id": "chi-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2016-08-09", "text": "Hot water bottle leak, red thigh, adult.", "planted": false, "core": false, "lookalike": true},
+  {"id": "chi-n009", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2016-11-21", "text": "Preferred pharmacy changed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n010", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2012-04-03", "text": "Subject access form received, passed to manager.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n011", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2019-04-01", "text": "Notes summarised by clerk, no outstanding queries.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n012", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2015-06-08", "text": "Duplicate address label removed from file.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n013", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2018-10-21", "text": "Large print preference recorded.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n014", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2019-09-20", "text": "Interpreter not required, preference recorded.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n015", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2014-04-17", "text": "Patient participation group invitation sent.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n016", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2013-11-18", "text": "Email address checked at desk.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n017", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2019-12-24", "text": "Library form signed.", "planted": false, "core": true, "lookalike": false},
+  {"id": "chi-n018", "kind": "registration", "source_type": "primary_care_record", "event_date": "2016-10-11", "text": "Registered with practice. Previous surgery Samplewick Practice. Records requested.", "planted": false, "core": false, "lookalike": false},
+  {"id": "chi-n019", "kind": "registration", "source_type": "primary_care_record", "event_date": "2019-12-11", "text": "Registration details checked. Next of kin updated.", "planted": false, "core": true, "lookalike": false},
+  {"id": "chi-n020", "kind": "registration", "source_type": "primary_care_record", "event_date": "2012-09-18", "text": "Online access set up, booking only.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

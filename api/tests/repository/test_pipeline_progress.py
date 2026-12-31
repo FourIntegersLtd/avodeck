@@ -137,6 +137,14 @@ async def test_the_named_expert_is_told_once_in_the_app_and_not_by_email(h: Harn
     assert outbox == []
 
 
+async def test_two_jobs_over_the_same_files_tell_the_expert_once(h: Harness) -> None:
+    await h.upload(text_pdf(PAGES))
+    await h.enqueue("process_bundle")  # "Prepare" pressed twice: both queued before the file is split
+    await h.enqueue("process_bundle")
+    await h.drain()
+    assert notices(h) == [("bundle_ready", h.case_id)]
+
+
 async def test_a_processing_case_becomes_active_when_the_bundle_is_ready(h: Harness) -> None:
     await h.upload(text_pdf(PAGES))
     await h.drain()

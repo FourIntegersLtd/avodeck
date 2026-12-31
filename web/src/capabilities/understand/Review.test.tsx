@@ -185,7 +185,7 @@ test("guidance changed since the case first saw it shows a notice on the consult
   inCase("launch");
   server.use(
     http.get("/v1/cases/:caseId/consultations/:factId", () => json(consultation({ guidance_changed: ["G1"] }))),
-    http.get("/v1/cases/:caseId/timeline", () => json(timeline({ guidance_changed: ["G1"], lanes: [{ key: "l", label: "L", events: [event()] }] }))),
+    http.get("/v1/cases/:caseId/timeline", () => json(timeline({ guidance_changed: ["G1"], lanes: [{ key: "l", label: "L", grouped_by_day: false, events: [event()] }] }))),
   );
   renderAt(`/cases/${CASE_A}/consultation/${FACT_1}`);
   const notice = "The guidance list has changed since this case first showed it (G1). Check again to use the new list.";

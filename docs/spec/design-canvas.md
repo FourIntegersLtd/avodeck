@@ -53,7 +53,7 @@ Simple mock-ups for the focused-review screens, not yet boards on the canvas. Fi
 
 | File | Screen | Slice |
 |---|---|---|
-| S06b-IssuesInCase | "Issues in this case" step after "What you've been asked" | C |
+| S06b-IssuesInCase | "Issues and the dates you will read in full" step after "What you've been asked" | C |
 | S09c-Piles | The reader's pile list, with a "Why this is here" chip | B |
 | S15b-CheckAndCite | The "Check and cite" dialog on the writing screen | E |
 | S16b-WhatIReviewed | The "What I reviewed" appendix of the report | F |

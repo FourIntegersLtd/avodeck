@@ -15,7 +15,9 @@ test("Cases shows the case card and passes axe with colour contrast", async ({ p
   await page.goto("/cases");
   const card = page.getByRole("link", { name: /Mrs A/ });
   await expect(card).toBeVisible();
-  await expect(card.getByText("30 Nov")).toBeVisible();
+  // The year sits under the day on screen; a screen reader hears the date once, whole.
+  await expect(card.getByText("30 Nov", { exact: true })).toBeVisible();
+  await expect(card).toHaveAccessibleName(/30 Nov 2026/);
   const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   expect(axe.violations).toEqual([]);
 });

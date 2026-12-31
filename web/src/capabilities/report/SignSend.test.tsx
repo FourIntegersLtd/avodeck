@@ -1,13 +1,13 @@
 // S18 Sign and send: the declaration from the pack, the confirm box, signing and serving behind the code (step-up),
 // downloads, and a served report shown locked and read-only with its servings.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { t } from "../../foundation/i18n";
 import { apiError, http, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { launchWords } from "../setup/testing";
-import { casePack, declarations, finalCheck, partyWord, reportOut, serve, V1, versionOut, type PackRun } from "./testing";
+import { casePack, declarations, failedCheck, finalCheck, partyWord, reportOut, serve, V1, versionOut, type PackRun } from "./testing";
 import { REPORT_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/sign`;
@@ -111,6 +111,26 @@ test.each([["final_check_needed"], ["final_check_failed"], ["citation_problems"]
   },
 );
 
+test.each([["final_check_needed"], ["final_check_failed"]])("a signing refused with %s has one next action: check the report again", async (code) => {
+  serve("launch", { check: finalCheck() });
+  let checks = 0;
+  server.use(
+    http.post("/v1/cases/:caseId/report/sign", () => apiError(409, code)),
+    http.post("/v1/cases/:caseId/report/final-check", () => ((checks += 1), json({ job_id: "j" }, 202))),
+  );
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
+  await user.click(screen.getByRole("button", { name: SUBMIT }));
+  const notice = (await screen.findByText(M[`report.sign.error.${code}`]!)).closest<HTMLElement>(".av-notice")!;
+  expect(within(notice).queryAllByRole("link")).toHaveLength(0);
+  const actions = within(notice).getAllByRole("button");
+  expect(actions).toHaveLength(1);
+  expect(actions[0]).toHaveTextContent(M["report.sign.check_again"]!);
+  await user.click(actions[0]!);
+  await waitFor(() => expect(checks).toBe(1));
+  expect(screen.queryByText(M[`report.sign.error.${code}`]!)).toBeNull();
+});
+
 test("changed declaration wording must be read first; reading it lets you sign", async () => {
   serve("launch", { check: finalCheck() });
   let acknowledged = false;
@@ -136,6 +156,20 @@ test("a signed report can be marked as sent with the date and how", async () => 
   await user.selectOptions(screen.getByLabelText(M["report.sign.sent_via"]!), "post");
   await user.click(screen.getByRole("button", { name: M["report.sign.serve"]! }));
   await waitFor(() => expect(sent).toContainEqual({ method: "POST", path: `/v1/cases/${CASE_A}/report/versions/${V1}/serve`, body: { served_on: "2026-11-28", sent_via: "post", recipient_party_id: null }, ifMatch: null }));
+});
+
+test("the date sent starts as today on this device, not the day in Greenwich", async () => {
+  vi.stubEnv("TZ", "Pacific/Auckland");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-01T13:00:00Z"));
+  try {
+    serve("launch", { report: withStatus("launch", "locked"), check: finalCheck() });
+    renderAt(url);
+    expect(await screen.findByLabelText<HTMLInputElement>(M["report.sign.served_on"]!)).toHaveValue("2026-01-02");
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
 });
 
 test("a served report is read-only: status Served, no sign or serve, its servings, and the way on to the invoice", async () => {
@@ -200,4 +234,79 @@ test("a served report refused at signing points to the supplementary report", as
   await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
   await user.click(screen.getByRole("button", { name: SUBMIT }));
   expect(await screen.findByRole("link", { name: t("errors.served_use_supplementary_action") })).toHaveAttribute("href", `/cases/${CASE_A}/correct-report`);
+});
+
+const BLOCKED = M["report.sign.submit_plain"]!;
+const noSignature = { full_name: null, profession: null, registration_body: null, registration_number: null, specialties: [], missing_steps: ["signature"] };
+const party = (name: string, email: string | null) => ({ type_key: (casePack("launch").instructing_party_types[0] as { key: string }).key, name, firm: "abc", email });
+const parties = (...current: ReturnType<typeof party>[]) => http.get("/v1/cases/:caseId/instructing-parties", () => json({ current, history: [], joint: false } as never));
+
+test("the sign address opens with Sign off and lists each missing thing with its own link", async () => {
+  serve("launch", { check: failedCheck() });
+  server.use(http.get("/v1/me/profile", () => json(noSignature as never)));
+  renderAt(url);
+  const list = await screen.findByRole("list", { name: M["report.sign.missing_intro"]! });
+  expect(within(list).getByRole("link", { name: M["report.sign.missing.profile_link"]! })).toHaveAttribute("href", "/profile");
+  expect(within(list).getByRole("link", { name: M["report.sign.signature_add"]! })).toHaveAttribute("href", "/profile");
+  expect(within(list).getByText("Question 4 hasn't been answered yet.")).toBeInTheDocument();
+  expect(within(list).getByRole("link", { name: M["report.check.fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/opinion?q=q4`);
+  expect(screen.getByRole("button", { name: BLOCKED })).toBeDisabled();
+});
+
+test("the sign address says when there is no report to sign", async () => {
+  serve("launch", { report: null });
+  renderAt(url);
+  const list = await screen.findByRole("list", { name: M["report.sign.missing_intro"]! });
+  expect(within(list).getByRole("link", { name: M["report.sign.missing.report_link"]! })).toHaveAttribute("href", `/cases/${CASE_A}/report`);
+  expect(screen.getByRole("button", { name: BLOCKED })).toBeDisabled();
+});
+
+test("it shows the newest instructing party and the address", async () => {
+  serve("launch", { check: finalCheck() });
+  server.use(parties(party("R. Tennant", "abc"), party("S. Okafor", "s.okafor@example.test")));
+  const { user } = renderAt(url);
+  expect(await screen.findByText(`This report goes to S. Okafor at s.okafor@example.test, the ${partyWord("launch")}.`)).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: CONFIRM }));
+  expect(screen.getByRole("button", { name: SUBMIT })).toBeEnabled();
+});
+
+test.each([null, "abc"])("Sign stays on while the address is %s, and says email sending needs it corrected", async (email) => {
+  serve("launch", { check: finalCheck() });
+  server.use(parties(party("R. Tennant", email)));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
+  expect(screen.getByRole("button", { name: SUBMIT })).toBeEnabled();
+  expect(screen.getByText("You can still sign. To send the report by email, correct the address first.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: M["report.sign.address_fix"]! })).toHaveAttribute("href", `/cases/${CASE_A}/details`);
+});
+
+test("the button does not say it is signing while the code is still being asked for", async () => {
+  serve("launch", { check: finalCheck() });
+  server.use(http.post("/v1/cases/:caseId/report/sign", () => apiError(403, "step_up_required")));
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("checkbox", { name: CONFIRM }));
+  const button = screen.getByRole("button", { name: SUBMIT });
+  await user.click(button);
+  await screen.findByRole("dialog", { name: "Please enter your code" });
+  expect(button).not.toHaveTextContent(M["report.sign.signing"]!);
+});
+
+test("a send refused for a bad address says so in words", async () => {
+  serve("launch", { report: withStatus("launch", "locked") });
+  server.use(
+    http.post("/v1/cases/:caseId/report/versions/:v/serve", () => apiError(409, "recipient_email_invalid")),
+  );
+  const { user } = renderAt(url);
+  await user.click(await screen.findByRole("button", { name: M["report.sign.serve"]! }));
+  expect(await screen.findByText(M["report.sign.error.recipient_email_invalid"]!)).toBeInTheDocument();
+});
+
+test("when the profile has been completed since the check, it says to check the report again", async () => {
+  const run = finalCheck();
+  const stale = { ...run, passed: false, ready: false, results: run.results.map((r, i) => (i === 0 ? { ...r, key: "expert_details_complete", outcome: "failed", fix: null, fixes: [] } : r)) };
+  serve("launch", { check: stale as ReturnType<typeof finalCheck> });
+  renderAt(url);
+  const list = await screen.findByRole("list", { name: M["report.sign.missing_intro"]! });
+  await waitFor(() => expect(within(list).getByText(M["report.sign.missing.check"]!)).toBeInTheDocument());
+  expect(screen.getByRole("button", { name: BLOCKED })).toBeDisabled();
 });

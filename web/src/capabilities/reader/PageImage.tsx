@@ -137,7 +137,7 @@ export function PageImage({ caseId, pageNo, turn = 0, view = { fit: "width", zoo
     : { transform: quarter ? `rotate(${quarter}deg)` : undefined };
   const alt = w("read.page_alt", { page: pageNo });
   return (
-    <div className="rd-paper" ref={paperRef} tabIndex={0} aria-label={alt}>
+    <div className="rd-paper" data-fit={view.fit} ref={paperRef} tabIndex={0} aria-label={alt}>
       <div className={drawn ? "rd-frame rd-frame--sized" : "rd-frame"} style={frame}>
         <div className={drawn ? "rd-page rd-page--sized" : "rd-page"} data-testid="page-turn" data-turn={quarter} style={page}>
           {src ? (

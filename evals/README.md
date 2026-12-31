@@ -4,6 +4,8 @@ Real patient data never goes in this repo. Every bundle here is invented.
 
 Layout: `evals/<jurisdiction>/<case-type>/<specialty>/bundles/<case>/` and `…/expected/`.
 
+Bundles of single entries with planted hard cases for the focused review searches are in `evals/gb-eaw/clin-neg-breach/general-practice/focus/` (its README gives the format and rules). `make eval-focus` runs the searches over them, offline and free; the starting position is in `BASELINE.md` there.
+
 ## Mrs A (`gb-eaw / clin-neg-breach / general-practice / synthetic-mrs-a`)
 
 **The story.** A woman in her 50s sees her GP several times between February and August 2024 with tiredness and change in bowel habit. She is later diagnosed with colorectal cancer. The questions concern whether an urgent suspected-cancer referral should have been made earlier.

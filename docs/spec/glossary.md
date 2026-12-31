@@ -7,8 +7,10 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Pages you've read | Coverage, read progress |
 | Pages we couldn't read | OCR failures, low-confidence pages |
 | We couldn't get your transcript ready / Try again | Entries job failed, retry |
-| Read what matters first / Matches, Possible, Always shown, Could not be read reliably, Not matched | Pile, band, relevance score, bucket |
-| Check a few of the not matched | Spot check, recall sample |
+| Your reading order / Must read in full, Read first, Read next, Listed whatever the searches found, Could not be read reliably, No link found by the computer | Pile, band, relevance score, bucket |
+| How the searches went / This search ran, This search ran on part of the records, This search did not run, This search had nothing to look for, This search is switched off, Still running, This search did not finish | Route run status, recall route |
+| Check the entries with no link found | Spot check, recall sample |
+| Ask a colleague to check 10 facts / Checks by colleagues | Spot-check, peer check (this is a colleague checking facts, not the check of entries with no link found) |
 | We have tried this several times and it has not worked. Your files and work are safe. Please contact support and we will look into it. | "Try again" refused after 5 retries of one job (`retry_limit`) |
 | This page couldn't be read by the computer; look at the picture. | Entries extraction failed for the page |
 | Turn left, Turn right, Upside down | Rotate, orientation |
@@ -48,17 +50,19 @@ Use these words in the interface. Users are GPs aged roughly 50–60 who are not
 | Where you're signed in | Sessions, devices |
 | Records custodian | Successor, delegate |
 | Your trial pack needs rebuilding | Stale artefact |
-| Issues in this case | Focus topics, search terms, relevance filter |
+| Issues in this case (the step and its heading: "Issues and the dates you will read in full") | Focus topics, search terms, relevance filter |
 | Related words | Terms, synonyms, expansions, keywords |
-| Matches your issues | Relevant pile, positive hits |
-| Might be about your issues | Possible pile, low-confidence matches |
-| Always worth a look | Always-shown pile, whitelist |
-| Couldn't be read reliably | Unreadable pile, low OCR confidence |
-| Doesn't match your issues | Not-matched pile, irrelevant, filtered out |
+| The dates you will read in full | Must-read period, core period, index window, date range |
+| Must read in full (the group; in a sentence, "the entries you must read in full") | Core, must-read core, Read these in full, mandatory entries |
+| Read first | Relevant pile, positive hits |
+| Read next | Possible pile, low-confidence matches |
+| Listed whatever the searches found | Always worth reading, always-shown pile, whitelist |
+| Could not be read reliably | Unreadable pile, low OCR confidence |
+| No link found by the computer | Not-matched pile, irrelevant, filtered out |
 | Why this is here | Match reason, score, rank |
 | Show all in page order | Remove filter, unsorted view |
-| I've read this entry | Mark entry processed |
-| Have a quick look at a few we didn't match | Spot check, elusion sample |
+| I've read this page | I've read this, I've read this entry, mark entry processed |
+| Show me some entries | Spot check, elusion sample |
 | Check and cite | Verify and attach, citation workflow |
 | Not checked yet | Unverified, suggested (on the timeline and in lists) |
 | What I reviewed | Review scope, coverage statement, methodology of review |

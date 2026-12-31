@@ -8,7 +8,7 @@ description: Build any Avodeck feature test-first (red, green, refactor). Use fo
 Never write implementation code before a failing test is committed.
 
 ## 1. Understand
-- Read the slice brief in `docs/slices/<slice>.md` and the relevant rows of `docs/architecture.md` sections 5 (endpoints) and 6 (AI tasks).
+- Read the parts of the slice brief in `docs/slices/<slice>.md` that this feature touches, and the relevant rows of `docs/architecture.md` sections 5 (endpoints) and 6 (AI tasks).
 - List the behaviours to build as plain sentences ("Before the page is read, facts return 423").
 - Check which root rules (`AGENTS.md`) apply.
 
@@ -25,12 +25,12 @@ Never write implementation code before a failing test is committed.
 5. Commit only the tests: `git commit -m "test(<slice>): <behaviour>"`.
 
 ## 3. Green
-1. Set the phase: `echo implement > .claude/phase` (a hook now blocks edits under `tests/`).
+1. Set the phase: `echo implement > .claude/phase` (hooks now freeze the tests, however they are changed).
 2. Write the smallest code that makes the tests pass. Follow `add-endpoint`, `add-screen`, `add-migration`, `add-ai-task` as needed.
-3. Run `make test-slice S=<feature>` until green. The post-edit hook runs it for you.
+3. Run `make test-slice S=<feature>` until green. A hook runs the changed slices' tests once more when you finish.
 4. If a test seems wrong, **stop** and explain why to the user. Do not edit it.
 5. Run `make api-client` if any endpoint changed.
-6. Commit: `git commit -m "feat(<slice>): <behaviour>"`.
+6. Commit: `git commit -m "feat(<slice>): <behaviour>"`. Keep it right after its test commit where you can. If the test commit has another scope, or another test commit came in between, add a `Tests: <sha>` line to the message.
 
 ## 4. Refactor
 1. Set the phase: `echo refactor > .claude/phase`

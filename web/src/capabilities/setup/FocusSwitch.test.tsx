@@ -33,6 +33,7 @@ describe("the switch on What you've been asked", () => {
     const toggle = await screen.findByRole("switch", { name: LABEL });
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText(new RegExp(HELP))).toBeInTheDocument();
+    expect(screen.queryByText(/^This is on\. Next/)).toBeNull(); // nobody pressed it just now
     expect(await axeViolations(container)).toEqual([]);
   });
 
@@ -54,9 +55,13 @@ describe("the switch on What you've been asked", () => {
     expect(toggle).toHaveAttribute("aria-checked", "false");
     await user.click(toggle);
     await waitFor(() => expect(screen.getByRole("switch", { name: LABEL })).toHaveAttribute("aria-checked", "true"));
+    // ROUGH-017: it says what happens next, once, for the person who has just switched it on
+    expect(screen.getByText("This is on. Next, check the issues, the words we look for and the dates you will read in full. Your records are sorted by what you confirm there.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to the issues" })).toHaveAttribute("href", `/cases/${CASE_A}/issues`);
     await user.click(screen.getByRole("switch", { name: LABEL }));
     await waitFor(() => expect(screen.getByRole("switch", { name: LABEL })).toHaveAttribute("aria-checked", "false"));
     expect(sent).toEqual([{ enabled: true }, { enabled: false }]);
+    expect(screen.queryByRole("link", { name: "Go to the issues" })).toBeNull();
   });
 
   test("is still there once the questions are confirmed, so the choice can be changed later", async () => {
@@ -98,7 +103,7 @@ describe("the Issues step with the choice off", () => {
     let asked404 = 0;
     server.use(http.get("/v1/cases/:caseId/focus", () => ((asked404 += 1), HttpResponse.json({ error: { code: "not_found", message: "x" } }, { status: 404 }))));
     renderAt(`/cases/${CASE_A}/issues`);
-    expect(await screen.findByText(/switched off/)).toBeInTheDocument();
+    expect(await screen.findByText(/is off\. Switch it on in/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to what you've been asked" })).toHaveAttribute("href", `/cases/${CASE_A}/questions`);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(asked404).toBe(0);
@@ -109,7 +114,7 @@ describe("the Issues step with the choice off", () => {
     nowFocusChoice({ available: true, case_choice: true, on: true });
     nowFocus({});
     renderAt(`/cases/${CASE_A}/issues`);
-    expect(await screen.findByRole("heading", { level: 1, name: "Issues in this case" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Issues and the dates you will read in full" })).toBeInTheDocument();
     expect(focus().issues.length).toBeGreaterThan(0);
   });
 });

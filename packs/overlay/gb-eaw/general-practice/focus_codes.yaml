@@ -1,0 +1,25 @@
+# Codes and dated guidance words for the focus topics (decision 0048).
+#
+# PLACEHOLDER: no code is listed, because the licence to hold a code list in this product is not confirmed. With no
+# code the codes search is recorded as not run, and the screen and the report say so. The loader refuses a code under
+# a system whose licence is not confirmed. Never paste a licensed list here before `confirmed: true` is agreed.
+#
+#   systems   what the codes look like (published format only) and where a list would come from
+#   codes     {system, code, topic, valid_from, valid_to, source}
+#   guidance  {key, topic, title, terms, valid_from, valid_to, source, url}: words guidance used between two dates.
+#             The entry's own date decides which lines apply; an undated entry gets them all.
+systems:
+  - key: snomed_ct
+    name: SNOMED CT
+    source: SNOMED CT UK Edition, NHS England Terminology and Classifications Delivery Service (TRUD)
+    licence: {confirmed: false, note: "To confirm: licence for use in a commercial product"}
+    patterns: ['(?<![\w.,/-])[1-9]\d{3,14}(?:00|10)\d(?![\w/-]|[.,]\d)']   # a concept identifier: 6 to 18 digits
+  - key: read_v2
+    name: Read codes (version 2)
+    source: Read codes version 2 (retired), NHS England Terminology and Classifications Delivery Service (TRUD)
+    licence: {confirmed: false, note: "To confirm: licence for use in a commercial product"}
+    patterns: ['(?<![\w./-])(?=[0-9A-Za-z.]{5}(?![\w./-]))(?=[0-9A-Za-z]*[A-Za-z])(?=[0-9A-Za-z]*(?:\d|\.\.))[0-9A-Za-z]{1,5}\.{0,4}(?![\w./-])']
+codes: []
+# To do, with a clinical adviser: the referral criteria and stool-test wording for suspected bowel cancer changed
+# several times after 2015. Add one line per version once its exact dates and wording are read at source. Not guessed.
+guidance: []

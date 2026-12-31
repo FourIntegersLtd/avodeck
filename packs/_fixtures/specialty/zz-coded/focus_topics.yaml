@@ -1,0 +1,6 @@
+# The two topics the made-up codes name, repeated so this specialty stands on its own; everything else is inherited.
+topics:
+  - {key: zz_alpha_topic, label: zz.focus.alpha, triggers: [zzalpha], terms: [alphaterm]}
+  - {key: zz_beta_topic, label: zz.focus.beta, triggers: [zzbeta], terms: [betaterm]}
+always_show: {entry_kinds: [zz_message], source_types: [letters], days_around_index: 7}
+unreadable: {min_ocr_confidence: 0.5}

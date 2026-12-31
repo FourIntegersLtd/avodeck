@@ -33,7 +33,7 @@ api/app/
   worker/                 # foundation-owned: job queue consumer (see "Worker" below)
     main.py
   features/<feature>/     # one per slice: pipeline, reader, setup, understand, write, report,
-                          # after_serving, close, trial, organisations (.claude/routes.json)
+                          # after_serving, close, trial, organisations
     router.py             # routes for this feature only
     schemas.py            # request/response Pydantic models
     service.py            # business logic

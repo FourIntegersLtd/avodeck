@@ -93,3 +93,4 @@ Root checklist, plus: a synthetic case can be exported and fully deleted on stag
 ## UX audit fixes (Dec 2026)
 
 - S26 for a case in `draft` or `processing` shows what it is waiting for, a link back to the case, and (named expert, never served, not held) "Delete this case" behind confirmation and step-up; the three decisions are hidden (U-006, U-010, U-042).
+- A case with no served report says so on S26, offers no report copies when there are no drafts, and can still be closed (N-046). Deleting says, before the code is asked, why it is asked (A-20; step-up stays on every delete).

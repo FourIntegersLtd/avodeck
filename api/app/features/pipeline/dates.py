@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, wraps
+from typing import Any
 
 import dateparser
 
@@ -30,6 +33,7 @@ PLEASE_CHECK = "please_check"
 _SWAPPED = {"DMY": "MDY", "MDY": "DMY"}  # the other reading of a day-and-month date
 _NUMERIC = re.compile(r"^\W*\d{1,2}[/.\-]\d{1,2}[/.\-](\d{2}|\d{4})\W*$")
 _YEAR_FIRST = re.compile(r"^\W*\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}\W*$")
+_YEAR_FIRST_PARTS = re.compile(r"(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})(?!\d)")  # a time may follow
 _MONTH_WORD = re.compile(r"^\W*\d{1,2}[/.\-][^\W\d_]{3,}\.?[/.\-]\d{4}\W*$")
 _DAY = re.compile(r"^\W*\d{1,2}\W*$")
 _WORD = re.compile(r"^\W*[^\W\d_]{3,}\W*$")
@@ -49,8 +53,54 @@ class Printed:
     century: bool = False  # a two-digit year whose century was chosen (`resolve_century`); no longer ambiguous
 
 
+_HELD: ContextVar[dict[tuple[object, ...], Any] | None] = ContextVar("page_reads", default=None)
+
+
+def page_scoped[**P, R](read: Callable[P, R]) -> Callable[P, R]:
+    """Remembers what `read` gave for as long as the outermost `reading_pages` lasts, and no longer: the arguments
+    are page words, which must not stay in memory after the call that dated them."""
+
+    @wraps(read)
+    def remembered(*args: P.args, **kwargs: P.kwargs) -> R:
+        held = _HELD.get()
+        if held is None:
+            return read(*args, **kwargs)
+        key = (read, *args, *sorted(kwargs.items()))
+        if key not in held:
+            held[key] = read(*args, **kwargs)
+        value: R = held[key]
+        return value
+
+    return remembered
+
+
+@contextmanager
+def reading_pages() -> Iterator[None]:
+    """Around one call that dates a page's facts or entries (also used as a decorator)."""
+    if _HELD.get() is not None:
+        yield
+        return
+    token = _HELD.set({})
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
+def kept_page_reads() -> int:
+    """How many page reads are held in memory now: none outside `reading_pages`."""
+    return len(_HELD.get() or {})
+
+
 @lru_cache(maxsize=4096)
 def _read(text: str, order: str, language: str) -> dt.date | None:
+    if year_first := _YEAR_FIRST_PARTS.match(
+        text.lstrip("([{\"'\u201c\u2018")
+    ):  # year, month, day, whatever the pack's order
+        try:
+            return dt.date(*(int(part) for part in year_first.groups()))
+        except ValueError:
+            return None
     got = dateparser.parse(
         text,
         languages=[language],
@@ -62,6 +112,17 @@ def _read(text: str, order: str, language: str) -> dt.date | None:
 def read_date(text: str, pack: MergedPack) -> dt.date | None:
     """A whole date written in `text`, read in the pack's date order."""
     return _read(text.strip(), pack.date_order, pack.language)
+
+
+@lru_cache(maxsize=4096)
+def _day_name(word: str, language: str) -> bool:
+    return dateparser.parse(word, languages=[language], settings={"PARSERS": ["absolute-time"]}) is not None
+
+
+def names_a_day(word: str, pack: MergedPack) -> bool:
+    """Whether a word without digits is the name of a day (or month) in the pack's language: "Tue", "Monday"."""
+    clean = _EDGES.sub("", word)
+    return clean.isalpha() and _day_name(clean, pack.language)
 
 
 def _numeric(word_id: str, text: str, pack: MergedPack) -> Printed | None:
@@ -78,6 +139,7 @@ def _numeric(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     return Printed((word_id,), value, other if other != value else None, ambiguous=len(match.group(1)) == 2)
 
 
+@page_scoped  # the same words are read again and again while a page's facts are dated
 def _single(word_id: str, text: str, pack: MergedPack) -> Printed | None:
     if _YEAR_FIRST.match(text) or _MONTH_WORD.match(text):
         value = _read(_EDGES.sub("", text), pack.date_order, pack.language)
@@ -87,6 +149,11 @@ def _single(word_id: str, text: str, pack: MergedPack) -> Printed | None:
 
 def find(words: Sequence[tuple[str, str]], pack: MergedPack) -> list[Printed]:
     """The dates printed in `words` (`(word_id, text)` in reading order)."""
+    return list(_found(tuple(words), pack))
+
+
+@page_scoped
+def _found(words: tuple[tuple[str, str], ...], pack: MergedPack) -> tuple[Printed, ...]:
     found: list[Printed] = []
     i = 0
     while i < len(words):
@@ -117,7 +184,7 @@ def find(words: Sequence[tuple[str, str]], pack: MergedPack) -> list[Printed]:
                 i += 3
                 continue
         i += 1
-    return found
+    return tuple(found)
 
 
 def is_birth(printed: Printed, births: Collection[dt.date]) -> bool:
@@ -131,16 +198,20 @@ def is_birth(printed: Printed, births: Collection[dt.date]) -> bool:
     return any((d.day, d.month, d.year % 100) == (b.day, b.month, b.year % 100) for d in readings for b in births)
 
 
-def doubtful(day: dt.date, dates_of_birth: Collection[dt.date] = ()) -> bool:
-    """Whether a date cannot be one in the subject's records: after today, or before they were born."""
-    return day > dt.date.today() or (bool(dates_of_birth) and day < min(dates_of_birth))
+def doubtful(day: dt.date, dates_of_birth: Collection[dt.date] = (), received: dt.date | None = None) -> bool:
+    """Whether a date cannot be one in the subject's records: after the day the records were `received` (today when
+    that is not known), or before they were born. Judged against that day, a mark does not come off as time passes."""
+    return day > (received or dt.date.today()) or (bool(dates_of_birth) and day < min(dates_of_birth))
 
 
 def checked(
-    when: dt.date | None, basis: str | None, dates_of_birth: Collection[dt.date] = ()
+    when: dt.date | None,
+    basis: str | None,
+    dates_of_birth: Collection[dt.date] = (),
+    received: dt.date | None = None,
 ) -> tuple[dt.date | None, str | None]:
     """A date and its basis, with an impossible date kept (so it can be listed) but marked `please_check`."""
-    if when is not None and doubtful(when, dates_of_birth):
+    if when is not None and doubtful(when, dates_of_birth, received):
         return when, PLEASE_CHECK
     return when, basis
 
@@ -150,7 +221,8 @@ def printed_dates(found: Iterable[Printed], dates_of_birth: Collection[dt.date] 
     return sorted({d.value for d in found if not d.ambiguous and not doubtful(d.value, dates_of_birth)})
 
 
-def _pointer(model_date: str, pack: MergedPack) -> dt.date | None:
+def pointer(model_date: str, pack: MergedPack) -> dt.date | None:
+    """The one whole date the model wrote, or None (a two-digit year is not a whole date)."""
     if ISO.match(model_date):
         try:
             return dt.date.fromisoformat(model_date.strip())
@@ -164,7 +236,7 @@ def event_date(model_date: str | None, found: Sequence[Printed], pack: MergedPac
     """A fact's date and its basis: the printed date the model points at, read by code."""
     if model_date is None or not str(model_date).strip():
         return None, None
-    target = _pointer(str(model_date), pack)
+    target = pointer(str(model_date), pack)
     if target is None:
         return None, PLEASE_CHECK
     hits = [d for d in found if d.value == target] or [d for d in found if d.other == target]
@@ -174,6 +246,7 @@ def event_date(model_date: str | None, found: Sequence[Printed], pack: MergedPac
     return values.pop(), PRINTED
 
 
+@lru_cache(maxsize=512)  # dating asks for it several times a fact, and the registry is copied on every read
 def date_field(pack: MergedPack, kind: str) -> str | None:
     for entry in pack.fact_kinds():
         if entry["key"] == kind:
@@ -272,8 +345,16 @@ def labelled_births(
     """The words of every date printed directly after a birth label, and those dates (read in the pack's date
     order; a two-digit year in the latest century not after `anchor`). The label words belong to the pack: its
     identifier recogniser says which text is a date of birth, so nothing country-specific is written here."""
+    ids, births = _births_by_label(tuple(words), pack, anchor)
+    return set(ids), list(births)
+
+
+@page_scoped
+def _births_by_label(
+    words: tuple[tuple[str, str], ...], pack: MergedPack, anchor: dt.date | None
+) -> tuple[frozenset[str], tuple[dt.date, ...]]:
     if not words:
-        return set(), []
+        return frozenset(), ()
     spans: list[tuple[int, int]] = []
     text = ""
     for _, word in words:
@@ -293,4 +374,36 @@ def labelled_births(
         if read.ambiguous and anchor is not None:
             read = resolve_century(read, anchor)
         births.append(read.value)
-    return ids, births
+    return frozenset(ids), tuple(births)
+
+
+@page_scoped
+def _ends_a_birth_label(phrase: str, recognise: Callable[[str], Iterable[tuple[int, int, str]]]) -> bool:
+    probe = f"{phrase} 01/01/2000"
+    return any(kind == DATE_OF_BIRTH and start == len(phrase) + 1 for start, _, kind in recognise(probe))
+
+
+def has_birth_label(words: Sequence[tuple[str, str]], pack: MergedPack) -> bool:
+    """Whether a birth label stands anywhere on the page, with a date of its own or not. What a label is belongs to
+    the pack's identifier recogniser, asked whether a date written after these words would be a date of birth."""
+    if labelled_births(words, pack)[0]:
+        return True  # a date stands after a label: no need to ask word by word
+    texts = [t for _, t in words]
+    recognise = pack.identifier_recognisers()
+    return any(
+        _ends_a_birth_label(" ".join(texts[max(0, i - back) : i + 1]), recognise)
+        for i, t in enumerate(texts)
+        if any(c.isalpha() for c in t)
+        for back in (0, 1, 2)
+    )
+
+
+def ends_a_line_with_a_birth_label(
+    words: Sequence[tuple[str, str]], lines: Mapping[str, int], pack: MergedPack
+) -> bool:
+    """Whether a birth label closes a line, so that it has no date of its own there ("Baby born well" does not)."""
+    rows: dict[int | None, list[str]] = {}
+    for word_id, text in words:
+        rows.setdefault(lines.get(word_id), []).append(text)
+    recognise = pack.identifier_recognisers()
+    return any(_ends_a_birth_label(" ".join(row[-n:]), recognise) for row in rows.values() for n in (1, 2, 3))

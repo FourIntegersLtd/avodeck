@@ -28,6 +28,7 @@ from app.core.contracts.opinions import TEST_TEXT_PURPOSE
 from app.core.errors import ApiError
 from app.core.http import DbConn, IfMatch, etag
 from app.core.packs import MergedPack
+from app.features.write.answering import asked_of, has_words, views_for
 from app.features.write.citations import Citation, changed_citations, check_citations, cleaned_quotes, stamp_versions
 from app.features.write.common import (
     Crypto,
@@ -72,6 +73,7 @@ class OpinionOut(BaseModel):
     question_id: uuid.UUID
     body: str
     citation_refs: list[Citation]
+    cited_pages: dict[str, int] = Field(default_factory=dict)  # page id -> page number (N-015)
     clip_refs: list[ClipRef] = Field(default_factory=list)
     view: str | None
     provisional: bool
@@ -101,9 +103,10 @@ class OpinionVersion(BaseModel):
 
 class OpinionVersions(BaseModel):
     versions: list[OpinionVersion]
+    cited_pages: dict[str, int] = Field(default_factory=dict)  # page id -> page number (N-015)
 
 
-async def _decrypt(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, blob: Any) -> str:
+async def decrypt_body(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, blob: Any) -> str:
     return (await crypto.decrypt(conn, case_id, bytes(blob), purpose=BODY)).decode()
 
 
@@ -111,6 +114,15 @@ async def _test_text(conn: DbConn, crypto: Crypto, case_id: uuid.UUID, blob: Any
     if blob is None:
         return None
     return (await crypto.decrypt(conn, case_id, bytes(blob), purpose=TEST_TEXT)).decode()
+
+
+async def _cited_pages(conn: DbConn, refs: Sequence[Citation]) -> dict[str, int]:
+    """The page number of every cited page, so the screen can name a citation whose fact it no longer lists."""
+    cur = await conn.execute(
+        "select id, bundle_page_no from app.pages where id = any(%s) and bundle_page_no is not null",
+        (list({r.page_id for r in refs}),),
+    )
+    return {str(page_id): page_no for page_id, page_no in await cur.fetchall()}
 
 
 async def opinion_out(
@@ -121,10 +133,11 @@ async def opinion_out(
     out = OpinionOut(
         **{
             **row,
-            "body": await _decrypt(conn, crypto, case_id, row["body"]),
+            "body": await decrypt_body(conn, crypto, case_id, row["body"]),
             "test_text": await _test_text(conn, crypto, case_id, row["test_text"]),
         }
     )
+    out.cited_pages = await _cited_pages(conn, out.citation_refs)
     if citable_now is not None:
         out.changed_citations = changed_citations(out.citation_refs, citable_now)
         out.stale = bool(out.changed_citations)
@@ -164,6 +177,13 @@ async def _check_clips(conn: DbConn, case_id: uuid.UUID, saving: OpinionIn) -> N
             raise ApiError("clip_unknown", "A picture in the text is not one of this case's.", 409, clip=position)
 
 
+async def _offered(conn: DbConn, pack: MergedPack, question_id: uuid.UUID, saving: OpinionIn) -> OpinionIn:
+    """The save without a view this question's kind is not offered (an earlier save or version may carry one)."""
+    kind, outside = await asked_of(conn, question_id)
+    codes = {v["code"] for v in views_for(pack, kind, outside=outside)}
+    return saving if saving.view in codes else saving.model_copy(update={"view": None})
+
+
 async def _check(
     request: Request,
     conn: DbConn,
@@ -195,7 +215,7 @@ async def _relint(
         "delete from app.lint_issues where opinion_id = %s and status = 'open' and source = 'regex'", (opinion_id,)
     )
     said = sentences(body)
-    for warned in await open_issues(conn, crypto, case_id, opinion_id):
+    for warned in await open_issues(conn, crypto, case_id, opinion_id, body=body):
         index = warned.sentence_index
         words = [(str(n), w) for n, w in enumerate(said[index].split())] if index < len(said) else []
         if locate(warned.words, words) is None:
@@ -211,7 +231,7 @@ async def _relint(
             (case_id, opinion_id, row["version"], issue.sentence_index, issue.type, sealed),
         )
     out = await opinion_out(conn, crypto, row, facts)
-    out.lint = await open_issues(conn, crypto, case_id, opinion_id)
+    out.lint = await open_issues(conn, crypto, case_id, opinion_id, body=out.body)
     out.checks = checks_for(out.lint, written=bool(without_clip_lines(out.body).strip()))
     return out
 
@@ -230,6 +250,7 @@ async def _write(
         "refs": Jsonb([c.model_dump(mode="json") for c in saving.citation_refs]),
         "clips": Jsonb([c.model_dump(mode="json") for c in saving.clip_refs]),
         "view": saving.view,
+        "has_words": has_words(saving.body),
         "provisional": saving.provisional,
         "test_text": None
         if saving.test_text is None
@@ -240,9 +261,10 @@ async def _write(
         if current is None:
             await cur.execute(
                 "insert into app.opinions"
-                " (case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, restored_from)"
+                " (case_id, question_id, body, citation_refs, clip_refs, view, provisional, test_text, restored_from,"
+                " has_words)"
                 " values (%(case)s, %(question)s, %(body)s, %(refs)s, %(clips)s, %(view)s, %(provisional)s,"
-                " %(test_text)s, %(restored_from)s)"
+                " %(test_text)s, %(restored_from)s, %(has_words)s)"
                 " returning *",
                 {**values, "case": case_id, "question": question_id},
             )
@@ -250,7 +272,7 @@ async def _write(
             await cur.execute(
                 "update app.opinions set body = %(body)s, citation_refs = %(refs)s, clip_refs = %(clips)s,"
                 " view = %(view)s, provisional = %(provisional)s, test_text = %(test_text)s,"
-                " restored_from = %(restored_from)s"
+                " restored_from = %(restored_from)s, has_words = %(has_words)s"
                 " where id = %(id)s returning *",
                 {**values, "id": current["id"]},
             )
@@ -290,6 +312,7 @@ async def save_opinion(
     saving = saving.model_copy(update={"citation_refs": cleaned_quotes(saving.citation_refs)})
     kept = _saved_refs(current)
     pack, facts = await _check(request, conn, case_id, saving, kept)
+    saving = await _offered(conn, pack, question_id, saving)
     saving = saving.model_copy(update={"citation_refs": stamp_versions(saving.citation_refs, facts, kept)})
     try:
         async with conn.transaction():
@@ -317,7 +340,9 @@ async def opinion_versions(
         rows = await cur.fetchall()
     if not rows:
         raise not_found()
+    cited = [Citation.model_validate(c) for r in rows for c in r["citation_refs"]]
     return OpinionVersions(
+        cited_pages=await _cited_pages(conn, cited),
         versions=[
             OpinionVersion(
                 **{
@@ -332,12 +357,12 @@ async def opinion_versions(
                         "saved_by",
                     )
                 },
-                body=await _decrypt(conn, crypto, case_id, r["body"]),
+                body=await decrypt_body(conn, crypto, case_id, r["body"]),
                 test_text=await _test_text(conn, crypto, case_id, r["test_text"]),
                 saved_at=r["created_at"],
             )
             for r in rows
-        ]
+        ],
     )
 
 
@@ -365,7 +390,7 @@ async def restore_version(
     if old is None:
         raise not_found()
     restoring = OpinionIn(
-        body=await _decrypt(conn, crypto, case_id, old["body"]),
+        body=await decrypt_body(conn, crypto, case_id, old["body"]),
         citation_refs=old["citation_refs"],
         clip_refs=old["clip_refs"],
         view=old["view"],
@@ -375,6 +400,7 @@ async def restore_version(
     if current["version"] != if_match:
         raise await _stale(conn, crypto, current, restoring)
     pack, facts = await _check(request, conn, case_id, restoring, restoring.citation_refs)
+    restoring = await _offered(conn, pack, current["question_id"], restoring)
     row = await _write(conn, crypto, case_id, current["question_id"], current, restoring, restored_from=version_no)
     response.headers["ETag"] = etag(row["version"])
     return await _relint(conn, crypto, row, restoring.body, pack, facts)

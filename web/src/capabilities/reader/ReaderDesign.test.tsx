@@ -62,7 +62,7 @@ describe.each([
   });
 
   test("a visit shows the record found with it, and whether you have checked it", async () => {
-    const related = (status: string) => [{ fact_id: factId(2), kind: "prescription", value: "Anusol HC suppositories", event_date: "2024-05-15", status }];
+    const related = (status: string) => [{ fact_id: factId(2), kind: "prescription", value: "Anusol HC suppositories", event_date: "2024-05-15", status, date_to_check: false }];
     mockReader(pack, { alreadyRead: true, facts: [fact(1, { related: related("suggested") }), fact(2)] });
     renderAt(PATH);
     const visit = await screen.findByRole("article", { name: /Dr P consultation/ });
@@ -71,7 +71,7 @@ describe.each([
   });
 
   test("a related record you have checked says so", async () => {
-    const related = [{ fact_id: factId(2), kind: "prescription", value: "Anusol HC suppositories", event_date: "2024-05-15", status: "suggested" }];
+    const related = [{ fact_id: factId(2), kind: "prescription", value: "Anusol HC suppositories", event_date: "2024-05-15", status: "suggested", date_to_check: false }];
     mockReader(pack, { alreadyRead: true, facts: [fact(1, { related }), fact(2)] });
     const { user } = renderAt(PATH);
     await screen.findByRole("article", { name: /Dr P consultation/ });

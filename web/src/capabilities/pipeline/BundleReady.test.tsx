@@ -41,7 +41,7 @@ describe.each([
     const { container } = renderAt(PATH);
     expect(await screen.findByRole("heading", { level: 1, name: "Your bundle is ready" })).toBeVisible();
     expect(screen.getByText("1,231 pages, numbered 1 to 1,231.")).toBeVisible();
-    expect(screen.getByText("Sorted by source and date. Each page keeps its number for good. Anything sent later is numbered after page 1,231.")).toBeVisible();
+    expect(screen.getByText("Grouped into piles by source. Page numbers follow the order you uploaded them. Each page keeps its number for good. Anything sent later is numbered after page 1,231.")).toBeVisible();
     const list = screen.getByRole("list", { name: "Where the pages came from" });
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(sources.length);
@@ -213,6 +213,29 @@ describe.each([
       await waitFor(() => expect(body).toEqual({ obtained_how: "By post" }));
     });
 
+    test("How it was obtained gives an example", async () => {
+      mock(pack, { summary: { documents: docs() } });
+      const { user } = renderAt(PATH);
+      await user.click(await screen.findByRole("button", { name: "Add details for mrs-a-letter-of-instruction.pdf" }));
+      expect(screen.getByLabelText("How it was obtained")).toHaveAccessibleDescription(/^For example:/);
+    });
+
+    test("saving with both boxes empty says what to do and keeps the form", async () => {
+      mock(pack, { summary: { documents: docs() } });
+      const { user } = renderAt(PATH);
+      await user.click(await screen.findByRole("button", { name: "Add details for mrs-a-letter-of-instruction.pdf" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Type the date you received them or how you got them, then save. Or choose Cancel.");
+      expect(screen.getByLabelText("How it was obtained")).toBeVisible();
+    });
+
+    test("Not added and Add are read as two things", async () => {
+      mock(pack, { summary: { documents: docs() } });
+      renderAt(PATH);
+      const add = await screen.findByRole("button", { name: "Add details for mrs-a-letter-of-instruction.pdf" });
+      expect(add.closest("td")!.textContent).toBe("Not added Add");
+    });
+
     test("a refused save shows plain words and keeps the form", async () => {
       mock(pack, { summary: { documents: docs() } });
       server.use(http.patch(`/v1/cases/${CASE_ID}/documents/${LETTER}`, () => apiError(403, "forbidden")));
@@ -288,11 +311,55 @@ describe.each([
     expect(screen.getByLabelText("Date received")).toHaveFocus();
   });
 
+  const openDate = async () => {
+    const bare = documents().map((d) => ({ ...d, received_on: null, obtained_how: null })) as unknown as Schemas["BundleSummary"]["documents"];
+    mock(pack, { item: theCase({ allowed_actions: [...VIEWER_ACTIONS, "case.upload"] }), summary: { documents: bare } });
+    const { user } = renderAt(PATH);
+    const table = await screen.findByRole("table");
+    await user.click(within(table).getAllByRole("button", { name: /^Add details for/ })[0]!);
+    return { user, box: screen.getByLabelText("Date received") };
+  };
+
+  test("a date received in the future is refused beside the box", async () => {
+    server.use(http.patch(`/v1/cases/${CASE_ID}/documents/:id`, () => apiError(422, "invalid", { field: "received_on" })));
+    const { user, box } = await openDate();
+    await user.type(box, "2030-01-01");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That date is in the future. Enter the day you received these records.");
+    expect(screen.getByLabelText("Date received")).toBeInTheDocument();
+  });
+
+  test("saving the date received says Saved", async () => {
+    server.use(http.patch(`/v1/cases/${CASE_ID}/documents/:id`, () => json({ ...documents()[0], received_on: "2024-05-01" })));
+    const { user, box } = await openDate();
+    await user.type(box, "2024-05-01");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved")).toHaveAttribute("role", "status");
+  });
+
   test("every band of the stack says what its number counts", async () => {
     mock(pack, { summary: { by_source: [{ source_type: sources[0] ? (sources[0] as { key: string }).key : null, pages: 1200 }, { source_type: null, pages: 1 }] } });
     renderAt(PATH);
     const stack = await screen.findByRole("img", { name: "Where the pages came from" });
     expect(stack).toHaveTextContent("1 page");
+  });
+
+  test("each stack opens the reader at its first page", async () => {
+    const key = (sources[0] as { key: string }).key;
+    const by_source = [
+      { source_type: key, pages: 1200, first_page_no: 4 },
+      { source_type: null, pages: 1, first_page_no: 1 },
+    ];
+    mock(pack, { summary: { by_source } });
+    const { container, user } = renderAt(PATH);
+    const stack = await screen.findByRole("group", { name: "Where the pages came from" });
+    expect(screen.getByText("Choose a source to open its first page.")).toBeVisible();
+    expect(within(stack).getByRole("link", { name: /1 page.*Open at page 1$/ })).toHaveAttribute("href", `/cases/${CASE_ID}/read/1`);
+    const first = within(stack).getByRole("link", { name: /1,200 pages.*Open at page 4$/ });
+    expect(first).toHaveAttribute("href", `/cases/${CASE_ID}/read/4`);
+    expect(await axeViolations(container)).toEqual([]);
+    await user.click(first);
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Where the pages came from" })).toBeNull());
   });
 
   test("Start reading is the one main action", async () => {

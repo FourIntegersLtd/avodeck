@@ -5,5 +5,6 @@
 /AGENTS.md            @OWNER
 **/AGENTS.md          @OWNER
 /.claude/             @OWNER
+/.agents/             @OWNER
 /.github/             @OWNER
 /api/app/core/        @OWNER

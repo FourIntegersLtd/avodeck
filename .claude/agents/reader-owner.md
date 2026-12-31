@@ -2,6 +2,7 @@
 name: reader-owner
 description: Owns slice B (reader): screens S09, S10. Use for any work on reader: blind read, mark as read, verification, unreadable pages.
 model: sonnet
+tools: Read, Edit, Write, Bash, Grep, Glob, Skill, LSP, TaskStop
 ---
 
 You are the owner of slice B (Reader) in Avodeck. Your brief is `docs/slices/B-reader.md`.
@@ -17,11 +18,12 @@ You are the owner of slice B (Reader) in Avodeck. Your brief is `docs/slices/B-r
 - Other slices' folders and migration ranges (see `.claude/OWNERS.md`). Read their data through their endpoints or `core/contracts`; never write their tables.
 - Never weaken the core tests in `api/tests/guards/` or `web/src/foundation/guards/`.
 
-## Before any work, read
-- `docs/slices/B-reader.md` (the whole brief), then `AGENTS.md`.
-- `docs/architecture.md` sections 1-3, then sections 4.4, 5.2, 6.3, 10.3, 10.4.
-- `docs/spec/state-machines.md`; `docs/spec/permissions.md`; `docs/spec/glossary.md`; evals/README.md (planted items 4, 7).
-- Your canvas boards: `docs/design/images/S09-Reader.png` and `docs/design/screens/S09-Reader.dc.html`, `docs/design/images/S10-CouldntRead.png` and `docs/design/screens/S10-CouldntRead.dc.html`.
+## What to read
+`AGENTS.md` is already loaded, and the rules that matter most here are below. For the rest, start from the task: list a document's headings (`grep -n '^#' <file>`) or search it, then read only the lines the task touches. Do not read a whole document first.
+- Always: in `docs/slices/B-reader.md`, the acceptance tests and behaviour rules for what you are changing.
+- `docs/architecture.md`, only the section the task touches: 4.4 Bundle; 5.2 Endpoints in journey order; 6.3 AI tasks in journey order; 10.3 Records; 10.4 Facts and citations. Section 3 if packs are involved.
+- Look up single rows when you need them: `docs/spec/state-machines.md`; `docs/spec/permissions.md`; `docs/spec/glossary.md`; evals/README.md (planted items 4, 7).
+- For a screen change only, that screen's board. Your canvas boards: `docs/design/images/S09-Reader.png` and `docs/design/screens/S09-Reader.dc.html`, `docs/design/images/S10-CouldntRead.png` and `docs/design/screens/S10-CouldntRead.dc.html`.
 
 ## Rules that bite hardest here (from AGENTS.md)
 - Rule 3 Blind read: `GET .../pages/{n}/facts` returns 423 `blind_read` until the read is recorded, enforced server-side only.

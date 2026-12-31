@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { apiError, http, HttpResponse, json, server } from "../../test/api";
 import { CASE_A } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
-import { chip, FACT_1, ok, opinionOut, PAGE_1, Q1, serve, workspace, type PackRun } from "./testing";
+import { chip, FACT_1, ok, opinionOut, PAGE_1, Q1, serve, workspace, type PackRun, seen } from "./testing";
 import { WRITE_MESSAGES as M } from "./words";
 
 const url = `/cases/${CASE_A}/opinion?q=${Q1}`;
@@ -63,13 +63,19 @@ function saveStub(sent: ReturnType<typeof serve>["sent"], record: ReturnType<typ
   }));
 }
 
+/** The clips section starts closed: its heading button opens it, and the panel is inside. */
+const openClips = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: /^Clips/ }));
+  return screen.findByRole("region", { name: "Clips" });
+};
+
 const saved: Parameters<typeof opinionOut>[0] = { body: BODY, clip_refs: [{ clip_id: CLIP_1, caption: "The drug list" }] };
 
 describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test.each([undefined, false])("with the flags saying %s a panel lists the clips and the clips are asked for", async (flag) => {
     const { asked } = setup(run, { flag, clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: BODY } });
     renderAt(url);
-    const panel = await screen.findByRole("region", { name: "Clips" });
+    const panel = await openClips();
     expect(await within(panel).findByText("Blood test")).toBeInTheDocument();
     expect(await screen.findByRole("figure")).toBeInTheDocument(); // the marker is a picture, not words
     expect(asked.lists).toBeGreaterThan(0);
@@ -78,7 +84,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
   test("a panel lists the clips, and an opinion with a clip shows it between its two paragraphs", async () => {
     const { asked } = setup(run, { clips: [clip(CLIP_1, 118, "Blood test"), clip(CLIP_2, 40, "Letter")], opinion: saved });
     const { container } = renderAt(url);
-    const panel = await screen.findByRole("region", { name: "Clips" });
+    const panel = await openClips();
     expect(await within(panel).findByText("Blood test")).toBeInTheDocument();
     expect(within(panel).getByText("Letter")).toBeInTheDocument();
     const boxes = await screen.findAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) });
@@ -97,7 +103,7 @@ describe.each<PackRun>(["launch", "fixture"])("under the %s packs", (run) => {
     renderAt(url);
     const figure = await screen.findByRole("figure");
     expect(within(figure).getByRole("img")).toBeInTheDocument();
-    const panel = screen.getByRole("region", { name: "Clips" });
+    const panel = await openClips();
     expect(within(panel).queryByText("Blood test")).not.toBeInTheDocument();
   });
 });
@@ -107,7 +113,7 @@ test("Add to report places the clip and the next save sends clip_refs with the m
   saveStub(sent, record);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderAt(url);
-  const panel = await screen.findByRole("region", { name: "Clips" });
+  const panel = await openClips();
   const add = await within(panel).findByRole("button", { name: /Add to report: Blood test/ });
   expect(add.className).toMatch(/av-button/);
   fireEvent.focus(screen.getByLabelText(M["write.opinion.editor"]!)); // the click path places it where the caret was last
@@ -118,6 +124,28 @@ test("Add to report places the clip and the next save sends clip_refs with the m
   const body = sent[0]!.body as { body: string; clip_refs: { clip_id: string }[] };
   expect(body.clip_refs).toEqual([{ clip_id: CLIP_1 }]);
   expect(body.body).toMatch(/^One paragraph\.\n+\[\[clip:1\]\]\n*/);
+});
+
+test("closing and opening Clips keeps the placed clip and what the panel shows", async () => {
+  setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: saved });
+  renderAt(url);
+  await screen.findByRole("figure");
+  const panel = await openClips();
+  expect(within(panel).getByText("In report")).toBeInTheDocument();
+  const heading = screen.getByRole("button", { name: "Clips 1" });
+  fireEvent.click(heading);
+  expect(screen.queryByRole("region", { name: "Clips" })).not.toBeInTheDocument();
+  expect(screen.getByRole("figure")).toBeInTheDocument();
+  fireEvent.click(heading);
+  const again = screen.getByRole("region", { name: "Clips" });
+  expect(within(again).getByText("Blood test")).toBeInTheDocument();
+  expect(within(again).getByText("In report")).toBeInTheDocument();
+});
+
+test("with no clips the heading says 0", async () => {
+  setup("launch", { clips: [] });
+  renderAt(url);
+  expect(await screen.findByRole("button", { name: "Clips 0" })).toBeInTheDocument();
 });
 
 test.each([undefined, false])("with the flags saying %s a save carries clip_refs", async (flag) => {
@@ -142,8 +170,8 @@ test("a fact chip puts its marker at the caret in whichever box was last used, a
   second.setSelectionRange(7, 7);
   await user.click(screen.getByRole("button", { name: /Bleeding for 3 weeks/ }));
   await waitFor(() => {
-    const after = screen.getAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) }).map((b) => (b as HTMLTextAreaElement).value);
-    expect(after).toEqual(["First paragraph.", "Second [[cite:1]]paragraph."]);
+    const after = screen.getAllByRole("textbox", { name: new RegExp(M["write.opinion.editor"]!) }).map((b) => seen((b as HTMLTextAreaElement).value));
+    expect(after).toEqual(["First paragraph.", "Second (page 118)paragraph."]);
   });
   expect(screen.getByRole("figure")).toBeInTheDocument();
   await user.tab();
@@ -177,6 +205,7 @@ test("pictures are made from what FastAPI sends, and their object URLs are revok
 
 describe("a clip made in the reader in another tab", () => {
   const onList = async (label: string) => within(await screen.findByRole("region", { name: "Clips" })).findByText(label);
+  const openList = async (label: string) => within(await openClips()).findByText(label);
   const setVisibility = (state: "visible" | "hidden") =>
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
   afterEach(() => setVisibility("visible"));
@@ -185,7 +214,7 @@ describe("a clip made in the reader in another tab", () => {
     const all = [clip(CLIP_1, 118, "Blood test")];
     const { asked } = setup("launch", { clips: all, opinion: { body: "One paragraph." } });
     renderAt(url);
-    await onList("Blood test");
+    await openList("Blood test");
     expect(asked.lists).toBe(1);
     all.push(clip(CLIP_2, 40, "Letter"));
     setVisibility("hidden");
@@ -201,7 +230,7 @@ describe("a clip made in the reader in another tab", () => {
     const all = [clip(CLIP_1, 118, "Blood test")];
     const { asked } = setup("launch", { clips: all, opinion: { body: "One paragraph." } });
     renderAt(url);
-    await onList("Blood test");
+    await openList("Blood test");
     all.push(clip(CLIP_2, 40, "Letter"));
     act(() => void window.dispatchEvent(new Event("focus")));
     expect(await onList("Letter")).toBeInTheDocument();
@@ -212,7 +241,7 @@ describe("a clip made in the reader in another tab", () => {
     const all = [clip(CLIP_1, 118, "Blood test")];
     setup("launch", { clips: all, opinion: { body: "One paragraph." } });
     renderAt(url);
-    await onList("Blood test");
+    await openList("Blood test");
     server.use(http.get("/v1/cases/:caseId/clips", () => apiError(500, "internal")));
     act(() => void window.dispatchEvent(new Event("focus")));
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
@@ -222,7 +251,7 @@ describe("a clip made in the reader in another tab", () => {
   test("nothing is asked on return after the screen has gone", async () => {
     const { asked } = setup("launch", { clips: [clip(CLIP_1, 118, "Blood test")], opinion: { body: "One paragraph." } });
     const { unmount } = renderAt(url);
-    await onList("Blood test");
+    await openList("Blood test");
     unmount();
     const before = asked.lists;
     act(() => void window.dispatchEvent(new Event("focus")));

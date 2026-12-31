@@ -4,6 +4,7 @@
 import { useRef, useState } from "react";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { useResource } from "../../foundation/lib/useResource";
+import { todayIso } from "../../foundation/i18n/dates";
 import { errorMessage } from "../../foundation/lib/errors";
 import { screenPath } from "../../foundation/lib/screens";
 import { useJob } from "../../foundation/lib/sse";
@@ -21,7 +22,6 @@ const HOW = ["sent", "asked", "mine"] as const;
 const BASE_KINDS = ["records", "other"];
 
 type Job = Schemas["ProcessingJob"];
-const today = () => new Date().toISOString().slice(0, 10);
 
 export function AddPapers() {
   const { item, pack } = useCaseFrame();
@@ -29,7 +29,7 @@ export function AddPapers() {
   const [files, setFiles] = useState<File[]>([]);
   const [kind, setKind] = useState("records");
   const [how, setHow] = useState<string>("sent");
-  const [when, setWhen] = useState(today());
+  const [when, setWhen] = useState(todayIso());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<{ id: string; latest: Partial<Job> } | null>(null);
@@ -140,7 +140,7 @@ export function AddPapers() {
       </DropZone>
       <ChoicePills label={w("add.kind")} name="kind" value={kind} onChange={setKind} options={kinds} />
       <ChoicePills label={w("add.how")} name="how" value={how} onChange={setHow} options={hows} />
-      <TextField label={w("add.when")} name="received_on" type="date" value={when} max={today()} onChange={(e) => setWhen(e.currentTarget.value)} />
+      <TextField label={w("add.when")} name="received_on" type="date" value={when} max={todayIso()} onChange={(e) => setWhen(e.currentTarget.value)} />
       <div className="pl-actions">
         <UploadStatus upload={upload} withStatus={false} />
         <Button onClick={send} disabled={files.length === 0 && recovered.length === 0} busy={busy}>{busy ? (upload.status ?? w("add.sending")) : w("add.go")}</Button>

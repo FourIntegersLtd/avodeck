@@ -90,7 +90,7 @@ export function concordanceOut(over: Partial<Schemas["ConcordanceOut"]> = {}): S
   let room = 4;
   const display_rows = base.rows.filter((r) => (r.status === "to_confirm" && !r.confirmed) || room-- > 0);
   const missing_rows = base.rows.filter((r) => r.status === "missing");
-  return { missing_count: missing_rows.length, missing_rows, display_rows, hidden: base.rows.length - display_rows.length, ...base, ...over };
+  return { missing_count: missing_rows.length, missing_rows, display_rows, hidden: base.rows.length - display_rows.length, served: true, ...base, ...over };
 }
 
 export const ALL_SECTIONS = ["report", "chronology", "joint_statement", "written_answers", "legal_tests"] as const;
@@ -152,14 +152,14 @@ export const blobReply = (type: string) => new HttpResponse(new Blob(["%PDF-1"],
 
 export const etagged = (body: unknown, version: number) => HttpResponse.json(body as never, { headers: { ETag: `"${version}"` } });
 
-/** The joint statement screen's API, with one meeting unless `meeting` is null. */
-export function serveMeeting(run: PackRun, opts: { meeting?: Schemas["MeetingOut"] | null } = {}) {
+/** The joint statement screen's API, with one meeting unless `meeting` is null, on a served case unless `served` is false. */
+export function serveMeeting(run: PackRun, opts: { meeting?: Schemas["MeetingOut"] | null; served?: boolean } = {}) {
   expertCase(run);
   const { sent, record } = recorder();
   const meeting = opts.meeting === undefined ? meetingOut() : opts.meeting;
   server.use(
     http.get("/v1/cases/:caseId/expert-meetings/types", () => json({ types: [MEETING_TYPE] })),
-    http.get("/v1/cases/:caseId/expert-meetings", () => json({ meetings: meeting ? [meeting] : [] })),
+    http.get("/v1/cases/:caseId/expert-meetings", () => json({ meetings: meeting ? [meeting] : [], served: opts.served ?? true })),
     http.get("/v1/cases/:caseId/expert-meetings/:meetingId", () => (meeting ? etagged(meeting, meeting.version) : json({ error: { code: "not_found", message: "x" } }, 404))),
     http.get("/v1/cases/:caseId/expert-meetings/:meetingId/participants", () => json({ participants })),
   );
@@ -169,7 +169,10 @@ export function serveMeeting(run: PackRun, opts: { meeting?: Schemas["MeetingOut
 export function serveConcordance(run: PackRun, body: Schemas["ConcordanceOut"] = concordanceOut()) {
   expertCase(run);
   const { sent, record } = recorder();
-  server.use(http.get("/v1/cases/:caseId/concordance", () => json(body)));
+  server.use(
+    http.get("/v1/cases/:caseId/concordance", () => json(body)),
+    http.get("/v1/cases/:caseId/trial-pack/latest", () => json({ pack: null, settings: settingsOut(), served: true })),
+  );
   return { sent, record };
 }
 

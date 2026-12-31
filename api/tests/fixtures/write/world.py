@@ -38,6 +38,11 @@ class Reads:
     async def read_page_ids(self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> set[uuid.UUID]:
         return {r[1] for r in self.rows if r[0] == case_id and r[3] == person_id}
 
+    async def own_read_page_ids(
+        self, conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID
+    ) -> set[uuid.UUID]:
+        return await self.read_page_ids(conn, case_id, person_id)
+
 
 @dataclass
 class World:
@@ -97,6 +102,13 @@ def build(seed: Seed, admin: psycopg.Connection, combo: Combo, reads: Reads) -> 
         rejected=add_fact(admin, case, read_page, status="rejected", value=PLAN),
         on_unread_page=add_fact(admin, case, unread_page, status="verified", value=PLAN),
     )
+
+
+def of_the_packs_kind(admin: psycopg.Connection, w: World, combo: Combo) -> World:
+    """Gives the question the case type's first kind, the one whose entry names views and a legal test (N-016)."""
+    kind = str(default_library().combine(*combo.codes).question_types()[0]["key"])
+    admin.execute("update app.questions set kind = %s where case_id = %s", (kind, w.case))
+    return w
 
 
 def app_for(api_db: Database, auth_env: dict[str, str], combo: Combo, reads: Reads) -> FastAPI:

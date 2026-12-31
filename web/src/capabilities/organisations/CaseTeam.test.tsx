@@ -1,8 +1,8 @@
 // Inside a case: change the named expert (owners and admins, before serving) and the support grant card.
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { apiError, http, json, server, signedIn } from "../../test/api";
-import { CASE_A, PERSON_ID, TEAM_ORG } from "../../test/fixtures";
+import { CASE_A, launchPack, PERSON_ID, TEAM_ORG } from "../../test/fixtures";
 import { axeViolations, renderAt } from "../../test/render";
 import { setFlag } from "./flags";
 import { MEMBERS, OTHER, recorder, THIRD } from "./testing";
@@ -128,4 +128,26 @@ test("the support card says in plain words what support can and cannot do", asyn
   expect(await screen.findByText(/can't change anything/)).toBeInTheDocument();
   expect(screen.getByText(/ends by itself after 24 hours/)).toBeInTheDocument();
   expect(screen.getByText(/written in the case's record/)).toBeInTheDocument();
+});
+
+test("a replacement names the new expert and needs the instructing party's agreement ticked first", async () => {
+  setFlag("replacement_case", true);
+  world(["case.view_metadata", "case.reassign_named_expert"], true);
+  const { sent, record } = recorder();
+  server.use(
+    http.get(`/v1/cases/${CASE_A}`, () => json({ ...theCase(["case.view_metadata", "case.reassign_named_expert"]), instructing_party_type: "lawyer" })),
+    http.get(`/v1/cases/${CASE_A}/pack`, () => json({ ...launchPack, instructing_party_types: [{ key: "lawyer", label: "counsel" }] })),
+    http.post(`/v1/cases/${CASE_A}/replacement`, async ({ request }) => (await record(request), json({ case_id: CASE_A, replaces_case_id: CASE_A, named_expert_id: THIRD, instructing_party_consented: true }, 201))),
+  );
+  const { user } = renderAt(`/cases/${CASE_A}/team`);
+  const button = await screen.findByRole("button", { name: "Create a replacement case" });
+  expect(button).toBeDisabled();
+  expect(button).toHaveAccessibleDescription("Choose the new named expert first.");
+  await user.selectOptions(await screen.findByLabelText("New named expert"), THIRD);
+  expect(button).toBeDisabled();
+  expect(button).toHaveAccessibleDescription("Tick the box to say they have agreed.");
+  await user.click(screen.getByRole("checkbox", { name: "The counsel has agreed to this change." }));
+  await user.click(button);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body).toEqual({ named_expert_id: THIRD, instructing_party_consented: true });
 });

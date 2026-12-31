@@ -30,7 +30,7 @@ test("shows email, the code, backup codes and devices, and passes axe", async ()
   const devices = await screen.findByRole("region", { name: "Where you're signed in" });
   expect(within(devices).getByText("Chrome on Windows")).toBeInTheDocument();
   expect(within(devices).getByText("This device · now")).toBeInTheDocument();
-  expect(within(devices).getByText("2 days ago")).toBeInTheDocument();
+  expect(within(devices).getByText("Last used 2 days ago")).toBeInTheDocument();
   expect(await axeViolations(container)).toEqual([]);
 });
 
@@ -169,4 +169,33 @@ test("the email form can be cancelled", async () => {
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByLabelText("New email address")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Change email" })).toBeInTheDocument();
+});
+
+test("two sessions with the same name are told apart by when each signed in (N-050)", async () => {
+  account();
+  server.use(
+    http.get("/v1/me/sessions", () =>
+      json([
+        device({ created_at: "2026-11-02T09:15:00" }),
+        device({ id: OTHER, current: false, created_at: "2026-11-30T17:40:00" }),
+      ]),
+    ),
+  );
+  renderAt("/account");
+  const devices = await screen.findByRole("region", { name: "Where you're signed in" });
+  expect(await within(devices).findByText("Signed in 2 Nov 2026, 09:15")).toBeInTheDocument();
+  expect(within(devices).getByText("Signed in 30 Nov 2026, 17:40")).toBeInTheDocument();
+});
+
+test("each other session says the time shown is when it was last used (N-050)", async () => {
+  account();
+  server.use(
+    http.get("/v1/me/sessions", () =>
+      json([device({ id: OTHER, current: false, last_seen_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })]),
+    ),
+  );
+  renderAt("/account");
+  const devices = await screen.findByRole("region", { name: "Where you're signed in" });
+  await within(devices).findByText("Last used 2 days ago");
+  expect(devices).toHaveTextContent("Last used 2 days ago");
 });

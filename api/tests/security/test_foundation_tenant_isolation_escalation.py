@@ -258,7 +258,9 @@ async def _reachable(iso_send, person, tenant) -> set[str]:  # type: ignore[no-u
             continue
         url, _ = fill_path(case.path, tenant)
         try:
-            response = await iso_send(person, "GET", url, params=sample_query(case.route), timeout=3)
+            response = await iso_send(
+                person, "GET", url, params=sample_query(case.route), timeout=3, opened_is_enough=True
+            )
         except TimeoutError:
             found.add(case.path)  # a stream opened
             continue

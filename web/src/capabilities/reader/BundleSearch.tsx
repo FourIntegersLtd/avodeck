@@ -9,7 +9,6 @@ import { api, unwrap } from "../../foundation/platform-client";
 import { Button } from "../../foundation/ui";
 import { pct } from "./data";
 import { ChevronIcon, CloseIcon, FindIcon } from "./icons";
-import { pageImage } from "../../foundation/lib/pageImageCache";
 import { searchable, type SearchResult } from "./search";
 import { w } from "./words";
 
@@ -72,9 +71,9 @@ export function BundleSearch({ caseId, pageNo, result, onResult, onOpen, onDone,
       // Straight to the words: the first page with them, unless they are on this page.
       const first = out.pages[0];
       if (first && !out.pages.some((p) => p.page_no === here.current.pageNo)) {
-        // Fetch the picture first so the page opens with its image, not an empty frame.
-        await pageImage(caseId, first.page_no).catch(() => undefined);
-        if (mine === seq.current) here.current.onOpen(first.page_no);
+        // Its picture is not fetched ahead: the server records a page as opened when it sends the picture, and the
+        // expert may type on before this page is ever shown.
+        here.current.onOpen(first.page_no);
       }
     } catch (error) {
       if (mine === seq.current) setProblem(errorMessage(error));

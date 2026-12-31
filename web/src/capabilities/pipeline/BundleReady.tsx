@@ -10,7 +10,7 @@ import { screenPath } from "../../foundation/lib/screens";
 import { useCaseJobs, useOnCaseChange, type LiveJob } from "../../foundation/lib/sse";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, cx, IconTile, LinkButton, LoadError, Loading, Notice, ProgressBar, SectionIcon, TextField, TextLink } from "../../foundation/ui";
+import { Button, cx, IconTile, LinkButton, LoadError, Loading, Notice, PageLinks, ProgressBar, SectionIcon, TextField, TextLink } from "../../foundation/ui";
 import { formatDay } from "../../foundation/i18n/dates";
 import { can, casePath, documentsOf, requestLabel, sourceWord, recordsWithoutPages } from "./data";
 import { formatNumber, languageName, pageList } from "./format";
@@ -45,6 +45,8 @@ function RetryNotice({ retry, live, locale }: { retry: Schemas["RetryProgress"] 
     </Notice>
   );
 }
+
+const noFactsPage = (page: number) => w("bundle.no_facts_page", { page });
 
 export function BundleReady() {
   const { item, pack } = useCaseFrame();
@@ -214,6 +216,13 @@ export function BundleReady() {
           )}
         </Notice>
       )}
+      {(s.unread_copies ?? 0) > 0 && (s.unread_pages?.length ?? 0) === 0 && !s.processing && can(item, "case.upload") && (
+        <Notice tone="info">
+          <p>{wn("bundle.unread_copies", s.unread_copies!, locale)}</p>
+          {retryError && <p role="alert" className="av-field__error">{w("bundle.try_again_error")}</p>}
+          <Button variant="secondary" busy={again.busy} disabled={again.busy} onClick={() => void readPages()}>{w("bundle.read_copies")}</Button>
+        </Notice>
+      )}
       {!retrying && !paused && notProcessed > 0 && (
         <Notice tone="warning">
           <p><strong>{wn("bundle.not_processed", notProcessed, locale)}</strong></p>
@@ -227,9 +236,16 @@ export function BundleReady() {
           )}
         </Notice>
       )}
+      {(s.no_facts?.count ?? 0) > 0 && (
+        <Notice tone="warning">
+          <p><strong>{wn("bundle.no_facts", s.no_facts!.count, locale)}</strong></p>
+          <PageLinks label={noFactsPage} title={w("bundle.no_facts_failed")} pages={s.no_facts!.failed_pages ?? []} caseId={caseId} />
+          <PageLinks label={noFactsPage} title={w("bundle.no_facts_empty")} pages={s.no_facts!.empty_pages ?? []} caseId={caseId} />
+        </Notice>
+      )}
       <div className="pl-ready">
         <section className="av-card pl-sources">
-          <SourceBar pack={pack} bySource={s.by_source} />
+          <SourceBar pack={pack} caseId={caseId} bySource={s.by_source} />
         </section>
         <div className="pl-cards">
           <Card icon={<PageIcon />} title={w("bundle.numbered", { pages: num(s.pages), last: num(last) })}>
@@ -366,23 +382,39 @@ function Card({ icon, title, tone, action, children, below }: CardProps) {
   );
 }
 
-function SourceBar({ pack, bySource }: { pack: Schemas["CasePack"]; bySource: Schemas["BundleSummary"]["by_source"] }) {
+type SourceRow = Schemas["BundleSummary"]["by_source"][number];
+
+function SourceBar({ pack, caseId, bySource }: { pack: Schemas["CasePack"]; caseId: string; bySource: SourceRow[] }) {
   const types = pack.source_types as Array<{ key: string; colour?: string }>;
   const order = (key: string) => {
     const i = types.findIndex((t) => t.key === key);
     return i < 0 ? types.length : i;
   };
-  const rows = bySource.filter((r) => r.pages > 0).map((r) => ({ key: r.source_type ?? "", pages: r.pages })).sort((a, b) => order(a.key) - order(b.key));
+  const rows = bySource.filter((r) => r.pages > 0).map((r) => ({ key: r.source_type ?? "", pages: r.pages, first: r.first_page_no })).sort((a, b) => order(a.key) - order(b.key));
   const colour = (key: string) => types.find((t) => t.key === key)?.colour ?? UNKNOWN_COLOUR;
   const label = (key: string) => (key ? (sourceWord(pack, key) ?? humanise(key)) : w("bundle.source_unknown"));
   const locale = pack.locale;
+  const format = (n: number) => formatNumber(n, locale);
+  const unit = (n: number) => wn("bundle.tile_unit", n, locale);
   return (
-    <SourceStack
-      label={w("bundle.sources")}
-      rows={rows.map((r) => ({ key: r.key, pages: r.pages, colour: colour(r.key), label: label(r.key) }))}
-      format={(n) => formatNumber(n, locale)}
-      unit={(n) => wn("bundle.tile_unit", n, locale)}
-    />
+    <>
+      <SourceStack
+        label={w("bundle.sources")}
+        rows={rows.map((r) => ({
+          key: r.key,
+          pages: r.pages,
+          colour: colour(r.key),
+          label: label(r.key),
+          open:
+            r.first == null
+              ? undefined
+              : { to: `/cases/${caseId}/read/${r.first}`, name: w("bundle.open_source", { source: label(r.key), count: format(r.pages), unit: unit(r.pages), page: format(r.first) }) },
+        }))}
+        format={format}
+        unit={unit}
+      />
+      {rows.some((r) => r.first != null) && <p className="pl-note">{w("bundle.open_source_hint")}</p>}
+    </>
   );
 }
 
@@ -393,6 +425,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
   const [how, setHow] = useState(d.obtained_how ?? "");
   const [when, setWhen] = useState(d.received_on ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const save = useBusy();
   const form = useRef<HTMLFormElement>(null);
   // Opened from a button that may be far up the table: bring the form into view, ready to type in.
@@ -405,22 +438,24 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
   const empty = !d.obtained_how && !d.received_on;
   const button = (label: string, aria: "bundle.add_aria" | "bundle.change_aria") =>
     canEdit && !open ? (
-      <Button variant="secondary" aria-label={w(aria, { name: d.filename })} onClick={() => { setError(null); setHow(d.obtained_how ?? ""); setWhen(d.received_on ?? ""); setOpen(true); }}>{label}</Button>
+      <Button variant="secondary" aria-label={w(aria, { name: d.filename })} onClick={() => { setError(null); setSaved(false); setHow(d.obtained_how ?? ""); setWhen(d.received_on ?? ""); setOpen(true); }}>{label}</Button>
     ) : null;
 
   async function submit() {
     const body: { obtained_how?: string | null; received_on?: string | null } = {};
     if (how !== (d.obtained_how ?? "")) body.obtained_how = how.trim() || null;
     if (when !== (d.received_on ?? "")) body.received_on = when || null;
+    if (!how.trim() && !when && empty) { setError(w("bundle.details_empty")); return; }
     if (Object.keys(body).length === 0) { setOpen(false); return; }
     setError(null);
     await save.run(async () => {
       try {
         await unwrap(api.PATCH("/v1/cases/{case_id}/documents/{document_id}", { params: { path: { case_id: caseId, document_id: d.id } }, body }));
         setOpen(false);
+        setSaved(true);
         onSaved();
       } catch (e) {
-        setError(errorMessage(e));
+        setError(e instanceof ApiError && e.extra.field === "received_on" ? w("bundle.date_future") : errorMessage(e));
       }
     });
   }
@@ -433,11 +468,13 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
         <td className="av-mono">{pages}</td>
         <td>
           {d.obtained_how ?? w("bundle.not_added")}
+          {empty && canEdit && !open && " "}
           {empty && button(w("bundle.add"), "bundle.add_aria")}
         </td>
         <td>
           {d.received_on ? formatDay(d.received_on, locale) : w("bundle.not_added")}
           {change}
+          {saved && <span role="status" className="pl-note">{w("bundle.saved")}</span>}
         </td>
       </tr>
       {open && (
@@ -445,7 +482,7 @@ function FileRow({ doc: d, caseId, canEdit, locale, onSaved }: { doc: Doc; caseI
           <td colSpan={4}>
             <form ref={form} className="av-stack pl-details" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
               <TextField label={w("bundle.date_received")} name="received_on" type="date" value={when} onChange={(e) => setWhen(e.currentTarget.value)} />
-              <TextField label={w("bundle.how_obtained")} name="obtained_how" maxLength={200} value={how} onChange={(e) => setHow(e.currentTarget.value)} />
+              <TextField label={w("bundle.how_obtained")} name="obtained_how" hint={w("bundle.how_obtained_hint")} maxLength={200} value={how} onChange={(e) => setHow(e.currentTarget.value)} />
               {error && <p role="alert" className="av-field__error">{error}</p>}
               <div className="pl-actions">
                 <Button variant="secondary" type="button" disabled={save.busy} onClick={() => setOpen(false)}>{w("bundle.cancel")}</Button>

@@ -89,7 +89,7 @@ test("a due date that has passed is flagged", async () => {
 test("who instructed you is saved with their email, and the other side with the same button", async () => {
   const { user, sent } = open();
   const who = await screen.findByRole("region", { name: "Who instructed you?" });
-  await user.type(within(who).getByLabelText("Their name"), "Ms Rees");
+  await user.type(within(who).getByLabelText("Name of the person who instructed you"), "Ms Rees");
   await user.type(within(who).getByLabelText("Firm or organisation"), "Rees & Co");
   await user.type(within(who).getByLabelText("Their email address (optional)"), "rees@example.test");
   await user.type(within(screen.getByRole("region", { name: "The other side" })).getByRole("textbox"), "Dr P");
@@ -103,7 +103,7 @@ test("a half-filled person is said beside the empty box and nothing is sent for 
   await user.type(await screen.findByLabelText("Their email address (optional)"), "rees@example.test");
   await save(user);
   const who = screen.getByRole("region", { name: "Who instructed you?" });
-  expect(within(who).getByLabelText("Their name", { selector: "input" })).toHaveAttribute("aria-invalid", "true");
+  expect(within(who).getByLabelText("Name of the person who instructed you", { selector: "input" })).toHaveAttribute("aria-invalid", "true");
   expect(screen.getByText(t("errors.check_fields"))).toBeInTheDocument();
   expect(sent.instructing).toBeUndefined();
 });

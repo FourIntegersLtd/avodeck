@@ -369,3 +369,27 @@ async def test_the_request_log_is_append_only_and_chained(
     async with api_db.request(scope_for(stranger)) as conn:
         cur = await conn.execute("select count(*) from app.instructing_party_requests where case_id = %s", (case_id,))
         assert await cur.fetchone() == (0,)
+
+
+async def test_an_opened_but_unconfirmed_email_is_given_back_until_it_is_sent(
+    world: dict[str, Any], admin: psycopg.Connection
+) -> None:
+    h: Harness = world["h"]
+    content = {
+        "to": "records@example.test",
+        "subject": "Records, please",
+        "body": "My own wording of the email.",
+        "missing_item_ids": [str(world["open"][0])],
+        "clearer_copy_page_ids": [str(world["unreadable"][0])],
+        "quarantined_page_ids": [],
+        "extension": True,
+    }
+    assert (await h.client.post(draft_path(h), json={})).json()["opened"] is None
+    noted = await h.client.post(log_path(h), json={**content, "sent": False})
+    assert noted.status_code == 201, noted.status_code
+    assert (await h.client.post(draft_path(h), json={})).json()["opened"] == content
+    stored = admin.execute("select request_draft from app.case_processing where case_id = %s", (h.case_id,)).fetchone()
+    assert stored is not None and b"My own wording" not in bytes(stored[0]), "the wording is stored sealed"
+
+    assert (await h.client.post(log_path(h), json={**content, "sent": True})).status_code == 201
+    assert (await h.client.post(draft_path(h), json={})).json()["opened"] is None

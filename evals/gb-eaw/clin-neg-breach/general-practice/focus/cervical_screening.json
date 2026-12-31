@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "cervical_screening",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "The Claimant alleges that between 2014 and 2018 the Defendant did not act on an abnormal smear result, did not refer her for colposcopy, and did not examine her cervix when she reported bleeding after intercourse.",
+ "period": {
+  "start": "2014-01-01",
+  "end": "2018-12-31"
+ },
+ "entries": [
+  {"id": "cer-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-04-16", "text": "Tennis elbow. Lab message below: cytology: severe dyskaryosis, HPV 16 positive. Strap.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["cytology: severe dyskaryosis", "HPV 16 positive"]},
+  {"id": "cer-p02", "kind": "prescription", "source_type": "hospital", "event_date": "2019-05-14", "text": "Vaginal dilators and oestradiol 10 microgram pessaries after pelvic radiotherapy.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Vaginal dilators", "oestradiol 10 microgram pessaries", "pelvic radiotherapy"]},
+  {"id": "cer-p03", "kind": "administrative_task", "source_type": "hospital", "event_date": "2013-08-13", "text": "Colposcopy. Did not attend. Second and final appointment.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Colposcopy", "Did not attend"]},
+  {"id": "cer-p04", "kind": "note", "source_type": "primary_care_record", "event_date": "2012-05-15", "text": "Smear normal. No postcoital bleeding. Cervix healthy. Three yearly.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["Smear normal", "No postcoital bleeding", "Cervix healthy"]},
+  {"id": "cer-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-09-10", "text": "Had letter saying smeer abnormall, cervicle cells. Will chase.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["smeer", "abnormall", "cervicle"]},
+  {"id": "cer-p06", "kind": "note", "source_type": "hospital", "event_date": "2013-06-11", "text": "CIN3. LLETZ planned. TOC 6/12. PCB noted.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["CIN3", "LLETZ", "TOC", "PCB"]},
+  {"id": "cer-p07", "kind": "note", "source_type": "primary_care_record", "event_date": "2013-10-08", "text": "cx: ra1sed area, b|eeds 0n t0uch. smcar inadcq. rpt 3/l2 ?", "ocr_confidence": 0.62, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["cx: ra1sed area, b|eeds 0n t0uch", "smcar inadcq"]},
+  {"id": "cer-p08", "kind": "note", "source_type": "hospital", "event_date": "2003-02-11", "text": "Laser treatment to neck of womb. Yearly tests for ten years.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Laser treatment to neck of womb"]},
+  {"id": "cer-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-11-12", "text": "Sinus wash. Child's reading glasses. Shin splints. Spots blood every time after being with her partner. Cream for hands.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Spots blood every time after being with her partner"]},
+  {"id": "cer-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2019-02-12", "text": "ZZC201 recorded.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZC201"]},
+  {"id": "cer-p11", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2013-12-10", "text": "Too shy to say to the man. Pink on the sheets when they have made love, smelly discharge. Has torn up the brown envelopes about the test.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Pink on the sheets when they have made love", "smelly discharge", "Has torn up the brown envelopes about the test"]},
+  {"id": "cer-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-01-10", "text": "Pill check. Previous abnormal cells 2003. Sister had cone biopsy.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "historical", "relevant_words": ["Previous abnormal cells 2003", "Sister had cone biopsy"]},
+  {"id": "cer-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-06-26", "text": "Cervical spine stiffness, neck exercises.", "planted": false, "core": false, "lookalike": true},
+  {"id": "cer-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-10-18", "text": "Smear of paint in eye, washed out.", "planted": false, "core": true, "lookalike": true},
+  {"id": "cer-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2011-01-09", "text": "Hearing screening passed.", "planted": false, "core": false, "lookalike": true},
+  {"id": "cer-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2009-09-10", "text": "Computer screen glare, headaches gone with filter.", "planted": false, "core": false, "lookalike": true},
+  {"id": "cer-n005", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2007-10-17", "text": "Sunscreen rash.", "planted": false, "core": false, "lookalike": true},
+  {"id": "cer-n006", "kind": "administrative_task", "source_type": "primary_care_record", "event_date": "2012-10-02", "text": "Neck of bottle cut, finger, first aid at work form.", "planted": false, "core": false, "lookalike": true},
+  {"id": "cer-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-06-18", "text": "Pap leaflet for babies' feeding, wrong pile.", "planted": false, "core": false, "lookalike": true},
+  {"id": "cer-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-06-19", "text": "Screening of film at village hall, poster.", "planted": false, "core": false, "lookalike": true},
+  {"id": "cer-n009", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-07-10", "text": "Snoring, partner sleeps next door. Mouth guard suggested.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n010", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-11-03", "text": "Cradle cap question about grandchild. Oil and soft brush.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n011", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2010-05-25", "text": "Nail split after gardening. File short.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n012", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2007-06-17", "text": "Rosacea stable on gel.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n013", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2009-06-06", "text": "Rang for date of last tetanus. Given.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n014", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2013-08-25", "text": "Wants to know whether surgery is open on bank holiday. Told.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n015", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2010-09-05", "text": "Asks for number of local chiropodist.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n016", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2009-11-03", "text": "Lost sick certificate for gym refund. Copy printed.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n017", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2007-06-02", "text": "Cream for athlete's foot, which shelf. Pharmacy to advise.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n018", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2011-06-14", "text": "Chasing passport countersignature. Not a service offered.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n019", "kind": "phone_consultation", "source_type": "primary_care_record", "event_date": "2012-12-02", "text": "Would like appointment moved from Tuesday to Thursday. Done.", "planted": false, "core": false, "lookalike": false},
+  {"id": "cer-n020", "kind": "home_visit", "source_type": "primary_care_record", "event_date": "2012-06-25", "text": "Visit to neighbour, wrong door knocked, no contact with patient.", "planted": false, "core": false, "lookalike": false}
+ ]
+}

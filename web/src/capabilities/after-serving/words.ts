@@ -92,6 +92,7 @@ const WORDS = {
   "served.orders_action": "See orders and dates",
 
   "questions.intro": "Your answers become part of your report. Answer from the same checked facts.",
+  "questions.not_served": "Your report hasn't been served yet. Questions from the other side are answered here once it has been.",
   "questions.round": "Set {{number}} · received {{date}}",
   "questions.due": "Answers due {{date}}",
   "questions.none": "No questions yet. Add the set you were sent.",
@@ -146,6 +147,7 @@ const WORDS = {
   "status.open": "Open",
 
   "new.title": "What's new since you served",
+  "new.not_served": "Your report hasn't been served yet. New records and the other expert's report are handled here once it has been.",
   "new.intro": "Only the new pages are shown. Your page numbers in the report haven't changed.",
   "new.pages_one": "{{count}} new page",
   "new.pages_other": "{{count}} new pages",

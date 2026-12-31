@@ -25,7 +25,9 @@ const WORDS = {
   "intro.settled": "Settled on {{date}}. Three steps to close the case.",
   "intro.settled_by": "The {{party}} told us on {{date}}. Three steps to close the case.",
   "intro.draft": "The records on this case have not been prepared yet. You can close the case once they are ready.",
-  "intro.processing": "You can close this case once the records are ready. We'll email you when they are.",
+  "intro.processing": "You can close this case once the records are ready. This page will show when they are.",
+  "unsent": "No report has been served on this case.",
+  "unsent.open": "No report has been served on this case. If the case has ended without one, you can still close it here.",
   "wait.draft": "Go to the case",
   "wait.processing": "See how far we've got",
 
@@ -70,7 +72,7 @@ const WORDS = {
   "keep.save": "Save this choice",
   "keep.saved": "Saved.",
   "keep.confirm_title": "Delete this case now?",
-  "keep.confirm_body": "Everything on this case is deleted today: the records, your notes and your report drafts. This can't be undone. We'll send you a certificate.",
+  "keep.confirm_body": "Everything on this case is deleted today: the records, your notes and your report drafts. We'll send you a certificate. We may first ask for the 6-digit code from your phone, to make sure it is you, because deleting can't be undone.",
   "keep.confirm_yes": "Yes, delete it now",
   "keep.confirm_no": "No, keep it",
 
@@ -81,6 +83,7 @@ const WORDS = {
   "proof.records": "Records: the whole bundle and all copies",
   "proof.date_pending": "Deleted on: set when the case is closed",
   "proof.kept": "Kept by you: report and logs only",
+  "proof.kept_unsent": "Kept by you: only the copies you download",
   "proof.certificate": "Certificate of deletion",
   "proof.scheduled": "Scheduled for {{date}}",
   "proof.not_scheduled": "Not scheduled yet. The date is set when the case is closed.",

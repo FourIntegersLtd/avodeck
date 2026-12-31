@@ -7,7 +7,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { ApiError, api, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
 import { screenPath } from "../../foundation/lib/screens";
 import { Button, LinkButton, Notice, useBusy } from "../../foundation/ui";
-import { casePath, longDate, pageLabel, useKindWord } from "./shared";
+import { casePath, DateToCheck, longDate, pageLabel, useKindWord } from "./shared";
 import { w } from "./words";
 
 type Link = Schemas["LinkOut"];
@@ -22,6 +22,7 @@ function LinkRow({ link, question, canDecide, onDecide }: { link: Link; question
     <li aria-labelledby={nameId} className="av-understand-event">
       <strong id={nameId}>{question}</strong>
       <span>{entryWords(word, link.kind, link.event_date, link.page_no)}</span>
+      {link.date_to_check && <DateToCheck />}
       {link.reason && <span className="av-muted">{link.reason}</span>}
       <span className="av-muted">{w(`links.status.${link.status as "suggested" | "confirmed" | "rejected" | "stale"}`)}</span>
       {canDecide && link.status === "suggested" && (

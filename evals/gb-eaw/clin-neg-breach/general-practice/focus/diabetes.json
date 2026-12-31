@@ -1,0 +1,48 @@
+{
+ "about": "Every line is invented: no real person, place or record. The format is in evals/gb-eaw/clin-neg-breach/general-practice/focus/README.md.",
+ "topic": "diabetes",
+ "pack": {
+  "jurisdiction": "gb-eaw",
+  "case_type": "clin-neg-breach",
+  "specialty": "general-practice"
+ },
+ "issue_text": "It is alleged that between January 2019 and June 2020 the Defendant failed to diagnose and treat type 2 diabetes despite raised blood sugar results, leading to foot ulceration and amputation of two toes.",
+ "period": {
+  "start": "2019-01-01",
+  "end": "2020-06-30"
+ },
+ "entries": [
+  {"id": "dia-p01", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-04-17", "text": "Shoulder injection done. Bloods open on screen: HbA1c 71 mmol/mol (under 42). Return if stiff.", "planted": true, "core": false, "hard_case": "abnormal_result_no_comment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["HbA1c 71 mmol/mol"]},
+  {"id": "dia-p02", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2020-08-11", "text": "Metformin 500mg one twice a day, 56. Gliclazide 40mg one each morning, 28.", "planted": true, "core": false, "hard_case": "drug_implies_issue", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Metformin 500mg", "Gliclazide 40mg"]},
+  {"id": "dia-p03", "kind": "administrative_task", "source_type": "hospital", "event_date": "2020-11-10", "text": "Retinal screening service: patient did not respond to three invitations. Suspended.", "planted": true, "core": false, "hard_case": "missed_appointment", "must_raise": ["rules", "ai_read"], "mention": "none", "relevant_words": ["Retinal screening", "did not respond to three invitations"]},
+  {"id": "dia-p04", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-02-06", "text": "Tired. Not thirsty, no polyuria. Urine dip negative for glucose.", "planted": true, "core": false, "hard_case": "relevant_negative", "must_raise": ["words", "ai_read"], "mention": "negated", "relevant_words": ["Not thirsty", "no polyuria", "negative for glucose"]},
+  {"id": "dia-p05", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-09-25", "text": "Wife thinks he is diabetec, drinking loads and weeing all nite. Will try cutting sugar.", "planted": true, "core": false, "hard_case": "misspelling", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["diabetec", "weeing all nite"]},
+  {"id": "dia-p06", "kind": "note", "source_type": "primary_care_record", "event_date": "2020-09-15", "text": "T2DM annual review. BM 17.2. ACR sent. Foot risk high.", "planted": true, "core": false, "hard_case": "abbreviation", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["T2DM", "BM 17.2", "ACR"]},
+  {"id": "dia-p07", "kind": "note", "source_type": "primary_care_record", "event_date": "2018-06-12", "text": "ur1ne: g|uc +++ ket neg. rond0m sugor l8.4. rpt fast1ng ?", "ocr_confidence": 0.63, "planted": true, "core": false, "hard_case": "poor_scan", "must_raise": ["ai_read"], "mention": "none", "relevant_words": ["g|uc +++", "rond0m sugor l8.4"]},
+  {"id": "dia-p08", "kind": "note", "source_type": "hospital", "event_date": "2004-10-12", "text": "Pre op sheet. Fasting glucose 6.8, borderline, GP to repeat.", "planted": true, "core": false, "hard_case": "old_outside_period", "must_raise": ["words", "ai_read"], "mention": "none", "relevant_words": ["Fasting glucose 6.8, borderline"]},
+  {"id": "dia-p09", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-11-20", "text": "Passport form signed. Knee brace working. Warts gone. Up five times a night to pass water and always has a bottle of pop on the go. New hearing aid.", "planted": true, "core": false, "hard_case": "mixed_page", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Up five times a night to pass water and always has a bottle of pop on the go"]},
+  {"id": "dia-p10", "kind": "note", "source_type": "primary_care_record", "event_date": "2020-07-14", "text": "ZZB101 entered as active problem.", "planted": true, "core": false, "hard_case": "code_only", "must_raise": ["codes"], "mention": "none", "relevant_words": ["ZZB101"]},
+  {"id": "dia-p11", "kind": "home_visit", "source_type": "primary_care_record", "event_date": "2018-12-18", "text": "Hole in the ball of the foot, did not feel the drawing pin. Everything looks blurry, drinks from the tap all day.", "planted": true, "core": false, "hard_case": "different_wording", "must_raise": ["meaning", "ai_read"], "mention": "none", "relevant_words": ["Hole in the ball of the foot", "Everything looks blurry", "drinks from the tap all day"]},
+  {"id": "dia-p12", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-05-02", "text": "New patient check. Mother and two sisters diabetic. Waist 112 cm.", "planted": true, "core": false, "hard_case": "family_or_past_history", "must_raise": ["words", "ai_read"], "mention": "family", "relevant_words": ["Mother and two sisters diabetic"]},
+  {"id": "dia-n001", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2013-12-18", "text": "Sweet peas brought in by patient as thanks. Here for ear wax.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dia-n002", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-02-22", "text": "Sugar rush in son after party, normal behaviour.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dia-n003", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2018-09-28", "text": "Toe injury, dropped tin, nail lost, healing quickly.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dia-n004", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2012-09-13", "text": "Insulated gloves suggested for cold hands.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dia-n005", "kind": "result", "source_type": "results", "event_date": "2013-08-15", "text": "Lactose tolerance test normal.", "planted": false, "core": true, "lookalike": true},
+  {"id": "dia-n006", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2015-02-01", "text": "Thirsty after running half marathon, normal now.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dia-n007", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2014-03-14", "text": "Foot arch pain, insoles.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dia-n008", "kind": "consultation", "source_type": "primary_care_record", "event_date": "2017-12-30", "text": "Eye strain from laptop, optician.", "planted": false, "core": false, "lookalike": true},
+  {"id": "dia-n009", "kind": "result", "source_type": "results", "event_date": "2014-09-13", "text": "Rubella immunity: immune.", "planted": false, "core": true, "lookalike": false},
+  {"id": "dia-n010", "kind": "result", "source_type": "results", "event_date": "2013-08-21", "text": "Hepatitis B surface antibody: adequate response.", "planted": false, "core": true, "lookalike": false},
+  {"id": "dia-n011", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2013-08-21", "text": "Cetirizine 10mg tablets, one daily, 30.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dia-n012", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2019-10-18", "text": "Clotrimazole 1% cream, apply twice daily, 20 g.", "planted": false, "core": true, "lookalike": false},
+  {"id": "dia-n013", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2017-07-02", "text": "Emulsifying ointment, apply as needed, 500 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dia-n014", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2012-01-27", "text": "Olive oil ear drops, 10 ml.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dia-n015", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2015-06-22", "text": "Chloramphenicol 1% eye ointment, 4 g.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dia-n016", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2014-10-28", "text": "Beclometasone nasal spray, two puffs each side daily.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dia-n017", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2014-01-22", "text": "Salicylic acid 26% solution for warts, 10 ml.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dia-n018", "kind": "prescription", "source_type": "primary_care_record", "event_date": "2012-12-14", "text": "Ketoconazole 2% shampoo, 120 ml.", "planted": false, "core": false, "lookalike": false},
+  {"id": "dia-n019", "kind": "repeat_prescription_request", "source_type": "primary_care_record", "event_date": "2019-04-09", "text": "Request for moisturiser, large tub please.", "planted": false, "core": true, "lookalike": false},
+  {"id": "dia-n020", "kind": "repeat_prescription_request", "source_type": "primary_care_record", "event_date": "2020-05-05", "text": "Request for nasal spray, going away on Friday.", "planted": false, "core": true, "lookalike": false}
+ ]
+}

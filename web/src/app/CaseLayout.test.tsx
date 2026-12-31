@@ -1,11 +1,12 @@
 // The case frame: slices' case routes render inside it, get the case and its pack from it, and the
 // pack step that holds the route's screen key is marked as the current step (rule 11: steps from packs).
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { useCaseFrame } from "../foundation/lib/caseFrame";
 import { registerScreen, resetScreens } from "../foundation/lib/screens";
-import { http, json, server, signedIn } from "../test/api";
+import { apiError, http, json, server, signedIn } from "../test/api";
 import { renderAt } from "../test/render";
 import { CASE_A, fixturePack, launchPack, PERSONAL_ORG, PERSON_ID, type Schemas } from "../test/fixtures";
 import { AppProviders } from "./AppProviders";
@@ -212,7 +213,7 @@ describe.each([
     server.use(
       http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
       // Every screen of the step has a tab only when each has something to show (U-059: Issues needs focused review).
-      http.get(`/v1/cases/${CASE_A}/focus-choice`, () => json({ available: true, case_choice: null, account_default: true, on: true })),
+      http.get(`/v1/cases/${CASE_A}/focus-choice`, () => json({ available: true, case_choice: true, account_default: false, on: true })),
     );
     const router = createMemoryRouter(
       [{ path: "/cases/:caseId", element: <CaseLayout />, children: screens.map((k) => ({ path: `s-${k}`, handle: { screen: k }, element: <p>{`Screen ${k}`}</p> })) }],
@@ -243,11 +244,82 @@ test.each([
     http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
     http.get(`/v1/cases/${CASE_A}/focus-choice`, () => {
       asked = true;
-      return json({ available: true, case_choice: null, account_default: on, on });
+      return json({ available: true, case_choice: on, account_default: false, on });
     }),
   );
   renderCase(`/cases/${CASE_A}/probe`, "new_case");
   const row = await screen.findByRole("navigation", { name: "Screens in this step" });
   await waitFor(() => expect(asked).toBe(true));
   await waitFor(() => expect(within(row).queryAllByRole("link", { name: /Issues/ })).toHaveLength(links));
+});
+
+describe.each([
+  { name: "launch packs", pack: launchPack },
+  { name: "fixture packs", pack: fixturePack },
+])("the issues and their dates from every step under the $name (FR-15)", ({ pack }) => {
+  afterEach(() => resetScreens());
+  const link = "Go to Issues and the dates you will read in full";
+  // The issues screen sits in one pack step; these packs may or may not have it, so the test puts it in the first.
+  const steps = (pack.workflow_steps as Array<{ key: string; screens?: string[] }>).map((s, i) => ({
+    ...s,
+    screens: [...(s.screens ?? []).filter((k) => k !== "issues"), ...(i === 0 ? ["issues"] : [])],
+  }));
+
+  async function openStep(at: string, on: boolean) {
+    registerScreen("issues", ({ caseId }) => `/cases/${caseId}/issues`);
+    signedIn({ pack: { ...pack, workflow_steps: steps } as typeof pack });
+    const asked = vi.fn();
+    server.use(
+      http.get(`/v1/cases/${CASE_A}`, () => json(theCase)),
+      http.get(`/v1/cases/${CASE_A}/focus-choice`, () => {
+        asked();
+        return json({ available: true, case_choice: on, account_default: false, on });
+      }),
+    );
+    renderCase(`/cases/${CASE_A}/probe`, at);
+    await screen.findByTestId("probe");
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+  }
+
+  test.each(steps.filter((s) => s.screens.length > 0).map((s) => ({ key: s.key, at: s.screens[0]! })))("focus on: listed once from $key", async ({ at }) => {
+    await openStep(at, true);
+    // The reader keeps its menu behind the Steps button.
+    const menu = screen.queryByRole("button", { name: "Steps" });
+    if (menu) await userEvent.setup().click(menu);
+    expect(await screen.findAllByRole("link", { name: link })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: link })).toHaveAttribute("href", `/cases/${CASE_A}/issues`);
+  });
+
+  test("focus off: listed from no step", async () => {
+    await openStep(steps[1]!.screens[0]!, false);
+    expect(screen.queryByRole("link", { name: link })).toBeNull();
+  });
+});
+
+describe("a case address that does not exist (N-028)", () => {
+  async function open(status: number, code: string) {
+    signedIn({ pack: fixturePack });
+    server.use(
+      http.get(`/v1/cases/${CASE_A}`, () => apiError(status, code)),
+      http.get(`/v1/cases/${CASE_A}/pack`, () => apiError(status, code)),
+    );
+    renderCase(`/cases/${CASE_A}/probe`, "no_such_screen");
+  }
+
+  test.each([
+    [404, "not_found"],
+    [422, "invalid"],
+  ])("%i says the case cannot be found and offers Your cases, not a retry", async (status, code) => {
+    await open(status, code);
+    const said = await screen.findByText("We can't find that case.");
+    // in the message itself, not only the bar above it
+    expect(within(said.closest(".av-notice") as HTMLElement).getByRole("link", { name: "Your cases" })).toHaveAttribute("href", "/cases");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  test("any other failure still offers to try again", async () => {
+    await open(500, "server_error");
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText("We can't find that case.")).toBeNull();
+  });
 });

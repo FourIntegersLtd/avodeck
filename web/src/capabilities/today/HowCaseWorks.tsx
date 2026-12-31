@@ -1,6 +1,8 @@
 // S03: "How a case works", a walkthrough with one step per click. The steps are the pack's step keys.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { t } from "../../foundation/i18n";
+import { useResource } from "../../foundation/lib/useResource";
+import { api, unwrap } from "../../foundation/platform-client";
 import { Button, Dialog, stepLabel } from "../../foundation/ui";
 import { Icon } from "./shared";
 import "./how.css";
@@ -29,7 +31,9 @@ function Walkthrough({ keys, onClose }: { keys: string[]; onClose: () => void })
   const body = useRef<HTMLDivElement>(null);
   const last = index === keys.length - 1;
   const key = keys[index]!;
-  const text = t(`today.how.step.${key}.body`, {}, "");
+  // Where focused review is available to this person, reading every page is not the only way (decision 0039).
+  const focus = useResource(() => unwrap(api.GET("/v1/me/focus-default")), [], { cache: "today/HowCaseWorks#Walkthrough:focus" });
+  const text = key === "read" && focus.data?.available ? t("today.how.step.read.body_focus") : t(`today.how.step.${key}.body`, {}, "");
 
   const go = (to: number) => {
     if (to < 0 || to >= keys.length) return;

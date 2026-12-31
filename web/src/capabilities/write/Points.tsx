@@ -8,7 +8,7 @@ import { formatDue } from "../../foundation/i18n";
 import { errorMessage } from "../../foundation/lib/errors";
 import { useResource } from "../../foundation/lib/useResource";
 import { api, ApiError, ifMatch, unwrap, type Schemas } from "../../foundation/platform-client";
-import { Button, ChoicePills, DictationBar, SectionIcon, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, PageRef, TextLink, Updating } from "../../foundation/ui";
+import { Button, DictationBar, SectionIcon, LinkButton, LoadError, Loading, Menu, MenuItem, MenuSection, Notice, PageRef, QuestionSidePicker, TextLink, Updating } from "../../foundation/ui";
 import { ActionLink, KindBadge, QuestionTabs, ReasonDialog, versionTag, WithQuestion, type Chosen } from "./shared";
 import { w } from "./words";
 
@@ -50,9 +50,17 @@ function UnlinkedFact({ fact, chosen, sides, onAdd }: { fact: Schemas["PointFact
       )}
       {open && (
         <div role="group" aria-label={w("points.add_to_question")} className="av-stack">
-          <ChoicePills label={w("points.which_question")} value={questionTo} onChange={setQuestionTo} options={chosen.all.map((q) => ({ value: q.id, label: w("tab.question", { number: q.number }) }))} />
-          <ChoicePills label={w("points.which_side")} value={side} onChange={(value) => (setSide(value), setNeeded(false))} options={sides.map((s) => ({ value: s.code, label: s.label }))} />
-          {needed && <p role="alert">{w("points.side_needed")}</p>}
+          <QuestionSidePicker
+            questions={chosen.all.map((q) => ({ value: q.id, label: w("tab.question", { number: q.number }) }))}
+            question={questionTo}
+            onQuestion={setQuestionTo}
+            sides={sides.map((s) => ({ value: s.code, label: s.label }))}
+            side={side}
+            onSide={(value) => (setSide(value), setNeeded(false))}
+            questionLabel={w("points.which_question")}
+            sideLabel={w("points.which_side")}
+            problem={needed ? w("points.side_needed") : null}
+          />
           <div className="av-write-actions">
             <Button variant="secondary" onClick={() => (side ? onAdd(fact, questionTo, side) : setNeeded(true))}>{w("points.add_it")}</Button>
             <Button variant="quiet" onClick={() => setOpen(false)}>{w("points.cancel")}</Button>
@@ -83,6 +91,7 @@ function PointsView({ caseId, chosen, initial }: { caseId: string; chosen: Chose
     setExisting(null);
     try {
       await work();
+      chosen.refresh();
     } catch (err) {
       setError(errorMessage(err, { stale: "write.points.stale", conflict: "write.points.exists" }));
     }

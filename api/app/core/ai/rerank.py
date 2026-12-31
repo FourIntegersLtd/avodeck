@@ -33,14 +33,12 @@ class OnnxReranker:
 
 
 def reranker_from_env(env: Mapping[str, str] | None = None) -> OnnxReranker | None:
-    """Auto-detect: `onnx` when model files exist at MODELS_DIR, else off (embedding order)."""
+    """Only `RERANKER=onnx` switches it on; unset or `off` keeps the embedding order (ADR 0029). The image
+    always holds the model files, so finding them says nothing about whether the cell wants them used."""
     source = os.environ if env is None else env
     kind = source.get("RERANKER", "").strip()
-    models_dir = source.get("MODELS_DIR", DEFAULT_MODELS_DIR)
-    if not kind:
-        kind = "onnx" if Path(models_dir).joinpath("bge-reranker-base-int8").is_dir() else ""
-    if not kind:
+    if kind in ("", "off"):
         return None
     if kind != "onnx":
-        raise ConfigError("RERANKER must be 'onnx' or unset (auto-detect)")
-    return OnnxReranker(models_dir)
+        raise ConfigError("RERANKER must be 'onnx', 'off' or unset (off)")
+    return OnnxReranker(source.get("MODELS_DIR", DEFAULT_MODELS_DIR))

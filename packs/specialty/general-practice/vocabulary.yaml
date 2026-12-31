@@ -42,3 +42,23 @@ finding_titles:
 # Screen 06: the line shown on a question outside the expert's usual expertise, and the coverage question.
 outside_expertise_hint: This looks outside what a general practitioner usually covers. You decide whether to answer it, or only part of it.
 coverage_question: Were you working in general practice throughout the period of the claim?
+# Why a search raised an entry, in the reading order: short words for each `raise_reasons` and `sub_queries` key in
+# focus_topics.yaml. Shown only once the page has been read.
+focus_reasons:
+  symptom: Symptom
+  examination_finding: Examination finding
+  test_result: Test result
+  test_request: Test asked for
+  medicine: Medicine
+  condition: Condition
+  past_history: Past history
+  family_history: Family history
+  referral: Referral
+  appointment: Appointment
+  advice: Advice given
+  bleeding: Bleeding
+  bowel_habit: A change in bowel habit
+  anaemia: Tiredness or a low blood count
+  weight_or_mass: Weight loss or a lump
+  bowel_tests: Bowel tests
+  piles: Haemorrhoids (piles)

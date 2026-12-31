@@ -49,6 +49,7 @@ The loaded-language word list and opinion `view` options come from the case-type
 - `GET .../questions/{q}/workspace` also returns `suggested` (findings still only suggested, on pages the named expert has read and the asker has read; never rejected, unread, set-aside or "Please check" ones; marked `needs_check`; case-wide, at most 300) and `can_check` (the asker's `fact.verify`). Flag off: `suggested` is empty and nothing else changes. Code: `features/write/suggested.py`.
 - The server rule is unchanged: citing a fact that is not verified or edited is 422 `not_citable`.
 - S15 (`CheckAndCite.tsx`): a "Not checked yet" list opens "Check and cite" (value, page picture, the cited words). "Yes, this is right" calls the reader's `POST /facts/{id}/verify`, then saves the citation with the value the server returned; "Change the detail" sends `edit`; "Not right" sends `not_right`. Anyone without the duty sees the finding and a plain message, no button. Points (S14) has no cite action and is unchanged.
+- S15 left column (`Lists.tsx`): the question's facts (always open, first 8), "Not checked yet" (open, first 5), "Clips" (closed), "Checked, not linked" (closed, first 5); each long list has "Show all N" / "Show fewer" and scrolls inside itself; all reset on another question. Headings show their count, 0 included; "Use for this question" opens the whole facts list and scrolls to the fact; a page with nothing unlinked says so.
 - Suggested findings are not filtered by the question's links: `confirmed_links` only covers checked facts, so a question-linked offer needs a core contract change (foundation).
 
 ## Contracts
@@ -71,6 +72,7 @@ The loaded-language word list and opinion `view` options come from the case-type
 - [x] Dismissing a lint issue requires a reason and is kept for the final check.
 - [x] Autosave every 5 s and on blur. Two tabs editing the same opinion: the later save with a stale integer `version` (sent as the If-Match ETag) gets 412 `stale` with both versions (decision 2026-10-18).
 - [x] The workspace returns verified facts linked to the question as chips, the guidance in force on the consultation date, and the points summary.
+- [x] The guidance is that of the time the question is about (WRONG-014): every version in force across the confirmed period (the issues', else the case's), with the dates in the question's wording named beside it; else across the dates in the question, read by code in the pack's date order; else the days around the confirmed event. The date of one entry is the last resort and the screen says so. `guidance_dates` names the dates and their source; no AI is asked.
 - [x] No slice code contains a clinician title, party or instructing-party word, or a fixed side or view list (core scan); the screens work unchanged with the fixture packs.
 - [ ] Screens 14 and 15 pass Playwright + axe and match their canvas boards.
 
@@ -103,6 +105,12 @@ These came out of the behaviour audit and are in scope. Each bullet is an accept
 
 ## Out of scope
 Report assembly and whole-report lint T-17 (F), changing opinions after serving (G, screen 21b), condition-and-prognosis writing (slice J).
+
+## Answered, views and done (experience audit, N-015, N-016, N-037, N-041, N-042)
+- Answered: words written and, where views are offered for the question, one chosen (`answering.py`); the screen says so.
+- Views and legal test: per question type from the pack (`opinion_views`, `legal_test`) once a pack names them; none for a question outside the expert's expertise.
+- Points are "sorted" only with a kept point on one of the two sides and none waiting.
+- A cited fact shows as "(page N)"; the stored marker and citation are unchanged. Leaving a question saves first.
 
 ## Definition of done
 Root checklist, plus: on staging the expert can write and cite opinions for all four synthetic questions, and every citation passes the server check.

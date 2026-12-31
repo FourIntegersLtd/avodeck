@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -22,13 +23,17 @@ from app.core.contracts import focus as focus_contract
 from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
+from app.features.pipeline.paths import page_image_path
 from app.features.report.jobs import build_report, final_check
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.focus import (
+    PERIOD,
+    add_core,
     confirm_focus,
     draw_sample,
     person_flag,
     read_via_entry,
+    record_runs,
     score_none_pile,
     serve_page,
     set_choice,
@@ -67,6 +72,21 @@ AI_STATEMENT = (
     "It sorted the records using the issues and words above. It wrote none of my opinion. "
     "I checked every fact I cite against the page."
 )
+SAMPLE_LIMIT = (
+    "A sample shows only what is in the entries I looked at. It does not show what is in the entries I did not look at."
+)
+# What decision 0048 adds before the AI statement, for a case with no entries and no period and the fixture's runs
+FACTS = [
+    "No dates to read in full were set. No entry was on the list I had to read in full whatever the searches found.",
+    "The records hold 0 entries on the pages that were not set aside. I opened 0 and did not open 0. An entry counts as"
+    " opened when its page was opened.",
+    "Search for the words above: ran. It looked at 9 entries and put forward 4.",
+    "Search for codes in the records: switched off.",
+    "Search for pages close in meaning to the issues above: ran. It looked at 9 entries and put forward 4.",
+    "Search by set rules: switched off.",
+    "Search by reading each entry: switched off.",
+    "A computer sorted the records and set the order they were shown to me in.",
+]
 
 
 class Answering:
@@ -233,7 +253,9 @@ async def test_a_confirmed_focus_replaces_all_pages_read_in_its_place_and_an_unr
     await build_now(client_for, worker_db, world)
     run = await check_now(client_for, worker_db, world)
 
-    swapped = CORE_WITHOUT_READ[:6] + ["review_scope_stated", "spot_check_done"] + CORE_WITHOUT_READ[6:]
+    swapped = (
+        CORE_WITHOUT_READ[:6] + ["core_read_in_full", "review_scope_stated", "spot_check_done"] + CORE_WITHOUT_READ[6:]
+    )
     assert keys(run) == swapped
     assert failed(run) == {}
     assert run["passed"] is True
@@ -286,7 +308,7 @@ async def test_an_empty_not_matched_pile_counts_as_checked_and_the_appendix_says
 
     assert failed(run) == {} and run["passed"] is True
     text = await appendix(client_for, world)
-    assert text[2] == "There was nothing in the records that did not match my issues to sample."
+    assert text[2] == "No sample was checked, because there were no entries to choose one from."
     assert "I have not yet checked" not in " ".join(text)
 
 
@@ -308,8 +330,8 @@ async def test_the_appendix_says_the_whole_pile_when_every_entry_of_the_not_matc
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I looked at the whole pile of 2 entries that did not match my issues. "
-        "I marked 1 as relevant and 1 as not relevant."
+        "I looked at every entry there was to choose a sample from: 2 entries "
+        "the searches did not pick up. I marked 1 as relevant and 1 as not relevant."
     )
     assert "chosen at random" not in " ".join(text)
 
@@ -346,7 +368,8 @@ async def test_a_spot_check_of_an_earlier_focus_version_does_not_count(
     await ready(seed, admin, aconn, world, reads)
     first = confirm_focus(admin, world.case, world.expert)
     draw_sample(admin, world.case, first, world.expert, ["not_relevant"])  # drawn for version 1
-    add_focus_version(admin, world.case, 2, world.expert, {"issues": [], "terms": []})  # version 2 is the current one
+    second = add_focus_version(admin, world.case, 2, world.expert, {"issues": [], "terms": [], **PERIOD})  # current
+    record_runs(admin, world.case, second)
     await build_now(client_for, worker_db, world)
 
     assert set(failed(await check_now(client_for, worker_db, world))) == {"spot_check_done"}
@@ -408,7 +431,7 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
     await ready(seed, admin, aconn, world, reads)
     for n in (4, 5, 6, 9):  # more pages in the bundle that the expert never opened
         seed.page(world.case, world.document, n)
-    version = confirm_focus(admin, world.case, world.expert)
+    version = confirm_focus(admin, world.case, world.expert, settings={})
     draw_sample(admin, world.case, version, world.expert, ["not_relevant", "not_relevant", "relevant"])
     await build_now(client_for, worker_db, world)
 
@@ -416,14 +439,44 @@ async def test_the_appendix_says_what_was_read_what_was_not_the_issues_and_words
         "I received 7 pages. I read 2 pages in full. I did not open 5 pages; their page numbers are listed at the end"
         " of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
-        "I looked at 3 entries chosen at random from the records that did not match my issues. "
-        "I marked 1 as relevant and 2 as not relevant.",
+        "I looked at 3 entries chosen at random from the records the searches did not pick up. "
+        "I marked 1 as relevant and 2 as not relevant. "
+        "No longer in the records: 3 entries.",  # the drawn ids belong to no entry here
+        SAMPLE_LIMIT,
+        *FACTS,
         AI_STATEMENT,
         "Pages not opened: 3-6, 9",
     ]
     sections = (await (await client_for(world.expert)).get(world.url("report"))).json()["sections"]
     scope = [s for s in sections if s["key"] == SCOPE]
     assert len(scope) == 1 and scope[0]["generated"] is True and scope[0]["written"] is False
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_what_i_reviewed_is_not_done_until_a_report_was_built_with_it(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    """FR-10: a draft built before the issues were confirmed holds no such appendix, so the section is still to do."""
+
+    async def done() -> bool:
+        body = (await (await client_for(world.expert)).get(world.url("report"))).json()
+        [scope] = [s for s in body["sections"] if s["key"] == SCOPE]
+        return bool(scope["generated"])
+
+    await ready(seed, admin, aconn, world, reads)
+    await build_now(client_for, worker_db, world)
+    confirm_focus(admin, world.case, world.expert)
+    assert await appendix(client_for, world) == []
+    assert await done() is False
+    await build_now(client_for, worker_db, world)
+    assert await appendix(client_for, world) != []
+    assert await done() is True
 
 
 @pytest.mark.usefixtures("flag_on")
@@ -437,13 +490,14 @@ async def test_the_appendix_claims_a_full_read_only_when_every_page_was_read_and
     reads: Reads,
 ) -> None:
     await make_ready(seed, admin, aconn, world, reads, read_all=True, body=CLEAN)
-    confirm_focus(admin, world.case, world.expert)
+    confirm_focus(admin, world.case, world.expert, settings={})
     await build_now(client_for, worker_db, world)
 
     assert await appendix(client_for, world) == [
         "I received 3 pages and read all of them in full.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
-        "I have not yet checked a sample of the records that did not match my issues.",
+        "I have not yet checked a sample of the records the searches did not pick up.",
+        *FACTS,
         AI_STATEMENT,
     ]
 
@@ -468,9 +522,13 @@ async def test_a_page_that_could_not_be_read_is_listed_apart_from_pages_not_open
     text = await appendix(client_for, world)
     assert text[0] == (
         "I received 4 pages. I read 2 pages in full. I did not open 1 page; its page number is listed at the end of"
-        " this appendix. I could not read 1 page; its page number is listed at the end of this appendix."
+        " this appendix. I have not read 1 page that the computer could not read and nobody has typed in;"
+        " its page number is listed at the end of this appendix."
     )
-    assert text[-2:] == ["Pages not opened: 4", "Pages that could not be read: 3"]
+    assert text[-2:] == [
+        "Pages not opened: 4",
+        "Pages I have not read, that the computer could not read and nobody has typed in: 3",
+    ]
 
 
 @pytest.mark.usefixtures("flag_on")
@@ -705,15 +763,17 @@ async def test_the_appendix_tells_pages_read_in_full_from_pages_read_through_an_
     opened = seed.page(world.case, world.document, 5)
     serve_page(admin, opened, world.expert)  # picture sent, never marked read
     seed.page(world.case, world.document, 6)  # never opened
-    confirm_focus(admin, world.case, world.expert)
+    confirm_focus(admin, world.case, world.expert, settings={})
     await build_now(client_for, worker_db, world)
 
     assert await appendix(client_for, world) == [
-        "I received 6 pages. I read 3 pages in full. I read 1 page through the entries that matched my issues, not page"
-        " by page. I opened 1 page but did not read it; its page number is listed at the end of this appendix. I did"
+        "I received 6 pages. I read 3 pages in full. I marked 1 page as read from an entry"
+        " on the page. I opened 1 page but did not read it; "
+        "its page number is listed at the end of this appendix. I did"
         " not open 1 page; its page number is listed at the end of this appendix.",
         "Issue 1: Whether the result was acted on (words used: ferritin, Hb)",
-        "I have not yet checked a sample of the records that did not match my issues.",
+        "I have not yet checked a sample of the records the searches did not pick up.",
+        *FACTS,
         AI_STATEMENT,
         "Pages opened but not read: 5",
         "Pages not opened: 6",
@@ -738,8 +798,37 @@ async def test_pages_only_read_through_entries_never_make_the_appendix_claim_a_f
     await build_now(client_for, worker_db, world)
 
     head = (await appendix(client_for, world))[0]
-    assert head.startswith("I received 3 pages. I read 0 pages in full. I read 3 pages through the entries")
+    assert head.startswith("I received 3 pages. I read 0 pages in full. I marked 3 pages as read from an entry")
     assert "read all of them" not in head
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_pages_only_read_through_entries_are_called_marked_as_read_everywhere_in_the_report(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+) -> None:
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    for no, page in enumerate(world.pages, 1):
+        reads.rows.add((world.case, page, no, world.expert))
+        read_via_entry(admin, world.case, page, world.expert)
+        add_core(admin, world.case, version, page)
+    await build_now(client_for, worker_db, world)
+
+    said = await appendix(client_for, world)
+    assert said[0].startswith("I received 3 pages. I read 0 pages in full. I marked 3 pages as read from an entry")
+    core = next(line for line in said if "whatever the searches found" in line)
+    assert core.endswith("I marked 3 of them as read. An entry counts as read when its page was marked as read.")
+    listed = await (await client_for(world.expert)).get(world.url("report/paragraphs"))
+    method = [p["text"] for p in listed.json()["paragraphs"] if p["section"] == "methodology"]
+    assert "Pages marked as read: 3 / 3" in method
+    everything = "\n".join([*said, *method])
+    assert "I read 3" not in everything and "Pages read:" not in everything
 
 
 @pytest.mark.usefixtures("flag_on")
@@ -790,7 +879,7 @@ async def test_the_appendix_says_when_the_spot_check_was_smaller_than_intended_b
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I looked at 2 entries from the records that did not match my issues. "
+        "I looked at 2 entries from the records the searches did not pick up. "
         "I marked 1 as relevant and 1 as not relevant. "
         "This check was smaller than intended: it was meant to cover 5 entries, "
         "and the others are on pages that were set aside."
@@ -816,7 +905,7 @@ async def test_the_appendix_never_says_nothing_to_sample_when_the_whole_not_matc
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I could not check a sample of the records that did not match my issues. "
+        "I could not check a sample of the records the searches did not pick up. "
         "The check was meant to cover 3 entries, and all of them are on pages that were set aside."
     )
     assert "nothing in the records" not in " ".join(text)
@@ -840,7 +929,7 @@ async def test_a_sample_short_of_its_intended_size_for_any_other_reason_is_still
 
     text = await appendix(client_for, world)
     assert text[2] == (
-        "I looked at 2 entries chosen at random from the records that did not match my issues. "
+        "I looked at 2 entries chosen at random from the records the searches did not pick up. "
         "I marked 0 as relevant and 2 as not relevant. "
         "This check was smaller than intended: it was meant to cover 3 entries."
     )
@@ -857,11 +946,11 @@ async def test_the_contract_says_the_intended_size_counting_entries_on_pages_set
     await ready(seed, admin, aconn, world, reads)
     version = confirm_focus(admin, world.case, world.expert)
     live = score_none_pile(admin, world.case, version, world.pages[0], 4)
-    set_aside_pile(seed, admin, world, version, 3)  # a pile of 7: the sample size caps the intended size at 5
+    set_aside_pile(seed, admin, world, version, 3)  # a pile of 7, under the hundred: the whole pile
     draw_sample(admin, world.case, version, world.expert, [None] * 4, entries=live)
 
     spot = await focus_contract.spot_check_outcome(aconn, world.case)
-    assert (await focus_contract.spot_check_intended(aconn, world.case), spot.drawn, spot.done) == (5, 4, False)
+    assert (await focus_contract.spot_check_intended(aconn, world.case), spot.drawn, spot.done) == (7, 4, False)
 
 
 @pytest.mark.usefixtures("flag_on")
@@ -908,8 +997,8 @@ async def test_a_whole_pile_looked_at_before_one_of_its_pages_was_set_aside_is_n
 
     assert failed(run) == {}
     assert (await appendix(client_for, world))[2] == (
-        "I looked at the whole pile of 3 entries that did not match my issues. "
-        "I marked 0 as relevant and 3 as not relevant."
+        "I looked at every entry there was to choose a sample from: 3 entries "
+        "the searches did not pick up. I marked 0 as relevant and 3 as not relevant."
     )
 
 
@@ -935,7 +1024,7 @@ async def test_a_shrunk_draw_that_keeps_an_answered_entry_on_a_set_aside_page_st
 
     assert failed(run) == {}
     assert (await appendix(client_for, world))[2] == (
-        "I looked at 3 entries from the records that did not match my issues. "
+        "I looked at 3 entries from the records the searches did not pick up. "
         "I marked 1 as relevant and 2 as not relevant. "
         "This check was smaller than intended: it was meant to cover 4 entries, "
         "and the others are on pages that were set aside."
@@ -1013,11 +1102,11 @@ async def test_with_the_flag_off_and_the_choice_on_focused_review_is_off(
 
 @pytest.mark.parametrize(
     ("case_choice", "default", "focused"),
-    [(None, True, True), (None, False, False), (False, True, False), (True, False, True)],
-    ids=["default_on", "default_off", "case_off_beats_default_on", "case_on_beats_default_off"],
+    [(False, True, False), (True, False, True)],
+    ids=["case_off_default_on", "case_on_default_off"],
 )
-async def test_the_choice_is_the_cases_own_else_the_named_experts_account_default_else_off(
-    case_choice: bool | None,
+async def test_the_choice_is_the_cases_own_and_never_the_account_default(
+    case_choice: bool,
     default: bool,
     focused: bool,
     client_for: ClientFor,
@@ -1032,9 +1121,7 @@ async def test_the_choice_is_the_cases_own_else_the_named_experts_account_defaul
     await ready(seed, admin, aconn, world, reads)
     version = confirm_focus(admin, world.case, world.expert)
     draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
-    admin.execute("delete from app.focus_case_choices where case_id = %s", (world.case,))
-    if case_choice is not None:
-        set_choice(admin, world.case, world.expert, case_choice)
+    set_choice(admin, world.case, world.expert, case_choice)
     admin.execute("update app.people set focus_review_default = %s where id = %s", (default, world.expert))
     # the viewer's default is the opposite: it is the named expert's that counts, not that of whoever is asking
     admin.execute("update app.people set focus_review_default = %s where id = %s", (not default, world.viewer))
@@ -1045,6 +1132,35 @@ async def test_the_choice_is_the_cases_own_else_the_named_experts_account_defaul
     assert (len(await appendix(client_for, world)) > 0) is focused
     sections = (await (await client_for(world.viewer)).get(world.url("report"))).json()["sections"]
     assert (SCOPE in [s["key"] for s in sections]) is focused
+
+
+async def test_switching_the_account_default_off_keeps_the_appendix_of_a_rebuilt_report(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+    reads: Reads,
+    flag_on: None,
+) -> None:
+    """BLOCKS-002: the account switch is for new cases. It took "What I reviewed" out of a report rebuilt after it."""
+    await ready(seed, admin, aconn, world, reads)
+    version = confirm_focus(admin, world.case, world.expert)
+    draw_sample(admin, world.case, version, world.expert, ["not_relevant"])
+    client = await client_for(world.expert)
+    assert (await client.put("/v1/me/focus-default", json={"enabled": True})).status_code == 200
+    admin.execute(
+        "delete from app.focus_case_choices where case_id = %s", (world.case,)
+    )  # its own switch never pressed
+    (script,) = (Path(__file__).resolve().parents[3] / "supabase" / "migrations").glob("0092_foundation_*.sql")
+    admin.execute(script.read_text())
+    await build_now(client_for, worker_db, world)
+    before = await appendix(client_for, world)
+    assert len(before) > 0
+    assert (await client.put("/v1/me/focus-default", json={"enabled": False})).status_code == 200
+    await build_now(client_for, worker_db, world)
+    assert await appendix(client_for, world) == before
 
 
 @pytest.mark.parametrize("what", ["paragraphs_section", "sections", "final_check"])
@@ -1107,3 +1223,30 @@ async def test_a_signed_or_served_report_is_not_touched_by_a_later_change_of_the
     client = await client_for(world.expert)
     assert SCOPE in [s["key"] for s in (await client.get(world.url("report"))).json()["sections"]]
     assert await appendix(client_for, world) == sealed
+
+
+@pytest.mark.usefixtures("flag_on")
+async def test_a_page_opened_before_focused_review_was_switched_on_is_never_said_to_be_not_opened(
+    client_for: ClientFor,
+    worker_db: Database,
+    seed: Seed,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    storage: CaseFileStorage,
+    world: World,
+    reads: Reads,
+) -> None:
+    """BLOCKS-005: the page is opened through the reader's own route while the case's switch is off."""
+    await ready(seed, admin, aconn, world, reads)
+    seed.page(world.case, world.document, 4)  # never opened
+    set_choice(admin, world.case, world.expert, False)
+    path = page_image_path(world.case, world.pages[2])
+    admin.execute("update app.pages set image_path = %s where id = %s", (path, world.pages[2]))
+    await storage.put(path, await CRYPTO.encrypt(aconn, world.case, b"a picture", purpose=path))
+    assert (await (await client_for(world.expert)).get(world.url("pages/3/image"))).status_code == 200
+
+    confirm_focus(admin, world.case, world.expert)  # switches the case on
+    await build_now(client_for, worker_db, world)
+    text = await appendix(client_for, world)
+    assert "I opened 1 page but did not read it" in text[0]
+    assert text[-2:] == ["Pages opened but not read: 3", "Pages not opened: 4"]

@@ -19,15 +19,16 @@ test("it is not on the screen while the staff flag is off for the person", async
   account({ available: false, enabled: false });
   renderAt("/account");
   await screen.findByRole("region", { name: "How we tell you things" });
-  expect(screen.queryByRole("region", { name: "Focus on the issues in this case" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Focus on the issues in new cases" })).not.toBeInTheDocument();
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();
 });
 
 test("it shows a switch in plain words, off to begin with, that says nothing is hidden", async () => {
   account({ available: true, enabled: false });
   const { container } = renderAt("/account");
-  const section = await screen.findByRole("region", { name: "Focus on the issues in this case" });
+  const section = await screen.findByRole("region", { name: "Focus on the issues in new cases" });
   expect(within(section).getByText(/Nothing is hidden/)).toBeInTheDocument();
+  expect(within(section).getByText(/Cases you already have keep their own setting/)).toBeInTheDocument();
   const toggle = within(section).getByRole("switch", { name: "Focus on the issues in my new cases" });
   expect(toggle).toHaveAttribute("aria-checked", "false");
   expect(await axeViolations(container)).toEqual([]);

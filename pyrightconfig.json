@@ -1,0 +1,9 @@
+{
+  "include": ["api", "scripts", "evals/generator"],
+  "exclude": ["**/__pycache__", "**/node_modules", "api/.venv"],
+  "venvPath": "api",
+  "venv": ".venv",
+  "extraPaths": ["api"],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "off"
+}

@@ -19,7 +19,7 @@ A field ending in `_id` points to a row in another table (e.g. `page_id` → a p
 | timezone | Their local time zone, used to show dates and deadlines |
 | home_region | Which country's system they belong to (UK, Australia, Canada) |
 | records_custodian | Someone they nominate to look after their served cases if they die or can't work (name and email, both or neither; `PUT /me/custodian`, step-up) |
-| focus_review_default | Whether they want focused review (decision 0039) in their cases unless a case says otherwise. Off until they choose. Shown on Account and security only while the staff flag is on for them; `PUT /me/focus-default`, no step-up |
+| focus_review_default | Whether their new cases start with focused review on (decision 0039). Each case keeps the setting it was made with, so changing this changes no case that exists. Off until they choose. Shown on Account and security only while the staff flag is on for them; `PUT /me/focus-default`, no step-up |
 | closed_at | When they closed their account (empty if active). From then on they can only sign in to read the served cases they are named on |
 | email_bounced_at | When an email to them bounced; no more emails until the address changes |
 | must_change_password | They signed in with a temporary password from Avodeck support and must choose their own before anything else (cleared when they change or reset it; the app cannot set it directly) |
@@ -226,6 +226,7 @@ The support console stores nothing of its own. Its person look-up shows, for an 
 | subject_status | Whether the person the records are about is living, deceased, or a child |
 | party_role | Which side instructed the expert (wording from the pack) |
 | court_track | The court track, where the country has them (optional) |
+| court_number | The court or claim number the expert typed (optional); the country's pack names it |
 | due_date | When the report is due |
 | period_start / period_end | The period of care the questions are about |
 | stage | Where the case is in the workflow (prepare, read, understand, write, court) |
@@ -330,13 +331,14 @@ A joint expert is one with two or more current instructing parties; no separate 
 | source | Who found this question: `letter` (AI extraction) or `expert` (the doctor added it) |
 | number | Its number in the letter |
 | text_verbatim | The exact words of the question |
+| removed_at | When the expert removed a question they added. A removed question is kept and hidden from the app, and the issue it gave is removed. A question with an opinion or range note on it cannot be removed |
 | short_title | A label of at most 40 characters for tabs and lists: the model's label, or the first clause of the question when it gave none. A label only; never replaces the question |
 | source_word_ids[] | Where those words are in the letter, as proof |
 | para_ref | The paragraph of the letter |
 | kind | Type of question (e.g. breach, causation) from the pack |
 | outside_expertise | Flag that it may be outside the expert's field (they decide) |
 | answer_parts[] | The parts of the question the expert answers (e.g. timing only); empty means all of it. Locked once the question is confirmed |
-| outside_expertise_source | Who says it is outside the expert's field: `pack` or `expert`; empty when it is not. Locked once confirmed |
+| outside_expertise_source | Who says it is outside the expert's field: `pack` (suggested it is) or `expert` (their yes or their no, which a change of kind then leaves alone); empty when nobody has said. Locked once confirmed |
 | status / confirmed_text | Whether the expert has confirmed it, and any tidied wording (the original is kept) |
 | seeded_issue_id | The issue this question gave once it was confirmed (or the one that already stood for the same words), while focused review is on; empty until then. It stops a question being made an issue twice and an issue the expert removed coming back |
 | version | Goes up each time the question changes |
@@ -359,7 +361,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 ### prefill_suggestions
 | Field | In plain words |
 |---|---|
-| field | Which case detail: instructing party's name or type, the side they act for, due date, court track |
+| field | Which case detail: instructing party's name, firm or type, the side they act for, due date, court track, a name on the other side. Never who the case is about: the expert writes that |
 | value | The suggestion (kept encrypted): words from the letter, a pack key, or a date |
 | word_ids[] | Where in the letter it comes from, as proof |
 | status / decided_by / decided_at | Waiting, accepted or dismissed, by whom and when (decided once) |
@@ -454,7 +456,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | availability_evidence | When the page was received, filed, seen or sent to the clinician: each with its words on the page and the date read by code in the pack's date order (empty when the printed date could be read two ways) |
 | needs_human / reason | Whether a person must check the page, with a short reason: OCR or words-check reasons (`ocr_failed` when the reading service failed, `altered` when the page file no longer matches its fingerprint, `no_words` when the page was read and is really empty, `invalid_output`, and the words check's own codes `not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`), or, when the page reads cleanly but extraction found too little of it, `no_facts` (nothing kept) or `low_coverage` (under half the page's words covered). A short page with some words but no facts gets the lighter `few_words` (fewer than 40 countable words, the line below which the coverage check never speaks); it does not ask for a person to check. A suggested copy (`duplicate_status` = `suggested`) is still read and extracted; only an expert-confirmed copy is set aside |
 | model_id | Which model read the page |
-| refusal_codes | Every reason a suggestion on the page was refused for the words check (`not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`): codes only, never text. `reason` keeps the first |
+| refusal_codes | Every reason a suggestion on the page was refused for the words check (`not_in_words`, `unknown_word`, `not_contiguous`, `empty_value`, `hidden_characters`, `no_cited_words`), or dropped because it cites a crossed-out word (`crossed_out`): codes only, never text. `reason` keeps the first |
 | read_failure | Why the page has no words: `ocr_failed` (the reading service failed) or `altered` (the page file changed). Empty for a page read as it is, including one read as empty (`reason` = `no_words`) |
 | duplicate_status / duplicate_by / duplicate_at / duplicate_version | Whether it was set aside as a duplicate, who decided and when (If-Match) |
 | references_checked_at | When its mentions of other documents were checked |
@@ -465,6 +467,15 @@ A joint expert is one with two or more current instructing parties; no separate 
 | page_id | The page the vector describes (one per page) |
 | model | Which embedder made it; a page made by an older one is made again |
 | embedding | The search vector, made from the page's words with names and identifiers taken out |
+| created_at / updated_at | When it was first made and last remade |
+
+### entry_embeddings
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry the vector describes (one per entry) |
+| bundle_id | The bundle the entry is in |
+| model | Which embedder made it; an entry made by an older one is made again |
+| embedding | The search vector, made from the entry's words with names and identifiers taken out |
 | created_at / updated_at | When it was first made and last remade |
 
 ### pipeline_runs
@@ -524,13 +535,15 @@ A joint expert is one with two or more current instructing parties; no separate 
 | page_id | The page it was found on |
 | kind | What sort of thing it is (consultation, result, prescription…) from the pack |
 | fields | The details (e.g. test name, units) |
-| value | The key value (e.g. "9 ug/L") |
+| value | The key value (e.g. "9 ug/L"), as plain text only on rows stored before it was sealed (0242); empty once sealed. A later migration drops the column |
+| value_sealed | The same value sealed with the case key, like page text (purpose `facts/{fact_id}/value`); it can hold names. New rows are written here; the `seal_fact_values` job moves older ones without changing anything else about the fact (no new version, no line in the check log). A row never holds both (0242) |
 | word_ids[] | The exact words on the page it came from, the proof |
 | bbox | The box drawn around it on the page |
-| event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear and none was set (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
+| event_date / date_basis | When it happened, and how the date was read. `printed`: a full date printed on the page. `printed_century`: a two-digit year (such as 87) with the century worked out by a fixed rule from the latest clear date in the bundle; please check. `line_above`: no date on the fact itself, so the nearest date on the same line or the line above was used; please check. `please_check`: the date was unclear or not printed where the fact is, and none was set; or a date is set that may belong to another entry, or cannot be right, for the expert to check (ADR 0017). `expert_entered`: the expert typed the date, or changed the one read from the page (0227); never shown as read from the page |
+| date_word_ids | The words on the page that print the date: in the words the fact cites, or above them. Empty when the date was stored before this was kept (0165), was typed by the expert, or the page was read again |
 | available_at / availability_basis | When the clinician could first have seen it, and how we know. Set through `app.set_fact_availability()`, which keeps the fact version |
 | status | Suggested, checked by the expert, not right, or changed |
-| withdrawn_reason | Set when the system, not the expert, withdrew a suggestion: `reread` (the page was read again), `replaced` (a clearer copy or a new run), `split` (the page was cut in two). Empty for the expert's own "not right" |
+| withdrawn_reason | Set when the system, not the expert, withdrew a suggestion: `reread` (the page was read again), `replaced` (a clearer copy or a new run), `split` (the page was cut in two), `duplicate` (the same fact was stored twice on the page). Empty for the expert's own "not right". A withdrawn fact is not shown to the expert and not counted as checked |
 | version | Goes up when the fact is changed, so citations know |
 | model_task / model_id / prompt_version | Which AI task, model and instructions suggested it |
 
@@ -539,8 +552,9 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | person_id | Who checked it; empty only for `remapped` rows, which the reading job writes (0207) |
 | seq | Its place in the case's list of checks |
-| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check was taken back (decision 0042, 0237), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207) |
-| old_value / new_value / reason | What it was, what it became, and why |
+| action | Correct, not right, changed, moved to a clearer copy, `undo`: the check, or the "not right", was taken back (decision 0042, 0237, 0240), or `remapped`: the page was read again (turned or typed out) and the fact was moved onto the same words in the new reading (0207). Rows with reason `repair_0241` were written by the repair of checks the old Undo made (0241) |
+| old_value / new_value / reason | What it was, what it became, and why. The two values are plain only when the fact stored them plain; earlier rows are never rewritten |
+| old_value_sealed / new_value_sealed | What it was and what it became, when the fact stored them sealed: copies of `facts.value_sealed`, opened the same way. Part of the row's hash (0242) |
 | (shown to the client) | A fact read by the client carries `verified_by` and `verified_at`: the person and time of its latest check, taken from this log; empty while the fact is only suggested |
 | old_fields / new_fields | The details before and after a change |
 | old_word_ids / new_word_ids | The words it pointed to before and after a change |
@@ -587,7 +601,7 @@ A joint expert is one with two or more current instructing parties; no separate 
 | Field | In plain words |
 |---|---|
 | fact_id / person_id | Which fact, flagged by whom; no person for `recheck` flags, which the reading job writes (0205) |
-| flagged_for | Why it was flagged: `points` (to consider under points against), or `recheck` ("Please check": its page was read again and its words were not found; the flag goes when the expert checks the fact again) (0205) |
+| flagged_for | Why it was flagged: `points` (to consider under points against), or `recheck` ("Please check": its page was read again and its words were not found; the flag goes when the expert checks the fact again; also set on a new result whose name, figure and unit are not printed on one row, or that has a name and no value) (0205) |
 | at | When it was flagged |
 
 ### word_corrections
@@ -710,20 +724,61 @@ A joint expert is one with two or more current instructing parties; no separate 
 | band | The pile: match (a listed word is in it), possible (it reads close to the issue), always (a kind of entry always shown, or an entry dated within the pack's days either side of the index date the expert gave), unreadable (could not be read) or none |
 | score | How strong the sign is, 0 to 1; only used to order entries inside a pile |
 | matched | The ids of the listed words that were found (ids only, never text) |
+| core | The expert must read this entry whatever the searches find |
+| core_reason | Why: period (dated in the period the expert set), undated (no date), kind or source (the pack always shows that kind of entry or source). Empty when it is not in the core |
+
+### entry_focus_raises
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry that was found |
+| focus_version_id | Which confirmed list of issues the search used |
+| route | Which search found it: words, codes, meaning, rules or ai_read |
+| reason_key | A short key from a closed list saying why; empty for a word match, where the word is the reason |
+| mention | How the mention reads: negated (it was absent), historical (it was in the past) or family (a relative); empty for a plain mention. It never lowers the entry |
+| term_id | The id of the listed word it belongs to, for a word match |
+| word_ids | The ids of the words on the page (ids only, never text) |
+| model_id / prompt_version | The model that found it, and its instructions' version, when a model did |
+
+### focus_ai_reads
+| Field | In plain words |
+|---|---|
+| entry_id | The record entry the AI was asked about: one that no other search had found |
+| focus_version_id | Which confirmed list of issues it was asked with |
+| status | asking (a job is asking about it now, or died while it did), read (it was answered) or not_read (there was no usable answer). Only a read entry counts as covered |
+| grade | clear (it bears on an issue), may (it could) or none. The first two add a find to `entry_focus_raises`; "none" is kept as a record, never shown, and lowers nothing. Empty when not read |
+| reason_key | A short key from the pack's closed list saying why; empty for none and when not read |
+| word_ids | The ids of the entry's own words the answer rests on (ids only, never text) |
+| model_id / prompt_version | The model that answered, and its instructions' version |
+| times_asked | How many sorts of the version asked the AI about the entry. Counted just before the AI is asked, so an answer that was lost or could not be used counts; taken off again only when the question cannot have reached the AI (it was not there, or the cost limit was reached). A busy service or a refusal counts. After two without a usable answer it is not asked again for that version |
+| batch_id / job_id | Which batch and which job the answer came from, or is asking now. Only the run that wrote the batch may end its question |
+
+### focus_route_runs
+| Field | In plain words |
+|---|---|
+| focus_version_id | Which confirmed list of issues was searched for |
+| route | Which search |
+| status | ran (it looked at every entry that counts), partial (some could not be looked at), failed (none could) or off (not switched on, or nothing to look for) |
+| considered / raised / not_covered | How many entries it looked at, how many of those it raised, and how many it could not look at. None of the three counts an entry on a page set aside |
+| missed_entry_ids | Which entries it could not look at (ids only), on pages set aside too, so that it says so again when the page is back. An entry whose words moved is added at once. Empty when not recorded (before 0158, and the AI read) |
+| pack_versions / rule_set | Which packs and which set of rules it ran under |
+| started_at / finished_at | When it ran |
 
 ### page_pictures_served
 | Field | In plain words |
 |---|---|
 | page_id / person_id | Which page, and the person it was sent to (full size; thumbnails do not count) |
-| created_at | When it was first sent. Needed before "I've read this" on a group entry is accepted (0233) |
+| created_at | When it was first sent, with focused review on or off. Needed before "I've read this" on a group entry is accepted (0233); the report's "What I reviewed" counts these as the pages opened |
 
 ### focus_spot_checks
 | Field | In plain words |
 |---|---|
 | focus_version_id | Which confirmed list of issues the check was made for |
 | seed | The number that chose the entries, kept so the same ones show again |
+| sample_size | How many entries the check was meant to cover when it was made (a hundred since decision 0048). Empty means it was made under the old rule of five. Never changed |
 | entry_ids | The entries drawn from the "not matched" group (ids only). It changes only to repair the draw: an entry still to answer that can be read is never dropped, and an entry added is one of this case's, not sorted into another group (the database refuses anything else) |
 | answers | For each drawn entry, whether the named expert said it matters or does not matter; never changed once given |
+| words | The expert's own words added during the check, kept until it is finished. At most 100; a word is never taken away |
+| words_applied_at | When those words were added to the issues, all together (empty until then); no word can be added to the check after that |
 | created_by | Who asked for the draw |
 | answered_at | When the last drawn entry was answered (empty until then, or at once when nothing was left to draw; emptied again if the draw grows back and has entries to answer) |
 
@@ -741,6 +796,8 @@ A joint expert is one with two or more current instructing parties; no separate 
 |---|---|
 | cancel_requested_at / cancel_requested_by | Who asked to stop reading the bundle, and when (it stops at the next page) |
 | reprocess_opted_at / reprocess_opted_by | Who chose to have the pages read again with a newer model, and when (verified facts never change) |
+| request_draft | The email to the instructing party you opened and haven't yet said you sent, as you had it (encrypted); cleared when you say it was sent |
+| ready_told_at | When you were last told the bundle is ready, so the same pages are only announced once |
 
 ### pipeline_job_retries
 | Field | In plain words |
@@ -881,6 +938,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | view | The expert's overall answer (e.g. within or below the standard), from the pack |
 | provisional | Marked as not final |
 | test_text | The legal test as the expert phrased it |
+| has_words | Whether any words are written, so Today can count answered questions without opening the text; older opinions were filled in from the stored length of the text (migration 0515) |
 | updated_at / etag | When last saved; a stamp that stops two windows overwriting each other |
 
 ### opinion_versions
@@ -950,6 +1008,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 | Field | In plain words |
 |---|---|
 | results / passed / at | Each check's result, whether all passed, and when. A result may carry how much it looked at (a number, an optional total and a unit word such as fact, quote, page, question or guideline) and, for a pack check, the pack's one-line explanation |
+| rules_sha | A marker (no words) of the required contents and page limits the check used. A check with an older marker, or none, is out of date until it is run again. A signed report is never compared |
 
 ### spot_checks
 | Field | In plain words |
@@ -972,7 +1031,7 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style | Page references or paragraph references |
 | acknowledged_declaration_version | The pack declaration version the expert has read |
-| build_for_job | The final check run that must first build the report ("Check my report") |
+| build_for_job | The final check run that must first build the report again if it would now print something else ("Check my report") |
 
 ### report_section_texts
 | Field | In plain words |
@@ -996,6 +1055,10 @@ Not a database table: these fields are the rows of the overlay pack's `guideline
 |---|---|
 | citation_style / template_id / template_fallback | How the draft was laid out, and whether the standard layout replaced an unusable template |
 | page_count / pack_versions | Length of the PDF and the pack versions used |
+| front_matter_sha | A fingerprint (no words) of the title page, conflicts statement, added declaration lines and questions as printed, so a draft whose details have since changed cannot be signed |
+| writing_sha | A fingerprint (no words) of the opinions and report sections the draft was built from, so a draft whose words have since changed cannot be signed |
+| builder_version | A marker (no words) of Avodeck's wording and layout when the draft was built. A draft with an older marker, or none, is out of date until it is built again. A signed report is never compared |
+| printed_sha | A fingerprint (no words) of everything the draft printed: words, citations, pictures, headings, citation style and template. "Check my report" makes a new draft only when this would be different now; a draft with none is built again |
 | clips | The pictures the draft printed (number, clip, picture fingerprint, page, place) and any picture that could not be printed or any marker left in while pictures were off (with its reason). No captions and no words |
 
 ## Money
@@ -1413,8 +1476,10 @@ Decision 0039, flags `focus_filter` and `focus_ai_terms`.
 | term | A word or short phrase to search for (never a fact about the patient) |
 | origin | `pack` (the specialty's own list), `ai` (suggested by the model, short words only) or `expert` |
 | topic_key | The pack topic it came from, if any |
-| status | `suggested`, `accepted` or `removed`; only accepted words are used |
-| retired | True when a pack word is unticked because the expert reworded the issue (not because they unticked it); rewording back brings such a word back. Cleared by any tick or untick |
+| status | `suggested`, `accepted` or `removed`; only accepted words are used, and a word is accepted only when the expert typed it or ticked it |
+| retired | True when a pack word is unticked because the expert reworded the issue (not because they unticked it); rewording back offers such a word again, unticked. Cleared by any tick or untick |
+| chosen | How the expert chose the word when they last did: `typed` or `ticked`; empty while it is not chosen, and for a word chosen before this was kept (then `expert` words count as typed, the others as ticked) |
+| unticked_for_you | True when migration 0384 unticked the word because an earlier confirm had ticked it by itself. The issues screen says so; cleared when the expert next confirms there |
 
 ### focus_versions
 Decision 0039, flag `focus_filter`.
@@ -1423,21 +1488,23 @@ Decision 0039, flag `focus_filter`.
 | version_no | 1, 2, 3 in order; a change to an issue or a word makes the next one |
 | issue_ids[] / term_ids[] | The issues and words in force in this version, as they were |
 | confirmed_by / confirmed_at | The named expert and when they confirmed it |
-| snapshot | The issues, the words (each with where it came from: `pack`, `ai` or `expert`) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
+| snapshot | The issues, the words (each with where it came from, `origin`: `pack`, `ai` or `expert`, and what the expert did with it, `chosen`: `typed` or `ticked`; a snapshot written before `chosen` was kept has none, because words were then ticked without being shown) and, if one was given, `index_date`, as confirmed. A snapshot written before origins were kept has none; that alone never counts as a change |
+| snapshot, decision 0048 | What the version froze: `period_start` and `period_end` (the days the expert reads in full), `pack_versions` (each pack layer and its version), `rule_set` (the number of the sorting rules), `routes` (the searches that were on: the words and the meaning search always, `codes`, `rules` and `ai_read` only with the flags `focus_codes`, `focus_rules` and `focus_ai_read`, all beneath `focus_filter`) and `meaning_by_entry` (true when the flag `focus_meaning` was on, so the meaning search compared each entry and not each whole page; left out otherwise). A version without them is read as rule set 1, with the period taken as the pack's days either side of `index_date`, or no period when there is no index date |
 
 ### focus_settings
 Decision 0039, flag `focus_filter`. One row per case, made on the first save.
 | Field | In plain words |
 |---|---|
 | index_date | The date of the event the case is about, if the expert gave one; empty when cleared. Never a future date. Used only so that records from the days around it (how many days comes from the pack) are always shown to the expert; nothing is hidden |
-| created_at / updated_at | When the date was first given and when it last changed |
-It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's.
+| period_start / period_end | The first and last day of the period the expert will read in full (decision 0048), both included; empty until given, and the end is never before the start. Every record inside it is on the must-read list |
+| created_at / updated_at | When a date was first given and when one last changed |
+It takes effect only when the expert confirms: confirming writes it into the version (`index_date`, left out when none), and `pending_changes` is true while the saved date differs from the last version's. The period works the same way: confirming freezes it into the version with the pack versions, the rule set and the routes (all left out when no period is set). A pack, a rule set or a set of routes that has changed since the last confirm is not the expert's change: `pending_changes` stays false and `packs_updated` is true until they confirm again.
 
 ### focus_case_choices
-Decision 0039 (amended), flag `focus_filter`. One row per case, made the first time the named expert switches focused review on or off for it.
+Decision 0039 (amended), flag `focus_filter`. One row per case, made with the case (migration 0092; cases made before it got theirs then).
 | Field | In plain words |
 |---|---|
-| enabled | On or off for this case. With no row the case follows the expert's own default (their account setting), and that is off until they choose |
-| set_by | The person who made the choice (always the named expert) |
-| created_at / set_at | When the choice was first made and when it last changed |
+| enabled | On or off for this case. It starts as the expert's account setting on the day the case is made, and only the case's own switch changes it |
+| set_by | The named expert, in whose name the choice stands: carried over from their account setting, or made with the case's own switch (that leaves an audit row, `focus.choice_changed`) |
+| created_at / set_at | When the row was made and when it last changed |
 Switching it off deletes nothing: confirmed focus versions, scores and spot checks stay, and a served report stays locked. The staff flag is still the kill switch: with it off for the named expert, focused review is off whatever is chosen here.

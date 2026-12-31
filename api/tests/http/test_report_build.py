@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from app.core.db import Database
 from app.core.jobs import JobContext
 from app.core.storage import CaseFileStorage
+from app.features.report.assemble import VALUE_PURPOSE
 from app.features.report.jobs import build_report
 from app.features.report.services import ReportServices, configure
 from tests.fixtures.report.world import (
@@ -43,6 +44,7 @@ from tests.fixtures.report.world import (
 )
 from tests.support.contracts import add_question
 from tests.support.db import ClientFor
+from tests.support.fact_values import seal_case
 from tests.support.files import local_storage
 from tests.support.packs import BOTH, Combo
 from tests.support.seed import Seed
@@ -237,7 +239,7 @@ async def test_changing_the_citation_style_rebuilds_as_a_new_draft_and_keeps_the
 
 
 @pytest.mark.usefixtures("services")
-async def test_the_methodology_appendix_lists_ai_tasks_and_pages_read_and_no_content(
+async def test_the_methodology_appendix_says_each_kind_of_help_in_a_sentence_and_no_audit_lines(
     client_for: ClientFor,
     worker_db: Database,
     admin: psycopg.Connection,
@@ -245,21 +247,39 @@ async def test_the_methodology_appendix_lists_ai_tasks_and_pages_read_and_no_con
     aconn: psycopg.AsyncConnection,
     world: World,
 ) -> None:
+    """N-003: the court report says what the software did in plain sentences; the task, model, region and prompt
+    version of each call stay in the audit record (the methodology endpoint)."""
+    for task, model in (
+        ("ocr.page_read", "layout"), ("ocr.page_read", "layout"), ("T-04", "claude-sonnet-4-6"),
+        ("T-06", MODEL), ("T-06b", MODEL), ("T-99", MODEL),
+    ):  # fmt: skip
+        admin.execute(
+            "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens,"
+            " output_tokens, outcome) values (%s, %s, %s, 'anthropic-direct', '2026-10-17.1', 1, 1, 'ok')",
+            (world.case, task, model),
+        )
     method = await (await client_for(world.expert)).get(world.url("report/methodology"))
     assert method.status_code == 200, method.text
     body = method.json()
     assert body["pages_read"] == 2 and body["pages_total"] == 3
-    [task] = body["tasks"]
-    assert (task["task_id"], task["model_id"], task["region"], task["prompt_version"]) == (
-        "T-07b", MODEL, "zz", "2026-10-16.1",
-    )  # fmt: skip
-    assert task["calls"] == 1 and task["first_at"] and task["last_at"]
+    [facts] = [t for t in body["tasks"] if t["task_id"] == "T-07b" and t["region"] == "zz"]
+    assert (facts["model_id"], facts["prompt_version"], facts["calls"]) == (MODEL, "2026-10-16.1", 1)
+    assert facts["first_at"] and facts["last_at"], "the audit record keeps the technical list"
 
     await build_now(client_for, worker_db, world)
     paragraphs = body_paragraphs(await latest_docx(admin, storage, aconn, world))
+    said = [t for _, t, tag in paragraphs if tag == "section:methodology" and t.startswith("The software")]
+    assert said == [
+        "The software read the text on 2 scanned pages.",
+        "The software read the instructions to suggest the case details.",
+        "The software suggested the questions and issues in the case.",
+        "The software picked out facts from the pages, each linked to the words on the page.",
+        "The software also helped to sort and check the records.",
+    ]
     appendix = " ".join(t for _, t, tag in paragraphs if tag == "section:methodology")
-    for value in ("T-07b", MODEL, "zz", "2026-10-16.1", "2 / 3"):
-        assert value in appendix
+    assert "2 / 3" in appendix
+    for value in ("T-0", "ocr.page_read", "claude", MODEL, "anthropic", "2026-10-1", "prompt version", "calls"):
+        assert value not in appendix
     assert "review 3/52" not in appendix and RESULT not in appendix, "no record or opinion text"
 
 
@@ -451,3 +471,44 @@ async def test_the_report_says_whether_it_is_locked_and_counts_its_checklist(
         (world.case,),
     )
     assert (await client.get(world.url("report"))).json()["locked"] is True
+
+
+@pytest.mark.usefixtures("services")
+async def test_the_scanned_page_count_is_pages_read_from_an_image_not_calls_made(
+    client_for: ClientFor,
+    worker_db: Database,
+    admin: psycopg.Connection,
+    storage: CaseFileStorage,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+) -> None:
+    """A page read again is one page, and a page whose text was in the file was not a scanned page."""
+    admin.execute("update app.pages set text_source = 'ocr' where id = %s", (world.pages[0],))
+    for _ in range(6):
+        admin.execute(
+            "insert into app.ai_calls (case_id, task_id, model_id, region, prompt_version, input_tokens,"
+            " output_tokens, outcome) values (%s, 'ocr.page_read', 'layout', 'zz', 'n/a', 1, 1, 'ok')",
+            (world.case,),
+        )
+    await build_now(client_for, worker_db, world)
+    paragraphs = body_paragraphs(await latest_docx(admin, storage, aconn, world))
+    said = [t for _, t, tag in paragraphs if tag == "section:methodology" and "scanned" in t]
+    assert said == ["The software read the text on 1 scanned page."]
+
+
+@pytest.mark.usefixtures("services")
+async def test_a_report_built_on_sealed_values_keeps_each_cited_value(
+    client_for: ClientFor,
+    worker_db: Database,
+    worker_dsn: str,
+    admin: psycopg.Connection,
+    aconn: psycopg.AsyncConnection,
+    world: World,
+) -> None:
+    held = "select value from app.facts where id = any(%s) order by value"
+    wanted = [r[0] for r in admin.execute(held, ([world.plan, world.result],)).fetchall()]
+    await seal_case(worker_dsn, CRYPTO, world.case)
+    await build_now(client_for, worker_db, world)
+    rows = admin.execute("select value_snapshot from app.citations where case_id = %s", (world.case,)).fetchall()
+    kept = [(await CRYPTO.decrypt(aconn, world.case, bytes(r[0]), purpose=VALUE_PURPOSE)).decode() for r in rows]
+    assert sorted(kept) == sorted(wanted) and all(wanted)

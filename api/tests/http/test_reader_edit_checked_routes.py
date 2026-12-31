@@ -30,9 +30,11 @@ from app.core.contracts.reading import PageReads
 from app.core.crypto import CaseCrypto, LocalKeyProvider
 from app.core.db import Database
 from app.core.http import etag
+from app.features.pipeline import repo
 from tests.fixtures.stub_facts import load_stub_facts
 from tests.support.contracts import add_question, add_report_version
 from tests.support.db import scope_for
+from tests.support.fact_values import log_as_read
 from tests.support.packs import LAUNCH
 from tests.support.seed import Seed
 
@@ -93,9 +95,7 @@ async def checked(w: dict[str, Any]) -> dict[str, Any]:
 
 
 def history(admin: psycopg.Connection, fact_id: str) -> list[tuple[Any, ...]]:
-    return admin.execute(
-        "select action, old_value, new_value from app.fact_verifications where fact_id = %s order by seq", (fact_id,)
-    ).fetchall()
+    return log_as_read(admin, CRYPTO, fact_id, "action, old_value, new_value")
 
 
 def cite_in_report(admin: psycopg.Connection, w: dict[str, Any], fact: dict[str, Any], *, served: bool) -> None:
@@ -202,13 +202,13 @@ async def test_a_change_to_a_fact_cited_in_an_opinion_flags_the_citation_as_chan
         (world["case"], question, b"sealed", Jsonb([ref])),
     )
     async with api_db.request(scope_for(world["expert"])) as conn:
-        assert await citations.citation_problems(conn, world["case"], PageReads()) == []
+        assert await citations.citation_problems(conn, world["case"], PageReads(), CRYPTO) == []
 
     changed = await verify(world, fact, action="edit", new_value=fact["value"].upper())
     assert changed.status_code == 200, changed.text
 
     async with api_db.request(scope_for(world["expert"])) as conn:
-        problems = await citations.citation_problems(conn, world["case"], PageReads())
+        problems = await citations.citation_problems(conn, world["case"], PageReads(), CRYPTO)
     assert [(p.fact_id, p.kind) for p in problems] == [(uuid.UUID(fact["id"]), "changed_since_cited")]
 
 
@@ -261,3 +261,75 @@ async def test_a_fact_in_a_served_report_does_not_move_to_the_clearer_copy(
     assert moved.status_code == 409 and moved.json()["error"]["code"] == "served_use_supplementary"
     row = admin.execute("select page_id, version from app.facts where id = %s", (fact["id"],)).fetchone()
     assert row == (world["page_id"], fact["version"])
+
+
+@pytest.mark.parametrize("action", ["edit", "not_right"])
+async def test_a_cited_fact_is_locked_whatever_its_status(
+    admin: psycopg.Connection, world: dict[str, Any], action: str
+) -> None:
+    """Rule 8 goes by the served report, not by the fact's status: migration 0241 can put a cited fact back to
+    "not checked yet", and it must not then be changed here."""
+    fact = next(f for f in await facts(world) if f["value"] and f["word_ids"])
+    cite_in_report(admin, world, fact, served=True)
+    extra = {"new_value": fact["value"].upper()} if action == "edit" else {}
+    refused = await verify(world, fact, action=action, **extra)
+    assert refused.status_code == 409, refused.text
+    assert history(admin, fact["id"]) == []
+
+
+@pytest.mark.parametrize("reread", ["settle_facts", "reset_for_reprocess", "reset_unread", "link_splits"])
+async def test_a_reading_again_does_not_withdraw_a_suggestion_a_served_report_cites(
+    admin: psycopg.Connection, worker_dsn: str, world: dict[str, Any], reread: str
+) -> None:
+    cited, other = [f for f in await facts(world)][:2]
+    cite_in_report(admin, world, cited, served=True)
+    if reread == "reset_for_reprocess":
+        admin.execute(
+            "insert into app.page_analysis (page_id, bundle_id, extracted_at)"
+            " select id, bundle_id, now() - interval '1 day' from app.pages where id = %s"
+            " on conflict (page_id) do update set extracted_at = excluded.extracted_at",
+            (world["page_id"],),
+        )
+        admin.execute(
+            "insert into app.case_processing (case_id, reprocess_opted_at) values (%s, now())"
+            " on conflict (case_id) do update set reprocess_opted_at = now()",
+            (world["case"],),
+        )
+    if reread == "reset_unread":  # the model could not read the page, so "try these pages again" takes it
+        admin.execute("update app.pages set text_source = 'ocr' where id = %s", (world["page_id"],))
+        admin.execute(
+            "insert into app.page_analysis (page_id, bundle_id, entries_failed_at)"
+            " select id, bundle_id, now() from app.pages where id = %s"
+            " on conflict (page_id) do update set entries_failed_at = now(), entries_extracted_at = null",
+            (world["page_id"],),
+        )
+    if reread == "link_splits":  # the page was cut in two, and the cut has become pages
+        half = admin.execute(
+            "insert into app.documents (bundle_id, kind, filename, sha256, split_of_page_id)"
+            " select bundle_id, 'records', 'half.pdf', repeat('0', 64), id from app.pages where id = %s returning id",
+            (world["page_id"],),
+        ).fetchone()
+        assert half is not None
+        admin.execute(
+            "insert into app.pages (bundle_id, document_id, bundle_page_no)"
+            " select bundle_id, %s, bundle_page_no + 1000 from app.pages where id = %s",
+            (half[0], world["page_id"]),
+        )
+    database = Database(worker_dsn, max_size=1)
+    await database.open()
+    try:
+        async with database.job(world["case"]) as conn:
+            if reread == "settle_facts":
+                await repo.settle_facts(conn, world["page_id"], {})
+            elif reread == "reset_for_reprocess":
+                await repo.reset_for_reprocess(conn, world["case"])
+            elif reread == "reset_unread":
+                await repo.reset_unread(conn, world["case"])
+            else:
+                await repo.link_splits(conn, world["case"])
+    finally:
+        await database.close()
+    status = "select status, withdrawn_reason from app.facts where id = %s"
+    assert admin.execute(status, (cited["id"],)).fetchone() == ("suggested", None)
+    assert admin.execute(status, (other["id"],)).fetchone() is not None
+    assert admin.execute(status, (other["id"],)).fetchone()[0] == "rejected"  # type: ignore[index]

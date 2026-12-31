@@ -1,7 +1,8 @@
 // Screen 08b, ask the instructing party for what's missing. The API drafts the email from the pack's
 // wording (patient details left out); the expert may edit it, the API notes the request in the case
 // record, and the expert's own email opens with it.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useConfirm } from "../../foundation/lib/confirm";
 import { useSession } from "../../foundation/lib/session";
 import { useCaseFrame } from "../../foundation/lib/caseFrame";
 import { errorMessage } from "../../foundation/lib/errors";
@@ -11,6 +12,7 @@ import {
   ApiError,
   idempotencyKey,
   unwrap,
+  type Schemas,
 } from "../../foundation/platform-client";
 import {
   BackLink,
@@ -30,8 +32,11 @@ import { formatDay } from "../../foundation/i18n/dates";
 import { casePath } from "./data";
 import { formatNumber } from "./format";
 import { TickIcon } from "./icons";
-import { mail } from "./mail";
+import { mail } from "../../foundation/lib/mail";
 import { w, wn } from "./words";
+
+// What goes in the email, and whether the more-time line is in it.
+type Content = Omit<Schemas["RequestSent"], "sent">;
 
 const OWN = { not_found: "pipeline.ask.err.not_found", conflict: "pipeline.ask.err.conflict" };
 
@@ -58,17 +63,27 @@ export function AskInstructingParty() {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const redraft = useBusy();
+  const confirm = useConfirm();
+  const written = useRef(""); // the message as the API last wrote it; anything else is the expert's
   const [more, setMore] = useState(false);
+  const [opened, setOpened] = useState<Content | null>(null);
   const [notice, setNotice] = useState<{
     tone: "success" | "error";
     text: string;
   } | null>(null);
 
   useEffect(() => {
-    if (found.data) {
-      setSubject(found.data.draft.subject);
-      setBody(found.data.draft.body);
-    }
+    if (!found.data) return;
+    // An email opened before and never confirmed comes back as the expert had it.
+    const drafted = found.data.draft;
+    const kept = drafted.opened;
+    setTo(kept?.to ?? "");
+    setSubject(kept?.subject ?? drafted.subject);
+    setBody(kept?.body ?? drafted.body);
+    written.current = drafted.body;
+    setMore(Boolean(kept?.extension));
+    setOpened(kept ?? null);
+    setNotice(kept ? { tone: "success", text: w("ask.opened_before") } : null);
   }, [found.data]);
 
   if (found.error)
@@ -90,27 +105,26 @@ export function AskInstructingParty() {
   );
   const setAside = (summary.quarantine_confirmed ?? []).map((q) => q.page_id);
 
-  async function send() {
+  // Opening the email records only that a draft was opened; the expert then says if it was sent.
+  async function record(content: Content, sent: boolean) {
     setBusy(true);
     setNotice(null);
     try {
-      const address = to.trim();
       const logged = await unwrap(
         api.POST("/v1/cases/{case_id}/instructing-party-requests", {
           ...casePath(caseId),
           headers: idempotencyKey(),
-          body: {
-            ...(address ? { to: address } : {}),
-            subject,
-            body,
-            missing_item_ids: draft.missing_item_ids,
-            clearer_copy_page_ids: draft.clearer_copy_page_ids,
-            quarantined_page_ids: setAside,
-          },
+          body: { ...content, sent },
         }),
       );
-      mail.open(logged.mailto);
-      setNotice({ tone: "success", text: w("ask.sent") });
+      if (sent) {
+        setOpened(null);
+        setNotice({ tone: "success", text: w("ask.sent") });
+      } else {
+        mail.open(logged.mailto);
+        setOpened(content);
+        setNotice({ tone: "success", text: w("ask.opened") });
+      }
     } catch (error) {
       const text =
         error instanceof ApiError && error.status === 422
@@ -122,8 +136,33 @@ export function AskInstructingParty() {
     }
   }
 
+  function send() {
+    const address = to.trim();
+    void record(
+      {
+        ...(address ? { to: address } : {}),
+        subject,
+        body,
+        missing_item_ids: draft.missing_item_ids,
+        clearer_copy_page_ids: draft.clearer_copy_page_ids,
+        quarantined_page_ids: setAside,
+        ...(more ? { extension: true } : {}),
+      } as Content,
+      false,
+    );
+  }
+
   async function askMore(on: boolean) {
     setNotice(null);
+    if (
+      body !== written.current &&
+      !(await confirm({
+        message: w("ask.rewrite"),
+        confirmLabel: w("ask.rewrite_yes"),
+        cancelLabel: w("ask.rewrite_no"),
+      }))
+    )
+      return;
     try {
       const again = await unwrap(
         api.POST("/v1/cases/{case_id}/instructing-party-requests/draft", {
@@ -132,6 +171,7 @@ export function AskInstructingParty() {
         }),
       );
       setBody(again.body);
+      written.current = again.body;
       setMore(on);
     } catch (error) {
       setNotice({ tone: "error", text: errorMessage(error, OWN) });
@@ -146,6 +186,30 @@ export function AskInstructingParty() {
       setNotice({ tone: "error", text: errorMessage(error, OWN) });
     }
   }
+
+  const noticeBox = notice && (
+        <Notice tone={notice.tone}>
+          <p>{notice.text}</p>
+          {opened && (
+            <Button variant="secondary" disabled={busy} onClick={() => void record(opened, true)}>
+              {w("ask.confirm_sent")}
+            </Button>
+          )}
+          {notice.tone === "error" && <TextLink to={`/cases/${caseId}/bundle`}>{w("back")}</TextLink>}
+        </Notice>
+      );
+
+  if (draft.nothing_to_ask)
+    return (
+      <div className="av-page pl-ask-page">
+        <header className="pl-ask-head">
+          <BackLink to={`/cases/${caseId}/bundle`}>{w("back")}</BackLink>
+          <h1>{w("ask.title", { label: draft.label })}</h1>
+          <p className="pl-lead">{w("ask.nothing")}</p>
+        </header>
+        {noticeBox}
+      </div>
+    );
 
   return (
     <div className="av-page pl-ask-page">
@@ -255,17 +319,13 @@ export function AskInstructingParty() {
                 aria-busy={redraft.busy ? "true" : undefined}
                 onChange={(e) => void redraft.run(() => askMore(e.target.checked))}
               />
+              {editing && <p className="pl-note">{w("ask.more_time_editing")}</p>}
               {redraft.busy && <p role="status">{w("ask.updating")}</p>}
             </section>
           )}
         </aside>
       </div>
-      {notice && (
-        <Notice tone={notice.tone}>
-          <p>{notice.text}</p>
-          {notice.tone === "error" && <TextLink to={`/cases/${caseId}/bundle`}>{w("back")}</TextLink>}
-        </Notice>
-      )}
+      {noticeBox}
       <div className="pl-actions">
         <Menu label={w("ask.more")} trigger={w("ask.more")}>
           <MenuSection>

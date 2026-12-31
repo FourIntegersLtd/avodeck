@@ -69,6 +69,10 @@ class EntryPoint[F: Callable[..., Any]]:
         self._impl = fn
         return fn
 
+    @property
+    def registered(self) -> bool:
+        return self._impl is not None
+
     def get(self) -> F:
         if self._impl is None:
             raise EntryPointMissing(f"{self.name} is not implemented")

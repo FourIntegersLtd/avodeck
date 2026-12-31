@@ -62,6 +62,8 @@ def test_the_table_holds_ids_and_numbers_and_no_text(admin: psycopg.Connection) 
         "band": "text",
         "score": "real",
         "matched": "jsonb",
+        "core": "boolean",
+        "core_reason": "text",  # one of four closed keys, checked by the table (test_pipeline_focus_raises_table.py)
         "created_at": "timestamp with time zone",
     }
 

@@ -1,4 +1,4 @@
-# Advisories the API's dependency audit (`dependency-audit` in ci-api.yml) is allowed to pass over (audit 13, DP-10).
+# Advisories the API's dependency audit (the `static` job of ci-api.yml) is allowed to pass over (audit 13, DP-10).
 # One per line: <advisory id> <reason> (added <date>). The audit fails on any advisory not listed here.
 # Remove a line when the fix is installed; an entry with no reason is a mistake. Passed to pip-audit as --ignore-vuln.
 CVE-2026-137940 Pillow ImageMath divide and modulo crash (GHSA-rr9w-vmjp-9cg9): ImageMath is not used by our code or dependencies and no fixed release exists; remove this line when a fixed Pillow is installed (added 2026-12-23)

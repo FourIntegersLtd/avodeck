@@ -27,6 +27,7 @@ from app.core.db import Database
 from app.core.packs import default_library
 from app.core.storage import CaseFileStorage
 from app.features.pipeline import paths
+from tests.http.test_reader_edit_checked_routes import cite_in_report
 from tests.repository.test_pipeline_support import Harness, empty_answer, harness, page_words, t07b_requests, text_pdf
 from tests.support.ai import ScriptedBedrock
 from tests.support.db import scope_for
@@ -259,3 +260,32 @@ async def test_a_turned_page_logs_each_re_mapped_fact(h: Harness) -> None:
     assert set((await h.drain()).values()) == {"done"}
     assert [r[0] for r in remaps(h, kept)] == ["remapped"]
     assert fact(h, kept)["bbox"] is not None
+
+
+def cite_served(h: Harness, page_id: uuid.UUID, fact_id: uuid.UUID) -> None:
+    where = {"case": h.case_id, "page_id": page_id}
+    cite_in_report(h.admin, where, {"id": fact_id, "version": fact(h, fact_id)["version"]}, served=True)
+
+
+async def test_a_cited_fact_not_checked_is_carried_onto_the_new_words(h: Harness) -> None:
+    """A served report cites it, so it stays; and it must go on naming the words that show it (rule 2)."""
+    first, _ = page_ids(h)
+    cited = await words_for(h, first, "chest clear")
+    kept = add_fact(h, first, "chest clear", cited, "suggested")
+    cite_served(h, first, kept)
+    await type_out(h, first, "review chest clear")
+
+    moved = fact(h, kept)
+    assert (moved["status"], moved["word_ids"], moved["bbox"]) == ("suggested", ["e2", "e3"], None)
+    assert remaps(h, kept) == [("remapped", None, cited, ["e2", "e3"], "chest clear", "chest clear")]
+    assert rechecks(h) == []
+
+
+async def test_a_cited_fact_not_checked_whose_words_are_gone_asks_for_a_check(h: Harness) -> None:
+    first, _ = page_ids(h)
+    kept = add_fact(h, first, "chest clear", await words_for(h, first, "chest clear"), "suggested")
+    cite_served(h, first, kept)
+    await type_out(h, first, "nothing alike here")
+
+    assert fact(h, kept)["status"] == "suggested"
+    assert rechecks(h) == [(kept, None)]

@@ -35,6 +35,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import jsonschema_rs
 import yaml
 
+from app.core import focus_rules
+
 log = logging.getLogger(__name__)
 REPO = Path(__file__).resolve().parents[3]
 LAYERS = ("jurisdiction", "case-type", "specialty")
@@ -61,6 +63,7 @@ OPTIONAL: dict[str, frozenset[str]] = {
     "overlay": frozenset(
         {"records.yaml", "guidelines.yaml", "vocabulary.yaml", "speech_phrases.yaml", "drug_monitoring.yaml"}
         | {"checks.yaml", "lanes.yaml", "sources.yaml", "final_checks.yaml", "facts.yaml"}
+        | {"focus_codes.yaml"}
     ),
 }
 # Lists whose items carry a `key`: unioned by key across layers (3.2).
@@ -68,9 +71,11 @@ REGISTRIES = frozenset(
     {"fact_kinds", "source_types", "lanes", "checks", "sections", "appendices", "question_types", "steps"}
     | {"required_contents", "types", "deadlines", "sources"}
     | {"entry_kinds", "author_roles", "specialties", "result_groups", "term_groups", "topics"}
+    | {"raise_reasons", "systems", "guidance"}
 )
 _SCREEN_ONLY_VOCABULARY = frozenset(
     {
+        "period_joining_words",  # read by code in a question's own wording, never sent to a model
         "request_notes",
         "request_extension",
         "lanes",
@@ -93,6 +98,8 @@ _SCREEN_ONLY_VOCABULARY = frozenset(
         "coverage_question",
         "company_registration_place",
         "company_registered_office",
+        "court_number",
+        "focus_reasons",
     }
 )
 CHECK_KIND_LISTS = ("action_kinds", "acknowledged_kinds", "followup_kinds", "or_kinds")
@@ -216,16 +223,20 @@ def _focus_words(text: str) -> str:
 
 def match_focus_topics(topics: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     """The topics (in the order given, each once) with a trigger that appears in `text` as whole words, ignoring
-    case, spacing and hyphens. A trigger inside a longer word does not match."""
+    case, spacing and hyphens, or a trigger group whose words are all in `text`, in any order. A word inside a longer
+    word does not match."""
     haystack = f" {_focus_words(text)} "
-    found = []
-    for topic in topics:
-        for trigger in topic.get("triggers", []):
-            words = _focus_words(str(trigger))
-            if words and f" {words} " in haystack:
-                found.append(topic)
-                break
-    return found
+
+    def there(phrase: str) -> bool:
+        words = _focus_words(phrase)
+        return bool(words) and f" {words} " in haystack
+
+    return [
+        topic
+        for topic in topics
+        if any(there(str(t)) for t in topic.get("triggers", []))
+        or any(group and all(there(str(w)) for w in group) for group in topic.get("trigger_groups", []))
+    ]
 
 
 def _union(earlier: list[Any], later: list[Any]) -> list[Any]:
@@ -340,6 +351,12 @@ def _validate(pack: Pack, schema_dir: Path) -> None:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise PackError(f"{pack.rel('pack.yaml')}: timezone '{tz}' is not a known timezone") from exc
         _identifier_finder(pack.files["identifiers.py"], pack.rel("identifiers.py"))
+        for body, form in pack.meta.get("registration_number_formats", {}).items():
+            try:
+                re.compile(form)
+            except re.error as exc:
+                where = f"{pack.rel('pack.yaml')}: registration_number_formats/{body}"
+                raise PackError(f"{where} is not a regular expression") from exc
     if pack.layer == "case-type":
         blind_read_duties = pack.meta.get("blind_read_duties", ["named_expert"])
         if "named_expert" not in blind_read_duties:
@@ -639,6 +656,11 @@ class MergedPack:
         """How the jurisdiction sorts written questions from the other side (first: within the rules)."""
         return [str(k) for k in self._j.get("written_question_classifications", [])]
 
+    def registration_number_format(self, body: str) -> str | None:
+        """The pattern a registration number of this body matches whole; None takes any number."""
+        form: str | None = self._j.get("registration_number_formats", {}).get(body)
+        return form
+
     def registration_bodies(self) -> list[str]:
         return list(self._j["registration_bodies"].get(self.profession, []))
 
@@ -695,12 +717,57 @@ class MergedPack:
         return self._registry("reading_prompts.yaml", "term_groups")
 
     def focus_topics(self) -> list[dict[str, Any]]:
-        """Topics for focused review (`focus_topics.yaml`, decision 0039): label, triggers, terms, abbreviations and
-        fact kinds (the last two empty when the file gives none); [] when the pack has none."""
-        return [
-            {**t, "abbreviations": t.get("abbreviations", []), "fact_kinds": t.get("fact_kinds", [])}
-            for t in self._registry("focus_topics.yaml", "topics")
-        ]
+        """Topics for focused review (`focus_topics.yaml`, decision 0039): label, triggers, terms, abbreviations,
+        fact kinds and trigger groups (the last three empty when the file gives none); [] when the pack has none.
+        What the searches need beyond the words is `focus_topic_rules`."""
+        optional: dict[str, Any] = {"abbreviations": [], "fact_kinds": [], "trigger_groups": []}
+        return [{**copy.deepcopy(optional), **t} for t in self._registry("focus_topics.yaml", "topics")]
+
+    def focus_topic_rules(self, topic_key: str) -> focus_rules.TopicRules:
+        """A topic's guarded short forms, questions, rules and cues (its own added to the pack's), decision 0048.
+        KeyError for a topic the pack does not have."""
+        topic = next((t for t in self.focus_topics() if t["key"] == topic_key), None)
+        if topic is None:
+            raise KeyError(topic_key)
+        return focus_rules.topic_rules(topic, self._files["focus_topics.yaml"].get("mention_cues", {}))
+
+    def focus_mention_cues(self) -> focus_rules.MentionCues:
+        """The pack's own cues, without a topic's: for the words the expert typed. Empty when the pack has none."""
+        return focus_rules.mention_cues(self._files.get("focus_topics.yaml", {}).get("mention_cues", {}))
+
+    def focus_rule_facts(self) -> focus_rules.RuleFacts:
+        """Which fact kinds and fields the rules over results, drugs and appointments read."""
+        return focus_rules.rule_facts(self._files.get("focus_topics.yaml", {}).get("rule_facts", {}))
+
+    def focus_raise_reasons(self) -> tuple[focus_rules.RaiseReason, ...]:
+        """The closed list of reason keys a rule or the AI read may give."""
+        rows = self._registry("focus_topics.yaml", "raise_reasons")
+        return tuple(focus_rules.RaiseReason(r["key"], r["label"]) for r in rows)
+
+    def focus_reason_label(self, key: str) -> str | None:
+        """The short words a screen shows for a raise reason or a topic question (`focus_reasons` in the vocabulary);
+        None when the pack names none, so the screen says it in neutral words and never shows the key."""
+        label = self.vocabulary.get("focus_reasons", {}).get(key)
+        return None if label is None else str(label)
+
+    def _focus_code_rows(self, name: str) -> list[dict[str, Any]]:
+        return list(self._files.get("focus_codes.yaml", {}).get(name, []))
+
+    def focus_code_systems(self) -> tuple[focus_rules.CodeSystem, ...]:
+        """The code systems the overlay names, with what their codes look like."""
+        return tuple(focus_rules.code_system(r) for r in self._focus_code_rows("systems"))
+
+    def focus_codes(self, on: date | None) -> tuple[focus_rules.FocusCode, ...]:
+        """The listed codes in use on an entry's date; every one for an entry with no date."""
+        return focus_rules.on_day(map(focus_rules.focus_code, self._focus_code_rows("codes")), on)
+
+    def focus_has_code_list(self) -> bool:
+        """False when the pack lists no code: the codes search is then recorded as not run."""
+        return bool(self._focus_code_rows("codes"))
+
+    def focus_guidance(self, on: date | None) -> tuple[focus_rules.DatedGuidance, ...]:
+        """The words guidance used on an entry's date; every line for an entry with no date."""
+        return focus_rules.on_day(map(focus_rules.dated_guidance, self._focus_code_rows("guidance")), on)
 
     def focus_always_show(self) -> dict[str, Any]:
         """Records the focus never hides: entry kinds, source types and days either side of the index event."""
@@ -812,6 +879,8 @@ class MergedPack:
         for source in always["source_types"]:
             if source not in source_keys:
                 raise PackError(f"{label}: focus_topics.yaml: always_show names '{source}', not a source type")
+        self._check_focus_rules(label)
+        self._check_focus_codes(label)
         sources = {s["key"] for s in self.guideline_sources()}
         for version in self.guidelines():
             if version["source"] not in sources:
@@ -819,6 +888,65 @@ class MergedPack:
                     f"{label}: guidelines.yaml: {version['code']} names source '{version['source']}', "
                     "which is not listed"
                 )
+
+    def _check_focus_rules(self, label: str) -> None:
+        """Every rule's reason is on the closed list, and every fact kind and field the rules read exists."""
+        where = f"{label}: focus_topics.yaml"
+        fields = {k["key"]: set(k.get("fields", {})) for k in self.fact_kinds()}
+        facts = self._files.get("focus_topics.yaml", {}).get("rule_facts", {})
+        for source in [facts.get("results"), facts.get("drugs"), *facts.get("appointments", [])]:
+            if source is None:
+                continue
+            kind = source["fact_kind"]
+            if kind not in fields:
+                raise PackError(f"{where}: rule_facts names '{kind}', which is not a fact kind")
+            named = [v for k, v in source.items() if k not in ("fact_kind", "fields")] + source.get("fields", [])
+            for name in named:
+                if name not in fields[kind]:
+                    raise PackError(f"{where}: rule_facts names '{name}', which is not a field of '{kind}'")
+        reasons = {r.key for r in self.focus_raise_reasons()}
+        read = {a["fact_kind"] for a in facts.get("appointments", [])}
+        for topic in self.focus_topics():
+            for name, needs in (("result_rules", "results"), ("drug_rules", "drugs"), ("appointment_rules", None)):
+                for rule in topic.get(name, []):
+                    here = f"{where}: topic '{topic['key']}' {name} '{rule['key']}'"
+                    if rule["reason"] not in reasons:
+                        raise PackError(f"{here} gives reason '{rule['reason']}', which is not in raise_reasons")
+                    if needs and needs not in facts:
+                        raise PackError(f"{here} needs rule_facts to say where {needs} are")
+                    for kind in rule.get("fact_kinds", []):
+                        if kind not in read:
+                            raise PackError(f"{here} names '{kind}', which rule_facts does not list for appointments")
+            for name in ("sub_queries", "result_rules", "drug_rules", "appointment_rules"):
+                keys = [r["key"] for r in topic.get(name, [])]
+                if len(keys) != len(set(keys)):
+                    raise PackError(f"{where}: topic '{topic['key']}' lists a key twice in {name}")
+
+    def _check_focus_codes(self, label: str) -> None:
+        """Codes only from a system whose licence is confirmed and in its form; real topics and real dates."""
+        where = f"{label}: focus_codes.yaml"
+        systems: dict[str, focus_rules.CodeSystem] = {}
+        for row in self._focus_code_rows("systems"):
+            try:
+                systems[row["key"]] = focus_rules.code_system(row)
+            except re.error as exc:
+                raise PackError(f"{where}: a pattern of '{row['key']}' is not a regular expression") from exc
+        topics = {t["key"] for t in self._files.get("focus_topics.yaml", {}).get("topics", [])}  # even if switched off
+        try:
+            codes, guidance = self.focus_codes(None), self.focus_guidance(None)
+        except ValueError as exc:
+            raise PackError(f"{where}: {exc}") from exc
+        for line in (*codes, *guidance):
+            if line.topic not in topics:
+                raise PackError(f"{where}: names topic '{line.topic}', which is not a focus topic")
+        for code in codes:
+            system = systems.get(code.system)
+            if system is None:
+                raise PackError(f"{where}: '{code.code}' names system '{code.system}', which is not listed")
+            if not system.licence_confirmed:
+                raise PackError(f"{where}: '{code.code}' is listed but the licence of '{system.key}' is not confirmed")
+            if system.find(code.code) != [code.code]:
+                raise PackError(f"{where}: '{code.code}' does not have the form of a '{system.key}' code")
 
     def final_checks(self) -> list[dict[str, Any]]:
         return self._registry("final_checks.yaml", "checks")
@@ -833,6 +961,14 @@ class MergedPack:
             "items": _enabled(report["required_contents"]),
             "page_limit": self.page_limits(),
         }
+
+    def conflicts_wording(self) -> dict[str, str]:
+        """The report's conflicts section (report.yaml `conflicts_wording`): `heading`, `none`, `declared`."""
+        return {k: str(v) for k, v in self._files["report.yaml"]["conflicts_wording"].items()}
+
+    def age_patterns(self) -> tuple[re.Pattern[str], ...]:
+        """How a record states someone's age in years (report.yaml `age_phrases`): the number is group `age`."""
+        return tuple(re.compile(p, re.IGNORECASE) for p in self._files["report.yaml"].get("age_phrases", []))
 
     def declarations(self) -> list[dict[str, str]]:
         return [_declaration(self._files["declarations.md"])]
@@ -905,6 +1041,12 @@ class MergedPack:
             return base
         if task == "T-06c":  # related words: the wording, and what the records are and what words they use
             return {**base, "search_words": self.focus_search_words()}
+        if task == "T-07d":  # the AI read of entries: the wording, what the records are and the reasons to choose from
+            return {
+                **base,
+                "search_words": self.focus_search_words(),
+                "reasons": [reason.key for reason in self.focus_raise_reasons()],
+            }
         if task == "T-04":
             return {
                 **base,

@@ -174,3 +174,26 @@ async def test_nothing_later_at_all_keeps_nothing_after_and_records_quiet() -> N
     quiet = [record_gaps.RecordGap("zz_source", "zz_kind", date(2024, 1, 1), date(2024, 2, 10))]
     out = await assemble(LAUNCH_PACK, [finding(CHECK, "no_action_within", result)], [result], [result], quiet)
     assert out[0].label_key == "timeline.gap.none_after"
+
+
+async def test_a_quiet_spell_counts_only_for_the_wait_it_falls_in() -> None:
+    first = fact("result", date(2024, 1, 1), source="zz_source")
+    done = fact("prescription", date(2024, 2, 1))
+    second = fact("result", date(2024, 6, 1), source="zz_source")
+    again = fact("prescription", date(2024, 9, 1))
+    quiet = [record_gaps.RecordGap("zz_source", "zz_kind", date(2024, 7, 1), date(2024, 8, 1))]
+    found = [finding(CHECK, "no_action_within", f) for f in (second, first)]
+    out = await assemble(LAUNCH_PACK, found, [first, second], [first, done, second, again], quiet)
+    assert [(g.from_fact_id, g.to_fact_id, g.kind) for g in out] == [
+        (first.fact_id, done.fact_id, "no_action_within"),
+        (second.fact_id, again.fact_id, "records_quiet"),
+    ]
+
+
+async def test_two_later_entries_on_one_day_end_the_wait_at_the_earlier_page() -> None:
+    result = fact("result", date(2024, 1, 1))
+    page_nine, page_four = (fact("prescription", date(2024, 2, 1), page=n) for n in (9, 4))
+    out = await assemble(
+        LAUNCH_PACK, [finding(CHECK, "no_action_within", result)], [result], [page_nine, page_four, result]
+    )
+    assert out[0].to_fact_id == page_four.fact_id

@@ -108,3 +108,15 @@ test("copy: the court orders intro is plain", async () => {
   renderAt(at("court-orders"));
   expect(await screen.findByText("If the court sets a date, we use it. Add each court order and we'll move your deadlines, keeping a record of every change.")).toBeInTheDocument();
 });
+
+test.each([
+  ["written-questions", "after_serving.questions.not_served"],
+  ["new-material", "after_serving.new.not_served"],
+])("N-046: %s on an unserved case says what is needed and offers no action", async (segment, key) => {
+  serve("launch", { served: served({ version: null, paragraphs: [] }), pages: [] });
+  renderAt(at(segment));
+  expect(await screen.findByText(M[key]!)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: M["after_serving.questions.add_submit"] })).not.toBeInTheDocument();
+  expect(screen.queryByText(M["after_serving.files.add"]!)).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: M["after_serving.new.title"] })).not.toBeInTheDocument();
+});

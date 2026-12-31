@@ -56,7 +56,7 @@ function yearsOf(entries: Entries, offset = 0): OutlineSection["years"] {
     const year = e.event_date ? Number(String(e.event_date).slice(0, 4)) : null;
     const last = years[years.length - 1];
     if (last && last.year === year) last.count += 1;
-    else years.push({ year, offset: offset + i, count: 1 });
+    else years.push({ year, offset: offset + i, count: 1, date_to_check: false });
   });
   return years;
 }
@@ -801,6 +801,34 @@ describe.each([
       expect(await axeViolations(container)).toEqual([]);
     });
 
+    test("each entry's date says its year", async () => {
+      mockReader(pack);
+      mockTranscript("ready", [entry(1, { event_date: "2019-03-01" }), entry(2, { event_date: "2021-01-05" })]);
+      renderAt(SECTION);
+      expect(await screen.findByText("1 Mar 2019")).toBeVisible();
+      expect(screen.getByText("5 Jan 2021")).toBeVisible();
+    });
+
+    test("an entry whose date cannot be right, or could not be chosen, says to check it; the others do not", async () => {
+      mockReader(pack);
+      const list = [
+        entry(1, { event_date: "1945-06-03", date_basis: "please_check" }),
+        entry(2, { event_date: "2019-07-02", date_basis: "printed" }),
+        entry(3, { event_date: null, date_basis: "please_check" }),
+        entry(4, { event_date: null }),
+      ];
+      mockTranscript("ready", list);
+      const { container } = renderAt(SECTION);
+      const row = async (page: number) => within(await screen.findByLabelText(`Entry on page ${page}`));
+      const CHECK = "Please check this date on the page";
+      expect((await row(11)).getByText(CHECK)).toBeVisible();
+      expect((await row(13)).getByText(CHECK)).toBeVisible();
+      expect((await row(13)).getByText("No date")).toBeVisible();
+      expect((await row(12)).queryByText(CHECK)).toBeNull();
+      expect((await row(14)).queryByText(CHECK)).toBeNull();
+      expect(await axeViolations(container)).toEqual([]);
+    });
+
     test("a section shows its figures, then years and months as headings, and no date last", async () => {
       mockReader(pack);
       withOutline();
@@ -1001,4 +1029,70 @@ describe.each([
       expect(await axeViolations(appendix.container)).toEqual([]);
     });
   });
+});
+
+// Browser QA of 25 December 2026, BLOCKS-004: the server says where the computer was not sure of a printed word.
+describe.each([["launch", launchPack], ["fixture", fixturePack]] as const)("words the computer was not sure of (%s pack)", (_name, pack) => {
+  beforeEach(() => {
+    outline = { status: "ready", sections: [] };
+    mockReader(pack);
+  });
+  const doubtful = entry(1, {
+    before: ["top of page"],
+    lines: ["take 50 daily", "\u{1F600} not 50 weekly"],
+    after: ["foot"],
+    unsure: [
+      { part: "before", line: 0, start: 0, end: 3 },
+      { part: "lines", line: 1, start: 6, end: 15 },
+      { part: "after", line: 0, start: 0, end: 4 },
+    ],
+  });
+
+  test("they are marked where they stand, and the same word read surely is plain", async () => {
+    mockTranscript("ready", [doubtful, entry(2)]);
+    const { container } = renderAt(SECTION);
+    const card = await screen.findByRole("article", { name: "Entry on page 11" });
+    const marks = [...card.querySelectorAll("mark")];
+    // places are counted in whole characters, so one outside the basic plane shifts nothing
+    expect(marks.map((m) => m.firstChild!.textContent)).toEqual(["top", "50 weekly", "foot"]);
+    expect(within(card).getByText("take 50 daily").querySelector("mark")).toBeNull();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("a screen reader hears it, and the entry says what the marks mean", async () => {
+    mockTranscript("ready", [doubtful, entry(2)]);
+    renderAt(SECTION);
+    const card = await screen.findByRole("article", { name: "Entry on page 11" });
+    for (const mark of card.querySelectorAll("mark")) {
+      expect(within(mark as HTMLElement).getByText("(not sure)")).toHaveClass("av-visually-hidden");
+    }
+    expect(within(card).getByText("We weren't sure of the marked words. Check them against the page.")).toBeVisible();
+    const sure = screen.getByRole("article", { name: "Entry on page 12" });
+    expect(sure.querySelector("mark")).toBeNull();
+    expect(within(sure).queryByText(/marked words/)).toBeNull();
+  });
+});
+
+test("an entry whose date needs checking does not sit under a plain year or month", async () => {
+  mockReader(launchPack);
+  mockTranscript("ready", [
+    entry(1, { event_date: "2019-03-01" }),
+    entry(2, { event_date: "2019-03-02", date_basis: "please_check" }),
+  ]);
+  renderAt(SECTION);
+  await screen.findByRole("heading", { level: 3, name: "2019" });
+  expect(screen.getByRole("heading", { level: 3, name: "2019 · Please check this date on the page" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 4, name: "March · Please check this date on the page" })).toBeVisible();
+});
+
+test("a year button says so when every date of the year needs checking", async () => {
+  mockReader(launchPack);
+  const list = [entry(1, { event_date: "1945-06-03", date_basis: "please_check" }), entry(2, { event_date: "2019-03-02" })];
+  outline = { status: "ready", sections: [sectionOf("alpha", list)] };
+  outline.sections[0]!.years[0]!.date_to_check = true;
+  mockTranscript("ready", list);
+  renderAt(SECTION);
+  const years = await screen.findByRole("group", { name: "Jump to a year" });
+  expect(within(years).getByRole("button", { name: "1945 · Please check this date on the page" })).toBeVisible();
+  expect(within(years).getByRole("button", { name: "2019" })).toBeVisible();
 });

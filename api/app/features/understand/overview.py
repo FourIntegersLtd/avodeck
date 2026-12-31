@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from app.core.packs import MergedPack
 from app.features.understand import repo, services
-from app.features.understand.lanes import arrange
+from app.features.understand.lanes import arrange_for
 from app.features.understand.timeline_models import Overview, OverviewLane, Pin, Range
 
 
@@ -47,6 +47,13 @@ async def build(
     ]
     whole = [f.event_date for f in facts if f.event_date is not None]
     whole_range = Range(first=min(whole), last=max(whole)) if whole else None
+    dated = list(facts)
+
+    def unsure(day: date) -> bool:
+        there = [f for f in dated if f.event_date is not None and f.event_date.replace(day=1) == day.replace(day=1)]
+        return all(repo.date_to_check(f) for f in there)
+
+    first_to_check, last_to_check = (unsure(min(whole)), unsure(max(whole))) if whole else (None, None)
     facts = [
         f
         for f in facts
@@ -55,12 +62,13 @@ async def build(
     ]
     links = await repo.linked_questions(conn, case_id)
     flagged = await repo.flagged_facts(conn, case_id)
-    placed, _ = arrange(facts, pack.lanes(), kind=lambda f: f.kind, fields=lambda f: f.fields)
+    placed, _ = arrange_for(pack, facts)
     days = [f.event_date for f in facts if f.event_date is not None]
     if not days:
         return Overview(
-            range=whole_range, lanes=[OverviewLane(key=k, label=_label(pack, k), counts=[]) for k, _ in placed]
-        )
+            range=whole_range, lanes=[OverviewLane(key=k, label=_label(pack, k), counts=[]) for k, _ in placed],
+            first_to_check=first_to_check, last_to_check=last_to_check,
+        )  # fmt: skip
     first, last = since or min(days), until or max(days)
     months = _months(first, last)
     index = {m: i for i, m in enumerate(months)}
@@ -85,7 +93,9 @@ async def build(
         colour = colour_of[tally.most_common(1)[0][0]] if tally else None
         lanes.append(OverviewLane(key=key, label=_label(pack, key), colour=colour, counts=counts))
     pins.sort(key=lambda p: (p[0], p[1]))
-    return Overview(range=whole_range, months=months, lanes=lanes, pins=[p for _, _, p in pins])
+    return Overview(range=whole_range, months=months, lanes=lanes, pins=[p for _, _, p in pins],
+        first_to_check=first_to_check, last_to_check=last_to_check,
+    )  # fmt: skip
 
 
 def _label(pack: MergedPack, key: str) -> str:

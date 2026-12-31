@@ -10,11 +10,16 @@ import { BackLink, Button, Dialog, LoadError, Loading, TextField, TextLink } fro
 import { MessageNotice, OWN_ERRORS, useAct, type Message } from "./common";
 import { w } from "./words";
 
+const readCustodian = () => unwrap(api.GET("/v1/me/custodian"));
+
 /** The custodian form, as the S28 section and as the page body. */
 export function CustodianBody() {
   const { act, busy, message, setMessage } = useAct();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const status = useResource(readCustodian, []);
+  const [changed, setChanged] = useState<boolean | null>(null); // what a save here made it
+  const isSet = changed ?? status.data?.set ?? false;
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const n = name.trim();
@@ -22,12 +27,16 @@ export function CustodianBody() {
     if (Boolean(n) !== Boolean(m)) return setMessage({ tone: "error", text: w("custodian.both") });
     await act(
       () => unwrap(api.PUT("/v1/me/custodian", { body: { name: n || null, email: m || null } })),
-      (saved) => (saved.name ? w("custodian.saved", { name: saved.name }) : w("custodian.cleared")),
+      (saved) => {
+        setChanged(Boolean(saved.name));
+        return saved.name ? w("custodian.saved", { name: saved.name }) : w("custodian.cleared");
+      },
     );
   };
   const clear = async () => {
     const done = await act(() => unwrap(api.PUT("/v1/me/custodian", { body: { name: null, email: null } })), () => w("custodian.cleared"));
     if (done) {
+      setChanged(false);
       setName("");
       setEmail("");
     }
@@ -41,9 +50,11 @@ export function CustodianBody() {
         <TextField label={w("custodian.email")} name="email" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
         <p className="av-muted av-small">{w("custodian.note")}</p>
         <div className="av-row av-org-actions">
-          <Button variant="secondary" disabled={busy} onClick={() => clear()}>
-            {w("custodian.clear")}
-          </Button>
+          {isSet && (
+            <Button variant="secondary" disabled={busy} onClick={() => clear()}>
+              {w("custodian.clear")}
+            </Button>
+          )}
           <Button type="submit" busy={busy}>{w("custodian.save")}</Button>
         </div>
       </form>

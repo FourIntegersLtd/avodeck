@@ -19,6 +19,7 @@ from app.core import audit
 from app.core.auth import session as sessions
 from app.core.auth.step_up import require_step_up
 from app.core.auth.supabase import SupabaseAuth
+from app.core.contracts.email_address import EMAIL_MAX, EMAIL_PATTERN
 from app.core.email import EMAIL_CHANGE_CONFIRM_NEW, EMAIL_CHANGE_CONFIRM_OLD, Mail, Mailer
 from app.core.errors import ApiError
 from app.core.http import CurrentSession, DbConn, public_router, router
@@ -36,7 +37,7 @@ class Device(BaseModel):
 
 
 class EmailChange(BaseModel):
-    new_email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    new_email: str = Field(min_length=3, max_length=EMAIL_MAX, pattern=EMAIL_PATTERN)
 
 
 class ConfirmationSent(BaseModel):

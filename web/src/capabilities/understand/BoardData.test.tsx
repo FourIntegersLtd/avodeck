@@ -26,8 +26,8 @@ describe("S11 lanes", () => {
     serveTimeline(
       timeline({
         lanes: [
-          { key: "lane_one", label: "Lane one words", events: [event(), event({ fact_id: FACT_3 })], colour: "#2a6f97", icon: "flask", subtitle: "2 zz tests" },
-          { key: "lane_two", label: "Lane two words", events: [event({ fact_id: FACT_2 })], colour: null, icon: null, subtitle: null },
+          { key: "lane_one", label: "Lane one words", grouped_by_day: false, events: [event(), event({ fact_id: FACT_3 })], colour: "#2a6f97", icon: "flask", subtitle: "2 zz tests" },
+          { key: "lane_two", label: "Lane two words", grouped_by_day: false, events: [event({ fact_id: FACT_2 })], colour: null, icon: null, subtitle: null },
         ],
       }),
     );
@@ -43,7 +43,7 @@ describe("S11 lanes", () => {
 
   test("an icon name this screen has no drawing for falls back to the first letter", async () => {
     inCase("fixture");
-    serveTimeline(timeline({ lanes: [{ key: "lane_one", label: "Zed words", events: [event()], icon: "no_such_drawing", subtitle: "1 zz" }] }));
+    serveTimeline(timeline({ lanes: [{ key: "lane_one", label: "Zed words", grouped_by_day: false, events: [event()], icon: "no_such_drawing", subtitle: "1 zz" }] }));
     renderAt(`/cases/${CASE_A}/timeline?view=chart`);
     const lane = await screen.findByRole("region", { name: "Zed words" });
     expect(within(lane).getByTestId("lane-icon")).toHaveTextContent("Z");
@@ -139,7 +139,7 @@ describe("S12 card titles, author line and the page", () => {
 });
 
 describe("S13 titles, icons and decided findings", () => {
-  const second = finding({ id: "c2222222-2222-4222-8222-222222222222", check_key: "referral_acknowledged", title: "Zz referral title", icon: "mail", decision: "not_relevant", reason: "Seen elsewhere", evidence: [{ fact_id: FACT_3, kind: "referral", page_no: 1071, event_date: "2024-06-03", summary: "Referral" }], evidence_pages: [1071] });
+  const second = finding({ id: "c2222222-2222-4222-8222-222222222222", check_key: "referral_acknowledged", title: "Zz referral title", icon: "mail", decision: "not_relevant", reason: "Seen elsewhere", evidence: [{ fact_id: FACT_3, kind: "referral", page_no: 1071, event_date: "2024-06-03", date_to_check: false, summary: "Referral" }], evidence_pages: [1071] });
   const first = finding({ title: "Zz result title", icon: "flask" });
   function serve(start = [first, second]) {
     const list = [...start];

@@ -9,7 +9,7 @@ import { useResource } from "../../foundation/lib/useResource";
 import { api, unwrap, type Schemas } from "../../foundation/platform-client";
 import { LinkButton, LoadError, Loading, SectionIcon, SegmentedControl, stepLabel } from "../../foundation/ui";
 import { HowCaseWorks } from "./HowCaseWorks";
-import { BalanceFooter, Icon, StepRing, caseHref, combination, usePacks, type CaseCard, type CasePack } from "./shared";
+import { BalanceFooter, Icon, StepRing, caseHref, combination, startedLine, usePacks, type CaseCard, type CasePack } from "./shared";
 
 export function Cases() {
   const { me } = useSession();
@@ -131,7 +131,7 @@ function List({ data, counts, packs, locale, org, setOrg, query, setQuery }: Lis
           <ul className="av-cases-list">
             {shown.map((c) => (
               <li key={c.case_id}>
-                <Row card={c} pack={packs?.get(combination(c))} locale={locale} />
+                <Row card={c} pack={packs?.get(combination(c))} locale={locale} started={startedLine(c, shown, locale)} />
               </li>
             ))}
           </ul>
@@ -141,7 +141,7 @@ function List({ data, counts, packs, locale, org, setOrg, query, setQuery }: Lis
   );
 }
 
-function Row({ card, pack, locale }: { card: CaseCard; pack: CasePack | undefined; locale: string | null | undefined }) {
+function Row({ card, pack, locale, started }: { card: CaseCard; pack: CasePack | undefined; locale: string | null | undefined; started: string | null }) {
   const steps = (pack?.workflow_steps ?? []) as Array<{ key: string }>;
   const index = steps.findIndex((s) => s.key === card.stage);
   // A half-made case says so and opens where it was left.
@@ -151,6 +151,7 @@ function Row({ card, pack, locale }: { card: CaseCard; pack: CasePack | undefine
     <Link to={(draft && carryOnPath(carryOn, card.case_id)) || caseHref(card.case_id)} className="av-cases-row">
       <span className="av-cases-row__name">
         <strong>{card.label}</strong>
+        {started && <span className="av-muted">{started}</span>}
         {card.organisation_kind !== "personal" && <span className="av-badge av-badge--org">{card.organisation_name}</span>}
         {card.on_hold && <span className="av-badge av-badge--look">{t("case.on_hold")}</span>}
         {draft && <span className="av-badge av-badge--look">{t("cases.not_finished")}</span>}
@@ -161,11 +162,24 @@ function Row({ card, pack, locale }: { card: CaseCard; pack: CasePack | undefine
         {index >= 0 && card.stage && (
           <>
             <StepRing step={stepLabel(card.stage)} number={index + 1} total={steps.length} />
-            <span className="av-muted">{t("cases.step_of", { number: index + 1, total: steps.length })}</span>
+            <span>
+              <span className="av-cases-row__word">{stepLabel(card.stage)}</span>
+              <span className="av-muted">{t("cases.step_of", { number: index + 1, total: steps.length })}</span>
+            </span>
           </>
         )}
       </span>
-      <span>{card.due_date ? formatDue(card.due_date, locale ?? pack?.locale) : ""}</span>
+      {/* The year sits under the day, so two dues a year apart never read the same. */}
+      <span className="av-cases-row__due">
+        {card.due_date && (
+          <>
+            {/* A screen reader hears the date as one; on screen the year is its own line. */}
+            <span className="av-visually-hidden">{`${formatDue(card.due_date, locale ?? pack?.locale)} ${card.due_date.slice(0, 4)}`}</span>
+            <span aria-hidden="true">{formatDue(card.due_date, locale ?? pack?.locale)}</span>
+            <span className="av-muted" aria-hidden="true">{card.due_date.slice(0, 4)}</span>
+          </>
+        )}
+      </span>
     </Link>
   );
 }

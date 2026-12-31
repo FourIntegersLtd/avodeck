@@ -1,11 +1,11 @@
 import { matchRoutes, Navigate, type RouteObject } from "react-router-dom";
 import { setRoutePrefetcher } from "../foundation/lib/routePrefetch";
-import { Loading } from "../foundation/ui";
 import { ConfirmEmail } from "./auth/ConfirmEmail";
 import { ResetPassword } from "./auth/ResetPassword";
 import { SignIn } from "./auth/SignIn";
 import { capabilityCaseRoutes, capabilityOfflineRoutes, capabilityRoutes } from "./capabilityRoutes";
 import { CaseLayout } from "./CaseLayout";
+import { LoadingPage } from "./LoadingPage";
 import { NotFound } from "./NotFound";
 import { RequireSession } from "./RequireSession";
 import { RouteError } from "./RouteError";
@@ -16,7 +16,7 @@ export const routes: RouteObject[] = [
     path: "/",
     element: <Root />,
     errorElement: <RouteError />,
-    hydrateFallbackElement: <Loading />,
+    hydrateFallbackElement: <LoadingPage />,
     children: [
       { index: true, element: <Navigate to="/today" replace /> },
       { path: "sign-in", element: <SignIn /> },
@@ -29,10 +29,16 @@ export const routes: RouteObject[] = [
         // Capability routes come from each src/capabilities/<feature>/index.tsx (capabilityRoutes.ts).
         children: [
           ...capabilityRoutes,
-          { path: "cases/:caseId", element: <CaseLayout />, children: capabilityCaseRoutes },
+          {
+            path: "cases/:caseId",
+            element: <CaseLayout />,
+            // Each has its own error page, so a screen that crashes leaves the case bar in place.
+            children: capabilityCaseRoutes.map((route) => ({ errorElement: <RouteError inCase />, ...route })),
+          },
         ],
       },
-      { path: "*", element: <NotFound /> },
+      // Its own signed-in frame, so a made-up address keeps the menu and Help.
+      { element: <RequireSession />, children: [{ path: "*", element: <NotFound /> }] },
     ],
   },
 ];

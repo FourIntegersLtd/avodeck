@@ -11,6 +11,9 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.core.contracts.fact_values import sealing_ready
+from app.core.jobs import registry
+
 _ORG = """
 select o.id, o.name, o.kind, o.region, o.policy, o.created_at, m.role
 from app.memberships m join app.organisations o on o.id = m.organisation_id
@@ -116,6 +119,9 @@ async def case_row(conn: AsyncConnection, case_id: uuid.UUID) -> dict[str, Any] 
 
 async def set_named_expert(conn: AsyncConnection, case_id: uuid.UUID, person_id: uuid.UUID) -> None:
     await conn.execute("update app.cases set named_expert_id = %s where id = %s", (person_id, case_id))
+    # The reset of the checks can put back a value logged before values were sealed (0242): seal it again.
+    if await sealing_ready(conn):
+        await registry.enqueue(conn, case_id, "seal_fact_values")
 
 
 async def close_organisation(conn: AsyncConnection, org_id: uuid.UUID) -> None:
@@ -349,6 +355,12 @@ async def set_custodian(conn: AsyncConnection, name: str | None, email: str | No
         " where id = app.current_person_id()",
         (name, email),
     )
+
+
+async def custodian_name(conn: AsyncConnection) -> str | None:
+    cur = await conn.execute("select records_custodian_name from app.people where id = app.current_person_id()")
+    row = await cur.fetchone()
+    return row[0] if row else None
 
 
 async def support_account_precheck(conn: AsyncConnection, email: str) -> None:

@@ -7,9 +7,6 @@
 @media (max-width: 860px) { .av-after-columns { grid-template-columns: 1fr; } }
 .av-after-words { font-family: Georgia, serif; margin: 0; }
 .av-after-mono { font-family: var(--font-mono); }
-.av-after-radio { display: flex; align-items: center; gap: var(--space-3); min-height: var(--button-min-height); padding: var(--space-2) var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; font-weight: 700; }
-.av-after-radio:has(input:checked) { background: var(--green-tint); border-color: var(--green); }
-.av-after-radio input { width: 24px; height: 24px; flex: none; }
 .av-after-fieldset { border: 0; margin: 0; padding: 0; }
 .av-after-fieldset legend { font-weight: 700; padding: 0; }
 .av-after-flag { border-left: 6px solid var(--amber-bright); padding-left: var(--space-3); }

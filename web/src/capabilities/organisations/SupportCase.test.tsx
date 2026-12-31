@@ -42,7 +42,7 @@ test("staff see each part of the case as a plain section, with what a stuck stat
   expect(within(work).getByText("Paused")).toBeInTheDocument();
   expect(within(work).getByText(/cost_guard/)).toBeInTheDocument();
   expect(within(work).getByText("Paused work waits safely; nothing is lost. It starts again when the service is back.")).toBeInTheDocument();
-  expect(screen.getByText("Facts to check again after a change: 5.")).toBeInTheDocument();
+  expect(screen.getByText("Facts marked to check: 5.")).toBeInTheDocument();
   expect(screen.getByText("The court wording was corrected. The expert must read it again before signing.")).toBeInTheDocument();
   expect(screen.getByText("The letter could not be read. The expert can ask for it to be read again.")).toBeInTheDocument();
   expect(screen.getByText("A hold stops deletion until it is released.")).toBeInTheDocument();

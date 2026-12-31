@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import audit
 from app.core.contracts.facts import citable_facts
-from app.core.contracts.served import latest_served
+from app.core.contracts.served import latest_served, require_served
 from app.core.errors import ApiError
 from app.core.http import DbConn
 from app.features.trial import freshness, repo
@@ -136,12 +136,14 @@ async def content(conn: Any, request: Request, crypto: Any, pack: Any, case_id: 
     """Format version 1 of the offline copy (what S25 searches on the device). `sources` is an addition a reader may
     ignore: the court bundle (id, hash, version), the served report (id, number, hash) and the pack versions it was
     built from."""
+    await require_served(
+        conn, case_id, any_type=True, message="The offline copy is made from the served report. Serve it first."
+    )
     served = await latest_served(conn, crypto, case_id)
-    if served is None:
-        raise conflict("not_served", "The offline copy is made from the served report. Serve it first.")
+    assert served is not None  # require_served refused otherwise
     refs = await repo.page_refs(conn, case_id)
     reads = getattr(request.app.state, "page_reads", None) or current().reads
-    facts = await citable_facts(conn, case_id, reads)
+    facts = await citable_facts(conn, case_id, reads, crypto)
     numbers = await repo.page_numbers(conn, list({f.page_id for f in facts}))
     sources = await repo.page_sources(conn, list({f.page_id for f in facts}))
     case = await repo.one(conn, "select label from app.cases where id = %s", (case_id,))
