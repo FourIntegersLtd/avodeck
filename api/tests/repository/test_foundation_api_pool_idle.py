@@ -10,6 +10,8 @@ import pytest
 from app.core.db import Database
 from app.core.errors import PoolBusy
 
+pytestmark = pytest.mark.anyio
+
 
 async def _ask(database: Database) -> None:
     async with database.anonymous() as conn:
