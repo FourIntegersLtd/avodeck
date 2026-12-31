@@ -35,11 +35,11 @@ async def process(
     calls_at_once: int,
     latest_first: bool = False,
 ) -> tuple[LimitedKit, list[tuple[dt.date | None, str | None]]]:
-    """A bundle with one page that prints "12.3.15" (beside an older date in full), one page that prints the
-    bundle's latest date, and filler with a date still to come. Returns the kit and what was stored for the
-    two-digit page's facts."""
+    """A bundle with one page that prints "12.3.15" and no other date (a fact citing two dates, with no word on
+    which, is left undated), one page that prints the bundle's latest date, and filler with a date still to come.
+    Returns the kit and what was stored for the two-digit page's facts."""
     tmp_path, admin, api_db, worker_dsn, auth_env, seed, case_storage = opened_args
-    two_digit = [*_wordy_lines(8), "Seen 02/03/2005 about the visit of 12.3.15"]
+    two_digit = [*_wordy_lines(8), "Seen about the visit of 12.3.15"]
     latest = [*_wordy_lines(8), "Reviewed 14/06/2019 in clinic"]
     filler = [[*_wordy_lines(8), "Next recall due 01/01/2090"] for _ in range(FILLER)]
     middle = [latest, two_digit] if latest_first else [two_digit, latest]
