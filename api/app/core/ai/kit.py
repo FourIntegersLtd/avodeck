@@ -27,6 +27,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -61,6 +62,8 @@ DIRECT_MAX_WAIT_SECONDS = 30.0
 # A granted slot's release: called once the call it was granted for has answered or failed.
 _Release = Callable[[], Awaitable[None]]
 _Wait = Callable[[str], Awaitable[_Release | None]]
+# The slots of calls that have answered, held until the answer's `ai_calls` row is written (`AiKit._recording`).
+_ANSWERED: ContextVar[list[_Release] | None] = ContextVar("ai_answered_slots", default=None)
 
 
 @dataclass(frozen=True)
@@ -341,7 +344,9 @@ class AiKit:
         elif person_token_limit is not None:
             await self._person_guard(conn, person_token_limit)
         stripped = pii.strip(text, pack=pack, names=names, dates_of_birth=dates_of_birth)
-        return await self._ask(conn, task, model_id, case_id, pack, stripped.text, subject, None, job_id, provider)
+        return await self._ask(
+            conn, task, model_id, case_id, pack, stripped.text, subject, None, job_id, provider, person_token_limit
+        )
 
     async def run_image(
         self,
@@ -421,26 +426,32 @@ class AiKit:
             image=None,
         )
 
-        async def wait(slot_provider: str) -> _Release:
+        async def wait_for_slot(slot_provider: str) -> _Release:
             slot_id = await self._wait_for_slot_detached(database, case_id, job_id, slot_provider)
             return lambda: self._release_slot_detached(database, case_id, slot_id)
 
+        async def guard() -> None:
+            async with database.job(case_id) as conn:
+                await self._cost_guard(conn, case_id)
+
+        wait = self._guarded(wait_for_slot, guard)
         validator = jsonschema_rs.validator_for(dict(task.schema))
         for attempt in range(2):
-            response = await self._answer(request, task, provider, wait)
-            provider = self._same_provider(provider, response)
-            response, valid = self._checked(task, response, validator)
-            self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
-            async with database.job(case_id) as conn:
-                await self._log(
-                    conn,
-                    task,
-                    response.model_id or model_id,
-                    case_id,
-                    response,
-                    "ok" if valid else "invalid_output",
-                    job_id,
-                )
+            async with self._recording():
+                response = await self._answer(request, task, provider, wait)
+                provider = self._same_provider(provider, response)
+                response, valid = self._checked(task, response, validator)
+                self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
+                async with database.job(case_id) as conn:
+                    await self._log(
+                        conn,
+                        task,
+                        response.model_id or model_id,
+                        case_id,
+                        response,
+                        "ok" if valid else "invalid_output",
+                        job_id,
+                    )
             if valid:
                 return response.output
             if looks_cut_off(response.output_tokens, request.max_tokens, response.output, validator):
@@ -454,6 +465,49 @@ class AiKit:
         logger.warning("task %s output did not match its schema twice", task.task_id)
         raise InvalidOutput(task.task_id)
 
+    def _guarded(self, slots: _Wait | None, guard: Callable[[], Awaitable[None]]) -> _Wait:
+        """What every send waits on: its provider slot (when it takes one), then the cost guard again. The wait,
+        a busy resend, a second ask and the fallback all come after the first check, and the allowance may have
+        run out since. A call refused here gives its slot back and raises what the first check raises."""
+
+        async def wait(provider: str) -> _Release | None:
+            release = await slots(provider) if slots is not None else None
+            try:
+                await guard()
+            except BaseException:
+                await self._release(release)
+                raise
+            return release
+
+        return wait
+
+    async def _send(self, client: BedrockClient, request: ModelRequest, release: _Release | None) -> ModelResponse:
+        """One request to a model. A failure frees its slot at once; an answer keeps it (`_recording`)."""
+        try:
+            response = await client.invoke(request)
+        except BaseException:
+            await self._release(release)
+            raise
+        answered = _ANSWERED.get()
+        if answered is None or release is None:
+            await self._release(release)
+        else:
+            answered.append(release)
+        return response
+
+    @contextlib.asynccontextmanager
+    async def _recording(self) -> AsyncIterator[None]:
+        """Around one ask and the writing of its `ai_calls` row: the answered call's slot is freed only after the
+        row, so no waiting call takes its place and passes the guard before the tokens count."""
+        answered: list[_Release] = []
+        token = _ANSWERED.set(answered)
+        try:
+            yield
+        finally:
+            _ANSWERED.reset(token)
+            for release in answered:
+                await self._release(release)
+
     async def _try_overflow(
         self, request: ModelRequest, wait_for_slot: Callable[[], Awaitable[_Release | None]] | None
     ) -> ModelResponse | None:
@@ -465,10 +519,7 @@ class AiKit:
                 continue
             try:
                 release = await wait_for_slot() if wait_for_slot is not None else None
-                try:
-                    answer = await self.bedrock.invoke(replace(request, model_id=model_id))
-                finally:
-                    await self._release(release)
+                answer = await self._send(self.bedrock, replace(request, model_id=model_id), release)
             except (ServiceBusy, ModelUnavailable) as exc:
                 logger.warning("overflow model %s skipped (%s)", model_id, type(exc).__name__)
                 continue
@@ -488,6 +539,7 @@ class AiKit:
         masked: MaskedImage | None,
         job_id: uuid.UUID | None = None,
         provider: str | None = None,
+        person_token_limit: int | None = None,
     ) -> dict[str, Any]:
         request = ModelRequest(
             model_id=model_id,
@@ -501,30 +553,38 @@ class AiKit:
             image_sha256=masked.sha256 if masked else None,
             image=masked,
         )
-        wait: _Wait | None = None
+        slots: _Wait | None = None
         if job_id is not None:
 
             async def wait_for_slot(slot_provider: str) -> _Release:
                 slot_id = await self._wait_for_slot(conn, job_id, slot_provider)
                 return lambda: self._release_slot(conn, slot_id)
 
-            wait = wait_for_slot
+            slots = wait_for_slot
 
+        async def guard() -> None:
+            if case_id is not None:
+                await self._cost_guard(conn, case_id)
+            elif person_token_limit is not None:
+                await self._person_guard(conn, person_token_limit)
+
+        wait = self._guarded(slots, guard)
         validator = jsonschema_rs.validator_for(dict(task.schema))
         for attempt in range(2):
-            response = await self._answer(request, task, provider, wait)
-            provider = self._same_provider(provider, response)
-            response, valid = self._checked(task, response, validator)
-            self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
-            await self._log(
-                conn,
-                task,
-                response.model_id or model_id,
-                case_id,
-                response,
-                "ok" if valid else "invalid_output",
-                job_id,
-            )
+            async with self._recording():
+                response = await self._answer(request, task, provider, wait)
+                provider = self._same_provider(provider, response)
+                response, valid = self._checked(task, response, validator)
+                self._log_validation(task, model_id, response, valid, attempt, validator, request.max_tokens)
+                await self._log(
+                    conn,
+                    task,
+                    response.model_id or model_id,
+                    case_id,
+                    response,
+                    "ok" if valid else "invalid_output",
+                    job_id,
+                )
             if valid:
                 return response.output
             if looks_cut_off(response.output_tokens, request.max_tokens, response.output, validator):
@@ -690,10 +750,9 @@ class AiKit:
                 # The client's one log line per attempt says which attempt this is.
                 token = CALL_ATTEMPT.set(f"{attempt + 1}/{self.direct_retries + 1}")
                 try:
-                    return await self.direct.invoke(request)
+                    return await self._send(self.direct, request, release)
                 finally:
                     CALL_ATTEMPT.reset(token)
-                    await self._release(release)
             except ServiceBusy as busy:
                 if attempt == self.direct_retries:
                     raise
@@ -728,10 +787,7 @@ class AiKit:
         for attempt in range(len(delays) + 1):
             try:
                 release = await wait("bedrock") if wait is not None else None
-                try:
-                    return replace(await self.bedrock.invoke(request), model_id=request.model_id)
-                finally:
-                    await self._release(release)
+                return replace(await self._send(self.bedrock, request, release), model_id=request.model_id)
             except ServiceBusy as busy:
                 if not overflow_tried:
                     overflow_tried = True

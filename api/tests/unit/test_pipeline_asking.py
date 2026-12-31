@@ -92,3 +92,17 @@ async def test_pages_the_first_answer_gave_are_kept_when_the_second_whole_batch_
     found = await answer_group(pages(1, 2, 3, 4), ask, never_refused)
     assert sorted(found) == [1, 2, 3, 4]
     assert calls == [[1, 2, 3, 4], [1, 2, 3, 4], [3, 4]], "the pages already answered are not asked again"
+
+
+async def test_the_answers_already_given_are_kept_when_a_later_ask_is_refused() -> None:
+    """A pause lands on the second ask of a group: the caller still has what the first ask returned."""
+
+    async def ask(group: Sequence[Page]) -> dict[str, Any] | None:
+        if len(group) < 3:
+            raise RuntimeError("paused")
+        return {"pages": [{"page_no": 1}, {"page_no": 3}]}
+
+    answered: dict[int, Mapping[str, Any]] = {}
+    with pytest.raises(RuntimeError):
+        await answer_group(pages(1, 2, 3), ask, lambda page, _: page[1] == 3, answered)
+    assert sorted(answered) == [1, 3]

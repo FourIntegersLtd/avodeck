@@ -36,7 +36,7 @@ import tempfile
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -109,7 +109,6 @@ CONCURRENCY = 3  # model calls (extraction, references, entries); the AI kit's o
 OCR_CONCURRENCY = 30  # Azure S0 allows 15 submits/s; 30 pages in flight at ~5 s each is ~6 submits/s
 STORAGE_CONCURRENCY = 20  # S3-only work (reading pictures back, writing page files): latency, not bandwidth
 DB_CONCURRENCY = 6  # database-only work: each task holds a pooled connection, and the pool has to keep spare ones
-POOL_RESERVE = 2  # worker connections left free (heartbeat, progress, the job's own); model calls stay under the rest
 CPU_CONCURRENCY = min(  # the cores this process may use (not the host's), at most 8
     8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
 )
@@ -590,9 +589,42 @@ def cap_checkouts(ctx: JobContext, services: PipelineServices) -> None:
 
 def _width(wanted: int) -> int:
     """`wanted` in an ordinary job; at most the checkout cap while the job is capped (the worker clears its limit when
-    the handler ends, so a stale cap on a reused context is ignored)."""
+    the handler ends, so a stale cap on a reused context is ignored). The sort step's gate (`_database_gate`) sets
+    `job_checkouts` too, so inside it a cap left on a reused context would apply."""
     cap = _batch_cap.get()
     return wanted if cap is None or job_checkouts.get() is None else min(wanted, cap)
+
+
+# Shared by every job sorting in this process: the connections their database work holds (by pool), and the model
+# calls they have in flight or waiting for a request slot (by kit).
+_sort_checkouts: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+_sort_calls: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+
+def _shared(gates: weakref.WeakKeyDictionary[Any, asyncio.Semaphore], owner: Any, size: int) -> asyncio.Semaphore:
+    """The one gate for `owner`, made with `size` permits the first time it is asked for."""
+    gate = gates.get(owner)
+    if gate is None:
+        gate = gates[owner] = asyncio.Semaphore(size)
+    return gate
+
+
+@contextlib.contextmanager
+def _database_gate(ctx: JobContext) -> Iterator[None]:
+    """Model calls run far more at once than the pool has connections (a call holds none while the model answers),
+    so for this block tasks hold at most the pool less its reserve and wait their turn for a permit
+    (`Database.job()` takes one). Every job sorting on the same pool shares the permits, so several cases at once
+    cannot crowd the pool. A page-batch job keeps its own, smaller limit. No task may take a second connection
+    while it holds one."""
+    if job_checkouts.get() is not None:
+        yield
+        return
+    cap = checkout_cap(pool_max=ctx.database.max_size, concurrency=1)
+    token = job_checkouts.set(_shared(_sort_checkouts, ctx.database, cap))
+    try:
+        yield
+    finally:
+        job_checkouts.reset(token)
 
 
 async def bounded[T](
@@ -603,37 +635,54 @@ async def bounded[T](
     *,
     label: Callable[[T], int | None] | None = None,
 ) -> None:
-    """Run `work` on every item, at most `limit` at once; the first error stops the rest.
+    """Run `work` on every item, at most `limit` at once.
+
+    After an error (a pause, `ProcessingPaused`, included) no new item starts, items already running finish
+    (their model calls are already paid for), then the first error is raised. A cancellation, or a closed batch
+    run (`BatchRunClosed`), cancels the running items at once.
 
     With `stop`, it is asked before each item starts: once it says yes, no new item starts, items
     already running finish, and the job pauses with reason `cancelled`.
 
     With `label` (the item's page number), the step being logged (`steplog`) is told how long each page
-    took and which page failed with what; the error itself still stops the rest.
+    took and which page failed with what.
     """
     gate = asyncio.Semaphore(limit)
     stopped = False
+    failed: Exception | None = None
     run = steplog.current() if label is not None else None
 
+    async def run_one(item: T) -> None:
+        if run is None or label is None:
+            await work(item)
+            return
+        started = time.perf_counter()
+        try:
+            await work(item)
+        except Exception as exc:
+            page = label(item)
+            if not run.has_failed(page):
+                outcome = "paused" if isinstance(exc, ProcessingPaused) else "failed"
+                run.page_failed(page, exc, outcome, (time.perf_counter() - started) * 1000)
+            raise
+        run.page_ok(label(item), (time.perf_counter() - started) * 1000)
+
     async def one(item: T) -> None:
-        nonlocal stopped
+        nonlocal stopped, failed
         async with gate:
-            if stopped or (stop is not None and await stop()):
-                stopped = True
+            if failed is not None:
                 return
-            if run is None or label is None:
-                await work(item)
-                return
-            started = time.perf_counter()
             try:
-                await work(item)
-            except Exception as exc:
-                page = label(item)
-                if not run.has_failed(page):
-                    outcome = "paused" if isinstance(exc, ProcessingPaused) else "failed"
-                    run.page_failed(page, exc, outcome, (time.perf_counter() - started) * 1000)
+                if stopped or (stop is not None and await stop()):
+                    stopped = True
+                    return
+                if failed is not None:  # another item failed while `stop` was being asked
+                    return
+                await run_one(item)
+            except BatchRunClosed:
                 raise
-            run.page_ok(label(item), (time.perf_counter() - started) * 1000)
+            except Exception as exc:
+                failed = failed or exc
 
     tasks = [asyncio.create_task(one(item)) for item in items]
     try:
@@ -643,6 +692,8 @@ async def bounded[T](
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+    if failed is not None:
+        raise failed
     if stopped:
         raise ProcessingPaused("cancelled")
 
@@ -1178,6 +1229,40 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
     entry_floor = services.kit.settings.entry_coverage_floor
     batches = [waiting[i : i + size] for i in range(0, len(waiting), size)]
     done = 0
+    # The first pause or error any batch met. No new call is asked for after it; calls already waiting for a slot
+    # or in back-off are still sent (after `cost_guard` the kit's re-check refuses them; after `service_busy` or
+    # `model_unavailable` they run their own retry schedule).
+    halted: Exception | None = None
+
+    def halt(error: Exception) -> None:
+        nonlocal halted
+        halted = halted or error
+
+    def heard[T](work: Callable[[T], Awaitable[None]]) -> Callable[[T], Awaitable[None]]:
+        """`work`, with any error it raises noted at once, before the items still running go on."""
+
+        async def run(item: T) -> None:
+            try:
+                await work(item)
+            except BatchRunClosed:
+                raise
+            except Exception as exc:
+                halt(exc)
+                raise
+
+        return run
+
+    calls = _shared(_sort_calls, services.kit, limits.concurrency)
+
+    async def ask(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        async with calls:
+            if halted is not None:  # asked once the call's turn has come: the wait can be long
+                raise halted
+            try:
+                return await _ask(*args, **kwargs)
+            except ProcessingPaused as exc:
+                halt(exc)
+                raise
 
     async def one_batch(batch: Sequence[tuple[uuid.UUID, int]]) -> None:
         with steplog.batch_usage([page_no for _, page_no in batch]) as usage:
@@ -1190,12 +1275,18 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
         async def load(item: tuple[uuid.UUID, int]) -> None:
             loaded[item[0]] = await _load_page(ctx, services, pack, who, item[0])
 
-        await bounded(list(batch), load, _width(CONCURRENCY), _stop(ctx, scope))
+        await bounded(list(batch), heard(load), _width(CONCURRENCY), _stop(ctx, scope))
         askable = [(page_id, page_no) for page_id, page_no in batch if loaded[page_id].stored]
         answers: dict[int, Mapping[str, Any]] = {}
         asked = False
 
-        async def ask_pages(group: Sequence[tuple[uuid.UUID, int]]) -> dict[int, Mapping[str, Any]]:
+        def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
+            here = loaded[page[0]]
+            return bool(extract.sort_facts(here.masked.restore(answer), here.texts, here.struck).refused)
+
+        async def ask_pages(
+            group: Sequence[tuple[uuid.UUID, int]], answered: dict[int, Mapping[str, Any]]
+        ) -> dict[int, Mapping[str, Any]]:
             """One call for the group, asked twice if a page failed provenance. A group with no usable answer
             at all (cut off at the output limit) is split in half and each half asked again, down to single
             pages, so one oversized answer never costs the pages their extraction."""
@@ -1225,7 +1316,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
 
                 async def on_bedrock(sub: Sequence[tuple[uuid.UUID, int]]) -> Mapping[str, Any] | None:
                     usage.asked(len(sub))
-                    return await _ask(
+                    return await ask(
                         ctx, services, bedrock_task, pack, who, text_of(sub), subject_of(sub), "bedrock",
                         cut_off_raises=True,
                     )  # fmt: skip
@@ -1233,7 +1324,7 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 found: dict[int, Mapping[str, Any]] = {}
                 size_ = max(1, fits)
                 for i in range(0, len(part), size_):
-                    found.update(await answer_group(part[i : i + size_], on_bedrock, refused))
+                    found.update(await answer_group(part[i : i + size_], on_bedrock, refused, answered))
                 return {"pages": list(found.values())} if found else None
 
             async def ask_group(part: Sequence[tuple[uuid.UUID, int]]) -> Mapping[str, Any] | None:
@@ -1241,29 +1332,36 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 text, part_subject = text_of(part), subject_of(part)
                 try:
                     try:
-                        return await _ask(ctx, services, task, pack, who, text, part_subject, None, cut_off_raises=True)
+                        return await ask(ctx, services, task, pack, who, text, part_subject, None, cut_off_raises=True)
                     except OutputTruncated:
                         # A page cut off on its own is asked once with the provider's wider cap (and, if it is
                         # still cut off, given up by `answer_group`); a group is split by `answer_group`.
                         wider = limits.widest_output_tokens
                         if len(part) > 1 or wider <= task.max_tokens:
                             raise
-                        return await _ask(
+                        return await ask(
                             ctx, services, replace(task, max_tokens=wider), pack, who, text, part_subject, None,
                             cut_off_raises=True,
                         )  # fmt: skip
                 except TooLargeForFallback as too_large:
                     return await ask_bedrock(part, too_large.pages_per_call)
 
-            def refused(page: tuple[uuid.UUID, int], answer: Mapping[str, Any]) -> bool:
-                here = loaded[page[0]]
-                return bool(extract.sort_facts(here.masked.restore(answer), here.texts, here.struck).refused)
+            return await answer_group(group, ask_group, refused, answered)
 
-            return await answer_group(group, ask_group, refused)
-
+        unanswered: set[uuid.UUID] = set()  # pages a pause or an error left without a complete answer: read again later
         if askable:
             asked = True
-            answers = await ask_pages(askable)
+            answered: dict[int, Mapping[str, Any]] = {}
+            try:
+                answers = await ask_pages(askable, answered)
+            except Exception as exc:  # noqa: BLE001 - kept in `halted` and raised once the paid answers are stored
+                halt(exc)
+                answers = {
+                    no: answered[no]
+                    for page_id, no in askable
+                    if no in answered and not refused((page_id, no), answered[no])
+                }
+                unanswered = {page_id for page_id, no in askable if no not in answers}
 
         async def finish_page(item: tuple[uuid.UUID, int]) -> None:
             nonlocal done
@@ -1315,8 +1413,12 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
             )
             if reason in ("no_facts", "low_coverage") or thin_entries:  # little to show: ask once more, on its own
                 again_text = extract.batch_text([(page_no, loaded_page.text)])
-                async with second_asks:
-                    again_raw = await _ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                try:
+                    async with second_asks:
+                        again_raw = await ask(ctx, services, task, pack, who, again_text, loaded_page.subject)
+                except Exception as exc:  # noqa: BLE001 - kept in `halted`, raised when the batch is done
+                    halt(exc)
+                    return  # the second ask is still owed: the page is left to be read again
                 again = extract.pages_of(again_raw).get(page_no) if again_raw is not None else None
                 if again is not None:
                     again = loaded_page.masked.restore(again)
@@ -1415,17 +1517,30 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 )
             done += 1
 
+        async def finish_alone(item: tuple[uuid.UUID, int]) -> None:
+            """One page that cannot be stored costs only itself: the answer's other pages are paid for."""
+            try:
+                await finish_page(item)
+            except BatchRunClosed:
+                raise
+            except Exception as exc:  # noqa: BLE001 - kept in `halted`, raised when the batch is done
+                halt(exc)
+
         # Pages with little to show are asked again alongside each other; their writes still go one at a time.
-        await bounded(list(batch), finish_page, _width(CONCURRENCY))
+        still = [item for item in batch if item[0] not in unanswered]
+        await bounded(still, finish_alone, _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
         await _report_batch(ctx, scope, done, len(waiting))
+        if halted is not None:
+            raise halted
 
     second_asks = asyncio.Semaphore(_width(_extract_concurrency(ctx, services)))  # shared by every batch
     writes = asyncio.Lock()
     if scope is None:
         _start_sort_clock(ctx)
     try:
-        await bounded(batches, one_batch, _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
+        with _database_gate(ctx):
+            await bounded(batches, heard(one_batch), _width(_extract_concurrency(ctx, services)), _stop(ctx, scope))
     except BatchRunClosed:
         return 0
     if scope is None:
@@ -1755,10 +1870,9 @@ def _ocr_slot(ctx: JobContext, services: PipelineServices) -> contextlib.Abstrac
 
 
 def _extract_concurrency(ctx: JobContext, services: PipelineServices) -> int:
-    """Calls to the model in flight at once: the provider's own limit, never more than the worker's pool
-    less a small reserve (and always at least one)."""
-    room = max(1, ctx.database.max_size - POOL_RESERVE)
-    return min(services.kit.primary_limits.concurrency, room) if services.kit is not None else min(CONCURRENCY, room)
+    """Batches of pages worked on at once: the provider's own limit on calls. Jobs sorting together share that many
+    calls (`_sort_calls`). The pool does not bound it (`_database_gate` holds the database work around the calls)."""
+    return services.kit.primary_limits.concurrency if services.kit is not None else CONCURRENCY
 
 
 def _pending(services: PipelineServices, step: str) -> steplog.Pending:

@@ -78,11 +78,11 @@ Copy every name from `api/.env.example` into both services (Railway "shared vari
   pooler lets only its **pool size** of clients in at once per role (Supabase default 15, set under Database > Connection
   pooling). Keep `WORKER_DB_POOL_MAX + WORKER_QUEUE_POOL_MAX` below the pooler's pool size, or the pooler answers
   `EMAXCONNSESSION` and jobs stop. Raise the pooler's pool size first, then these. Model calls in flight follow
-  `WORKER_DB_POOL_MAX` (less a reserve of two): with the defaults, only about **8 model calls run at once**, on 10 + 4
-  pooler connections per worker replica. A **second worker replica**, or any other client connecting as the same pooler
+  the provider's limit, not the pool: the sort step's database work holds at most `WORKER_DB_POOL_MAX` less two per
+  job, on 10 + 4 pooler connections per worker replica by default. A **second worker replica**, or any other client connecting as the same pooler
   role (`app_worker`), adds its own connections to the same pool of 15 and needs more pooler capacity first: raise the
   Supabase pool size, then `WORKER_DB_POOL_MAX` / `WORKER_QUEUE_POOL_MAX`, keeping every replica's two pools together
-  below the pooler's pool size. More model calls at once need a bigger `WORKER_DB_POOL_MAX`, never a bigger reserve.
+  below the pooler's pool size.
 - `WEB_CONCURRENCY` (default 1) and `API_DB_POOL_MAX` (default 10), API only: uvicorn processes per replica, and the database pool of each process. The `api` service sets 2 and 8 (connection budget above); change them only together with that table.
 - `API_DB_ACQUIRE_TIMEOUT_SECONDS` (default 2), `API_DB_MAX_WAITING` (default 50), `API_DB_STATEMENT_TIMEOUT_MS` (default 5000, 0 = off): the API pool fails fast. A request that cannot get a connection in time, finds more than that many already waiting, or runs a statement past the limit gets 503 `busy` with `Retry-After: 2` (failure mode F53). The worker's pool has none of these limits.
 - `OPS_METRICS_TOKEN`: long random string. `GET /v1/internal/metrics` with `Authorization: Bearer <token>` returns the API's pool, event-loop lag and provider 429 counts, plus queue depth, oldest wait and job run times from the database (numbers only). Unset, the route answers 404. The worker logs the same snapshot every 60 seconds. Generate with `openssl rand -base64 32`; never paste it into chat.
