@@ -809,3 +809,32 @@ def clamd_settings(env: Mapping[str, str] | None = None) -> ClamdSettings:
     if not 0 <= wake_s < float("inf"):
         raise ConfigError("CLAMD_WAKE_S must be zero or more seconds")
     return ClamdSettings(host=host, port=port, timeout_s=timeout_s, wake_s=wake_s)
+
+
+# --- sleeping when idle (Railway Serverless) -------------------------------------------------------------------------
+
+WORKER_WAKE_PORT = 8080
+MIN_WORKER_IDLE_S = 120  # well over the minute in which the API does not repeat a wake call (app/core/wake.py)
+
+
+def worker_idle_seconds(env: Mapping[str, str] | None = None) -> int | None:
+    """WORKER_IDLE_SECONDS: after this long with nothing to do a worker closes its database connections until a
+    request wakes it. Unset (None): the worker never goes quiet."""
+    source = os.environ if env is None else env
+    if not source.get("WORKER_IDLE_SECONDS", "").strip():
+        return None
+    return env_int(source, "WORKER_IDLE_SECONDS", MIN_WORKER_IDLE_S, minimum=MIN_WORKER_IDLE_S)
+
+
+def worker_port(env: Mapping[str, str] | None = None) -> int:
+    """PORT: where a sleeping worker listens for its wake call."""
+    return env_int(os.environ if env is None else env, "PORT", WORKER_WAKE_PORT, minimum=1)
+
+
+def worker_wake_urls(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """WORKER_WAKE_URLS: comma-separated private URLs of the workers to wake. Unset: nothing is called."""
+    source = os.environ if env is None else env
+    urls = tuple(u.strip() for u in source.get("WORKER_WAKE_URLS", "").split(",") if u.strip())
+    if not all(u.startswith(("http://", "https://")) for u in urls):
+        raise ConfigError("WORKER_WAKE_URLS must be http(s) URLs separated by commas")
+    return urls

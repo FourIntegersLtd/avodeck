@@ -2,7 +2,8 @@
 
 It builds the worker as `app.worker.main` does, so every slice's schedules are registered, then calls
 `catch_up` for each from its last run to today (UTC). `claim_scheduled_run` runs each date once (F28),
-so this is safe beside the worker's own housekeeping loop. Logs hold schedule names and counts only.
+so this is safe beside the worker's own housekeeping loop.
+With `WORKER_WAKE_URLS` it then wakes the workers. Logs hold schedule names and counts only.
 Exit 0 when all ran, 1 when any raised (the others still run).
 """
 
@@ -14,8 +15,10 @@ import sys
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 
+from app.core.config import worker_wake_urls
 from app.core.features import DEFAULT_PACKAGE, WORKER_HOOK, start_features
 from app.core.jobs import JobWorker
+from app.core.wake import WorkerWaker
 from app.worker.main import build_worker, start_observability
 
 logger = logging.getLogger("app.worker.schedules")
@@ -45,6 +48,8 @@ async def run(env: Mapping[str, str] | None = None, *, features: str = DEFAULT_P
             _, failed = await run_schedules(worker, datetime.now(UTC).date())
     finally:
         await worker.database.close()
+    # This run may have written work (deferred mail, jobs) with the workers asleep.
+    await WorkerWaker(worker_wake_urls(env)).wake_all()
     return 1 if failed else 0
 
 

@@ -1,7 +1,9 @@
 // The live hub: the only place in the app that opens an EventSource. One stream per open case
 // (GET /v1/cases/{id}/events) carries the progress of every background job on that case. Every screen
 // that waits listens to it through the hooks below, so the browser never uses more than one connection
-// per case and never polls. A stream is opened by the first listener and closed by the last.
+// per case and never polls. A stream is opened by the first listener and closed by the last. It also rests
+// (closed, reopened on return) while no job is queued or running and the tab is hidden or left alone for 5
+// minutes, so that an open tab does not keep a sleeping server awake.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, apiOrigin, unwrap } from "../platform-client";
 
@@ -20,6 +22,7 @@ export interface LiveJob {
 
 interface Entry {
   source: EventSource;
+  resting: boolean;
   retry?: number;
   count: number;
   jobs: LiveJob[] | null;
@@ -30,6 +33,51 @@ const CLOSED = 2; // EventSource.readyState: the browser has given up on this st
 const RELOAD_MS = 2000;
 const RECONNECT_MS = [2000, 5000, 15000, 30000]; // the browser gives up on a refused stream for good, so we reopen it ourselves
 const entries = new Map<string, Entry>();
+
+const AWAY_MS = 300_000;
+const LOOK_MS = 30_000;
+const INPUTS = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"] as const;
+const ACTIVE = new Set(["queued", "running"]);
+let lastInput = Date.now();
+let lookTimer: number | undefined;
+
+const away = () => document.visibilityState === "hidden" || Date.now() - lastInput > AWAY_MS;
+
+/** Close a stream nobody is watching; open a rested one when somebody is again. */
+function settle(caseId: string, entry: Entry): void {
+  const rest = away() && entry.jobs !== null && !entry.jobs.some((j) => ACTIVE.has(j.status));
+  if (rest && !entry.resting) {
+    entry.resting = true;
+    entry.source.close();
+    window.clearTimeout(entry.retry);
+  } else if (entry.resting && !away()) {
+    entry.resting = false;
+    connect(caseId, entry, 0);
+  }
+}
+
+const settleAll = () => entries.forEach((entry, caseId) => settle(caseId, entry));
+
+function touched(): void {
+  lastInput = Date.now();
+  entries.forEach((entry, caseId) => {
+    if (entry.resting) settle(caseId, entry);
+  });
+}
+
+function shown(): void {
+  if (document.visibilityState !== "hidden") lastInput = Date.now();
+  settleAll();
+}
+
+/** Listen for the person coming and going only while there is a stream. */
+function watch(on: boolean): void {
+  const change = on ? "addEventListener" : "removeEventListener";
+  INPUTS.forEach((name) => document[change](name, touched, { passive: true }));
+  document[change]("visibilitychange", shown);
+  window.clearInterval(lookTimer);
+  lookTimer = on ? window.setInterval(settleAll, LOOK_MS) : undefined; // clock, not data: it asks the server nothing
+}
 
 /** Keep the old object for every job that has not changed, so a screen only redraws for its own job. */
 function share(before: LiveJob[] | null, next: LiveJob[]): LiveJob[] {
@@ -48,6 +96,7 @@ function connect(caseId: string, entry: Entry, attempt: number): void {
     const data = JSON.parse(e.data) as { jobs: LiveJob[] };
     entry.jobs = share(entry.jobs, data.jobs);
     entry.listeners.forEach((listener) => listener());
+    settle(caseId, entry);
   };
   source.onerror = () => {
     // While the browser is retrying by itself there is nothing to do. A stream it has given up on was
@@ -58,13 +107,13 @@ function connect(caseId: string, entry: Entry, attempt: number): void {
     const wait = RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]!;
     entry.retry = window.setTimeout(() => { // clock, not data: it spaces out reconnects
       entry.retry = undefined;
-      if (entries.get(caseId) === entry && entry.count > 0) connect(caseId, entry, attempt + 1);
+      if (entries.get(caseId) === entry && entry.count > 0 && !entry.resting) connect(caseId, entry, attempt + 1);
     }, wait);
   };
 }
 
 function open(caseId: string): Entry {
-  const entry = { count: 0, jobs: null, listeners: new Set() } as unknown as Entry;
+  const entry = { count: 0, jobs: null, listeners: new Set(), resting: false } as unknown as Entry;
   connect(caseId, entry, 0);
   return entry;
 }
@@ -73,6 +122,10 @@ function open(caseId: string): Entry {
 export function subscribeToCase(caseId: string, listener: () => void): () => void {
   let entry = entries.get(caseId);
   if (!entry) {
+    if (entries.size === 0) {
+      lastInput = Date.now();
+      watch(true);
+    }
     entry = open(caseId);
     entries.set(caseId, entry);
   }
@@ -86,6 +139,7 @@ export function subscribeToCase(caseId: string, listener: () => void): () => voi
       mine.source.close();
       window.clearTimeout(mine.retry);
       if (entries.get(caseId) === mine) entries.delete(caseId);
+      if (entries.size === 0) watch(false);
     }
   };
 }
