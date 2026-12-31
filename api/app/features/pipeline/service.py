@@ -595,19 +595,32 @@ def _width(wanted: int) -> int:
     return wanted if cap is None or job_checkouts.get() is None else min(wanted, cap)
 
 
+# Shared by every job sorting in this process: the connections their database work holds (by pool), and the model
+# calls they have in flight or waiting for a request slot (by kit).
+_sort_checkouts: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+_sort_calls: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+
+def _shared(gates: weakref.WeakKeyDictionary[Any, asyncio.Semaphore], owner: Any, size: int) -> asyncio.Semaphore:
+    """The one gate for `owner`, made with `size` permits the first time it is asked for."""
+    gate = gates.get(owner)
+    if gate is None:
+        gate = gates[owner] = asyncio.Semaphore(size)
+    return gate
+
+
 @contextlib.contextmanager
 def _database_gate(ctx: JobContext) -> Iterator[None]:
     """Model calls run far more at once than the pool has connections (a call holds none while the model answers),
-    so for this block the job's tasks hold at most the pool less its reserve and wait their turn for a permit
-    (`Database.job()` takes one). A page-batch job keeps its own, smaller limit. No task may take a second
-    connection while it holds one.
-
-    The limit is this job's own: it holds for one job only. Several jobs sorting at once can together ask for more
-    than the pool has, and the excess then waits in the pool, up to its acquire timeout (`PoolBusy`)."""
+    so for this block tasks hold at most the pool less its reserve and wait their turn for a permit
+    (`Database.job()` takes one). Every job sorting on the same pool shares the permits, so several cases at once
+    cannot crowd the pool. A page-batch job keeps its own, smaller limit. No task may take a second connection
+    while it holds one."""
     if job_checkouts.get() is not None:
         yield
         return
-    token = job_checkouts.set(asyncio.Semaphore(checkout_cap(pool_max=ctx.database.max_size, concurrency=1)))
+    cap = checkout_cap(pool_max=ctx.database.max_size, concurrency=1)
+    token = job_checkouts.set(_shared(_sort_checkouts, ctx.database, cap))
     try:
         yield
     finally:
@@ -1239,14 +1252,17 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
 
         return run
 
+    calls = _shared(_sort_calls, services.kit, limits.concurrency)
+
     async def ask(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
-        if halted is not None:
-            raise halted
-        try:
-            return await _ask(*args, **kwargs)
-        except ProcessingPaused as exc:
-            halt(exc)
-            raise
+        async with calls:
+            if halted is not None:  # asked once the call's turn has come: the wait can be long
+                raise halted
+            try:
+                return await _ask(*args, **kwargs)
+            except ProcessingPaused as exc:
+                halt(exc)
+                raise
 
     async def one_batch(batch: Sequence[tuple[uuid.UUID, int]]) -> None:
         with steplog.batch_usage([page_no for _, page_no in batch]) as usage:
@@ -1501,9 +1517,18 @@ async def _extract(ctx: JobContext, services: PipelineServices, scope: BatchScop
                 )
             done += 1
 
+        async def finish_alone(item: tuple[uuid.UUID, int]) -> None:
+            """One page that cannot be stored costs only itself: the answer's other pages are paid for."""
+            try:
+                await finish_page(item)
+            except BatchRunClosed:
+                raise
+            except Exception as exc:  # noqa: BLE001 - kept in `halted`, raised when the batch is done
+                halt(exc)
+
         # Pages with little to show are asked again alongside each other; their writes still go one at a time.
         still = [item for item in batch if item[0] not in unanswered]
-        await bounded(still, heard(finish_page), _width(CONCURRENCY))
+        await bounded(still, finish_alone, _width(CONCURRENCY))
         usage.log(ctx.job_id, ctx.case_id)
         await _report_batch(ctx, scope, done, len(waiting))
         if halted is not None:
@@ -1845,8 +1870,8 @@ def _ocr_slot(ctx: JobContext, services: PipelineServices) -> contextlib.Abstrac
 
 
 def _extract_concurrency(ctx: JobContext, services: PipelineServices) -> int:
-    """Calls to the model in flight at once: the provider's own limit. The pool does not bound it
-    (`_database_gate` holds the database work around the calls)."""
+    """Batches of pages worked on at once: the provider's own limit on calls. Jobs sorting together share that many
+    calls (`_sort_calls`). The pool does not bound it (`_database_gate` holds the database work around the calls)."""
     return services.kit.primary_limits.concurrency if services.kit is not None else CONCURRENCY
 
 
