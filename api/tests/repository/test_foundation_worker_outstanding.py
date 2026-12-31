@@ -4,8 +4,9 @@ that is rolled back."""
 
 from __future__ import annotations
 
+import contextlib
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 
 import psycopg
 import pytest
@@ -72,7 +73,7 @@ def test_an_empty_queue_is_nothing_to_do(db: tuple[psycopg.Connection, uuid.UUID
     queue_row(conn, "todo", queue="another_queue")
     job(conn, case, "done")
     job(conn, case, "failed", "job_error")
-    job(conn, case, "queued")  # no queue row: waiting on a person (a case on hold), not on a worker
+    job(conn, case, "queued", "case_on_hold")  # waiting on a person, not on a worker
     job(conn, case, "paused", "processing_paused")
     deferred(conn, "done")
     deferred(conn, "pending", expired=True)
@@ -105,21 +106,73 @@ def test_a_job_only_a_sweep_can_move_is_work_unless_its_case_is_on_hold(
     assert outstanding(conn) is False
 
 
+def test_a_queued_job_the_orphan_sweep_will_put_back_is_work(db: tuple[psycopg.Connection, uuid.UUID]) -> None:
+    conn, case = db
+    job(conn, case, "queued")  # its queue row is gone: `requeue_orphaned_jobs` puts it back
+    assert outstanding(conn) is True
+    conn.execute("update app.cases set status = 'deleted' where id = %s", (case,))
+    assert outstanding(conn) is False
+
+
+def copies(conn: psycopg.Connection, case: uuid.UUID, status: str, *, ago: int) -> None:
+    conn.execute(
+        "insert into app.jobs (id, case_id, kind, status, error_code, created_at)"
+        " values (%s, %s, 'compare_copies', %s, %s, now() - make_interval(mins => %s))",
+        (uuid.uuid4(), case, status, "job_error" if status == "failed" else None, ago),
+    )
+
+
+def test_a_failed_comparison_the_sweep_will_queue_again_is_work(db: tuple[psycopg.Connection, uuid.UUID]) -> None:
+    conn, case = db
+    copies(conn, case, "failed", ago=1)
+    assert outstanding(conn) is True
+    conn.execute("update app.cases set on_hold = true where id = %s", (case,))
+    assert outstanding(conn) is False
+
+
+def test_a_comparison_the_sweep_has_given_up_on_is_not_work(db: tuple[psycopg.Connection, uuid.UUID]) -> None:
+    conn, case = db
+    for ago in range(5, 0, -1):
+        copies(conn, case, "failed", ago=ago)
+    assert outstanding(conn) is False
+
+
+def test_a_failed_comparison_that_later_worked_is_not_work(db: tuple[psycopg.Connection, uuid.UUID]) -> None:
+    conn, case = db
+    copies(conn, case, "failed", ago=2)
+    copies(conn, case, "done", ago=1)
+    assert outstanding(conn) is False
+
+
 def test_only_the_worker_may_ask(api_dsn: str) -> None:
     with psycopg.connect(api_dsn) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("select app.worker_has_outstanding_work(%s)", ([QUEUE],))
 
 
 @pytest.mark.anyio
-async def test_the_job_worker_asks_about_every_queue(worker_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core.db import Database
-    from tests.support.jobs import isolated_registry, open_worker
+@pytest.mark.parametrize("answer", [True, False])
+async def test_the_job_worker_asks_about_every_queue(answer: bool) -> None:
+    from app.core.jobs import JobWorker
+    from tests.support.jobs import isolated_registry
 
     registry = isolated_registry(split_queues=True)
-    database = Database(worker_dsn, max_size=2)
-    await database.open()
-    try:
-        async with open_worker(registry, database, worker_dsn) as worker:
-            assert await worker.has_outstanding_work() in (True, False)
-    finally:
-        await database.close()
+    asked: list[object] = []
+
+    class Cursor:
+        async def fetchone(self) -> tuple[bool]:
+            return (answer,)
+
+    class Connection:
+        async def execute(self, sql: str, params: tuple[object, ...]) -> Cursor:
+            asked.append(params[0])
+            return Cursor()
+
+    class Database:
+        @contextlib.asynccontextmanager
+        async def anonymous(self) -> AsyncIterator[Connection]:
+            yield Connection()
+
+    worker = JobWorker(registry, database=Database(), dsn="postgresql://unused")  # type: ignore[arg-type]
+    assert await worker.has_outstanding_work() is answer
+    assert asked == [registry.all_queues]
+    assert len(set(registry.all_queues)) > 1

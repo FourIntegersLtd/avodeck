@@ -196,3 +196,74 @@ async def test_the_worker_only_sleeps_when_the_setting_is_there(monkeypatch: pyt
     key = {"KEY_PROVIDER": "local", "LOCAL_MASTER_KEY": os.environ["LOCAL_MASTER_KEY"]}
     await worker_main.run({**key, "WORKER_IDLE_SECONDS": "300", "PORT": "9001"})
     assert seen == [(300, 9001)]
+
+
+async def test_stop_while_the_worker_is_still_opening_ends_it() -> None:
+    from app.worker.idle import sleep_when_idle
+
+    events: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def never_opens() -> AsyncIterator[Awake]:
+        try:
+            events.append("opening")
+            await asyncio.Event().wait()  # the database open retry
+            yield Awake(running=asyncio.Future(), has_work=nothing)
+        finally:
+            events.append("cleaned up")
+
+    async def nothing() -> bool:
+        return False
+
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        sleep_when_idle(never_opens, wake=asyncio.Event(), stop=stop, idle_seconds=60, check_seconds=0.02)
+    )
+    await asyncio.sleep(0.05)
+    stop.set()
+    done, _ = await asyncio.wait({task}, timeout=2)
+    task.cancel()
+    assert done and task.result() is None
+    assert events == ["opening", "cleaned up"]
+
+
+async def test_a_worker_cancelled_while_opening_closes_what_it_had_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.worker import main as worker_main
+
+    events: list[str] = []
+
+    class Database:
+        async def open(self) -> None:
+            events.append("opening")
+            await asyncio.Event().wait()
+
+        async def close(self) -> None:
+            events.append("database closed")
+
+    class Worker:
+        database = Database()
+
+    async def started(**kwargs: object) -> None:
+        return None
+
+    async def stopped() -> None:
+        events.append("sandbox stopped")
+
+    monkeypatch.setattr(worker_main, "build_worker", lambda env, features: Worker())
+    for name in ("scanner_from_env", "check_cell_key"):
+        monkeypatch.setattr(worker_main, name, lambda source: None)
+    monkeypatch.setattr(worker_main, "sweep_scratch", lambda: None)
+    monkeypatch.setattr(worker_main, "check_pipeline_window", lambda source, concurrency: None)
+    monkeypatch.setattr(worker_main.sandbox, "start", started)
+    monkeypatch.setattr(worker_main.sandbox, "stop", stopped)
+
+    async def open_it() -> None:
+        async with worker_main.opened({}, "app.features"):
+            raise AssertionError("never opens")
+
+    task = asyncio.create_task(open_it())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert events == ["opening", "sandbox stopped", "database closed"]

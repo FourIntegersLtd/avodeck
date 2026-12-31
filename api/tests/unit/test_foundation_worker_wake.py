@@ -9,7 +9,7 @@ from typing import cast
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 
 from app.core.wake import WakeWorkersMiddleware, WorkerWaker
 
@@ -88,13 +88,19 @@ async def test_giving_up_logs_the_type_only_and_the_next_change_tries_again(capl
 async def test_a_poke_never_waits_for_the_worker() -> None:
     release = asyncio.Event()
 
+    answered: list[str] = []
+
     async def slow(url: str) -> None:
         await release.wait()
+        answered.append(url)
 
     waker = WorkerWaker(URLS, send=slow)
     waker.poke()  # not a coroutine: the request goes on
+    await asyncio.sleep(0)
+    assert answered == []
     release.set()
     await waker.drain()
+    assert sorted(answered) == sorted(URLS)
     await waker.aclose()
 
 
@@ -126,6 +132,36 @@ async def test_only_state_changing_requests_wake(method: str, pokes: int) -> Non
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app(waker)), base_url="http://t") as client:
         await client.request(method, "/x")
     assert waker.pokes == pokes
+
+
+@pytest.mark.parametrize(("status", "pokes"), [(202, 1), (303, 1), (400, 0), (403, 0), (409, 0), (429, 0), (503, 1)])
+async def test_a_refused_request_wakes_nothing(status: int, pokes: int) -> None:
+    waker = Recorder()
+    app = FastAPI()
+
+    @app.post("/x")
+    async def x() -> Response:
+        return Response(status_code=status)
+
+    app.add_middleware(WakeWorkersMiddleware, waker=cast(WorkerWaker, waker))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/x")
+    assert waker.pokes == pokes
+
+
+async def test_a_request_that_crashes_still_wakes() -> None:
+    waker = Recorder()
+    app = FastAPI()
+
+    @app.post("/x")
+    async def x() -> None:
+        raise RuntimeError("boom")
+
+    app.add_middleware(WakeWorkersMiddleware, waker=cast(WorkerWaker, waker))
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        await client.post("/x")
+    assert waker.pokes == 1
 
 
 async def test_the_api_wakes_workers_at_start_up(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -535,4 +535,72 @@ describe("a resting tab lets the stream go", () => {
     expect(latest().closed).toBe(false);
     unmount();
   });
+
+  test.each(["resuming", "key_service_unreachable", "service_busy", "model_unavailable", "busy_processing"])(
+    "a pause that ends by itself (%s) keeps the stream open in a hidden tab",
+    (error_code) => {
+      const spy = visibility().mockReturnValue("visible");
+      const { unmount } = renderHook(() => useCaseJobs(`rest-${error_code}`));
+      show(spy, "hidden");
+      act(() => latest().emit([job({ status: "paused", error_code })]));
+      expect(latest().closed).toBe(false);
+      act(() => latest().emit([job({ status: "paused", error_code: "cost_guard" })]));
+      expect(latest().closed).toBe(true);
+      unmount();
+      spy.mockRestore();
+    },
+  );
+
+  test("code waiting for a job keeps the stream open in a hidden tab, though the job is not listed yet", async () => {
+    const spy = visibility().mockReturnValue("hidden");
+    const wait = waitForJob("rest4", "j9", { timeoutMs: 60_000 });
+    latest().emit([]);
+    expect(latest().closed).toBe(false);
+    latest().emit([job({ id: "j9", status: "done" })]);
+    await expect(wait).resolves.toMatchObject({ id: "j9" });
+    expect(latest().closed).toBe(true);
+    spy.mockRestore();
+  });
+
+  test("a followed case stays open in a hidden tab until it is let go", () => {
+    const spy = visibility().mockReturnValue("hidden");
+    const screen = renderHook(() => useCaseJobs("rest5"));
+    const follow = followCase("rest5");
+    act(() => latest().emit([job({ status: "done" })]));
+    expect(latest().closed).toBe(false);
+    follow.close();
+    expect(latest().closed).toBe(true);
+    screen.unmount();
+    spy.mockRestore();
+  });
+
+  test("a new listener or waiter reopens a rested stream", async () => {
+    const spy = visibility().mockReturnValue("hidden");
+    const first = renderHook(() => useCaseJobs("rest6"));
+    act(() => latest().emit([job({ status: "done" })]));
+    expect(latest().closed).toBe(true);
+    const wait = waitForJob("rest6", "j9", { timeoutMs: 60_000 });
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(latest().closed).toBe(false);
+    latest().emit([job({ id: "j9", status: "done" })]);
+    await expect(wait).resolves.toMatchObject({ id: "j9" });
+    expect(latest().closed).toBe(true);
+    const second = renderHook(() => useCaseJobs("rest6"));
+    expect(FakeEventSource.all).toHaveLength(3);
+    second.unmount();
+    first.unmount();
+    spy.mockRestore();
+  });
+
+  test("a screen waiting for how a job ends keeps the stream open until it knows", () => {
+    const spy = visibility().mockReturnValue("hidden");
+    const { result, unmount } = renderHook(() => useJobOutcome("rest7", "j1", 60_000));
+    act(() => latest().emit([job({ id: "other", status: "done" })]));
+    expect(latest().closed).toBe(false);
+    act(() => latest().emit([job({ status: "done" })]));
+    expect(result.current).toBe("done");
+    expect(latest().closed).toBe(true);
+    unmount();
+    spy.mockRestore();
+  });
 });

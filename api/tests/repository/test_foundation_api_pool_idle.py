@@ -1,5 +1,6 @@
 """With a minimum of 0 the pool closes every connection once idle, and the next request opens one again: it
-may wait longer than a request on a warm pool, which still fails fast (503 `busy`, F53)."""
+may need a new connection, so every wait is then the cold one. A pool that keeps connections still fails
+fast (503 `busy`, F53)."""
 
 from __future__ import annotations
 
@@ -40,8 +41,18 @@ async def test_an_idle_pool_closes_every_connection_and_the_next_request_still_s
         await database.close()
 
 
-async def test_a_warm_pool_still_fails_fast_when_busy(api_dsn: str) -> None:
-    database = Database(api_dsn, min_size=0, max_size=1, max_idle=600, acquire_timeout=0.2)
+async def test_a_second_request_behind_the_first_also_gets_the_cold_wait(api_dsn: str) -> None:
+    database = Database(api_dsn, min_size=0, max_size=2, max_idle=600, acquire_timeout=0.001)
+    await database.open()  # its own checkout marks the pool as just used, with one connection open
+    try:
+        async with database.anonymous():  # holds that connection: the next request needs a new one
+            await _ask(database)
+    finally:
+        await database.close()
+
+
+async def test_a_pool_that_keeps_connections_still_fails_fast_when_busy(api_dsn: str) -> None:
+    database = Database(api_dsn, min_size=1, max_size=1, acquire_timeout=0.2)
     await database.open()
     try:
         async with database.anonymous(), asyncio.timeout(3):
