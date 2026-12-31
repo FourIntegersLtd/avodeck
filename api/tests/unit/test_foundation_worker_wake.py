@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import cast
 
 import httpx
 import pytest
@@ -113,7 +114,7 @@ def _app(waker: Recorder) -> FastAPI:
         assert waker.pokes == 0, "the workers are woken after the work is committed, not before"
         return {"ok": True}
 
-    app.add_middleware(WakeWorkersMiddleware, waker=waker)
+    app.add_middleware(WakeWorkersMiddleware, waker=cast(WorkerWaker, waker))
     return app
 
 
@@ -143,7 +144,7 @@ async def test_the_api_wakes_workers_at_start_up(monkeypatch: pytest.MonkeyPatch
     async with app.router.lifespan_context(app):
         await app.state.worker_waker.drain()
     assert urls == [URLS[0]]
-    assert any(m.cls is WakeWorkersMiddleware for m in app.user_middleware)
+    assert WakeWorkersMiddleware in [cast(object, m.cls) for m in app.user_middleware]
 
 
 class _NoAuth:

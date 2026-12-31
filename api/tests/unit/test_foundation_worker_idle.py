@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Callable
 import pytest
 
 from app.core.config import ConfigError, worker_idle_seconds, worker_port, worker_wake_urls
+from app.worker.idle import Awake
 
 pytestmark = pytest.mark.anyio
 
@@ -78,8 +79,7 @@ class Sessions:
         self.run_ends = asyncio.Event()
 
     @contextlib.asynccontextmanager
-    async def __call__(self) -> AsyncIterator[object]:
-        from app.worker.idle import Awake
+    async def __call__(self) -> AsyncIterator[Awake]:
 
         self.events.append("open")
         running = asyncio.create_task(self.run_ends.wait())
