@@ -228,6 +228,7 @@ async def test_stop_while_the_worker_is_still_opening_ends_it() -> None:
 
 
 async def test_a_worker_cancelled_while_opening_closes_what_it_had_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import sandbox
     from app.worker import main as worker_main
 
     events: list[str] = []
@@ -254,8 +255,8 @@ async def test_a_worker_cancelled_while_opening_closes_what_it_had_opened(monkey
         monkeypatch.setattr(worker_main, name, lambda source: None)
     monkeypatch.setattr(worker_main, "sweep_scratch", lambda: None)
     monkeypatch.setattr(worker_main, "check_pipeline_window", lambda source, concurrency: None)
-    monkeypatch.setattr(worker_main.sandbox, "start", started)
-    monkeypatch.setattr(worker_main.sandbox, "stop", stopped)
+    monkeypatch.setattr(sandbox, "start", started)
+    monkeypatch.setattr(sandbox, "stop", stopped)
 
     async def open_it() -> None:
         async with worker_main.opened({}, "app.features"):
