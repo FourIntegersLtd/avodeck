@@ -25,6 +25,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, supp
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 
 import anyio
@@ -39,6 +40,12 @@ from app.core.errors import PoolBusy
 DEFAULT_MIN_SIZE = 4
 
 DEFAULT_MAX_SIZE = 10  # the API's pool
+
+DEFAULT_MAX_IDLE = 600.0  # seconds: psycopg_pool's own default
+
+# How long to wait for a connection when the pool may hold none (a minimum of 0, after a quiet spell): opening
+# one takes a new TLS connection and sign-in at the pooler, and the database project may itself be waking.
+COLD_ACQUIRE_TIMEOUT = 10.0
 
 # Roles that must never run the app, even if a misconfigured URL points at them.
 _PRIVILEGED_ROLES = frozenset({"postgres", "service_role", "supabase_admin", "app_migrator"})
@@ -107,19 +114,26 @@ class Database:
         acquire_timeout: float = 30.0,
         max_waiting: int = 0,
         statement_timeout_ms: int = 0,
+        max_idle: float | None = None,
     ) -> None:
         """`acquire_timeout` is how long a caller waits for a free connection and `max_waiting` how many may
         wait at once (0 = any number); past either, the caller gets `PoolBusy` (503 `busy`). A positive
         `statement_timeout_ms` cancels any statement that runs longer, also as `PoolBusy`. The API sets all
-        three; the worker keeps the defaults because bundle steps are long."""
+        three; the worker keeps the defaults because bundle steps are long.
+
+        With `min_size=0` an idle pool closes its connections one per `max_idle` seconds until none are left (so
+        a sleeping host sees no traffic), and the first caller after that may wait `COLD_ACQUIRE_TIMEOUT`."""
         # prepare_threshold=None: the cell uses the session pooler (ADR 0021), but a transaction pooler cannot keep
         # prepared statements, so none are made.
         self.max_size = max_size
         self.statement_timeout_ms = statement_timeout_ms
         self._holds: dict[AsyncConnection, _Hold] = {}  # request connections that may still be given back early
+        keep = min(DEFAULT_MIN_SIZE, max_size) if min_size is None else min_size
+        self._cold_timeout = max(acquire_timeout, COLD_ACQUIRE_TIMEOUT) if keep == 0 else None
+        self._used_at: float | None = None  # when a connection was last taken or given back
         self._pool = AsyncConnectionPool(
             dsn,
-            min_size=min(DEFAULT_MIN_SIZE, max_size) if min_size is None else min_size,
+            min_size=keep,
             max_size=max_size,
             open=False,
             timeout=acquire_timeout,
@@ -127,7 +141,22 @@ class Database:
             # autocommit: db.py sends BEGIN and COMMIT itself, so BEGIN shares a round trip with the
             # settings (psycopg's own BEGIN waits for its answer). Callers still get one transaction.
             kwargs={"prepare_threshold": None, "autocommit": True, "cursor_factory": _CountingCursor},
+            max_idle=DEFAULT_MAX_IDLE if max_idle is None else max_idle,
         )
+
+    @asynccontextmanager
+    async def _checkout(self) -> AsyncIterator[AsyncConnection]:
+        """A pooled connection. If the pool keeps none and has been quiet long enough to have closed them, the
+        wait is the cold one."""
+        cold = self._cold_timeout is not None and (
+            self._used_at is None or monotonic() - self._used_at >= self._pool.max_idle
+        )
+        async with self._pool.connection(timeout=self._cold_timeout if cold else None) as conn:
+            self._used_at = monotonic()
+            try:
+                yield conn
+            finally:
+                self._used_at = monotonic()
 
     def pool_stats(self) -> dict[str, int]:
         """The pool's own counters (`pool_size`, `pool_available`, `requests_waiting`): numbers only."""
@@ -137,7 +166,7 @@ class Database:
     async def open(self) -> None:
         """Open the pool and refuse to run as any role that could bypass RLS."""
         await self._pool.open(wait=True)
-        async with self._pool.connection() as conn:
+        async with self._checkout() as conn:
             cur = await conn.execute(
                 "select rolname, rolsuper or rolbypassrls from pg_roles where rolname = current_user"
             )
@@ -217,7 +246,7 @@ class Database:
         row: tuple[Any, ...] | None = None
         closed = False  # the closing statements have had their turn
         stack = AsyncExitStack()  # holds the pool's checkout, so `release` can end it before the request does
-        conn = await stack.enter_async_context(self._pool.connection())
+        conn = await stack.enter_async_context(self._checkout())
         hold = _Hold(stack)
         self._holds[conn] = hold
         try:
@@ -256,7 +285,7 @@ class Database:
                 if (statements or (touch and row is not None)) and hold.released:
                     # The connection went back to the pool early: borrow one again for what follows.
                     with anyio.CancelScope(shield=True), suppress(Exception):
-                        async with self._pool.connection() as again:
+                        async with self._checkout() as again:
                             await self._finish(again, row, lookup, touch, statements)
                 elif statements or (touch and row is not None):
                     with anyio.CancelScope(shield=True):  # nor skip the counts
@@ -332,7 +361,7 @@ class Database:
         COMMIT in one round trip; its first row, or None. For the signed-out lookups that run on
         every request (the session behind the cookie)."""
         settings = self._with_limits({"app.request_id": request_id, "TimeZone": "UTC"})
-        async with self._pool.connection() as conn:
+        async with self._checkout() as conn:
             try:
                 async with conn.pipeline():
                     await conn.execute("BEGIN")
@@ -352,7 +381,7 @@ class Database:
 
     @asynccontextmanager
     async def _transaction_unguarded(self, settings: dict[str, str]) -> AsyncIterator[AsyncConnection]:
-        async with self._pool.connection() as conn:
+        async with self._checkout() as conn:
             try:
                 # BEGIN and the settings in one round trip; the transaction outlives the pipeline.
                 async with conn.pipeline():

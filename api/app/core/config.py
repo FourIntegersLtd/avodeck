@@ -109,6 +109,8 @@ class DatabaseSettings:
     acquire_timeout_seconds: float = DEFAULT_API_ACQUIRE_TIMEOUT_SECONDS
     max_waiting: int = DEFAULT_API_MAX_WAITING
     statement_timeout_ms: int = DEFAULT_API_STATEMENT_TIMEOUT_MS
+    api_pool_min: int | None = None  # None: the pool keeps its own minimum
+    api_max_idle_seconds: float | None = None  # None: the pool's own idle time (10 minutes)
 
 
 TRANSACTION_MODE_PORT = "6543"  # Supabase's pooler in transaction mode: it cannot LISTEN
@@ -138,9 +140,16 @@ def database_settings(env: Mapping[str, str] | None = None) -> DatabaseSettings:
     if not url:
         raise ConfigError("DATABASE_URL is not set")
     direct = source.get("DATABASE_URL_DIRECT", "").strip() or None
+    pool_min = max_idle = None
+    if source.get("API_DB_POOL_MIN_SIZE", "").strip():
+        pool_min = env_int(source, "API_DB_POOL_MIN_SIZE", 0, minimum=0)
+    if source.get("API_DB_MAX_IDLE_SECONDS", "").strip():
+        max_idle = env_float(source, "API_DB_MAX_IDLE_SECONDS", 60, minimum=1)
     return DatabaseSettings(
         url=url,
         url_direct=direct,
+        api_pool_min=pool_min,
+        api_max_idle_seconds=max_idle,
         worker_pool_max=env_int(source, "WORKER_DB_POOL_MAX", DEFAULT_WORKER_POOL_MAX, minimum=1),
         queue_pool_max=env_int(source, "WORKER_QUEUE_POOL_MAX", DEFAULT_QUEUE_POOL_MAX, minimum=1),
         api_pool_max=env_int(source, "API_DB_POOL_MAX", DEFAULT_API_POOL_MAX, minimum=1),

@@ -85,7 +85,9 @@ def api_database(settings: DatabaseSettings) -> Database:
     rather than queueing. The worker's has no such limits."""
     return Database(
         settings.url,
+        min_size=None if settings.api_pool_min is None else min(settings.api_pool_min, settings.api_pool_max),
         max_size=settings.api_pool_max,
+        max_idle=settings.api_max_idle_seconds,
         acquire_timeout=settings.acquire_timeout_seconds,
         max_waiting=settings.max_waiting,
         statement_timeout_ms=settings.statement_timeout_ms,

@@ -116,6 +116,8 @@ async def sleep_when_idle(
                 await asyncio.wait({waking, stopping}, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 waking.cancel()
+            if not stop.is_set():
+                logger.info("woken: resuming")
     finally:
         stopping.cancel()
         with contextlib.suppress(asyncio.CancelledError):
