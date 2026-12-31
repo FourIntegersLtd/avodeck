@@ -486,3 +486,53 @@ describe("useJobOutcome: a job always ends, with no polling", () => {
     expect(latest().closed).toBe(true);
   });
 });
+
+describe("a resting tab lets the stream go", () => {
+  const visibility = () => vi.spyOn(document, "visibilityState", "get");
+  const show = (spy: ReturnType<typeof visibility>, state: DocumentVisibilityState) => {
+    spy.mockReturnValue(state);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  };
+
+  test("a hidden tab with nothing running closes its stream and opens it again when it is looked at", () => {
+    const spy = visibility().mockReturnValue("visible");
+    const { result, unmount } = renderHook(() => useCaseJobs("rest1"));
+    act(() => latest().emit([job({ status: "done" })]));
+    show(spy, "hidden");
+    expect(latest().closed).toBe(true);
+    expect(result.current).toEqual([job({ status: "done" })]);
+    show(spy, "visible");
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(latest().closed).toBe(false);
+    unmount();
+    expect(latest().closed).toBe(true);
+    spy.mockRestore();
+  });
+
+  test("a running job keeps the stream open in a hidden tab, until it ends", () => {
+    const spy = visibility().mockReturnValue("visible");
+    const { unmount } = renderHook(() => useCaseJobs("rest2"));
+    act(() => latest().emit([job()]));
+    show(spy, "hidden");
+    expect(latest().closed).toBe(false);
+    act(() => latest().emit([job({ status: "done" })]));
+    expect(latest().closed).toBe(true);
+    unmount();
+    spy.mockRestore();
+  });
+
+  test("a tab left alone for five minutes closes its stream, and the next input opens it again", () => {
+    vi.useFakeTimers();
+    const { unmount } = renderHook(() => useCaseJobs("rest3"));
+    act(() => void document.dispatchEvent(new Event("keydown")));
+    act(() => latest().emit([]));
+    act(() => void vi.advanceTimersByTime(240_000));
+    expect(latest().closed).toBe(false);
+    act(() => void vi.advanceTimersByTime(90_000));
+    expect(latest().closed).toBe(true);
+    act(() => void document.dispatchEvent(new Event("pointermove")));
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(latest().closed).toBe(false);
+    unmount();
+  });
+});
