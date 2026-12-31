@@ -44,7 +44,7 @@ In demo mode there is no `worker-interactive`: `WORKER_WAKE_URLS=http://worker.r
 
 Order: apply migration 0094 to the database, deploy the code, set the variables, then turn Serverless on.
 
-The `api` keeps 4 database connections open in each process by default, and the pooler pings each one every minute; answering counts as outbound traffic, so it never sleeps. With `API_DB_POOL_MIN_SIZE=0` and `API_DB_MAX_IDLE_SECONDS=60` an idle process closes one connection a minute until none are left (at most about 9 minutes with `API_DB_POOL_MAX=8`), then Railway's 10 quiet minutes start. The first request after that opens a connection again and may wait up to 10 seconds for it; a warm pool still fails fast (`API_DB_ACQUIRE_TIMEOUT_SECONDS`). Unset, the pool is as before.
+The `api` keeps 4 database connections open in each process by default, and the pooler pings each one every minute; answering counts as outbound traffic, so it never sleeps. With `API_DB_POOL_MIN_SIZE=0` and `API_DB_MAX_IDLE_SECONDS=60` an idle process closes one connection a minute until none are left (at most about 9 minutes with `API_DB_POOL_MAX=8`), then Railway's 10 quiet minutes start. With a minimum of 0 any request may have to open a connection, so every wait for one is at least 10 seconds, whatever `API_DB_ACQUIRE_TIMEOUT_SECONDS` says; a pool that keeps connections still fails fast. Unset, the pool is as before.
 
 `DATABASE_URL_LISTEN` stays unset because its connection is pinged and so keeps the `api` awake; screens fall back to looking on a timer. To turn it back on, copy `DATABASE_URL` (session pooler, port 5432) into it.
 

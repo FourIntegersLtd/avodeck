@@ -13,7 +13,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 import httpx
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +96,17 @@ class WakeWorkersMiddleware:
         if scope["type"] != "http" or scope["method"] not in STATE_CHANGING:
             await self.app(scope, receive, send)
             return
+        status = 0
+
+        async def noting(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
         try:
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, noting)
         finally:
-            self.waker.poke()
+            # A refused request (4xx) is rolled back, so it queued nothing; a crash (no status) may have.
+            if not 400 <= status < 500:
+                self.waker.poke()

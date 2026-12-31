@@ -172,18 +172,20 @@ async def opened(env: Mapping[str, str] | None, features: str) -> AsyncIterator[
     scanner_from_env(source)  # no scanner configured ends the process now, not at the first scan job
     check_cell_key(source)  # no cell key ends it now, not at the first deferred mail
     sweep_scratch()  # plaintext a crashed run left in the scratch directory (DP-06)
-    await sandbox.start(prewarm=SANDBOX_PREWARM)  # parser children start now with the parsing modules imported (DP-09)
-    concurrency = env_int(source, "WORKER_CONCURRENCY", 4, minimum=1)
-    check_pipeline_window(source, concurrency=concurrency)
-    await open_database_with_retry(worker.database)
-    # One LISTEN connection (on the direct URL) so a case key destroyed in another process leaves this
-    # process's key cache at once, not after 5 minutes (PR 15); without it the cache is checked every 30 seconds.
-    # Without the URL no listener is started and the 30 second check bounds the cache, so the worker still runs.
-    listen_url = source.get("DATABASE_URL_DIRECT", "").strip()
-    key_listener = CaseNotifier(listen_url) if listen_url else None
-    if key_listener is not None:
-        await key_listener.start()
-    try:
+    key_listener: CaseNotifier | None = None
+    try:  # from here a stop (cancellation) closes whatever has been opened, also while the database is awaited
+        # Parser children start now with the parsing modules imported (DP-09).
+        await sandbox.start(prewarm=SANDBOX_PREWARM)
+        concurrency = env_int(source, "WORKER_CONCURRENCY", 4, minimum=1)
+        check_pipeline_window(source, concurrency=concurrency)
+        await open_database_with_retry(worker.database)
+        # One LISTEN connection (on the direct URL) so a case key destroyed in another process leaves this
+        # process's key cache at once, not after 5 minutes (PR 15); without it the cache is checked every 30 seconds.
+        # Without the URL no listener is started and the 30 second check bounds the cache, so the worker still runs.
+        listen_url = source.get("DATABASE_URL_DIRECT", "").strip()
+        key_listener = CaseNotifier(listen_url) if listen_url else None
+        if key_listener is not None:
+            await key_listener.start()
         await start_features(features, worker, hook=WORKER_HOOK)  # each slice's `on_worker_start(worker)`
         async with worker:
             sampling = [

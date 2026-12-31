@@ -76,40 +76,60 @@ async def sleep_when_idle(
     check_seconds: float,
 ) -> None:
     """Hold `session` open while there is work or wake calls; close it after `idle_seconds` without either, and
-    open it again on the next wake. Returns when `stop` is set or the worker's run ends by itself."""
-    loop = asyncio.get_running_loop()
+    open it again on the next wake. Returns when `stop` is set (also while the session is still opening, which
+    can take long when the database is unreachable) or the worker's run ends by itself."""
     stopping = asyncio.create_task(stop.wait())
+
+    async def awake_until_idle(opened: asyncio.Event) -> bool:
+        """True to end the process, False to go quiet."""
+        loop = asyncio.get_running_loop()
+        async with session() as awake:
+            opened.set()
+            quiet_since = loop.time()
+            while True:
+                waking = asyncio.create_task(wake.wait())
+                try:
+                    await asyncio.wait(
+                        {waking, stopping, awake.running}, timeout=check_seconds, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    waking.cancel()
+                if stop.is_set():
+                    return True
+                if awake.running.done():
+                    awake.running.result()
+                    return True
+                try:
+                    busy = not wake.is_set() and await awake.has_work()
+                except Exception as exc:  # noqa: BLE001 - if in doubt, stay awake
+                    logger.warning("looking for outstanding work failed: %s", type(exc).__name__)
+                    busy = True
+                if busy or wake.is_set():  # a call may have arrived while we looked
+                    wake.clear()
+                    quiet_since = loop.time()
+                elif loop.time() - quiet_since >= idle_seconds:
+                    return False
+
     try:
         while not stop.is_set():
             wake.clear()
-            async with session() as awake:
-                quiet_since = loop.time()
-                while True:
-                    waking = asyncio.create_task(wake.wait())
-                    try:
-                        await asyncio.wait(
-                            {waking, stopping, awake.running},
-                            timeout=check_seconds,
-                            return_when=asyncio.FIRST_COMPLETED,
-                        )
-                    finally:
-                        waking.cancel()
-                    if stop.is_set():
+            opened = asyncio.Event()
+            holding = asyncio.create_task(awake_until_idle(opened))
+            try:
+                await asyncio.wait({holding, stopping}, return_when=asyncio.FIRST_COMPLETED)
+                if not opened.is_set() and not holding.done():
+                    holding.cancel()
+                    await asyncio.wait({holding})
+                    if holding.cancelled():
                         return
-                    if awake.running.done():
-                        awake.running.result()
-                        return
-                    try:
-                        busy = not wake.is_set() and await awake.has_work()
-                    except Exception as exc:  # noqa: BLE001 - if in doubt, stay awake
-                        logger.warning("looking for outstanding work failed: %s", type(exc).__name__)
-                        busy = True
-                    if busy or wake.is_set():  # a call may have arrived while we looked
-                        wake.clear()
-                        quiet_since = loop.time()
-                    elif loop.time() - quiet_since >= idle_seconds:
-                        break
-                logger.info("nothing to do: closing database connections until woken")
+                if await holding:
+                    return
+            finally:
+                if not holding.done():
+                    holding.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await holding
+            logger.info("nothing to do: closing database connections until woken")
             # A wake that arrived while closing is still set, so this returns at once.
             waking = asyncio.create_task(wake.wait())
             try:
