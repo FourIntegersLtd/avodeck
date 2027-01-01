@@ -28,6 +28,8 @@ from typing import Literal, NamedTuple
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
+from app.core.config import pipeline_progressive_ready
+
 PageStateName = Literal["cut", "words_available", "extracted", "checked", "failed"]
 FailureReason = Literal["ocr_failed", "extraction_failed"]
 ProcessingState = Literal[
@@ -182,6 +184,16 @@ async def set_processing_state(conn: AsyncConnection, case_id: uuid.UUID, state:
         seen = await conn.execute("select 1 from app.cases where id = %s and processing_state = %s", (case_id, state))
         if await seen.fetchone() is None:
             raise LookupError("no such case")
+
+
+async def is_progressive(conn: AsyncConnection, case_id: uuid.UUID) -> bool:
+    """Whether the progressive checks apply to this case: the flag is on and the case has been processed
+    progressively. Otherwise everything behaves exactly as with the flag off."""
+    if not pipeline_progressive_ready():
+        return False
+    cur = await conn.execute("select processing_state is not null from app.cases where id = %s", (case_id,))
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def page_states(conn: AsyncConnection, case_id: uuid.UUID) -> list[PageState]:
