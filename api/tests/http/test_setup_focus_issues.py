@@ -477,10 +477,10 @@ async def test_a_word_two_topics_share_is_filed_under_the_topic_of_the_current_w
     both = f"Whether {first['triggers'][0]} or {second['triggers'][0]} was seen"
     made = (await client.post(url(world, "focus/issues"), json={"text": both})).json()
     stored = admin.execute(
-        "select pack_topic_key from app.focus_terms where issue_id = %s and lower(term) = %s order by created_at",
+        "select pack_topic_key from app.focus_terms where issue_id = %s and lower(term) = %s order by pack_topic_key",
         (made["id"], word),
     ).fetchall()
-    assert [s for s in stored if s[0] in ("sepsis", "child_fever_illness")] == [("sepsis",), ("child_fever_illness",)]
+    assert [s for s in stored if s[0] in ("sepsis", "child_fever_illness")] == [("child_fever_illness",), ("sepsis",)]
     got = await client.get(url(world, "focus"))
     version = next(i for i in got.json()["issues"] if i["id"] == made["id"])["version"]
     only_second = f"Whether {second['triggers'][0]} was seen"
