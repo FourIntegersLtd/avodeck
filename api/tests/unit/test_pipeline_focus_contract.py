@@ -182,7 +182,8 @@ class Asked:
         step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
-        return step(items) if callable(step) else step
+        found: Mapping[str, Any] = step(items) if callable(step) else step
+        return found
 
 
 def all_none(items: Sequence[Item], n: int = 1) -> dict[str, Any]:

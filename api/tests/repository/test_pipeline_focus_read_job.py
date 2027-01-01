@@ -68,7 +68,7 @@ class Reader:
         step = (
             self.script.pop(0)
             if self.script
-            else {"results": [self.about(*m, issues) for m in ENTRY.findall(request.text)]}
+            else {"results": [self.about(label, lines, issues) for label, lines in ENTRY.findall(request.text)]}
         )
         if isinstance(step, Exception):
             raise step

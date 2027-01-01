@@ -18,15 +18,13 @@ from tests.repository.test_pipeline_focus_read_job import (  # noqa: F401  (fixt
     Reader,
     ai_read_on,
     h,
-    raised,
     reader,
     reads,
     recorded,
-    run_numbers,
     storage,
 )
 from tests.support.focus import add_focus_version
-from tests.support.focus_job import frozen
+from tests.support.focus_job import frozen, raised, run_numbers
 from tests.support.packs import FIXTURE
 from tests.support.seed import Seed
 
@@ -202,6 +200,7 @@ def core_marked(admin: psycopg.Connection, h: Any) -> bool:
 async def core_and_other(admin: psycopg.Connection, seed: Seed, h: Any) -> uuid.UUID:
     rows = Dated(admin, seed, h)
     core, page = await rows.entry("zz zz")
+    assert isinstance(page, uuid.UUID)
     other, _ = await rows.entry("zz zz")
     admin.execute("update app.record_entries set event_date = '2020-02-02' where id = %s", (core,))
     freeze(admin, h, period_start="2020-01-01", period_end="2020-12-31")

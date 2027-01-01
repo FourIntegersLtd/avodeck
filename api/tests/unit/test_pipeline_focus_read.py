@@ -79,7 +79,7 @@ def test_an_entry_answered_wrongly_has_no_grade(name: str) -> None:
 def test_only_the_two_upper_grades_raise_and_a_raise_cannot_say_lowered() -> None:
     entry_id = ITEMS[0].entry_id
     for grade in ("clear", "may"):
-        found = focus_read.raised(Read(entry_id, grade, "zz_visit", ("w3",)))  # type: ignore[arg-type]
+        found = focus_read.raised(Read(entry_id, grade, "zz_visit", ("w3",)))
         assert found is not None
         assert (found.route, found.reason_key, found.word_ids) == ("ai_read", "zz_visit", ("w3",))
     for grade in ("none", "cannot_assess"):
