@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 from app.core.ai.ocr import OcrWord
 from app.core.config import LaneConfig, LaneSettings
 from app.core.packs import default_library
-from app.features.pipeline import lane_extract, lane_report, lane_rules, lanes
+from app.features.pipeline import lane_extract, lane_report, lane_rules, lanes, merge
 from app.features.pipeline.lane_types import Occurrence, PageWord
 from tests.support.packs import BOTH, Combo
 
@@ -106,6 +106,7 @@ async def test_the_picture_lane_is_never_asked_a_text_question(monkeypatch: pyte
     pack = default_library().combine(*combo.codes)
     run = object.__new__(lane_extract._Run)
     run.pack, run.rules = pack, lane_rules.adapt(pack.extraction_rules())
+    run.date_of = merge.date_reader(pack)
     run.config = LaneSettings(enabled=True, lanes={3: LaneConfig(3, "anthropic.claude-test-v1:0", 5)})
     for name, value in (("ctx", SimpleNamespace(case_id=uuid.uuid4())), ("received", None),
                         ("who", SimpleNamespace(dates_of_birth=()))):  # fmt: skip

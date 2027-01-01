@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from app.features.pipeline import lane_extract, repo
+from app.features.pipeline import lane_extract, merge, repo
 from app.features.pipeline.lane_types import FieldValue, PointedFact
 
 RULES = SimpleNamespace(identity_fields={"result": ("test", "value")}, mandatory_fields={})
@@ -30,7 +30,9 @@ def new(fields: dict[str, tuple[str, str]]) -> PointedFact:
 
 
 def same(old: repo.HeldFact, fact: PointedFact) -> bool:
-    return bool(lane_extract._Run.already_held(SimpleNamespace(rules=RULES), fact, [old], TEXTS, set()))  # type: ignore[arg-type]
+    return bool(
+        lane_extract._Run.already_held(SimpleNamespace(rules=RULES, date_of=merge.as_text), fact, [old], TEXTS, set())
+    )  # type: ignore[arg-type]
 
 
 MORE = {"test": ("Potassium", "w1"), "value": ("5.9", "w2"), "reference_range": ("3.5-5.3", "w3")}
