@@ -472,3 +472,20 @@ def test_a_signal_with_no_pack_data_is_not_called_invisible_to_a_router() -> Non
     text = mp.render(mp.build(one(), wanted(), RULES), code_lines=lambda c: c, commands=[])
     label = mp.SIGNAL_LABELS["narrative_candidate"]
     assert f"| {label} | not computable (no pack data) | n/a |" in text
+
+
+def test_the_filled_row_signal_has_no_page_base_rate_without_a_row_layout() -> None:
+    profile = mp.build(one(), wanted(), RULES)
+    assert profile["signal_pages"]["filled_row_without_fact"] is None
+    text = mp.render(profile, code_lines=lambda c: c, commands=[])
+    label = mp.SIGNAL_LABELS["filled_row_without_fact"]
+    assert f"| {label} | not measured: the run file holds no row layout | n/a |" in text
+
+
+def test_the_headline_also_counts_without_the_merged_misses_and_with_those_not_found() -> None:
+    merged = answer(fact(["w1", "w2"]), fact(["w1", "w2"]))
+    run = run_of([STORED], p1=page(w=words(*TWICE), answers=[merged]))
+    truth = wanted(2) + wanted(value="never printed")
+    text = mp.render(mp.build(run, truth, RULES), code_lines=lambda c: c, commands=[])
+    assert "Without the merged misses and with those not found: 0 of 1 (0.0%)." in text
+    assert "without the merged misses rests on 0 of those 1" in text
