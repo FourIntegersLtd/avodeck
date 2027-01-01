@@ -75,6 +75,9 @@ class AiTask:
     schema: Mapping[str, Any] = field(repr=False)
     max_tokens: int = 4096  # the model's default; a task may ask for more (e.g. a multi-page batch)
     mends_labels: bool = False  # a batch answer keeps going when one label is off its list (`mend_labels`)
+    # What an answer is held to, when the task checks the finer points of `schema` itself, part by part, so that one
+    # wrong part does not refuse the whole. The model is always given `schema`.
+    accepts: Mapping[str, Any] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -435,7 +438,7 @@ class AiKit:
                 await self._cost_guard(conn, case_id)
 
         wait = self._guarded(wait_for_slot, guard)
-        validator = jsonschema_rs.validator_for(dict(task.schema))
+        validator = jsonschema_rs.validator_for(dict(task.accepts or task.schema))
         for attempt in range(2):
             async with self._recording():
                 response = await self._answer(request, task, provider, wait)
@@ -569,7 +572,7 @@ class AiKit:
                 await self._person_guard(conn, person_token_limit)
 
         wait = self._guarded(slots, guard)
-        validator = jsonschema_rs.validator_for(dict(task.schema))
+        validator = jsonschema_rs.validator_for(dict(task.accepts or task.schema))
         for attempt in range(2):
             async with self._recording():
                 response = await self._answer(request, task, provider, wait)
