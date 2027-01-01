@@ -159,8 +159,8 @@ _quota: ContextVar[_Quota | None] = ContextVar("focus_read_quota", default=None)
 
 @contextlib.asynccontextmanager
 async def _limited(kit: AiKit, task: AiTask, estimate: int) -> AsyncIterator[None]:
-    """Holds an ask, and each time the kit sends it again (`_tap_quota`), until the quota has room for it. The limits are
-    Bedrock's, so the temporary direct provider (ADR 0036) is not counted."""
+    """Holds an ask, and each time the kit sends it again (`_tap_quota`), until the quota has room for it. The limits
+    are Bedrock's, so the temporary direct provider (ADR 0036) is not counted."""
     if kit.direct is not None:
         yield
         return

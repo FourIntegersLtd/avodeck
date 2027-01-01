@@ -153,7 +153,8 @@ async def store_batch(
     `issue_ids`: the issues in the order asked, which the answers follow. For each entry stored, in this transaction: a
     grade the pack says needs a read (`requires_read`) owes its page one for that issue; an entry the model could not
     assess for an issue, never answered properly about (`failed`, which is asked about no more), or gave no answer for
-    in its last try, owes its page one too. An obligation already there is not written again, and no later answer takes one away.
+    in its last try, owes its page one too. An obligation already there is not written again, and no later answer
+    takes one away.
 
     An entry whose page's words changed since it was claimed is stored `stale`: its answer is kept for the history, it
     raises nothing, owes nothing and its try is given back. Returns those entries, which are to be asked about
