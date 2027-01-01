@@ -6,6 +6,8 @@ values. This module grows with the foundation steps (endpoints, model IDs, allow
 
 from __future__ import annotations
 
+import functools
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -544,6 +546,8 @@ PROVIDERS = ("bedrock", "anthropic")
 ANTHROPIC_DIRECT_MODELS = {
     "sonnet": "claude-sonnet-4-6"
 }  # temporary, dummy data only (ADR 0036); no opus: it goes to Bedrock
+# The same for model lanes 1 and 2 (decision 0049); lane 3 has no direct model.
+ANTHROPIC_DIRECT_LANE_MODELS = {"lane1": "claude-haiku-5-5", "lane2": "claude-sonnet-4-6"}
 ANTHROPIC_ENDPOINT = "https://api.anthropic.com"  # temporary, dummy data only (ADR 0036)
 ANTHROPIC_HOST = "api.anthropic.com"  # temporary, dummy data only (ADR 0036): added to the allow-list in code
 
@@ -752,12 +756,18 @@ class AiSettings:
     # Temporary, dummy data only (ADR 0036). The defaults are today's behaviour: Bedrock only.
     primary_provider: str = "bedrock"
     direct_models: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    direct_lane_models: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     anthropic_endpoint: str = ""
     # Direct API only: send the strict schema with "" for an absent value, so it fits the union-type limit
     # (env AI_STRICT_FLAT_NULLS, `core/ai/strict.py`). Off: the request is as before.
     strict_flat_nulls: bool = False
     # The model lanes (decision 0049); off by default.
     lanes: LaneSettings = field(default_factory=LaneSettings)
+
+    @property
+    def direct_ids(self) -> frozenset[str]:
+        """Every direct-API model ID this cell may send to (none unless it is the primary provider)."""
+        return frozenset((*self.direct_models.values(), *self.direct_lane_models.values()))
 
     @property
     def cost_guard(self) -> CostGuard:
@@ -795,8 +805,11 @@ class AiSettings:
     def primary_limits(self) -> ProviderLimits:
         return self.limits[self.primary_provider]
 
-    # In-region models tried, in order, when the primary model is throttled (each has its own quota bucket).
-    overflow_models: tuple[str, ...] = ()
+
+@functools.cache
+def warn_retired_overflow() -> None:
+    """Once a process: a cell may still set the overflow models, which the model lanes replaced (decision 0049)."""
+    logging.getLogger("app.config").warning("BEDROCK_OVERFLOW_MODEL_IDS is retired and ignored: use the model lanes")
 
 
 def in_region_model_id(model_id: str) -> bool:
@@ -889,14 +902,8 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
         return value
 
     guard = cost_guard(source)  # the same numbers the API reads: one set of defaults and one set of limits
-    listed = [m.strip() for m in source.get("BEDROCK_OVERFLOW_MODEL_IDS", "").split(",") if m.strip()]
-    if not all(in_region_model_id(m) for m in listed):
-        raise ConfigError(
-            "BEDROCK_OVERFLOW_MODEL_IDS has an ID that is not an in-region model ID (no cross-region profiles or ARNs)"
-        )
-
-    primaries = {values[name] for name in MODEL_ROLES.values()}
-    overflow = tuple(dict.fromkeys(m for m in listed if m not in primaries))
+    if source.get("BEDROCK_OVERFLOW_MODEL_IDS", "").strip():
+        warn_retired_overflow()
 
     direct = provider == "anthropic"
     return AiSettings(
@@ -918,9 +925,9 @@ def ai_settings(env: Mapping[str, str] | None = None) -> AiSettings:
         entry_coverage_floor=share("AI_ENTRY_COVERAGE_FLOOR", AiSettings.entry_coverage_floor),
         primary_provider=provider,
         direct_models=MappingProxyType(dict(ANTHROPIC_DIRECT_MODELS)) if direct else MappingProxyType({}),
+        direct_lane_models=MappingProxyType(dict(ANTHROPIC_DIRECT_LANE_MODELS) if direct else {}),
         anthropic_endpoint=ANTHROPIC_ENDPOINT if direct else "",
         strict_flat_nulls=env_bool(source, "AI_STRICT_FLAT_NULLS"),
-        overflow_models=overflow,
         lanes=lane_settings(source),
     )
 
