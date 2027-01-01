@@ -135,6 +135,19 @@ Written after their inputs merged; their briefs are the whole description. P1g g
 
 Then tuning (step 7) from the saved results, without new paid calls.
 
+## Before and after the merge to main
+
+From the rehearsal (`pipeline-v4-briefs/migration-rehearsal.md`). Merging to `main` runs the migrations on production.
+
+- **Founder, before the merge:** run the report's read-only query for duplicate pages on production. 0172's unique index fails if it finds any.
+- **Founder, before the merge:** merge at a quiet time with the workers drained. 0173 holds page writes for about 1.4 s at 40,000 pages and 18 s at 400,000. On error 55P03 or 40P01 run the workflow again.
+- **Before `PIPELINE_PROGRESSIVE_READY` is switched on:** repeat 0173's update in a later migration. Pages the old code processed after 0173 have stale states.
+- After any down run: `supabase migration repair --status reverted <versions>`.
+
+## Stopped for the founder
+
+- **P1f, one test.** `test_facts_of_words_read_again_meanwhile_are_not_stored` (`api/tests/repository/test_pipeline_lane_sixth.py`) looks wrong. To imitate a new reading it damages the stored text, and the next job cannot open it, so no code can pass. It needs a set-up that seals new words properly; its assertions stand. The fix it covers is written. Everything stacked on P1f (router share, P1h, P2e, the paid run) can be finished and reviewed, and merges once this is decided.
+
 ## Merge log
 
 Into `build/pipeline-v4`, in order. Every finding listed was fixed before the merge.
