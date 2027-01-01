@@ -2592,6 +2592,7 @@ class UndatedFact:
     event_date: dt.date | None = None  # the date it has now, when the repair job is asked to check it
     date_has_words: bool = False  # the words that print it are kept with it (0165)
     date_basis: str | None = None
+    from_lanes: bool = False  # its own words may stand apart on the page
 
 
 async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[UndatedFact]:
@@ -2599,7 +2600,8 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
     whose date was read from print (it may not be printed where the fact is, or its century may not fit) or is marked
     (the mark may be needless now)."""
     cur = await conn.execute(
-        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis"
+        "select id, page_id, kind, fields, word_ids, status, event_date, date_word_ids <> '{}', date_basis,"
+        " occurrence_id is not null"
         " from app.facts where case_id = %s and (event_date is null and status <> 'rejected'"
         " or status = 'suggested' and date_basis in ('printed', 'printed_century', 'line_above', 'please_check'))"
         " order by page_id, id",
@@ -2616,6 +2618,7 @@ async def undated_facts(conn: AsyncConnection, case_id: uuid.UUID) -> list[Undat
             event_date=r[6],
             date_has_words=bool(r[7]),
             date_basis=r[8],
+            from_lanes=bool(r[9]),
         )
         for r in await cur.fetchall()
     ]
@@ -2715,7 +2718,7 @@ async def set_fact_event_date(
     """Dates a fact whose date is still `was` (none, or a suggestion's date that does not hold). `word_ids`, when
     given, replace what it cites (now with the date's words).
 
-    The new run always contains the fact's own words (`date_repair.cited_with`), so it only widens them. A fact the
+    The new words always contain the fact's own (`date_repair.cited_with`), so they only widen it. A fact the
     expert has checked (`verified`, `edited`) changes only with a row in the check log, in the same transaction."""
     cur = await conn.execute(
         "select status, word_ids, date_basis from app.facts where case_id = %s and id = %s "
@@ -2944,13 +2947,13 @@ async def linkable_pages(
 ) -> list[tuple[uuid.UUID, int, bool]]:
     """The pages whose opening entry may have to be linked, as (page, number, whether the page before it in the same
     document holds an entry to continue). Without one, only a page still carrying an older link is listed, so that it
-    gets its own anchor back. In page order, within `first` to `last`."""
+    gets its own anchor back; a quarantined page before it holds none. In page order, within `first` to `last`."""
     cur = await conn.execute(
         "select q.id, q.bundle_page_no, e.held from app.pages p join app.pages q on q.document_id = p.document_id"
         " and q.bundle_page_no = p.bundle_page_no + 1"
-        " cross join lateral (select exists (select 1 from app.facts f where f.page_id = p.id and f.case_id = %(case)s"
-        " and f.entry_anchor is not null and f.status <> 'rejected') as held) e"
-        " where not p.quarantined and not q.quarantined"
+        " cross join lateral (select not p.quarantined and exists (select 1 from app.facts f where f.page_id = p.id"
+        " and f.case_id = %(case)s and f.entry_anchor is not null and f.status <> 'rejected') as held) e"
+        " where not q.quarantined"
         " and q.bundle_page_no between coalesce(%(first)s, 0) and coalesce(%(last)s, 2147483647)"
         " and exists (select 1 from app.facts f where f.page_id = q.id and f.case_id = %(case)s"
         " and f.status = 'suggested' and f.opening_anchor is not null"
