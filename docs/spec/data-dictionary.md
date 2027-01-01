@@ -824,6 +824,7 @@ order by max(t.finished_at);
 | reprocess_opted_at / reprocess_opted_by | Who chose to have the pages read again with a newer model, and when (verified facts never change) |
 | request_draft | The email to the instructing party you opened and haven't yet said you sent, as you had it (encrypted); cleared when you say it was sent |
 | ready_told_at | When you were last told the bundle is ready, so the same pages are only announced once |
+| reopened_with_bundle | Another case on the same bundle read or extracted shared pages again and took this case out of `ready`; that job puts it back and clears this. Holds nothing about the other case (added by 0174) |
 
 ### processing_revisions
 | Field | In plain words |
@@ -898,6 +899,7 @@ What the model readers did with each reading of a page. When a page's words are 
 | pages.state | How far the computer has got with the page: cut, words found, facts found, checked over, or could not be processed |
 | pages.reading | How many times the page has been read afresh, counting from 1 (added by 0171) |
 | pages.state_reason / state_changed_at | Why it could not be processed (a code, seen by support), and when the state last changed |
+| pages.extract_job / extract_claimed_at | Which job is reading facts from the page now, and since when, so two jobs never send the same page to a model. Renewed while the job works; a claim older than 15 minutes lapses (ids and times only; added by 0174) |
 | cases.processing_state | How far the computer has got with the whole bundle (not the case's status) |
 | facts.opening_anchor | The entry a fact was read under, when it is the first on its page (a word id), so a link over a page break can be worked out again |
 | facts.occurrence_id / entry_anchor | Which line or row, and which entry, a fact came from (ids only) |

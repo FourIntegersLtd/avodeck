@@ -49,13 +49,15 @@ from app.features.pipeline.render import Pictures
 from app.features.pipeline.shared import (
     MAX_TIMED_OUT_CUTS,
     PART_OBJECT,
-    Altered,
     Stop,
     bounded,
     cut_window,
     recut,
     seal_all,
     within_upload_budget,
+)
+from app.features.pipeline.shared import (
+    Altered as Altered,
 )
 from app.features.pipeline.shared import (
     stored_chunks as stored_chunks,
