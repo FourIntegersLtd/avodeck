@@ -20,6 +20,7 @@ from app.core.packs import REPO
 from app.evals import focus_routes
 from app.evals.focus_routes import Bundle, Row
 from app.features.pipeline import focus_read
+from app.features.pipeline.focus import Word
 
 OUT = REPO / "evals" / "focus-spot-check.md"
 
@@ -109,11 +110,25 @@ def prompt_version() -> str:
 
 
 def graded(bundle: Bundle, rows: Sequence[Row], answer: Mapping[str, Any]) -> dict[str, str]:
-    """The only contact with the product's parser and checks: row id to a grade or `failed`."""
-    ids = {uuid.uuid5(uuid.NAMESPACE_URL, row["id"]): row for row in rows}
-    items = [focus_read.Item(key, key, focus_routes._entry(row).words) for key, row in ids.items()]
-    reads = focus_read.checked(items, answer, [reason.key for reason in bundle.pack.focus_raise_reasons()])
-    return {row["id"]: reads[key].grade if key in reads else FAILED for key, row in ids.items()}
+    """The only contact with the product's parser and checks: row id to a grade or `failed`.
+
+    A row stands on the page numbered by its place in the bundle, so its words are `p<place>w<n>`, as a stored answer
+    must name them. An answer broken as a whole fails every row sent with it."""
+    place = {row["id"]: n for n, row in enumerate(bundle.rows, start=1)}
+    items = [
+        focus_read.Item(
+            uuid.uuid5(uuid.NAMESPACE_URL, row["id"]),
+            uuid.uuid5(uuid.NAMESPACE_URL, row["id"]),
+            tuple(Word(f"p{place[row['id']]}w{n}", text) for n, text in enumerate(row["text"].split(), start=1)),
+        )
+        for row in rows
+    ]
+    reasons = [reason.key for reason in bundle.pack.focus_raise_reasons()]
+    reads = focus_read.checked(items, answer, reasons, issues=1)
+    return {
+        row["id"]: reads[item.entry_id].grade if item.entry_id in reads else FAILED
+        for row, item in zip(rows, items, strict=True)
+    }
 
 
 def spot(bundle: Bundle) -> Result:
