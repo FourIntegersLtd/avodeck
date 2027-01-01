@@ -13,16 +13,26 @@ describe("pages not sorted yet", () => {
       flags: { focus_filter: true },
       readingState: {
         enabled: true, total: 3, processed: 1, pages_with_facts: 0, complete: true,
-        pages: [
-          { page_no: 1, state: "checked", checked_by_you: false },
-          { page_no: 2, state: "cut", checked_by_you: false },
-          { page_no: 3, state: "failed", checked_by_you: false },
-        ],
+        pages: [1, 2, 3].map((page_no) => ({ page_no, state: "extracted" as const, checked_by_you: false })),
+        unsorted_pages: [2, 3],
       },
     });
     const { container } = renderAt(`/cases/${CASE_ID}/read/reading-order`);
     const pile = await screen.findByRole("region", { name: "Unsorted" });
     expect(within(pile).getAllByRole("link").map((a) => a.textContent)).toEqual(["Page 2", "Page 3"]);
     expect(await axeViolations(container)).toEqual([]);
+  });
+
+  test("a long list is shown a part at a time, as the other groups are", async () => {
+    const many = Array.from({ length: 600 }, (_, i) => i + 1);
+    mockReader(launchPack, {
+      flags: { focus_filter: true },
+      readingState: { enabled: true, total: 600, processed: 0, pages_with_facts: 0, complete: true, pages: [], unsorted_pages: many },
+    });
+    const { user } = renderAt(`/cases/${CASE_ID}/read/reading-order`);
+    const pile = await screen.findByRole("region", { name: "Unsorted" });
+    expect(within(pile).getAllByRole("link")).toHaveLength(500);
+    await user.click(within(pile).getByRole("button", { name: "Show more" }));
+    expect(within(pile).getAllByRole("link")).toHaveLength(600);
   });
 });
