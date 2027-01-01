@@ -16,10 +16,10 @@ reads them here.
   quarantined. It is the copy's obligation that is open again, on the copy's current picture, until the named expert
   reads the copy. Nothing is written: let the page kept back and it owes the read again.
 - A confirmed copy with no duty of its own is asked the same way: while the page it is a copy of is quarantined with a
-  reading unread (and not already come back to a page that gave it), the copy owes that reading on its current picture.
-  A quarantined copy passes it to its own confirmed copies; a suggested or superseded one takes no part. Every copy
-  owes, until the named expert reads it. It is derived on each read, under the id of the obligation it stands for; a
-  copy with no current picture is listed under that obligation's picture and stays open.
+  reading unread (and not already answered by a page that gave it, there or further on), the copy owes that reading on
+  its current picture. A quarantined copy passes it to its own confirmed copies; a suggested or superseded one takes no
+  part. Every copy owes, until the named expert reads it. It is derived on each read, under the id of the obligation it
+  stands for; a copy with no current picture is listed under that obligation's picture and stays open.
 - `page_obligations(conn, case_id, page_ids=None)`: every obligation of the current picture of those pages (default:
   every page), satisfied or not, those that came back to a copy included, for a screen that says why a page was
   to be read. Show it only for a page the person has read (rule 3).
@@ -29,13 +29,14 @@ reads them here.
   obligations means "nothing to read" only when it is True. Ask it before `open_obligations`: asked after, a run that
   ends in between could vouch for a list read before it.
 - `obligation_history(conn, case_id)`: every obligation with the read that satisfied it, or what became of it.
-- `handed_on(conn, case_id, page_id)`: the readings the page gave to a page kept that nobody has read there yet.
+- `given_away(conn, case_id)`: by page, the readings it gave to a page kept that are still unread, and those that came
+  back to it. For the pipeline, which moves them with a split or a new confirmation.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -130,6 +131,15 @@ class _Row:
     moved_to: list[uuid.UUID]  # those made on a new picture or on the halves
 
 
+def _unsettled(r: _Row, fails: Callable[[uuid.UUID], bool]) -> bool:
+    """The one rule for a duty handed on. Of the pages kept, it fails only if it fails on every one; of a new picture
+    or the halves of a split page, if it fails on any (a split page needs all its halves)."""
+    moved = any(fails(to) for to in r.moved_to)
+    if not r.copied_to:
+        return moved
+    return all(fails(to) for to in r.copied_to) and (not r.moved_to or moved)
+
+
 class _Ledger:
     """The case's obligations, and which of them came back to a confirmed copy."""
 
@@ -151,12 +161,9 @@ class _Ledger:
             return r.read_own is None and r.quarantined
         if r.disposition != "transferred" or r.read_own or r.read_current:  # `page_removed` is the expert's last word
             return False
-        moved = any(self.lost(to) for to in r.moved_to)  # half of a split page is enough
-        if not r.copied_to:
-            return moved
-        if r.current_id is not None and not r.quarantined:  # it has come back here, and is met here
+        if r.copied_to and r.current_id is not None and not r.quarantined:  # it has come back here, and is met here
             return False
-        return all(self.lost(to) for to in r.copied_to) and (not r.moved_to or moved)
+        return _unsettled(r, self.lost)
 
     def came_back(self, r: _Row) -> bool:
         """The page kept is quarantined with it unread, so it is this copy's again. Whether the copy is itself
@@ -177,13 +184,13 @@ class _Ledger:
         of: dict[uuid.UUID, list[_Copy]] = {}
         for c in copies:
             of.setdefault(c.of_page_id, []).append(c)
-        # Already asked of a page not quarantined that gave it: everything that page handed on.
+        # Already answered elsewhere: the page that gave it has it back, or has passed it on to another page kept.
         returned: set[uuid.UUID] = set()
-        pending = [to for r in self.rows if self.came_back(r) and not r.quarantined for to in r.copied_to]
+        pending = [to for g in self.rows if g.copied_to and not self.lost(g.id) for to in g.copied_to if self.lost(to)]
         while pending:
             if (to := pending.pop()) not in returned:
                 returned.add(to)
-                pending += self._by_id[to].copied_to
+                pending += [further for further in self._by_id[to].copied_to if self.lost(further)]
 
         def duty(page_id: uuid.UUID, r: _Row) -> tuple[object, ...]:
             return page_id, r.origin, r.label_key, r.issue_id, r.entry_id
@@ -376,15 +383,30 @@ async def obligation_history(conn: AsyncConnection, case_id: uuid.UUID) -> list[
     return out
 
 
-async def handed_on(conn: AsyncConnection, case_id: uuid.UUID, page_id: uuid.UUID) -> list[uuid.UUID]:
-    """The page's obligations that a page kept answers for and nobody has read there or here yet: they can still come
-    back, so a split of the page must take them to its halves."""
+@dataclass(frozen=True)
+class GivenAway:
+    """By page, the ids of the readings it gave to a page kept."""
+
+    handed_on: dict[uuid.UUID, list[uuid.UUID]]  # not read anywhere they went: they can still come back
+    came_back: dict[uuid.UUID, list[uuid.UUID]]  # back already, still unread: the page answers for them again
+
+
+async def given_away(conn: AsyncConnection, case_id: uuid.UUID) -> GivenAway:
     ledger = await _ledger(conn, case_id)
-    by_id = {r.id: r for r in ledger.rows}
+    by_id = {r.id: r for r in ledger.rows if r.id}
 
-    def read(r: _Row) -> bool:
+    def unread(obligation_id: uuid.UUID) -> bool:
+        r = by_id[obligation_id]
         if r.disposition is None or r.read_own or r.read_current:
-            return r.read_own is not None or r.read_current is not None
-        return any(read(by_id[to]) for to in [*r.copied_to, *r.moved_to])
+            return r.read_own is None and r.read_current is None
+        return r.disposition != "transferred" or _unsettled(r, unread)
 
-    return [r.id for r in ledger.rows if r.page_id == page_id and r.copied_to and not read(r)]
+    found = GivenAway({}, {})
+    for r in ledger.rows:
+        if not r.copied_to:
+            continue
+        if unread(r.id):
+            found.handed_on.setdefault(r.page_id, []).append(r.id)
+        if ledger.came_back(r) and ledger.unread(r):
+            found.came_back.setdefault(r.page_id, []).append(r.id)
+    return found
