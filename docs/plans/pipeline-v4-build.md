@@ -39,13 +39,13 @@ Statuses: not started, running, in review, merged, blocked.
 | P1d lane router | `slice/a-lane-router` | pipeline-owner, foundation-owner for config | P1e's slot names | merged into build/pipeline-v4 (PR 487) |
 | P1g lane calls in the AI kit | `slice/0-lane-calls` | foundation-owner | P1d | merged into build/pipeline-v4 (PR 492) |
 | P1f wiring | `slice/a-lane-wiring` | pipeline-owner, foundation-owner for named files | P1a to P1e, P2s | #495 open; fifth round running (P1f-fixes-5.md); router rule on `slice/a-router-share` (P1f-fixes-3.md) |
-| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, fixes running (P1h-fixes.md) |
+| P1h the paid run's command | `slice/0-lane-run` | foundation-owner | P1f, P1g | #498 open, second round of fixes running (P1h-fixes-2.md) |
 | P2s storage and page-state contract | `slice/a-page-state-contract` | pipeline-owner, foundation-owner for named files | none | merged into build/pipeline-v4 (PR 493) |
 | P2a one pass from scan to page files | `slice/a-streaming` | pipeline-owner, foundation-owner for named files | P2s | Merged (#494) |
 | P2e pages read and extracted as they arrive | `slice/a-page-events` | pipeline-owner | P1f, P2a | first round of fixes running (P2e-fixes-1.md) |
 | P2b reader states | `slice/b-page-states` | reader-owner | P2s | **Merged**, #497 |
 | P2c report manifest | `slice/f-page-manifest` | report-owner | P2s, and step 1 of P2b | Merged (#496) |
-| P2c-supplementary the same gate for supplementary reports | `slice/g-supplementary-gate` | after-serving-owner | P2c | running (P2c-supplementary.md) |
+| P2c-supplementary the same gate for supplementary reports | `slice/g-supplementary-gate` | after-serving-owner | P2c | #499 open, fixes running (P2c-supplementary-fixes.md) |
 | P2d capacity simulation | `slice/0-capacity-sim` | foundation-owner | none | merged (PR 491) |
 
 P1a to P1d are pure modules that touch no shared file, so they run at the same time, coded against the slot names in P1e's brief. P2s owns every database change. P1f then connects them in `service.py` behind `PIPELINE_LANES`. Where the file lists below differ from a brief, the brief is right.

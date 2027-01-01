@@ -1,0 +1,11 @@
+# P2c-supplementary fixes, round 1 (PR #499)
+
+Goal: a supplementary report or set of answers on a case processed progressively is signed only when every cited page is `checked` and nothing on it is left undecided, and the expert is told why when it is refused. Reference: decision 0050 section 4, and how the first report does it (`api/app/features/report/manifest.py`, `checks.py`, `routes_sign.py`). Paths: `api/app/features/after_serving/`, `web/src/capabilities/after-serving/`, its i18n keys, its tests, `docs/slices/G-after-serving.md`, F121 in `docs/spec/failure-modes.md`, and, approved for item 3 only, `api/app/core/contracts/page_states.py` and the one call in `report/manifest.py`. Test first: a failing `test(after-serving)` commit, then the fix. Change no existing test.
+
+1. Must fix. The refusal never reaches the expert: neither `Addendum.tsx:16` nor `Questions.tsx:20` knows `citation_problems`, so they show "Something went wrong. Please try again.", and the API's words ("A cited fact has changed") are untrue here. Give an unfinished or failed cited page its own code, `not_signable`, as the first report does, with the page numbers in the same shape. Both screens say in plain words (glossary, i18n keys) which pages, and what to do: wait while a page is still being processed; for a page that failed, have it read again or take the citation out. Also give `citation_problems` its own plain words on both screens. A web test for each code on each screen. Correct F121's "what the expert does" cell.
+2. An undecided region on a cited page does not stop signing. Refuse it as the first report does (`region_undecided`, `manifest.py:315`), using the contract's bulk read. Test both ways.
+3. `_checks_apply` copies `manifest.progressive`. Move the one definition to `core/contracts/page_states.py` as `is_progressive(conn, case_id)` and use it in both slices.
+4. Rename `_all_checked` to say it is about pages.
+5. Tests: a report with two changes, one citing a `checked` page and one a `failed` page, is refused, and the answer names only the failed page.
+
+If the OpenAPI changes, run `make api-client`. Run the after-serving, report and guard tests, the after-serving web tests, `make lint` and `make check-spec`.
